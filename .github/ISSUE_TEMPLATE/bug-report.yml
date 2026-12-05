@@ -1,0 +1,135 @@
+name: Bug report
+description: Report a problem with Mycodo
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a problem. Please fill in every field you can. Missing details are the most common reason a bug can't be fixed.
+
+        - Feature or module requests go in [Discussions: Ideas](https://github.com/kizniche/Mycodo/discussions/categories/ideas).
+        - Questions and help with setup go in [Discussions: Q&A](https://github.com/kizniche/Mycodo/discussions/categories/q-a).
+        - Security vulnerabilities should be [reported privately](https://github.com/kizniche/Mycodo/security/advisories/new), not here.
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I'm running the latest Mycodo release (or the problem is that I can't upgrade).
+          required: true
+        - label: I searched existing open and closed issues and didn't find this problem.
+          required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: What you were trying to do, and what went wrong.
+    validations:
+      required: true
+
+  - type: input
+    id: mycodo-version
+    attributes:
+      label: Mycodo version
+      placeholder: "8.17.0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: install-type
+    attributes:
+      label: Install type
+      options:
+        - Standard install (install script)
+        - Docker
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: board
+    attributes:
+      label: Board
+      placeholder: "Raspberry Pi 4 Model B"
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      description: The output of `cat /etc/os-release | grep PRETTY_NAME` is ideal.
+      placeholder: "Raspberry Pi OS (Debian 13 Trixie), 64-bit"
+    validations:
+      required: true
+
+  - type: input
+    id: python
+    attributes:
+      label: Python version
+      description: The output of `/opt/Mycodo/env/bin/python --version`
+      placeholder: "Python 3.11.2"
+
+  - type: dropdown
+    id: measurement-db
+    attributes:
+      label: Measurement database
+      options:
+        - InfluxDB 2.x
+        - InfluxDB 1.x
+        - None or other
+        - Not sure
+
+  - type: dropdown
+    id: module
+    attributes:
+      label: Is a specific Input, Output, Function, Action or Widget involved?
+      options:
+        - "No"
+        - Yes, a built-in module
+        - Yes, a custom module I imported
+
+  - type: input
+    id: module-name
+    attributes:
+      label: Module name
+      description: If a module is involved, its name as shown in Mycodo.
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Go to ...
+        2. Click ...
+        3. See error ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant log lines
+      description: |
+        Logs are on the Mycodo Logs page in the web interface, or in `/var/log/mycodo/`:
+        - Daemon: `mycodo.log`
+        - Upgrade: `mycodoupgrade.log`
+        - Dependency installs: `mycododependency.log`
+
+        Include the lines around the error, including any full traceback. For more detail, enable debug logging on the related Input, Output or Function first.
+      render: shell
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Anything else?
+      description: Screenshots, configuration details, or anything else that might help.
