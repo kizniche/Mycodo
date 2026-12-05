@@ -74,7 +74,10 @@ def influx_db():
 
     yield setup
 
-    for p in patches:
+    # Undo in reverse order. A test can call setup() more than once, which
+    # patches the same targets again; undoing in the original order would
+    # leave the first mock in place for the rest of the test run.
+    for p in reversed(patches):
         p.stop()
 
 
