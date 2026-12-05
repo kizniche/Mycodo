@@ -245,8 +245,7 @@ class TriggerController(AbstractController, threading.Thread):
                 self.trigger.latitude, self.trigger.longitude, self.trigger.date_offset_days,
                 self.trigger.time_offset_minutes, self.trigger.rise_or_set)
 
-        self.ready.set()
-        self.running = True
+        self.mark_ready()
 
     def set_next_daily_time_span_run(self, now):
         if not time_between_range(self.timer_start_time, self.timer_end_time):

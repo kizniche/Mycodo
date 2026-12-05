@@ -143,8 +143,7 @@ class ConditionalController(AbstractController, threading.Thread):
             self.logger.debug(
                 f"Run Python Code (post-replacement):\n{file.read()}")
 
-        self.ready.set()
-        self.running = True
+        self.mark_ready()
 
     def refresh_settings(self):
         """Signal to pause the main loop and wait for verification, the refresh settings."""
@@ -188,6 +187,7 @@ class ConditionalController(AbstractController, threading.Thread):
         return self.conditional_run.function_status()
 
     def stop_controller(self):
+        self.stop_requested.set()
         self.thread_shutdown_timer = timeit.default_timer()
         self.pre_stop()
         try:

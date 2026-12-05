@@ -74,6 +74,22 @@ logger = logging.getLogger('mycodo')
 logger.setLevel(logging.DEBUG)
 logger.addHandler(logHandler)
 
+# Database model and controller class for each controller type that can
+# have one controller per database entry
+CONTROLLER_TYPES = {
+    'Conditional': (Conditional, ConditionalController),
+    'Input': (Input, InputController),
+    'PID': (PID, PIDController),
+    'Trigger': (Trigger, TriggerController),
+    'Function': (CustomController, FunctionController)
+}
+
+# How long to wait for a controller to finish starting
+CONTROLLER_READY_TIMEOUT_SEC = 300
+
+# How long to wait for a controller thread to finish after it's told to stop
+CONTROLLER_STOP_TIMEOUT_SEC = 30
+
 
 class DaemonController:
     """Mycodo daemon."""
@@ -103,6 +119,11 @@ class DaemonController:
             'Trigger': {},
             'Function': {}
         }
+
+        # One lock per controller ID, so activate, deactivate and restart
+        # of the same controller can't run at the same time
+        self.controller_locks = {}
+        self.controller_locks_lock = threading.Lock()
 
         # Controllers that may launch multiple threads
         # Order matters for starting and shutting down
@@ -221,6 +242,15 @@ class DaemonController:
             if db_tables[each_type]:
                 return each_type
 
+    def controller_lock(self, cont_id):
+        """Return the lock for a controller ID, creating it on first use."""
+        with self.controller_locks_lock:
+            if cont_id not in self.controller_locks:
+                # Reentrant, so controller_restart() can hold it while it
+                # calls controller_deactivate() and controller_activate()
+                self.controller_locks[cont_id] = threading.RLock()
+            return self.controller_locks[cont_id]
+
     def controller_activate(self, cont_id):
         """
         Activate currently-inactive controller
@@ -232,52 +262,60 @@ class DaemonController:
         :type cont_id: str
         """
         cont_type = self.determine_controller_type(cont_id)
-
-        if cont_id in self.controller[cont_type]:
-            if self.controller[cont_type][cont_id].is_running():
-                message = f"Cannot activate {cont_type} controller with ID {cont_id}: " \
-                          "It's already active."
-                self.logger.warning(message)
-                return 1, message
-
-        controller_manage = {}
-        ready = threading.Event()
-
-        if cont_type == 'Conditional':
-            controller_manage['type'] = Conditional
-            controller_manage['function'] = ConditionalController
-        elif cont_type == 'Input':
-            controller_manage['type'] = Input
-            controller_manage['function'] = InputController
-        elif cont_type == 'PID':
-            controller_manage['type'] = PID
-            controller_manage['function'] = PIDController
-        elif cont_type == 'Trigger':
-            controller_manage['type'] = Trigger
-            controller_manage['function'] = TriggerController
-        elif cont_type == 'Function':
-            controller_manage['type'] = CustomController
-            controller_manage['function'] = FunctionController
-        else:
-            message = f"'{cont_type}' not a valid controller type."
+        if cont_type not in CONTROLLER_TYPES:
+            message = f"Controller with ID {cont_id} not found."
             self.logger.error(message)
             return 1, message
 
-        with session_scope(MYCODO_DB_PATH) as new_session:
-            mod_cont = new_session.query(controller_manage['type']).filter(
-                controller_manage['type'].unique_id == cont_id).first()
-            if not mod_cont:  # Check if the controller actually exists
-                message = f"{cont_type} controller with ID {cont_id} not found."
+        with self.controller_lock(cont_id):
+            # Check whether a thread for this controller still exists, rather
+            # than whether it reports running. A controller that is starting
+            # or stopping isn't running yet, but its thread is alive, and
+            # starting another one would leave two copies running.
+            existing = self.controller[cont_type].get(cont_id)
+            if existing is not None and existing.is_alive():
+                if existing.stop_requested.is_set():
+                    message = f"Cannot activate {cont_type} controller with ID {cont_id}: " \
+                              "It's still stopping. Try again shortly."
+                else:
+                    message = f"Cannot activate {cont_type} controller with ID {cont_id}: " \
+                              "It's already active."
+                self.logger.warning(message)
+                return 1, message
+
+            controller_table, controller_class = CONTROLLER_TYPES[cont_type]
+
+            with session_scope(MYCODO_DB_PATH) as new_session:
+                mod_cont = new_session.query(controller_table).filter(
+                    controller_table.unique_id == cont_id).first()
+                if not mod_cont:  # Check if the controller actually exists
+                    message = f"{cont_type} controller with ID {cont_id} not found."
+                    self.logger.error(message)
+                    return 1, message
+                else:  # set as active in SQL database
+                    mod_cont.is_activated = True
+                    new_session.commit()
+
+            ready = threading.Event()
+            controller = controller_class(ready, cont_id)
+            controller.daemon = True
+            self.controller[cont_type][cont_id] = controller
+            controller.start()
+
+            if not ready.wait(timeout=CONTROLLER_READY_TIMEOUT_SEC):
+                # Keep tracking the thread, so it can't be started a second time
+                controller.stop_controller()
+                message = f"{cont_type} controller with ID {cont_id} didn't finish starting within " \
+                          f"{CONTROLLER_READY_TIMEOUT_SEC} seconds and was told to stop. " \
+                          "Check the daemon log for errors."
                 self.logger.error(message)
                 return 1, message
-            else:  # set as active in SQL database
-                mod_cont.is_activated = True
-                new_session.commit()
 
-        self.controller[cont_type][cont_id] = controller_manage['function'](ready, cont_id)
-        self.controller[cont_type][cont_id].daemon = True
-        self.controller[cont_type][cont_id].start()
-        ready.wait()  # wait for thread to return ready
+            if not controller.is_running():
+                message = f"{cont_type} controller with ID {cont_id} failed to start. " \
+                          "Check the daemon log for errors."
+                self.logger.error(message)
+                return 1, message
 
         message = f"{cont_type} controller with ID {cont_id} activated."
         self.logger.debug(message)
@@ -294,63 +332,61 @@ class DaemonController:
         :type cont_id: str
         """
         cont_type = self.determine_controller_type(cont_id)
-        if cont_id in self.controller[cont_type]:
-            if self.controller[cont_type][cont_id].is_running():
-                try:
-                    if cont_type == 'Conditional':
-                        controller_table = Conditional
-                    elif cont_type == 'Input':
-                        controller_table = Input
-                    elif cont_type == 'PID':
-                        controller_table = PID
-                    elif cont_type == 'Trigger':
-                        controller_table = Trigger
-                    elif cont_type == 'Function':
-                        controller_table = CustomController
-                    else:
-                        message = f"'{cont_type}' not a valid controller type."
-                        self.logger.error(message)
-                        return 1, message
+        if cont_type not in CONTROLLER_TYPES:
+            message = f"Controller with ID {cont_id} not found."
+            self.logger.error(message)
+            return 1, message
 
-                    if controller_table:
-                        # set as active in SQL database
-                        with session_scope(MYCODO_DB_PATH) as new_session:
-                            mod_cont = new_session.query(controller_table).filter(
-                                controller_table.unique_id == cont_id).first()
-                            if not mod_cont:  # Check if the controller actually exists
-                                message = f"{cont_type} controller with ID {cont_id} not found."
-                                self.logger.error(message)
-                                return 1, message
-                            else:  # set as active in SQL database
-                                mod_cont.is_activated = False
-                                new_session.commit()
+        with self.controller_lock(cont_id):
+            controller = self.controller[cont_type].get(cont_id)
 
-                    if cont_type == 'PID':
-                        self.controller[cont_type][cont_id].stop_controller(deactivate_pid=True)
-                    else:
-                        self.controller[cont_type][cont_id].stop_controller()
-                    self.controller[cont_type][cont_id].join()
-
-                    message = f"{cont_type} controller with ID {cont_id} deactivated."
-                    self.logger.debug(message)
-                    return 0, message
-                except Exception as except_msg:
-                    message = f"Could not deactivate {cont_type} controller with " \
-                              f"ID {cont_id}: {except_msg}"
-                    self.logger.exception(message)
-                    return 1,
-                finally:
-                    self.controller[cont_type].pop(cont_id, None)
-
-            else:
+            # Stop any thread that still exists, even one that is still
+            # starting and isn't running yet.
+            if controller is None or not controller.is_alive():
+                self.controller[cont_type].pop(cont_id, None)
                 message = f"Could not deactivate {cont_type} controller with ID " \
                           f"{cont_id}, it's not active."
                 self.logger.error(message)
                 return 1, message
-        else:
-            message = f"{cont_type} controller with ID {cont_id} not found"
-            self.logger.error(message)
-            return 1, message
+
+            try:
+                controller_table = CONTROLLER_TYPES[cont_type][0]
+                with session_scope(MYCODO_DB_PATH) as new_session:
+                    mod_cont = new_session.query(controller_table).filter(
+                        controller_table.unique_id == cont_id).first()
+                    if not mod_cont:  # Check if the controller actually exists
+                        message = f"{cont_type} controller with ID {cont_id} not found."
+                        self.logger.error(message)
+                        return 1, message
+                    else:  # set as inactive in SQL database
+                        mod_cont.is_activated = False
+                        new_session.commit()
+
+                if cont_type == 'PID':
+                    controller.stop_controller(deactivate_pid=True)
+                else:
+                    controller.stop_controller()
+
+                controller.join(timeout=CONTROLLER_STOP_TIMEOUT_SEC)
+                if controller.is_alive():
+                    # Keep tracking it, so it can't be started a second time
+                    # while the old thread is still finishing.
+                    message = f"{cont_type} controller with ID {cont_id} was told to stop but is " \
+                              f"still finishing after {CONTROLLER_STOP_TIMEOUT_SEC} seconds."
+                    self.logger.error(message)
+                    return 1, message
+
+                message = f"{cont_type} controller with ID {cont_id} deactivated."
+                self.logger.debug(message)
+                return 0, message
+            except Exception as except_msg:
+                message = f"Could not deactivate {cont_type} controller with " \
+                          f"ID {cont_id}: {except_msg}"
+                self.logger.exception(message)
+                return 1, message
+            finally:
+                if not controller.is_alive():
+                    self.controller[cont_type].pop(cont_id, None)
 
     def controller_restart(self, cont_id):
         """
@@ -362,8 +398,11 @@ class DaemonController:
         :param cont_id: Unique ID for controller
         :type cont_id: str
         """
-        status_deactivate, msg_deactivate = self.controller_deactivate(cont_id)
-        status_activate, msg_activate = self.controller_activate(cont_id)
+        # Hold the lock across both steps, so nothing else can activate or
+        # deactivate this controller in between
+        with self.controller_lock(cont_id):
+            status_deactivate, msg_deactivate = self.controller_deactivate(cont_id)
+            status_activate, msg_activate = self.controller_activate(cont_id)
         if not status_deactivate and not status_activate:
             return 0, f"Successfully restarted controller with ID {cont_id}"
         else:
@@ -856,7 +895,9 @@ class DaemonController:
         self.controller['Output'] = OutputController(ready, debug)
         self.controller['Output'].daemon = True
         self.controller['Output'].start()
-        ready.wait()  # wait for thread to return ready
+        if not ready.wait(timeout=CONTROLLER_READY_TIMEOUT_SEC):
+            self.logger.error(
+                f"Output Controller didn't finish starting within {CONTROLLER_READY_TIMEOUT_SEC} seconds")
 
         # Ensure Output controller has started before continuing
         time.sleep(0.5)
@@ -875,9 +916,10 @@ class DaemonController:
                     try:
                         self.controller_activate(each_entry.unique_id)
                     except Exception as except_msg:
-                        message = f"Could not activate controller with ID {each_entry.unique_id}: {except_msg}"
-                        self.logger.exception(message)
-                        return 1, message
+                        # Log and continue, so one controller that fails to
+                        # start doesn't stop the rest from starting
+                        self.logger.exception(
+                            f"Could not activate controller with ID {each_entry.unique_id}: {except_msg}")
             self.logger.info(f"All activated {each_controller} controllers started")
 
         self.logger.debug("Starting Widget Controller")
@@ -885,7 +927,9 @@ class DaemonController:
         self.controller['Widget'] = WidgetController(ready, debug)
         self.controller['Widget'].daemon = True
         self.controller['Widget'].start()
-        ready.wait()  # wait for thread to return ready
+        if not ready.wait(timeout=CONTROLLER_READY_TIMEOUT_SEC):
+            self.logger.error(
+                f"Widget Controller didn't finish starting within {CONTROLLER_READY_TIMEOUT_SEC} seconds")
 
         # Ensure Widget controller has started before continuing
         time.sleep(0.5)
@@ -901,25 +945,25 @@ class DaemonController:
 
     def stop_all_controllers(self):
         """Stop all running controllers."""
-        controller_running = {}
-
-        # Reverse the list to shut down each controller in the
-        # reverse order they were started in
+        # Stop each controller type in the reverse order they were started in,
+        # and wait for each type to finish before stopping the next type
         for each_controller in list(reversed(self.cont_types)):
-            controller_running[each_controller] = []
-            for cont_id in self.controller[each_controller]:
+            stopping = []
+            for cont_id, controller in list(self.controller[each_controller].items()):
                 try:
-                    if self.controller[each_controller][cont_id].is_running():
-                        self.controller[each_controller][cont_id].stop_controller()
-                        controller_running[each_controller].append(cont_id)
+                    if controller.is_alive():
+                        controller.stop_controller()
+                        stopping.append((cont_id, controller))
                 except Exception as err:
                     self.logger.info(f"{each_controller} controller {cont_id} thread had an issue stopping: {err}")
-            time.sleep(2.5)  # Give time for each controller type to stop before stopping the next type
 
-        for each_controller in list(reversed(self.cont_types)):
-            for cont_id in controller_running[each_controller]:
+            for cont_id, controller in stopping:
                 try:
-                    self.controller[each_controller][cont_id].join()
+                    controller.join(timeout=CONTROLLER_STOP_TIMEOUT_SEC)
+                    if controller.is_alive():
+                        self.logger.warning(
+                            f"{each_controller} controller {cont_id} didn't stop within "
+                            f"{CONTROLLER_STOP_TIMEOUT_SEC} seconds")
                 except Exception as err:
                     self.logger.info(f"{each_controller} controller {cont_id} thread had an issue being joined: {err}")
             self.logger.info(f"All {each_controller} controllers stopped")
