@@ -9,6 +9,7 @@ All Controllers should inherit from this class and overwrite methods that raise
 NotImplementedErrors
 """
 import logging
+import threading
 import time
 import timeit
 
@@ -31,6 +32,11 @@ class AbstractController(AbstractBaseController):
         self.sample_rate = 0.25
         self.unique_id = unique_id
         self.ready = ready
+
+        # Set when the controller is told to stop. A stop can arrive while
+        # the controller is still starting, before running is set to True,
+        # so this is checked when startup finishes.
+        self.stop_requested = threading.Event()
 
         logger_name = f"{name}"
         if self.unique_id:
@@ -66,12 +72,36 @@ class AbstractController(AbstractBaseController):
     # End functions the user typically overwrites
     #
 
+    def mark_ready(self):
+        """
+        Mark the controller as running, then tell the daemon it is ready.
+
+        running is set before ready, so the daemon never sees a controller
+        that is ready but not yet running. If a stop was requested during
+        startup, the controller stays stopped.
+        """
+        self.running = not self.stop_requested.is_set()
+        self.ready.set()
+
+    def mark_failed(self):
+        """Mark the controller as not running, then tell the daemon it is done starting."""
+        self.running = False
+        self.ready.set()
+
     def run(self):
         try:
             try:
                 self.initialize_variables()
             except Exception as except_msg:
                 self.logger.exception(f"initialize_variables() Exception: {except_msg}")
+                if not self.ready.is_set():
+                    # Don't leave the daemon waiting for a controller that failed to start
+                    self.mark_failed()
+
+            if not self.ready.is_set():
+                self.logger.warning(
+                    "initialize_variables() returned without signaling ready. Marking ready now.")
+                self.mark_ready()
 
             dur = (timeit.default_timer() - self.thread_startup_timer) * 1000
             self.logger.info(f"Activated in {dur:.1f} ms")
@@ -102,6 +132,7 @@ class AbstractController(AbstractBaseController):
         return self.running
 
     def stop_controller(self):
+        self.stop_requested.set()
         self.thread_shutdown_timer = timeit.default_timer()
         self.pre_stop()
         self.running = False

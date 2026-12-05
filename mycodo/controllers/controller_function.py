@@ -107,11 +107,9 @@ class FunctionController(AbstractController, threading.Thread):
             if function_loaded:
                 self.run_function = function_loaded.CustomModule(self.function)
 
-            self.ready.set()
-            self.running = True
+            self.mark_ready()
         else:
-            self.ready.set()
-            self.running = False
+            self.mark_failed()
             self.logger.error(f"'{self.device}' is not a valid device type. Deactivating controller.")
             return
 

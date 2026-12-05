@@ -1,4 +1,4 @@
-## 8.17.0 (Unreleased)
+## 8.17.0 (2026.08.02)
 
 This release has several updates that allow Mycodo to be installed and run on Debian Trixie (13) and Raspberry Pi OS Trixie (13). These operating system versions use Python 3.11 by default. If you are using an older operating system, you may not be able to upgrade to this version if you don't have at least Python 3.11, or some Python packages may not be able to upgrade properly. If you are using an older operating system and older Python version, it is recommended to stay on your current version of Mycodo that is compatible with your OS.
 
@@ -33,10 +33,13 @@ sudo service mycodoflask restart
  - Fix OpenWeather One Call API endpoint to use v3.0 ([#1429](https://github.com/kizniche/Mycodo/pull/1429))
  - Fix apt update not being run before installing apt packages dependencies
  - Fix camera library for different OS releases ([#1487](https://github.com/kizniche/Mycodo/pull/1487))
+ - Fix incorrectly configured logrotate
 
 ### Features
 
  - Add API endpoints: /log and /dependency ([#1430](https://github.com/kizniche/Mycodo/issues/1430))
+ - Add ability to update (overwrite) a custom Function module without deleting it
+ - Add ability to update (overwrite) a custom Widget module without deleting it
  - Add Input: ENS160 ([#1434](https://github.com/kizniche/Mycodo/pull/1434))
  - Add Output: Waveshare 8-Channel Raspberry Pi Relay Board B ([#1434](https://github.com/kizniche/Mycodo/pull/1434))
  - Add Function: Camera: rpicam ([#1487](https://github.com/kizniche/Mycodo/pull/1487))

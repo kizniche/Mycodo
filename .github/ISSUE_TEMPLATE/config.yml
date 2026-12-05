@@ -1,5 +1,17 @@
 blank_issues_enabled: false
 contact_links:
+  - name: Feature or module request
+    url: https://github.com/kizniche/Mycodo/discussions/categories/ideas
+    about: Suggest a new feature or support for new hardware in Discussions.
+  - name: Question or help
+    url: https://github.com/kizniche/Mycodo/discussions/categories/q-a
+    about: Ask questions and get help with setup in Discussions.
+  - name: Forum
+    url: https://forum.radicaldiy.com
+    about: Community forum for Mycodo and related projects.
   - name: Mycodo Manual
     url: https://kizniche.github.io/Mycodo
-    about: All the information related to Mycodo
+    about: Documentation for installing, configuring and using Mycodo.
+  - name: Report a security vulnerability
+    url: https://github.com/kizniche/Mycodo/security/advisories/new
+    about: Please report security issues privately, not as a public issue.

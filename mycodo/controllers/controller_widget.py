@@ -67,8 +67,7 @@ class WidgetController(AbstractController, threading.Thread):
         except Exception:
             self.logger.exception("Problem initializing widgets")
 
-        self.ready.set()
-        self.running = True
+        self.mark_ready()
 
     def loop(self):
         for each_unique_id in self.widget_ready:
