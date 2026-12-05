@@ -224,8 +224,7 @@ class PIDController(AbstractController, threading.Thread):
 
         self.logger.info(f"PID Settings: {self.pid_parameters_str()}")
 
-        self.ready.set()
-        self.running = True
+        self.mark_ready()
 
         return "success"
 
@@ -960,6 +959,7 @@ class PIDController(AbstractController, threading.Thread):
         return return_dict
 
     def stop_controller(self, ended_normally=True, deactivate_pid=False):
+        self.stop_requested.set()
         self.thread_shutdown_timer = timeit.default_timer()
         self.running = False
 

@@ -311,12 +311,10 @@ class InputController(AbstractController, threading.Thread):
 
             if input_loaded:
                 self.measure_input = input_loaded.InputModule(self.input_dev)
-            self.ready.set()
-            self.running = True
+            self.mark_ready()
         else:
             self.device_recognized = False
-            self.ready.set()
-            self.running = False
+            self.mark_failed()
             self.logger.error(f"'{self.device}' is not a valid device type. Deactivating controller.")
             return
 

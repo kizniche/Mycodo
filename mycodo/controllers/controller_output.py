@@ -76,8 +76,7 @@ class OutputController(AbstractController, threading.Thread):
             self.all_outputs_initialize(outputs)
             self.logger.debug("Outputs Initialized")
 
-            self.ready.set()
-            self.running = True
+            self.mark_ready()
         except Exception:
             self.logger.exception("Problem initializing outputs")
 
