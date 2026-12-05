@@ -9,7 +9,7 @@ from importlib import import_module
 from io import StringIO
 
 import flask_login
-from flask import (Response, flash, jsonify, redirect, send_file,
+from flask import (Response, abort, flash, jsonify, redirect, send_file,
                    send_from_directory, url_for)
 from flask.blueprints import Blueprint
 from flask_babel import gettext
@@ -151,6 +151,7 @@ def send_note_attachment(filename):
                 return send_file(file_path, as_attachment=True)
         except Exception:
             logger.exception("Send note attachment")
+    abort(404)
 
 
 @blueprint.route('/camera/<unique_id>/<img_type>/<filename>')

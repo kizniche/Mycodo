@@ -122,7 +122,7 @@ class CameraGetLastImage(Resource):
         try:
             if filename and filename in files:
                 path_file = os.path.join(path, filename)
-                if os.path.abspath(path_file).startswith(path):
+                if os.path.realpath(path_file).startswith(os.path.realpath(path) + os.sep):
                     return send_file(path_file, mimetype='image/jpeg')
 
             return abort(500)
