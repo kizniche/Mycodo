@@ -10,6 +10,7 @@ env/
 /mycodo/flask_session/
 /flask_session/
 *.db
+!/mycodo/tests/software_tests/fixtures/*.db
 *.pem
 *.bak
 .upgrade

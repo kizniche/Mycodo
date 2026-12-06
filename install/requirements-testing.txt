@@ -6,3 +6,5 @@ pytest-xdist==3.8.0
 factory_boy==3.3.3
 webtest==3.0.7
 ruff==0.17.6
+pytest-cov==7.1.0
+coverage==7.17.4
