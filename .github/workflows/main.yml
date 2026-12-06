@@ -71,3 +71,13 @@ jobs:
           done
       - name: Compile mycodo_wrapper with warnings as errors
         run: gcc -Wall -Wextra -Werror -o /tmp/mycodo_wrapper mycodo/scripts/mycodo_wrapper.c
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install ruff
+        run: pip install "$(grep '^ruff==' install/requirements-testing.txt)"
+      - name: Check for Python errors with ruff (syntax errors, undefined names)
+        run: ruff check --select E9,F63,F7,F82 .
+      - name: Report other ruff findings (does not fail the build)
+        run: ruff check --exit-zero --statistics .
