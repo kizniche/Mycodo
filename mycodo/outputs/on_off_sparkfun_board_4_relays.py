@@ -206,5 +206,4 @@ class OutputModule(AbstractOutput):
                     self.output_switch("on", output_channel=channel)
                 elif self.options_channels['state_shutdown'][channel] == 0:
                     self.output_switch("off", output_channel=channel)
-            self.logger.debug(f"List sent to device: {dict_states}")
         self.running = False

@@ -335,7 +335,7 @@ class InputModule(AbstractInput):
             cmd_return = self.atlas_device.build_string(self.atlas_device.query(write_cmd))
             self.logger.info(f"Command returned: {cmd_return}")
             val_return = self.atlas_device.build_string(self.atlas_device.query('T,?'))
-            self.logger.info(f"Stored temperature value: {slope_return}")
+            self.logger.info(f"Stored temperature value: {val_return}")
             return f"Command: {write_cmd}, Returned: {cmd_return}, Stored Temp: {val_return}"
         except Exception as err:
             self.logger.exception("Exception compensating temperature")

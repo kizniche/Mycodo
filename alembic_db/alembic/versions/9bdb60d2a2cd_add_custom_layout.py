@@ -14,6 +14,7 @@ from alembic_db.alembic_post_utils import write_revision_post_alembic
 
 from alembic import op
 import sqlalchemy as sa
+from sqlalchemy.dialects.mysql import LONGTEXT
 
 
 # revision identifiers, used by Alembic.

@@ -83,9 +83,9 @@ class SHT31Delegate(DefaultDelegate):
                     # logging data transmission done for all datatypes
                     self.loggingReadout = False
                     for dataType, enabled in self.enabledNotifications.items():
-                        if dataType is 'Temp' and not enabled:
+                        if dataType == 'Temp' and not enabled:
                             self.parent.setTemperatureNotification(False)
-                        elif dataType is 'Humi' and not enabled:
+                        elif dataType == 'Humi' and not enabled:
                             self.parent.setHumidityNotification(False)
 
             if self.enabledNotifications[typeData]:
