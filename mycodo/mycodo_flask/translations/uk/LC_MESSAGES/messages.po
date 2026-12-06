@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Mycodo 8.15.0\n"
 "Report-Msgid-Bugs-To: mycodo@kylegabriel.com\n"
-"POT-Creation-Date: 2026-12-05 22:34-0500\n"
+"POT-Creation-Date: 2026-12-06 14:32-0500\n"
 "PO-Revision-Date: 2024-10-16 17:32+0000\n"
 "Last-Translator: Kyle Gabriel <kyletgabriel@gmail.com>\n"
 "Language-Team: Ukrainian <https://translate.kylegabriel.com/projects/mycodo/"
@@ -613,11 +613,19 @@ msgstr "Мікрограм на кубічний метр"
 msgid "Microtesla"
 msgstr "Мікротесла"
 
-#: config_devices_units.py:560
+#: config_devices_units.py:554
+msgid "Ultraviolet"
+msgstr ""
+
+#: config_devices_units.py:563
+msgid "Visible"
+msgstr ""
+
+#: config_devices_units.py:566
 msgid "Volt"
 msgstr "Вольт."
 
-#: config_devices_units.py:563
+#: config_devices_units.py:569
 msgid "Watt"
 msgstr "Ватт"
 
@@ -742,14 +750,12 @@ msgstr "Створити"
 msgid "Custom"
 msgstr "Нестандартний"
 
-#: config_translations.py:50 config_translations_docs.py:56
-#: mycodo_flask/templates/settings/general.html:58
+#: config_translations.py:50 mycodo_flask/templates/settings/general.html:58
 #: mycodo_flask/templates/settings/general.html:69
 msgid "Dashboard"
 msgstr "Дашборд"
 
-#: config_translations.py:52 config_translations_docs.py:52
-#: mycodo_flask/templates/layout.html:193
+#: config_translations.py:52 mycodo_flask/templates/layout.html:193
 #: mycodo_flask/templates/layout_default.html:193
 msgid "Data"
 msgstr "Дані"
@@ -2007,350 +2013,6 @@ msgstr ""
 #: mycodo_flask/forms/forms_pid.py:253 mycodo_flask/forms/forms_pid.py:261
 msgid "Lower"
 msgstr ""
-
-#: config_translations_docs.py:11
-msgid "Mycodo Environmental Monitoring and Regulation System"
-msgstr "Система екологічного моніторингу та регулювання Mycodo"
-
-#: config_translations_docs.py:12
-msgid ""
-"Mycodo is open source software designed to run on the [Raspberry Pi](https://"
-"en.wikipedia.org/wiki/Raspberry_Pi) and other single-board computers (SBCs). "
-"It couples inputs and outputs in interesting ways to sense and manipulate "
-"the environment."
-msgstr ""
-"Mycodo - це програмне забезпечення з відкритим вихідним кодом, призначене "
-"для роботи на [Raspberry Pi] (https://en.wikipedia.org/wiki/Raspberry_Pi) та "
-"інших одноплатних комп'ютерах (SBC). Воно поєднує входи та виходи у цікавий "
-"спосіб, щоб сприймати та керувати навколишнім середовищем."
-
-#: config_translations_docs.py:14
-msgid "Information"
-msgstr "Інформація"
-
-#: config_translations_docs.py:15
-msgid ""
-"See the [README](https://github.com/kizniche/Mycodo#uses) for features, "
-"projects using Mycodo, screenshots, and other information."
-msgstr ""
-"Дивіться [README] (https://github.com/kizniche/Mycodo#uses) для ознайомлення "
-"з можливостями, проектами з використанням Mycodo, скріншотами та іншою "
-"інформацією."
-
-#: config_translations_docs.py:17
-msgid "Prerequisites"
-msgstr "Передумови"
-
-#: config_translations_docs.py:18
-msgid ""
-"Single-board computer (Recommended: [Raspberry Pi](https://"
-"www.raspberrypi.org/), any version: Zero, 1, 2, 3, or 4)"
-msgstr ""
-"Одноплатний комп'ютер (Рекомендовано: [Raspberry Pi] (https://"
-"www.raspberrypi.org/), будь-яка версія: Zero, 1, 2, 3 або 4)"
-
-#: config_translations_docs.py:19
-msgid "Debian-based operating system"
-msgstr "Операційна система на основі Debian"
-
-#: config_translations_docs.py:20
-msgid "An active internet connection"
-msgstr "Активне підключення до Інтернету"
-
-#: config_translations_docs.py:22
-#: mycodo_flask/templates/admin/dependencies_install.html:21
-msgid "Install"
-msgstr ""
-
-#: config_translations_docs.py:23
-msgid ""
-"Once booted and logged in, run the following command to initiate the Mycodo "
-"install:"
-msgstr ""
-"Після завантаження і входу в систему запустіть наступну команду, щоб "
-"ініціювати встановлення Mycodo:"
-
-#: config_translations_docs.py:24
-msgid ""
-"After installation, open a web browser to the SBC's IP address and you will "
-"be prompted to create an Admin user and login."
-msgstr ""
-"Після встановлення відкрийте веб-браузер за IP-адресою SBC, і вам буде "
-"запропоновано створити користувача Admin та увійти в систему."
-
-#: config_translations_docs.py:26
-msgid "Support"
-msgstr "Підтримка"
-
-#: config_translations_docs.py:27 mycodo_flask/templates/layout.html:249
-#: mycodo_flask/templates/layout_default.html:249
-msgid "Discussion Forum"
-msgstr "Дискусійний форум"
-
-#: config_translations_docs.py:28
-msgid "Frequently Asked Questions"
-msgstr "Поширені запитання"
-
-#: config_translations_docs.py:30 mycodo_flask/templates/layout.html:252
-#: mycodo_flask/templates/layout_default.html:252
-msgid "Donate"
-msgstr "Пожертвувати"
-
-#: config_translations_docs.py:31
-msgid "Become a Sponsor"
-msgstr "Стати спонсором"
-
-#: config_translations_docs.py:32
-msgid "Other Methods"
-msgstr "Інші методи"
-
-#: config_translations_docs.py:36
-msgid ""
-"Mycodo is an open-source environmental monitoring and regulation system that "
-"was built to run on single-board computers, specifically the [Raspberry Pi]"
-"(https://en.wikipedia.org/wiki/Raspberry_Pi)."
-msgstr ""
-"Mycodo - це система моніторингу та регулювання навколишнього середовища з "
-"відкритим вихідним кодом, яка була створена для роботи на одноплатних "
-"комп'ютерах, зокрема на [Raspberry Pi] (https://en.wikipedia.org/wiki/"
-"Raspberry_Pi)."
-
-#: config_translations_docs.py:37
-msgid ""
-"Originally developed for cultivating edible mushrooms, Mycodo has grown to "
-"do much more. The system consists of two parts, a backend (daemon) and a "
-"frontend (web server). The backend performs tasks such as acquiring "
-"measurements from sensors and devices and coordinating a diverse set of "
-"responses to those measurements, including the ability to modulate outputs "
-"(switch relays, generate PWM signals, operate pumps, switch wireless "
-"outlets, publish/subscribe to MQTT, among others), regulate environmental "
-"conditions with PID control, schedule timers, capture photos and stream "
-"video, trigger actions when measurements meet certain conditions, and more. "
-"The frontend hosts a web interface that enables viewing and configuration "
-"from any browser-enabled device."
-msgstr ""
-"Спочатку розроблена для вирощування їстівних грибів, Mycodo розширила свої "
-"можливості. Система складається з двох частин: серверної частини (демона) та "
-"інтерфейсу (веб-сервера). Бекенд виконує такі завдання, як збір вимірювань з "
-"датчиків і пристроїв та координація різноманітних реакцій на ці вимірювання, "
-"включаючи можливість модулювати виходи (перемикати реле, генерувати PWM-"
-"сигнали, керувати насосами, перемикати бездротові розетки, публікувати/"
-"підписуватися на MQTT тощо), регулювати умови навколишнього середовища за "
-"допомогою PID-регулятора, планувати таймери, робити фотографії та "
-"транслювати відео, запускати дії, коли вимірювання відповідають певним "
-"умовам, та багато іншого. Фронтенд містить веб-інтерфейс, який дозволяє "
-"переглядати та конфігурувати з будь-якого пристрою з підтримкою браузера."
-
-#: config_translations_docs.py:38
-msgid ""
-"There are a number of different uses for Mycodo. Some users simply store "
-"sensor measurements to monitor conditions remotely, others regulate the "
-"environmental conditions of a physical space, while others capture motion-"
-"activated or time-lapse photography, among other uses."
-msgstr ""
-"Mycodo можна використовувати по-різному. Деякі користувачі просто зберігають "
-"вимірювання датчиків для віддаленого моніторингу умов, інші регулюють умови "
-"навколишнього середовища у фізичному просторі, а треті роблять активовану "
-"рухом або сповільнену фотозйомку, серед іншого."
-
-#: config_translations_docs.py:39
-msgid ""
-"Input controllers acquire measurements and store them in the InfluxDB time "
-"series database. Measurements typically come from sensors, but may also be "
-"configured to use the return value of Linux Bash or Python commands, or math "
-"equations, making this a very dynamic system for acquiring and generating "
-"data."
-msgstr ""
-
-#: config_translations_docs.py:40
-msgid ""
-"Output controllers produce changes to the general input/output (GPIO) pins "
-"or may be configured to execute Linux Bash or Python commands, enabling a "
-"variety of potential uses. There are a few different types of outputs: "
-"simple switching of GPIO pins (HIGH/LOW), generating pulse-width modulated "
-"(PWM) signals, controlling peristaltic pumps, MQTT publishing, and more."
-msgstr ""
-
-#: config_translations_docs.py:41
-msgid ""
-"When Inputs and Outputs are combined, Function controllers may be used to "
-"create feedback loops that uses the Output device to modulate an "
-"environmental condition the Input measures. Certain Inputs may be coupled "
-"with certain Outputs to create a variety of different control and regulation "
-"applications. Beyond simple regulation, Methods may be used to create a "
-"changing setpoint over time, enabling such things as thermal cyclers, reflow "
-"ovens, environmental simulation for terrariums, food and beverage "
-"fermentation or curing, and cooking food ([sous-vide](https://"
-"en.wikipedia.org/wiki/Sous-vide)), to name a few."
-msgstr ""
-
-#: config_translations_docs.py:42
-msgid ""
-"Triggers can be set to activate events based on specific dates and times, "
-"according to durations of time, or the sunrise/sunset at a specific latitude "
-"and longitude."
-msgstr ""
-"Тригери можна налаштувати на активацію подій на основі певних дат і часу, "
-"відповідно до тривалості часу або сходу/заходу сонця на певній широті та "
-"довготі."
-
-#: config_translations_docs.py:43
-msgid ""
-"Mycodo has been translated to several languages. By default, the language of "
-"the browser will determine which language is used, but may be overridden in "
-"the General Settings, on the `[Gear Icon] -> Configure -> General` page. If "
-"you find an issue and would like to correct a translation or would like to "
-"add another language, this can be done at [https://translate.kylegabriel.com]"
-"(https://translate.kylegabriel.com/engage/mycodo/)."
-msgstr ""
-"Mycodo перекладено кількома мовами. За замовчуванням, мова браузера "
-"визначає, яка мова буде використовуватися, але це можна змінити в Загальних "
-"налаштуваннях на сторінці `[Іконка шестерні] -> Налаштування -> Загальні`. "
-"Якщо ви виявили проблему і хочете виправити переклад або додати іншу мову, "
-"це можна зробити на [https://translate.kylegabriel.com](https://"
-"translate.kylegabriel.com/engage/mycodo/)."
-
-#: config_translations_docs.py:47 mycodo_flask/templates/layout.html:195
-#: mycodo_flask/templates/layout_default.html:195
-#: mycodo_flask/templates/pages/live.html:3
-#: mycodo_flask/templates/pages/live.html:5
-#: mycodo_flask/templates/settings/general.html:59
-#: mycodo_flask/templates/settings/general.html:70
-msgid "Live Measurements"
-msgstr "Виміри в реальному часі"
-
-#: config_translations_docs.py:48
-msgid ""
-"The `Live Measurements` page is the first page a user sees after logging in "
-"to Mycodo. It will display the current measurements being acquired from "
-"Input and Function controllers. If there is nothing displayed on the `Live` "
-"page, ensure an Input or Function controller is both configured correctly "
-"and activated. Data will be automatically updated on the page from the "
-"measurement database."
-msgstr ""
-"Сторінка \"Виміри в реальному часі\" - це перша сторінка, яку бачить "
-"користувач після входу в Mycodo. На ній відображаються поточні вимірювання, "
-"отримані від контролерів входів та функцій. Якщо на сторінці `Live` нічого "
-"не відображається, переконайтеся, що вхідний або функціональний контролер "
-"правильно сконфігурований і активований. Дані будуть автоматично "
-"оновлюватися на сторінці з бази даних вимірювань."
-
-#: config_translations_docs.py:50 mycodo_flask/templates/layout.html:196
-#: mycodo_flask/templates/layout_default.html:196
-#: mycodo_flask/templates/pages/graph-async.html:3
-#: mycodo_flask/templates/pages/graph-async.html:26
-msgid "Asynchronous Graphs"
-msgstr ""
-
-#: config_translations_docs.py:51
-msgid "Page"
-msgstr "Сторінка"
-
-#: config_translations_docs.py:53
-msgid ""
-"A graphical data display that is useful for viewing data sets spanning "
-"relatively long periods of time (weeks/months/years), which could be very "
-"data- and processor-intensive to view as a Synchronous Graph. Select a time "
-"frame and data will be loaded from that time span, if it exists. The first "
-"view will be of the entire selected data set. For every view/zoom, 700 data "
-"points will be loaded. If there are more than 700 data points recorded for "
-"the time span selected, 700 points will be created from an averaging of the "
-"points in that time span. This enables much less data to be used to navigate "
-"a large data set. For instance, 4 months of data may be 10 megabytes if all "
-"of it were downloaded. However, when viewing a 4 month span, it's not "
-"possible to see every data point of that 10 megabytes, and aggregating of "
-"points is inevitable. With asynchronous loading of data, you only download "
-"what you see. So, instead of downloading 10 megabytes every graph load, only "
-"~50kb will be downloaded until a new zoom level is selected, at which time "
-"only another ~50kb is downloaded."
-msgstr ""
-
-#: config_translations_docs.py:54
-msgid ""
-"Graphs require measurements, therefore at least one Input/Output/Function/"
-"etc. needs to be added and activated in order to display data."
-msgstr ""
-"Графіки вимагають вимірювань, тому для відображення даних необхідно додати "
-"та активувати принаймні один вхід/вихід/функцію тощо."
-
-#: config_translations_docs.py:57
-msgid ""
-"The dashboard can be used for both viewing data and manipulating the system, "
-"thanks to the numerous dashboard widgets available. Multiple dashboards can "
-"be created as well as locked to prevent changing the arrangement."
-msgstr ""
-
-#: config_translations_docs.py:59
-#: mycodo_flask/templates/layout-settings.html:38
-msgid "Widgets"
-msgstr "Віджети"
-
-#: config_translations_docs.py:60
-msgid ""
-"Widgets are elements on the Dashboard that have a number of uses, such as "
-"viewing data (charts, indicators, gauges, etc.) or interacting with the "
-"system (manipulate outputs, change PWM duty cycle, querying or modifying a "
-"database, etc.). Widgets can be easily rearranged and resized by dragging "
-"and dropping. For a full list of supported Widgets, see [Supported Widgets]"
-"(Supported-Widgets.md)."
-msgstr ""
-
-#: config_translations_docs.py:62
-msgid "Custom Widgets"
-msgstr "Кастомні віджети"
-
-#: config_translations_docs.py:63
-msgid ""
-"There is a Custom Widget import system in Mycodo that allows user-created "
-"Widgets to be used in the Mycodo system. Custom Widgets can be uploaded on "
-"the `[Gear Icon] -> Configure -> Custom Widgets` page. After import, they "
-"will be available to use on the `Setup -> Widget` page."
-msgstr ""
-"У Mycodo існує система імпорту кастомних віджетів, яка дозволяє "
-"використовувати створені користувачем віджети в системі Mycodo. Кастомні "
-"віджети можна завантажити на сторінці `[Іконка шестерні] -> Налаштування -> "
-"Кастомні віджети`. Після імпорту вони будуть доступні для використання на "
-"сторінці `Налаштування -> Віджет`."
-
-#: config_translations_docs.py:64
-msgid ""
-"If you develop a working module, please consider [creating a new GitHub "
-"issue](https://github.com/kizniche/Mycodo/issues/new?"
-"assignees=&labels=&template=feature-request.md&title=New%20Module) or pull "
-"request, and it may be included in the built-in set."
-msgstr ""
-"Якщо ви розробляєте робочий модуль, будь ласка, розгляньте можливість "
-"[створення нового питання GitHub](https://github.com/kizniche/Mycodo/issues/"
-"new?assignees=&labels=&template=feature-request.md&title=New%20Module) або "
-"пуд реквест, і він може бути включений до вбудованого набору."
-
-#: config_translations_docs.py:65
-msgid ""
-"Open any of the built-in Widget modules located in the directory [Mycodo/"
-"mycodo/widgets](https://github.com/kizniche/Mycodo/tree/master/mycodo/"
-"widgets/) for examples of the proper formatting. There are also example "
-"Custom Widgets in the directory [Mycodo/mycodo/widgets/examples](https://"
-"github.com/kizniche/Mycodo/tree/master/mycodo/widgets/examples)."
-msgstr ""
-"Відкрийте будь-який з вбудованих модулів віджетів, розташованих у каталозі "
-"[Mycodo/mycodo/widgets](https://github.com/kizniche/Mycodo/tree/master/"
-"mycodo/widgets/), щоб побачити приклади правильного форматування. Приклади "
-"користувацьких віджетів також можна знайти в каталозі [Mycodo/mycodo/widgets/"
-"examples](https://github.com/kizniche/Mycodo/tree/master/mycodo/widgets/"
-"examples)."
-
-#: config_translations_docs.py:66
-msgid ""
-"Creating a custom widget module often requires specific placement and "
-"execution of Javascript. Several variables were created in each module to "
-"address this, and follow the following brief structure of the dashboard page "
-"that would be generated with multiple widgets being displayed."
-msgstr ""
-"Створення кастомного модуля віджетів часто вимагає специфічного розміщення "
-"та виконання Javascript. Для вирішення цієї проблеми в кожному модулі було "
-"створено кілька змінних, які відповідають наведеній нижче короткій структурі "
-"сторінки інформаційної панелі, яка буде згенерована при відображенні "
-"декількох віджетів."
 
 #: actions/camera_capture_photo.py:16
 msgid "Capture Photo"
@@ -4512,6 +4174,10 @@ msgstr ""
 msgid "Functions"
 msgstr "Функції"
 
+#: mycodo_flask/templates/layout-settings.html:38
+msgid "Widgets"
+msgstr "Віджети"
+
 #: mycodo_flask/templates/layout-settings.html:39
 #: mycodo_flask/templates/pages/data_options/input_options.html:49
 #: mycodo_flask/templates/pages/function_options/custom_function_options.html:43
@@ -4568,6 +4234,22 @@ msgstr "Не вдається перевірити стан демона"
 msgid "No Connection"
 msgstr "Немає зв'язку"
 
+#: mycodo_flask/templates/layout.html:195
+#: mycodo_flask/templates/layout_default.html:195
+#: mycodo_flask/templates/pages/live.html:3
+#: mycodo_flask/templates/pages/live.html:5
+#: mycodo_flask/templates/settings/general.html:59
+#: mycodo_flask/templates/settings/general.html:70
+msgid "Live Measurements"
+msgstr "Виміри в реальному часі"
+
+#: mycodo_flask/templates/layout.html:196
+#: mycodo_flask/templates/layout_default.html:196
+#: mycodo_flask/templates/pages/graph-async.html:3
+#: mycodo_flask/templates/pages/graph-async.html:26
+msgid "Asynchronous Graphs"
+msgstr ""
+
 #: mycodo_flask/templates/layout.html:198
 #: mycodo_flask/templates/layout_default.html:198
 msgid "Dashboards"
@@ -4621,6 +4303,11 @@ msgstr "Mycodo на Github"
 msgid "Submit an Issue"
 msgstr ""
 
+#: mycodo_flask/templates/layout.html:249
+#: mycodo_flask/templates/layout_default.html:249
+msgid "Discussion Forum"
+msgstr "Дискусійний форум"
+
 #: mycodo_flask/templates/layout.html:250
 #: mycodo_flask/templates/layout_default.html:250
 msgid "Edit Translations"
@@ -4630,6 +4317,11 @@ msgstr "Редагувати переклади"
 #: mycodo_flask/templates/layout_default.html:251
 msgid "Changelog"
 msgstr "Журнал змін"
+
+#: mycodo_flask/templates/layout.html:252
+#: mycodo_flask/templates/layout_default.html:252
+msgid "Donate"
+msgstr "Пожертвувати"
 
 #: mycodo_flask/templates/layout.html:259
 #: mycodo_flask/templates/layout_default.html:259
@@ -4788,6 +4480,10 @@ msgstr ""
 "бути вимкнені. Це зроблено для прискорення процесу інсталяції. На цій "
 "сторінці можна визначити, які залежності встановлено, а також можливість "
 "встановити залежності, які наразі не встановлено."
+
+#: mycodo_flask/templates/admin/dependencies_install.html:21
+msgid "Install"
+msgstr ""
 
 #: mycodo_flask/templates/admin/statistics.html:6
 msgid "Statistics"
@@ -7040,3 +6736,220 @@ msgstr "Код Python (при оновленні)"
 #: widgets/widget_python_code.py:212
 msgid "Python code to execute every dashboard/widget refresh"
 msgstr "Код на Python для виконання кожного оновлення дашборду/віджету"
+
+#~ msgid "Mycodo Environmental Monitoring and Regulation System"
+#~ msgstr "Система екологічного моніторингу та регулювання Mycodo"
+
+#~ msgid ""
+#~ "Mycodo is open source software designed to run on the [Raspberry Pi]"
+#~ "(https://en.wikipedia.org/wiki/Raspberry_Pi) and other single-board "
+#~ "computers (SBCs). It couples inputs and outputs in interesting ways to "
+#~ "sense and manipulate the environment."
+#~ msgstr ""
+#~ "Mycodo - це програмне забезпечення з відкритим вихідним кодом, призначене "
+#~ "для роботи на [Raspberry Pi] (https://en.wikipedia.org/wiki/Raspberry_Pi) "
+#~ "та інших одноплатних комп'ютерах (SBC). Воно поєднує входи та виходи у "
+#~ "цікавий спосіб, щоб сприймати та керувати навколишнім середовищем."
+
+#~ msgid "Information"
+#~ msgstr "Інформація"
+
+#~ msgid ""
+#~ "See the [README](https://github.com/kizniche/Mycodo#uses) for features, "
+#~ "projects using Mycodo, screenshots, and other information."
+#~ msgstr ""
+#~ "Дивіться [README] (https://github.com/kizniche/Mycodo#uses) для "
+#~ "ознайомлення з можливостями, проектами з використанням Mycodo, "
+#~ "скріншотами та іншою інформацією."
+
+#~ msgid "Prerequisites"
+#~ msgstr "Передумови"
+
+#~ msgid ""
+#~ "Single-board computer (Recommended: [Raspberry Pi](https://"
+#~ "www.raspberrypi.org/), any version: Zero, 1, 2, 3, or 4)"
+#~ msgstr ""
+#~ "Одноплатний комп'ютер (Рекомендовано: [Raspberry Pi] (https://"
+#~ "www.raspberrypi.org/), будь-яка версія: Zero, 1, 2, 3 або 4)"
+
+#~ msgid "Debian-based operating system"
+#~ msgstr "Операційна система на основі Debian"
+
+#~ msgid "An active internet connection"
+#~ msgstr "Активне підключення до Інтернету"
+
+#~ msgid ""
+#~ "Once booted and logged in, run the following command to initiate the "
+#~ "Mycodo install:"
+#~ msgstr ""
+#~ "Після завантаження і входу в систему запустіть наступну команду, щоб "
+#~ "ініціювати встановлення Mycodo:"
+
+#~ msgid ""
+#~ "After installation, open a web browser to the SBC's IP address and you "
+#~ "will be prompted to create an Admin user and login."
+#~ msgstr ""
+#~ "Після встановлення відкрийте веб-браузер за IP-адресою SBC, і вам буде "
+#~ "запропоновано створити користувача Admin та увійти в систему."
+
+#~ msgid "Support"
+#~ msgstr "Підтримка"
+
+#~ msgid "Frequently Asked Questions"
+#~ msgstr "Поширені запитання"
+
+#~ msgid "Become a Sponsor"
+#~ msgstr "Стати спонсором"
+
+#~ msgid "Other Methods"
+#~ msgstr "Інші методи"
+
+#~ msgid ""
+#~ "Mycodo is an open-source environmental monitoring and regulation system "
+#~ "that was built to run on single-board computers, specifically the "
+#~ "[Raspberry Pi](https://en.wikipedia.org/wiki/Raspberry_Pi)."
+#~ msgstr ""
+#~ "Mycodo - це система моніторингу та регулювання навколишнього середовища з "
+#~ "відкритим вихідним кодом, яка була створена для роботи на одноплатних "
+#~ "комп'ютерах, зокрема на [Raspberry Pi] (https://en.wikipedia.org/wiki/"
+#~ "Raspberry_Pi)."
+
+#~ msgid ""
+#~ "Originally developed for cultivating edible mushrooms, Mycodo has grown "
+#~ "to do much more. The system consists of two parts, a backend (daemon) and "
+#~ "a frontend (web server). The backend performs tasks such as acquiring "
+#~ "measurements from sensors and devices and coordinating a diverse set of "
+#~ "responses to those measurements, including the ability to modulate "
+#~ "outputs (switch relays, generate PWM signals, operate pumps, switch "
+#~ "wireless outlets, publish/subscribe to MQTT, among others), regulate "
+#~ "environmental conditions with PID control, schedule timers, capture "
+#~ "photos and stream video, trigger actions when measurements meet certain "
+#~ "conditions, and more. The frontend hosts a web interface that enables "
+#~ "viewing and configuration from any browser-enabled device."
+#~ msgstr ""
+#~ "Спочатку розроблена для вирощування їстівних грибів, Mycodo розширила "
+#~ "свої можливості. Система складається з двох частин: серверної частини "
+#~ "(демона) та інтерфейсу (веб-сервера). Бекенд виконує такі завдання, як "
+#~ "збір вимірювань з датчиків і пристроїв та координація різноманітних "
+#~ "реакцій на ці вимірювання, включаючи можливість модулювати виходи "
+#~ "(перемикати реле, генерувати PWM-сигнали, керувати насосами, перемикати "
+#~ "бездротові розетки, публікувати/підписуватися на MQTT тощо), регулювати "
+#~ "умови навколишнього середовища за допомогою PID-регулятора, планувати "
+#~ "таймери, робити фотографії та транслювати відео, запускати дії, коли "
+#~ "вимірювання відповідають певним умовам, та багато іншого. Фронтенд "
+#~ "містить веб-інтерфейс, який дозволяє переглядати та конфігурувати з будь-"
+#~ "якого пристрою з підтримкою браузера."
+
+#~ msgid ""
+#~ "There are a number of different uses for Mycodo. Some users simply store "
+#~ "sensor measurements to monitor conditions remotely, others regulate the "
+#~ "environmental conditions of a physical space, while others capture motion-"
+#~ "activated or time-lapse photography, among other uses."
+#~ msgstr ""
+#~ "Mycodo можна використовувати по-різному. Деякі користувачі просто "
+#~ "зберігають вимірювання датчиків для віддаленого моніторингу умов, інші "
+#~ "регулюють умови навколишнього середовища у фізичному просторі, а треті "
+#~ "роблять активовану рухом або сповільнену фотозйомку, серед іншого."
+
+#~ msgid ""
+#~ "Triggers can be set to activate events based on specific dates and times, "
+#~ "according to durations of time, or the sunrise/sunset at a specific "
+#~ "latitude and longitude."
+#~ msgstr ""
+#~ "Тригери можна налаштувати на активацію подій на основі певних дат і часу, "
+#~ "відповідно до тривалості часу або сходу/заходу сонця на певній широті та "
+#~ "довготі."
+
+#~ msgid ""
+#~ "Mycodo has been translated to several languages. By default, the language "
+#~ "of the browser will determine which language is used, but may be "
+#~ "overridden in the General Settings, on the `[Gear Icon] -> Configure -> "
+#~ "General` page. If you find an issue and would like to correct a "
+#~ "translation or would like to add another language, this can be done at "
+#~ "[https://translate.kylegabriel.com](https://translate.kylegabriel.com/"
+#~ "engage/mycodo/)."
+#~ msgstr ""
+#~ "Mycodo перекладено кількома мовами. За замовчуванням, мова браузера "
+#~ "визначає, яка мова буде використовуватися, але це можна змінити в "
+#~ "Загальних налаштуваннях на сторінці `[Іконка шестерні] -> Налаштування -> "
+#~ "Загальні`. Якщо ви виявили проблему і хочете виправити переклад або "
+#~ "додати іншу мову, це можна зробити на [https://translate.kylegabriel.com]"
+#~ "(https://translate.kylegabriel.com/engage/mycodo/)."
+
+#~ msgid ""
+#~ "The `Live Measurements` page is the first page a user sees after logging "
+#~ "in to Mycodo. It will display the current measurements being acquired "
+#~ "from Input and Function controllers. If there is nothing displayed on the "
+#~ "`Live` page, ensure an Input or Function controller is both configured "
+#~ "correctly and activated. Data will be automatically updated on the page "
+#~ "from the measurement database."
+#~ msgstr ""
+#~ "Сторінка \"Виміри в реальному часі\" - це перша сторінка, яку бачить "
+#~ "користувач після входу в Mycodo. На ній відображаються поточні "
+#~ "вимірювання, отримані від контролерів входів та функцій. Якщо на сторінці "
+#~ "`Live` нічого не відображається, переконайтеся, що вхідний або "
+#~ "функціональний контролер правильно сконфігурований і активований. Дані "
+#~ "будуть автоматично оновлюватися на сторінці з бази даних вимірювань."
+
+#~ msgid "Page"
+#~ msgstr "Сторінка"
+
+#~ msgid ""
+#~ "Graphs require measurements, therefore at least one Input/Output/Function/"
+#~ "etc. needs to be added and activated in order to display data."
+#~ msgstr ""
+#~ "Графіки вимагають вимірювань, тому для відображення даних необхідно "
+#~ "додати та активувати принаймні один вхід/вихід/функцію тощо."
+
+#~ msgid "Custom Widgets"
+#~ msgstr "Кастомні віджети"
+
+#~ msgid ""
+#~ "There is a Custom Widget import system in Mycodo that allows user-created "
+#~ "Widgets to be used in the Mycodo system. Custom Widgets can be uploaded "
+#~ "on the `[Gear Icon] -> Configure -> Custom Widgets` page. After import, "
+#~ "they will be available to use on the `Setup -> Widget` page."
+#~ msgstr ""
+#~ "У Mycodo існує система імпорту кастомних віджетів, яка дозволяє "
+#~ "використовувати створені користувачем віджети в системі Mycodo. Кастомні "
+#~ "віджети можна завантажити на сторінці `[Іконка шестерні] -> Налаштування "
+#~ "-> Кастомні віджети`. Після імпорту вони будуть доступні для використання "
+#~ "на сторінці `Налаштування -> Віджет`."
+
+#~ msgid ""
+#~ "If you develop a working module, please consider [creating a new GitHub "
+#~ "issue](https://github.com/kizniche/Mycodo/issues/new?"
+#~ "assignees=&labels=&template=feature-request.md&title=New%20Module) or "
+#~ "pull request, and it may be included in the built-in set."
+#~ msgstr ""
+#~ "Якщо ви розробляєте робочий модуль, будь ласка, розгляньте можливість "
+#~ "[створення нового питання GitHub](https://github.com/kizniche/Mycodo/"
+#~ "issues/new?assignees=&labels=&template=feature-"
+#~ "request.md&title=New%20Module) або пуд реквест, і він може бути включений "
+#~ "до вбудованого набору."
+
+#~ msgid ""
+#~ "Open any of the built-in Widget modules located in the directory [Mycodo/"
+#~ "mycodo/widgets](https://github.com/kizniche/Mycodo/tree/master/mycodo/"
+#~ "widgets/) for examples of the proper formatting. There are also example "
+#~ "Custom Widgets in the directory [Mycodo/mycodo/widgets/examples](https://"
+#~ "github.com/kizniche/Mycodo/tree/master/mycodo/widgets/examples)."
+#~ msgstr ""
+#~ "Відкрийте будь-який з вбудованих модулів віджетів, розташованих у "
+#~ "каталозі [Mycodo/mycodo/widgets](https://github.com/kizniche/Mycodo/tree/"
+#~ "master/mycodo/widgets/), щоб побачити приклади правильного форматування. "
+#~ "Приклади користувацьких віджетів також можна знайти в каталозі [Mycodo/"
+#~ "mycodo/widgets/examples](https://github.com/kizniche/Mycodo/tree/master/"
+#~ "mycodo/widgets/examples)."
+
+#~ msgid ""
+#~ "Creating a custom widget module often requires specific placement and "
+#~ "execution of Javascript. Several variables were created in each module to "
+#~ "address this, and follow the following brief structure of the dashboard "
+#~ "page that would be generated with multiple widgets being displayed."
+#~ msgstr ""
+#~ "Створення кастомного модуля віджетів часто вимагає специфічного "
+#~ "розміщення та виконання Javascript. Для вирішення цієї проблеми в кожному "
+#~ "модулі було створено кілька змінних, які відповідають наведеній нижче "
+#~ "короткій структурі сторінки інформаційної панелі, яка буде згенерована "
+#~ "при відображенні декількох віджетів."
