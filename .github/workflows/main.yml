@@ -39,7 +39,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Set up Python 3.11
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.11'
           cache: pip
@@ -72,7 +72,7 @@ jobs:
       - name: Compile mycodo_wrapper with warnings as errors
         run: gcc -Wall -Wextra -Werror -o /tmp/mycodo_wrapper mycodo/scripts/mycodo_wrapper.c
       - name: Set up Python 3.11
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.11'
       - name: Install ruff
