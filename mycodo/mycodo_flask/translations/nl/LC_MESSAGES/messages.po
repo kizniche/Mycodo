@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Mycodo1 8.11.0\n"
 "Report-Msgid-Bugs-To: mycodo@kylegabriel.com\n"
-"POT-Creation-Date: 2026-08-02 20:39-0400\n"
+"POT-Creation-Date: 2026-12-05 22:34-0500\n"
 "PO-Revision-Date: 2024-10-16 17:32+0000\n"
 "Last-Translator: Kyle Gabriel <kyletgabriel@gmail.com>\n"
 "Language: nl\n"
@@ -17,7 +17,7 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=utf-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"Generated-By: Babel 2.17.0\n"
+"Generated-By: Babel 2.19.0\n"
 
 #: config_devices_units.py:13 config_devices_units.py:17
 #: config_devices_units.py:21 config_devices_units.py:25
@@ -3223,23 +3223,23 @@ msgstr "Tijd"
 msgid "City"
 msgstr "Stad"
 
-#: mycodo_flask/app.py:250
+#: mycodo_flask/app.py:266
 msgid "Please log in to access this page"
 msgstr "Log alstublieft in om toegang te krijgen tot deze pagina"
 
-#: mycodo_flask/routes_admin.py:90
+#: mycodo_flask/routes_admin.py:94
 msgid "Backup in progress"
 msgstr "Backup wordt uitgevoerd"
 
-#: mycodo_flask/routes_admin.py:149
+#: mycodo_flask/routes_admin.py:158
 msgid "Deletion of backup in progress"
 msgstr "Wissen van back-up bezig"
 
-#: mycodo_flask/routes_admin.py:162
+#: mycodo_flask/routes_admin.py:171
 msgid "Restore in progress"
 msgstr "Bezig met herstellen"
 
-#: mycodo_flask/routes_admin.py:511
+#: mycodo_flask/routes_admin.py:520
 msgid ""
 "There was an error encountered during the upgrade process. Check the "
 "upgrade log for details."
@@ -3247,19 +3247,19 @@ msgstr ""
 "Er is een fout opgetreden tijdens het upgradeproces. Controleer het "
 "upgrade-log voor meer informatie."
 
-#: mycodo_flask/routes_admin.py:596
+#: mycodo_flask/routes_admin.py:605
 msgid "The upgrade (from master branch) has started"
 msgstr "De upgrade (van de mastertak) is gestart"
 
-#: mycodo_flask/routes_admin.py:614
+#: mycodo_flask/routes_admin.py:623
 msgid "The upgrade has started"
 msgstr "De upgrade is gestart"
 
-#: mycodo_flask/routes_admin.py:635
+#: mycodo_flask/routes_admin.py:644
 msgid "The major version upgrade has started"
 msgstr "De belangrijkste versie-upgrade is gestart"
 
-#: mycodo_flask/routes_admin.py:638
+#: mycodo_flask/routes_admin.py:647
 msgid "You cannot upgrade if an upgrade is not available"
 msgstr "U kunt niet upgraden als er geen upgrade beschikbaar is"
 
@@ -3323,19 +3323,19 @@ msgstr ""
 msgid "Successfully logged out"
 msgstr "Succesvol afgemeld"
 
-#: mycodo_flask/routes_general.py:855
+#: mycodo_flask/routes_general.py:856
 msgid "System rebooting in 10 seconds"
 msgstr "Systeem opnieuw opstarten binnen 10 seconden"
 
-#: mycodo_flask/routes_general.py:857
+#: mycodo_flask/routes_general.py:858
 msgid "System shutting down in 10 seconds"
 msgstr "Systeem wordt na 10 seconden afgesloten"
 
-#: mycodo_flask/routes_general.py:859
+#: mycodo_flask/routes_general.py:860
 msgid "Command to restart the daemon sent"
 msgstr "Commando om de verzonden daemon opnieuw te starten"
 
-#: mycodo_flask/routes_general.py:861
+#: mycodo_flask/routes_general.py:862
 #, fuzzy
 msgid "Frontend reloading in 10 seconds"
 msgstr "Systeem opnieuw opstarten binnen 10 seconden"
