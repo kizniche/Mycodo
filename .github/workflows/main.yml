@@ -37,9 +37,9 @@ jobs:
           --health-timeout 5s
           --health-retries 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Set up Python 3.11
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.11'
           cache: pip
@@ -62,7 +62,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Check upgrade and install scripts
         run: |
           for script in install/setup.sh mycodo/scripts/upgrade_download.sh mycodo/scripts/upgrade_install.sh mycodo/scripts/upgrade_post.sh mycodo/scripts/upgrade_commands.sh; do
@@ -72,7 +72,7 @@ jobs:
       - name: Compile mycodo_wrapper with warnings as errors
         run: gcc -Wall -Wextra -Werror -o /tmp/mycodo_wrapper mycodo/scripts/mycodo_wrapper.c
       - name: Set up Python 3.11
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.11'
       - name: Install ruff
