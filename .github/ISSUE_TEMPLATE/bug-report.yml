@@ -33,7 +33,7 @@ body:
     id: mycodo-version
     attributes:
       label: Mycodo version
-      placeholder: "8.17.0"
+      placeholder: "8.18.0"
     validations:
       required: true
 

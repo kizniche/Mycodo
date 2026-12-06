@@ -1,4 +1,4 @@
-## 8.18.0 (Unreleased)
+## 8.18.0 (2026.12.05)
 
 This release fixes several bugs, improves security, and makes upgrades safer. Upgrades now check for Python 3.11 or newer and enough free disk space before changing anything, and restore the previous version if a critical step fails.
 
