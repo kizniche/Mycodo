@@ -62,4 +62,4 @@ jobs:
           sudo bash mycodo/scripts/generate_manual_api.sh
       - name: Test with pytest
         run: |
-          cd mycodo && ../env/bin/pytest -W ignore::DeprecationWarning -s tests/software_tests
+          cd mycodo && ../env/bin/pytest -W ignore::DeprecationWarning -n auto --dist loadgroup --durations=15 tests/software_tests

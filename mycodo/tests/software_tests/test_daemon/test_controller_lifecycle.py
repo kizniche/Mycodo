@@ -18,6 +18,10 @@ from mycodo.controllers.base_controller import AbstractController
 
 CONT_ID = "1a2b3c4d-0000-0000-0000-000000000000"
 
+# These tests depend on timing and share the FakeController class settings,
+# so keep them on one worker when tests run in parallel.
+pytestmark = pytest.mark.xdist_group("daemon_lifecycle")
+
 
 class FakeController(AbstractController, threading.Thread):
     """Controller that starts slowly (init_delay) and counts its loops."""
