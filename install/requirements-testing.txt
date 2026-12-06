@@ -1,5 +1,5 @@
 # Testing
-testfixtures==11.0.0
+testfixtures==12.5.0
 mock==5.2.0
 pytest==9.2.0
 pytest-xdist==3.8.0
