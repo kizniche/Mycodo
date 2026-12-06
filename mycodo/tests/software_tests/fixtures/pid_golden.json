@@ -1,0 +1,1909 @@
+{
+ "band_both": [
+  {
+   "control_variable": 2.2,
+   "measurement": 22,
+   "output_calls": [
+    [
+     "output_on",
+     [
+      "raise_output"
+     ],
+     {
+      "amount": 2.2,
+      "min_off": 0,
+      "output_channel": 0,
+      "output_type": "sec"
+     }
+    ]
+   ],
+   "written": [
+    "pid_values",
+    [
+     "s",
+     "duration_time",
+     6,
+     2.2
+    ]
+   ]
+  },
+  {
+   "control_variable": 0.8,
+   "measurement": 23,
+   "output_calls": [
+    [
+     "output_on",
+     [
+      "raise_output"
+     ],
+     {
+      "amount": 0.8,
+      "min_off": 0,
+      "output_channel": 0,
+      "output_type": "sec"
+     }
+    ]
+   ],
+   "written": [
+    "pid_values",
+    [
+     "s",
+     "duration_time",
+     6,
+     0.8
+    ]
+   ]
+  },
+  {
+   "control_variable": 0.8,
+   "measurement": 25,
+   "output_calls": [
+    [
+     "output_on",
+     [
+      "raise_output"
+     ],
+     {
+      "amount": 0.8,
+      "min_off": 0,
+      "output_channel": 0,
+      "output_type": "sec"
+     }
+    ]
+   ],
+   "written": [
+    "pid_values",
+    [
+     "s",
+     "duration_time",
+     6,
+     0.8
+    ]
+   ]
+  },
+  {
+   "control_variable": 0.8,
+   "measurement": 25.5,
+   "output_calls": [
+    [
+     "output_on",
+     [
+      "raise_output"
+     ],
+     {
+      "amount": 0.8,
+      "min_off": 0,
+      "output_channel": 0,
+      "output_type": "sec"
+     }
+    ]
+   ],
+   "written": [
+    "pid_values",
+    [
+     "s",
+     "duration_time",
+     6,
+     0.8
+    ]
+   ]
+  },
+  {
+   "control_variable": -1.6,
+   "measurement": 27,
+   "output_calls": [
+    [
+     "output_on",
+     [
+      "lower_output"
+     ],
+     {
+      "amount": 1.6,
+      "min_off": 0,
+      "output_channel": 1,
+      "output_type": "sec"
+     }
+    ]
+   ],
+   "written": [
+    "pid_values",
+    [
+     "s",
+     "duration_time",
+     6,
+     1.6
+    ]
+   ]
+  },
+  {
+   "control_variable": -1.6,
+   "measurement": 25,
+   "output_calls": [
+    [
+     "output_on",
+     [
+      "lower_output"
+     ],
+     {
+      "amount": 1.6,
+      "min_off": 0,
+      "output_channel": 1,
+      "output_type": "sec"
+     }
+    ]
+   ],
+   "written": [
+    "pid_values",
+    [
+     "s",
+     "duration_time",
+     6,
+     1.6
+    ]
+   ]
+  }
+ ],
+ "both_on_off": [
+  {
+   "control_variable": 5.0,
+   "measurement": 20,
+   "output_calls": [
+    [
+     "output_on",
+     [
+      "raise_output"
+     ],
+     {
+      "amount": 5.0,
+      "min_off": 0,
+      "output_channel": 0,
+      "output_type": "sec"
+     }
+    ]
+   ],
+   "written": [
+    "pid_values",
+    [
+     "s",
+     "duration_time",
+     6,
+     5.0
+    ]
+   ]
+  },
+  {
+   "control_variable": -5.0,
+   "measurement": 30,
+   "output_calls": [
+    [
+     "output_on",
+     [
+      "lower_output"
+     ],
+     {
+      "amount": 5.0,
+      "min_off": 0,
+      "output_channel": 1,
+      "output_type": "sec"
+     }
+    ]
+   ],
+   "written": [
+    "pid_values",
+    [
+     "s",
+     "duration_time",
+     6,
+     5.0
+    ]
+   ]
+  },
+  {
+   "control_variable": 0.0,
+   "measurement": 25,
+   "output_calls": [],
+   "written": [
+    "pid_values"
+   ]
+  },
+  {
+   "control_variable": 1.0,
+   "measurement": 24,
+   "output_calls": [
+    [
+     "output_on",
+     [
+      "raise_output"
+     ],
+     {
+      "amount": 1.0,
+      "min_off": 0,
+      "output_channel": 0,
+      "output_type": "sec"
+     }
+    ]
+   ],
+   "written": [
+    "pid_values",
+    [
+     "s",
+     "duration_time",
+     6,
+     1.0
+    ]
+   ]
+  }
+ ],
+ "held": [
+  {
+   "control_variable": 7.5,
+   "measurement": 20,
+   "output_calls": [
+    [
+     "output_on",
+     [
+      "raise_output"
+     ],
+     {
+      "amount": 7.5,
+      "min_off": 0,
+      "output_channel": 0,
+      "output_type": "sec"
+     }
+    ]
+   ],
+   "written": [
+    "pid_values",
+    [
+     "s",
+     "duration_time",
+     6,
+     7.5
+    ]
+   ]
+  },
+  {
+   "control_variable": 7.0,
+   "measurement": 22,
+   "output_calls": [
+    [
+     "output_on",
+     [
+      "raise_output"
+     ],
+     {
+      "amount": 7.0,
+      "min_off": 0,
+      "output_channel": 0,
+      "output_type": "sec"
+     }
+    ]
+   ],
+   "written": [
+    "pid_values",
+    [
+     "s",
+     "duration_time",
+     6,
+     7.0
+    ]
+   ]
+  },
+  {
+   "control_variable": 5.5,
+   "measurement": 24,
+   "output_calls": [
+    [
+     "output_on",
+     [
+      "raise_output"
+     ],
+     {
+      "amount": 5.5,
+      "min_off": 0,
+      "output_channel": 0,
+      "output_type": "sec"
+     }
+    ]
+   ],
+   "written": [
+    "pid_values",
+    [
+     "s",
+     "duration_time",
+     6,
+     5.5
+    ]
+   ]
+  }
+ ],
+ "lower_on_off": [
+  {
+   "control_variable": -5.0,
+   "measurement": 30,
+   "output_calls": [
+    [
+     "output_on",
+     [
+      "lower_output"
+     ],
+     {
+      "amount": 3,
+      "min_off": 5,
+      "output_channel": 1,
+      "output_type": "sec"
+     }
+    ]
+   ],
+   "written": [
+    "pid_values",
+    [
+     "s",
+     "duration_time",
+     6,
+     5.0
+    ]
+   ]
+  },
+  {
+   "control_variable": -1.0,
+   "measurement": 26,
+   "output_calls": [
+    [
+     "output_on",
+     [
+      "lower_output"
+     ],
+     {
+      "amount": 1.0,
+      "min_off": 5,
+      "output_channel": 1,
+      "output_type": "sec"
+     }
+    ]
+   ],
+   "written": [
+    "pid_values",
+    [
+     "s",
+     "duration_time",
+     6,
+     1.0
+    ]
+   ]
+  },
+  {
+   "control_variable": -0.5,
+   "measurement": 25.5,
+   "output_calls": [],
+   "written": [
+    "pid_values",
+    [
+     "s",
+     "duration_time",
+     6,
+     0.5
+    ]
+   ]
+  },
+  {
+   "control_variable": 0.0,
+   "measurement": 25,
+   "output_calls": [],
+   "written": [
+    "pid_values"
+   ]
+  },
+  {
+   "control_variable": 3.0,
+   "measurement": 22,
+   "output_calls": [],
+   "written": [
+    "pid_values"
+   ]
+  }
+ ],
+ "lower_pwm": [
+  {
+   "control_variable": -0.5,
+   "measurement": 25.5,
+   "output_calls": [
+    [
+     "output_on",
+     [
+      "lower_output"
+     ],
+     {
+      "amount": 20,
+      "output_channel": 1,
+      "output_type": "pwm"
+     }
+    ]
+   ],
+   "written": [
+    "pid_values",
+    [
+     "percent",
+     "duty_cycle",
+     7,
+     5.0
+    ]
+   ]
+  },
+  {
+   "control_variable": -5.0,
+   "measurement": 30,
+   "output_calls": [
+    [
+     "output_on",
+     [
+      "lower_output"
+     ],
+     {
+      "amount": 50.0,
+      "output_channel": 1,
+      "output_type": "pwm"
+     }
+    ]
+   ],
+   "written": [
+    "pid_values",
+    [
+     "percent",
+     "duty_cycle",
+     7,
+     50.0
+    ]
+   ]
+  },
+  {
+   "control_variable": -15.0,
+   "measurement": 40,
+   "output_calls": [
+    [
+     "output_on",
+     [
+      "lower_output"
+     ],
+     {
+      "amount": 80,
+      "output_channel": 1,
+      "output_type": "pwm"
+     }
+    ]
+   ],
+   "written": [
+    "pid_values",
+    [
+     "percent",
+     "duty_cycle",
+     7,
+     100.0
+    ]
+   ]
+  },
+  {
+   "control_variable": 1.0,
+   "measurement": 24,
+   "output_calls": [
+    [
+     "output_on",
+     [
+      "lower_output"
+     ],
+     {
+      "amount": 0,
+      "output_channel": 1,
+      "output_type": "pwm"
+     }
+    ]
+   ],
+   "written": [
+    "pid_values"
+   ]
+  }
+ ],
+ "lower_pwm_always_min": [
+  {
+   "control_variable": -5.0,
+   "measurement": 30,
+   "output_calls": [
+    [
+     "output_on",
+     [
+      "lower_output"
+     ],
+     {
+      "amount": 50.0,
+      "output_channel": 1,
+      "output_type": "pwm"
+     }
+    ]
+   ],
+   "written": [
+    "pid_values",
+    [
+     "percent",
+     "duty_cycle",
+     7,
+     50.0
+    ]
+   ]
+  },
+  {
+   "control_variable": 1.0,
+   "measurement": 24,
+   "output_calls": [],
+   "written": [
+    "pid_values"
+   ]
+  }
+ ],
+ "lower_pwm_send_negative": [
+  {
+   "control_variable": -5.0,
+   "measurement": 30,
+   "output_calls": [
+    [
+     "output_on",
+     [
+      "lower_output"
+     ],
+     {
+      "amount": -50.0,
+      "output_channel": 1,
+      "output_type": "pwm"
+     }
+    ]
+   ],
+   "written": [
+    "pid_values",
+    [
+     "percent",
+     "duty_cycle",
+     7,
+     50.0
+    ]
+   ]
+  },
+  {
+   "control_variable": -15.0,
+   "measurement": 40,
+   "output_calls": [
+    [
+     "output_on",
+     [
+      "lower_output"
+     ],
+     {
+      "amount": -100.0,
+      "output_channel": 1,
+      "output_type": "pwm"
+     }
+    ]
+   ],
+   "written": [
+    "pid_values",
+    [
+     "percent",
+     "duty_cycle",
+     7,
+     100.0
+    ]
+   ]
+  }
+ ],
+ "lower_pwm_store_negative": [
+  {
+   "control_variable": -5.0,
+   "measurement": 30,
+   "output_calls": [
+    [
+     "output_on",
+     [
+      "lower_output"
+     ],
+     {
+      "amount": 50.0,
+      "output_channel": 1,
+      "output_type": "pwm"
+     }
+    ]
+   ],
+   "written": [
+    "pid_values",
+    [
+     "percent",
+     "duty_cycle",
+     7,
+     -50.0
+    ]
+   ]
+  },
+  {
+   "control_variable": -15.0,
+   "measurement": 40,
+   "output_calls": [
+    [
+     "output_on",
+     [
+      "lower_output"
+     ],
+     {
+      "amount": 100.0,
+      "output_channel": 1,
+      "output_type": "pwm"
+     }
+    ]
+   ],
+   "written": [
+    "pid_values",
+    [
+     "percent",
+     "duty_cycle",
+     7,
+     -100.0
+    ]
+   ]
+  }
+ ],
+ "lower_value": [
+  {
+   "control_variable": -0.5,
+   "measurement": 25.5,
+   "output_calls": [],
+   "written": [
+    "pid_values",
+    [
+     "none",
+     "unitless",
+     9,
+     0.5
+    ]
+   ]
+  },
+  {
+   "control_variable": -2.0,
+   "measurement": 27,
+   "output_calls": [
+    [
+     "output_on",
+     [
+      "lower_output"
+     ],
+     {
+      "amount": -2.0,
+      "min_off": 0,
+      "output_channel": 1,
+      "output_type": "value"
+     }
+    ]
+   ],
+   "written": [
+    "pid_values",
+    [
+     "none",
+     "unitless",
+     9,
+     2.0
+    ]
+   ]
+  },
+  {
+   "control_variable": -5.0,
+   "measurement": 30,
+   "output_calls": [
+    [
+     "output_on",
+     [
+      "lower_output"
+     ],
+     {
+      "amount": -3,
+      "min_off": 0,
+      "output_channel": 1,
+      "output_type": "value"
+     }
+    ]
+   ],
+   "written": [
+    "pid_values",
+    [
+     "none",
+     "unitless",
+     9,
+     5.0
+    ]
+   ]
+  }
+ ],
+ "lower_volume": [
+  {
+   "control_variable": -0.5,
+   "measurement": 25.5,
+   "output_calls": [],
+   "written": [
+    "pid_values",
+    [
+     "ml",
+     "volume",
+     8,
+     -0.5
+    ]
+   ]
+  },
+  {
+   "control_variable": -2.0,
+   "measurement": 27,
+   "output_calls": [
+    [
+     "output_on",
+     [
+      "lower_output"
+     ],
+     {
+      "amount": 2.0,
+      "min_off": 0,
+      "output_channel": 1,
+      "output_type": "vol"
+     }
+    ]
+   ],
+   "written": [
+    "pid_values",
+    [
+     "ml",
+     "volume",
+     8,
+     -2.0
+    ]
+   ]
+  },
+  {
+   "control_variable": -5.0,
+   "measurement": 30,
+   "output_calls": [
+    [
+     "output_on",
+     [
+      "lower_output"
+     ],
+     {
+      "amount": 3,
+      "min_off": 0,
+      "output_channel": 1,
+      "output_type": "vol"
+     }
+    ]
+   ],
+   "written": [
+    "pid_values",
+    [
+     "ml",
+     "volume",
+     8,
+     -5.0
+    ]
+   ]
+  }
+ ],
+ "math_band_both": [
+  {
+   "D": 0.0,
+   "I": 0.2,
+   "P": 2.0,
+   "control_variable": 2.2,
+   "error": 2,
+   "integrator": 2.0,
+   "measurement": 22,
+   "returned": null,
+   "setpoint_band": 24
+  },
+  {
+   "D": -0.5,
+   "I": 0.3,
+   "P": 1.0,
+   "control_variable": 0.8,
+   "error": 1,
+   "integrator": 3.0,
+   "measurement": 23,
+   "returned": null,
+   "setpoint_band": 24
+  },
+  {
+   "D": -0.5,
+   "I": 0.3,
+   "P": 1.0,
+   "control_variable": 0.8,
+   "error": 1,
+   "integrator": 3.0,
+   "measurement": 25,
+   "returned": 0,
+   "setpoint_band": null
+  },
+  {
+   "D": -0.5,
+   "I": 0.3,
+   "P": 1.0,
+   "control_variable": 0.8,
+   "error": 1,
+   "integrator": 3.0,
+   "measurement": 25.5,
+   "returned": 0,
+   "setpoint_band": null
+  },
+  {
+   "D": -0.5,
+   "I": -0.1,
+   "P": -1.0,
+   "control_variable": -1.6,
+   "error": -1,
+   "integrator": -1.0,
+   "measurement": 27,
+   "returned": null,
+   "setpoint_band": 26
+  },
+  {
+   "D": -0.5,
+   "I": -0.1,
+   "P": -1.0,
+   "control_variable": -1.6,
+   "error": -1,
+   "integrator": -1.0,
+   "measurement": 25,
+   "returned": 0,
+   "setpoint_band": null
+  },
+  {
+   "D": 0.5,
+   "I": 0.1,
+   "P": 1.0,
+   "control_variable": 1.6,
+   "error": 1,
+   "integrator": 1.0,
+   "measurement": 23,
+   "returned": null,
+   "setpoint_band": 24
+  }
+ ],
+ "math_band_lower": [
+  {
+   "D": 0.0,
+   "I": -0.4,
+   "P": -4.0,
+   "control_variable": -4.4,
+   "error": -4,
+   "integrator": -4.0,
+   "measurement": 28,
+   "returned": null,
+   "setpoint_band": 24
+  },
+  {
+   "D": 0.0,
+   "I": -0.4,
+   "P": 0.0,
+   "control_variable": -0.4,
+   "error": 0.0,
+   "integrator": -4.0,
+   "measurement": 25.5,
+   "returned": null,
+   "setpoint_band": 25.5
+  },
+  {
+   "D": 0.0,
+   "I": -0.4,
+   "P": 0.0,
+   "control_variable": -0.4,
+   "error": 0.0,
+   "integrator": -4.0,
+   "measurement": 24.5,
+   "returned": null,
+   "setpoint_band": 24.5
+  },
+  {
+   "D": 0.0,
+   "I": 0.0,
+   "P": 4.0,
+   "control_variable": 4.0,
+   "error": 4,
+   "integrator": 0.0,
+   "measurement": 22,
+   "returned": null,
+   "setpoint_band": 26
+  },
+  {
+   "D": 0.0,
+   "I": -0.4,
+   "P": -4.0,
+   "control_variable": -4.4,
+   "error": -4,
+   "integrator": -4.0,
+   "measurement": 28,
+   "returned": null,
+   "setpoint_band": 24
+  }
+ ],
+ "math_band_raise": [
+  {
+   "D": 0.0,
+   "I": 0.4,
+   "P": 4.0,
+   "control_variable": 4.4,
+   "error": 4,
+   "integrator": 4.0,
+   "measurement": 22,
+   "returned": null,
+   "setpoint_band": 26
+  },
+  {
+   "D": 0.0,
+   "I": 0.4,
+   "P": 0.0,
+   "control_variable": 0.4,
+   "error": 0.0,
+   "integrator": 4.0,
+   "measurement": 24.5,
+   "returned": null,
+   "setpoint_band": 24.5
+  },
+  {
+   "D": 0.0,
+   "I": 0.4,
+   "P": 0.0,
+   "control_variable": 0.4,
+   "error": 0.0,
+   "integrator": 4.0,
+   "measurement": 25.5,
+   "returned": null,
+   "setpoint_band": 25.5
+  },
+  {
+   "D": 0.0,
+   "I": 0.1,
+   "P": -3.0,
+   "control_variable": -2.9,
+   "error": -3,
+   "integrator": 1.0,
+   "measurement": 27,
+   "returned": null,
+   "setpoint_band": 24
+  },
+  {
+   "D": 0.0,
+   "I": 0.5,
+   "P": 4.0,
+   "control_variable": 4.5,
+   "error": 4,
+   "integrator": 5.0,
+   "measurement": 22,
+   "returned": null,
+   "setpoint_band": 26
+  }
+ ],
+ "math_integrator_limits": [
+  {
+   "D": 0.0,
+   "I": 5.0,
+   "P": 15.0,
+   "control_variable": 20.0,
+   "error": 15,
+   "integrator": 5,
+   "measurement": 10,
+   "returned": null,
+   "setpoint_band": null
+  },
+  {
+   "D": 0.0,
+   "I": 5.0,
+   "P": 15.0,
+   "control_variable": 20.0,
+   "error": 15,
+   "integrator": 5,
+   "measurement": 10,
+   "returned": null,
+   "setpoint_band": null
+  },
+  {
+   "D": 0.0,
+   "I": 5.0,
+   "P": 15.0,
+   "control_variable": 20.0,
+   "error": 15,
+   "integrator": 5,
+   "measurement": 10,
+   "returned": null,
+   "setpoint_band": null
+  },
+  {
+   "D": 0.0,
+   "I": -5.0,
+   "P": -15.0,
+   "control_variable": -20.0,
+   "error": -15,
+   "integrator": -5,
+   "measurement": 40,
+   "returned": null,
+   "setpoint_band": null
+  },
+  {
+   "D": 0.0,
+   "I": -5.0,
+   "P": -15.0,
+   "control_variable": -20.0,
+   "error": -15,
+   "integrator": -5,
+   "measurement": 40,
+   "returned": null,
+   "setpoint_band": null
+  },
+  {
+   "D": 0.0,
+   "I": -5.0,
+   "P": -15.0,
+   "control_variable": -20.0,
+   "error": -15,
+   "integrator": -5,
+   "measurement": 40,
+   "returned": null,
+   "setpoint_band": null
+  },
+  {
+   "D": 0.0,
+   "I": -5.0,
+   "P": -15.0,
+   "control_variable": -20.0,
+   "error": -15,
+   "integrator": -5,
+   "measurement": 40,
+   "returned": null,
+   "setpoint_band": null
+  }
+ ],
+ "math_p_only": [
+  {
+   "D": 0.0,
+   "I": 0.0,
+   "P": 5.0,
+   "control_variable": 5.0,
+   "error": 5,
+   "integrator": 5.0,
+   "measurement": 20,
+   "returned": null,
+   "setpoint_band": null
+  },
+  {
+   "D": 0.0,
+   "I": 0.0,
+   "P": 3.0,
+   "control_variable": 3.0,
+   "error": 3,
+   "integrator": 8.0,
+   "measurement": 22,
+   "returned": null,
+   "setpoint_band": null
+  },
+  {
+   "D": 0.0,
+   "I": 0.0,
+   "P": 1.0,
+   "control_variable": 1.0,
+   "error": 1,
+   "integrator": 9.0,
+   "measurement": 24,
+   "returned": null,
+   "setpoint_band": null
+  },
+  {
+   "D": 0.0,
+   "I": 0.0,
+   "P": 0.0,
+   "control_variable": 0.0,
+   "error": 0,
+   "integrator": 9.0,
+   "measurement": 25,
+   "returned": null,
+   "setpoint_band": null
+  },
+  {
+   "D": 0.0,
+   "I": 0.0,
+   "P": -1.0,
+   "control_variable": -1.0,
+   "error": -1,
+   "integrator": 8.0,
+   "measurement": 26,
+   "returned": null,
+   "setpoint_band": null
+  },
+  {
+   "D": 0.0,
+   "I": 0.0,
+   "P": -5.0,
+   "control_variable": -5.0,
+   "error": -5,
+   "integrator": 3.0,
+   "measurement": 30,
+   "returned": null,
+   "setpoint_band": null
+  }
+ ],
+ "math_pid": [
+  {
+   "D": 0.0,
+   "I": 2.5,
+   "P": 10.0,
+   "control_variable": 12.5,
+   "error": 5,
+   "integrator": 5.0,
+   "measurement": 20,
+   "returned": null,
+   "setpoint_band": null
+  },
+  {
+   "D": -1.0,
+   "I": 4.5,
+   "P": 8.0,
+   "control_variable": 11.5,
+   "error": 4,
+   "integrator": 9.0,
+   "measurement": 21,
+   "returned": null,
+   "setpoint_band": null
+  },
+  {
+   "D": -2.0,
+   "I": 5.5,
+   "P": 4.0,
+   "control_variable": 7.5,
+   "error": 2,
+   "integrator": 11.0,
+   "measurement": 23,
+   "returned": null,
+   "setpoint_band": null
+  },
+  {
+   "D": -1.0,
+   "I": 6.0,
+   "P": 2.0,
+   "control_variable": 7.0,
+   "error": 1,
+   "integrator": 12.0,
+   "measurement": 24,
+   "returned": null,
+   "setpoint_band": null
+  },
+  {
+   "D": -1.0,
+   "I": 6.0,
+   "P": 0.0,
+   "control_variable": 5.0,
+   "error": 0,
+   "integrator": 12.0,
+   "measurement": 25,
+   "returned": null,
+   "setpoint_band": null
+  },
+  {
+   "D": -1.0,
+   "I": 5.5,
+   "P": -2.0,
+   "control_variable": 2.5,
+   "error": -1,
+   "integrator": 11.0,
+   "measurement": 26,
+   "returned": null,
+   "setpoint_band": null
+  },
+  {
+   "D": 1.0,
+   "I": 5.5,
+   "P": 0.0,
+   "control_variable": 6.5,
+   "error": 0,
+   "integrator": 11.0,
+   "measurement": 25,
+   "returned": null,
+   "setpoint_band": null
+  }
+ ],
+ "measurement_failed": [
+  {
+   "control_variable": 5.0,
+   "measurement": 20,
+   "output_calls": [
+    [
+     "output_on",
+     [
+      "raise_output"
+     ],
+     {
+      "amount": 5.0,
+      "min_off": 0,
+      "output_channel": 0,
+      "output_type": "sec"
+     }
+    ]
+   ],
+   "written": [
+    "pid_values",
+    [
+     "s",
+     "duration_time",
+     6,
+     5.0
+    ]
+   ]
+  },
+  {
+   "control_variable": 5.0,
+   "measurement": null,
+   "output_calls": [
+    [
+     "output_off",
+     [
+      "raise_output"
+     ],
+     {
+      "output_channel": 0
+     }
+    ],
+    [
+     "output_off",
+     [
+      "lower_output"
+     ],
+     {
+      "output_channel": 1
+     }
+    ]
+   ],
+   "written": []
+  },
+  {
+   "control_variable": -5.0,
+   "measurement": 30,
+   "output_calls": [
+    [
+     "output_on",
+     [
+      "lower_output"
+     ],
+     {
+      "amount": 5.0,
+      "min_off": 0,
+      "output_channel": 1,
+      "output_type": "sec"
+     }
+    ]
+   ],
+   "written": [
+    "pid_values",
+    [
+     "s",
+     "duration_time",
+     6,
+     5.0
+    ]
+   ]
+  }
+ ],
+ "not_activated": [
+  {
+   "control_variable": 0.0,
+   "measurement": 20,
+   "output_calls": [],
+   "written": []
+  },
+  {
+   "control_variable": 0.0,
+   "measurement": 30,
+   "output_calls": [],
+   "written": []
+  }
+ ],
+ "paused": [
+  {
+   "control_variable": 7.5,
+   "measurement": 20,
+   "output_calls": [],
+   "written": [
+    "pid_values"
+   ]
+  },
+  {
+   "control_variable": 7.0,
+   "measurement": 22,
+   "output_calls": [],
+   "written": [
+    "pid_values"
+   ]
+  },
+  {
+   "control_variable": 5.5,
+   "measurement": 24,
+   "output_calls": [],
+   "written": [
+    "pid_values"
+   ]
+  }
+ ],
+ "paused_and_held": [
+  {
+   "control_variable": 0.0,
+   "measurement": 20,
+   "output_calls": [
+    [
+     "output_off",
+     [
+      "raise_output"
+     ],
+     {
+      "output_channel": 0
+     }
+    ],
+    [
+     "output_off",
+     [
+      "lower_output"
+     ],
+     {
+      "output_channel": 1
+     }
+    ]
+   ],
+   "written": []
+  },
+  {
+   "control_variable": 0.0,
+   "measurement": 22,
+   "output_calls": [
+    [
+     "output_off",
+     [
+      "raise_output"
+     ],
+     {
+      "output_channel": 0
+     }
+    ],
+    [
+     "output_off",
+     [
+      "lower_output"
+     ],
+     {
+      "output_channel": 1
+     }
+    ]
+   ],
+   "written": []
+  },
+  {
+   "control_variable": 0.0,
+   "measurement": 24,
+   "output_calls": [
+    [
+     "output_off",
+     [
+      "raise_output"
+     ],
+     {
+      "output_channel": 0
+     }
+    ],
+    [
+     "output_off",
+     [
+      "lower_output"
+     ],
+     {
+      "output_channel": 1
+     }
+    ]
+   ],
+   "written": []
+  }
+ ],
+ "raise_on_off": [
+  {
+   "control_variable": 5.0,
+   "measurement": 20,
+   "output_calls": [
+    [
+     "output_on",
+     [
+      "raise_output"
+     ],
+     {
+      "amount": 3,
+      "min_off": 5,
+      "output_channel": 0,
+      "output_type": "sec"
+     }
+    ]
+   ],
+   "written": [
+    "pid_values",
+    [
+     "s",
+     "duration_time",
+     6,
+     5.0
+    ]
+   ]
+  },
+  {
+   "control_variable": 1.0,
+   "measurement": 24,
+   "output_calls": [
+    [
+     "output_on",
+     [
+      "raise_output"
+     ],
+     {
+      "amount": 1.0,
+      "min_off": 5,
+      "output_channel": 0,
+      "output_type": "sec"
+     }
+    ]
+   ],
+   "written": [
+    "pid_values",
+    [
+     "s",
+     "duration_time",
+     6,
+     1.0
+    ]
+   ]
+  },
+  {
+   "control_variable": 0.5,
+   "measurement": 24.5,
+   "output_calls": [],
+   "written": [
+    "pid_values",
+    [
+     "s",
+     "duration_time",
+     6,
+     0.5
+    ]
+   ]
+  },
+  {
+   "control_variable": 0.0,
+   "measurement": 25,
+   "output_calls": [],
+   "written": [
+    "pid_values"
+   ]
+  },
+  {
+   "control_variable": -2.0,
+   "measurement": 27,
+   "output_calls": [],
+   "written": [
+    "pid_values"
+   ]
+  }
+ ],
+ "raise_pwm": [
+  {
+   "control_variable": 1.0,
+   "measurement": 24,
+   "output_calls": [
+    [
+     "output_on",
+     [
+      "raise_output"
+     ],
+     {
+      "amount": 10.0,
+      "output_channel": 0,
+      "output_type": "pwm"
+     }
+    ]
+   ],
+   "written": [
+    "pid_values",
+    [
+     "percent",
+     "duty_cycle",
+     7,
+     10.0
+    ]
+   ]
+  },
+  {
+   "control_variable": 5.0,
+   "measurement": 20,
+   "output_calls": [
+    [
+     "output_on",
+     [
+      "raise_output"
+     ],
+     {
+      "amount": 50.0,
+      "output_channel": 0,
+      "output_type": "pwm"
+     }
+    ]
+   ],
+   "written": [
+    "pid_values",
+    [
+     "percent",
+     "duty_cycle",
+     7,
+     50.0
+    ]
+   ]
+  },
+  {
+   "control_variable": 15.0,
+   "measurement": 10,
+   "output_calls": [
+    [
+     "output_on",
+     [
+      "raise_output"
+     ],
+     {
+      "amount": 100.0,
+      "output_channel": 0,
+      "output_type": "pwm"
+     }
+    ]
+   ],
+   "written": [
+    "pid_values",
+    [
+     "percent",
+     "duty_cycle",
+     7,
+     100.0
+    ]
+   ]
+  },
+  {
+   "control_variable": 0.0,
+   "measurement": 25,
+   "output_calls": [
+    [
+     "output_on",
+     [
+      "raise_output"
+     ],
+     {
+      "amount": 0,
+      "output_channel": 0,
+      "output_type": "pwm"
+     }
+    ]
+   ],
+   "written": [
+    "pid_values"
+   ]
+  },
+  {
+   "control_variable": -1.0,
+   "measurement": 26,
+   "output_calls": [
+    [
+     "output_on",
+     [
+      "raise_output"
+     ],
+     {
+      "amount": 0,
+      "output_channel": 0,
+      "output_type": "pwm"
+     }
+    ]
+   ],
+   "written": [
+    "pid_values"
+   ]
+  }
+ ],
+ "raise_pwm_always_min": [
+  {
+   "control_variable": 5.0,
+   "measurement": 20,
+   "output_calls": [
+    [
+     "output_on",
+     [
+      "raise_output"
+     ],
+     {
+      "amount": 50.0,
+      "output_channel": 0,
+      "output_type": "pwm"
+     }
+    ]
+   ],
+   "written": [
+    "pid_values",
+    [
+     "percent",
+     "duty_cycle",
+     7,
+     50.0
+    ]
+   ]
+  },
+  {
+   "control_variable": -1.0,
+   "measurement": 26,
+   "output_calls": [],
+   "written": [
+    "pid_values"
+   ]
+  }
+ ],
+ "raise_pwm_min_max": [
+  {
+   "control_variable": 0.5,
+   "measurement": 24.5,
+   "output_calls": [
+    [
+     "output_on",
+     [
+      "raise_output"
+     ],
+     {
+      "amount": 20,
+      "output_channel": 0,
+      "output_type": "pwm"
+     }
+    ]
+   ],
+   "written": [
+    "pid_values",
+    [
+     "percent",
+     "duty_cycle",
+     7,
+     5.0
+    ]
+   ]
+  },
+  {
+   "control_variable": 5.0,
+   "measurement": 20,
+   "output_calls": [
+    [
+     "output_on",
+     [
+      "raise_output"
+     ],
+     {
+      "amount": 50.0,
+      "output_channel": 0,
+      "output_type": "pwm"
+     }
+    ]
+   ],
+   "written": [
+    "pid_values",
+    [
+     "percent",
+     "duty_cycle",
+     7,
+     50.0
+    ]
+   ]
+  },
+  {
+   "control_variable": 15.0,
+   "measurement": 10,
+   "output_calls": [
+    [
+     "output_on",
+     [
+      "raise_output"
+     ],
+     {
+      "amount": 80,
+      "output_channel": 0,
+      "output_type": "pwm"
+     }
+    ]
+   ],
+   "written": [
+    "pid_values",
+    [
+     "percent",
+     "duty_cycle",
+     7,
+     100.0
+    ]
+   ]
+  },
+  {
+   "control_variable": -1.0,
+   "measurement": 26,
+   "output_calls": [
+    [
+     "output_on",
+     [
+      "raise_output"
+     ],
+     {
+      "amount": 0,
+      "output_channel": 0,
+      "output_type": "pwm"
+     }
+    ]
+   ],
+   "written": [
+    "pid_values"
+   ]
+  }
+ ],
+ "raise_value": [
+  {
+   "control_variable": 0.5,
+   "measurement": 24.5,
+   "output_calls": [],
+   "written": [
+    "pid_values",
+    [
+     "none",
+     "unitless",
+     9,
+     0.5
+    ]
+   ]
+  },
+  {
+   "control_variable": 2.0,
+   "measurement": 23,
+   "output_calls": [
+    [
+     "output_on",
+     [
+      "raise_output"
+     ],
+     {
+      "amount": 2.0,
+      "min_off": 5,
+      "output_channel": 0,
+      "output_type": "value"
+     }
+    ]
+   ],
+   "written": [
+    "pid_values",
+    [
+     "none",
+     "unitless",
+     9,
+     2.0
+    ]
+   ]
+  },
+  {
+   "control_variable": 5.0,
+   "measurement": 20,
+   "output_calls": [
+    [
+     "output_on",
+     [
+      "raise_output"
+     ],
+     {
+      "amount": 3,
+      "min_off": 5,
+      "output_channel": 0,
+      "output_type": "value"
+     }
+    ]
+   ],
+   "written": [
+    "pid_values",
+    [
+     "none",
+     "unitless",
+     9,
+     3
+    ]
+   ]
+  }
+ ],
+ "raise_volume": [
+  {
+   "control_variable": 0.5,
+   "measurement": 24.5,
+   "output_calls": [],
+   "written": [
+    "pid_values",
+    [
+     "ml",
+     "volume",
+     8,
+     0.5
+    ]
+   ]
+  },
+  {
+   "control_variable": 2.0,
+   "measurement": 23,
+   "output_calls": [
+    [
+     "output_on",
+     [
+      "raise_output"
+     ],
+     {
+      "amount": 2.0,
+      "min_off": 5,
+      "output_channel": 0,
+      "output_type": "vol"
+     }
+    ]
+   ],
+   "written": [
+    "pid_values",
+    [
+     "ml",
+     "volume",
+     8,
+     2.0
+    ]
+   ]
+  },
+  {
+   "control_variable": 5.0,
+   "measurement": 20,
+   "output_calls": [
+    [
+     "output_on",
+     [
+      "raise_output"
+     ],
+     {
+      "amount": 3,
+      "min_off": 5,
+      "output_channel": 0,
+      "output_type": "vol"
+     }
+    ]
+   ],
+   "written": [
+    "pid_values",
+    [
+     "ml",
+     "volume",
+     8,
+     5.0
+    ]
+   ]
+  }
+ ]
+}
