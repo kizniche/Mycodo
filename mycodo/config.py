@@ -151,6 +151,7 @@ LANGUAGES = {
     'de': 'Deutsche (German)',
     'es': 'Español (Spanish)',
     'fr': 'Français (French)',
+    'hr': 'Hrvatski (Croatian)',
     'id': 'Bahasa Indonesia (Indonesian)',
     'it': 'Italiano (Italian)',
     'nn': 'Norsk (Norwegian)',
@@ -161,6 +162,7 @@ LANGUAGES = {
     'sr': 'српски (Serbian)',
     'sv': 'Svenska (Swedish)',
     'tr': 'Türkçe (Turkish)',
+    'uk': 'Українська (Ukrainian)',
     'zh': '中文 (Chinese)'
 }
 
