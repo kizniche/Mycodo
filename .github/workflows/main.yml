@@ -61,8 +61,15 @@ jobs:
           sudo useradd -M mycodo
           env/bin/python -c "from mycodo.mycodo_flask.app import create_app; create_app()"
       - name: Test with pytest
+        # Coverage is measured once, on the minimum Python version
         run: |
-          cd mycodo && ../env/bin/pytest -W ignore::DeprecationWarning -n auto --dist loadgroup --durations=15 tests/software_tests
+          cd mycodo && ../env/bin/pytest -W ignore::DeprecationWarning -n auto --dist loadgroup --durations=15 ${{ matrix.python == '3.11' && '--cov=. --cov-config=../pyproject.toml --cov-report=' || '' }} tests/software_tests
+      - name: Coverage report
+        if: matrix.python == '3.11'
+        run: |
+          cd mycodo
+          printf "Total coverage: %s%%\n" "$(../env/bin/coverage report --rcfile=../pyproject.toml --format=total)"
+          ../env/bin/coverage report --rcfile=../pyproject.toml --format=markdown --skip-empty --sort=cover >> "$GITHUB_STEP_SUMMARY"
 
   scripts:
     runs-on: ubuntu-24.04
