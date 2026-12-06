@@ -258,11 +258,21 @@ case "${1:-''}" in
     ;;
     'update-alembic')
         printf "\n#### Upgrading Mycodo database with alembic (if needed)\n"
-        cd "${MYCODO_PATH}"/alembic_db || return
+        # With no database yet (missing or empty file: new install, or an upgrade that wiped it), the web
+        # interface creates it at the current version when it first starts.
+        if [[ ! -s ${MYCODO_PATH}/databases/mycodo.db && ! -f ${MYCODO_PATH}/mycodo/config_override.py ]]; then
+            printf "No database yet. It will be created when the web interface starts. Skipping.\n"
+            exit 0
+        fi
+        cd "${MYCODO_PATH}"/alembic_db || exit 1
         "${MYCODO_PATH}"/env/bin/python -m alembic upgrade head
     ;;
     'update-alembic-post')
         printf "\n#### Executing post-alembic script\n"
+        if [[ ! -s ${MYCODO_PATH}/databases/mycodo.db && ! -f ${MYCODO_PATH}/mycodo/config_override.py ]]; then
+            printf "No database yet. Skipping.\n"
+            exit 0
+        fi
         "${MYCODO_PATH}"/env/bin/python "${MYCODO_PATH}"/alembic_db/alembic_post.py
     ;;
     'update-apt')
@@ -631,7 +641,7 @@ case "${1:-''}" in
         if [[ ! -d ${MYCODO_PATH}/env ]]; then
             printf "\n## Error: Virtualenv doesn't exist. Create with %s setup-virtualenv\n" "${0}"
         else
-            "${MYCODO_PATH}"/env/bin/python -m pip install --upgrade pip
+            "${MYCODO_PATH}"/env/bin/python -m pip install --upgrade pip || exit 1
         fi
     ;;
     'update-pip3-packages')
@@ -639,8 +649,9 @@ case "${1:-''}" in
         /bin/bash "${MYCODO_PATH}"/mycodo/scripts/upgrade_commands.sh setup-virtualenv
         if [[ ! -d ${MYCODO_PATH}/env ]]; then
             printf "\n## Error: Virtualenv doesn't exist. Create with %s setup-virtualenv\n" "${0}"
+            exit 1
         else
-            "${MYCODO_PATH}"/env/bin/python -m pip install --upgrade -r "${MYCODO_PATH}"/install/requirements.txt
+            "${MYCODO_PATH}"/env/bin/python -m pip install --upgrade -r "${MYCODO_PATH}"/install/requirements.txt || exit 1
             "${MYCODO_PATH}"/env/bin/python -m pip install --upgrade -r "${MYCODO_PATH}"/install/requirements-testing.txt
         fi
     ;;
@@ -664,17 +675,17 @@ case "${1:-''}" in
     ;;
     'web-server-connect')
         printf "\n#### Connecting to http://localhost (creates Mycodo database if it doesn't exist)\n"
-        # Attempt to connect to localhost 10 times, sleeping 60 seconds every fail
-        for _ in {1..10}; do
-            wget --quiet --no-check-certificate -p http://localhost/ -O /dev/null &&
-            printf "#### Successfully connected to http://localhost\n" &&
-            break ||
-            # Else wait 60 seconds if localhost is not accepting connections
-            # Everything below will begin executing if an error occurs before the break
-            printf "#### Could not connect to http://localhost. Waiting 60 seconds then trying again (up to 10 times)...\n" &&
-            sleep 60 &&
-            printf "#### Trying again...\n"
+        # Try for up to 5 minutes (30 tries, 10 seconds apart). Fails if the web interface never responds.
+        for try in {1..30}; do
+            if wget --quiet --no-check-certificate -p http://localhost/ -O /dev/null; then
+                printf "#### Successfully connected to http://localhost\n"
+                exit 0
+            fi
+            printf "#### Could not connect to http://localhost (try %s of 30). Trying again in 10 seconds...\n" "${try}"
+            sleep 10
         done
+        printf "#### Error: Could not connect to http://localhost\n"
+        exit 1
     ;;
     'web-server-reload')
         printf "\n#### Reloading nginx\n"
@@ -686,10 +697,10 @@ case "${1:-''}" in
     ;;
     'web-server-restart')
         printf "\n#### Restarting nginx\n"
-        service nginx restart
+        service nginx restart || exit 1
         sleep 5
         printf "#### Restarting mycodoflask\n"
-        service mycodoflask restart
+        service mycodoflask restart || exit 1
         sleep 5
     ;;
     'web-server-disable')

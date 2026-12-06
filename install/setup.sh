@@ -37,11 +37,11 @@ fi
 
 printf "Checking Python version...\n"
 if hash python3 2>/dev/null; then
-  if ! python3 "${INSTALL_DIRECTORY}"/mycodo/scripts/upgrade_check.py --min_python_version "3.8"; then
-    printf "Error: Incorrect Python version found. Mycodo requires Python >= 3.8.\n"
+  if ! python3 "${INSTALL_DIRECTORY}"/mycodo/scripts/upgrade_check.py --min_python_version "3.11"; then
+    printf "Error: Mycodo requires Python 3.11 or newer, and this system has %s. Use an operating system with Python 3.11 or newer (for example Raspberry Pi OS Bookworm or Trixie).\n" "$(python3 --version 2>&1)"
     exit 1
   else
-    printf "Python >= 3.8 found. Continuing with the install.\n"
+    printf "Python >= 3.11 found. Continuing with the install.\n"
   fi
 else
   printf "\nError: python3 binary required in PATH to proceed with the install.\n"
