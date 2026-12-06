@@ -1,7 +1,9 @@
 # coding=utf-8
+import functools
 import logging
 import operator
 import os
+import re
 import socket
 import subprocess
 import traceback
@@ -29,6 +31,23 @@ blueprint = Blueprint('routes_static',
                       template_folder='../templates')
 
 logger = logging.getLogger(__name__)
+
+
+@functools.lru_cache(maxsize=None)
+def version_display(install_directory=INSTALL_DIRECTORY):
+    """
+    Return the version to show in the interface. Installs upgraded to the
+    master branch show it, with the commit if it was recorded in .master.
+    The file only changes during an upgrade, which restarts the web server.
+    """
+    try:
+        with open(os.path.join(install_directory, '.master')) as master_file:
+            commit = master_file.read().strip()
+    except OSError:
+        return MYCODO_VERSION
+    if re.fullmatch(r'[0-9a-f]{40}', commit):
+        return f"{MYCODO_VERSION} (master {commit[:7]})"
+    return f"{MYCODO_VERSION} (master)"
 
 
 def before_request_admin_exist():
@@ -80,7 +99,7 @@ def inject_variables():
                 hide_tooltips=misc.hide_tooltips,
                 host=socket.gethostname(),
                 languages=languages_sorted,
-                mycodo_version=MYCODO_VERSION,
+                mycodo_version=version_display(),
                 permission_view_settings=user_has_permission('view_settings', silent=True),
                 dict_translation=TRANSLATIONS,
                 settings=misc,

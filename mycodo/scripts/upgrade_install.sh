@@ -20,6 +20,24 @@ if [ "$EUID" -ne 0 ] ; then
   exit 1
 fi
 
+# An upgrade started from the web interface runs inside the web server's service,
+# and systemd would stop it when stage 3 restarts that service. Continue in a
+# service of its own, which writes the same upgrade logs.
+if [ -z "${MYCODO_UPGRADE_DETACHED}" ] && grep -q "mycodoflask.service" /proc/self/cgroup 2>/dev/null && command -v systemd-run > /dev/null 2>&1 ; then
+  if systemctl is-active --quiet mycodo-upgrade ; then
+    printf "Another upgrade is already running. Halting this one.\n"
+    exit 1
+  fi
+  printf "Continuing the upgrade in the mycodo-upgrade service.\n"
+  if systemd-run --unit=mycodo-upgrade --collect --quiet \
+      --setenv=MYCODO_UPGRADE_DETACHED=1 \
+      /bin/bash -c '/bin/bash "$0" "$@" 2>&1 | ts "[%Y-%m-%d %H:%M:%S]" | tee -a /var/log/mycodo/mycodoupgrade.log /tmp/mycodoupgrade.log > /dev/null' \
+      "$(readlink -f "${BASH_SOURCE[0]}")" "$@" ; then
+    exit 0
+  fi
+  printf "Could not start the mycodo-upgrade service. Continuing here.\n"
+fi
+
 # Upgrade status read by the web interface: 0 = idle, 1 = running, 2 = error
 set_status() {
   if [ -d "${INSTALL_PATH}" ]; then
@@ -231,6 +249,15 @@ runSelfUpgrade() {
       printf "Done.\n"
     fi
   done
+
+  # Login sessions, so users stay logged in when the web server restarts
+  if [ -d "${CURRENT_MYCODO_DIRECTORY}"/mycodo/flask_session ] ; then
+    printf "Copying login sessions..."
+    if ! cp -a "${CURRENT_MYCODO_DIRECTORY}"/mycodo/flask_session "${THIS_MYCODO_DIRECTORY}"/mycodo/ ; then
+      printf "Failed: Users will need to log in again.\n"
+    fi
+    printf "Done.\n"
+  fi
 
   # Large data directories and the upgrade status file: move them
   for each_path in output_usage_reports cameras .upgrade ; do

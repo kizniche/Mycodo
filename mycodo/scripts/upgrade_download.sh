@@ -113,6 +113,11 @@ runDownloadMycodo() {
     error_found
   else
     if [ "$UPGRADE_TYPE" == "force-upgrade-master" ]; then
+      # GitHub stores the commit in the archive's pax header. Empty if not found.
+      python3 -I -c 'import re, sys, tarfile
+commit = tarfile.open(sys.argv[1]).pax_headers.get("comment", "")
+print(commit if re.fullmatch("[0-9a-f]{40}", commit) else "")' \
+        "${INSTALL_DIRECTORY}"/"${TARBALL_FILE}".tar.gz > "${MYCODO_NEW_TMP_DIR}"/.master 2>/dev/null
       touch "${MYCODO_NEW_TMP_DIR}"/.master
     fi
   fi
