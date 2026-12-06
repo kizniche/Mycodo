@@ -246,21 +246,7 @@ Mycodo has been translated to several languages. Weblate is now used so anyone c
 
 |Translation Table|
 
--  Native: `English <https://kizniche.github.io/Mycodo/>`__
--  `Dutch <https://kizniche.github.io/Mycodo/index.nl/>`__,
-   `German <https://kizniche.github.io/Mycodo/index.de/>`__,
-   `French <https://kizniche.github.io/Mycodo/index.fr/>`__,
-   `Indonesian <https://kizniche.github.io/Mycodo/index.id/>`__,
-   `Italian <https://kizniche.github.io/Mycodo/index.it/>`__,
-   `Norwegian <https://kizniche.github.io/Mycodo/index.nn/>`__,
-   `Polish <https://kizniche.github.io/Mycodo/index.pl/>`__,
-   `Portuguese <https://kizniche.github.io/Mycodo/index.pt/>`__,
-   `Russian <https://kizniche.github.io/Mycodo/index.ru/>`__,
-   `Serbian <https://kizniche.github.io/Mycodo/index.sr/>`__,
-   `Spanish <https://kizniche.github.io/Mycodo/index.es/>`__,
-   `Swedish <https://kizniche.github.io/Mycodo/index.sv/>`__,
-   `Turkish <https://kizniche.github.io/Mycodo/index.tr/>`__,
-   `Chinese <https://kizniche.github.io/Mycodo/index.zh/>`__.
+The web interface is available in English, Chinese, Croatian, Dutch, French, German, Indonesian, Italian, Norwegian, Polish, Portuguese, Russian, Serbian, Spanish, Swedish, Turkish, and Ukrainian. The `manual <https://kizniche.github.io/Mycodo/>`__ is in English.
 
 The install script will prompt you to select a language. This will be the set language when you first open the web user interface. You may change this at a later time on the settings page at ``[Gear Icon] -> Configure -> General -> Language``.
 
