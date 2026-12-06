@@ -21,6 +21,10 @@ updates:
       # custom modules may rely on. Remove this for v9.
       - dependency-name: "sqlalchemy"
         versions: [">=2.1"]
+      # python-dateutil 3.0 changed time zone results and 4.0 made ISO date parsing
+      # stricter. Mycodo and user Python code use both. Remove this for v9.
+      - dependency-name: "python-dateutil"
+        versions: [">=3"]
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
