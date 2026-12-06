@@ -15,7 +15,7 @@ The daemon now only accepts connections from the same computer (127.0.0.1), exce
  - Fix upgrades started from the web interface being stopped when the web server restarts ([#1602](https://github.com/kizniche/Mycodo/pull/1602))
  - Fix being logged out while viewing the upgrade log ([#1602](https://github.com/kizniche/Mycodo/pull/1602))
  - Fix the database wipe option of major version upgrades ([#1601](https://github.com/kizniche/Mycodo/pull/1601))
- - Fix the installing user not being added to the mycodo group (root was added instead)
+ - Fix the installing user not being added to the mycodo group (root was added instead) ([#1604](https://github.com/kizniche/Mycodo/pull/1604))
 
 ### Features
 
