@@ -7,7 +7,7 @@ Latest version: 8.18.0
 
 Mycodo is open source software for the Raspberry Pi that couples inputs and outputs in interesting ways to sense and manipulate the environment.
 
-|Build Status| |Codacy Badge| |Translation Badge| |DOI|
+|Build Status| |Translation Badge| |DOI|
 
 .. contents:: Table of Contents
    :depth: 1
@@ -314,8 +314,6 @@ Mycodo is made possible, in part, by the many fine open source libraries, below.
 
 .. |Build Status| image:: https://github.com/kizniche/Mycodo/actions/workflows/main.yml/badge.svg
    :target: https://github.com/kizniche/Mycodo/actions/workflows/main.yml
-.. |Codacy Badge| image:: https://app.codacy.com/project/badge/Grade/bb5ffc43e4444231b813ca6e81359336
-   :target: https://www.codacy.com/gh/kizniche/Mycodo/dashboard?utm_source=github.com&amp;utm_medium=referral&amp;utm_content=kizniche/Mycodo&amp;utm_campaign=Badge_Grade
 .. |Translation Badge| image:: https://translate.kylegabriel.com/widget/mycodo/git-translation/svg-badge.svg
    :target: https://translate.kylegabriel.com/engage/mycodo/
 .. |Translation Table| image:: https://translate.kylegabriel.com/widget/mycodo/git-translation/multi-auto.svg
