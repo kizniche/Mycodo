@@ -1,21 +1,6 @@
 # coding=utf-8
 """pytest file."""
-#  Hardware specific libs are found through out the flask app pages
-#  and the following mock work will patch them so that we can pretend
-#  that we have them installed:
-from mock import patch, MagicMock
-patch.dict("sys.modules",
-           RPi=MagicMock(),
-           picamera=MagicMock(),
-           AM2315=MagicMock(),
-           tentacle_pi=MagicMock(),
-           Adafruit_BMP=MagicMock(),
-           Adafruit_TMP=MagicMock(),
-           w1thermsensor=MagicMock(),
-           sht_sensor=MagicMock(),
-           smbus2=MagicMock(),
-           ).start()
-
+import functools
 import pytest
 import tempfile
 import secrets
@@ -29,6 +14,7 @@ from mycodo.mycodo_flask.app import create_app
 from mycodo.config import TestConfig
 from webtest import TestApp
 from mycodo.mycodo_flask.extensions import db as _db
+from mycodo.tests.software_tests import hardware
 from mycodo.tests.software_tests.factories import UserFactory
 from mycodo.databases.models import Role
 from mycodo.databases.models import User
@@ -68,6 +54,17 @@ def tmp_file():
 
     if os.path.isdir(parent_dir):
         shutil.rmtree(parent_dir)
+
+
+@pytest.fixture()
+def fake_libraries(monkeypatch):
+    """
+    Replace hardware libraries with MagicMocks for one test.
+
+    Call it with the names a module imports, e.g. fake_libraries('RPi.GPIO').
+    Returns a dict of the fakes by name. They are removed after the test.
+    """
+    return functools.partial(hardware.fake_libraries, monkeypatch)
 
 
 @pytest.fixture()
