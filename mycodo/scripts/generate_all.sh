@@ -9,9 +9,7 @@
 # Translations
 #
 # Requirements (for generate_manual_api.sh):
-# sudo apt install npm
-# sudo npm install -g redoc-cli
-# sudo npm install -g npx
+# Node.js 20.19 or newer (npx downloads the pinned Redocly CLI)
 
 INSTALL_DIRECTORY=$( cd "$( dirname "${BASH_SOURCE[0]}" )/../../" && pwd -P )
 
