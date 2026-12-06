@@ -15,11 +15,12 @@ Notes to keep track of the steps involved in making a new release.
 - [ ] Update config.py variables MYCODO_VERSION and ALEMBIC_VERSION (if applicable).
 - [ ] Update version in README.rst
 - [ ] Update version in mkdocs.yml
+- [ ] Update version placeholder in .github/ISSUE_TEMPLATE/bug-report.yml
 - [ ] Update changes in CHANGELOG.md
    - Title in format "## 8.5.3 (2020-06-06)", with current date.
    - Section headers "### Bugfixes", "### Features", and "### Miscellaneous".
    - Changes as bullet list under each section header, with a link to issue(s) at the end of each short description (if applicable).
-- [ ] Commit changes and wait for TravisCI to finish running pytests and verify all were successful.
+- [ ] Commit changes and wait for the GitHub Actions CI to finish running pytests and verify all were successful.
 - [ ] Install mkdocs dependencies:
    - ```sudo apt install libpango-1.0-0 libpangoft2-1.0-0 libopenjp2-7```
    - ```/opt/Mycodo/env/bin/python -m pip install -r /opt/Mycodo/docs/requirements.txt```
