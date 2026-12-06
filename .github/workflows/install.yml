@@ -60,10 +60,26 @@ jobs:
           env/bin/python mycodo/scripts/generate_manual_inputs.py
           env/bin/python mycodo/scripts/generate_manual_outputs.py
           env/bin/python mycodo/scripts/generate_manual_widgets.py
-          printf "\n#### Starting Flask Frontend\n"
-          sudo env/bin/python mycodo/start_flask_ui.py &
-          sleep 10
-          wget --no-check-certificate -p https://127.0.0.1 -O /dev/null
+      - name: Start the web interface
+        # As setup.sh does: systemd runs gunicorn (install/mycodoflask.service)
+        # behind nginx (install/mycodoflask_nginx.conf). Both use /opt/Mycodo.
+        run: |
+          sudo ln -sfn "$GITHUB_WORKSPACE" /opt/Mycodo
+          sudo bash mycodo/scripts/upgrade_commands.sh initialize
+          sudo bash mycodo/scripts/upgrade_commands.sh web-server-update
+          sudo bash mycodo/scripts/upgrade_commands.sh web-server-restart
+          sudo bash mycodo/scripts/upgrade_commands.sh web-server-connect
+          systemctl is-active mycodoflask
+          pgrep -af "[g]unicorn .*start_flask_ui:app"
+          # A page from Mycodo (login or create admin), not an nginx error page
+          curl -kfsSL https://127.0.0.1 | grep -q 'name="csrf_token"'
+          # Give the checkout back to the runner for the remaining steps
+          sudo chown -R "$(id -un):$(id -gn)" "$GITHUB_WORKSPACE"
+      - name: Show web interface logs
+        if: failure()
+        run: |
+          sudo journalctl -u mycodoflask --no-pager -n 200
+          sudo tail -n 50 /var/log/nginx/error.log
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
