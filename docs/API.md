@@ -74,6 +74,38 @@ response_dict = json.loads(response.text)
 print("Response Dictionary: {}".format(response_dict))
 ```
 
+### Python Example (several measurements at once)
+
+The `measurements/multi` endpoint returns the last measurement of several channels in one request. Each channel needs the Input or Function ID, the unit and the channel number. `past_seconds` is how far back to look (default 3600). `time` is a Unix timestamp in seconds. A channel with no measurement in that time returns `null` for `time` and `value`.
+
+```python
+import json
+import requests
+import urllib3
+
+urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+
+ip_address = '127.0.0.1'
+api_key = 'YOUR_API_KEY'
+url = 'https://{ip}/api/measurements/multi'.format(ip=ip_address)
+data = {
+    "channels": [
+        {"unique_id": "YOUR_INPUT_ID", "unit": "C", "channel": 0},
+        {"unique_id": "YOUR_INPUT_ID", "unit": "percent", "channel": 1}
+    ],
+    "past_seconds": 300
+}
+headers = {
+    'Accept': 'application/vnd.mycodo.v1+json',
+    'X-API-KEY': api_key
+}
+response = requests.post(url, json=data, headers=headers, verify=False)
+print("Response Status: {}".format(response.status_code))
+for each in json.loads(response.text)['measurements']:
+    print("{} CH{} ({}): {} at {}".format(
+        each['unique_id'], each['channel'], each['unit'], each['value'], each['time']))
+```
+
 ### Errors
 
 Mycodo uses conventional HTTP response codes to indicate the success or failure of an API request. In general: Codes in the 2xx range indicate success. Codes in the 4xx range indicate an error that failed given the information provided (e.g., a required parameter was omitted, a charge failed, etc.). Codes in the 5xx range indicate an error with Mycodo's servers (these are rare).
