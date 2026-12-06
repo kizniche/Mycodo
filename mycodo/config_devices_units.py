@@ -550,12 +550,18 @@ UNITS = {
     'uT': {
         'name': lazy_gettext('Microtesla'),
         'unit': 'μT'},
+    'uv': {
+        'name': lazy_gettext('Ultraviolet'),
+        'unit': 'UV'},
     'va': {
         'name': 'Volt-Amps',
         'unit': 'VA'},
     'var': {
         'name': 'Volt-Amps-Reactive',
         'unit': 'VAr'},
+    'visible': {
+        'name': lazy_gettext('Visible'),
+        'unit': 'Visible'},
     'V': {
         'name': lazy_gettext('Volt'),
         'unit': 'V'},
