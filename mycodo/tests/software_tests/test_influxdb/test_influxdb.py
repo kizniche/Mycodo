@@ -1,6 +1,12 @@
 # coding=utf-8
 """Tests for influxdb."""
+import pytest
+
 from mycodo.utils.influx import add_measurements_influxdb, read_influxdb_multi, read_influxdb_single
+
+# These tests write to and read from the same real InfluxDB database and
+# device ID, so keep them on one worker when tests run in parallel.
+pytestmark = pytest.mark.xdist_group("influxdb")
 
 
 def test_influxdb():
