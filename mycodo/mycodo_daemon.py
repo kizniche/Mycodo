@@ -41,8 +41,8 @@ from logging import handlers
 from Pyro5.api import Proxy, expose, serve
 
 from mycodo.config import (DAEMON_LOG_FILE, DOCKER_CONTAINER, MYCODO_DB_PATH,
-                           MYCODO_VERSION, STATS_CSV, STATS_INTERVAL,
-                           UPGRADE_CHECK_INTERVAL)
+                           MYCODO_VERSION, PYRO_BIND_HOST, STATS_CSV,
+                           STATS_INTERVAL, UPGRADE_CHECK_INTERVAL)
 from mycodo.controllers.controller_conditional import ConditionalController
 from mycodo.controllers.controller_function import FunctionController
 from mycodo.controllers.controller_input import InputController
@@ -1346,10 +1346,10 @@ class PyroDaemon(threading.Thread):
 
     def run(self):
         try:
-            self.logger.info("Starting Pyro5 daemon")
+            self.logger.info(f"Starting Pyro5 daemon on {PYRO_BIND_HOST}:9080")
             serve({
                 PyroServer(self.mycodo): 'mycodo.pyro_server',
-            }, host="0.0.0.0", port=9080, use_ns=False)
+            }, host=PYRO_BIND_HOST, port=9080, use_ns=False)
         except Exception:
             self.logger.exception("PyroDaemon")
 

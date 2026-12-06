@@ -4,6 +4,7 @@ import datetime
 import io
 import logging
 import os
+import shlex
 import socket
 import subprocess
 import threading
@@ -64,7 +65,7 @@ def admin_backup():
     form_backup = forms_misc.Backup()
 
     backup_dirs_tmp = []
-    if not os.path.isdir('/var/Mycodo-backups'):
+    if not os.path.isdir(BACKUP_PATH):
         flash("Error: Backup directory doesn't exist.", "error")
     else:
         backup_dirs_tmp = sorted(next(os.walk(BACKUP_PATH))[1])
@@ -77,6 +78,9 @@ def admin_backup():
             full_path = os.path.join(BACKUP_PATH, each_dir)
             backup_dirs.append((each_dir, get_directory_size(full_path) / 1000000.0))
             full_paths.append(full_path)
+
+    # Only names and paths of existing backups are accepted from the form
+    backup_names = [each_dir[len("Mycodo-backup-"):] for each_dir, _ in backup_dirs]
 
     if request.method == 'POST':
         if form_backup.backup.data:
@@ -113,6 +117,8 @@ def admin_backup():
 
             try:
                 backup_date_version = form_backup.selected_dir.data
+                if backup_date_version not in backup_names:
+                    raise ValueError("Backup not found")
                 download_dir = os.path.join(BACKUP_PATH, 'Mycodo-backup-{}'.format(backup_date_version))
                 save_file = "Mycodo_Backup_{dv}_{host}_.zip".format(
                     dv=backup_date_version, host=socket.gethostname().replace(' ', ''))
@@ -142,21 +148,24 @@ def admin_backup():
                 flash("Error: {}".format(err), "error")
 
         elif form_backup.delete.data:
-            cmd = "{pth}/mycodo/scripts/mycodo_wrapper backup-delete {dir}" \
-                  " 2>&1".format(pth=INSTALL_DIRECTORY,
-                                 dir=form_backup.selected_dir.data)
-            subprocess.Popen(cmd, shell=True)
-            flash(gettext("Deletion of backup in progress"),
-                  "success")
+            if form_backup.selected_dir.data not in backup_names:
+                flash("Backup not found", "error")
+            else:
+                subprocess.Popen(
+                    [os.path.join(INSTALL_DIRECTORY, 'mycodo/scripts/mycodo_wrapper'),
+                     'backup-delete', form_backup.selected_dir.data],
+                    stderr=subprocess.STDOUT)
+                flash(gettext("Deletion of backup in progress"),
+                      "success")
 
         elif form_backup.restore.data:
-            if not os.path.isdir(form_backup.full_path.data):
-                flash("Directory not found: {}".format(form_backup.full_path.data), "error")
+            if form_backup.full_path.data not in full_paths:
+                flash("Backup not found", "error")
             else:
                 cmd = "{pth}/mycodo/scripts/mycodo_wrapper backup-restore {backup}" \
                       " | ts '[%Y-%m-%d %H:%M:%S]'" \
                       " >> {log} 2>&1".format(pth=INSTALL_DIRECTORY,
-                                              backup=form_backup.full_path.data,
+                                              backup=shlex.quote(form_backup.full_path.data),
                                               log=RESTORE_LOG_FILE)
                 subprocess.Popen(cmd, shell=True)
                 flash(gettext("Restore in progress"),

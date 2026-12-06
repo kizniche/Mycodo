@@ -226,7 +226,7 @@ def login_password():
                 session['language'] = form_language.language.data
             else:
                 username = form_login.mycodo_username.data.lower()
-                user_ip = request.environ.get('HTTP_X_FORWARDED_FOR', 'unknown address')
+                user_ip = utils_general.get_ip_address()
                 user = User.query.filter(
                     func.lower(User.name) == username).first()
 
@@ -341,7 +341,7 @@ def login_keypad_code(code):
                 "info")
     else:
         user = User.query.filter(User.code == code).first()
-        user_ip = request.environ.get('HTTP_X_FORWARDED_FOR', 'unknown address')
+        user_ip = utils_general.get_ip_address()
 
         if not user:
             login_log(code, 'NA', user_ip, 'FAIL')
