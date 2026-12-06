@@ -276,7 +276,7 @@ WIDGET_INFORMATION = {
           document.getElementById(measurement_num + '-value-' + widget_id).innerHTML = 'NO DATA';
         }
         if (document.getElementById(measurement_num + '-timestamp-' + widget_id)) {
-          document.getElementById(measurement_num + '-timestamp-' + widget_id).innerHTML = '{{_('Error')}}';
+          document.getElementById(measurement_num + '-timestamp-' + widget_id).textContent = {{_('Error')|tojson}};
         }
       }
     });

@@ -318,7 +318,7 @@ WIDGET_INFORMATION = {
       },
       error: function(jqXHR, textStatus, errorThrown) {
         document.getElementById('value-' + measurement_id).innerHTML = 'NO DATA';
-        document.getElementById('timestamp-' + measurement_id).innerHTML = '{{_('Error')}}';
+        document.getElementById('timestamp-' + measurement_id).textContent = {{_('Error')|tojson}};
       }
     });
   }
@@ -365,7 +365,7 @@ WIDGET_INFORMATION = {
         }
         else {
           document.getElementById("container-output-" + widget_id).className = "pause-background";
-          document.getElementById("text-output-state-" + widget_id).innerHTML = '{{_('No Connection')}}';
+          document.getElementById("text-output-state-" + widget_id).textContent = {{_('No Connection')|tojson}};
         }
       }
     );

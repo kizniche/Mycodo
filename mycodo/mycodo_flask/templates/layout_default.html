@@ -86,22 +86,22 @@
       success: function(data, responseText, jqXHR) {
         if (jqXHR.status === 204) {
           document.getElementById("daemon-status").style.color = "#F70D1A";
-          $('#daemon-status').tooltip('hide').attr('data-original-title', "{{_('Daemon is Not Running')}}");
+          $('#daemon-status').tooltip('hide').attr('data-original-title', {{_('Daemon is Not Running')|tojson}});
         }
         else {
           if (data === 'alive') {
             document.getElementById("daemon-status").style.color = "#4E9258";
-            $('#daemon-status').tooltip('hide').attr('data-original-title', "{{_('Daemon is Running')}}");
+            $('#daemon-status').tooltip('hide').attr('data-original-title', {{_('Daemon is Running')|tojson}});
           }
           else {
             document.getElementById("daemon-status").style.color = "#F70D1A";
-            $('#daemon-status').tooltip('hide').attr('data-original-title', "{{_('Daemon is Not Running')}}");
+            $('#daemon-status').tooltip('hide').attr('data-original-title', {{_('Daemon is Not Running')|tojson}});
           }
         }
       },
       error: function() {
         document.getElementById("daemon-status").style.color = "#f78900";
-        $('#daemon-status').tooltip('hide').attr('data-original-title', "{{_('Cannot Check Daemon Status')}}");
+        $('#daemon-status').tooltip('hide').attr('data-original-title', {{_('Cannot Check Daemon Status')|tojson}});
       },
       cache: false
     });
@@ -122,7 +122,7 @@
           if (document.getElementById("time-update") != null) document.getElementById("time-update").innerHTML = time;
         }
         else {
-          if (document.getElementById("time-update") != null) document.getElementById("time-update").innerHTML = '{{_('No Connection')}}';
+          if (document.getElementById("time-update") != null) document.getElementById("time-update").textContent = {{_('No Connection')|tojson}};
         }
       }
     );
