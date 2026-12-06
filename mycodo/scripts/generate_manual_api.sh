@@ -1,33 +1,35 @@
 #!/bin/bash
-# Generates the API offline HTML documentation
+# Generates the API offline HTML documentation from the API spec of a running Mycodo
 #
-# Dependencies
-# sudo apt install npm
-# sudo npm install -g redoc-cli
-# sudo npm install -g npx
+# Requires Node.js 20.19 or newer. npx downloads the pinned Redocly CLI.
+# Set API_SERV_IP to read the spec from a different Mycodo.
 #
 
-API_SERV_IP="192.168.0.29"
+API_SERV_IP="${API_SERV_IP:-192.168.0.29}"
+REDOCLY_CLI="@redocly/cli@2.80.0"
 
 INSTALL_DIRECTORY=$( cd "$( dirname "${BASH_SOURCE[0]}" )/../../" && pwd -P )
 
-cd "${INSTALL_DIRECTORY}" || return
+cd "${INSTALL_DIRECTORY}" || exit 1
 
-if curl -k -s --head --request GET https://${API_SERV_IP}/api/swagger.json | grep "200 OK" > /dev/null; then
-  if [[ $(command -v redoc-cli) ]]
-  then
-    rm -rf /tmp/swagger.json
-    wget --no-check-certificate https://${API_SERV_IP}/api/swagger.json -O /tmp/swagger.json
-    npx redoc-cli bundle -o "${INSTALL_DIRECTORY}"/docs/mycodo-api.html /tmp/swagger.json
-    rm -rf /tmp/swagger.json
-
-    # Change title
-    sed -i 's/<title>ReDoc documentation<\/title>/<title>Mycodo API documentation<\/title>/g' "${INSTALL_DIRECTORY}"/docs/mycodo-api.html
-
-    cp "${INSTALL_DIRECTORY}"/docs/mycodo-api.html "${INSTALL_DIRECTORY}"/mycodo/mycodo_flask/static/manual/mycodo-api.html
-  else
-    printf "Cannot find redoc-cli. See the requirements at the top of this file.\n"
-  fi
-else
-  printf "Cannot connect to https://%s/api/swagger.json\n" "$API_SERV_IP"
+if ! command -v npx > /dev/null; then
+  printf "Cannot find npx. Install Node.js 20.19 or newer.\n"
+  exit 1
 fi
+
+SPEC_FILE=$(mktemp --suffix=.json)
+trap 'rm -f "${SPEC_FILE}"' EXIT
+
+if ! curl -kfsS "https://${API_SERV_IP}/api/swagger.json" -o "${SPEC_FILE}"; then
+  printf "Cannot download https://%s/api/swagger.json\n" "${API_SERV_IP}"
+  exit 1
+fi
+
+if ! npx --yes "${REDOCLY_CLI}" build-docs "${SPEC_FILE}" \
+    --output "${INSTALL_DIRECTORY}"/docs/mycodo-api.html \
+    --title "Mycodo API documentation"; then
+  printf "Failed to generate the API documentation.\n"
+  exit 1
+fi
+
+cp "${INSTALL_DIRECTORY}"/docs/mycodo-api.html "${INSTALL_DIRECTORY}"/mycodo/mycodo_flask/static/manual/mycodo-api.html

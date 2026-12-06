@@ -38,7 +38,6 @@ jobs:
           sudo bash mycodo/scripts/upgrade_commands.sh update-apt
           sudo apt install -y curl libboost-python-dev gawk git libffi-dev libi2c-dev nginx python3-dev sqlite3 swig
           sudo bash mycodo/scripts/upgrade_commands.sh update-packages
-          git clone --recursive https://github.com/WiringPi/WiringPi-Python.git && cd WiringPi-Python && git submodule update --init && cd WiringPi && ./build && cd ../..
           sudo bash mycodo/scripts/upgrade_commands.sh build-pigpiod
           sudo bash mycodo/scripts/upgrade_commands.sh update-influxdb-2
           sleep 3
@@ -68,10 +67,9 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          node-version: '22'
       - name: Generate API documentation
-        run: |
-          printf "\n# Installing redoc-cli\n"
-          sudo npm install -g redoc-cli
-          printf "\n# Generating API Manual\n"
-          sudo bash mycodo/scripts/generate_manual_api.sh
+        # From the web interface started above
+        env:
+          API_SERV_IP: 127.0.0.1
+        run: bash mycodo/scripts/generate_manual_api.sh
