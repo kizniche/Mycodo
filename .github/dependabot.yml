@@ -25,6 +25,15 @@ updates:
       # stricter. Mycodo and user Python code use both. Remove this for v9.
       - dependency-name: "python-dateutil"
         versions: [">=3"]
+  - package-ecosystem: "pip"
+    directory: "/docs/" # Packages for building the docs site
+    schedule:
+      interval: "weekly"
+    groups:
+      docs-minor-patch:
+        update-types:
+          - "minor"
+          - "patch"
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
