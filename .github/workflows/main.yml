@@ -17,8 +17,14 @@ concurrency:
 
 jobs:
   tests:
+    name: tests (${{ matrix.python }})
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # 3.11 is the minimum supported version, 3.13 ships with Debian 13 (Trixie)
+        python: ['3.11', '3.13']
     services:
       influxdb:
         image: influxdb:2.7.12
@@ -38,10 +44,10 @@ jobs:
           --health-retries 20
     steps:
       - uses: actions/checkout@v7
-      - name: Set up Python 3.11
+      - name: Set up Python ${{ matrix.python }}
         uses: actions/setup-python@v7
         with:
-          python-version: '3.11'
+          python-version: ${{ matrix.python }}
           cache: pip
           cache-dependency-path: |
             install/requirements.txt
