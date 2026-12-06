@@ -66,7 +66,7 @@ jobs:
           sleep 10
           wget --no-check-certificate -p https://127.0.0.1 -O /dev/null
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '20'
       - name: Generate API documentation
