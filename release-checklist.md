@@ -21,9 +21,7 @@ Notes to keep track of the steps involved in making a new release.
    - Section headers "### Bugfixes", "### Features", and "### Miscellaneous".
    - Changes as bullet list under each section header, with a link to issue(s) at the end of each short description (if applicable).
 - [ ] Commit changes and wait for the GitHub Actions CI to finish running pytests and verify all were successful.
-- [ ] Install mkdocs dependencies:
-   - ```sudo apt install libpango-1.0-0 libpangoft2-1.0-0 libopenjp2-7```
-   - ```/opt/Mycodo/env/bin/python -m pip install -r /opt/Mycodo/docs/requirements.txt```
+- [ ] Install mkdocs dependencies with ```/opt/Mycodo/env/bin/python -m pip install -r /opt/Mycodo/docs/requirements.txt```
 - [ ] Clone Mycodo fresh to a new directory and ensure mkdocs pip requirements are installed by running: ```cd Mycodo && sudo mycodo/scripts/upgrade_commands.sh setup-virtualenv && sudo env/bin/python -m pip install -r docs/requirements.txt```
 - [ ] Run ```cd Mycodo && env/bin/python -m mkdocs gh-deploy``` to generate and push docs to gh-pages branch (for https://kizniche.github.io/Mycodo)
 - [ ] Optionally, a naive Mycodo system with code prior to the yet-to-be released version can be upgraded to master to test its ability to upgrade (useful if experimental database schema changes are being performed during the upgrade).
