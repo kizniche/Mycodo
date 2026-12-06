@@ -1,0 +1,234 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE martif PUBLIC "ISO 12200:1999A//DTD MARTIF core (DXFcdV04)//EN" "TBXcdv04.dtd">
+<martif type="TBX" xml:lang="en">
+  <martifHeader>
+    <fileDesc>
+      <sourceDesc>
+        <p>Mycodo glossary</p>
+      </sourceDesc>
+    </fileDesc>
+  </martifHeader>
+  <text>
+    <body>
+      <termEntry weblate-flags="terminology">
+        <descrip>A Mycodo module that reads measurements (a sensor, an API, a script). Translate as a noun for the device, not the act of inputting.</descrip>
+        <langSet xml:lang="en">
+          <tig><term>Input</term></tig>
+        </langSet>
+        <langSet xml:lang="fr">
+          <tig><term></term></tig>
+        </langSet>
+      </termEntry>
+      <termEntry weblate-flags="terminology">
+        <descrip>A Mycodo module that is switched or set (a relay, PWM signal, pump, script). Translate as a noun for the device.</descrip>
+        <langSet xml:lang="en">
+          <tig><term>Output</term></tig>
+        </langSet>
+        <langSet xml:lang="fr">
+          <tig><term></term></tig>
+        </langSet>
+      </termEntry>
+      <termEntry weblate-flags="terminology">
+        <descrip>A Mycodo controller that runs logic (PID, Conditional, Trigger, custom code). Not a mathematical function.</descrip>
+        <langSet xml:lang="en">
+          <tig><term>Function</term></tig>
+        </langSet>
+        <langSet xml:lang="fr">
+          <tig><term></term></tig>
+        </langSet>
+      </termEntry>
+      <termEntry weblate-flags="terminology">
+        <descrip>Something a Function or Conditional does when it runs (switch an Output, send an e-mail).</descrip>
+        <langSet xml:lang="en">
+          <tig><term>Action</term></tig>
+        </langSet>
+        <langSet xml:lang="fr">
+          <tig><term></term></tig>
+        </langSet>
+      </termEntry>
+      <termEntry weblate-flags="terminology">
+        <descrip>A block on a Dashboard that shows data or controls something.</descrip>
+        <langSet xml:lang="en">
+          <tig><term>Widget</term></tig>
+        </langSet>
+        <langSet xml:lang="fr">
+          <tig><term></term></tig>
+        </langSet>
+      </termEntry>
+      <termEntry weblate-flags="terminology">
+        <descrip>A page of Widgets the user arranges.</descrip>
+        <langSet xml:lang="en">
+          <tig><term>Dashboard</term></tig>
+        </langSet>
+        <langSet xml:lang="fr">
+          <tig><term></term></tig>
+        </langSet>
+      </termEntry>
+      <termEntry weblate-flags="terminology">
+        <descrip>A single value with its unit and time, from an Input or Function.</descrip>
+        <langSet xml:lang="en">
+          <tig><term>Measurement</term></tig>
+        </langSet>
+        <langSet xml:lang="fr">
+          <tig><term></term></tig>
+        </langSet>
+      </termEntry>
+      <termEntry weblate-flags="terminology">
+        <descrip>One measurement or output connection of a device (a sensor can have several channels).</descrip>
+        <langSet xml:lang="en">
+          <tig><term>Channel</term></tig>
+        </langSet>
+        <langSet xml:lang="fr">
+          <tig><term></term></tig>
+        </langSet>
+      </termEntry>
+      <termEntry weblate-flags="terminology">
+        <descrip>Unit of measure (°C, %, ppm).</descrip>
+        <langSet xml:lang="en">
+          <tig><term>Unit</term></tig>
+        </langSet>
+        <langSet xml:lang="fr">
+          <tig><term></term></tig>
+        </langSet>
+      </termEntry>
+      <termEntry weblate-flags="terminology">
+        <descrip>A formula that converts a measurement from one unit to another.</descrip>
+        <langSet xml:lang="en">
+          <tig><term>Conversion</term></tig>
+        </langSet>
+        <langSet xml:lang="fr">
+          <tig><term></term></tig>
+        </langSet>
+      </termEntry>
+      <termEntry weblate-flags="terminology">
+        <descrip>The target value a PID tries to reach.</descrip>
+        <langSet xml:lang="en">
+          <tig><term>Setpoint</term></tig>
+        </langSet>
+        <langSet xml:lang="fr">
+          <tig><term></term></tig>
+        </langSet>
+      </termEntry>
+      <termEntry weblate-flags="terminology">
+        <descrip>Proportional-integral-derivative controller. Keep the abbreviation.</descrip>
+        <langSet xml:lang="en">
+          <tig><term>PID</term></tig>
+        </langSet>
+        <langSet xml:lang="fr">
+          <tig><term></term></tig>
+        </langSet>
+      </termEntry>
+      <termEntry weblate-flags="terminology">
+        <descrip>Any running Input, Function or PID in the daemon.</descrip>
+        <langSet xml:lang="en">
+          <tig><term>Controller</term></tig>
+        </langSet>
+        <langSet xml:lang="fr">
+          <tig><term></term></tig>
+        </langSet>
+      </termEntry>
+      <termEntry weblate-flags="terminology">
+        <descrip>The Mycodo background service that runs the controllers. Usually kept as a technical term.</descrip>
+        <langSet xml:lang="en">
+          <tig><term>Daemon</term></tig>
+        </langSet>
+        <langSet xml:lang="fr">
+          <tig><term></term></tig>
+        </langSet>
+      </termEntry>
+      <termEntry weblate-flags="terminology">
+        <descrip>A schedule of setpoints over time (Date, Duration, Daily, Sine...).</descrip>
+        <langSet xml:lang="en">
+          <tig><term>Method</term></tig>
+        </langSet>
+        <langSet xml:lang="fr">
+          <tig><term></term></tig>
+        </langSet>
+      </termEntry>
+      <termEntry weblate-flags="terminology">
+        <descrip>A Function that runs Actions at a time or on an event.</descrip>
+        <langSet xml:lang="en">
+          <tig><term>Trigger</term></tig>
+        </langSet>
+        <langSet xml:lang="fr">
+          <tig><term></term></tig>
+        </langSet>
+      </termEntry>
+      <termEntry weblate-flags="terminology">
+        <descrip>A Function that runs Actions when a condition in its code is true.</descrip>
+        <langSet xml:lang="en">
+          <tig><term>Conditional</term></tig>
+        </langSet>
+        <langSet xml:lang="fr">
+          <tig><term></term></tig>
+        </langSet>
+      </termEntry>
+      <termEntry weblate-flags="terminology">
+        <descrip>Start a controller so it runs (opposite: Deactivate).</descrip>
+        <langSet xml:lang="en">
+          <tig><term>Activate</term></tig>
+        </langSet>
+        <langSet xml:lang="fr">
+          <tig><term></term></tig>
+        </langSet>
+      </termEntry>
+      <termEntry weblate-flags="terminology">
+        <descrip>Time in seconds between runs or measurements.</descrip>
+        <langSet xml:lang="en">
+          <tig><term>Period</term></tig>
+        </langSet>
+        <langSet xml:lang="fr">
+          <tig><term></term></tig>
+        </langSet>
+      </termEntry>
+      <termEntry weblate-flags="terminology">
+        <descrip>Percent of time a PWM signal is on.</descrip>
+        <langSet xml:lang="en">
+          <tig><term>Duty Cycle</term></tig>
+        </langSet>
+        <langSet xml:lang="fr">
+          <tig><term></term></tig>
+        </langSet>
+      </termEntry>
+      <termEntry weblate-flags="terminology">
+        <descrip>Band around a setpoint where nothing changes, to prevent rapid switching.</descrip>
+        <langSet xml:lang="en">
+          <tig><term>Hysteresis</term></tig>
+        </langSet>
+        <langSet xml:lang="fr">
+          <tig><term></term></tig>
+        </langSet>
+      </termEntry>
+      <termEntry weblate-flags="terminology">
+        <descrip>The page that shows the latest measurements (Data &gt; Live Measurements).</descrip>
+        <langSet xml:lang="en">
+          <tig><term>Live</term></tig>
+        </langSet>
+        <langSet xml:lang="fr">
+          <tig><term></term></tig>
+        </langSet>
+      </termEntry>
+      <termEntry>
+        <descrip>Product name. Do not translate.</descrip>
+        <descrip type="Translation needed">No</descrip>
+        <langSet xml:lang="en">
+          <tig><term>Mycodo</term></tig>
+        </langSet>
+      </termEntry>
+      <termEntry>
+        <descrip>Product name. Do not translate.</descrip>
+        <descrip type="Translation needed">No</descrip>
+        <langSet xml:lang="en">
+          <tig><term>InfluxDB</term></tig>
+        </langSet>
+      </termEntry>
+      <termEntry>
+        <descrip>Product name. Do not translate.</descrip>
+        <descrip type="Translation needed">No</descrip>
+        <langSet xml:lang="en">
+          <tig><term>Raspberry Pi</term></tig>
+        </langSet>
+      </termEntry>
+    </body>
+  </text>
+</martif>
