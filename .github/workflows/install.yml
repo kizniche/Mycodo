@@ -73,6 +73,8 @@ jobs:
           pgrep -af "[g]unicorn .*start_flask_ui:app"
           # A page from Mycodo (login or create admin), not an nginx error page
           curl -kfsSL https://127.0.0.1 | grep -q 'name="csrf_token"'
+          # Give the checkout back to the runner for the remaining steps
+          sudo chown -R "$(id -un):$(id -gn)" "$GITHUB_WORKSPACE"
       - name: Show web interface logs
         if: failure()
         run: |
@@ -83,6 +85,7 @@ jobs:
         with:
           node-version: '22'
       - name: Generate API documentation
-        # From the web interface started above. As root, since initialize
-        # gives the checkout to the mycodo user.
-        run: sudo env "PATH=$PATH" API_SERV_IP=127.0.0.1 bash mycodo/scripts/generate_manual_api.sh
+        # From the web interface started above
+        env:
+          API_SERV_IP: 127.0.0.1
+        run: bash mycodo/scripts/generate_manual_api.sh
