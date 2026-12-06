@@ -245,14 +245,14 @@ class OutputModule(AbstractOutput):
 
         try:
             if state == 'on':
-                self.output_states[output_channel] = bool(self.options_channels['on_state'][channel])
+                self.output_states[output_channel] = bool(self.options_channels['on_state'][output_channel])
             elif state == 'off':
-                self.output_states[output_channel] = bool(not self.options_channels['on_state'][channel])
+                self.output_states[output_channel] = bool(not self.options_channels['on_state'][output_channel])
 
-            if self.output_states[channel]:
-                self.device.relayON(self.board_address, channel + 1)
+            if self.output_states[output_channel]:
+                self.device.relayON(self.board_address, output_channel + 1)
             else:
-                self.device.relayOFF(self.board_address, channel + 1)
+                self.device.relayOFF(self.board_address, output_channel + 1)
 
             msg = "success"
         except Exception as e:
@@ -273,11 +273,11 @@ class OutputModule(AbstractOutput):
         if self.is_setup():
             for channel in channels_dict:
                 if self.options_channels['state_shutdown'][channel] == 1:
-                    self.output_states[output_channel] = bool(self.options_channels['on_state'][channel])
+                    self.output_states[channel] = bool(self.options_channels['on_state'][channel])
                 elif self.options_channels['state_shutdown'][channel] == 0:
-                    self.output_states[output_channel] = bool(not self.options_channels['on_state'][channel])
+                    self.output_states[channel] = bool(not self.options_channels['on_state'][channel])
                 else:
-                    self.output_states[output_channel] = bool(not self.options_channels['on_state'][channel])
+                    self.output_states[channel] = bool(not self.options_channels['on_state'][channel])
 
                 if self.output_states[channel]:
                     self.device.relayON(self.board_address, channel + 1)
