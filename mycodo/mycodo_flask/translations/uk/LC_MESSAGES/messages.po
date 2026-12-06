@@ -27,7 +27,7 @@ msgstr "Прискорення"
 
 #: config_devices_units.py:29
 msgid "ADC"
-msgstr ""
+msgstr "ЦАП"
 
 #: config_devices_units.py:33
 msgid "Altitude"
@@ -137,7 +137,7 @@ msgstr "Електропровідність"
 
 #: config_devices_units.py:129
 msgid "Electrical Current"
-msgstr ""
+msgstr "Електричний струм"
 
 #: config_devices_units.py:133
 msgid "Electrical Potential"
@@ -165,7 +165,7 @@ msgstr "Відтінок"
 #: config_devices_units.py:153 functions/humidity_wet_dry_bulb.py:62
 #: functions/vapor_pressure_deficit.py:114
 msgid "Humidity"
-msgstr "Вологість"
+msgstr "Вологість повітря"
 
 #: config_devices_units.py:157
 msgid "Humidity Ratio"
@@ -391,9 +391,8 @@ msgid "Counts per minute"
 msgstr "Кількість підрахунків за хвилину"
 
 #: config_devices_units.py:380
-#, fuzzy
 msgid "Day"
-msgstr "Дисплей"
+msgstr "День"
 
 #: config_devices_units.py:383
 msgid "Decimal"
@@ -509,7 +508,7 @@ msgstr "Лакс."
 
 #: config_devices_units.py:464
 msgid "Meter"
-msgstr ""
+msgstr "Метр"
 
 #: config_devices_units.py:467
 msgid "Meters per second"
@@ -1927,7 +1926,7 @@ msgstr ""
 
 #: config_translations.py:415
 msgid "The type of thermocouple connected"
-msgstr ""
+msgstr "Тип підключеної термопари"
 
 #: config_translations.py:417
 msgid "Times to Check"
@@ -1959,17 +1958,18 @@ msgid "Unique ID"
 msgstr "Ідентифікатор одиниці"
 
 #: config_translations.py:427
-#, fuzzy
 msgid "A unique ID to distinguish this from others"
-msgstr "Ім'я, щоб відрізнити його від інших"
+msgstr "Унікальний ідентифікатор, щоб відрізнити його від інших"
 
 #: config_translations.py:429
 msgid "Analyze Python with Pylint"
-msgstr ""
+msgstr "Аналізувати Python за допомогою Pylint"
 
 #: config_translations.py:430
 msgid "Analyze the Python code with pylint and return the output"
 msgstr ""
+"Аналізувати код на Python за допомогою Pylint та повернути результати "
+"аналізу"
 
 #: config_translations.py:432
 msgid "Weighting"

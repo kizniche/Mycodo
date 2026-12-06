@@ -216,7 +216,7 @@ msgstr "PID Valore D"
 
 #: config_devices_units.py:217
 msgid "Position Open"
-msgstr ""
+msgstr "posizione aperta"
 
 #: config_devices_units.py:221
 msgid "Power"
@@ -389,9 +389,8 @@ msgid "Counts per minute"
 msgstr "Conti per minuto"
 
 #: config_devices_units.py:380
-#, fuzzy
 msgid "Day"
-msgstr "Display"
+msgstr "giorno"
 
 #: config_devices_units.py:383
 msgid "Decimal"
@@ -1966,14 +1965,12 @@ msgid "The UART device location (e.g. /dev/ttyUSB1)"
 msgstr "La posizione del dispositivo UART (ad es. / Dev / ttyUSB1)"
 
 #: config_translations.py:426
-#, fuzzy
 msgid "Unique ID"
-msgstr "ID unità"
+msgstr "ID unica"
 
 #: config_translations.py:427
-#, fuzzy
 msgid "A unique ID to distinguish this from others"
-msgstr "Un nome per distinguerlo dagli altri"
+msgstr "Un unico id  per distinguerlo dagli altri"
 
 #: config_translations.py:429
 msgid "Analyze Python with Pylint"
@@ -3346,9 +3343,8 @@ msgid "Command to restart the daemon sent"
 msgstr "Comando per riavviare il daemon inviato"
 
 #: mycodo_flask/routes_general.py:862
-#, fuzzy
 msgid "Frontend reloading in 10 seconds"
-msgstr "Riavvio del sistema in 10 secondi"
+msgstr "Riavvio del frontend in 10 secondi"
 
 #: mycodo_flask/routes_page.py:241
 msgid "Cannot start stream if time-lapse is active."
@@ -4005,14 +4001,12 @@ msgid "Pyro Timeout"
 msgstr "Pyro Timeout"
 
 #: mycodo_flask/forms/forms_settings.py:94
-#, fuzzy
 msgid "Custom CSS"
-msgstr "costume"
+msgstr "css personalizzato"
 
 #: mycodo_flask/forms/forms_settings.py:95
-#, fuzzy
 msgid "Custom Layout"
-msgstr "Opzioni personalizzate"
+msgstr "Layout personalizzato"
 
 #: mycodo_flask/forms/forms_settings.py:96
 #, fuzzy
@@ -4020,22 +4014,19 @@ msgid "Brand Display"
 msgstr "Display"
 
 #: mycodo_flask/forms/forms_settings.py:97
-#, fuzzy
 msgid "Title Display"
-msgstr "Display"
+msgstr "mostra titolo"
 
 #: mycodo_flask/forms/forms_settings.py:98
 #: mycodo_flask/templates/settings/general.html:80
 #: mycodo_flask/templates/settings/general.html:90
-#, fuzzy
 msgid "Brand Text"
-msgstr "Banda Max"
+msgstr "testo"
 
 #: mycodo_flask/forms/forms_settings.py:99
 #: mycodo_flask/templates/settings/general.html:81
-#, fuzzy
 msgid "Brand Image"
-msgstr "Banda Max"
+msgstr "immagine"
 
 #: mycodo_flask/forms/forms_settings.py:100
 #, fuzzy
@@ -4043,14 +4034,12 @@ msgid "Brand Image Height"
 msgstr "Ancora Altezza immagine"
 
 #: mycodo_flask/forms/forms_settings.py:101
-#, fuzzy
 msgid "Favicon Display"
-msgstr "Display"
+msgstr "favicon Display"
 
 #: mycodo_flask/forms/forms_settings.py:102
-#, fuzzy
 msgid "Favicon Image"
-msgstr "Banda Max"
+msgstr "immagine favicon"
 
 #: mycodo_flask/forms/forms_settings.py:103
 msgid "Enable Daemon Debug Logging"
@@ -4094,14 +4083,12 @@ msgid "Database Name"
 msgstr "Nome del database"
 
 #: mycodo_flask/forms/forms_settings.py:115
-#, fuzzy
 msgid "Database Username"
-msgstr "Nome del database"
+msgstr "username del database"
 
 #: mycodo_flask/forms/forms_settings.py:116
-#, fuzzy
 msgid "Database Password"
-msgstr "Reimposta Password"
+msgstr "Password del database"
 
 #: mycodo_flask/forms/forms_settings.py:119
 msgid "Grid Cell Height (px)"
@@ -4967,12 +4954,11 @@ msgid "View the upgrade log at /var/log/mycodo/mycodoupgrade.log."
 msgstr "Visualizza il log di aggiornamento su /var/log/mycodo/mycodoupgrade.log."
 
 #: mycodo_flask/templates/admin/upgrade.html:93
-#, fuzzy
 msgid ""
 "Delete /opt/Mycodo/.upgrade to acknowledge this message and restore "
 "upgrade functionality."
 msgstr ""
-"Elimina ~ / Mycodo / .upgrade per confermare questo messaggio e "
+"Elimina /opt/Mycodo/.upgrade per confermare questo messaggio e "
 "ripristinare la funzionalità di aggiornamento."
 
 #: mycodo_flask/templates/admin/upgrade.html:119
@@ -5257,9 +5243,8 @@ msgid "Database Version"
 msgstr "Versione del database"
 
 #: mycodo_flask/templates/pages/info.html:32
-#, fuzzy
 msgid "Database URL"
-msgstr "Database"
+msgstr "Database URL"
 
 #: mycodo_flask/templates/pages/info.html:33
 msgid "Daemon Status"
@@ -5712,14 +5697,12 @@ msgid "Do not accept measurements older than this age"
 msgstr "Non accettare misure più vecchie di questa età"
 
 #: mycodo_flask/templates/pages/function_options/conditional_options/measurement_and_ts.html:2
-#, fuzzy, python-brace-format
+#, python-brace-format
 msgid ""
 "returns a dictionary with the last timestamp and value found within the "
 "Max Age, otherwise returns a dictionary {\"time\": None, \"value\": "
 "None}."
 msgstr ""
-"restituisce una lista di dizionari con il \"tempo\" e \"valore\" coppie "
-"di chiavi trovate all'interno del Max Age, altrimenti restituisce None."
 
 #: mycodo_flask/templates/pages/function_options/conditional_options/measurement_dict.html:2
 msgid ""
