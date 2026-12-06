@@ -335,7 +335,7 @@ WIDGET_INFORMATION = {
           document.getElementById('value-' + widget_id).innerHTML = 'NO DATA';
         }
         if (document.getElementById('timestamp-' + widget_id)) {
-          document.getElementById('timestamp-' + widget_id).innerHTML = '{{_('Error')}}';
+          document.getElementById('timestamp-' + widget_id).textContent = {{_('Error')|tojson}};
         }
       }
     });

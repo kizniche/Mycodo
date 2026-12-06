@@ -93,13 +93,13 @@
                     if (states[i] !== 'off') {
                       document.getElementById(output_id + "-" + i + "-input-output-state").className = 'form-control btn btn-primary btn-sm btn-block active-background';
                       if (states[i] === 'on') {
-                        document.getElementById(output_id + "-" + i + "-input-output-state").value = '{{_('Active')}}';
+                        document.getElementById(output_id + "-" + i + "-input-output-state").value = {{_('Active')|tojson}};
                       } else {
-                        document.getElementById(output_id + "-" + i + "-input-output-state").value = '{{_('Active')}}, ' + states[i].toFixed(1);
+                        document.getElementById(output_id + "-" + i + "-input-output-state").value = {{_('Active')|tojson}} + ', ' + states[i].toFixed(1);
                       }
                     } else {
                       document.getElementById(output_id + "-" + i + "-input-output-state").className = 'form-control btn btn-primary btn-sm btn-block inactive-background';
-                      document.getElementById(output_id + "-" + i + "-input-output-state").value = '{{_('Inactive')}}';
+                      document.getElementById(output_id + "-" + i + "-input-output-state").value = {{_('Inactive')|tojson}};
                       document.getElementById(output_id + "-" + i + "-output-state").className = "item_channel row small-gutters inactive-background";
                     }
                   }
@@ -111,7 +111,7 @@
             {% for each_output in output %}
               {% for each_output_channel in dict_outputs[each_output.output_type]['channels_dict'] %}
             document.getElementById("{{each_output.unique_id}}-{{each_output_channel}}-input-output-state").className = 'form-control btn btn-primary btn-sm btn-block pause-background';
-            document.getElementById("{{each_output.unique_id}}-{{each_output_channel}}-input-output-state").value = '{{_('No Connection')}}';
+            document.getElementById("{{each_output.unique_id}}-{{each_output_channel}}-input-output-state").value = {{_('No Connection')|tojson}};
             document.getElementById("{{each_output.unique_id}}-{{each_output_channel}}-output-state").className = "item_channel row small-gutters pause-background";
               {% endfor %}
             {% endfor %}

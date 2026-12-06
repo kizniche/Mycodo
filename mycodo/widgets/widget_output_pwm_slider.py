@@ -267,7 +267,7 @@ WIDGET_INFORMATION = {
       },
       error: function(jqXHR, textStatus, errorThrown) {
         document.getElementById('value-' + widget_id).innerHTML = 'NO DATA';
-        document.getElementById('timestamp-' + widget_id).innerHTML = '{{_('Error')}}';
+        document.getElementById('timestamp-' + widget_id).textContent = {{_('Error')|tojson}};
       }
     });
   }

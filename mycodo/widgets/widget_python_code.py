@@ -228,14 +228,14 @@ return self.return_string""",
           if (response !== null) {
             document.getElementById("text-python-code-" + widget_id).innerHTML = response;
           } else {
-            document.getElementById("text-python-code-" + widget_id).innerHTML = '{{_('NO DATA ERROR')}}';
+            document.getElementById("text-python-code-" + widget_id).textContent = {{_('NO DATA ERROR')|tojson}};
           }
         } else {
-          document.getElementById("text-python-code-" + widget_id).innerHTML = '{{_('CONNECTION ERROR')}}';
+          document.getElementById("text-python-code-" + widget_id).textContent = {{_('CONNECTION ERROR')|tojson}};
         }
       },
       error: function (jqXHR, textStatus, errorThrown) {
-        document.getElementById("text-python-code-" + widget_id).innerHTML = '{{_('CONNECTION ERROR')}}';
+        document.getElementById("text-python-code-" + widget_id).textContent = {{_('CONNECTION ERROR')|tojson}};
       }
     });
   }

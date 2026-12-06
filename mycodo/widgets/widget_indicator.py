@@ -116,9 +116,9 @@ WIDGET_INFORMATION = {
           if (jqXHR.status !== 204) {
             if (data !== null) {
               if (data !== 'off') {
-                document.getElementById('value-' + widget_id).title = "{{_('On')}}";
+                document.getElementById('value-' + widget_id).title = {{_('On')|tojson}};
               } else {
-                document.getElementById('value-' + widget_id).title = "{{_('Off')}}";
+                document.getElementById('value-' + widget_id).title = {{_('Off')|tojson}};
               }
               if ((data !== 'off' && !invert) || (data === 'off' && invert)) {
                 document.getElementById('value-' + widget_id).src = '/static/img/button-green.png';
@@ -154,7 +154,7 @@ WIDGET_INFORMATION = {
             } else {
               document.getElementById('value-' + widget_id).src = '/static/img/button-red.png';
             }
-            document.getElementById('value-' + widget_id).title = "{{_('Value')}}: " + measurement.toFixed(decimal_places);
+            document.getElementById('value-' + widget_id).title = {{_('Value')|tojson}} + ": " + measurement.toFixed(decimal_places);
           }
         },
         error: function(jqXHR, textStatus, errorThrown) {
