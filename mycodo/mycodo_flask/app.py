@@ -46,9 +46,24 @@ def create_app(config=ProdConfig):
 
     register_extensions(app)
     register_blueprints(app)
+    limit_login_forms(app)
     register_widget_endpoints(app)
 
     return app
+
+
+def limit_login_forms(app):
+    """
+    Tighter limit on the login forms, to slow down password guessing.
+
+    The limit has to wrap the view functions Flask actually calls, so it's
+    applied after the blueprints are registered.
+    """
+    limiter = app.extensions['mycodo_limiter']
+    for endpoint, methods in (('routes_authentication.login_password', ['POST']),
+                              ('routes_authentication.login_keypad_code', None)):
+        app.view_functions[endpoint] = limiter.limit(
+            "20 per 5 minutes", methods=methods)(app.view_functions[endpoint])
 
 
 def register_extensions(app):
@@ -191,6 +206,7 @@ def extension_limiter(app):
 
     limiter = Limiter(app=app, key_func=get_key_func, headers_enabled=True)
     limiter.limit("300/hour")(routes_authentication.blueprint)
+    app.extensions['mycodo_limiter'] = limiter  # Used by limit_login_forms()
     limiter.limit("20/hour")(routes_password_reset.blueprint)
     limiter.limit("200/minute")(api_blueprint)
     return app

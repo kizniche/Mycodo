@@ -118,6 +118,15 @@ if DOCKER_CONTAINER:
 else:
     PYRO_URI = 'PYRO:mycodo.pyro_server@127.0.0.1:9080'
 
+# Address the daemon listens on for commands from the web interface.
+# Only this computer can connect, except under Docker, where the web
+# interface runs in a separate container. To allow connections from other
+# computers, set PYRO_BIND_HOST = '0.0.0.0' in config_override.py.
+try:
+    from config_override import PYRO_BIND_HOST
+except ImportError:
+    PYRO_BIND_HOST = '0.0.0.0' if DOCKER_CONTAINER else '127.0.0.1'
+
 # Anonymous statistics
 STATS_INTERVAL = 86400
 STATS_HOST = 'fungi.kylegabriel.com'

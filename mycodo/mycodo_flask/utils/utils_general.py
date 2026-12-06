@@ -1657,7 +1657,15 @@ def use_unit_generate(device_measurements, input_dev, output, function):
 
 
 def get_ip_address():
-    return request.environ.get('HTTP_X_FORWARDED_FOR', 'unknown address')
+    """
+    Return the client's IP address.
+
+    nginx sets X-Real-IP from the connection itself, so the client can't
+    change it. X-Forwarded-For isn't used: a client can put anything in it.
+    """
+    return (request.environ.get('HTTP_X_REAL_IP') or
+            request.environ.get('REMOTE_ADDR') or
+            'unknown address')
 
 
 def generate_form_controller_list(dict_controllers):

@@ -60,6 +60,8 @@ jobs:
           sudo npm install -g redoc-cli
           printf "\n# Generating API Manual\n"
           sudo bash mycodo/scripts/generate_manual_api.sh
+      - name: Compile mycodo_wrapper with warnings as errors
+        run: gcc -Wall -Wextra -Werror -o /tmp/mycodo_wrapper mycodo/scripts/mycodo_wrapper.c
       - name: Test with pytest
         run: |
           cd mycodo && ../env/bin/pytest -W ignore::DeprecationWarning -n auto --dist loadgroup --durations=15 tests/software_tests
