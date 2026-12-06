@@ -76,9 +76,17 @@ runDownloadMycodo() {
   TIMER_START_stage_one=$SECONDS
 
   printf "Downloading latest Mycodo version %s to %s/%s.tar.gz..." "${UPDATE_VERSION}" "${INSTALL_DIRECTORY}" "${TARBALL_FILE}"
-  if ! wget --quiet -O "${INSTALL_DIRECTORY}"/"${TARBALL_FILE}".tar.gz ${UPDATE_URL} ; then
+  if ! wget --quiet -O "${INSTALL_DIRECTORY}"/"${TARBALL_FILE}".tar.gz "${UPDATE_URL}" ; then
     printf "Failed: Error while trying to wget new version.\n"
     printf "File requested: %s -> %s/%s.tar.gz\n" "${UPDATE_URL}" "${INSTALL_DIRECTORY}" "${TARBALL_FILE}"
+    error_found
+  fi
+  printf "Done.\n"
+
+  printf "Checking the downloaded file..."
+  if ! gzip -t "${INSTALL_DIRECTORY}"/"${TARBALL_FILE}".tar.gz || ! tar -tzf "${INSTALL_DIRECTORY}"/"${TARBALL_FILE}".tar.gz > /dev/null ; then
+    printf "Failed: The download is incomplete or damaged. Nothing was changed. Try the upgrade again.\n"
+    rm -f "${INSTALL_DIRECTORY}"/"${TARBALL_FILE}".tar.gz
     error_found
   fi
   printf "Done.\n"

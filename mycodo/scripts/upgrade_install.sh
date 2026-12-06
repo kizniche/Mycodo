@@ -1,25 +1,75 @@
 #!/bin/bash
 # Upgrade from a previous release to this current release.
-# Check currently-installed version for the ability to upgrade to this release version.
+# Run by upgrade_download.sh from the newly downloaded release (stages 2 and 3 of 3).
+#
+# If stage 3 fails, the previous version is restored from the backup made in
+# stage 2, and the upgrade status is set to error so the web interface shows it.
 
 exec 2>&1
 
 RELEASE_WIPE=$1
+
+MIN_PYTHON_VERSION="3.11"
+INSTALL_PATH="/opt/Mycodo"
+STATUS_FILE="${INSTALL_PATH}/.upgrade"
+BACKUP_PATH="/var/Mycodo-backups"
+FREE_SPACE_MARGIN_MB=200
 
 if [ "$EUID" -ne 0 ] ; then
   printf "Must be run as root.\n"
   exit 1
 fi
 
-runSelfUpgrade() {
-  function error_found {
-    echo '2' > "${INSTALL_DIRECTORY}"/Mycodo/.upgrade
-    printf "\n\n"
-    printf "#### ERROR ####\n"
-    printf "There was an error detected during the upgrade. Please review the log at /var/log/mycodo/mycodoupgrade.log"
-    exit 1
-  }
+# Upgrade status read by the web interface: 0 = idle, 1 = running, 2 = error
+set_status() {
+  if [ -d "${INSTALL_PATH}" ]; then
+    echo "$1" > "${STATUS_FILE}"
+  fi
+}
 
+error_found() {
+  set_status 2
+  printf "\n\n"
+  printf "#### ERROR ####\n"
+  printf "There was an error detected during the upgrade. Please review the log at /var/log/mycodo/mycodoupgrade.log\n"
+  exit 1
+}
+
+# Put the previous version back after a failed stage 3
+rollback() {
+  printf "\n#### Upgrade failed. Restoring Mycodo %s ####\n\n" "${CURRENT_VERSION}"
+
+  service mycodo stop
+  service mycodoflask stop
+
+  FAILED_DIR="${BACKUP_PATH}/Mycodo-failed-upgrade-${NOW}-${THIS_VERSION}"
+  printf "Moving the failed upgrade from %s to %s..." "${INSTALL_PATH}" "${FAILED_DIR}"
+  if ! mv "${INSTALL_PATH}" "${FAILED_DIR}" ; then
+    printf "Failed: Could not move the failed upgrade. The previous version is still in %s.\n" "${BACKUP_DIR}"
+    error_found
+  fi
+  printf "Done.\n"
+
+  printf "Restoring the previous version from %s to %s..." "${BACKUP_DIR}" "${INSTALL_PATH}"
+  if ! mv "${BACKUP_DIR}" "${INSTALL_PATH}" ; then
+    printf "Failed: Could not restore the previous version from %s.\n" "${BACKUP_DIR}"
+    error_found
+  fi
+  printf "Done.\n"
+
+  # Put the service files and web server configuration back to the previous version's
+  RESTORE_CMD=(/bin/bash "${INSTALL_PATH}/mycodo/scripts/upgrade_commands.sh")
+  "${RESTORE_CMD[@]}" update-mycodo-startup-script
+  "${RESTORE_CMD[@]}" web-server-update
+  "${RESTORE_CMD[@]}" restart-daemon
+  "${RESTORE_CMD[@]}" web-server-restart
+
+  printf "\n#### Mycodo %s was restored. The failed upgrade was kept in %s ####\n" "${CURRENT_VERSION}" "${FAILED_DIR}"
+  printf "Note: apt packages updated during the upgrade were not rolled back.\n"
+  error_found
+}
+
+runSelfUpgrade() {
   printf "\n#### Beginning Upgrade Stage 2 of 3 ####\n\n"
   TIMER_START_stage_two=$SECONDS
 
@@ -48,9 +98,11 @@ runSelfUpgrade() {
       printf "Mycodo version found installed: %s.%s.%s\n" "${MAJOR}" "${MINOR}" "${REVISION}"
     fi
   else
-    printf "Could not find a current version of Mycodo installed. Check the symlink /var/mycdo-root that is supposed to point to the install directory"
+    printf "Could not find a current version of Mycodo installed. Check the symlink /var/mycodo-root that is supposed to point to the install directory"
     exit 1
   fi
+
+  THIS_VERSION=$("${CURRENT_MYCODO_DIRECTORY}"/env/bin/python3 "${THIS_MYCODO_DIRECTORY}"/mycodo/utils/github_release_info.py -c 2>&1)
 
   ################################
   # Begin tests prior to upgrade #
@@ -58,23 +110,35 @@ runSelfUpgrade() {
 
   printf "\n#### Beginning pre-upgrade checks ####\n\n"
 
-  # Upgrade requires Python >= 3.8
   printf "Checking Python version...\n"
   if hash python3 2>/dev/null; then
-    if ! python3 "${CURRENT_MYCODO_DIRECTORY}"/mycodo/scripts/upgrade_check.py --min_python_version "3.8"; then
-      printf "Error: Incorrect Python version found. Mycodo requires Python >= 3.8.\n"
-      echo '0' > "${CURRENT_MYCODO_DIRECTORY}"/.upgrade
-      exit 1
+    if ! python3 "${CURRENT_MYCODO_DIRECTORY}"/mycodo/scripts/upgrade_check.py --min_python_version "${MIN_PYTHON_VERSION}"; then
+      printf "Error: Mycodo %s requires Python %s or newer, and this system has %s.\n" \
+        "${THIS_VERSION}" "${MIN_PYTHON_VERSION}" "$(python3 --version 2>&1)"
+      printf "Nothing was changed. Stay on your current version, or upgrade the operating system to one with Python %s or newer.\n" "${MIN_PYTHON_VERSION}"
+      error_found
     else
-      printf "Python >= 3.8 found. Continuing with the upgrade.\n"
+      printf "Python >= %s found. Continuing with the upgrade.\n" "${MIN_PYTHON_VERSION}"
     fi
   else
     printf "\nError: python3 binary required in PATH to proceed with the upgrade.\n"
-    echo '0' > "${CURRENT_MYCODO_DIRECTORY}"/.upgrade
-    exit 1
+    error_found
   fi
 
-  # If upgrading from version 7 and Python >= 3.6 found (from previous check), upgrade without wiping database
+  # The previous version's virtualenv is copied (not moved), so the backup stays runnable
+  printf "Checking free disk space...\n"
+  ENV_SIZE_MB=$(du -sm "${CURRENT_MYCODO_DIRECTORY}"/env 2>/dev/null | cut -f1)
+  NEW_SIZE_MB=$(du -sm "${THIS_MYCODO_DIRECTORY}" 2>/dev/null | cut -f1)
+  NEEDED_MB=$(( ${ENV_SIZE_MB:-0} + ${NEW_SIZE_MB:-0} + FREE_SPACE_MARGIN_MB ))
+  FREE_MB=$(df -Pm "${CURRENT_MYCODO_INSTALL_DIRECTORY}" | awk 'NR==2 {print $4}')
+  if [ -z "${FREE_MB}" ] || [ "${FREE_MB}" -lt "${NEEDED_MB}" ] ; then
+    printf "Error: The upgrade needs about %s MB of free disk space, but only %s MB is available.\n" "${NEEDED_MB}" "${FREE_MB}"
+    printf "Nothing was changed. Free up space (for example by deleting old backups in %s) and try again.\n" "${BACKUP_PATH}"
+    error_found
+  fi
+  printf "%s MB free, about %s MB needed. Continuing with the upgrade.\n" "${FREE_MB}" "${NEEDED_MB}"
+
+  # If upgrading from version 7, upgrade without wiping database
   if [[ "$MAJOR" == 7 ]] && [[ "$RELEASE_WIPE" = true ]]; then
     printf "Your system was found to have Python >= 3.6 installed. Proceeding with upgrade without wiping database.\n"
     RELEASE_WIPE=false
@@ -86,7 +150,6 @@ runSelfUpgrade() {
   # End tests prior to upgrade #
   ##############################
 
-  THIS_VERSION=$("${CURRENT_MYCODO_DIRECTORY}"/env/bin/python3 "${THIS_MYCODO_DIRECTORY}"/mycodo/utils/github_release_info.py -c 2>&1)
   printf "Upgrading Mycodo to version %s\n\n" "$THIS_VERSION"
 
   printf "Stopping the Mycodo daemon..."
@@ -96,9 +159,9 @@ runSelfUpgrade() {
   printf "Done.\n"
 
   if [ -d "${CURRENT_MYCODO_DIRECTORY}"/env ] ; then
-    printf "Moving env directory..."
-    if ! mv "${CURRENT_MYCODO_DIRECTORY}"/env "${THIS_MYCODO_DIRECTORY}" ; then
-      printf "Failed: Error while trying to move env directory.\n"
+    printf "Copying env directory..."
+    if ! cp -a "${CURRENT_MYCODO_DIRECTORY}"/env "${THIS_MYCODO_DIRECTORY}" ; then
+      printf "Failed: Error while trying to copy env directory.\n"
       error_found
     fi
     printf "Done.\n"
@@ -136,142 +199,55 @@ runSelfUpgrade() {
 
   # TODO: Remove in next major release
   if [ -d "${CURRENT_MYCODO_DIRECTORY}"/mycodo/controllers/custom_controllers ] ; then
-    printf "Copying mycodo/controllers/custom_controllers..."
-    if ! cp "${CURRENT_MYCODO_DIRECTORY}"/mycodo/controllers/custom_controllers/*.py "${THIS_MYCODO_DIRECTORY}"/mycodo/functions/custom_functions/ ; then
-      printf "Failed: Error while trying to copy mycodo/controllers/custom_controllers"
-      error_found
+    copy_py_files mycodo/controllers/custom_controllers mycodo/functions/custom_functions
+  fi
+
+  # User module and code directories: copy the .py files
+  for each_dir in \
+      mycodo/functions/custom_functions \
+      mycodo/actions/custom_actions \
+      mycodo/inputs/custom_inputs \
+      mycodo/outputs/custom_outputs \
+      mycodo/widgets/custom_widgets \
+      mycodo/user_python_code ; do
+    if [ -d "${CURRENT_MYCODO_DIRECTORY}/${each_dir}" ] ; then
+      copy_py_files "${each_dir}" "${each_dir}"
     fi
-    printf "Done.\n"
-  fi
+  done
 
-  if [ -d "${CURRENT_MYCODO_DIRECTORY}"/mycodo/functions/custom_functions ] ; then
-    printf "Copying mycodo/functions/custom_functions..."
-    if ! cp "${CURRENT_MYCODO_DIRECTORY}"/mycodo/functions/custom_functions/*.py "${THIS_MYCODO_DIRECTORY}"/mycodo/functions/custom_functions/ ; then
-      printf "Failed: Error while trying to copy mycodo/functions/custom_functions"
-      error_found
+  # User file directories: copy the whole directory
+  for each_dir in \
+      mycodo/note_attachments \
+      mycodo/mycodo_flask/static/js/user_js \
+      mycodo/mycodo_flask/static/css/user_css \
+      mycodo/mycodo_flask/static/fonts/user_fonts \
+      mycodo/user_scripts ; do
+    if [ -d "${CURRENT_MYCODO_DIRECTORY}/${each_dir}" ] ; then
+      printf "Copying %s..." "${each_dir}"
+      if ! cp -r "${CURRENT_MYCODO_DIRECTORY}/${each_dir}" "${THIS_MYCODO_DIRECTORY}/$(dirname "${each_dir}")/" ; then
+        printf "Failed: Error while trying to copy %s\n" "${each_dir}"
+        error_found
+      fi
+      printf "Done.\n"
     fi
-    printf "Done.\n"
-  fi
+  done
 
-  if [ -d "${CURRENT_MYCODO_DIRECTORY}"/mycodo/actions/custom_actions ] ; then
-    printf "Copying mycodo/actions/custom_actions..."
-    if ! cp "${CURRENT_MYCODO_DIRECTORY}"/mycodo/actions/custom_actions/*.py "${THIS_MYCODO_DIRECTORY}"/mycodo/actions/custom_actions/ ; then
-      printf "Failed: Error while trying to copy mycodo/actions/custom_actions"
-      error_found
+  # Large data directories and the upgrade status file: move them
+  for each_path in output_usage_reports cameras .upgrade ; do
+    if [ -e "${CURRENT_MYCODO_DIRECTORY}/${each_path}" ] ; then
+      printf "Moving %s..." "${each_path}"
+      if ! mv "${CURRENT_MYCODO_DIRECTORY}/${each_path}" "${THIS_MYCODO_DIRECTORY}" ; then
+        printf "Failed: Error while trying to move %s.\n" "${each_path}"
+      fi
+      printf "Done.\n"
     fi
-    printf "Done.\n"
+  done
+
+  if [ ! -d "${BACKUP_PATH}" ] ; then
+    mkdir "${BACKUP_PATH}"
   fi
 
-  if [ -d "${CURRENT_MYCODO_DIRECTORY}"/mycodo/inputs/custom_inputs ] ; then
-    printf "Copying mycodo/inputs/custom_inputs..."
-    if ! cp "${CURRENT_MYCODO_DIRECTORY}"/mycodo/inputs/custom_inputs/*.py "${THIS_MYCODO_DIRECTORY}"/mycodo/inputs/custom_inputs/ ; then
-      printf "Failed: Error while trying to copy mycodo/inputs/custom_inputs"
-      error_found
-    fi
-    printf "Done.\n"
-  fi
-
-  if [ -d "${CURRENT_MYCODO_DIRECTORY}"/mycodo/outputs/custom_outputs ] ; then
-    printf "Copying mycodo/outputs/custom_outputs..."
-    if ! cp "${CURRENT_MYCODO_DIRECTORY}"/mycodo/outputs/custom_outputs/*.py "${THIS_MYCODO_DIRECTORY}"/mycodo/outputs/custom_outputs/ ; then
-      printf "Failed: Error while trying to copy mycodo/outputs/custom_outputs"
-      error_found
-    fi
-    printf "Done.\n"
-  fi
-
-  if [ -d "${CURRENT_MYCODO_DIRECTORY}"/mycodo/widgets/custom_widgets ] ; then
-    printf "Copying mycodo/widgets/custom_widgets..."
-    if ! cp "${CURRENT_MYCODO_DIRECTORY}"/mycodo/widgets/custom_widgets/*.py "${THIS_MYCODO_DIRECTORY}"/mycodo/widgets/custom_widgets/ ; then
-      printf "Failed: Error while trying to copy mycodo/widgets/custom_widgets"
-      error_found
-    fi
-    printf "Done.\n"
-  fi
-
-  if [ -d "${CURRENT_MYCODO_DIRECTORY}"/mycodo/user_python_code ] ; then
-    printf "Copying mycodo/user_python_code..."
-    if ! cp "${CURRENT_MYCODO_DIRECTORY}"/mycodo/user_python_code/*.py "${THIS_MYCODO_DIRECTORY}"/mycodo/user_python_code/ ; then
-      printf "Failed: Error while trying to copy mycodo/user_python_code"
-      error_found
-    fi
-    printf "Done.\n"
-  fi
-
-  if [ -d "${CURRENT_MYCODO_DIRECTORY}"/mycodo/note_attachments ] ; then
-    printf "Copying mycodo/note_attachments..."
-    if ! cp -r "${CURRENT_MYCODO_DIRECTORY}"/mycodo/note_attachments "${THIS_MYCODO_DIRECTORY}"/mycodo/ ; then
-      printf "Failed: Error while trying to copy mycodo/note_attachments"
-      error_found
-    fi
-    printf "Done.\n"
-  fi
-
-  if [ -d "${CURRENT_MYCODO_DIRECTORY}"/mycodo/mycodo_flask/static/js/user_js ] ; then
-    printf "Copying mycodo/mycodo_flask/static/js/user_js..."
-    if ! cp -r "${CURRENT_MYCODO_DIRECTORY}"/mycodo/mycodo_flask/static/js/user_js "${THIS_MYCODO_DIRECTORY}"/mycodo/mycodo_flask/static/js/ ; then
-      printf "Failed: Error while trying to copy mycodo/mycodo_flask/static/js/user_js"
-      error_found
-    fi
-    printf "Done.\n"
-  fi
-
-  if [ -d "${CURRENT_MYCODO_DIRECTORY}"/mycodo/mycodo_flask/static/css/user_css ] ; then
-    printf "Copying mycodo/mycodo_flask/static/css/user_css..."
-    if ! cp -r "${CURRENT_MYCODO_DIRECTORY}"/mycodo/mycodo_flask/static/css/user_css "${THIS_MYCODO_DIRECTORY}"/mycodo/mycodo_flask/static/css/ ; then
-      printf "Failed: Error while trying to copy mycodo/mycodo_flask/static/css/user_css"
-      error_found
-    fi
-    printf "Done.\n"
-  fi
-
-  if [ -d "${CURRENT_MYCODO_DIRECTORY}"/mycodo/mycodo_flask/static/fonts/user_fonts ] ; then
-    printf "Copying mycodo/mycodo_flask/static/fonts/user_fonts..."
-    if ! cp -r "${CURRENT_MYCODO_DIRECTORY}"/mycodo/mycodo_flask/static/fonts/user_fonts "${THIS_MYCODO_DIRECTORY}"/mycodo/mycodo_flask/static/fonts/ ; then
-      printf "Failed: Error while trying to copy mycodo/mycodo_flask/static/fonts/user_fonts"
-      error_found
-    fi
-    printf "Done.\n"
-  fi
-
-  if [ -d "${CURRENT_MYCODO_DIRECTORY}"/mycodo/user_scripts ] ; then
-    printf "Copying mycodo/user_scripts..."
-    if ! cp -r "${CURRENT_MYCODO_DIRECTORY}"/mycodo/user_scripts "${THIS_MYCODO_DIRECTORY}"/mycodo/ ; then
-      printf "Failed: Error while trying to copy mycodo/user_scripts"
-      error_found
-    fi
-    printf "Done.\n"
-  fi
-
-  if [ -d "${CURRENT_MYCODO_DIRECTORY}"/output_usage_reports ] ; then
-    printf "Moving output_usage_reports directory..."
-    if ! mv "${CURRENT_MYCODO_DIRECTORY}"/output_usage_reports "${THIS_MYCODO_DIRECTORY}" ; then
-      printf "Failed: Error while trying to move output_usage_reports directory.\n"
-    fi
-    printf "Done.\n"
-  fi
-
-  if [ -d "${CURRENT_MYCODO_DIRECTORY}"/cameras ] ; then
-    printf "Moving cameras directory..."
-    if ! mv "${CURRENT_MYCODO_DIRECTORY}"/cameras "${THIS_MYCODO_DIRECTORY}" ; then
-      printf "Failed: Error while trying to move cameras directory.\n"
-    fi
-    printf "Done.\n"
-  fi
-
-  if [ -d "${CURRENT_MYCODO_DIRECTORY}"/.upgrade ] ; then
-    printf "Moving .upgrade file..."
-    if ! mv "${CURRENT_MYCODO_DIRECTORY}"/.upgrade "${THIS_MYCODO_DIRECTORY}" ; then
-      printf "Failed: Error while trying to move .upgrade file.\n"
-    fi
-    printf "Done.\n"
-  fi
-
-  if [ ! -d "/var/Mycodo-backups" ] ; then
-    mkdir /var/Mycodo-backups
-  fi
-
-  BACKUP_DIR="/var/Mycodo-backups/Mycodo-backup-${NOW}-${CURRENT_VERSION}"
+  BACKUP_DIR="${BACKUP_PATH}/Mycodo-backup-${NOW}-${CURRENT_VERSION}"
 
   printf "Moving current Mycodo install from %s to %s..." "${CURRENT_MYCODO_DIRECTORY}" "${BACKUP_DIR}"
   if ! mv "${CURRENT_MYCODO_DIRECTORY}" "${BACKUP_DIR}" ; then
@@ -282,16 +258,16 @@ runSelfUpgrade() {
 
   mkdir -p /opt
 
-  printf "Moving downloaded Mycodo version from %s to /opt/Mycodo..." "${THIS_MYCODO_DIRECTORY}"
-  if ! mv "${THIS_MYCODO_DIRECTORY}" /opt/Mycodo ; then
-    printf "Failed: Error while trying to move new Mycodo install from %s to /opt/Mycodo.\n" "${THIS_MYCODO_DIRECTORY}"
+  printf "Moving downloaded Mycodo version from %s to %s..." "${THIS_MYCODO_DIRECTORY}" "${INSTALL_PATH}"
+  if ! mv "${THIS_MYCODO_DIRECTORY}" "${INSTALL_PATH}" ; then
+    printf "Failed: Error while trying to move new Mycodo install from %s to %s. Restoring the previous version.\n" "${THIS_MYCODO_DIRECTORY}" "${INSTALL_PATH}"
+    mv "${BACKUP_DIR}" "${CURRENT_MYCODO_DIRECTORY}"
+    service mycodo start
     error_found
   fi
   printf "Done.\n"
 
-  sleep 30
-
-  cd /opt/Mycodo || return
+  cd "${INSTALL_PATH}" || return
 
   ############################################
   # Begin tests prior to post-upgrade script #
@@ -300,18 +276,18 @@ runSelfUpgrade() {
   if [ "$RELEASE_WIPE" = true ] ; then
     # Instructed to wipe configuration files (database, virtualenv)
 
-    if [ -d /opt/Mycodo/env ] ; then
-      printf "Removing virtualenv at /opt/Mycodo/env..."
-      if ! rm -rf /opt/Mycodo/env ; then
-        printf "Failed: Error while trying to delete virtaulenv at /opt/Mycodo/env.\n"
+    if [ -d "${INSTALL_PATH}"/env ] ; then
+      printf "Removing virtualenv at %s/env..." "${INSTALL_PATH}"
+      if ! rm -rf "${INSTALL_PATH}"/env ; then
+        printf "Failed: Error while trying to delete virtualenv at %s/env.\n" "${INSTALL_PATH}"
       fi
       printf "Done.\n"
     fi
 
-    if [ -d /opt/Mycodo/databases/mycodo.db ] ; then
-      printf "Removing database at /opt/Mycodo/databases/mycodo.db..."
-      if ! rm -f /opt/Mycodo/databases/mycodo.db ; then
-        printf "Failed: Error while trying to delete database at /opt/Mycodo/databases/mycodo.db.\n"
+    if [ -f "${INSTALL_PATH}"/databases/mycodo.db ] ; then
+      printf "Removing database at %s/databases/mycodo.db..." "${INSTALL_PATH}"
+      if ! rm -f "${INSTALL_PATH}"/databases/mycodo.db ; then
+        printf "Failed: Error while trying to delete database at %s/databases/mycodo.db.\n" "${INSTALL_PATH}"
       fi
       printf "Done.\n"
     fi
@@ -328,28 +304,34 @@ runSelfUpgrade() {
   TIMER_START_stage_three=$SECONDS
 
   printf "Running post-upgrade script...\n"
-  if ! /opt/Mycodo/mycodo/scripts/upgrade_post.sh ; then
+  if ! "${INSTALL_PATH}"/mycodo/scripts/upgrade_post.sh ; then
     printf "Failed: Error while running post-upgrade script.\n"
-    error_found
+    rollback
   fi
 
   printf "\n#### Completed Upgrade Stage 3 of 3 in %s seconds ####\n\n" "$((SECONDS - TIMER_START_stage_three))"
 
   printf "Upgrade completed. Review the log to ensure no critical errors were encountered\n"
 
-  #############################
-  # Begin tests after upgrade #
-  #############################
-
-
-
-  ###########################
-  # End tests after upgrade #
-  ###########################
-
-  echo '0' > /opt/Mycodo/.upgrade
+  set_status 0
 
   exit 0
+}
+
+# Copy the .py files from a directory in the current install to one in the new install
+copy_py_files() {
+  local source="${CURRENT_MYCODO_DIRECTORY}/$1"
+  local destination="${THIS_MYCODO_DIRECTORY}/$2"
+  local files=("${source}"/*.py)
+  if [ ! -e "${files[0]}" ] ; then
+    return
+  fi
+  printf "Copying %s..." "$1"
+  if ! cp "${files[@]}" "${destination}/" ; then
+    printf "Failed: Error while trying to copy %s\n" "$1"
+    error_found
+  fi
+  printf "Done.\n"
 }
 
 runSelfUpgrade

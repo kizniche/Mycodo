@@ -2,18 +2,23 @@
 #
 #  upgrade_post.sh - Commands to execute after a Mycodo upgrade
 #
+#  Each step is checked. If a critical step fails, the upgrade stops and this
+#  script exits with an error, so upgrade_install.sh can restore the previous
+#  version. If an optional step fails, a warning is logged and the upgrade
+#  continues.
+#
 
 exec 2>&1
 
 if [ "$EUID" -ne 0 ]; then
     printf "Must be run as root\n";
-    exit
+    exit 1
 fi
 
 INSTALL_DIRECTORY=$( cd "$( dirname "${BASH_SOURCE[0]}" )/../../" && pwd -P )
-INSTALL_CMD="/bin/bash ${INSTALL_DIRECTORY}/mycodo/scripts/upgrade_commands.sh"
+INSTALL_CMD=(/bin/bash "${INSTALL_DIRECTORY}/mycodo/scripts/upgrade_commands.sh")
 
-cd "${INSTALL_DIRECTORY}" || exit
+cd "${INSTALL_DIRECTORY}" || exit 1
 
 rm -f "${INSTALL_DIRECTORY}"/statistics.csv
 rm -f "${INSTALL_DIRECTORY}"/statistics.id
@@ -24,111 +29,72 @@ if [ "$(readlink /var/mycodo-root)" != "/opt/Mycodo" ] ; then
   rm -rf "${INSTALL_DIRECTORY}"/env
 fi
 
-TIMER_START_initialize=$SECONDS
-${INSTALL_CMD} initialize
-TIMER_TOTAL_initialize=$((SECONDS - TIMER_START_initialize))
+TIMINGS=()
+WARNINGS=()
 
-TIMER_START_update_apt=$SECONDS
-${INSTALL_CMD} update-apt
-TIMER_TOTAL_update_apt=$((SECONDS - TIMER_START_update_apt))
+print_summary() {
+    printf "\nStage 3 execution time summary:\n"
+    printf "%s\n" "${TIMINGS[@]}"
+    if [ ${#WARNINGS[@]} -gt 0 ]; then
+        printf "\nWarning: these optional steps failed: %s\n" "${WARNINGS[*]}"
+    fi
+}
 
-TIMER_START_update_packages=$SECONDS
-${INSTALL_CMD} update-packages
-TIMER_TOTAL_update_packages=$((SECONDS - TIMER_START_update_packages))
+# run_step <step> <critical|optional>
+run_step() {
+    local step=$1
+    local importance=$2
+    local start=$SECONDS
 
-TIMER_START_web_server_update=$SECONDS
-${INSTALL_CMD} web-server-update
-TIMER_TOTAL_web_server_update=$((SECONDS - TIMER_START_web_server_update))
+    "${INSTALL_CMD[@]}" "${step}"
+    local status=$?
 
-TIMER_START_update_logrotate=$SECONDS
-${INSTALL_CMD} update-logrotate
-TIMER_TOTAL_update_logrotate=$((SECONDS - TIMER_START_update_logrotate))
+    TIMINGS+=("$(printf "%-30s %s s" "${step}:" "$((SECONDS - start))")")
 
-TIMER_START_setup_virtualenv=$SECONDS
-${INSTALL_CMD} setup-virtualenv
-TIMER_TOTAL_setup_virtualenv=$((SECONDS - TIMER_START_setup_virtualenv))
+    if [ ${status} -ne 0 ]; then
+        if [ "${importance}" == "critical" ]; then
+            printf "\n#### Error: upgrade step '%s' failed (exit code %s). Stopping the upgrade.\n" "${step}" "${status}"
+            print_summary
+            exit 1
+        fi
+        printf "\n#### Warning: upgrade step '%s' failed (exit code %s). Continuing the upgrade.\n" "${step}" "${status}"
+        WARNINGS+=("${step}")
+    fi
+}
 
-TIMER_START_update_pip3=$SECONDS
-${INSTALL_CMD} update-pip3
-TIMER_TOTAL_update_pip3=$((SECONDS - TIMER_START_update_pip3))
-
-TIMER_START_update_pip3_packages=$SECONDS
-${INSTALL_CMD} update-pip3-packages
-TIMER_TOTAL_update_pip3_packages=$((SECONDS - TIMER_START_update_pip3_packages))
+run_step initialize critical
+run_step update-apt optional
+run_step update-packages optional
+run_step web-server-update critical
+run_step update-logrotate optional
+run_step setup-virtualenv critical
+run_step update-pip3 critical
+run_step update-pip3-packages critical
 
 # Upgrade database
-TIMER_START_update_alembic=$SECONDS
-${INSTALL_CMD} update-alembic
-TIMER_TOTAL_update_alembic=$((SECONDS - TIMER_START_update_alembic))
-
-TIMER_START_update_alembic_post=$SECONDS
-${INSTALL_CMD} update-alembic-post
-TIMER_TOTAL_update_alembic_post=$((SECONDS - TIMER_START_update_alembic_post))
+run_step update-alembic critical
+run_step update-alembic-post critical
 
 # Must upgrade database before attempting to access DB with the following script
-DB_INFO=$( ${INSTALL_DIRECTORY}/env/bin/python ${INSTALL_DIRECTORY}/mycodo/scripts/measurement_db.py -i )
+DB_INFO=$( "${INSTALL_DIRECTORY}"/env/bin/python "${INSTALL_DIRECTORY}"/mycodo/scripts/measurement_db.py -i )
 INFLUXDB_INSTALLED=$( jq -r  '.influxdb_installed' <<< "${DB_INFO}" )
 INFLUXDB_VERSION=$( jq -r  '.influxdb_version' <<< "${DB_INFO}" )
 
 if [ "$INFLUXDB_INSTALLED" == "true" ] && [[ ${INFLUXDB_VERSION} == 1* ]]; then
-    TIMER_START_update_influxdb=$SECONDS
-    ${INSTALL_CMD} update-influxdb-1
-    TIMER_TOTAL_update_influxdb=$((SECONDS - TIMER_START_update_influxdb))
+    run_step update-influxdb-1 optional
 elif [ "$INFLUXDB_INSTALLED" == "true" ] && [[ ${INFLUXDB_VERSION} == 2* ]]; then
-    TIMER_START_update_influxdb=$SECONDS
-    ${INSTALL_CMD} update-influxdb-2
-    TIMER_TOTAL_update_influxdb=$((SECONDS - TIMER_START_update_influxdb))
+    run_step update-influxdb-2 optional
 fi
 
-TIMER_START_update_dependencies=$SECONDS
-${INSTALL_CMD} update-dependencies
-TIMER_TOTAL_update_dependencies=$((SECONDS - TIMER_START_update_dependencies))
+# A module library that fails to install shouldn't fail the upgrade
+run_step update-dependencies optional
+run_step update-mycodo-startup-script critical
+run_step compile-translations critical
+run_step generate-widget-html critical
+run_step update-permissions optional
+run_step restart-daemon critical
+run_step web-server-restart critical
+run_step web-server-connect critical
 
-TIMER_START_update_mycodo_startup_script=$SECONDS
-${INSTALL_CMD} update-mycodo-startup-script
-TIMER_TOTAL_update_mycodo_startup_script=$((SECONDS - TIMER_START_update_mycodo_startup_script))
-
-TIMER_START_compile_translations=$SECONDS
-${INSTALL_CMD} compile-translations
-TIMER_TOTAL_compile_translations=$((SECONDS - TIMER_START_compile_translations))
-
-TIMER_START_generate_widget_html=$SECONDS
-${INSTALL_CMD} generate-widget-html
-TIMER_TOTAL_generate_widget_html=$((SECONDS - TIMER_START_generate_widget_html))
-
-TIMER_START_update_permissions=$SECONDS
-${INSTALL_CMD} update-permissions
-TIMER_TOTAL_update_permissions=$((SECONDS - TIMER_START_update_permissions))
-
-TIMER_START_restart_daemon=$SECONDS
-${INSTALL_CMD} restart-daemon
-TIMER_TOTAL_restart_daemon=$((SECONDS - TIMER_START_restart_daemon))
-
-TIMER_START_web_server_restart=$SECONDS
-${INSTALL_CMD} web-server-restart
-TIMER_TOTAL_web_server_restart=$((SECONDS - TIMER_START_web_server_restart))
-
-TIMER_START_web_server_connect=$SECONDS
-${INSTALL_CMD} web-server-connect
-TIMER_TOTAL_web_server_connect=$((SECONDS - TIMER_START_web_server_connect))
-
-printf "\nStage 3 execution time summary:"
-printf "\ninitialize:                   %s s" "${TIMER_TOTAL_initialize}"
-printf "\nsetup-virtualenv:             %s s" "${TIMER_TOTAL_setup_virtualenv}"
-printf "\nupdate-apt:                   %s s" "${TIMER_TOTAL_update_apt}"
-printf "\nupdate-packages:              %s s" "${TIMER_TOTAL_update_packages}"
-printf "\nweb-server-update:            %s s" "${TIMER_TOTAL_web_server_update}"
-printf "\nupdate-logrotate:             %s s" "${TIMER_TOTAL_update_logrotate}"
-printf "\nupdate-pip3:                  %s s" "${TIMER_TOTAL_update_pip3}"
-printf "\nupdate-pip3-packages:         %s s" "${TIMER_TOTAL_update_pip3_packages}"
-printf "\nupdate-dependencies:          %s s" "${TIMER_TOTAL_update_dependencies}"
-printf "\nupdate-influxdb:              %s s" "${TIMER_TOTAL_update_influxdb}"
-printf "\nupdate-alembic:               %s s" "${TIMER_TOTAL_update_alembic}"
-printf "\nupdate-alembic-post:          %s s" "${TIMER_TOTAL_update_alembic_post}"
-printf "\nupdate-mycodo-startup-script: %s s" "${TIMER_TOTAL_update_mycodo_startup_script}"
-printf "\ncompile-translations:         %s s" "${TIMER_TOTAL_compile_translations}"
-printf "\ngenerate-widget-html:         %s s" "${TIMER_TOTAL_generate_widget_html}"
-printf "\nupdate-permissions:           %s s" "${TIMER_TOTAL_update_permissions}"
-printf "\nrestart-daemon:               %s s" "${TIMER_TOTAL_restart_daemon}"
-printf "\nweb-server_restart:           %s s" "${TIMER_TOTAL_web_server_restart}"
-printf "\nweb-server-connect:           %s s\n" "${TIMER_TOTAL_web_server_connect}"
+print_summary
+exit 0

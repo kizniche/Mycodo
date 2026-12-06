@@ -60,6 +60,12 @@ jobs:
           sudo npm install -g redoc-cli
           printf "\n# Generating API Manual\n"
           sudo bash mycodo/scripts/generate_manual_api.sh
+      - name: Check upgrade and install scripts
+        run: |
+          for script in install/setup.sh mycodo/scripts/upgrade_download.sh mycodo/scripts/upgrade_install.sh mycodo/scripts/upgrade_post.sh mycodo/scripts/upgrade_commands.sh; do
+            bash -n "$script"
+            shellcheck --severity=error "$script"
+          done
       - name: Compile mycodo_wrapper with warnings as errors
         run: gcc -Wall -Wextra -Werror -o /tmp/mycodo_wrapper mycodo/scripts/mycodo_wrapper.c
       - name: Test with pytest
