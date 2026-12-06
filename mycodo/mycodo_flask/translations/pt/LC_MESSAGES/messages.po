@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Mycodo1 8.11.0\n"
 "Report-Msgid-Bugs-To: mycodo@kylegabriel.com\n"
-"POT-Creation-Date: 2026-12-05 22:34-0500\n"
+"POT-Creation-Date: 2026-12-06 14:32-0500\n"
 "PO-Revision-Date: 2024-10-16 17:32+0000\n"
 "Last-Translator: Kyle Gabriel <kyletgabriel@gmail.com>\n"
 "Language-Team: Portuguese <https://translate.kylegabriel.com/projects/mycodo/"
@@ -612,11 +612,19 @@ msgstr "Micrograma por metro cúbico"
 msgid "Microtesla"
 msgstr "Microtesla"
 
-#: config_devices_units.py:560
+#: config_devices_units.py:554
+msgid "Ultraviolet"
+msgstr ""
+
+#: config_devices_units.py:563
+msgid "Visible"
+msgstr ""
+
+#: config_devices_units.py:566
 msgid "Volt"
 msgstr "Volt"
 
-#: config_devices_units.py:563
+#: config_devices_units.py:569
 msgid "Watt"
 msgstr "Watt"
 
@@ -741,14 +749,12 @@ msgstr "Crio"
 msgid "Custom"
 msgstr "personalizadas"
 
-#: config_translations.py:50 config_translations_docs.py:56
-#: mycodo_flask/templates/settings/general.html:58
+#: config_translations.py:50 mycodo_flask/templates/settings/general.html:58
 #: mycodo_flask/templates/settings/general.html:69
 msgid "Dashboard"
 msgstr "painel de controle"
 
-#: config_translations.py:52 config_translations_docs.py:52
-#: mycodo_flask/templates/layout.html:193
+#: config_translations.py:52 mycodo_flask/templates/layout.html:193
 #: mycodo_flask/templates/layout_default.html:193
 msgid "Data"
 msgstr "Dados"
@@ -2018,400 +2024,6 @@ msgstr "Nunca permita ciclo de trabalho para ir abaixo Min."
 #: mycodo_flask/forms/forms_pid.py:253 mycodo_flask/forms/forms_pid.py:261
 msgid "Lower"
 msgstr "Mais baixo"
-
-#: config_translations_docs.py:11
-msgid "Mycodo Environmental Monitoring and Regulation System"
-msgstr "Sistema de Monitorização e Regulação Ambiental Mycodo"
-
-#: config_translations_docs.py:12
-msgid ""
-"Mycodo is open source software designed to run on the [Raspberry Pi](https://"
-"en.wikipedia.org/wiki/Raspberry_Pi) and other single-board computers (SBCs). "
-"It couples inputs and outputs in interesting ways to sense and manipulate "
-"the environment."
-msgstr ""
-"Mycodo é software de código aberto concebido para correr no [Raspberry Pi]"
-"(https://en.wikipedia.org/wiki/Raspberry_Pi) e noutros computadores de placa "
-"única (SBCs). Combina entradas e saídas de formas interessantes para sentir "
-"e manipular o ambiente."
-
-#: config_translations_docs.py:14
-msgid "Information"
-msgstr "Informação"
-
-#: config_translations_docs.py:15
-msgid ""
-"See the [README](https://github.com/kizniche/Mycodo#uses) for features, "
-"projects using Mycodo, screenshots, and other information."
-msgstr ""
-"Ver o [README](https://github.com/kizniche/Mycodo#uses) para "
-"características, projectos utilizando Mycodo, capturas de ecrã, e outras "
-"informações."
-
-#: config_translations_docs.py:17
-msgid "Prerequisites"
-msgstr "Pré-requisitos"
-
-#: config_translations_docs.py:18
-msgid ""
-"Single-board computer (Recommended: [Raspberry Pi](https://"
-"www.raspberrypi.org/), any version: Zero, 1, 2, 3, or 4)"
-msgstr ""
-"Computador de placa única (Recomendado: [Raspberry Pi](https://"
-"www.raspberrypi.org/), qualquer versão: Zero, 1, 2, 3, ou 4)"
-
-#: config_translations_docs.py:19
-msgid "Debian-based operating system"
-msgstr "Sistema operativo baseado em Debian"
-
-#: config_translations_docs.py:20
-msgid "An active internet connection"
-msgstr "Uma ligação activa à Internet"
-
-#: config_translations_docs.py:22
-#: mycodo_flask/templates/admin/dependencies_install.html:21
-msgid "Install"
-msgstr "Instalar"
-
-#: config_translations_docs.py:23
-msgid ""
-"Once booted and logged in, run the following command to initiate the Mycodo "
-"install:"
-msgstr ""
-"Uma vez iniciados e logados, executar o seguinte comando para iniciar a "
-"instalação do Mycodo:"
-
-#: config_translations_docs.py:24
-msgid ""
-"After installation, open a web browser to the SBC's IP address and you will "
-"be prompted to create an Admin user and login."
-msgstr ""
-"Após a instalação, abra um web browser para o endereço IP da SBC e ser-lhe-á "
-"pedido que crie um utilizador Admin e faça o login."
-
-#: config_translations_docs.py:26
-msgid "Support"
-msgstr "Apoio"
-
-#: config_translations_docs.py:27 mycodo_flask/templates/layout.html:249
-#: mycodo_flask/templates/layout_default.html:249
-msgid "Discussion Forum"
-msgstr "Fórum de discussão"
-
-#: config_translations_docs.py:28
-msgid "Frequently Asked Questions"
-msgstr "Perguntas Mais Frequentes"
-
-#: config_translations_docs.py:30 mycodo_flask/templates/layout.html:252
-#: mycodo_flask/templates/layout_default.html:252
-msgid "Donate"
-msgstr "Faça o seu donativo"
-
-#: config_translations_docs.py:31
-msgid "Become a Sponsor"
-msgstr "Torne-se um Patrocinador"
-
-#: config_translations_docs.py:32
-msgid "Other Methods"
-msgstr "Outros métodos"
-
-#: config_translations_docs.py:36
-msgid ""
-"Mycodo is an open-source environmental monitoring and regulation system that "
-"was built to run on single-board computers, specifically the [Raspberry Pi]"
-"(https://en.wikipedia.org/wiki/Raspberry_Pi)."
-msgstr ""
-"Mycodo é um sistema de monitorização e regulação ambiental de código aberto "
-"que foi construído para funcionar em computadores de placa única, "
-"especificamente o [Raspberry Pi](https://en.wikipedia.org/wiki/Raspberry_Pi)."
-
-#: config_translations_docs.py:37
-msgid ""
-"Originally developed for cultivating edible mushrooms, Mycodo has grown to "
-"do much more. The system consists of two parts, a backend (daemon) and a "
-"frontend (web server). The backend performs tasks such as acquiring "
-"measurements from sensors and devices and coordinating a diverse set of "
-"responses to those measurements, including the ability to modulate outputs "
-"(switch relays, generate PWM signals, operate pumps, switch wireless "
-"outlets, publish/subscribe to MQTT, among others), regulate environmental "
-"conditions with PID control, schedule timers, capture photos and stream "
-"video, trigger actions when measurements meet certain conditions, and more. "
-"The frontend hosts a web interface that enables viewing and configuration "
-"from any browser-enabled device."
-msgstr ""
-"Originalmente desenvolvido para o cultivo de cogumelos comestíveis, Mycodo "
-"tem crescido para fazer muito mais. O sistema consiste em duas partes, um "
-"backend (daemon) e um frontend (servidor web). O backend executa tarefas "
-"tais como adquirir medições de sensores e dispositivos e coordenar um "
-"conjunto diversificado de respostas a essas medições, incluindo a capacidade "
-"de modular saídas (comutar relés, gerar sinais PWM, operar bombas, mudar "
-"saídas sem fios, publicar/assinar ao MQTT, entre outros), regular as "
-"condições ambientais com controlo PID, programar temporizadores, capturar "
-"fotos e transmitir vídeo, desencadear acções quando as medições satisfazem "
-"determinadas condições, e muito mais. O frontend aloja uma interface web que "
-"permite a visualização e configuração a partir de qualquer dispositivo "
-"activado por browser."
-
-#: config_translations_docs.py:38
-msgid ""
-"There are a number of different uses for Mycodo. Some users simply store "
-"sensor measurements to monitor conditions remotely, others regulate the "
-"environmental conditions of a physical space, while others capture motion-"
-"activated or time-lapse photography, among other uses."
-msgstr ""
-"Existem várias utilizações diferentes para Mycodo. Alguns utilizadores "
-"simplesmente armazenam medições de sensores para monitorizar as condições à "
-"distância, outros regulam as condições ambientais de um espaço físico, "
-"enquanto outros captam fotografia activada por movimento ou time-lapse, "
-"entre outras utilizações."
-
-#: config_translations_docs.py:39
-msgid ""
-"Input controllers acquire measurements and store them in the InfluxDB time "
-"series database. Measurements typically come from sensors, but may also be "
-"configured to use the return value of Linux Bash or Python commands, or math "
-"equations, making this a very dynamic system for acquiring and generating "
-"data."
-msgstr ""
-"Os controladores de entrada adquirem medidas e armazenam-nas na base de "
-"dados de séries temporais InfluxDB. As medições vêm tipicamente de sensores, "
-"mas também podem ser configuradas para utilizar o valor de retorno dos "
-"comandos Linux Bash ou Python, ou equações matemáticas, tornando-o um "
-"sistema muito dinâmico para a aquisição e geração de dados."
-
-#: config_translations_docs.py:40
-msgid ""
-"Output controllers produce changes to the general input/output (GPIO) pins "
-"or may be configured to execute Linux Bash or Python commands, enabling a "
-"variety of potential uses. There are a few different types of outputs: "
-"simple switching of GPIO pins (HIGH/LOW), generating pulse-width modulated "
-"(PWM) signals, controlling peristaltic pumps, MQTT publishing, and more."
-msgstr ""
-"Os controladores de saída produzem alterações nos pinos de entrada/saída "
-"geral (GPIO) ou podem ser configurados para executar comandos Linux Bash ou "
-"Python, permitindo uma variedade de usos potenciais. Existem alguns tipos "
-"diferentes de saídas: simples comutação de pinos GPIO (HIGH/LOW), geração de "
-"sinais de largura de pulso modulada (PWM), controlo de bombas peristálticas, "
-"publicação de MQTT, e muito mais."
-
-#: config_translations_docs.py:41
-msgid ""
-"When Inputs and Outputs are combined, Function controllers may be used to "
-"create feedback loops that uses the Output device to modulate an "
-"environmental condition the Input measures. Certain Inputs may be coupled "
-"with certain Outputs to create a variety of different control and regulation "
-"applications. Beyond simple regulation, Methods may be used to create a "
-"changing setpoint over time, enabling such things as thermal cyclers, reflow "
-"ovens, environmental simulation for terrariums, food and beverage "
-"fermentation or curing, and cooking food ([sous-vide](https://"
-"en.wikipedia.org/wiki/Sous-vide)), to name a few."
-msgstr ""
-"Quando as Entradas e Saídas são combinadas, os controladores de funções "
-"podem ser utilizados para criar laços de feedback que utilizam o dispositivo "
-"de Saída para modular uma condição ambiental as medidas de Entrada. Certas "
-"Entradas podem ser acopladas a certas Saídas para criar uma variedade de "
-"diferentes aplicações de controlo e regulação. Para além da regulação "
-"simples, podem ser utilizados métodos para criar um ponto de ajuste variável "
-"ao longo do tempo, permitindo coisas como termocicladores, fornos de "
-"refluxo, simulação ambiental para terrários, fermentação ou cura de "
-"alimentos e bebidas, e cozinhar alimentos ([sous-vide](https://"
-"en.wikipedia.org/wiki/Sous-vide)), para citar alguns."
-
-#: config_translations_docs.py:42
-msgid ""
-"Triggers can be set to activate events based on specific dates and times, "
-"according to durations of time, or the sunrise/sunset at a specific latitude "
-"and longitude."
-msgstr ""
-"Os gatilhos podem ser definidos para activar eventos com base em datas e "
-"horas específicas, de acordo com durações de tempo, ou o nascer/pôr-do-sol a "
-"uma latitude e longitude específicas."
-
-#: config_translations_docs.py:43
-msgid ""
-"Mycodo has been translated to several languages. By default, the language of "
-"the browser will determine which language is used, but may be overridden in "
-"the General Settings, on the `[Gear Icon] -> Configure -> General` page. If "
-"you find an issue and would like to correct a translation or would like to "
-"add another language, this can be done at [https://translate.kylegabriel.com]"
-"(https://translate.kylegabriel.com/engage/mycodo/)."
-msgstr ""
-"O Mycodo foi traduzido para várias línguas. Por defeito, o idioma do browser "
-"determinará qual o idioma a utilizar, mas pode ser substituído nas "
-"Definições Gerais, na página `[Gear Icon] -> Configurar -> Geral`. Se "
-"encontrar um problema e pretender corrigir uma tradução ou adicionar outra "
-"língua, isso pode ser feito em [https://translate.kylegabriel.com](https://"
-"translate.kylegabriel.com/engage/mycodo/)."
-
-#: config_translations_docs.py:47 mycodo_flask/templates/layout.html:195
-#: mycodo_flask/templates/layout_default.html:195
-#: mycodo_flask/templates/pages/live.html:3
-#: mycodo_flask/templates/pages/live.html:5
-#: mycodo_flask/templates/settings/general.html:59
-#: mycodo_flask/templates/settings/general.html:70
-msgid "Live Measurements"
-msgstr "Medições ao vivo"
-
-#: config_translations_docs.py:48
-msgid ""
-"The `Live Measurements` page is the first page a user sees after logging in "
-"to Mycodo. It will display the current measurements being acquired from "
-"Input and Function controllers. If there is nothing displayed on the `Live` "
-"page, ensure an Input or Function controller is both configured correctly "
-"and activated. Data will be automatically updated on the page from the "
-"measurement database."
-msgstr ""
-"A página \"Medições em directo\" é a primeira página que um utilizador vê "
-"depois de entrar no Mycodo. Irá mostrar as medidas actuais que estão a ser "
-"adquiridas dos controladores de Entrada e Função. Se não houver nada exibido "
-"na página `Vivo`, certifique-se de que um controlador de Entrada ou de "
-"Função está configurado correctamente e activado. Os dados serão "
-"automaticamente actualizados na página a partir da base de dados de medições."
-
-#: config_translations_docs.py:50 mycodo_flask/templates/layout.html:196
-#: mycodo_flask/templates/layout_default.html:196
-#: mycodo_flask/templates/pages/graph-async.html:3
-#: mycodo_flask/templates/pages/graph-async.html:26
-msgid "Asynchronous Graphs"
-msgstr "Assíncrono"
-
-#: config_translations_docs.py:51
-msgid "Page"
-msgstr "Página"
-
-#: config_translations_docs.py:53
-msgid ""
-"A graphical data display that is useful for viewing data sets spanning "
-"relatively long periods of time (weeks/months/years), which could be very "
-"data- and processor-intensive to view as a Synchronous Graph. Select a time "
-"frame and data will be loaded from that time span, if it exists. The first "
-"view will be of the entire selected data set. For every view/zoom, 700 data "
-"points will be loaded. If there are more than 700 data points recorded for "
-"the time span selected, 700 points will be created from an averaging of the "
-"points in that time span. This enables much less data to be used to navigate "
-"a large data set. For instance, 4 months of data may be 10 megabytes if all "
-"of it were downloaded. However, when viewing a 4 month span, it's not "
-"possible to see every data point of that 10 megabytes, and aggregating of "
-"points is inevitable. With asynchronous loading of data, you only download "
-"what you see. So, instead of downloading 10 megabytes every graph load, only "
-"~50kb will be downloaded until a new zoom level is selected, at which time "
-"only another ~50kb is downloaded."
-msgstr ""
-"Uma visualização gráfica de dados que é útil para visualizar conjuntos de "
-"dados que abrangem períodos de tempo relativamente longos (semanas/meses/"
-"anos), que podem ser muito exigentes em termos de dados e de processador "
-"para serem visualizados como um Gráfico Síncrono. Seleccione um período de "
-"tempo e os dados serão carregados a partir desse período de tempo, se este "
-"existir. A primeira vista será de todo o conjunto de dados seleccionado. "
-"Para cada vista/zoom, 700 pontos de dados serão carregados. Se houver mais "
-"de 700 pontos de dados registados para o intervalo de tempo seleccionado, "
-"serão criados 700 pontos a partir de uma média dos pontos nesse intervalo de "
-"tempo. Isto permite que muito menos dados sejam utilizados para navegar num "
-"grande conjunto de dados. Por exemplo, 4 meses de dados podem ser de 10 "
-"megabytes se todos os dados forem descarregados. Contudo, ao visualizar um "
-"período de 4 meses, não é possível ver todos os pontos de dados desses 10 "
-"megabytes, e a agregação de pontos é inevitável. Com o carregamento "
-"assíncrono de dados, só é possível descarregar o que se vê. Assim, em vez de "
-"descarregar 10 megabytes por cada carga gráfica, apenas ~50kb serão "
-"descarregados até ser seleccionado um novo nível de zoom, altura em que "
-"apenas outros ~50kb serão descarregados."
-
-#: config_translations_docs.py:54
-msgid ""
-"Graphs require measurements, therefore at least one Input/Output/Function/"
-"etc. needs to be added and activated in order to display data."
-msgstr ""
-"Os gráficos requerem medições, pelo que pelo menos uma Entrada/Saída/Função/"
-"etc. precisa de ser adicionada e activada para exibir os dados."
-
-#: config_translations_docs.py:57
-msgid ""
-"The dashboard can be used for both viewing data and manipulating the system, "
-"thanks to the numerous dashboard widgets available. Multiple dashboards can "
-"be created as well as locked to prevent changing the arrangement."
-msgstr ""
-"O tablier pode ser utilizado tanto para visualizar dados como para manipular "
-"o sistema, graças aos numerosos widgets de tablier disponíveis. Podem ser "
-"criados vários painéis de instrumentos, bem como bloqueados para impedir a "
-"alteração da disposição."
-
-#: config_translations_docs.py:59
-#: mycodo_flask/templates/layout-settings.html:38
-msgid "Widgets"
-msgstr "Widgets"
-
-#: config_translations_docs.py:60
-msgid ""
-"Widgets are elements on the Dashboard that have a number of uses, such as "
-"viewing data (charts, indicators, gauges, etc.) or interacting with the "
-"system (manipulate outputs, change PWM duty cycle, querying or modifying a "
-"database, etc.). Widgets can be easily rearranged and resized by dragging "
-"and dropping. For a full list of supported Widgets, see [Supported Widgets]"
-"(Supported-Widgets.md)."
-msgstr ""
-"Os Widgets são elementos do Painel que têm várias utilizações, tais como "
-"visualizar dados (gráficos, indicadores, medidores, etc.) ou interagir com o "
-"sistema (manipular saídas, alterar o ciclo de funcionamento do PWM, "
-"consultar ou modificar uma base de dados, etc.). Os widgets podem ser "
-"facilmente rearranjados e redimensionados por arrastar e largar. Para uma "
-"lista completa de Widgets suportados, ver [Supported Widgets](Supported-"
-"Widgets.md)."
-
-#: config_translations_docs.py:62
-msgid "Custom Widgets"
-msgstr "Widgets personalizados"
-
-#: config_translations_docs.py:63
-msgid ""
-"There is a Custom Widget import system in Mycodo that allows user-created "
-"Widgets to be used in the Mycodo system. Custom Widgets can be uploaded on "
-"the `[Gear Icon] -> Configure -> Custom Widgets` page. After import, they "
-"will be available to use on the `Setup -> Widget` page."
-msgstr ""
-"Existe um sistema personalizado de importação de Widgets em Mycodo que "
-"permite a utilização de Widgets criados pelo utilizador no sistema Mycodo. "
-"Os Widgets Personalizados podem ser carregados na página `[Ícone do "
-"Equipamento] -> Configurar -> Widgets Personalizados'. Após a importação, "
-"estarão disponíveis para utilização na página `Setup -> Widget`."
-
-#: config_translations_docs.py:64
-msgid ""
-"If you develop a working module, please consider [creating a new GitHub "
-"issue](https://github.com/kizniche/Mycodo/issues/new?"
-"assignees=&labels=&template=feature-request.md&title=New%20Module) or pull "
-"request, and it may be included in the built-in set."
-msgstr ""
-"Se desenvolver um módulo de trabalho, considere [criar uma nova edição do "
-"GitHub](https://github.com/kizniche/Mycodo/issues/new?"
-"assignees=&labels=&template=feature-request.md&title=New%20Module) ou faça "
-"um pedido, e este pode ser incluído no conjunto integrado."
-
-#: config_translations_docs.py:65
-msgid ""
-"Open any of the built-in Widget modules located in the directory [Mycodo/"
-"mycodo/widgets](https://github.com/kizniche/Mycodo/tree/master/mycodo/"
-"widgets/) for examples of the proper formatting. There are also example "
-"Custom Widgets in the directory [Mycodo/mycodo/widgets/examples](https://"
-"github.com/kizniche/Mycodo/tree/master/mycodo/widgets/examples)."
-msgstr ""
-"Abrir qualquer um dos módulos Widget integrados localizados no directório "
-"[Mycodo/mycodo/widgets](https://github.com/kizniche/Mycodo/tree/master/"
-"mycodo/widgets/) para exemplos da formatação adequada. Há também exemplos de "
-"Widgets personalizados no directório [Mycodo/mycodo/widgets/examples]"
-"(https://github.com/kizniche/Mycodo/tree/master/mycodo/widgets/examples)."
-
-#: config_translations_docs.py:66
-msgid ""
-"Creating a custom widget module often requires specific placement and "
-"execution of Javascript. Several variables were created in each module to "
-"address this, and follow the following brief structure of the dashboard page "
-"that would be generated with multiple widgets being displayed."
-msgstr ""
-"A criação de um módulo widget personalizado requer frequentemente a "
-"colocação e execução específicas de Javascript. Várias variáveis foram "
-"criadas em cada módulo para tratar disto, e seguir a seguinte breve "
-"estrutura da página do painel que seria gerada com múltiplos widgets a serem "
-"exibidos."
 
 #: actions/camera_capture_photo.py:16
 msgid "Capture Photo"
@@ -4587,6 +4199,10 @@ msgstr "Saídas"
 msgid "Functions"
 msgstr "Funções"
 
+#: mycodo_flask/templates/layout-settings.html:38
+msgid "Widgets"
+msgstr "Widgets"
+
 #: mycodo_flask/templates/layout-settings.html:39
 #: mycodo_flask/templates/pages/data_options/input_options.html:49
 #: mycodo_flask/templates/pages/function_options/custom_function_options.html:43
@@ -4643,6 +4259,22 @@ msgstr "Não é possível verificar o status do daemon"
 msgid "No Connection"
 msgstr "Sem conexão"
 
+#: mycodo_flask/templates/layout.html:195
+#: mycodo_flask/templates/layout_default.html:195
+#: mycodo_flask/templates/pages/live.html:3
+#: mycodo_flask/templates/pages/live.html:5
+#: mycodo_flask/templates/settings/general.html:59
+#: mycodo_flask/templates/settings/general.html:70
+msgid "Live Measurements"
+msgstr "Medições ao vivo"
+
+#: mycodo_flask/templates/layout.html:196
+#: mycodo_flask/templates/layout_default.html:196
+#: mycodo_flask/templates/pages/graph-async.html:3
+#: mycodo_flask/templates/pages/graph-async.html:26
+msgid "Asynchronous Graphs"
+msgstr "Assíncrono"
+
 #: mycodo_flask/templates/layout.html:198
 #: mycodo_flask/templates/layout_default.html:198
 msgid "Dashboards"
@@ -4696,6 +4328,11 @@ msgstr "Mycodo no Github"
 msgid "Submit an Issue"
 msgstr "Submeter uma edição"
 
+#: mycodo_flask/templates/layout.html:249
+#: mycodo_flask/templates/layout_default.html:249
+msgid "Discussion Forum"
+msgstr "Fórum de discussão"
+
 #: mycodo_flask/templates/layout.html:250
 #: mycodo_flask/templates/layout_default.html:250
 msgid "Edit Translations"
@@ -4705,6 +4342,11 @@ msgstr "Editar traduções"
 #: mycodo_flask/templates/layout_default.html:251
 msgid "Changelog"
 msgstr "Changelog"
+
+#: mycodo_flask/templates/layout.html:252
+#: mycodo_flask/templates/layout_default.html:252
+msgid "Donate"
+msgstr "Faça o seu donativo"
 
 #: mycodo_flask/templates/layout.html:259
 #: mycodo_flask/templates/layout_default.html:259
@@ -4863,6 +4505,10 @@ msgstr ""
 "desativadas. Isso é feito para acelerar o processo de instalação inicial. "
 "Esta página pode ser usada para determinar quais dependências estão "
 "instaladas e a capacidade de instalar dependências não atendidas no momento."
+
+#: mycodo_flask/templates/admin/dependencies_install.html:21
+msgid "Install"
+msgstr "Instalar"
 
 #: mycodo_flask/templates/admin/statistics.html:6
 msgid "Statistics"
@@ -7243,3 +6889,336 @@ msgid "Python code to execute every dashboard/widget refresh"
 msgstr ""
 "Código Python para executar cada actualização do painel de instrumentos/"
 "widget"
+
+#~ msgid "Mycodo Environmental Monitoring and Regulation System"
+#~ msgstr "Sistema de Monitorização e Regulação Ambiental Mycodo"
+
+#~ msgid ""
+#~ "Mycodo is open source software designed to run on the [Raspberry Pi]"
+#~ "(https://en.wikipedia.org/wiki/Raspberry_Pi) and other single-board "
+#~ "computers (SBCs). It couples inputs and outputs in interesting ways to "
+#~ "sense and manipulate the environment."
+#~ msgstr ""
+#~ "Mycodo é software de código aberto concebido para correr no [Raspberry Pi]"
+#~ "(https://en.wikipedia.org/wiki/Raspberry_Pi) e noutros computadores de "
+#~ "placa única (SBCs). Combina entradas e saídas de formas interessantes "
+#~ "para sentir e manipular o ambiente."
+
+#~ msgid "Information"
+#~ msgstr "Informação"
+
+#~ msgid ""
+#~ "See the [README](https://github.com/kizniche/Mycodo#uses) for features, "
+#~ "projects using Mycodo, screenshots, and other information."
+#~ msgstr ""
+#~ "Ver o [README](https://github.com/kizniche/Mycodo#uses) para "
+#~ "características, projectos utilizando Mycodo, capturas de ecrã, e outras "
+#~ "informações."
+
+#~ msgid "Prerequisites"
+#~ msgstr "Pré-requisitos"
+
+#~ msgid ""
+#~ "Single-board computer (Recommended: [Raspberry Pi](https://"
+#~ "www.raspberrypi.org/), any version: Zero, 1, 2, 3, or 4)"
+#~ msgstr ""
+#~ "Computador de placa única (Recomendado: [Raspberry Pi](https://"
+#~ "www.raspberrypi.org/), qualquer versão: Zero, 1, 2, 3, ou 4)"
+
+#~ msgid "Debian-based operating system"
+#~ msgstr "Sistema operativo baseado em Debian"
+
+#~ msgid "An active internet connection"
+#~ msgstr "Uma ligação activa à Internet"
+
+#~ msgid ""
+#~ "Once booted and logged in, run the following command to initiate the "
+#~ "Mycodo install:"
+#~ msgstr ""
+#~ "Uma vez iniciados e logados, executar o seguinte comando para iniciar a "
+#~ "instalação do Mycodo:"
+
+#~ msgid ""
+#~ "After installation, open a web browser to the SBC's IP address and you "
+#~ "will be prompted to create an Admin user and login."
+#~ msgstr ""
+#~ "Após a instalação, abra um web browser para o endereço IP da SBC e ser-"
+#~ "lhe-á pedido que crie um utilizador Admin e faça o login."
+
+#~ msgid "Support"
+#~ msgstr "Apoio"
+
+#~ msgid "Frequently Asked Questions"
+#~ msgstr "Perguntas Mais Frequentes"
+
+#~ msgid "Become a Sponsor"
+#~ msgstr "Torne-se um Patrocinador"
+
+#~ msgid "Other Methods"
+#~ msgstr "Outros métodos"
+
+#~ msgid ""
+#~ "Mycodo is an open-source environmental monitoring and regulation system "
+#~ "that was built to run on single-board computers, specifically the "
+#~ "[Raspberry Pi](https://en.wikipedia.org/wiki/Raspberry_Pi)."
+#~ msgstr ""
+#~ "Mycodo é um sistema de monitorização e regulação ambiental de código "
+#~ "aberto que foi construído para funcionar em computadores de placa única, "
+#~ "especificamente o [Raspberry Pi](https://en.wikipedia.org/wiki/"
+#~ "Raspberry_Pi)."
+
+#~ msgid ""
+#~ "Originally developed for cultivating edible mushrooms, Mycodo has grown "
+#~ "to do much more. The system consists of two parts, a backend (daemon) and "
+#~ "a frontend (web server). The backend performs tasks such as acquiring "
+#~ "measurements from sensors and devices and coordinating a diverse set of "
+#~ "responses to those measurements, including the ability to modulate "
+#~ "outputs (switch relays, generate PWM signals, operate pumps, switch "
+#~ "wireless outlets, publish/subscribe to MQTT, among others), regulate "
+#~ "environmental conditions with PID control, schedule timers, capture "
+#~ "photos and stream video, trigger actions when measurements meet certain "
+#~ "conditions, and more. The frontend hosts a web interface that enables "
+#~ "viewing and configuration from any browser-enabled device."
+#~ msgstr ""
+#~ "Originalmente desenvolvido para o cultivo de cogumelos comestíveis, "
+#~ "Mycodo tem crescido para fazer muito mais. O sistema consiste em duas "
+#~ "partes, um backend (daemon) e um frontend (servidor web). O backend "
+#~ "executa tarefas tais como adquirir medições de sensores e dispositivos e "
+#~ "coordenar um conjunto diversificado de respostas a essas medições, "
+#~ "incluindo a capacidade de modular saídas (comutar relés, gerar sinais "
+#~ "PWM, operar bombas, mudar saídas sem fios, publicar/assinar ao MQTT, "
+#~ "entre outros), regular as condições ambientais com controlo PID, "
+#~ "programar temporizadores, capturar fotos e transmitir vídeo, desencadear "
+#~ "acções quando as medições satisfazem determinadas condições, e muito "
+#~ "mais. O frontend aloja uma interface web que permite a visualização e "
+#~ "configuração a partir de qualquer dispositivo activado por browser."
+
+#~ msgid ""
+#~ "There are a number of different uses for Mycodo. Some users simply store "
+#~ "sensor measurements to monitor conditions remotely, others regulate the "
+#~ "environmental conditions of a physical space, while others capture motion-"
+#~ "activated or time-lapse photography, among other uses."
+#~ msgstr ""
+#~ "Existem várias utilizações diferentes para Mycodo. Alguns utilizadores "
+#~ "simplesmente armazenam medições de sensores para monitorizar as condições "
+#~ "à distância, outros regulam as condições ambientais de um espaço físico, "
+#~ "enquanto outros captam fotografia activada por movimento ou time-lapse, "
+#~ "entre outras utilizações."
+
+#~ msgid ""
+#~ "Input controllers acquire measurements and store them in the InfluxDB "
+#~ "time series database. Measurements typically come from sensors, but may "
+#~ "also be configured to use the return value of Linux Bash or Python "
+#~ "commands, or math equations, making this a very dynamic system for "
+#~ "acquiring and generating data."
+#~ msgstr ""
+#~ "Os controladores de entrada adquirem medidas e armazenam-nas na base de "
+#~ "dados de séries temporais InfluxDB. As medições vêm tipicamente de "
+#~ "sensores, mas também podem ser configuradas para utilizar o valor de "
+#~ "retorno dos comandos Linux Bash ou Python, ou equações matemáticas, "
+#~ "tornando-o um sistema muito dinâmico para a aquisição e geração de dados."
+
+#~ msgid ""
+#~ "Output controllers produce changes to the general input/output (GPIO) "
+#~ "pins or may be configured to execute Linux Bash or Python commands, "
+#~ "enabling a variety of potential uses. There are a few different types of "
+#~ "outputs: simple switching of GPIO pins (HIGH/LOW), generating pulse-width "
+#~ "modulated (PWM) signals, controlling peristaltic pumps, MQTT publishing, "
+#~ "and more."
+#~ msgstr ""
+#~ "Os controladores de saída produzem alterações nos pinos de entrada/saída "
+#~ "geral (GPIO) ou podem ser configurados para executar comandos Linux Bash "
+#~ "ou Python, permitindo uma variedade de usos potenciais. Existem alguns "
+#~ "tipos diferentes de saídas: simples comutação de pinos GPIO (HIGH/LOW), "
+#~ "geração de sinais de largura de pulso modulada (PWM), controlo de bombas "
+#~ "peristálticas, publicação de MQTT, e muito mais."
+
+#~ msgid ""
+#~ "When Inputs and Outputs are combined, Function controllers may be used to "
+#~ "create feedback loops that uses the Output device to modulate an "
+#~ "environmental condition the Input measures. Certain Inputs may be coupled "
+#~ "with certain Outputs to create a variety of different control and "
+#~ "regulation applications. Beyond simple regulation, Methods may be used to "
+#~ "create a changing setpoint over time, enabling such things as thermal "
+#~ "cyclers, reflow ovens, environmental simulation for terrariums, food and "
+#~ "beverage fermentation or curing, and cooking food ([sous-vide](https://"
+#~ "en.wikipedia.org/wiki/Sous-vide)), to name a few."
+#~ msgstr ""
+#~ "Quando as Entradas e Saídas são combinadas, os controladores de funções "
+#~ "podem ser utilizados para criar laços de feedback que utilizam o "
+#~ "dispositivo de Saída para modular uma condição ambiental as medidas de "
+#~ "Entrada. Certas Entradas podem ser acopladas a certas Saídas para criar "
+#~ "uma variedade de diferentes aplicações de controlo e regulação. Para além "
+#~ "da regulação simples, podem ser utilizados métodos para criar um ponto de "
+#~ "ajuste variável ao longo do tempo, permitindo coisas como "
+#~ "termocicladores, fornos de refluxo, simulação ambiental para terrários, "
+#~ "fermentação ou cura de alimentos e bebidas, e cozinhar alimentos ([sous-"
+#~ "vide](https://en.wikipedia.org/wiki/Sous-vide)), para citar alguns."
+
+#~ msgid ""
+#~ "Triggers can be set to activate events based on specific dates and times, "
+#~ "according to durations of time, or the sunrise/sunset at a specific "
+#~ "latitude and longitude."
+#~ msgstr ""
+#~ "Os gatilhos podem ser definidos para activar eventos com base em datas e "
+#~ "horas específicas, de acordo com durações de tempo, ou o nascer/pôr-do-"
+#~ "sol a uma latitude e longitude específicas."
+
+#~ msgid ""
+#~ "Mycodo has been translated to several languages. By default, the language "
+#~ "of the browser will determine which language is used, but may be "
+#~ "overridden in the General Settings, on the `[Gear Icon] -> Configure -> "
+#~ "General` page. If you find an issue and would like to correct a "
+#~ "translation or would like to add another language, this can be done at "
+#~ "[https://translate.kylegabriel.com](https://translate.kylegabriel.com/"
+#~ "engage/mycodo/)."
+#~ msgstr ""
+#~ "O Mycodo foi traduzido para várias línguas. Por defeito, o idioma do "
+#~ "browser determinará qual o idioma a utilizar, mas pode ser substituído "
+#~ "nas Definições Gerais, na página `[Gear Icon] -> Configurar -> Geral`. Se "
+#~ "encontrar um problema e pretender corrigir uma tradução ou adicionar "
+#~ "outra língua, isso pode ser feito em [https://translate.kylegabriel.com]"
+#~ "(https://translate.kylegabriel.com/engage/mycodo/)."
+
+#~ msgid ""
+#~ "The `Live Measurements` page is the first page a user sees after logging "
+#~ "in to Mycodo. It will display the current measurements being acquired "
+#~ "from Input and Function controllers. If there is nothing displayed on the "
+#~ "`Live` page, ensure an Input or Function controller is both configured "
+#~ "correctly and activated. Data will be automatically updated on the page "
+#~ "from the measurement database."
+#~ msgstr ""
+#~ "A página \"Medições em directo\" é a primeira página que um utilizador vê "
+#~ "depois de entrar no Mycodo. Irá mostrar as medidas actuais que estão a "
+#~ "ser adquiridas dos controladores de Entrada e Função. Se não houver nada "
+#~ "exibido na página `Vivo`, certifique-se de que um controlador de Entrada "
+#~ "ou de Função está configurado correctamente e activado. Os dados serão "
+#~ "automaticamente actualizados na página a partir da base de dados de "
+#~ "medições."
+
+#~ msgid "Page"
+#~ msgstr "Página"
+
+#~ msgid ""
+#~ "A graphical data display that is useful for viewing data sets spanning "
+#~ "relatively long periods of time (weeks/months/years), which could be very "
+#~ "data- and processor-intensive to view as a Synchronous Graph. Select a "
+#~ "time frame and data will be loaded from that time span, if it exists. The "
+#~ "first view will be of the entire selected data set. For every view/zoom, "
+#~ "700 data points will be loaded. If there are more than 700 data points "
+#~ "recorded for the time span selected, 700 points will be created from an "
+#~ "averaging of the points in that time span. This enables much less data to "
+#~ "be used to navigate a large data set. For instance, 4 months of data may "
+#~ "be 10 megabytes if all of it were downloaded. However, when viewing a 4 "
+#~ "month span, it's not possible to see every data point of that 10 "
+#~ "megabytes, and aggregating of points is inevitable. With asynchronous "
+#~ "loading of data, you only download what you see. So, instead of "
+#~ "downloading 10 megabytes every graph load, only ~50kb will be downloaded "
+#~ "until a new zoom level is selected, at which time only another ~50kb is "
+#~ "downloaded."
+#~ msgstr ""
+#~ "Uma visualização gráfica de dados que é útil para visualizar conjuntos de "
+#~ "dados que abrangem períodos de tempo relativamente longos (semanas/meses/"
+#~ "anos), que podem ser muito exigentes em termos de dados e de processador "
+#~ "para serem visualizados como um Gráfico Síncrono. Seleccione um período "
+#~ "de tempo e os dados serão carregados a partir desse período de tempo, se "
+#~ "este existir. A primeira vista será de todo o conjunto de dados "
+#~ "seleccionado. Para cada vista/zoom, 700 pontos de dados serão carregados. "
+#~ "Se houver mais de 700 pontos de dados registados para o intervalo de "
+#~ "tempo seleccionado, serão criados 700 pontos a partir de uma média dos "
+#~ "pontos nesse intervalo de tempo. Isto permite que muito menos dados sejam "
+#~ "utilizados para navegar num grande conjunto de dados. Por exemplo, 4 "
+#~ "meses de dados podem ser de 10 megabytes se todos os dados forem "
+#~ "descarregados. Contudo, ao visualizar um período de 4 meses, não é "
+#~ "possível ver todos os pontos de dados desses 10 megabytes, e a agregação "
+#~ "de pontos é inevitável. Com o carregamento assíncrono de dados, só é "
+#~ "possível descarregar o que se vê. Assim, em vez de descarregar 10 "
+#~ "megabytes por cada carga gráfica, apenas ~50kb serão descarregados até "
+#~ "ser seleccionado um novo nível de zoom, altura em que apenas outros ~50kb "
+#~ "serão descarregados."
+
+#~ msgid ""
+#~ "Graphs require measurements, therefore at least one Input/Output/Function/"
+#~ "etc. needs to be added and activated in order to display data."
+#~ msgstr ""
+#~ "Os gráficos requerem medições, pelo que pelo menos uma Entrada/Saída/"
+#~ "Função/etc. precisa de ser adicionada e activada para exibir os dados."
+
+#~ msgid ""
+#~ "The dashboard can be used for both viewing data and manipulating the "
+#~ "system, thanks to the numerous dashboard widgets available. Multiple "
+#~ "dashboards can be created as well as locked to prevent changing the "
+#~ "arrangement."
+#~ msgstr ""
+#~ "O tablier pode ser utilizado tanto para visualizar dados como para "
+#~ "manipular o sistema, graças aos numerosos widgets de tablier disponíveis. "
+#~ "Podem ser criados vários painéis de instrumentos, bem como bloqueados "
+#~ "para impedir a alteração da disposição."
+
+#~ msgid ""
+#~ "Widgets are elements on the Dashboard that have a number of uses, such as "
+#~ "viewing data (charts, indicators, gauges, etc.) or interacting with the "
+#~ "system (manipulate outputs, change PWM duty cycle, querying or modifying "
+#~ "a database, etc.). Widgets can be easily rearranged and resized by "
+#~ "dragging and dropping. For a full list of supported Widgets, see "
+#~ "[Supported Widgets](Supported-Widgets.md)."
+#~ msgstr ""
+#~ "Os Widgets são elementos do Painel que têm várias utilizações, tais como "
+#~ "visualizar dados (gráficos, indicadores, medidores, etc.) ou interagir "
+#~ "com o sistema (manipular saídas, alterar o ciclo de funcionamento do PWM, "
+#~ "consultar ou modificar uma base de dados, etc.). Os widgets podem ser "
+#~ "facilmente rearranjados e redimensionados por arrastar e largar. Para uma "
+#~ "lista completa de Widgets suportados, ver [Supported Widgets](Supported-"
+#~ "Widgets.md)."
+
+#~ msgid "Custom Widgets"
+#~ msgstr "Widgets personalizados"
+
+#~ msgid ""
+#~ "There is a Custom Widget import system in Mycodo that allows user-created "
+#~ "Widgets to be used in the Mycodo system. Custom Widgets can be uploaded "
+#~ "on the `[Gear Icon] -> Configure -> Custom Widgets` page. After import, "
+#~ "they will be available to use on the `Setup -> Widget` page."
+#~ msgstr ""
+#~ "Existe um sistema personalizado de importação de Widgets em Mycodo que "
+#~ "permite a utilização de Widgets criados pelo utilizador no sistema "
+#~ "Mycodo. Os Widgets Personalizados podem ser carregados na página `[Ícone "
+#~ "do Equipamento] -> Configurar -> Widgets Personalizados'. Após a "
+#~ "importação, estarão disponíveis para utilização na página `Setup -> "
+#~ "Widget`."
+
+#~ msgid ""
+#~ "If you develop a working module, please consider [creating a new GitHub "
+#~ "issue](https://github.com/kizniche/Mycodo/issues/new?"
+#~ "assignees=&labels=&template=feature-request.md&title=New%20Module) or "
+#~ "pull request, and it may be included in the built-in set."
+#~ msgstr ""
+#~ "Se desenvolver um módulo de trabalho, considere [criar uma nova edição do "
+#~ "GitHub](https://github.com/kizniche/Mycodo/issues/new?"
+#~ "assignees=&labels=&template=feature-request.md&title=New%20Module) ou "
+#~ "faça um pedido, e este pode ser incluído no conjunto integrado."
+
+#~ msgid ""
+#~ "Open any of the built-in Widget modules located in the directory [Mycodo/"
+#~ "mycodo/widgets](https://github.com/kizniche/Mycodo/tree/master/mycodo/"
+#~ "widgets/) for examples of the proper formatting. There are also example "
+#~ "Custom Widgets in the directory [Mycodo/mycodo/widgets/examples](https://"
+#~ "github.com/kizniche/Mycodo/tree/master/mycodo/widgets/examples)."
+#~ msgstr ""
+#~ "Abrir qualquer um dos módulos Widget integrados localizados no directório "
+#~ "[Mycodo/mycodo/widgets](https://github.com/kizniche/Mycodo/tree/master/"
+#~ "mycodo/widgets/) para exemplos da formatação adequada. Há também exemplos "
+#~ "de Widgets personalizados no directório [Mycodo/mycodo/widgets/examples]"
+#~ "(https://github.com/kizniche/Mycodo/tree/master/mycodo/widgets/examples)."
+
+#~ msgid ""
+#~ "Creating a custom widget module often requires specific placement and "
+#~ "execution of Javascript. Several variables were created in each module to "
+#~ "address this, and follow the following brief structure of the dashboard "
+#~ "page that would be generated with multiple widgets being displayed."
+#~ msgstr ""
+#~ "A criação de um módulo widget personalizado requer frequentemente a "
+#~ "colocação e execução específicas de Javascript. Várias variáveis foram "
+#~ "criadas em cada módulo para tratar disto, e seguir a seguinte breve "
+#~ "estrutura da página do painel que seria gerada com múltiplos widgets a "
+#~ "serem exibidos."
