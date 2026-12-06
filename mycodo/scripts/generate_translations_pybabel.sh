@@ -1,6 +1,10 @@
 #!/bin/bash
 #
-# Generates the Mycodo translation .po files
+# Extracts Mycodo's translatable texts into messages.pot
+#
+# The .po files for each language are updated from messages.pot by Weblate
+# (https://translate.kylegabriel.com), which sends them back as a pull
+# request. Updating them here as well makes Weblate's changes conflict.
 #
 # Requires: pybabel in virtualenv
 #
@@ -20,7 +24,3 @@ cd "${INSTALL_DIRECTORY}"/mycodo || return
 printf "\n#### Extracting translatable texts\n"
 
 "${INSTALL_DIRECTORY}"/env/bin/pybabel extract "${INFO_ARGS[@]}" -s -F babel.cfg -k lazy_gettext -o mycodo_flask/translations/messages.pot .
-
-printf "\n#### Generating translations\n"
-
-"${INSTALL_DIRECTORY}"/env/bin/pybabel update --ignore-obsolete --update-header-comment -i mycodo_flask/translations/messages.pot -d mycodo_flask/translations
