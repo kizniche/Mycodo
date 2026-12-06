@@ -7,7 +7,8 @@ The app skips a module that fails to load (it only logs an error), so
 without these tests a broken module just disappears from the web interface.
 """
 import os
-from collections import Counter, namedtuple
+import re
+from collections import Counter, defaultdict, namedtuple
 
 import pytest
 
@@ -136,3 +137,58 @@ def test_app_finds_every_module(module_type):
     found = {os.path.basename(details['file_path'])
              for details in MODULE_TYPES[module_type].parse(exclude_custom=True).values()}
     assert set(module_files(module_type)) - found == set()
+
+
+# Packages that modules intentionally pin to different versions, with the reason
+KNOWN_DIFFERENT_PINS = {
+    # The _0_4_2 Outputs exist for newer device firmware and use the newer library
+    'python-kasa': 'separate modules for old and new Kasa firmware',
+}
+
+
+def package_name(name):
+    """Normalize a PyPI name (PEP 503): case-insensitive, -, _ and . are the same."""
+    return re.sub(r'[-_.]+', '-', name).lower()
+
+
+def module_pins():
+    """{package: {version: [module files]}} for every pip-pypi dependency pinned with ==."""
+    pins = defaultdict(lambda: defaultdict(list))
+    for module_type, file in ALL_FILES:
+        _, information = load(module_type, file)
+        for install_type, _, install_id in information.get('dependencies_module', []):
+            if install_type != 'pip-pypi':
+                continue
+            match = re.match(r'([A-Za-z0-9_.\-]+)(\[[^\]]*\])?==(\S+)$', install_id)
+            if match:
+                pins[package_name(match.group(1))][match.group(3)].append(f'{module_type}/{file}')
+    return pins
+
+
+def test_modules_pin_the_same_versions():
+    """
+    Installing a module's dependency replaces the version another module needs,
+    and the other module then shows unmet dependencies.
+    """
+    conflicts = {package: {version: files for version, files in versions.items()}
+                 for package, versions in module_pins().items()
+                 if len(versions) > 1 and package not in KNOWN_DIFFERENT_PINS}
+    assert not conflicts, f"Modules pin different versions of the same package: {conflicts}"
+
+
+def test_module_pins_match_mycodo_requirements():
+    """
+    A module that pins a package Mycodo itself requires, at another version,
+    would replace Mycodo's own copy when its dependencies are installed.
+    """
+    requirements = {}
+    with open(os.path.join(INSTALL_DIRECTORY, 'install', 'requirements.txt')) as f:
+        for line in f:
+            match = re.match(r'([A-Za-z0-9_.\-]+)(\[[^\]]*\])?==([^\s;#]+)', line.strip())
+            if match:
+                requirements[package_name(match.group(1))] = match.group(3)
+    mismatches = {package: dict(versions) for package, versions in module_pins().items()
+                  if package in requirements and set(versions) != {requirements[package]}}
+    assert not mismatches, (
+        f"Modules pin packages that install/requirements.txt also pins, at other versions "
+        f"(use the unpinned name instead): {mismatches}")

@@ -68,7 +68,7 @@ INPUT_INFORMATION = {
     ],
 
     'dependencies_module': [
-        ('pip-pypi', 'requests', 'requests==2.31.0'),
+        ('pip-pypi', 'requests', 'requests'),
     ],
 
     'custom_options': [
