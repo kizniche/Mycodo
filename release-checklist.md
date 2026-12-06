@@ -8,6 +8,7 @@ Notes to keep track of the steps involved in making a new release.
 - [ ] Install the dependencies listed at the top of generate_manual_api.sh (Node.js 20.19 or newer)
 - [ ] Activate the virtualenv with ```source /opt/Mycodo/env/bin/activate```
 - [ ] Run ```sudo /bin/bash /opt/Mycodo/mycodo/scripts/generate_all.sh```
+   - Run it on a Mycodo install, not a plain clone: translatable text in widgets is only extracted from the widget templates the installer generates in mycodo/mycodo_flask/templates/user_templates. In a clone, generate them first with ```sudo /opt/Mycodo/mycodo/scripts/upgrade_commands.sh generate-widget-html```.
    - Generates Input/Output/Function/Widget/API manual pages in Mycodo/docs/, the translation template Mycodo/mycodo/mycodo_flask/translations/messages.pot.
 - [ ] Verify the Input information was successfully inserted into the Mycodo Manuals.
 - [ ] Commit and merge the new messages.pot. Weblate (https://translate.kylegabriel.com/projects/mycodo/) updates every language from it, and translators see the new strings.
