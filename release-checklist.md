@@ -8,9 +8,10 @@ Notes to keep track of the steps involved in making a new release.
 - [ ] Install the dependencies listed at the top of generate_manual_api.sh (Node.js 20.19 or newer)
 - [ ] Activate the virtualenv with ```source /opt/Mycodo/env/bin/activate```
 - [ ] Run ```sudo /bin/bash /opt/Mycodo/mycodo/scripts/generate_all.sh```
-   - Generates Input/Output/Function/Widget/API manual pages in Mycodo/docs/, and translatable .po files in Mycodo/mycodo/mycodo_flask/translations, and translated docs.
+   - Generates Input/Output/Function/Widget/API manual pages in Mycodo/docs/, the translation template Mycodo/mycodo/mycodo_flask/translations/messages.pot, and translated docs.
 - [ ] Verify the Input information was successfully inserted into the Mycodo Manuals.
-- [ ] Pull, translate words/phrases, and submit pull request, at https://translate.kylegabriel.com/projects/mycodo/translations/ then merge into Mycodo repo
+- [ ] Commit and merge the new messages.pot. Weblate (https://translate.kylegabriel.com/projects/mycodo/) updates every language from it, and translators see the new strings.
+- [ ] Before tagging, merge Weblate's open translation pull request so the release includes the latest translations.
     - Note: f-strings cannot be used with gettext() for translations, use format()
 - [ ] Update config.py variables MYCODO_VERSION and ALEMBIC_VERSION (if applicable).
 - [ ] Update version in README.rst
