@@ -10,7 +10,22 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 10
+    groups:
+      # Minor and patch updates in one pull request. Major updates stay separate.
+      python-minor-patch:
+        update-types:
+          - "minor"
+          - "patch"
+    ignore:
+      # SQLAlchemy 2.1 changes session and SQL behavior that user Python code and
+      # custom modules may rely on. Remove this for v9.
+      - dependency-name: "sqlalchemy"
+        versions: [">=2.1"]
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
+    groups:
+      github-actions:
+        patterns:
+          - "*"
