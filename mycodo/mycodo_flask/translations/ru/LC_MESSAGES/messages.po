@@ -10,14 +10,14 @@ msgstr ""
 "POT-Creation-Date: 2026-12-05 22:34-0500\n"
 "PO-Revision-Date: 2025-03-24 00:08+0000\n"
 "Last-Translator: Aleksan Avetisyan <alavetisyan51@gmail.com>\n"
+"Language-Team: Russian <https://translate.kylegabriel.com/projects/mycodo/"
+"git-translation/ru/>\n"
 "Language: ru\n"
-"Language-Team: Russian <https://translate.kylegabriel.com/projects/mycodo"
-"/git-translation/ru/>\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=3; plural=n%10==1 && n%100!=11 ? 0 : n%10>=2 && "
 "n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2;\n"
-"MIME-Version: 1.0\n"
-"Content-Type: text/plain; charset=utf-8\n"
-"Content-Transfer-Encoding: 8bit\n"
 "Generated-By: Babel 2.19.0\n"
 
 #: config_devices_units.py:13 config_devices_units.py:17
@@ -1427,7 +1427,8 @@ msgstr "Команда Force"
 #: config_translations.py:266 outputs/on_off_python.py:259
 #: outputs/pwm_shell.py:131
 msgid "Always send the command if instructed, regardless of the current state"
-msgstr "Всегда отправлять команду, если указание, независимо от текущего состояния"
+msgstr ""
+"Всегда отправлять команду, если указание, независимо от текущего состояния"
 
 #: config_translations.py:268
 msgid "FTDI Device"
@@ -1704,12 +1705,12 @@ msgstr "нет продолжительности"
 #: config_translations.py:345
 #, fuzzy
 msgid ""
-"If a Pre Output is selected, set the duration to turn the Pre Output on "
-"for before every measurement is acquired."
+"If a Pre Output is selected, set the duration to turn the Pre Output on for "
+"before every measurement is acquired."
 msgstr ""
-"Если выбран предварительный выход, установите продолжительность "
-"(секунды), чтобы включить предварительный выход, прежде чем каждое "
-"измерение будет получено."
+"Если выбран предварительный выход, установите продолжительность (секунды), "
+"чтобы включить предварительный выход, прежде чем каждое измерение будет "
+"получено."
 
 #: config_translations.py:348
 msgid "Pre During Measure"
@@ -1717,8 +1718,8 @@ msgstr "Предварительно во время измерения"
 
 #: config_translations.py:349
 msgid ""
-"Check to turn the output off after (opposed to before) the measurement is"
-" complete"
+"Check to turn the output off after (opposed to before) the measurement is "
+"complete"
 msgstr ""
 "Проверьте, чтобы отключить выход после (в отличие от ранее) измерения "
 "завершено"
@@ -1787,8 +1788,7 @@ msgstr "Импульсы Per Rev"
 
 #: config_translations.py:376
 msgid ""
-"The number of pulses per revolution to calculate revolutions per minute "
-"(RPM)"
+"The number of pulses per revolution to calculate revolutions per minute (RPM)"
 msgstr "Количество импульсов на оборот для расчета оборотов в минуту (RPM)"
 
 #: config_translations.py:378
@@ -1804,7 +1804,8 @@ msgid "Measurement Unit"
 msgstr "Измерительное устройство"
 
 #: config_translations.py:382
-msgid "Select the measurement and unit to store this measurement in the database"
+msgid ""
+"Select the measurement and unit to store this measurement in the database"
 msgstr "Выберите измерение и единицу измерения, чтобы сохранить в базе данных"
 
 #: config_translations.py:384
@@ -1940,11 +1941,10 @@ msgstr "Период сброса"
 #: config_translations.py:412
 #, fuzzy
 msgid ""
-"Wait a period of time after the first edge detection to begin detecting "
-"again"
+"Wait a period of time after the first edge detection to begin detecting again"
 msgstr ""
-"Подождите некоторое время (секунды) после обнаружения первого края, чтобы"
-" снова начать обнаружение"
+"Подождите некоторое время (секунды) после обнаружения первого края, чтобы "
+"снова начать обнаружение"
 
 #: config_translations.py:414
 msgid "RTD Probe Type"
@@ -2003,13 +2003,11 @@ msgstr "утяжеление"
 
 #: config_translations.py:434
 msgid ""
-"The weighting of the previous measurement on the current measurement. "
-"Range: 0.0 - 1.0. Used for smoothing measurements. 0.0 means no "
-"weighting."
+"The weighting of the previous measurement on the current measurement. Range: "
+"0.0 - 1.0. Used for smoothing measurements. 0.0 means no weighting."
 msgstr ""
-"Утяжеление предыдущего измерения при измерении тока. Диапазон: 0,0 - 1,0."
-" Используется для сглаживания измерений. 0.0 означает отсутствие "
-"взвешивания."
+"Утяжеление предыдущего измерения при измерении тока. Диапазон: 0,0 - 1,0. "
+"Используется для сглаживания измерений. 0.0 означает отсутствие взвешивания."
 
 #: config_translations.py:439 config_translations.py:442
 msgid "Always Min"
@@ -2045,16 +2043,16 @@ msgstr "Система экологического мониторинга и р
 
 #: config_translations_docs.py:12
 msgid ""
-"Mycodo is open source software designed to run on the [Raspberry "
-"Pi](https://en.wikipedia.org/wiki/Raspberry_Pi) and other single-board "
-"computers (SBCs). It couples inputs and outputs in interesting ways to "
-"sense and manipulate the environment."
+"Mycodo is open source software designed to run on the [Raspberry Pi](https://"
+"en.wikipedia.org/wiki/Raspberry_Pi) and other single-board computers (SBCs). "
+"It couples inputs and outputs in interesting ways to sense and manipulate "
+"the environment."
 msgstr ""
 "Mycodo - это программное обеспечение с открытым исходным кодом, "
-"разработанное для работы на [Raspberry "
-"Pi](https://en.wikipedia.org/wiki/Raspberry_Pi) и других одноплатных "
-"компьютерах (SBC). Оно соединяет входы и выходы интересными способами, "
-"чтобы чувствовать и манипулировать окружающей средой."
+"разработанное для работы на [Raspberry Pi](https://en.wikipedia.org/wiki/"
+"Raspberry_Pi) и других одноплатных компьютерах (SBC). Оно соединяет входы и "
+"выходы интересными способами, чтобы чувствовать и манипулировать окружающей "
+"средой."
 
 #: config_translations_docs.py:14
 #, fuzzy
@@ -2075,11 +2073,11 @@ msgstr "Пререквизиты"
 
 #: config_translations_docs.py:18
 msgid ""
-"Single-board computer (Recommended: [Raspberry "
-"Pi](https://www.raspberrypi.org/), any version: Zero, 1, 2, 3, or 4)"
+"Single-board computer (Recommended: [Raspberry Pi](https://"
+"www.raspberrypi.org/), any version: Zero, 1, 2, 3, or 4)"
 msgstr ""
-"Одноплатный компьютер (рекомендуется: [Raspberry "
-"Pi](https://www.raspberrypi.org/), любая версия: Zero, 1, 2, 3 или 4)"
+"Одноплатный компьютер (рекомендуется: [Raspberry Pi](https://"
+"www.raspberrypi.org/), любая версия: Zero, 1, 2, 3 или 4)"
 
 #: config_translations_docs.py:19
 msgid "Debian-based operating system"
@@ -2096,16 +2094,16 @@ msgstr "Установите"
 
 #: config_translations_docs.py:23
 msgid ""
-"Once booted and logged in, run the following command to initiate the "
-"Mycodo install:"
+"Once booted and logged in, run the following command to initiate the Mycodo "
+"install:"
 msgstr ""
-"После загрузки и входа в систему выполните следующую команду, чтобы "
-"начать установку Mycodo:"
+"После загрузки и входа в систему выполните следующую команду, чтобы начать "
+"установку Mycodo:"
 
 #: config_translations_docs.py:24
 msgid ""
-"After installation, open a web browser to the SBC's IP address and you "
-"will be prompted to create an Admin user and login."
+"After installation, open a web browser to the SBC's IP address and you will "
+"be prompted to create an Admin user and login."
 msgstr ""
 "После установки откройте веб-браузер на IP-адресе SBC, и вам будет "
 "предложено создать пользователя Admin и войти в систему."
@@ -2140,134 +2138,130 @@ msgstr "Сохраненные методы"
 
 #: config_translations_docs.py:36
 msgid ""
-"Mycodo is an open-source environmental monitoring and regulation system "
-"that was built to run on single-board computers, specifically the "
-"[Raspberry Pi](https://en.wikipedia.org/wiki/Raspberry_Pi)."
+"Mycodo is an open-source environmental monitoring and regulation system that "
+"was built to run on single-board computers, specifically the [Raspberry Pi]"
+"(https://en.wikipedia.org/wiki/Raspberry_Pi)."
 msgstr ""
-"Mycodo - это система мониторинга и регулирования окружающей среды с "
-"открытым исходным кодом, созданная для работы на одноплатных компьютерах,"
-" в частности [Raspberry Pi](https://en.wikipedia.org/wiki/Raspberry_Pi)."
+"Mycodo - это система мониторинга и регулирования окружающей среды с открытым "
+"исходным кодом, созданная для работы на одноплатных компьютерах, в частности "
+"[Raspberry Pi](https://en.wikipedia.org/wiki/Raspberry_Pi)."
 
 #: config_translations_docs.py:37
 msgid ""
-"Originally developed for cultivating edible mushrooms, Mycodo has grown "
-"to do much more. The system consists of two parts, a backend (daemon) and"
-" a frontend (web server). The backend performs tasks such as acquiring "
+"Originally developed for cultivating edible mushrooms, Mycodo has grown to "
+"do much more. The system consists of two parts, a backend (daemon) and a "
+"frontend (web server). The backend performs tasks such as acquiring "
 "measurements from sensors and devices and coordinating a diverse set of "
-"responses to those measurements, including the ability to modulate "
-"outputs (switch relays, generate PWM signals, operate pumps, switch "
-"wireless outlets, publish/subscribe to MQTT, among others), regulate "
-"environmental conditions with PID control, schedule timers, capture "
-"photos and stream video, trigger actions when measurements meet certain "
-"conditions, and more. The frontend hosts a web interface that enables "
-"viewing and configuration from any browser-enabled device."
+"responses to those measurements, including the ability to modulate outputs "
+"(switch relays, generate PWM signals, operate pumps, switch wireless "
+"outlets, publish/subscribe to MQTT, among others), regulate environmental "
+"conditions with PID control, schedule timers, capture photos and stream "
+"video, trigger actions when measurements meet certain conditions, and more. "
+"The frontend hosts a web interface that enables viewing and configuration "
+"from any browser-enabled device."
 msgstr ""
-"Первоначально разработанная для выращивания съедобных грибов, Mycodo "
-"стала делать гораздо больше. Система состоит из двух частей: бэкэнд "
-"(демон) и фронтэнд (веб-сервер). Бэкэнд выполняет такие задачи, как "
-"получение измерений от датчиков и устройств и координация различных "
-"реакций на эти измерения, включая возможность модулировать выходы "
-"(переключать реле, генерировать ШИМ-сигналы, управлять насосами, "
-"переключать беспроводные розетки, публиковать/подписываться на MQTT и "
-"т.д.), регулировать условия окружающей среды с помощью ПИД-регулирования,"
-" планировать таймеры, делать фотографии и транслировать видео, запускать "
-"действия, когда измерения соответствуют определенным условиям, и многое "
-"другое. На передней панели расположен веб-интерфейс, который позволяет "
-"просматривать и настраивать систему с любого устройства, поддерживающего "
-"браузер."
+"Первоначально разработанная для выращивания съедобных грибов, Mycodo стала "
+"делать гораздо больше. Система состоит из двух частей: бэкэнд (демон) и "
+"фронтэнд (веб-сервер). Бэкэнд выполняет такие задачи, как получение "
+"измерений от датчиков и устройств и координация различных реакций на эти "
+"измерения, включая возможность модулировать выходы (переключать реле, "
+"генерировать ШИМ-сигналы, управлять насосами, переключать беспроводные "
+"розетки, публиковать/подписываться на MQTT и т.д.), регулировать условия "
+"окружающей среды с помощью ПИД-регулирования, планировать таймеры, делать "
+"фотографии и транслировать видео, запускать действия, когда измерения "
+"соответствуют определенным условиям, и многое другое. На передней панели "
+"расположен веб-интерфейс, который позволяет просматривать и настраивать "
+"систему с любого устройства, поддерживающего браузер."
 
 #: config_translations_docs.py:38
 msgid ""
 "There are a number of different uses for Mycodo. Some users simply store "
 "sensor measurements to monitor conditions remotely, others regulate the "
-"environmental conditions of a physical space, while others capture "
-"motion-activated or time-lapse photography, among other uses."
+"environmental conditions of a physical space, while others capture motion-"
+"activated or time-lapse photography, among other uses."
 msgstr ""
-"Mycodo можно использовать по-разному. Некоторые пользователи просто "
-"хранят результаты измерений датчиков для удаленного мониторинга условий, "
-"другие регулируют условия окружающей среды в физическом пространстве, "
-"третьи делают фотографии, активированные движением, или фотографии с "
-"временной задержкой."
+"Mycodo можно использовать по-разному. Некоторые пользователи просто хранят "
+"результаты измерений датчиков для удаленного мониторинга условий, другие "
+"регулируют условия окружающей среды в физическом пространстве, третьи делают "
+"фотографии, активированные движением, или фотографии с временной задержкой."
 
 #: config_translations_docs.py:39
 msgid ""
-"Input controllers acquire measurements and store them in the InfluxDB "
-"time series database. Measurements typically come from sensors, but may "
-"also be configured to use the return value of Linux Bash or Python "
-"commands, or math equations, making this a very dynamic system for "
-"acquiring and generating data."
+"Input controllers acquire measurements and store them in the InfluxDB time "
+"series database. Measurements typically come from sensors, but may also be "
+"configured to use the return value of Linux Bash or Python commands, or math "
+"equations, making this a very dynamic system for acquiring and generating "
+"data."
 msgstr ""
 "Входные контроллеры получают измерения и сохраняют их в базе данных "
-"временных рядов InfluxDB. Измерения обычно поступают от датчиков, но "
-"также могут быть настроены на использование возвращаемых значений команд "
-"Linux Bash или Python, или математических уравнений, что делает эту "
-"систему очень динамичной для получения и генерации данных."
+"временных рядов InfluxDB. Измерения обычно поступают от датчиков, но также "
+"могут быть настроены на использование возвращаемых значений команд Linux "
+"Bash или Python, или математических уравнений, что делает эту систему очень "
+"динамичной для получения и генерации данных."
 
 #: config_translations_docs.py:40
 msgid ""
-"Output controllers produce changes to the general input/output (GPIO) "
-"pins or may be configured to execute Linux Bash or Python commands, "
-"enabling a variety of potential uses. There are a few different types of "
-"outputs: simple switching of GPIO pins (HIGH/LOW), generating pulse-width"
-" modulated (PWM) signals, controlling peristaltic pumps, MQTT publishing,"
-" and more."
+"Output controllers produce changes to the general input/output (GPIO) pins "
+"or may be configured to execute Linux Bash or Python commands, enabling a "
+"variety of potential uses. There are a few different types of outputs: "
+"simple switching of GPIO pins (HIGH/LOW), generating pulse-width modulated "
+"(PWM) signals, controlling peristaltic pumps, MQTT publishing, and more."
 msgstr ""
 "Контроллеры выходов производят изменения на общих контактах ввода/вывода "
-"(GPIO) или могут быть настроены на выполнение команд Linux Bash или "
-"Python, что позволяет использовать их в самых разных целях. Существует "
-"несколько различных типов выходов: простое переключение контактов GPIO "
-"(HIGH/LOW), генерация сигналов с широтно-импульсной модуляцией (PWM), "
-"управление перистальтическими насосами, публикация MQTT и многое другое."
+"(GPIO) или могут быть настроены на выполнение команд Linux Bash или Python, "
+"что позволяет использовать их в самых разных целях. Существует несколько "
+"различных типов выходов: простое переключение контактов GPIO (HIGH/LOW), "
+"генерация сигналов с широтно-импульсной модуляцией (PWM), управление "
+"перистальтическими насосами, публикация MQTT и многое другое."
 
 #: config_translations_docs.py:41
 msgid ""
-"When Inputs and Outputs are combined, Function controllers may be used to"
-" create feedback loops that uses the Output device to modulate an "
-"environmental condition the Input measures. Certain Inputs may be coupled"
-" with certain Outputs to create a variety of different control and "
-"regulation applications. Beyond simple regulation, Methods may be used to"
-" create a changing setpoint over time, enabling such things as thermal "
-"cyclers, reflow ovens, environmental simulation for terrariums, food and "
-"beverage fermentation or curing, and cooking food ([sous-"
-"vide](https://en.wikipedia.org/wiki/Sous-vide)), to name a few."
+"When Inputs and Outputs are combined, Function controllers may be used to "
+"create feedback loops that uses the Output device to modulate an "
+"environmental condition the Input measures. Certain Inputs may be coupled "
+"with certain Outputs to create a variety of different control and regulation "
+"applications. Beyond simple regulation, Methods may be used to create a "
+"changing setpoint over time, enabling such things as thermal cyclers, reflow "
+"ovens, environmental simulation for terrariums, food and beverage "
+"fermentation or curing, and cooking food ([sous-vide](https://"
+"en.wikipedia.org/wiki/Sous-vide)), to name a few."
 msgstr ""
 "Когда входы и выходы объединены, функциональные контроллеры могут "
 "использоваться для создания контуров обратной связи, которые используют "
 "выходное устройство для изменения условий окружающей среды, измеряемых "
-"входом. Определенные входы могут быть соединены с определенными выходами "
-"для создания множества различных приложений управления и регулирования. "
-"Помимо простого регулирования, методы могут быть использованы для "
-"создания изменяющегося во времени заданного значения, что позволяет "
-"использовать их в термоциклерах, печах доводки, моделировании окружающей "
-"среды для террариумов, ферментации продуктов питания и напитков, "
-"приготовления пищи ([sous-vide](https://en.wikipedia.org/wiki/Sous-vide))"
-" и т.д., и т.п."
+"входом. Определенные входы могут быть соединены с определенными выходами для "
+"создания множества различных приложений управления и регулирования. Помимо "
+"простого регулирования, методы могут быть использованы для создания "
+"изменяющегося во времени заданного значения, что позволяет использовать их в "
+"термоциклерах, печах доводки, моделировании окружающей среды для "
+"террариумов, ферментации продуктов питания и напитков, приготовления пищи "
+"([sous-vide](https://en.wikipedia.org/wiki/Sous-vide)) и т.д., и т.п."
 
 #: config_translations_docs.py:42
 msgid ""
-"Triggers can be set to activate events based on specific dates and times,"
-" according to durations of time, or the sunrise/sunset at a specific "
-"latitude and longitude."
+"Triggers can be set to activate events based on specific dates and times, "
+"according to durations of time, or the sunrise/sunset at a specific latitude "
+"and longitude."
 msgstr ""
-"Триггеры могут быть установлены для активации событий на основе "
-"определенных дат и времени, в соответствии с продолжительностью времени "
-"или восходом/закатом солнца на определенной широте и долготе."
+"Триггеры могут быть установлены для активации событий на основе определенных "
+"дат и времени, в соответствии с продолжительностью времени или восходом/"
+"закатом солнца на определенной широте и долготе."
 
 #: config_translations_docs.py:43
 msgid ""
-"Mycodo has been translated to several languages. By default, the language"
-" of the browser will determine which language is used, but may be "
-"overridden in the General Settings, on the `[Gear Icon] -> Configure -> "
-"General` page. If you find an issue and would like to correct a "
-"translation or would like to add another language, this can be done at "
-"[https://translate.kylegabriel.com](https://translate.kylegabriel.com/engage/mycodo/)."
+"Mycodo has been translated to several languages. By default, the language of "
+"the browser will determine which language is used, but may be overridden in "
+"the General Settings, on the `[Gear Icon] -> Configure -> General` page. If "
+"you find an issue and would like to correct a translation or would like to "
+"add another language, this can be done at [https://translate.kylegabriel.com]"
+"(https://translate.kylegabriel.com/engage/mycodo/)."
 msgstr ""
-"Mycodo переведен на несколько языков. По умолчанию язык браузера "
-"определяет, какой язык будет использоваться, но его можно переопределить "
-"в Общих настройках, на странице `[Иконка шестеренки] -> Настроить -> "
-"Общие`. Если вы обнаружили проблему и хотите исправить перевод или "
-"добавить другой язык, это можно сделать по адресу "
-"[https://translate.kylegabriel.com](https://translate.kylegabriel.com/engage/mycodo/)."
+"Mycodo переведен на несколько языков. По умолчанию язык браузера определяет, "
+"какой язык будет использоваться, но его можно переопределить в Общих "
+"настройках, на странице `[Иконка шестеренки] -> Настроить -> Общие`. Если вы "
+"обнаружили проблему и хотите исправить перевод или добавить другой язык, это "
+"можно сделать по адресу [https://translate.kylegabriel.com](https://"
+"translate.kylegabriel.com/engage/mycodo/)."
 
 #: config_translations_docs.py:47 mycodo_flask/templates/layout.html:195
 #: mycodo_flask/templates/layout_default.html:195
@@ -2280,19 +2274,19 @@ msgstr "Живые измерения"
 
 #: config_translations_docs.py:48
 msgid ""
-"The `Live Measurements` page is the first page a user sees after logging "
-"in to Mycodo. It will display the current measurements being acquired "
-"from Input and Function controllers. If there is nothing displayed on the"
-" `Live` page, ensure an Input or Function controller is both configured "
-"correctly and activated. Data will be automatically updated on the page "
-"from the measurement database."
+"The `Live Measurements` page is the first page a user sees after logging in "
+"to Mycodo. It will display the current measurements being acquired from "
+"Input and Function controllers. If there is nothing displayed on the `Live` "
+"page, ensure an Input or Function controller is both configured correctly "
+"and activated. Data will be automatically updated on the page from the "
+"measurement database."
 msgstr ""
 "Страница `Live Measurements` - это первая страница, которую видит "
-"пользователь после входа в Mycodo. На ней отображаются текущие измерения,"
-" получаемые от входных и функциональных контроллеров. Если на странице "
-"`Live` ничего не отображается, убедитесь, что входной или функциональный "
-"контроллер настроен правильно и активирован. Данные будут автоматически "
-"обновляться на этой странице из базы данных измерений."
+"пользователь после входа в Mycodo. На ней отображаются текущие измерения, "
+"получаемые от входных и функциональных контроллеров. Если на странице `Live` "
+"ничего не отображается, убедитесь, что входной или функциональный контроллер "
+"настроен правильно и активирован. Данные будут автоматически обновляться на "
+"этой странице из базы данных измерений."
 
 #: config_translations_docs.py:50 mycodo_flask/templates/layout.html:196
 #: mycodo_flask/templates/layout_default.html:196
@@ -2309,59 +2303,54 @@ msgstr "Дублировать"
 #: config_translations_docs.py:53
 msgid ""
 "A graphical data display that is useful for viewing data sets spanning "
-"relatively long periods of time (weeks/months/years), which could be very"
-" data- and processor-intensive to view as a Synchronous Graph. Select a "
-"time frame and data will be loaded from that time span, if it exists. The"
-" first view will be of the entire selected data set. For every view/zoom,"
-" 700 data points will be loaded. If there are more than 700 data points "
-"recorded for the time span selected, 700 points will be created from an "
-"averaging of the points in that time span. This enables much less data to"
-" be used to navigate a large data set. For instance, 4 months of data may"
-" be 10 megabytes if all of it were downloaded. However, when viewing a 4 "
-"month span, it's not possible to see every data point of that 10 "
-"megabytes, and aggregating of points is inevitable. With asynchronous "
-"loading of data, you only download what you see. So, instead of "
-"downloading 10 megabytes every graph load, only ~50kb will be downloaded "
-"until a new zoom level is selected, at which time only another ~50kb is "
-"downloaded."
+"relatively long periods of time (weeks/months/years), which could be very "
+"data- and processor-intensive to view as a Synchronous Graph. Select a time "
+"frame and data will be loaded from that time span, if it exists. The first "
+"view will be of the entire selected data set. For every view/zoom, 700 data "
+"points will be loaded. If there are more than 700 data points recorded for "
+"the time span selected, 700 points will be created from an averaging of the "
+"points in that time span. This enables much less data to be used to navigate "
+"a large data set. For instance, 4 months of data may be 10 megabytes if all "
+"of it were downloaded. However, when viewing a 4 month span, it's not "
+"possible to see every data point of that 10 megabytes, and aggregating of "
+"points is inevitable. With asynchronous loading of data, you only download "
+"what you see. So, instead of downloading 10 megabytes every graph load, only "
+"~50kb will be downloaded until a new zoom level is selected, at which time "
+"only another ~50kb is downloaded."
 msgstr ""
 "Графическое отображение данных, полезное для просмотра наборов данных, "
-"охватывающих относительно длительные периоды времени "
-"(недели/месяцы/годы), просмотр которых в виде синхронного графика может "
-"потребовать больших затрат данных и процессора. Выберите временной "
-"интервал, и данные будут загружены из этого временного интервала, если он"
-" существует. Первый просмотр будет всего выбранного набора данных. Для "
-"каждого вида/масштаба будет загружено 700 точек данных. Если для "
-"выбранного временного интервала записано более 700 точек данных, 700 "
-"точек будут созданы на основе усреднения точек этого временного "
-"интервала. Это позволяет использовать гораздо меньше данных для навигации"
-" по большому набору данных. Например, данные за 4 месяца могут занимать "
-"10 мегабайт, если загрузить их все. Однако при просмотре данных за 4 "
-"месяца невозможно увидеть каждую точку данных из этих 10 мегабайт, и "
-"объединение точек неизбежно. При асинхронной загрузке данных вы "
-"загружаете только то, что видите. Таким образом, вместо загрузки 10 "
-"мегабайт при каждой загрузке графика, будет загружаться только ~50 кб, "
-"пока не будет выбран новый уровень масштабирования, и тогда будет "
-"загружено еще ~50 кб."
+"охватывающих относительно длительные периоды времени (недели/месяцы/годы), "
+"просмотр которых в виде синхронного графика может потребовать больших затрат "
+"данных и процессора. Выберите временной интервал, и данные будут загружены "
+"из этого временного интервала, если он существует. Первый просмотр будет "
+"всего выбранного набора данных. Для каждого вида/масштаба будет загружено "
+"700 точек данных. Если для выбранного временного интервала записано более "
+"700 точек данных, 700 точек будут созданы на основе усреднения точек этого "
+"временного интервала. Это позволяет использовать гораздо меньше данных для "
+"навигации по большому набору данных. Например, данные за 4 месяца могут "
+"занимать 10 мегабайт, если загрузить их все. Однако при просмотре данных за "
+"4 месяца невозможно увидеть каждую точку данных из этих 10 мегабайт, и "
+"объединение точек неизбежно. При асинхронной загрузке данных вы загружаете "
+"только то, что видите. Таким образом, вместо загрузки 10 мегабайт при каждой "
+"загрузке графика, будет загружаться только ~50 кб, пока не будет выбран "
+"новый уровень масштабирования, и тогда будет загружено еще ~50 кб."
 
 #: config_translations_docs.py:54
 msgid ""
-"Graphs require measurements, therefore at least one "
-"Input/Output/Function/etc. needs to be added and activated in order to "
-"display data."
+"Graphs require measurements, therefore at least one Input/Output/Function/"
+"etc. needs to be added and activated in order to display data."
 msgstr ""
 
 #: config_translations_docs.py:57
 msgid ""
-"The dashboard can be used for both viewing data and manipulating the "
-"system, thanks to the numerous dashboard widgets available. Multiple "
-"dashboards can be created as well as locked to prevent changing the "
-"arrangement."
+"The dashboard can be used for both viewing data and manipulating the system, "
+"thanks to the numerous dashboard widgets available. Multiple dashboards can "
+"be created as well as locked to prevent changing the arrangement."
 msgstr ""
-"Приборная панель может использоваться как для просмотра данных, так и для"
-" манипулирования системой благодаря многочисленным виджетам приборной "
-"панели. Можно создать несколько приборных панелей, а также заблокировать "
-"их для предотвращения изменения расположения."
+"Приборная панель может использоваться как для просмотра данных, так и для "
+"манипулирования системой благодаря многочисленным виджетам приборной панели. "
+"Можно создать несколько приборных панелей, а также заблокировать их для "
+"предотвращения изменения расположения."
 
 #: config_translations_docs.py:59
 #: mycodo_flask/templates/layout-settings.html:38
@@ -2370,19 +2359,19 @@ msgstr ""
 
 #: config_translations_docs.py:60
 msgid ""
-"Widgets are elements on the Dashboard that have a number of uses, such as"
-" viewing data (charts, indicators, gauges, etc.) or interacting with the "
-"system (manipulate outputs, change PWM duty cycle, querying or modifying "
-"a database, etc.). Widgets can be easily rearranged and resized by "
-"dragging and dropping. For a full list of supported Widgets, see "
-"[Supported Widgets](Supported-Widgets.md)."
+"Widgets are elements on the Dashboard that have a number of uses, such as "
+"viewing data (charts, indicators, gauges, etc.) or interacting with the "
+"system (manipulate outputs, change PWM duty cycle, querying or modifying a "
+"database, etc.). Widgets can be easily rearranged and resized by dragging "
+"and dropping. For a full list of supported Widgets, see [Supported Widgets]"
+"(Supported-Widgets.md)."
 msgstr ""
-"Виджеты - это элементы приборной панели, которые могут использоваться для"
-" просмотра данных (графики, индикаторы, датчики и т.д.) или "
-"взаимодействия с системой (манипулирование выходами, изменение рабочего "
-"цикла ШИМ, запрос или изменение базы данных и т.д.). Виджеты можно легко "
-"переставлять и изменять их размер путем перетаскивания. Полный список "
-"поддерживаемых виджетов см. в [Supported Widgets](Supported-Widgets.md)."
+"Виджеты - это элементы приборной панели, которые могут использоваться для "
+"просмотра данных (графики, индикаторы, датчики и т.д.) или взаимодействия с "
+"системой (манипулирование выходами, изменение рабочего цикла ШИМ, запрос или "
+"изменение базы данных и т.д.). Виджеты можно легко переставлять и изменять "
+"их размер путем перетаскивания. Полный список поддерживаемых виджетов см. в "
+"[Supported Widgets](Supported-Widgets.md)."
 
 #: config_translations_docs.py:62
 msgid "Custom Widgets"
@@ -2390,35 +2379,35 @@ msgstr ""
 
 #: config_translations_docs.py:63
 msgid ""
-"There is a Custom Widget import system in Mycodo that allows user-created"
-" Widgets to be used in the Mycodo system. Custom Widgets can be uploaded "
-"on the `[Gear Icon] -> Configure -> Custom Widgets` page. After import, "
-"they will be available to use on the `Setup -> Widget` page."
+"There is a Custom Widget import system in Mycodo that allows user-created "
+"Widgets to be used in the Mycodo system. Custom Widgets can be uploaded on "
+"the `[Gear Icon] -> Configure -> Custom Widgets` page. After import, they "
+"will be available to use on the `Setup -> Widget` page."
 msgstr ""
 
 #: config_translations_docs.py:64
 msgid ""
 "If you develop a working module, please consider [creating a new GitHub "
-"issue](https://github.com/kizniche/Mycodo/issues/new?assignees=&labels=&template"
-"=feature-request.md&title=New%20Module) or pull request, and it may be "
-"included in the built-in set."
+"issue](https://github.com/kizniche/Mycodo/issues/new?"
+"assignees=&labels=&template=feature-request.md&title=New%20Module) or pull "
+"request, and it may be included in the built-in set."
 msgstr ""
 
 #: config_translations_docs.py:65
 msgid ""
-"Open any of the built-in Widget modules located in the directory "
-"[Mycodo/mycodo/widgets](https://github.com/kizniche/Mycodo/tree/master/mycodo/widgets/)"
-" for examples of the proper formatting. There are also example Custom "
-"Widgets in the directory "
-"[Mycodo/mycodo/widgets/examples](https://github.com/kizniche/Mycodo/tree/master/mycodo/widgets/examples)."
+"Open any of the built-in Widget modules located in the directory [Mycodo/"
+"mycodo/widgets](https://github.com/kizniche/Mycodo/tree/master/mycodo/"
+"widgets/) for examples of the proper formatting. There are also example "
+"Custom Widgets in the directory [Mycodo/mycodo/widgets/examples](https://"
+"github.com/kizniche/Mycodo/tree/master/mycodo/widgets/examples)."
 msgstr ""
 
 #: config_translations_docs.py:66
 msgid ""
 "Creating a custom widget module often requires specific placement and "
-"execution of Javascript. Several variables were created in each module to"
-" address this, and follow the following brief structure of the dashboard "
-"page that would be generated with multiple widgets being displayed."
+"execution of Javascript. Several variables were created in each module to "
+"address this, and follow the following brief structure of the dashboard page "
+"that would be generated with multiple widgets being displayed."
 msgstr ""
 
 #: actions/camera_capture_photo.py:16
@@ -2538,8 +2527,8 @@ msgstr "Установите выход в цикл ШИМ."
 #: actions/output_ramp_pwm.py:27
 #, fuzzy
 msgid ""
-"Ramp a PWM Output from one duty cycle to another duty cycle over a period"
-" of time."
+"Ramp a PWM Output from one duty cycle to another duty cycle over a period of "
+"time."
 msgstr ""
 "Рампа выхода из одного рабочего цикла к другому рабочему циклу в течение "
 "определенного периода времени."
@@ -2565,10 +2554,11 @@ msgid "Instruct the Output to dispense a volume."
 msgstr "Укажите Выходу на объем выдачи."
 
 #: actions/pause_actions.py:24
-msgid "Set a delay between executing Actions when self.run_all_actions() is used."
+msgid ""
+"Set a delay between executing Actions when self.run_all_actions() is used."
 msgstr ""
-"Установить задержку между выполнением действий, когда "
-"self.run_all_actions () используется."
+"Установить задержку между выполнением действий, когда self.run_all_actions "
+"() используется."
 
 #: actions/pid_method.py:18
 #, fuzzy
@@ -2798,8 +2788,8 @@ msgstr "Измерения в Average"
 #: inputs/ads1015_circuitpython.py:82 inputs/ads1115_circuitpython.py:83
 #: inputs/ads1x15.py:83 inputs/ina219x.py:156
 msgid ""
-"The number of times to measure each channel. An average of the "
-"measurements will be stored."
+"The number of times to measure each channel. An average of the measurements "
+"will be stored."
 msgstr ""
 "Количество раз для измерения каждого канала. Среднее значение измерений "
 "будут сохранены."
@@ -3257,8 +3247,8 @@ msgstr "Восстановление в процессе"
 
 #: mycodo_flask/routes_admin.py:520
 msgid ""
-"There was an error encountered during the upgrade process. Check the "
-"upgrade log for details."
+"There was an error encountered during the upgrade process. Check the upgrade "
+"log for details."
 msgstr "При обновлении произошла ошибка. Проверьте журнал обновлений."
 
 #: mycodo_flask/routes_admin.py:605
@@ -3302,8 +3292,8 @@ msgid ""
 "Invalid password. Must be between 4 and 64 characters and only contain "
 "letters and numbers."
 msgstr ""
-"Неверный пароль. Пароль должен состоять из 4-64 символов и содержать "
-"только буквы и цифры."
+"Неверный пароль. Пароль должен состоять из 4-64 символов и содержать только "
+"буквы и цифры."
 
 #: mycodo_flask/routes_authentication.py:138
 #, python-format
@@ -3320,7 +3310,8 @@ msgstr "Не удалось создать пользователя '%(user)s': 
 #: mycodo_flask/routes_authentication.py:285
 #: mycodo_flask/routes_authentication.py:324
 msgid "Cannot access login page if you're already logged in"
-msgstr "Не удается получить доступ к странице входа, если вы уже вошли в систему"
+msgstr ""
+"Не удается получить доступ к странице входа, если вы уже вошли в систему"
 
 #: mycodo_flask/routes_authentication.py:219
 #: mycodo_flask/routes_authentication.py:299
@@ -3364,8 +3355,8 @@ msgid ""
 "Invalid password. Must be between 6 and 64 characters and only contain "
 "letters, numbers, and symbols."
 msgstr ""
-"Неверный пароль. Должно быть от 6 до 64 символов и содержать только "
-"буквы, цифры и символы."
+"Неверный пароль. Должно быть от 6 до 64 символов и содержать только буквы, "
+"цифры и символы."
 
 #: mycodo_flask/routes_password_reset.py:129
 msgid "Code expired or invalid"
@@ -3994,7 +3985,8 @@ msgstr "Максимальное количество писем (в час)"
 
 #: mycodo_flask/forms/forms_settings.py:68
 msgid "Must have at least one message able to be sent per hour."
-msgstr "Должно иметь хотя бы одно сообщение, которое может быть отправлено в час."
+msgstr ""
+"Должно иметь хотя бы одно сообщение, которое может быть отправлено в час."
 
 #: mycodo_flask/forms/forms_settings.py:73
 msgid "Send Test Email"
@@ -4549,9 +4541,8 @@ msgid ""
 "This appears to be a new Mycodo install. Please create an administrator "
 "user. Read and accept the agreement to begin."
 msgstr ""
-"Похоже, что это новая установка Mycodo. Пожалуйста, создайте "
-"пользователя-администратора. Прочитайте и примите соглашение, чтобы "
-"начать работу."
+"Похоже, что это новая установка Mycodo. Пожалуйста, создайте пользователя-"
+"администратора. Прочитайте и примите соглашение, чтобы начать работу."
 
 #: mycodo_flask/templates/create_admin.html:54
 msgid "NO WARRANTY NOTICE"
@@ -4559,33 +4550,32 @@ msgstr "БЕЗ ГАРАНТИЙНОГО УВЕДОМЛЕНИЯ"
 
 #: mycodo_flask/templates/create_admin.html:58
 msgid ""
-"Mycodo is free software: you can redistribute it and/or modify it under "
-"the terms of the GNU General Public License as published by the Free "
-"Software Foundation, either version 3 of the License, or (at your option)"
-" any later version. Mycodo is distributed in the hope that it will be "
-"useful, but WITHOUT ANY WARRANTY; without even the implied warranty of "
-"MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General "
-"Public License for more details. You should have received a copy of the "
-"GNU General Public License along with Mycodo. If not, see <a "
-"href=\"http://www.gnu.org/licenses/\" "
-"target=\"_blank\">http://www.gnu.org/licenses/</a>."
+"Mycodo is free software: you can redistribute it and/or modify it under the "
+"terms of the GNU General Public License as published by the Free Software "
+"Foundation, either version 3 of the License, or (at your option) any later "
+"version. Mycodo is distributed in the hope that it will be useful, but "
+"WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY "
+"or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for "
+"more details. You should have received a copy of the GNU General Public "
+"License along with Mycodo. If not, see <a href=\"http://www.gnu.org/licenses/"
+"\" target=\"_blank\">http://www.gnu.org/licenses/</a>."
 msgstr ""
-"Mycodo - это свободное программное обеспечение: вы можете распространять "
-"его и/или изменять на условиях Стандартной общественной лицензии GNU, "
+"Mycodo - это свободное программное обеспечение: вы можете распространять его "
+"и/или изменять на условиях Стандартной общественной лицензии GNU, "
 "опубликованной Фондом свободного программного обеспечения, либо версии 3 "
-"этой лицензии, либо (по вашему выбору) любой более поздней версии. Mycodo"
-" распространяется в надежде, что он будет полезен, но БЕЗ КАКИХ-ЛИБО "
+"этой лицензии, либо (по вашему выбору) любой более поздней версии. Mycodo "
+"распространяется в надежде, что он будет полезен, но БЕЗ КАКИХ-ЛИБО "
 "ГАРАНТИЙ; даже без подразумеваемых гарантий ТОВАРНОЙ ПРИГОДНОСТИ или "
 "ПРИГОДНОСТИ ДЛЯ КАКОЙ-ЛИБО ЦЕЛИ. Более подробную информацию см. в "
 "Стандартной общественной лицензии GNU. Вы должны были получить копию "
 "Стандартной общественной лицензии GNU вместе с Mycodo. Если нет, см. <a "
-"href=\"http://www.gnu.org/licenses/\" "
-"target=\"_blank\">http://www.gnu.org/licenses/</a>."
+"href=\"http://www.gnu.org/licenses/\" target=\"_blank\">http://www.gnu.org/"
+"licenses/</a>."
 
 #: mycodo_flask/templates/create_admin.html:60
 msgid ""
-"Mycodo collects anonymous usage statistics to aid with development. You "
-"can opt-out at any time from the Configuration page, after you log in."
+"Mycodo collects anonymous usage statistics to aid with development. You can "
+"opt-out at any time from the Configuration page, after you log in."
 msgstr ""
 
 #: mycodo_flask/templates/create_admin.html:95
@@ -4594,11 +4584,11 @@ msgstr "Информация о пользователе хранится лок
 
 #: mycodo_flask/templates/create_admin.html:96
 msgid ""
-"Usernames must be 3 to 64 characters, passwords >3 characters, and "
-"contain only letters and numbers"
+"Usernames must be 3 to 64 characters, passwords >3 characters, and contain "
+"only letters and numbers"
 msgstr ""
-"Имена пользователей должны состоять из 3-64 символов, пароли >3 символов "
-"и содержать только буквы и цифры"
+"Имена пользователей должны состоять из 3-64 символов, пароли >3 символов и "
+"содержать только буквы и цифры"
 
 #: mycodo_flask/templates/flash_messages.html:20
 msgid "Info"
@@ -4898,8 +4888,8 @@ msgstr "Крайний срок"
 #: mycodo_flask/templates/admin/backup.html:14
 msgid ""
 "Backups can be created to preserve Mycodo settings or restore them at a "
-"later time. Camera images are not backed up. To save measurement data, go"
-" to the Export / Import page."
+"later time. Camera images are not backed up. To save measurement data, go to "
+"the Export / Import page."
 msgstr ""
 "Резервные копии могут быть созданы для сохранения настроек Mycodo или их "
 "последующего восстановления. Изображения камеры не копируются. Чтобы "
@@ -4907,16 +4897,16 @@ msgstr ""
 
 #: mycodo_flask/templates/admin/dependencies.html:45
 msgid ""
-"Several software dependencies used by Mycodo features may be disabled. "
-"This is done to speed up the initial installation process. This page can "
-"be used to determine which dependencies are installed and the ability to "
-"install currently unmet dependencies."
+"Several software dependencies used by Mycodo features may be disabled. This "
+"is done to speed up the initial installation process. This page can be used "
+"to determine which dependencies are installed and the ability to install "
+"currently unmet dependencies."
 msgstr ""
-"Некоторые программные зависимости, используемые функциями Mycodo, могут "
-"быть отключены. Это делается для ускорения процесса начальной установки. "
-"Эта страница может использоваться, чтобы определить, какие зависимости "
-"установлены, и возможность устанавливать в настоящее время "
-"неудовлетворенные зависимости."
+"Некоторые программные зависимости, используемые функциями Mycodo, могут быть "
+"отключены. Это делается для ускорения процесса начальной установки. Эта "
+"страница может использоваться, чтобы определить, какие зависимости "
+"установлены, и возможность устанавливать в настоящее время неудовлетворенные "
+"зависимости."
 
 #: mycodo_flask/templates/admin/statistics.html:6
 msgid "Statistics"
@@ -4928,12 +4918,11 @@ msgstr "Сбор статистики"
 
 #: mycodo_flask/templates/admin/upgrade.html:45
 msgid ""
-"No internet connection detected. To upgrade Mycodo automatically, you "
-"will need an internet connection. Refresh the page when one is connected."
+"No internet connection detected. To upgrade Mycodo automatically, you will "
+"need an internet connection. Refresh the page when one is connected."
 msgstr ""
-"Интернет-соединение не обнаружено. Чтобы автоматически обновить Mycodo, "
-"вам понадобится подключение к Интернету. Обновите страницу при "
-"подключении."
+"Интернет-соединение не обнаружено. Чтобы автоматически обновить Mycodo, вам "
+"понадобится подключение к Интернету. Обновите страницу при подключении."
 
 #: mycodo_flask/templates/admin/upgrade.html:51
 msgid "Mycodo is currently in the process of an upgrade"
@@ -4942,42 +4931,42 @@ msgstr "В настоящее время Mycodo находится в проце
 #: mycodo_flask/templates/admin/upgrade.html:52
 #, fuzzy
 msgid ""
-"If an upgrade is not currently in progress, you may delete the "
-"/opt/Mycodo/.upgrade file to be able to reinitiate the upgrade process."
+"If an upgrade is not currently in progress, you may delete the /opt/"
+"Mycodo/.upgrade file to be able to reinitiate the upgrade process."
 msgstr ""
-"Если обновление не выполняется, вы можете удалить файл ~ / Mycodo / "
-".upgrade, чтобы возобновить процесс обновления."
+"Если обновление не выполняется, вы можете удалить файл ~ / "
+"Mycodo / .upgrade, чтобы возобновить процесс обновления."
 
 #: mycodo_flask/templates/admin/upgrade.html:53
 msgid ""
 "An upgrade often takes several minutes, and in some cases longer, to "
-"complete. Give the process ample time to run before doing anything. When "
-"the upgrade has successfully finished, the daemon status indicator at the"
-" top left will change from red to green. Some drivers require the backend"
-" to be restarted for them to become active. If you experience an erorr, "
-"attempt to restart the backend before creating a new github issue."
+"complete. Give the process ample time to run before doing anything. When the "
+"upgrade has successfully finished, the daemon status indicator at the top "
+"left will change from red to green. Some drivers require the backend to be "
+"restarted for them to become active. If you experience an erorr, attempt to "
+"restart the backend before creating a new github issue."
 msgstr ""
 "Обновление часто занимает несколько минут, а в некоторых случаях дольше. "
-"Дайте процессу достаточно времени для запуска, прежде чем делать "
-"что-либо. После успешного завершения обновления индикатор состояния "
-"демона в верхнем левом углу изменит цвет с красного на зеленый. Некоторые"
-" драйверы требуют перезапуска сервера, чтобы они стали активными. Если вы"
-" столкнулись с ошибкой, попробуйте перезапустить серверную часть перед "
-"созданием новой проблемы с github."
+"Дайте процессу достаточно времени для запуска, прежде чем делать что-либо. "
+"После успешного завершения обновления индикатор состояния демона в верхнем "
+"левом углу изменит цвет с красного на зеленый. Некоторые драйверы требуют "
+"перезапуска сервера, чтобы они стали активными. Если вы столкнулись с "
+"ошибкой, попробуйте перезапустить серверную часть перед созданием новой "
+"проблемы с github."
 
 #: mycodo_flask/templates/admin/upgrade.html:54
 msgid ""
 "You can monitor the upgrade progress with the live log view, below, by "
-"navigating to Configure -> Mycodo Logs -> Upgrade Log, or by opening "
-"/var/log/mycodo/mycodoupgrade.log. Below is the upgrade log, updated "
-"every 5 seconds. If an error occurs, it is advisable to inspect the "
-"entire log in order to diagnose the issue."
+"navigating to Configure -> Mycodo Logs -> Upgrade Log, or by opening /var/"
+"log/mycodo/mycodoupgrade.log. Below is the upgrade log, updated every 5 "
+"seconds. If an error occurs, it is advisable to inspect the entire log in "
+"order to diagnose the issue."
 msgstr ""
-"Вы можете следить за обновление прогресса с живым просмотром журнала, "
-"ниже, перейдя в Настройка -> Mycodo Logs -> Upgrade Входа или путем "
-"открытия /var/log/mycodo/mycodoupgrade.log. Ниже журнал обновление, "
-"обновляются каждые 5 секунд. Если возникает ошибка, то целесообразно, "
-"чтобы осмотреть весь журнал, чтобы диагностировать проблему."
+"Вы можете следить за обновление прогресса с живым просмотром журнала, ниже, "
+"перейдя в Настройка -> Mycodo Logs -> Upgrade Входа или путем открытия /var/"
+"log/mycodo/mycodoupgrade.log. Ниже журнал обновление, обновляются каждые 5 "
+"секунд. Если возникает ошибка, то целесообразно, чтобы осмотреть весь "
+"журнал, чтобы диагностировать проблему."
 
 #: mycodo_flask/templates/admin/upgrade.html:91
 msgid "There was an error that occurred during the upgrade"
@@ -4990,8 +4979,8 @@ msgstr "Просмотрите журнал обновлений на /var/log/m
 #: mycodo_flask/templates/admin/upgrade.html:93
 #, fuzzy
 msgid ""
-"Delete /opt/Mycodo/.upgrade to acknowledge this message and restore "
-"upgrade functionality."
+"Delete /opt/Mycodo/.upgrade to acknowledge this message and restore upgrade "
+"functionality."
 msgstr ""
 "Удалите ~ / Mycodo / .upgrade, чтобы подтвердить это сообщение и "
 "восстановить функциональность обновления."
@@ -5002,21 +4991,21 @@ msgstr "Обновление не доступно. Вы используете 
 
 #: mycodo_flask/templates/admin/upgrade.html:133
 msgid ""
-"Click the button below to begin the upgrade process. Note: An upgrade "
-"often takes several minutes, and in rare cases hours, to complete. During"
-" that time, the Mycodo web interface and server recording sensors and "
-"manipulating outputs (among other services) will be completely shut down."
-" It is not recommended not perform an upgrade on a production machine "
-"(i.e. trust buy verify: treat the new version as unstable until you have "
-"verified it works as expected)."
+"Click the button below to begin the upgrade process. Note: An upgrade often "
+"takes several minutes, and in rare cases hours, to complete. During that "
+"time, the Mycodo web interface and server recording sensors and manipulating "
+"outputs (among other services) will be completely shut down. It is not "
+"recommended not perform an upgrade on a production machine (i.e. trust buy "
+"verify: treat the new version as unstable until you have verified it works "
+"as expected)."
 msgstr ""
-"Нажмите кнопку ниже, чтобы начать процесс обновления. Примечание. "
-"Обновление часто занимает несколько минут, а в редких случаях - для "
-"завершения. В течение этого времени веб-интерфейс и серверные датчики "
-"Mycodo и управление выходами (среди других служб) будут полностью "
-"отключены. Не рекомендуется выполнять обновление на производственной "
-"машине (т. Е. Проверка прав на покупку: считать новую версию "
-"нестабильной, пока вы не проверите ее работу, как ожидалось)."
+"Нажмите кнопку ниже, чтобы начать процесс обновления. Примечание. Обновление "
+"часто занимает несколько минут, а в редких случаях - для завершения. В "
+"течение этого времени веб-интерфейс и серверные датчики Mycodo и управление "
+"выходами (среди других служб) будут полностью отключены. Не рекомендуется "
+"выполнять обновление на производственной машине (т. Е. Проверка прав на "
+"покупку: считать новую версию нестабильной, пока вы не проверите ее работу, "
+"как ожидалось)."
 
 #: mycodo_flask/templates/admin/upgrade.html:152
 msgid "Current to latest versions"
@@ -5060,9 +5049,8 @@ msgstr ""
 
 #: mycodo_flask/templates/pages/camera.html:207
 msgid ""
-"Raspberry Pi Camera support doesn't appear to be enabled. Please enable "
-"it using the Raspberry Pi configuration or with the command 'sudo raspi-"
-"config'"
+"Raspberry Pi Camera support doesn't appear to be enabled. Please enable it "
+"using the Raspberry Pi configuration or with the command 'sudo raspi-config'"
 msgstr ""
 "Поддержка Raspberry Pi Camera не включена. Пожалуйста, включите его, "
 "используя конфигурацию Raspberry Pi или команду 'sudo raspi-config'"
@@ -5080,32 +5068,32 @@ msgstr "Имя для этой камеры"
 
 #: mycodo_flask/templates/pages/camera.html:237
 msgid "Linux shell command to execute prior to acquiring a still image."
-msgstr "Командная оболочка Linux выполнить до получения неподвижного изображения."
+msgstr ""
+"Командная оболочка Linux выполнить до получения неподвижного изображения."
 
 #: mycodo_flask/templates/pages/camera.html:243
 msgid "Linux shell command to execute after acquiring a still image."
 msgstr ""
-"Командная оболочка Linux выполнить после получения неподвижного "
-"изображения."
+"Командная оболочка Linux выполнить после получения неподвижного изображения."
 
 #: mycodo_flask/templates/pages/camera.html:264
 msgid ""
 "The duration to keep the output on prior to acquiring a still image. For "
-"example, useful for fluorescent lights that take a few seconds to turn "
-"on."
+"example, useful for fluorescent lights that take a few seconds to turn on."
 msgstr ""
-"Продолжительность держать выход на до приобретения неподвижного "
-"изображения. Например, полезно для люминесцентных ламп, которые занимают "
-"несколько секунд, чтобы включить."
+"Продолжительность держать выход на до приобретения неподвижного изображения. "
+"Например, полезно для люминесцентных ламп, которые занимают несколько "
+"секунд, чтобы включить."
 
 #: mycodo_flask/templates/pages/camera.html:270
 msgid "Path to save still image files. Leave blank to use default location."
 msgstr ""
-"Путь для сохранения файлов неподвижных изображений. Оставьте пустым, "
-"чтобы использовать местоположение по умолчанию."
+"Путь для сохранения файлов неподвижных изображений. Оставьте пустым, чтобы "
+"использовать местоположение по умолчанию."
 
 #: mycodo_flask/templates/pages/camera.html:276
-msgid "Path to save timelapse image files. Leave blank to use default location."
+msgid ""
+"Path to save timelapse image files. Leave blank to use default location."
 msgstr ""
 "Путь для сохранения файлов изображений с интервальной съемкой. Оставьте "
 "пустым, чтобы использовать местоположение по умолчанию."
@@ -5238,10 +5226,10 @@ msgstr "Всего"
 
 #: mycodo_flask/templates/pages/function.html:47
 msgid ""
-"Functions conduct complex tasks, often coupling one or more <a "
-"href=\"/input\">Inputs</a> with <a href=\"/output\">Outputs</a>. For "
-"example, this could be using a PID Controller to create a feedback loop "
-"with a temperature sensor and heater in order to regulate temperature."
+"Functions conduct complex tasks, often coupling one or more <a href=\"/"
+"input\">Inputs</a> with <a href=\"/output\">Outputs</a>. For example, this "
+"could be using a PID Controller to create a feedback loop with a temperature "
+"sensor and heater in order to regulate temperature."
 msgstr ""
 
 #: mycodo_flask/templates/pages/graph-async.html:18
@@ -5252,11 +5240,11 @@ msgstr "Асинхронный график"
 #: mycodo_flask/templates/tools/note_edit.html:18
 #: mycodo_flask/templates/tools/notes.html:136
 msgid ""
-"Hold down the <kbd>Ctrl</kbd> or <kbd>&#8984;</kbd> key to select more "
-"than one"
+"Hold down the <kbd>Ctrl</kbd> or <kbd>&#8984;</kbd> key to select more than "
+"one"
 msgstr ""
-"Удерживайте клавишу <kbd>Ctrl</kbd> или <kbd>&#8984;</kbd>, чтобы выбрать"
-" несколько"
+"Удерживайте клавишу <kbd>Ctrl</kbd> или <kbd>&#8984;</kbd>, чтобы выбрать "
+"несколько"
 
 #: mycodo_flask/templates/pages/info.html:26
 msgid "Mycodo Version"
@@ -5358,14 +5346,14 @@ msgstr ""
 msgid ""
 "Methods allow different types of setpoint tracking in PID controllers. "
 "Normally, a PID controller will regulate an environmental condition to a "
-"specific setpoint. If you would like the setpoint to change over time, "
-"this is called setpoint tracking."
+"specific setpoint. If you would like the setpoint to change over time, this "
+"is called setpoint tracking."
 msgstr ""
-"Методы позволяют осуществлять различные типы отслеживания заданных "
-"значений в ПИД-контроллерах. Обычно ПИД-регулятор будет регулировать "
-"состояние окружающей среды до определенной заданной точки. Если вы "
-"хотите, чтобы заданное значение менялось со временем, это называется "
-"отслеживанием заданных значений."
+"Методы позволяют осуществлять различные типы отслеживания заданных значений "
+"в ПИД-контроллерах. Обычно ПИД-регулятор будет регулировать состояние "
+"окружающей среды до определенной заданной точки. Если вы хотите, чтобы "
+"заданное значение менялось со временем, это называется отслеживанием "
+"заданных значений."
 
 #: mycodo_flask/templates/pages/method-list.html:58
 msgid "No Saved Methods Exist"
@@ -5406,14 +5394,14 @@ msgstr "Неактивный"
 
 #: mycodo_flask/templates/pages/output.html:140
 msgid ""
-"Output devices enable Mycodo to manipulate things through the use of "
-"outputs (wired and wireless), PWM signals, and executing commands. When "
-"linked to a PID controller, with an input, output devices can be used for"
-" feedback regulation."
+"Output devices enable Mycodo to manipulate things through the use of outputs "
+"(wired and wireless), PWM signals, and executing commands. When linked to a "
+"PID controller, with an input, output devices can be used for feedback "
+"regulation."
 msgstr ""
-"Выходные устройства позволяют Mycodo манипулировать вещами с помощью "
-"выходов (проводных и беспроводных), сигналов ШИМ и выполнения команд. При"
-" подключении к ПИД-регулятору с помощью входных устройств вывода могут "
+"Выходные устройства позволяют Mycodo манипулировать вещами с помощью выходов "
+"(проводных и беспроводных), сигналов ШИМ и выполнения команд. При "
+"подключении к ПИД-регулятору с помощью входных устройств вывода могут "
 "использоваться для регулирования обратной связи."
 
 #: mycodo_flask/templates/pages/output_entry.html:48
@@ -5603,8 +5591,8 @@ msgid ""
 "This is the desired state of a perticular environmental condition. For "
 "instance, this could be the desired temperature in Celsius."
 msgstr ""
-"Это желаемое состояние перикулярного состояния окружающей среды. "
-"Например, это может быть желаемой температурой в градусах Цельсия."
+"Это желаемое состояние перикулярного состояния окружающей среды. Например, "
+"это может быть желаемой температурой в градусах Цельсия."
 
 #: mycodo_flask/templates/pages/function_options/pid_options.html:111
 msgid ""
@@ -5639,13 +5627,12 @@ msgid ""
 "Limit the integrator maximum, for calculating Ki_total: (Ki_total = Ki * "
 "integrator; and PID output = Kp_total + Ki_total + Kd_total)"
 msgstr ""
-"Ограничьте максимальный интегратор для вычисления Ki_total: (Ki_total = "
-"Ki * интегратор и выход PID = Kp_total + Ki_total + Kd_total)"
+"Ограничьте максимальный интегратор для вычисления Ki_total: (Ki_total = Ki * "
+"интегратор и выход PID = Kp_total + Ki_total + Kd_total)"
 
 #: mycodo_flask/templates/pages/function_options/pid_options.html:165
 msgid ""
-"The output that will raise the selected environmental condition "
-"(Measurement)"
+"The output that will raise the selected environmental condition (Measurement)"
 msgstr ""
 
 #: mycodo_flask/templates/pages/function_options/pid_options.html:182
@@ -5654,8 +5641,7 @@ msgstr ""
 
 #: mycodo_flask/templates/pages/function_options/pid_options.html:217
 msgid ""
-"The output that will lower the selected environmental condition "
-"(Measurement)"
+"The output that will lower the selected environmental condition (Measurement)"
 msgstr ""
 
 #: mycodo_flask/templates/pages/function_options/pid_options.html:234
@@ -5665,11 +5651,11 @@ msgstr ""
 #: mycodo_flask/templates/pages/function_options/pid_options.html:281
 #: mycodo_flask/templates/pages/function_options/pid_options.html:304
 msgid ""
-"Select one for calculating the setpoint. When enabled, measurements "
-"override the PID setpoint."
+"Select one for calculating the setpoint. When enabled, measurements override "
+"the PID setpoint."
 msgstr ""
-"Выберите один для вычисления заданного значения. Если эта функция "
-"включена, то измерения переопределения уставки ПИД-регулятора."
+"Выберите один для вычисления заданного значения. Если эта функция включена, "
+"то измерения переопределения уставки ПИД-регулятора."
 
 #: mycodo_flask/templates/pages/function_options/pid_options.html:292
 msgid "Invalid saved ID. Save another from this list."
@@ -5697,11 +5683,10 @@ msgstr "Выберите контроллер, чтобы получить ин�
 
 #: mycodo_flask/templates/pages/function_options/conditional_options/gpio_state.html:2
 msgid ""
-"returns True if the GPIO pin is HIGH and False if the GPIO pin is LOW. Do"
-" not use this for getting the state of an On/Off GPIO Output (if you do, "
-"it will change the GPIO Pin from OUTPUT to INPUT and stop it from working"
-" as an Output). Use the Output State Conditional to get the state of the "
-"Output."
+"returns True if the GPIO pin is HIGH and False if the GPIO pin is LOW. Do "
+"not use this for getting the state of an On/Off GPIO Output (if you do, it "
+"will change the GPIO Pin from OUTPUT to INPUT and stop it from working as an "
+"Output). Use the Output State Conditional to get the state of the Output."
 msgstr ""
 
 #: mycodo_flask/templates/pages/function_options/conditional_options/gpio_state.html:7
@@ -5709,7 +5694,8 @@ msgid "Set a GPIO pin to get the state of"
 msgstr ""
 
 #: mycodo_flask/templates/pages/function_options/conditional_options/measurement.html:2
-msgid "returns the last value found within the Max Age, otherwise returns None."
+msgid ""
+"returns the last value found within the Max Age, otherwise returns None."
 msgstr ""
 "возвращает последнее значение, найденное в Max Age, в противном случае "
 "возвращает None."
@@ -5725,20 +5711,19 @@ msgstr "Не принимайте измерения старше этого в�
 #: mycodo_flask/templates/pages/function_options/conditional_options/measurement_and_ts.html:2
 #, fuzzy, python-brace-format
 msgid ""
-"returns a dictionary with the last timestamp and value found within the "
-"Max Age, otherwise returns a dictionary {\"time\": None, \"value\": "
-"None}."
+"returns a dictionary with the last timestamp and value found within the Max "
+"Age, otherwise returns a dictionary {\"time\": None, \"value\": None}."
 msgstr ""
-"возвращает список словарей с «время» и «значение» пары ключей найдены в "
-"Max Age, в противном случае возвращает None."
+"возвращает список словарей с «время» и «значение» пары ключей найдены в Max "
+"Age, в противном случае возвращает None."
 
 #: mycodo_flask/templates/pages/function_options/conditional_options/measurement_dict.html:2
 msgid ""
-"returns a list of dictionaries with \"time\" and \"value\" key pairs "
-"found within the Max Age, otherwise returns None."
+"returns a list of dictionaries with \"time\" and \"value\" key pairs found "
+"within the Max Age, otherwise returns None."
 msgstr ""
-"возвращает список словарей с «время» и «значение» пары ключей найдены в "
-"Max Age, в противном случае возвращает None."
+"возвращает список словарей с «время» и «значение» пары ключей найдены в Max "
+"Age, в противном случае возвращает None."
 
 #: mycodo_flask/templates/pages/function_options/conditional_options/measurement_dict.html:2
 msgid "Example"
@@ -5754,8 +5739,8 @@ msgstr ""
 
 #: mycodo_flask/templates/pages/function_options/conditional_options/measurement_past_sum.html:2
 msgid ""
-"returns the sum of the values found within the Max Age, otherwise returns"
-" None."
+"returns the sum of the values found within the Max Age, otherwise returns "
+"None."
 msgstr ""
 "Возвращает сумму значений, найденных в Max Age, в противном случае "
 "возвращает None."
@@ -5766,8 +5751,7 @@ msgstr "Продолжительность вывода"
 
 #: mycodo_flask/templates/pages/function_options/conditional_options/output_duration_on.html:2
 msgid ""
-"returns how long the output has currently been on, in seconds, or 0 if "
-"off."
+"returns how long the output has currently been on, in seconds, or 0 if off."
 msgstr ""
 "возвращается, как долго выход имеет в настоящее время был включен, в "
 "секундах, или 0, если выключен."
@@ -5783,11 +5767,10 @@ msgstr "Состояние выхода"
 #: mycodo_flask/templates/pages/function_options/conditional_options/output_state.html:2
 #, fuzzy
 msgid ""
-"returns \"on\" if the output is on, \"off\" if the output is off, or a "
-"duty cycle value if the Output is PWM."
+"returns \"on\" if the output is on, \"off\" if the output is off, or a duty "
+"cycle value if the Output is PWM."
 msgstr ""
-"возвращается «на», если выход включен и «выключено», если выход ОС "
-"выключен."
+"возвращается «на», если выход включен и «выключено», если выход ОС выключен."
 
 #: mycodo_flask/templates/pages/function_options/conditional_options/output_state.html:7
 #, fuzzy
@@ -5796,33 +5779,31 @@ msgstr "Выберите Выход, чтобы получить информа�
 
 #: mycodo_flask/templates/pages/function_options/pid_options/output_on_off_lower.html:5
 msgid ""
-"The minimum duration (in seconds) required for the Lower Output to "
-"activate. If an On duration is below this value, the Lower Output will "
-"not turn on."
+"The minimum duration (in seconds) required for the Lower Output to activate. "
+"If an On duration is below this value, the Lower Output will not turn on."
 msgstr ""
 "Минимальная продолжительность (в секундах), необходимая для активации "
-"нижнего выхода. Если длительность On ниже этого значения, нижний вывод не"
-" включается."
+"нижнего выхода. Если длительность On ниже этого значения, нижний вывод не "
+"включается."
 
 #: mycodo_flask/templates/pages/function_options/pid_options/output_on_off_lower.html:11
 msgid ""
-"The maximum duration (in seconds) allowed for the Lower Output to be on "
-"for, per period. If an ON duration is above this value, the Lower Output "
-"will turn on for this set duration. 0 is disabled."
+"The maximum duration (in seconds) allowed for the Lower Output to be on for, "
+"per period. If an ON duration is above this value, the Lower Output will "
+"turn on for this set duration. 0 is disabled."
 msgstr ""
 
 #: mycodo_flask/templates/pages/function_options/pid_options/output_on_off_lower.html:17
 #: mycodo_flask/templates/pages/function_options/pid_options/output_on_off_raise.html:17
 msgid "This output will remain off for at least this duration of time"
 msgstr ""
-"Этот выход будет оставаться выключенным, по крайней мере, в течение этого"
-" времени"
+"Этот выход будет оставаться выключенным, по крайней мере, в течение этого "
+"времени"
 
 #: mycodo_flask/templates/pages/function_options/pid_options/output_on_off_raise.html:5
 msgid ""
-"The minimum duration (in seconds) required for the Raise Output to "
-"activate. If an On duration is below this value, the Raise Output will "
-"not turn on."
+"The minimum duration (in seconds) required for the Raise Output to activate. "
+"If an On duration is below this value, the Raise Output will not turn on."
 msgstr ""
 "Минимальная длительность (в секундах), необходимая для активации выхода "
 "рейса. Если длительность On ниже этого значения, выход повышения не "
@@ -5830,61 +5811,61 @@ msgstr ""
 
 #: mycodo_flask/templates/pages/function_options/pid_options/output_on_off_raise.html:11
 msgid ""
-"The maximum duration (in seconds) allowed for the Raise Output to be on "
-"for, per period. If an On duration is above this value, the Raise Output "
-"will turn on for this set duration. 0 is disabled."
+"The maximum duration (in seconds) allowed for the Raise Output to be on for, "
+"per period. If an On duration is above this value, the Raise Output will "
+"turn on for this set duration. 0 is disabled."
 msgstr ""
 
 #: mycodo_flask/templates/pages/function_options/pid_options/output_pwm_lower.html:5
 #: mycodo_flask/templates/pages/function_options/pid_options/output_pwm_raise.html:5
 #, python-format
 msgid ""
-"The minimum duty cycle (in %%). If a duty cycle is below this value, this"
-" is the value that will be used."
+"The minimum duty cycle (in %%). If a duty cycle is below this value, this is "
+"the value that will be used."
 msgstr ""
-"Минимальный рабочий цикл (в %%). Если рабочий цикл ниже этого значения, "
-"это значение, которое будет использоваться."
+"Минимальный рабочий цикл (в %%). Если рабочий цикл ниже этого значения, это "
+"значение, которое будет использоваться."
 
 #: mycodo_flask/templates/pages/function_options/pid_options/output_pwm_lower.html:11
 #, python-format
 msgid ""
-"The maximum duty cycle (in %%). If a duty cycle is below this value, this"
-" is the value that will be used."
+"The maximum duty cycle (in %%). If a duty cycle is below this value, this is "
+"the value that will be used."
 msgstr ""
-"Максимальный рабочий цикл (в %%). Если рабочий цикл ниже этого значения, "
-"это значение, которое будет использоваться."
+"Максимальный рабочий цикл (в %%). Если рабочий цикл ниже этого значения, это "
+"значение, которое будет использоваться."
 
 #: mycodo_flask/templates/pages/function_options/pid_options/output_pwm_raise.html:11
 #, python-format
 msgid ""
-"The maximum duty cycle (in %%). If a duty cycle is above this value, this"
-" is the value that will be used."
+"The maximum duty cycle (in %%). If a duty cycle is above this value, this is "
+"the value that will be used."
 msgstr ""
-"Максимальный рабочий цикл (в %%). Если рабочий цикл превышает это "
-"значение, это значение, которое будет использоваться."
+"Максимальный рабочий цикл (в %%). Если рабочий цикл превышает это значение, "
+"это значение, которое будет использоваться."
 
 #: mycodo_flask/templates/pages/function_options/pid_options/output_value_lower.html:5
 #, fuzzy
 msgid ""
-"The minimum value required for the Lower Output to activate. If the value"
-" is below this value, the Lower Output will not turn on."
+"The minimum value required for the Lower Output to activate. If the value is "
+"below this value, the Lower Output will not turn on."
 msgstr ""
 "Минимальная продолжительность (в секундах), необходимая для активации "
-"нижнего выхода. Если длительность On ниже этого значения, нижний вывод не"
-" включается."
+"нижнего выхода. Если длительность On ниже этого значения, нижний вывод не "
+"включается."
 
 #: mycodo_flask/templates/pages/function_options/pid_options/output_value_lower.html:11
 msgid ""
-"The maximum value allowed for the Lower Output to be on for, per period. "
-"If a value is above this value, the Lower Output will turn on for this "
-"amount. 0 is disabled."
+"The maximum value allowed for the Lower Output to be on for, per period. If "
+"a value is above this value, the Lower Output will turn on for this amount. "
+"0 is disabled."
 msgstr ""
 
 #: mycodo_flask/templates/pages/function_options/pid_options/output_value_raise.html:5
 #, fuzzy
 msgid ""
-"The minimum value required for the Raise Output to activate. If the value"
-" is below this value, the Raise Output will not turn on."
+"The minimum value required for the Raise Output to activate. If the value is "
+"below this value, the Raise Output will not turn on."
 msgstr ""
 "Минимальная длительность (в секундах), необходимая для активации выхода "
 "рейса. Если длительность On ниже этого значения, выход повышения не "
@@ -5892,33 +5873,33 @@ msgstr ""
 
 #: mycodo_flask/templates/pages/function_options/pid_options/output_value_raise.html:11
 msgid ""
-"The maximum value allowed for the Raise Output to be on for, per period. "
-"If a value is above this value, the Raise Output will turn on for this "
-"amount. 0 is disabled."
+"The maximum value allowed for the Raise Output to be on for, per period. If "
+"a value is above this value, the Raise Output will turn on for this amount. "
+"0 is disabled."
 msgstr ""
 
 #: mycodo_flask/templates/pages/function_options/pid_options/output_volume_lower.html:5
 #, fuzzy
 msgid ""
-"The minimum volume required for the Lower Output to activate. If the "
-"volume is below this value, the Lower Output will not turn on."
+"The minimum volume required for the Lower Output to activate. If the volume "
+"is below this value, the Lower Output will not turn on."
 msgstr ""
 "Минимальная продолжительность (в секундах), необходимая для активации "
-"нижнего выхода. Если длительность On ниже этого значения, нижний вывод не"
-" включается."
+"нижнего выхода. Если длительность On ниже этого значения, нижний вывод не "
+"включается."
 
 #: mycodo_flask/templates/pages/function_options/pid_options/output_volume_lower.html:11
 msgid ""
-"The maximum volume allowed for the Lower Output to be on for, per period."
-" If a volume is above this value, the Lower Output will turn on for this "
-"amount. 0 is disabled."
+"The maximum volume allowed for the Lower Output to be on for, per period. If "
+"a volume is above this value, the Lower Output will turn on for this amount. "
+"0 is disabled."
 msgstr ""
 
 #: mycodo_flask/templates/pages/function_options/pid_options/output_volume_raise.html:5
 #, fuzzy
 msgid ""
-"The minimum volume required for the Raise Output to activate. If the "
-"volume is below this value, the Raise Output will not turn on."
+"The minimum volume required for the Raise Output to activate. If the volume "
+"is below this value, the Raise Output will not turn on."
 msgstr ""
 "Минимальная длительность (в секундах), необходимая для активации выхода "
 "рейса. Если длительность On ниже этого значения, выход повышения не "
@@ -5926,9 +5907,9 @@ msgstr ""
 
 #: mycodo_flask/templates/pages/function_options/pid_options/output_volume_raise.html:11
 msgid ""
-"The maximum volume allowed for the Raise Output to be on for, per period."
-" If a volume is above this value, the Raise Output will turn on for this "
-"amount. 0 is disabled."
+"The maximum volume allowed for the Raise Output to be on for, per period. If "
+"a volume is above this value, the Raise Output will turn on for this amount. "
+"0 is disabled."
 msgstr ""
 
 #: mycodo_flask/templates/pages/function_options/trigger_options/edge.html:24
@@ -5949,8 +5930,8 @@ msgstr "Падение"
 #: mycodo_flask/templates/pages/function_options/trigger_options/output_pwm.html:4
 msgid "Trigger this conditional to act when this output turns on or off"
 msgstr ""
-"Запустить это условие, чтобы действовать, когда этот выход включается или"
-" выключается"
+"Запустить это условие, чтобы действовать, когда этот выход включается или "
+"выключается"
 
 #: mycodo_flask/templates/pages/function_options/trigger_options/output.html:14
 #, fuzzy
@@ -5993,22 +5974,21 @@ msgstr "меньше или равна продолжительности"
 
 #: mycodo_flask/templates/pages/function_options/trigger_options/output.html:30
 msgid ""
-"(Optional) Set this to a specific duration of time if the conditional "
-"should trigger when the output On duration equals this amount"
+"(Optional) Set this to a specific duration of time if the conditional should "
+"trigger when the output On duration equals this amount"
 msgstr ""
-"(Необязательно) Установите это в течение определенного периода времени, "
-"если условие должно срабатывать, когда длительность вывода On равна этой "
-"сумме"
+"(Необязательно) Установите это в течение определенного периода времени, если "
+"условие должно срабатывать, когда длительность вывода On равна этой сумме"
 
 #: mycodo_flask/templates/pages/function_options/trigger_options/output_pwm.html:15
 msgid ""
-"The conditional is triggered when the measured condition is greater than "
-"or less than the set value, or the measurement timestamp is greater than "
-"the value of seconds"
+"The conditional is triggered when the measured condition is greater than or "
+"less than the set value, or the measurement timestamp is greater than the "
+"value of seconds"
 msgstr ""
-"Условное значение срабатывает, когда измеренное условие больше или меньше"
-" установленного значения, или метка времени измерения больше, чем "
-"значение секунд"
+"Условное значение срабатывает, когда измеренное условие больше или меньше "
+"установленного значения, или метка времени измерения больше, чем значение "
+"секунд"
 
 #: mycodo_flask/templates/pages/function_options/trigger_options/output_pwm.html:17
 msgid "Greater Than (>)"
@@ -6029,11 +6009,11 @@ msgstr "Рабочий цикл проверяемого выхода"
 #: mycodo_flask/templates/pages/function_options/trigger_options/run_pwm_method.html:4
 #: mycodo_flask/templates/pages/method_options/build_cascade.html:10
 msgid ""
-"Run this duration method, using the output value to set the Duty Cycle of"
-" a PWM output"
+"Run this duration method, using the output value to set the Duty Cycle of a "
+"PWM output"
 msgstr ""
-"Запустите этот метод длительности, используя выходное значение для "
-"установки цикла работы выходного сигнала ШИМ"
+"Запустите этот метод длительности, используя выходное значение для установки "
+"цикла работы выходного сигнала ШИМ"
 
 #: mycodo_flask/templates/pages/function_options/trigger_options/run_pwm_method.html:15
 msgid "Apply the Duty Cycle to this PWM Output"
@@ -6041,11 +6021,11 @@ msgstr "Примените рабочий цикл к этому выходно�
 
 #: mycodo_flask/templates/pages/function_options/trigger_options/run_pwm_method.html:26
 msgid ""
-"The duration between calculating and setting the Duty Cycle of the the "
-"PWM Output"
+"The duration between calculating and setting the Duty Cycle of the the PWM "
+"Output"
 msgstr ""
-"Продолжительность между вычислением и установкой рабочего цикла выходного"
-" сигнала ШИМ"
+"Продолжительность между вычислением и установкой рабочего цикла выходного "
+"сигнала ШИМ"
 
 #: mycodo_flask/templates/pages/function_options/trigger_options/sunrise_sunset.html:41
 msgid "Trigger conditional at sunrise or sunset?"
@@ -6070,8 +6050,8 @@ msgstr "Долгота для восхода и захода солнца"
 #: mycodo_flask/templates/pages/function_options/trigger_options/sunrise_sunset.html:62
 msgid "The number of days to offset from the date of the sunrise or sunset"
 msgstr ""
-"Количество дней, которые необходимо компенсировать с даты восхода или "
-"захода солнца"
+"Количество дней, которые необходимо компенсировать с даты восхода или захода "
+"солнца"
 
 #: mycodo_flask/templates/pages/function_options/trigger_options/sunrise_sunset.html:68
 msgid "The number of minutes to offset from the sunrise or sunset"
@@ -6092,9 +6072,9 @@ msgstr "Продолжительность ожидания перед нача�
 
 #: mycodo_flask/templates/pages/method_options/build_cascade.html:3
 msgid ""
-"Combine output of multiple methods. All listed methods run in parallel "
-"and their outputs are multiplied. The combined method ends when one of "
-"cascaded method ends."
+"Combine output of multiple methods. All listed methods run in parallel and "
+"their outputs are multiplied. The combined method ends when one of cascaded "
+"method ends."
 msgstr ""
 
 #: mycodo_flask/templates/pages/method_options/build_daily.html:3
@@ -6111,9 +6091,9 @@ msgstr ""
 #: mycodo_flask/templates/pages/method_options/build_daily.html:4
 #: mycodo_flask/templates/pages/method_options/build_date.html:4
 msgid ""
-"The new entry's start time may be equal to the last entry's end time, but"
-" it cannot overlap. The default setpoint for the PID will be used if "
-"there is any unaccounted time."
+"The new entry's start time may be equal to the last entry's end time, but it "
+"cannot overlap. The default setpoint for the PID will be used if there is "
+"any unaccounted time."
 msgstr ""
 "Время начала новой записи может быть равно конечному времени последней "
 "записи, но не может перекрываться. Уставка по умолчанию для PID будет "
@@ -6125,65 +6105,63 @@ msgid ""
 "unfamiliar with a Bezier curve, it is recommended you use the <a "
 "href=\"https://www.desmos.com/calculator/cahqdxeshd\" "
 "target=\"_blank\">graphical Bezier curve generator</a> and use the 8 "
-"variables it creates for 4 points (each a set of x and y). The x-axis "
-"start (x3) and end (x0) will be automatically stretched or skewed to fit "
-"within a 24-hour period and this method will repeat daily."
+"variables it creates for 4 points (each a set of x and y). The x-axis start "
+"(x3) and end (x0) will be automatically stretched or skewed to fit within a "
+"24-hour period and this method will repeat daily."
 msgstr ""
 "Определите заданное значение в течение дня на основе кубической кривой "
 "Безье. Если вы не знакомы с кривой Безье, рекомендуется использовать "
-"графический генератор кривой Безье <a "
-"href=\"https://www.desmos.com/calculator/cahqdxeshd\" target=\"_blank\"> "
-"</a> и использовать 8 переменных, которые он создает для 4 точек (каждый "
-"набор x и y). Начало оси x (x3) и конец (x0) будут автоматически "
-"растянуты или перекошены, чтобы соответствовать в течение 24-часового "
-"периода, и этот метод будет повторяться ежедневно."
+"графический генератор кривой Безье <a href=\"https://www.desmos.com/"
+"calculator/cahqdxeshd\" target=\"_blank\"> </a> и использовать 8 переменных, "
+"которые он создает для 4 точек (каждый набор x и y). Начало оси x (x3) и "
+"конец (x0) будут автоматически растянуты или перекошены, чтобы "
+"соответствовать в течение 24-часового периода, и этот метод будет "
+"повторяться ежедневно."
 
 #: mycodo_flask/templates/pages/method_options/build_daily_sine.html:3
 msgid ""
-"Define the setpoint over the day based on a sinusoidal wave defined by y "
-"= [A * sin(B * x + C)] + D, where A is amplitude, B is frequency, C is "
-"the angle shift, and D is the y-axis shift. This method will repeat "
-"daily."
+"Define the setpoint over the day based on a sinusoidal wave defined by y = "
+"[A * sin(B * x + C)] + D, where A is amplitude, B is frequency, C is the "
+"angle shift, and D is the y-axis shift. This method will repeat daily."
 msgstr ""
-"Определите заданное значение в течение дня на основе синусоидальной "
-"волны, определяемой y = [A * sin (B * x + C)] + D, где A - амплитуда, B -"
-" частота, C - сдвиг угла, а D - y сдвиг оси. Этот метод будет повторяться"
-" каждый день."
+"Определите заданное значение в течение дня на основе синусоидальной волны, "
+"определяемой y = [A * sin (B * x + C)] + D, где A - амплитуда, B - частота, "
+"C - сдвиг угла, а D - y сдвиг оси. Этот метод будет повторяться каждый день."
 
 #: mycodo_flask/templates/pages/method_options/build_date.html:3
-msgid "Define the setpoint over a period of time based on specific times/dates."
+msgid ""
+"Define the setpoint over a period of time based on specific times/dates."
 msgstr ""
 "Определите заданное значение в течение определенного периода времени в "
 "зависимости от конкретных сроков / дат."
 
 #: mycodo_flask/templates/pages/method_options/build_duration.html:9
 msgid ""
-"Define the setpoint over a period of time, based on specific durations of"
-" time."
+"Define the setpoint over a period of time, based on specific durations of "
+"time."
 msgstr ""
-"Определите заданное значение в течение определенного периода времени, "
-"исходя из конкретных продолжительностей времени."
+"Определите заданное значение в течение определенного периода времени, исходя "
+"из конкретных продолжительностей времени."
 
 #: mycodo_flask/templates/pages/method_options/build_duration.html:10
 msgid ""
-"Duration here is defined as the amount of time after the previous "
-"duration. If this is the first duration added, this will be the beginning"
-" of the method. If this is not the first duration added, it will execute "
-"after the last duration already in the method."
+"Duration here is defined as the amount of time after the previous duration. "
+"If this is the first duration added, this will be the beginning of the "
+"method. If this is not the first duration added, it will execute after the "
+"last duration already in the method."
 msgstr ""
-"Продолжительность здесь определяется как количество времени после "
-"предыдущей продолжительности. Если это первая добавленная "
-"продолжительность, это будет начало метода. Если это не первая "
-"добавленная продолжительность, она будет выполняться после последней "
-"продолжительности уже в методе."
+"Продолжительность здесь определяется как количество времени после предыдущей "
+"продолжительности. Если это первая добавленная продолжительность, это будет "
+"начало метода. Если это не первая добавленная продолжительность, она будет "
+"выполняться после последней продолжительности уже в методе."
 
 #: mycodo_flask/templates/pages/method_options/build_duration.html:39
 msgid ""
-"Use the following options to instruct the method to restart when it "
-"reaches the end."
+"Use the following options to instruct the method to restart when it reaches "
+"the end."
 msgstr ""
-"Используйте следующие параметры, чтобы дать команду на перезапуск метода,"
-" когда он достигнет конца."
+"Используйте следующие параметры, чтобы дать команду на перезапуск метода, "
+"когда он достигнет конца."
 
 #: mycodo_flask/templates/pages/method_options/build_duration.html:40
 msgid "If you do not wish for the method to repeat, do not use this option."
@@ -6191,11 +6169,11 @@ msgstr "Если вы не хотите, чтобы метод повторял�
 
 #: mycodo_flask/templates/pages/method_options/build_duration.html:41
 msgid ""
-"You may enter a duration (seconds) that the method will end after, "
-"otherwise leave blank to repeat forever."
+"You may enter a duration (seconds) that the method will end after, otherwise "
+"leave blank to repeat forever."
 msgstr ""
-"Вы можете ввести длительность (в секундах), после которой метод "
-"закончится, в противном случае оставить пустым для повторения навсегда."
+"Вы можете ввести длительность (в секундах), после которой метод закончится, "
+"в противном случае оставить пустым для повторения навсегда."
 
 #: mycodo_flask/templates/settings/action.html:11
 #, fuzzy
@@ -6295,13 +6273,12 @@ msgid ""
 "Set the timeout (seconds) for Pyro connections (client-daemon "
 "communication). Requires daemon restart."
 msgstr ""
-"Установите тайм-аут (в секундах) для соединений Пиро (клиент-демон "
-"связи). Требуется демон перезагрузки."
+"Установите тайм-аут (в секундах) для соединений Пиро (клиент-демон связи). "
+"Требуется демон перезагрузки."
 
 #: mycodo_flask/templates/settings/general.html:153
 msgid ""
-"Enable Daemon debug logging for diagnosing issues. Requires Daemon "
-"restart."
+"Enable Daemon debug logging for diagnosing issues. Requires Daemon restart."
 msgstr ""
 "Включить Daemon журнала отладки для диагностики проблем. Требуется "
 "перезагрузка Daemon."
@@ -6318,29 +6295,31 @@ msgstr ""
 msgid ""
 "Check to prevent Success alert messages from appearing at the top of the "
 "page."
-msgstr "Проверьте, чтобы предупреждения не отображались в верхней части страницы."
+msgstr ""
+"Проверьте, чтобы предупреждения не отображались в верхней части страницы."
 
 #: mycodo_flask/templates/settings/general.html:186
 msgid ""
-"Check to prevent Info alert messages from appearing at the top of the "
-"page."
-msgstr "Проверьте, чтобы предупреждения не появлялись в верхней части страницы."
+"Check to prevent Info alert messages from appearing at the top of the page."
+msgstr ""
+"Проверьте, чтобы предупреждения не появлялись в верхней части страницы."
 
 #: mycodo_flask/templates/settings/general.html:197
 msgid ""
 "Check to prevent Warning alert messages from appearing at the top of the "
 "page."
-msgstr "Проверьте, чтобы предупреждения не появлялись в верхней части страницы."
+msgstr ""
+"Проверьте, чтобы предупреждения не появлялись в верхней части страницы."
 
 #: mycodo_flask/templates/settings/general.html:208
 msgid "Hide tooltips that pop up over form inputs."
 msgstr ""
-"Скрыть всплывающие подсказки, которые появляются поверх входных данных "
-"формы."
+"Скрыть всплывающие подсказки, которые появляются поверх входных данных формы."
 
 #: mycodo_flask/templates/settings/general.html:219
 msgid "Check if you do not wish to send anonymous usage statistics."
-msgstr "Проверьте, не хотите ли вы отправлять анонимную статистику использования."
+msgstr ""
+"Проверьте, не хотите ли вы отправлять анонимную статистику использования."
 
 #: mycodo_flask/templates/settings/general.html:219
 msgid "View collected statistics"
@@ -6353,8 +6332,8 @@ msgstr "Высота системы ячейки сетки в пикселях.
 
 #: mycodo_flask/templates/settings/general.html:294
 msgid ""
-"The IP address to test if there is an active internet connection required"
-" to allow upgrading."
+"The IP address to test if there is an active internet connection required to "
+"allow upgrading."
 msgstr ""
 "IP-адрес для тестирования, если есть активное подключение к Интернету "
 "требуется для обеспечения модернизации."
@@ -6369,7 +6348,8 @@ msgstr "Время ожидания (в секундах) для проверк�
 
 #: mycodo_flask/templates/settings/general.html:317
 msgid "Check if you would like Mycodo to automatically check for upgrades."
-msgstr "Проверьте, хотите ли вы, чтобы Mycodo автоматически проверял обновления."
+msgstr ""
+"Проверьте, хотите ли вы, чтобы Mycodo автоматически проверял обновления."
 
 #: mycodo_flask/templates/settings/general.html:328
 msgid "Set the maximum allowed amperage to be switched on at any given time"
@@ -6398,8 +6378,8 @@ msgid ""
 "Automatically generate output usage reports on a daily/weekly/monthly "
 "schedule"
 msgstr ""
-"Автоматически создавать отчеты об использовании использования в "
-"ежедневном / еженедельном / ежемесячном расписании"
+"Автоматически создавать отчеты об использовании использования в ежедневном / "
+"еженедельном / ежемесячном расписании"
 
 #: mycodo_flask/templates/settings/general.html:369
 msgid "How often to generate a report"
@@ -6578,7 +6558,7 @@ msgid "Dashboard with ID %(id)s successfully added"
 msgstr "Панель с идентификатором %(id)s ы успешно добавлен"
 
 #: mycodo_flask/utils/utils_dashboard.py:248
-#, python-brace-format, python-format
+#, python-format, python-brace-format
 msgid "{dev} with ID %(id)s successfully added"
 msgstr "{dev} с успешным добавлением ID %(id)s"
 
@@ -6622,8 +6602,8 @@ msgstr ""
 #: mycodo_flask/utils/utils_input.py:354
 msgid "The Read Period cannot be less than the Pre Output Duration"
 msgstr ""
-"Период чтения не может быть меньше, чем продолжительность "
-"предварительного вывода"
+"Период чтения не может быть меньше, чем продолжительность предварительного "
+"вывода"
 
 #: mycodo_flask/utils/utils_input.py:359 mycodo_flask/utils/utils_output.py:245
 msgid "Invalid device or improper permissions to read device"
@@ -6654,8 +6634,8 @@ msgstr "Время окончания должно быть после врем�
 #: mycodo_flask/utils/utils_method.py:205
 msgid "Error: Angle Shift is out of range. It must be <= 0 and <= 360."
 msgstr ""
-"Ошибка: Angle Shift выходит за пределы допустимого диапазона. Он должен "
-"быть <= 0 и <= 360."
+"Ошибка: Angle Shift выходит за пределы допустимого диапазона. Он должен быть "
+"<= 0 и <= 360."
 
 #: mycodo_flask/utils/utils_method.py:209
 msgid "Error: X0 must be greater than X3."
@@ -6664,8 +6644,8 @@ msgstr "Ошибка: X0 должен быть больше X3."
 #: mycodo_flask/utils/utils_method.py:263
 #, python-format
 msgid ""
-"The new entry start time (%(st)s) cannot overlap the last entry's end "
-"time (%(et)s). Note: They may be the same time."
+"The new entry start time (%(st)s) cannot overlap the last entry's end time "
+"(%(et)s). Note: They may be the same time."
 msgstr ""
 "Новое время начала записи (%(st)s) не может перекрывать конечное время "
 "последней записи (%(et)s). Примечание. Они могут быть одинаковыми."
@@ -6688,11 +6668,11 @@ msgstr "Добавлена длительность метода для %(sec)s 
 #: mycodo_flask/utils/utils_method.py:386
 #, python-format
 msgid ""
-"The entry start time (%(st)s) cannot overlap the previous entry's end "
-"time (%(et)s)"
+"The entry start time (%(st)s) cannot overlap the previous entry's end time "
+"(%(et)s)"
 msgstr ""
-"Время начала записи (%(st)s) не может перекрывать время окончания "
-"предыдущей записи (%(et)s)"
+"Время начала записи (%(st)s) не может перекрывать время окончания предыдущей "
+"записи (%(et)s)"
 
 #: mycodo_flask/utils/utils_method.py:396
 #, python-format
@@ -6700,13 +6680,14 @@ msgid ""
 "The entry end time (%(et)s) cannot overlap the next entry's start time "
 "(%(st)s)"
 msgstr ""
-"Время окончания ввода (%(et)s) не может перекрывать время начала "
-"следующей записи (%(st)s)"
+"Время окончания ввода (%(et)s) не может перекрывать время начала следующей "
+"записи (%(st)s)"
 
 #: mycodo_flask/utils/utils_misc.py:39
 #, python-format
 msgid "Energy Usage with ID %(id)s (%(uuid)s) successfully added"
-msgstr "Энергия Использование с идентификатором %(id)s (%(uuid)s) успешно добавлен"
+msgstr ""
+"Энергия Использование с идентификатором %(id)s (%(uuid)s) успешно добавлен"
 
 #: mycodo_flask/utils/utils_notes.py:217 mycodo_flask/utils/utils_notes.py:258
 #: mycodo_flask/utils/utils_settings.py:2352
@@ -6723,8 +6704,7 @@ msgstr "%(err)s"
 #: mycodo_flask/utils/utils_pid.py:369
 #, fuzzy
 msgid ""
-"Cannot activate PID controller if the associated Input controller is "
-"inactive"
+"Cannot activate PID controller if the associated Input controller is inactive"
 msgstr ""
 "Невозможно активировать ПИД-регулятор, если соответствующий контроллер "
 "датчика неактивен"
@@ -6810,8 +6790,7 @@ msgstr "Настройки уведомлений"
 #: mycodo_flask/utils/utils_settings.py:2180
 #, python-format
 msgid ""
-"Test email sent to %(recip)s. Check your inbox to see if it was "
-"successful."
+"Test email sent to %(recip)s. Check your inbox to see if it was successful."
 msgstr ""
 "Проверьте электронную почту, отправленную в %(recip)s. Проверьте свой "
 "почтовый ящик, чтобы убедиться, что он был успешным."
@@ -6972,7 +6951,8 @@ msgstr "Длительность импульса"
 #: outputs/on_off_wireless_rpi_rf.py:139
 #, fuzzy
 msgid "Always send the command, regardless of the current state"
-msgstr "Всегда отправлять команду, если указание, независимо от текущего состояния"
+msgstr ""
+"Всегда отправлять команду, если указание, независимо от текущего состояния"
 
 #: outputs/output_spacer.py:9
 msgid "Spacer"
@@ -7257,8 +7237,7 @@ msgstr "Просмотр новых публикаций"
 
 #: widgets/widget_output_pwm_slider.py:104
 msgid ""
-"Invert the output status. Enable if the Invert Signal output option is "
-"set."
+"Invert the output status. Enable if the Invert Signal output option is set."
 msgstr ""
 
 #: widgets/widget_pid.py:228
@@ -7309,4 +7288,3 @@ msgstr "Код Python (Обновить)"
 #: widgets/widget_python_code.py:212
 msgid "Python code to execute every dashboard/widget refresh"
 msgstr ""
-

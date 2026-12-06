@@ -10,14 +10,13 @@ msgstr ""
 "POT-Creation-Date: 2026-12-05 22:34-0500\n"
 "PO-Revision-Date: 2024-10-16 17:32+0000\n"
 "Last-Translator: Kyle Gabriel <kyletgabriel@gmail.com>\n"
+"Language-Team: Chinese (Simplified Han script) <https://"
+"translate.kylegabriel.com/projects/mycodo/git-translation/zh_Hans/>\n"
 "Language: zh\n"
-"Language-Team: Chinese (Simplified Han script) "
-"<https://translate.kylegabriel.com/projects/mycodo/git-"
-"translation/zh_Hans/>\n"
-"Plural-Forms: nplurals=1; plural=0;\n"
 "MIME-Version: 1.0\n"
-"Content-Type: text/plain; charset=utf-8\n"
+"Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
 "Generated-By: Babel 2.19.0\n"
 
 #: config_devices_units.py:13 config_devices_units.py:17
@@ -1699,9 +1698,10 @@ msgstr "没有持续时间"
 #: config_translations.py:345
 #, fuzzy
 msgid ""
-"If a Pre Output is selected, set the duration to turn the Pre Output on "
-"for before every measurement is acquired."
-msgstr "如果选择了预输出，则设置持续时间（秒）以在获取每个测量值之前打开预输出。"
+"If a Pre Output is selected, set the duration to turn the Pre Output on for "
+"before every measurement is acquired."
+msgstr ""
+"如果选择了预输出，则设置持续时间（秒）以在获取每个测量值之前打开预输出。"
 
 #: config_translations.py:348
 msgid "Pre During Measure"
@@ -1709,8 +1709,8 @@ msgstr "预测期间"
 
 #: config_translations.py:349
 msgid ""
-"Check to turn the output off after (opposed to before) the measurement is"
-" complete"
+"Check to turn the output off after (opposed to before) the measurement is "
+"complete"
 msgstr "检查在完成测量后（与之前相反）关闭输出"
 
 #: config_translations.py:351
@@ -1775,8 +1775,7 @@ msgstr "脉冲每转"
 
 #: config_translations.py:376
 msgid ""
-"The number of pulses per revolution to calculate revolutions per minute "
-"(RPM)"
+"The number of pulses per revolution to calculate revolutions per minute (RPM)"
 msgstr "计算每分钟转数（RPM）的每转脉冲数"
 
 #: config_translations.py:378
@@ -1792,7 +1791,8 @@ msgid "Measurement Unit"
 msgstr "测量单位"
 
 #: config_translations.py:382
-msgid "Select the measurement and unit to store this measurement in the database"
+msgid ""
+"Select the measurement and unit to store this measurement in the database"
 msgstr "选择测量和单位以将此测量值存储在数据库中"
 
 #: config_translations.py:384
@@ -1925,8 +1925,7 @@ msgstr "重置期间"
 #: config_translations.py:412
 #, fuzzy
 msgid ""
-"Wait a period of time after the first edge detection to begin detecting "
-"again"
+"Wait a period of time after the first edge detection to begin detecting again"
 msgstr "在第一次边缘检测后等待一段时间（秒）以再次开始检测"
 
 #: config_translations.py:414
@@ -1986,10 +1985,10 @@ msgstr "权重"
 
 #: config_translations.py:434
 msgid ""
-"The weighting of the previous measurement on the current measurement. "
-"Range: 0.0 - 1.0. Used for smoothing measurements. 0.0 means no "
-"weighting."
-msgstr "前一次测量对当前测量的加权。范围：0.0 - 1.0。用于平滑测量。 0.0表示没有加权。"
+"The weighting of the previous measurement on the current measurement. Range: "
+"0.0 - 1.0. Used for smoothing measurements. 0.0 means no weighting."
+msgstr ""
+"前一次测量对当前测量的加权。范围：0.0 - 1.0。用于平滑测量。 0.0表示没有加权。"
 
 #: config_translations.py:439 config_translations.py:442
 msgid "Always Min"
@@ -2025,11 +2024,14 @@ msgstr "Mycodo环境监测和监管系统"
 
 #: config_translations_docs.py:12
 msgid ""
-"Mycodo is open source software designed to run on the [Raspberry "
-"Pi](https://en.wikipedia.org/wiki/Raspberry_Pi) and other single-board "
-"computers (SBCs). It couples inputs and outputs in interesting ways to "
-"sense and manipulate the environment."
-msgstr "Mycodo是开源软件，旨在运行在[树莓派](https://en.wikipedia.org/wiki/Raspberry_Pi)和其他单板计算机(SBC)上。它以有趣的方式将输入和输出耦合起来，以感知和操纵环境。"
+"Mycodo is open source software designed to run on the [Raspberry Pi](https://"
+"en.wikipedia.org/wiki/Raspberry_Pi) and other single-board computers (SBCs). "
+"It couples inputs and outputs in interesting ways to sense and manipulate "
+"the environment."
+msgstr ""
+"Mycodo是开源软件，旨在运行在[树莓派](https://en.wikipedia.org/wiki/"
+"Raspberry_Pi)和其他单板计算机(SBC)上。它以有趣的方式将输入和输出耦合起来，以"
+"感知和操纵环境。"
 
 #: config_translations_docs.py:14
 #, fuzzy
@@ -2040,7 +2042,9 @@ msgstr "没有持续时间"
 msgid ""
 "See the [README](https://github.com/kizniche/Mycodo#uses) for features, "
 "projects using Mycodo, screenshots, and other information."
-msgstr "有关功能、使用Mycodo的项目、屏幕截图和其他信息，请参见[README](https://github.com/kizniche/Mycodo#uses)。"
+msgstr ""
+"有关功能、使用Mycodo的项目、屏幕截图和其他信息，请参见[README](https://"
+"github.com/kizniche/Mycodo#uses)。"
 
 #: config_translations_docs.py:17
 msgid "Prerequisites"
@@ -2048,9 +2052,11 @@ msgstr "先决条件"
 
 #: config_translations_docs.py:18
 msgid ""
-"Single-board computer (Recommended: [Raspberry "
-"Pi](https://www.raspberrypi.org/), any version: Zero, 1, 2, 3, or 4)"
-msgstr "单板计算机（推荐。[Raspberry Pi](https://www.raspberrypi.org/)，任何版本。零，1，2，3，或4)"
+"Single-board computer (Recommended: [Raspberry Pi](https://"
+"www.raspberrypi.org/), any version: Zero, 1, 2, 3, or 4)"
+msgstr ""
+"单板计算机（推荐。[Raspberry Pi](https://www.raspberrypi.org/)，任何版本。"
+"零，1，2，3，或4)"
 
 #: config_translations_docs.py:19
 msgid "Debian-based operating system"
@@ -2067,14 +2073,14 @@ msgstr "安装"
 
 #: config_translations_docs.py:23
 msgid ""
-"Once booted and logged in, run the following command to initiate the "
-"Mycodo install:"
+"Once booted and logged in, run the following command to initiate the Mycodo "
+"install:"
 msgstr "启动并登录后，运行以下命令，启动Mycodo安装。"
 
 #: config_translations_docs.py:24
 msgid ""
-"After installation, open a web browser to the SBC's IP address and you "
-"will be prompted to create an Admin user and login."
+"After installation, open a web browser to the SBC's IP address and you will "
+"be prompted to create an Admin user and login."
 msgstr "安装后，打开Web浏览器到SBC的IP地址，会提示你创建一个管理员用户并登录。"
 
 #: config_translations_docs.py:26
@@ -2107,93 +2113,109 @@ msgstr "保存的方法"
 
 #: config_translations_docs.py:36
 msgid ""
-"Mycodo is an open-source environmental monitoring and regulation system "
-"that was built to run on single-board computers, specifically the "
-"[Raspberry Pi](https://en.wikipedia.org/wiki/Raspberry_Pi)."
+"Mycodo is an open-source environmental monitoring and regulation system that "
+"was built to run on single-board computers, specifically the [Raspberry Pi]"
+"(https://en.wikipedia.org/wiki/Raspberry_Pi)."
 msgstr ""
-"Mycodo是一个开源的环境监测和调节系统，它是建立在单板计算机上运行的，特别是 [Raspberry "
-"Pi](https://en.wikipedia.org/wiki/Raspberry_Pi)。"
+"Mycodo是一个开源的环境监测和调节系统，它是建立在单板计算机上运行的，特别是 "
+"[Raspberry Pi](https://en.wikipedia.org/wiki/Raspberry_Pi)。"
 
 #: config_translations_docs.py:37
 msgid ""
-"Originally developed for cultivating edible mushrooms, Mycodo has grown "
-"to do much more. The system consists of two parts, a backend (daemon) and"
-" a frontend (web server). The backend performs tasks such as acquiring "
+"Originally developed for cultivating edible mushrooms, Mycodo has grown to "
+"do much more. The system consists of two parts, a backend (daemon) and a "
+"frontend (web server). The backend performs tasks such as acquiring "
 "measurements from sensors and devices and coordinating a diverse set of "
-"responses to those measurements, including the ability to modulate "
-"outputs (switch relays, generate PWM signals, operate pumps, switch "
-"wireless outlets, publish/subscribe to MQTT, among others), regulate "
-"environmental conditions with PID control, schedule timers, capture "
-"photos and stream video, trigger actions when measurements meet certain "
-"conditions, and more. The frontend hosts a web interface that enables "
-"viewing and configuration from any browser-enabled device."
-msgstr "Mycodo最初是为培养食用菌而开发的，现在已经发展到可以做得更多。该系统由两部分组成，一个后端（守护程序）和一个前端（网络服务器）。后台执行的任务包括从传感器和设备获取测量值，并协调对这些测量值的各种反应，包括调制输出的能力（开关继电器、生成PWM信号、操作泵、开关无线插座、发布/订阅MQTT等）、用PID控制调节环境条件、安排定时器、捕捉照片和视频流、在测量值满足某些条件时触发行动等等。前端有一个网络界面，可以从任何支持浏览器的设备上查看和配置。"
+"responses to those measurements, including the ability to modulate outputs "
+"(switch relays, generate PWM signals, operate pumps, switch wireless "
+"outlets, publish/subscribe to MQTT, among others), regulate environmental "
+"conditions with PID control, schedule timers, capture photos and stream "
+"video, trigger actions when measurements meet certain conditions, and more. "
+"The frontend hosts a web interface that enables viewing and configuration "
+"from any browser-enabled device."
+msgstr ""
+"Mycodo最初是为培养食用菌而开发的，现在已经发展到可以做得更多。该系统由两部分"
+"组成，一个后端（守护程序）和一个前端（网络服务器）。后台执行的任务包括从传感"
+"器和设备获取测量值，并协调对这些测量值的各种反应，包括调制输出的能力（开关继"
+"电器、生成PWM信号、操作泵、开关无线插座、发布/订阅MQTT等）、用PID控制调节环境"
+"条件、安排定时器、捕捉照片和视频流、在测量值满足某些条件时触发行动等等。前端"
+"有一个网络界面，可以从任何支持浏览器的设备上查看和配置。"
 
 #: config_translations_docs.py:38
 msgid ""
 "There are a number of different uses for Mycodo. Some users simply store "
 "sensor measurements to monitor conditions remotely, others regulate the "
-"environmental conditions of a physical space, while others capture "
-"motion-activated or time-lapse photography, among other uses."
-msgstr "Mycodo有许多不同的用途。一些用户只是简单地存储传感器的测量值，以远程监控条件，其他用户则是调节物理空间的环境条件，而其他用户则是捕捉运动激活或延时摄影，以及其他用途。"
+"environmental conditions of a physical space, while others capture motion-"
+"activated or time-lapse photography, among other uses."
+msgstr ""
+"Mycodo有许多不同的用途。一些用户只是简单地存储传感器的测量值，以远程监控条"
+"件，其他用户则是调节物理空间的环境条件，而其他用户则是捕捉运动激活或延时摄"
+"影，以及其他用途。"
 
 #: config_translations_docs.py:39
 msgid ""
-"Input controllers acquire measurements and store them in the InfluxDB "
-"time series database. Measurements typically come from sensors, but may "
-"also be configured to use the return value of Linux Bash or Python "
-"commands, or math equations, making this a very dynamic system for "
-"acquiring and generating data."
+"Input controllers acquire measurements and store them in the InfluxDB time "
+"series database. Measurements typically come from sensors, but may also be "
+"configured to use the return value of Linux Bash or Python commands, or math "
+"equations, making this a very dynamic system for acquiring and generating "
+"data."
 msgstr ""
-"输入控制器获取测量值并将其存储在InfluxDB时间序列数据库中。测量值通常来自传感器，但也可能被配置为使用Linux "
-"Bash或Python命令的返回值，或数学方程，这使得这是一个非常动态的获取和生成数据的系统。"
+"输入控制器获取测量值并将其存储在InfluxDB时间序列数据库中。测量值通常来自传感"
+"器，但也可能被配置为使用Linux Bash或Python命令的返回值，或数学方程，这使得这"
+"是一个非常动态的获取和生成数据的系统。"
 
 #: config_translations_docs.py:40
 msgid ""
-"Output controllers produce changes to the general input/output (GPIO) "
-"pins or may be configured to execute Linux Bash or Python commands, "
-"enabling a variety of potential uses. There are a few different types of "
-"outputs: simple switching of GPIO pins (HIGH/LOW), generating pulse-width"
-" modulated (PWM) signals, controlling peristaltic pumps, MQTT publishing,"
-" and more."
+"Output controllers produce changes to the general input/output (GPIO) pins "
+"or may be configured to execute Linux Bash or Python commands, enabling a "
+"variety of potential uses. There are a few different types of outputs: "
+"simple switching of GPIO pins (HIGH/LOW), generating pulse-width modulated "
+"(PWM) signals, controlling peristaltic pumps, MQTT publishing, and more."
 msgstr ""
-"输出控制器对通用输入/输出（GPIO）引脚产生变化，或者可以配置为执行Linux "
-"Bash或Python命令，实现各种潜在用途。有几种不同类型的输出：GPIO引脚的简单开关（高/低），产生脉宽调制（PWM）信号，控制蠕动泵，MQTT发布，等等。"
+"输出控制器对通用输入/输出（GPIO）引脚产生变化，或者可以配置为执行Linux Bash或"
+"Python命令，实现各种潜在用途。有几种不同类型的输出：GPIO引脚的简单开关（高/"
+"低），产生脉宽调制（PWM）信号，控制蠕动泵，MQTT发布，等等。"
 
 #: config_translations_docs.py:41
 msgid ""
-"When Inputs and Outputs are combined, Function controllers may be used to"
-" create feedback loops that uses the Output device to modulate an "
-"environmental condition the Input measures. Certain Inputs may be coupled"
-" with certain Outputs to create a variety of different control and "
-"regulation applications. Beyond simple regulation, Methods may be used to"
-" create a changing setpoint over time, enabling such things as thermal "
-"cyclers, reflow ovens, environmental simulation for terrariums, food and "
-"beverage fermentation or curing, and cooking food ([sous-"
-"vide](https://en.wikipedia.org/wiki/Sous-vide)), to name a few."
+"When Inputs and Outputs are combined, Function controllers may be used to "
+"create feedback loops that uses the Output device to modulate an "
+"environmental condition the Input measures. Certain Inputs may be coupled "
+"with certain Outputs to create a variety of different control and regulation "
+"applications. Beyond simple regulation, Methods may be used to create a "
+"changing setpoint over time, enabling such things as thermal cyclers, reflow "
+"ovens, environmental simulation for terrariums, food and beverage "
+"fermentation or curing, and cooking food ([sous-vide](https://"
+"en.wikipedia.org/wiki/Sous-vide)), to name a few."
 msgstr ""
-"当输入和输出相结合时，功能控制器可用于创建反馈回路，使用输出设备来调节输入所测量的环境条件。某些输入可以与某些输出结合，以创造各种不同的控制和调节应用。除了简单的调节，方法可用于创建一个随时间变化的设定点，实现诸如热循环器、回流炉、饲养箱的环境模拟、食品和饮料的发酵或腌制，以及烹饪食物（[苏式蒸煮](https://en.wikipedia.org/wiki"
-"/Sous-vide)），仅举几例。"
+"当输入和输出相结合时，功能控制器可用于创建反馈回路，使用输出设备来调节输入所"
+"测量的环境条件。某些输入可以与某些输出结合，以创造各种不同的控制和调节应用。"
+"除了简单的调节，方法可用于创建一个随时间变化的设定点，实现诸如热循环器、回流"
+"炉、饲养箱的环境模拟、食品和饮料的发酵或腌制，以及烹饪食物（[苏式蒸煮]"
+"(https://en.wikipedia.org/wiki/Sous-vide)），仅举几例。"
 
 #: config_translations_docs.py:42
 msgid ""
-"Triggers can be set to activate events based on specific dates and times,"
-" according to durations of time, or the sunrise/sunset at a specific "
-"latitude and longitude."
-msgstr "触发器可以被设置为根据特定的日期和时间，根据时间的长短，或特定经纬度的日出/日落来激活事件。"
+"Triggers can be set to activate events based on specific dates and times, "
+"according to durations of time, or the sunrise/sunset at a specific latitude "
+"and longitude."
+msgstr ""
+"触发器可以被设置为根据特定的日期和时间，根据时间的长短，或特定经纬度的日出/日"
+"落来激活事件。"
 
 #: config_translations_docs.py:43
 msgid ""
-"Mycodo has been translated to several languages. By default, the language"
-" of the browser will determine which language is used, but may be "
-"overridden in the General Settings, on the `[Gear Icon] -> Configure -> "
-"General` page. If you find an issue and would like to correct a "
-"translation or would like to add another language, this can be done at "
-"[https://translate.kylegabriel.com](https://translate.kylegabriel.com/engage/mycodo/)."
+"Mycodo has been translated to several languages. By default, the language of "
+"the browser will determine which language is used, but may be overridden in "
+"the General Settings, on the `[Gear Icon] -> Configure -> General` page. If "
+"you find an issue and would like to correct a translation or would like to "
+"add another language, this can be done at [https://translate.kylegabriel.com]"
+"(https://translate.kylegabriel.com/engage/mycodo/)."
 msgstr ""
-"Mycodo 已翻译成多种语言。默认情况下，浏览器的语言将决定使用哪种语言，但可以在 \"常规设置 \"中的\"[齿轮图标] -> 配置 -> "
-"常规 \"页面上进行覆盖。如果您发现问题并希望更正翻译或添加其他语言，请访问 "
-"[https://translate.kylegabriel.com](https://translate.kylegabriel.com/engage/mycodo/)。"
+"Mycodo 已翻译成多种语言。默认情况下，浏览器的语言将决定使用哪种语言，但可以"
+"在 \"常规设置 \"中的\"[齿轮图标] -> 配置 -> 常规 \"页面上进行覆盖。如果您发现"
+"问题并希望更正翻译或添加其他语言，请访问 [https://translate.kylegabriel.com]"
+"(https://translate.kylegabriel.com/engage/mycodo/)。"
 
 #: config_translations_docs.py:47 mycodo_flask/templates/layout.html:195
 #: mycodo_flask/templates/layout_default.html:195
@@ -2206,15 +2228,16 @@ msgstr "实时测量"
 
 #: config_translations_docs.py:48
 msgid ""
-"The `Live Measurements` page is the first page a user sees after logging "
-"in to Mycodo. It will display the current measurements being acquired "
-"from Input and Function controllers. If there is nothing displayed on the"
-" `Live` page, ensure an Input or Function controller is both configured "
-"correctly and activated. Data will be automatically updated on the page "
-"from the measurement database."
+"The `Live Measurements` page is the first page a user sees after logging in "
+"to Mycodo. It will display the current measurements being acquired from "
+"Input and Function controllers. If there is nothing displayed on the `Live` "
+"page, ensure an Input or Function controller is both configured correctly "
+"and activated. Data will be automatically updated on the page from the "
+"measurement database."
 msgstr ""
-"实时测量 \"页面是用户登录Mycodo后看到的第一个页面。它将显示当前从输入和功能控制器获得的测量结果。如果 \"实时 "
-"\"页面上没有显示，请确保输入或功能控制器配置正确并被激活。数据将从测量数据库中自动更新到该页面上。"
+"实时测量 \"页面是用户登录Mycodo后看到的第一个页面。它将显示当前从输入和功能控"
+"制器获得的测量结果。如果 \"实时 \"页面上没有显示，请确保输入或功能控制器配置"
+"正确并被激活。数据将从测量数据库中自动更新到该页面上。"
 
 #: config_translations_docs.py:50 mycodo_flask/templates/layout.html:196
 #: mycodo_flask/templates/layout_default.html:196
@@ -2231,37 +2254,45 @@ msgstr "范围"
 #: config_translations_docs.py:53
 msgid ""
 "A graphical data display that is useful for viewing data sets spanning "
-"relatively long periods of time (weeks/months/years), which could be very"
-" data- and processor-intensive to view as a Synchronous Graph. Select a "
-"time frame and data will be loaded from that time span, if it exists. The"
-" first view will be of the entire selected data set. For every view/zoom,"
-" 700 data points will be loaded. If there are more than 700 data points "
-"recorded for the time span selected, 700 points will be created from an "
-"averaging of the points in that time span. This enables much less data to"
-" be used to navigate a large data set. For instance, 4 months of data may"
-" be 10 megabytes if all of it were downloaded. However, when viewing a 4 "
-"month span, it's not possible to see every data point of that 10 "
-"megabytes, and aggregating of points is inevitable. With asynchronous "
-"loading of data, you only download what you see. So, instead of "
-"downloading 10 megabytes every graph load, only ~50kb will be downloaded "
-"until a new zoom level is selected, at which time only another ~50kb is "
-"downloaded."
-msgstr "一种图形化的数据显示，对于查看跨度相对较长的时间段（周/月/年）的数据集很有用，如果以同步图的形式查看，可能会非常耗费数据和处理器。选择一个时间框架，如果存在的话，数据将从该时间段加载。第一个视图将是整个选定的数据集。对于每个视图/缩放，700个数据点将被加载。如果所选的时间跨度有超过700个数据点，700个点将从该时间跨度的点的平均数中产生。这样就可以用少得多的数据来浏览一个大的数据集。例如，如果全部下载，4个月的数据可能是10兆字节。然而，当查看4个月的时间跨度时，不可能看到这10兆字节的每一个数据点，点的聚集是不可避免的。通过数据的异步加载，你只下载你所看到的东西。因此，每次加载图表都要下载10兆字节的数据，而在选择新的缩放级别之前，只下载约50kb的数据，这时又只下载约50kb的数据。"
+"relatively long periods of time (weeks/months/years), which could be very "
+"data- and processor-intensive to view as a Synchronous Graph. Select a time "
+"frame and data will be loaded from that time span, if it exists. The first "
+"view will be of the entire selected data set. For every view/zoom, 700 data "
+"points will be loaded. If there are more than 700 data points recorded for "
+"the time span selected, 700 points will be created from an averaging of the "
+"points in that time span. This enables much less data to be used to navigate "
+"a large data set. For instance, 4 months of data may be 10 megabytes if all "
+"of it were downloaded. However, when viewing a 4 month span, it's not "
+"possible to see every data point of that 10 megabytes, and aggregating of "
+"points is inevitable. With asynchronous loading of data, you only download "
+"what you see. So, instead of downloading 10 megabytes every graph load, only "
+"~50kb will be downloaded until a new zoom level is selected, at which time "
+"only another ~50kb is downloaded."
+msgstr ""
+"一种图形化的数据显示，对于查看跨度相对较长的时间段（周/月/年）的数据集很有"
+"用，如果以同步图的形式查看，可能会非常耗费数据和处理器。选择一个时间框架，如"
+"果存在的话，数据将从该时间段加载。第一个视图将是整个选定的数据集。对于每个视"
+"图/缩放，700个数据点将被加载。如果所选的时间跨度有超过700个数据点，700个点将"
+"从该时间跨度的点的平均数中产生。这样就可以用少得多的数据来浏览一个大的数据"
+"集。例如，如果全部下载，4个月的数据可能是10兆字节。然而，当查看4个月的时间跨"
+"度时，不可能看到这10兆字节的每一个数据点，点的聚集是不可避免的。通过数据的异"
+"步加载，你只下载你所看到的东西。因此，每次加载图表都要下载10兆字节的数据，而"
+"在选择新的缩放级别之前，只下载约50kb的数据，这时又只下载约50kb的数据。"
 
 #: config_translations_docs.py:54
 msgid ""
-"Graphs require measurements, therefore at least one "
-"Input/Output/Function/etc. needs to be added and activated in order to "
-"display data."
+"Graphs require measurements, therefore at least one Input/Output/Function/"
+"etc. needs to be added and activated in order to display data."
 msgstr ""
 
 #: config_translations_docs.py:57
 msgid ""
-"The dashboard can be used for both viewing data and manipulating the "
-"system, thanks to the numerous dashboard widgets available. Multiple "
-"dashboards can be created as well as locked to prevent changing the "
-"arrangement."
-msgstr "由于有许多仪表盘部件可用，仪表盘既可用于查看数据，也可用于操纵系统。可以创建多个仪表盘，也可以锁定以防止改变安排。"
+"The dashboard can be used for both viewing data and manipulating the system, "
+"thanks to the numerous dashboard widgets available. Multiple dashboards can "
+"be created as well as locked to prevent changing the arrangement."
+msgstr ""
+"由于有许多仪表盘部件可用，仪表盘既可用于查看数据，也可用于操纵系统。可以创建"
+"多个仪表盘，也可以锁定以防止改变安排。"
 
 #: config_translations_docs.py:59
 #: mycodo_flask/templates/layout-settings.html:38
@@ -2270,15 +2301,17 @@ msgstr ""
 
 #: config_translations_docs.py:60
 msgid ""
-"Widgets are elements on the Dashboard that have a number of uses, such as"
-" viewing data (charts, indicators, gauges, etc.) or interacting with the "
-"system (manipulate outputs, change PWM duty cycle, querying or modifying "
-"a database, etc.). Widgets can be easily rearranged and resized by "
-"dragging and dropping. For a full list of supported Widgets, see "
-"[Supported Widgets](Supported-Widgets.md)."
+"Widgets are elements on the Dashboard that have a number of uses, such as "
+"viewing data (charts, indicators, gauges, etc.) or interacting with the "
+"system (manipulate outputs, change PWM duty cycle, querying or modifying a "
+"database, etc.). Widgets can be easily rearranged and resized by dragging "
+"and dropping. For a full list of supported Widgets, see [Supported Widgets]"
+"(Supported-Widgets.md)."
 msgstr ""
-"部件是仪表板上的元素，有多种用途，如查看数据（图表、指标、仪表等）或与系统互动（操纵输出、改变PWM占空比、查询或修改数据库等）。小工具可以通过拖放轻松地重新安排和调整大小。关于支持的Widgets的完整列表，见[支持的[Widgets"
-"](Supported-Widgets.md)。"
+"部件是仪表板上的元素，有多种用途，如查看数据（图表、指标、仪表等）或与系统互"
+"动（操纵输出、改变PWM占空比、查询或修改数据库等）。小工具可以通过拖放轻松地重"
+"新安排和调整大小。关于支持的Widgets的完整列表，见[支持的[Widgets](Supported-"
+"Widgets.md)。"
 
 #: config_translations_docs.py:62
 msgid "Custom Widgets"
@@ -2286,35 +2319,35 @@ msgstr ""
 
 #: config_translations_docs.py:63
 msgid ""
-"There is a Custom Widget import system in Mycodo that allows user-created"
-" Widgets to be used in the Mycodo system. Custom Widgets can be uploaded "
-"on the `[Gear Icon] -> Configure -> Custom Widgets` page. After import, "
-"they will be available to use on the `Setup -> Widget` page."
+"There is a Custom Widget import system in Mycodo that allows user-created "
+"Widgets to be used in the Mycodo system. Custom Widgets can be uploaded on "
+"the `[Gear Icon] -> Configure -> Custom Widgets` page. After import, they "
+"will be available to use on the `Setup -> Widget` page."
 msgstr ""
 
 #: config_translations_docs.py:64
 msgid ""
 "If you develop a working module, please consider [creating a new GitHub "
-"issue](https://github.com/kizniche/Mycodo/issues/new?assignees=&labels=&template"
-"=feature-request.md&title=New%20Module) or pull request, and it may be "
-"included in the built-in set."
+"issue](https://github.com/kizniche/Mycodo/issues/new?"
+"assignees=&labels=&template=feature-request.md&title=New%20Module) or pull "
+"request, and it may be included in the built-in set."
 msgstr ""
 
 #: config_translations_docs.py:65
 msgid ""
-"Open any of the built-in Widget modules located in the directory "
-"[Mycodo/mycodo/widgets](https://github.com/kizniche/Mycodo/tree/master/mycodo/widgets/)"
-" for examples of the proper formatting. There are also example Custom "
-"Widgets in the directory "
-"[Mycodo/mycodo/widgets/examples](https://github.com/kizniche/Mycodo/tree/master/mycodo/widgets/examples)."
+"Open any of the built-in Widget modules located in the directory [Mycodo/"
+"mycodo/widgets](https://github.com/kizniche/Mycodo/tree/master/mycodo/"
+"widgets/) for examples of the proper formatting. There are also example "
+"Custom Widgets in the directory [Mycodo/mycodo/widgets/examples](https://"
+"github.com/kizniche/Mycodo/tree/master/mycodo/widgets/examples)."
 msgstr ""
 
 #: config_translations_docs.py:66
 msgid ""
 "Creating a custom widget module often requires specific placement and "
-"execution of Javascript. Several variables were created in each module to"
-" address this, and follow the following brief structure of the dashboard "
-"page that would be generated with multiple widgets being displayed."
+"execution of Javascript. Several variables were created in each module to "
+"address this, and follow the following brief structure of the dashboard page "
+"that would be generated with multiple widgets being displayed."
 msgstr ""
 
 #: actions/camera_capture_photo.py:16
@@ -2431,8 +2464,8 @@ msgstr "设置输出的PWM占空比。"
 #: actions/output_ramp_pwm.py:27
 #, fuzzy
 msgid ""
-"Ramp a PWM Output from one duty cycle to another duty cycle over a period"
-" of time."
+"Ramp a PWM Output from one duty cycle to another duty cycle over a period of "
+"time."
 msgstr "斜坡从一个工作周期到另一占空比的输出在一段时间。"
 
 #: actions/output_ramp_pwm.py:50
@@ -2456,7 +2489,8 @@ msgid "Instruct the Output to dispense a volume."
 msgstr "指示输出分配一个体积。"
 
 #: actions/pause_actions.py:24
-msgid "Set a delay between executing Actions when self.run_all_actions() is used."
+msgid ""
+"Set a delay between executing Actions when self.run_all_actions() is used."
 msgstr "self.run_all_actions（）用于当执行设置操作之间的延迟。"
 
 #: actions/pid_method.py:18
@@ -2684,8 +2718,8 @@ msgstr "测量平均"
 #: inputs/ads1015_circuitpython.py:82 inputs/ads1115_circuitpython.py:83
 #: inputs/ads1x15.py:83 inputs/ina219x.py:156
 msgid ""
-"The number of times to measure each channel. An average of the "
-"measurements will be stored."
+"The number of times to measure each channel. An average of the measurements "
+"will be stored."
 msgstr "的次数来测量每个信道。在测量的平均值将被保存。"
 
 #: inputs/ads1115_analog_ph_ec.py:138 inputs/ads1115_analog_ph_ec.py:147
@@ -3139,8 +3173,8 @@ msgstr "正在恢复"
 
 #: mycodo_flask/routes_admin.py:520
 msgid ""
-"There was an error encountered during the upgrade process. Check the "
-"upgrade log for details."
+"There was an error encountered during the upgrade process. Check the upgrade "
+"log for details."
 msgstr "升级过程中遇到错误。检查升级日志以获取详细信息。"
 
 #: mycodo_flask/routes_admin.py:605
@@ -4421,7 +4455,8 @@ msgstr "欢迎来到 Mycodo"
 msgid ""
 "This appears to be a new Mycodo install. Please create an administrator "
 "user. Read and accept the agreement to begin."
-msgstr "这似乎是一个新的Mycodo安装。请创建一个管理员用户。阅读并接受协议，开始。"
+msgstr ""
+"这似乎是一个新的Mycodo安装。请创建一个管理员用户。阅读并接受协议，开始。"
 
 #: mycodo_flask/templates/create_admin.html:54
 msgid "NO WARRANTY NOTICE"
@@ -4429,27 +4464,27 @@ msgstr "无保修通知"
 
 #: mycodo_flask/templates/create_admin.html:58
 msgid ""
-"Mycodo is free software: you can redistribute it and/or modify it under "
-"the terms of the GNU General Public License as published by the Free "
-"Software Foundation, either version 3 of the License, or (at your option)"
-" any later version. Mycodo is distributed in the hope that it will be "
-"useful, but WITHOUT ANY WARRANTY; without even the implied warranty of "
-"MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General "
-"Public License for more details. You should have received a copy of the "
-"GNU General Public License along with Mycodo. If not, see <a "
-"href=\"http://www.gnu.org/licenses/\" "
-"target=\"_blank\">http://www.gnu.org/licenses/</a>."
+"Mycodo is free software: you can redistribute it and/or modify it under the "
+"terms of the GNU General Public License as published by the Free Software "
+"Foundation, either version 3 of the License, or (at your option) any later "
+"version. Mycodo is distributed in the hope that it will be useful, but "
+"WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY "
+"or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for "
+"more details. You should have received a copy of the GNU General Public "
+"License along with Mycodo. If not, see <a href=\"http://www.gnu.org/licenses/"
+"\" target=\"_blank\">http://www.gnu.org/licenses/</a>."
 msgstr ""
-"Mycodo 是自由软件：您可以根据自由软件基金会发布的 GNU 通用公共许可证条款（许可证第 3 版或任何后续版本，由您选择）重新发布和/或修改"
-" Mycodo。发布 Mycodo 的目的是希望它有用，但不附带任何保证；甚至不附带适销性或特定用途适用性的默示保证。详情请参见 GNU "
-"通用公共许可证。您应该随 Mycodo 一起收到一份 GNU 通用公共许可证。如果没有，请参阅<a "
-"href=\"http://www.gnu.org/licenses/\" "
+"Mycodo 是自由软件：您可以根据自由软件基金会发布的 GNU 通用公共许可证条款（许"
+"可证第 3 版或任何后续版本，由您选择）重新发布和/或修改 Mycodo。发布 Mycodo 的"
+"目的是希望它有用，但不附带任何保证；甚至不附带适销性或特定用途适用性的默示保"
+"证。详情请参见 GNU 通用公共许可证。您应该随 Mycodo 一起收到一份 GNU 通用公共"
+"许可证。如果没有，请参阅<a href=\"http://www.gnu.org/licenses/\" "
 "target=\"_blank\">http://www.gnu.org/licenses/</a> 。"
 
 #: mycodo_flask/templates/create_admin.html:60
 msgid ""
-"Mycodo collects anonymous usage statistics to aid with development. You "
-"can opt-out at any time from the Configuration page, after you log in."
+"Mycodo collects anonymous usage statistics to aid with development. You can "
+"opt-out at any time from the Configuration page, after you log in."
 msgstr ""
 
 #: mycodo_flask/templates/create_admin.html:95
@@ -4458,8 +4493,8 @@ msgstr "登录信息存储在本地"
 
 #: mycodo_flask/templates/create_admin.html:96
 msgid ""
-"Usernames must be 3 to 64 characters, passwords >3 characters, and "
-"contain only letters and numbers"
+"Usernames must be 3 to 64 characters, passwords >3 characters, and contain "
+"only letters and numbers"
 msgstr "用户名必须是3至64个字符，密码>3个字符，并且只包含字母和数字"
 
 #: mycodo_flask/templates/flash_messages.html:20
@@ -4760,17 +4795,21 @@ msgstr "最后期限"
 #: mycodo_flask/templates/admin/backup.html:14
 msgid ""
 "Backups can be created to preserve Mycodo settings or restore them at a "
-"later time. Camera images are not backed up. To save measurement data, go"
-" to the Export / Import page."
-msgstr "可以创建备份以保留Mycodo设置或稍后恢复它们。相机图像未备份。要保存测量数据，请转到“导出/导入”页面。"
+"later time. Camera images are not backed up. To save measurement data, go to "
+"the Export / Import page."
+msgstr ""
+"可以创建备份以保留Mycodo设置或稍后恢复它们。相机图像未备份。要保存测量数据，"
+"请转到“导出/导入”页面。"
 
 #: mycodo_flask/templates/admin/dependencies.html:45
 msgid ""
-"Several software dependencies used by Mycodo features may be disabled. "
-"This is done to speed up the initial installation process. This page can "
-"be used to determine which dependencies are installed and the ability to "
-"install currently unmet dependencies."
-msgstr "可能会禁用Mycodo功能使用的几个软件依赖项。这样做是为了加快初始安装过程。此页面可用于确定安装了哪些依赖项以及安装当前未满足的依赖项的功能。"
+"Several software dependencies used by Mycodo features may be disabled. This "
+"is done to speed up the initial installation process. This page can be used "
+"to determine which dependencies are installed and the ability to install "
+"currently unmet dependencies."
+msgstr ""
+"可能会禁用Mycodo功能使用的几个软件依赖项。这样做是为了加快初始安装过程。此页"
+"面可用于确定安装了哪些依赖项以及安装当前未满足的依赖项的功能。"
 
 #: mycodo_flask/templates/admin/statistics.html:6
 msgid "Statistics"
@@ -4782,9 +4821,11 @@ msgstr "收集的统计数据"
 
 #: mycodo_flask/templates/admin/upgrade.html:45
 msgid ""
-"No internet connection detected. To upgrade Mycodo automatically, you "
-"will need an internet connection. Refresh the page when one is connected."
-msgstr "未检测到互联网连接。要自动升级Mycodo，您需要连接互联网。连接一个页面时刷新页面。"
+"No internet connection detected. To upgrade Mycodo automatically, you will "
+"need an internet connection. Refresh the page when one is connected."
+msgstr ""
+"未检测到互联网连接。要自动升级Mycodo，您需要连接互联网。连接一个页面时刷新页"
+"面。"
 
 #: mycodo_flask/templates/admin/upgrade.html:51
 msgid "Mycodo is currently in the process of an upgrade"
@@ -4793,30 +4834,36 @@ msgstr "Mycodo目前正在升级"
 #: mycodo_flask/templates/admin/upgrade.html:52
 #, fuzzy
 msgid ""
-"If an upgrade is not currently in progress, you may delete the "
-"/opt/Mycodo/.upgrade file to be able to reinitiate the upgrade process."
-msgstr "如果当前未进行升级，则可以删除〜/ Mycodo / .upgrade文件以重新启动升级过程。"
+"If an upgrade is not currently in progress, you may delete the /opt/"
+"Mycodo/.upgrade file to be able to reinitiate the upgrade process."
+msgstr ""
+"如果当前未进行升级，则可以删除〜/ Mycodo / .upgrade文件以重新启动升级过程。"
 
 #: mycodo_flask/templates/admin/upgrade.html:53
 msgid ""
 "An upgrade often takes several minutes, and in some cases longer, to "
-"complete. Give the process ample time to run before doing anything. When "
-"the upgrade has successfully finished, the daemon status indicator at the"
-" top left will change from red to green. Some drivers require the backend"
-" to be restarted for them to become active. If you experience an erorr, "
-"attempt to restart the backend before creating a new github issue."
-msgstr "升级通常需要几分钟，在某些情况下需要更长时间才能完成。在做任何事情之前给这个过程充足的时间来运行。升级成功完成后，左上角的守护程序状态指示器将从红色变为绿色。某些驱动程序需要重新启动后端才能使它们变为活动状态。如果遇到erorr，请在创建新的github问题之前尝试重新启动后端。"
+"complete. Give the process ample time to run before doing anything. When the "
+"upgrade has successfully finished, the daemon status indicator at the top "
+"left will change from red to green. Some drivers require the backend to be "
+"restarted for them to become active. If you experience an erorr, attempt to "
+"restart the backend before creating a new github issue."
+msgstr ""
+"升级通常需要几分钟，在某些情况下需要更长时间才能完成。在做任何事情之前给这个"
+"过程充足的时间来运行。升级成功完成后，左上角的守护程序状态指示器将从红色变为"
+"绿色。某些驱动程序需要重新启动后端才能使它们变为活动状态。如果遇到erorr，请在"
+"创建新的github问题之前尝试重新启动后端。"
 
 #: mycodo_flask/templates/admin/upgrade.html:54
 msgid ""
 "You can monitor the upgrade progress with the live log view, below, by "
-"navigating to Configure -> Mycodo Logs -> Upgrade Log, or by opening "
-"/var/log/mycodo/mycodoupgrade.log. Below is the upgrade log, updated "
-"every 5 seconds. If an error occurs, it is advisable to inspect the "
-"entire log in order to diagnose the issue."
+"navigating to Configure -> Mycodo Logs -> Upgrade Log, or by opening /var/"
+"log/mycodo/mycodoupgrade.log. Below is the upgrade log, updated every 5 "
+"seconds. If an error occurs, it is advisable to inspect the entire log in "
+"order to diagnose the issue."
 msgstr ""
-"您可以监控与实时日志查看升级的进度，下面，通过导航到配置 - > Mycodo日志 - "
-">升级日志，或通过打开/var/log/mycodo/mycodoupgrade.log。下面是升级日志，每5秒更新一次。如果发生错误，建议检查整个日志以诊断问题。"
+"您可以监控与实时日志查看升级的进度，下面，通过导航到配置 - > Mycodo日志 - >升"
+"级日志，或通过打开/var/log/mycodo/mycodoupgrade.log。下面是升级日志，每5秒更"
+"新一次。如果发生错误，建议检查整个日志以诊断问题。"
 
 #: mycodo_flask/templates/admin/upgrade.html:91
 msgid "There was an error that occurred during the upgrade"
@@ -4829,8 +4876,8 @@ msgstr "在/var/log/mycodo/mycodoupgrade.log中查看升级日志。"
 #: mycodo_flask/templates/admin/upgrade.html:93
 #, fuzzy
 msgid ""
-"Delete /opt/Mycodo/.upgrade to acknowledge this message and restore "
-"upgrade functionality."
+"Delete /opt/Mycodo/.upgrade to acknowledge this message and restore upgrade "
+"functionality."
 msgstr "删除〜/ Mycodo / .upgrade以确认此消息并恢复升级功能。"
 
 #: mycodo_flask/templates/admin/upgrade.html:119
@@ -4839,16 +4886,18 @@ msgstr "没有升级可用。您正在运行最新版本的版本"
 
 #: mycodo_flask/templates/admin/upgrade.html:133
 msgid ""
-"Click the button below to begin the upgrade process. Note: An upgrade "
-"often takes several minutes, and in rare cases hours, to complete. During"
-" that time, the Mycodo web interface and server recording sensors and "
-"manipulating outputs (among other services) will be completely shut down."
-" It is not recommended not perform an upgrade on a production machine "
-"(i.e. trust buy verify: treat the new version as unstable until you have "
-"verified it works as expected)."
+"Click the button below to begin the upgrade process. Note: An upgrade often "
+"takes several minutes, and in rare cases hours, to complete. During that "
+"time, the Mycodo web interface and server recording sensors and manipulating "
+"outputs (among other services) will be completely shut down. It is not "
+"recommended not perform an upgrade on a production machine (i.e. trust buy "
+"verify: treat the new version as unstable until you have verified it works "
+"as expected)."
 msgstr ""
-"单击下面的按钮开始升级过程。注意：升级通常需要几分钟，在极少数情况下需要几小时才能完成。在此期间，Mycodo "
-"Web界面和服务器记录传感器和操作输出（以及其他服务）将完全关闭。建议不要在生产计算机上执行升级（即信任购买验证：将新版本视为不稳定，直到您验证其按预期工作为止）。"
+"单击下面的按钮开始升级过程。注意：升级通常需要几分钟，在极少数情况下需要几小"
+"时才能完成。在此期间，Mycodo Web界面和服务器记录传感器和操作输出（以及其他服"
+"务）将完全关闭。建议不要在生产计算机上执行升级（即信任购买验证：将新版本视为"
+"不稳定，直到您验证其按预期工作为止）。"
 
 #: mycodo_flask/templates/admin/upgrade.html:152
 msgid "Current to latest versions"
@@ -4892,10 +4941,11 @@ msgstr ""
 
 #: mycodo_flask/templates/pages/camera.html:207
 msgid ""
-"Raspberry Pi Camera support doesn't appear to be enabled. Please enable "
-"it using the Raspberry Pi configuration or with the command 'sudo raspi-"
-"config'"
-msgstr "Raspberry Pi Camera支持似乎未启用。请使用Raspberry Pi配置或命令'sudo raspi-config'启用它"
+"Raspberry Pi Camera support doesn't appear to be enabled. Please enable it "
+"using the Raspberry Pi configuration or with the command 'sudo raspi-config'"
+msgstr ""
+"Raspberry Pi Camera支持似乎未启用。请使用Raspberry Pi配置或命令'sudo raspi-"
+"config'启用它"
 
 #: mycodo_flask/templates/pages/camera.html:212
 #: mycodo_flask/templates/pages/camera.html:216
@@ -4919,16 +4969,18 @@ msgstr "Linux shell命令来获取静态图像后执行。"
 #: mycodo_flask/templates/pages/camera.html:264
 msgid ""
 "The duration to keep the output on prior to acquiring a still image. For "
-"example, useful for fluorescent lights that take a few seconds to turn "
-"on."
-msgstr "的持续时间，以保持输出之前到获取的静止图像。例如，对于需要几秒钟打开荧光灯有用。"
+"example, useful for fluorescent lights that take a few seconds to turn on."
+msgstr ""
+"的持续时间，以保持输出之前到获取的静止图像。例如，对于需要几秒钟打开荧光灯有"
+"用。"
 
 #: mycodo_flask/templates/pages/camera.html:270
 msgid "Path to save still image files. Leave blank to use default location."
 msgstr "保存静止图像文件的路径。留空以使用默认位置。"
 
 #: mycodo_flask/templates/pages/camera.html:276
-msgid "Path to save timelapse image files. Leave blank to use default location."
+msgid ""
+"Path to save timelapse image files. Leave blank to use default location."
 msgstr "保存timelapse图像文件的路径。留空以使用默认位置。"
 
 #: mycodo_flask/templates/pages/camera.html:283
@@ -5057,10 +5109,10 @@ msgstr "总"
 
 #: mycodo_flask/templates/pages/function.html:47
 msgid ""
-"Functions conduct complex tasks, often coupling one or more <a "
-"href=\"/input\">Inputs</a> with <a href=\"/output\">Outputs</a>. For "
-"example, this could be using a PID Controller to create a feedback loop "
-"with a temperature sensor and heater in order to regulate temperature."
+"Functions conduct complex tasks, often coupling one or more <a href=\"/"
+"input\">Inputs</a> with <a href=\"/output\">Outputs</a>. For example, this "
+"could be using a PID Controller to create a feedback loop with a temperature "
+"sensor and heater in order to regulate temperature."
 msgstr ""
 
 #: mycodo_flask/templates/pages/graph-async.html:18
@@ -5071,8 +5123,8 @@ msgstr "异步图"
 #: mycodo_flask/templates/tools/note_edit.html:18
 #: mycodo_flask/templates/tools/notes.html:136
 msgid ""
-"Hold down the <kbd>Ctrl</kbd> or <kbd>&#8984;</kbd> key to select more "
-"than one"
+"Hold down the <kbd>Ctrl</kbd> or <kbd>&#8984;</kbd> key to select more than "
+"one"
 msgstr "按住<kbd>Ctrl</kbd>或<kbd>&#8984;</kbd>键选择多个"
 
 #: mycodo_flask/templates/pages/info.html:26
@@ -5175,9 +5227,11 @@ msgstr ""
 msgid ""
 "Methods allow different types of setpoint tracking in PID controllers. "
 "Normally, a PID controller will regulate an environmental condition to a "
-"specific setpoint. If you would like the setpoint to change over time, "
-"this is called setpoint tracking."
-msgstr "方法允许PID控制器中的不同类型的设定点跟踪。通常，PID控制器将环境条件调节到特定的设定点。如果您希望设定值随时间变化，则称为设定点跟踪。"
+"specific setpoint. If you would like the setpoint to change over time, this "
+"is called setpoint tracking."
+msgstr ""
+"方法允许PID控制器中的不同类型的设定点跟踪。通常，PID控制器将环境条件调节到特"
+"定的设定点。如果您希望设定值随时间变化，则称为设定点跟踪。"
 
 #: mycodo_flask/templates/pages/method-list.html:58
 msgid "No Saved Methods Exist"
@@ -5218,11 +5272,13 @@ msgstr "待用"
 
 #: mycodo_flask/templates/pages/output.html:140
 msgid ""
-"Output devices enable Mycodo to manipulate things through the use of "
-"outputs (wired and wireless), PWM signals, and executing commands. When "
-"linked to a PID controller, with an input, output devices can be used for"
-" feedback regulation."
-msgstr "输出设备使Mycodo能够通过使用输出（有线和无线），PWM信号和执行命令来操纵事物。当链接到带有输入的PID控制器时，输出设备可用于反馈调节。"
+"Output devices enable Mycodo to manipulate things through the use of outputs "
+"(wired and wireless), PWM signals, and executing commands. When linked to a "
+"PID controller, with an input, output devices can be used for feedback "
+"regulation."
+msgstr ""
+"输出设备使Mycodo能够通过使用输出（有线和无线），PWM信号和执行命令来操纵事物。"
+"当链接到带有输入的PID控制器时，输出设备可用于反馈调节。"
 
 #: mycodo_flask/templates/pages/output_entry.html:48
 msgid "Unconfigured"
@@ -5435,21 +5491,20 @@ msgid ""
 "Limit the integrator minimum, for calculating Ki_total: (Ki_total = Ki * "
 "integrator; and PID output = Kp_total + Ki_total + Kd_total)"
 msgstr ""
-"限制积分器最小值，用于计算Ki_total：（Ki_total = Ki *积分器; PID输出= Kp_total + Ki_total + "
-"Kd_total）"
+"限制积分器最小值，用于计算Ki_total：（Ki_total = Ki *积分器; PID输出= "
+"Kp_total + Ki_total + Kd_total）"
 
 #: mycodo_flask/templates/pages/function_options/pid_options.html:156
 msgid ""
 "Limit the integrator maximum, for calculating Ki_total: (Ki_total = Ki * "
 "integrator; and PID output = Kp_total + Ki_total + Kd_total)"
 msgstr ""
-"限制积分器最大值，用于计算Ki_total：（Ki_total = Ki *积分器; PID输出= Kp_total + Ki_total + "
-"Kd_total）"
+"限制积分器最大值，用于计算Ki_total：（Ki_total = Ki *积分器; PID输出= "
+"Kp_total + Ki_total + Kd_total）"
 
 #: mycodo_flask/templates/pages/function_options/pid_options.html:165
 msgid ""
-"The output that will raise the selected environmental condition "
-"(Measurement)"
+"The output that will raise the selected environmental condition (Measurement)"
 msgstr ""
 
 #: mycodo_flask/templates/pages/function_options/pid_options.html:182
@@ -5458,8 +5513,7 @@ msgstr ""
 
 #: mycodo_flask/templates/pages/function_options/pid_options.html:217
 msgid ""
-"The output that will lower the selected environmental condition "
-"(Measurement)"
+"The output that will lower the selected environmental condition (Measurement)"
 msgstr ""
 
 #: mycodo_flask/templates/pages/function_options/pid_options.html:234
@@ -5469,8 +5523,8 @@ msgstr ""
 #: mycodo_flask/templates/pages/function_options/pid_options.html:281
 #: mycodo_flask/templates/pages/function_options/pid_options.html:304
 msgid ""
-"Select one for calculating the setpoint. When enabled, measurements "
-"override the PID setpoint."
+"Select one for calculating the setpoint. When enabled, measurements override "
+"the PID setpoint."
 msgstr "选择一个计算设定。当启用时，测量覆盖PID设定值。"
 
 #: mycodo_flask/templates/pages/function_options/pid_options.html:292
@@ -5499,11 +5553,10 @@ msgstr "选择一个控制器，以获取有关信息"
 
 #: mycodo_flask/templates/pages/function_options/conditional_options/gpio_state.html:2
 msgid ""
-"returns True if the GPIO pin is HIGH and False if the GPIO pin is LOW. Do"
-" not use this for getting the state of an On/Off GPIO Output (if you do, "
-"it will change the GPIO Pin from OUTPUT to INPUT and stop it from working"
-" as an Output). Use the Output State Conditional to get the state of the "
-"Output."
+"returns True if the GPIO pin is HIGH and False if the GPIO pin is LOW. Do "
+"not use this for getting the state of an On/Off GPIO Output (if you do, it "
+"will change the GPIO Pin from OUTPUT to INPUT and stop it from working as an "
+"Output). Use the Output State Conditional to get the state of the Output."
 msgstr ""
 
 #: mycodo_flask/templates/pages/function_options/conditional_options/gpio_state.html:7
@@ -5511,7 +5564,8 @@ msgid "Set a GPIO pin to get the state of"
 msgstr ""
 
 #: mycodo_flask/templates/pages/function_options/conditional_options/measurement.html:2
-msgid "returns the last value found within the Max Age, otherwise returns None."
+msgid ""
+"returns the last value found within the Max Age, otherwise returns None."
 msgstr "返回最后一个值的最大年龄内发现的，否则返回无。"
 
 #: mycodo_flask/templates/pages/function_options/conditional_options/measurement.html:27
@@ -5525,15 +5579,14 @@ msgstr "不接受超过此年龄的测量值"
 #: mycodo_flask/templates/pages/function_options/conditional_options/measurement_and_ts.html:2
 #, fuzzy, python-brace-format
 msgid ""
-"returns a dictionary with the last timestamp and value found within the "
-"Max Age, otherwise returns a dictionary {\"time\": None, \"value\": "
-"None}."
+"returns a dictionary with the last timestamp and value found within the Max "
+"Age, otherwise returns a dictionary {\"time\": None, \"value\": None}."
 msgstr "返回字典的与“时间”和“值”列表中的密钥对的最大年龄内发现的，否则返回无。"
 
 #: mycodo_flask/templates/pages/function_options/conditional_options/measurement_dict.html:2
 msgid ""
-"returns a list of dictionaries with \"time\" and \"value\" key pairs "
-"found within the Max Age, otherwise returns None."
+"returns a list of dictionaries with \"time\" and \"value\" key pairs found "
+"within the Max Age, otherwise returns None."
 msgstr "返回字典的与“时间”和“值”列表中的密钥对的最大年龄内发现的，否则返回无。"
 
 #: mycodo_flask/templates/pages/function_options/conditional_options/measurement_dict.html:2
@@ -5548,8 +5601,8 @@ msgstr "返回平均年龄最大内找到的值，否则返回无。"
 
 #: mycodo_flask/templates/pages/function_options/conditional_options/measurement_past_sum.html:2
 msgid ""
-"returns the sum of the values found within the Max Age, otherwise returns"
-" None."
+"returns the sum of the values found within the Max Age, otherwise returns "
+"None."
 msgstr "返回最大年龄中发现的值的总和，否则返回无。"
 
 #: mycodo_flask/templates/pages/function_options/conditional_options/output_duration_on.html:2
@@ -5558,8 +5611,7 @@ msgstr "输出持续时间在"
 
 #: mycodo_flask/templates/pages/function_options/conditional_options/output_duration_on.html:2
 msgid ""
-"returns how long the output has currently been on, in seconds, or 0 if "
-"off."
+"returns how long the output has currently been on, in seconds, or 0 if off."
 msgstr "返回多久输出当前已被上，在几秒钟内，或0，如果关闭。"
 
 #: mycodo_flask/templates/pages/function_options/conditional_options/output_duration_on.html:7
@@ -5573,8 +5625,8 @@ msgstr "输出状态"
 #: mycodo_flask/templates/pages/function_options/conditional_options/output_state.html:2
 #, fuzzy
 msgid ""
-"returns \"on\" if the output is on, \"off\" if the output is off, or a "
-"duty cycle value if the Output is PWM."
+"returns \"on\" if the output is on, \"off\" if the output is off, or a duty "
+"cycle value if the Output is PWM."
 msgstr "“接通”返回如果输出是上和“关”，如果输出口关闭。"
 
 #: mycodo_flask/templates/pages/function_options/conditional_options/output_state.html:7
@@ -5584,16 +5636,17 @@ msgstr "选择一个输出，以获取有关信息"
 
 #: mycodo_flask/templates/pages/function_options/pid_options/output_on_off_lower.html:5
 msgid ""
-"The minimum duration (in seconds) required for the Lower Output to "
-"activate. If an On duration is below this value, the Lower Output will "
-"not turn on."
-msgstr "下限输出激活所需的最短持续时间（以秒为单位）。如果On持续时间低于此值，则Lower Output将不会打开。"
+"The minimum duration (in seconds) required for the Lower Output to activate. "
+"If an On duration is below this value, the Lower Output will not turn on."
+msgstr ""
+"下限输出激活所需的最短持续时间（以秒为单位）。如果On持续时间低于此值，则"
+"Lower Output将不会打开。"
 
 #: mycodo_flask/templates/pages/function_options/pid_options/output_on_off_lower.html:11
 msgid ""
-"The maximum duration (in seconds) allowed for the Lower Output to be on "
-"for, per period. If an ON duration is above this value, the Lower Output "
-"will turn on for this set duration. 0 is disabled."
+"The maximum duration (in seconds) allowed for the Lower Output to be on for, "
+"per period. If an ON duration is above this value, the Lower Output will "
+"turn on for this set duration. 0 is disabled."
 msgstr ""
 
 #: mycodo_flask/templates/pages/function_options/pid_options/output_on_off_lower.html:17
@@ -5603,94 +5656,103 @@ msgstr "此输出将至少在此持续时间内保持关闭状态"
 
 #: mycodo_flask/templates/pages/function_options/pid_options/output_on_off_raise.html:5
 msgid ""
-"The minimum duration (in seconds) required for the Raise Output to "
-"activate. If an On duration is below this value, the Raise Output will "
-"not turn on."
-msgstr "提升输出激活所需的最短持续时间（以秒为单位）。如果“开启”持续时间低于此值，则“提升输出”将不会打开。"
+"The minimum duration (in seconds) required for the Raise Output to activate. "
+"If an On duration is below this value, the Raise Output will not turn on."
+msgstr ""
+"提升输出激活所需的最短持续时间（以秒为单位）。如果“开启”持续时间低于此值，则"
+"“提升输出”将不会打开。"
 
 #: mycodo_flask/templates/pages/function_options/pid_options/output_on_off_raise.html:11
 msgid ""
-"The maximum duration (in seconds) allowed for the Raise Output to be on "
-"for, per period. If an On duration is above this value, the Raise Output "
-"will turn on for this set duration. 0 is disabled."
+"The maximum duration (in seconds) allowed for the Raise Output to be on for, "
+"per period. If an On duration is above this value, the Raise Output will "
+"turn on for this set duration. 0 is disabled."
 msgstr ""
 
 #: mycodo_flask/templates/pages/function_options/pid_options/output_pwm_lower.html:5
 #: mycodo_flask/templates/pages/function_options/pid_options/output_pwm_raise.html:5
 #, python-format
 msgid ""
-"The minimum duty cycle (in %%). If a duty cycle is below this value, this"
-" is the value that will be used."
+"The minimum duty cycle (in %%). If a duty cycle is below this value, this is "
+"the value that will be used."
 msgstr "最小占空比（以 %%). 如果占空比低于此值，则这是将使用的值。"
 
 #: mycodo_flask/templates/pages/function_options/pid_options/output_pwm_lower.html:11
 #, python-format
 msgid ""
-"The maximum duty cycle (in %%). If a duty cycle is below this value, this"
-" is the value that will be used."
+"The maximum duty cycle (in %%). If a duty cycle is below this value, this is "
+"the value that will be used."
 msgstr "最大占空比（以 %%). 如果占空比低于此值，则这是将使用的值。"
 
 #: mycodo_flask/templates/pages/function_options/pid_options/output_pwm_raise.html:11
 #, python-format
 msgid ""
-"The maximum duty cycle (in %%). If a duty cycle is above this value, this"
-" is the value that will be used."
+"The maximum duty cycle (in %%). If a duty cycle is above this value, this is "
+"the value that will be used."
 msgstr "最大占空比（以 %%). 如果占空比高于此值，则这是将使用的值。"
 
 #: mycodo_flask/templates/pages/function_options/pid_options/output_value_lower.html:5
 #, fuzzy
 msgid ""
-"The minimum value required for the Lower Output to activate. If the value"
-" is below this value, the Lower Output will not turn on."
-msgstr "下限输出激活所需的最短持续时间（以秒为单位）。如果On持续时间低于此值，则Lower Output将不会打开。"
+"The minimum value required for the Lower Output to activate. If the value is "
+"below this value, the Lower Output will not turn on."
+msgstr ""
+"下限输出激活所需的最短持续时间（以秒为单位）。如果On持续时间低于此值，则"
+"Lower Output将不会打开。"
 
 #: mycodo_flask/templates/pages/function_options/pid_options/output_value_lower.html:11
 msgid ""
-"The maximum value allowed for the Lower Output to be on for, per period. "
-"If a value is above this value, the Lower Output will turn on for this "
-"amount. 0 is disabled."
+"The maximum value allowed for the Lower Output to be on for, per period. If "
+"a value is above this value, the Lower Output will turn on for this amount. "
+"0 is disabled."
 msgstr ""
 
 #: mycodo_flask/templates/pages/function_options/pid_options/output_value_raise.html:5
 #, fuzzy
 msgid ""
-"The minimum value required for the Raise Output to activate. If the value"
-" is below this value, the Raise Output will not turn on."
-msgstr "提升输出激活所需的最短持续时间（以秒为单位）。如果“开启”持续时间低于此值，则“提升输出”将不会打开。"
+"The minimum value required for the Raise Output to activate. If the value is "
+"below this value, the Raise Output will not turn on."
+msgstr ""
+"提升输出激活所需的最短持续时间（以秒为单位）。如果“开启”持续时间低于此值，则"
+"“提升输出”将不会打开。"
 
 #: mycodo_flask/templates/pages/function_options/pid_options/output_value_raise.html:11
 msgid ""
-"The maximum value allowed for the Raise Output to be on for, per period. "
-"If a value is above this value, the Raise Output will turn on for this "
-"amount. 0 is disabled."
+"The maximum value allowed for the Raise Output to be on for, per period. If "
+"a value is above this value, the Raise Output will turn on for this amount. "
+"0 is disabled."
 msgstr ""
 
 #: mycodo_flask/templates/pages/function_options/pid_options/output_volume_lower.html:5
 #, fuzzy
 msgid ""
-"The minimum volume required for the Lower Output to activate. If the "
-"volume is below this value, the Lower Output will not turn on."
-msgstr "下限输出激活所需的最短持续时间（以秒为单位）。如果On持续时间低于此值，则Lower Output将不会打开。"
+"The minimum volume required for the Lower Output to activate. If the volume "
+"is below this value, the Lower Output will not turn on."
+msgstr ""
+"下限输出激活所需的最短持续时间（以秒为单位）。如果On持续时间低于此值，则"
+"Lower Output将不会打开。"
 
 #: mycodo_flask/templates/pages/function_options/pid_options/output_volume_lower.html:11
 msgid ""
-"The maximum volume allowed for the Lower Output to be on for, per period."
-" If a volume is above this value, the Lower Output will turn on for this "
-"amount. 0 is disabled."
+"The maximum volume allowed for the Lower Output to be on for, per period. If "
+"a volume is above this value, the Lower Output will turn on for this amount. "
+"0 is disabled."
 msgstr ""
 
 #: mycodo_flask/templates/pages/function_options/pid_options/output_volume_raise.html:5
 #, fuzzy
 msgid ""
-"The minimum volume required for the Raise Output to activate. If the "
-"volume is below this value, the Raise Output will not turn on."
-msgstr "提升输出激活所需的最短持续时间（以秒为单位）。如果“开启”持续时间低于此值，则“提升输出”将不会打开。"
+"The minimum volume required for the Raise Output to activate. If the volume "
+"is below this value, the Raise Output will not turn on."
+msgstr ""
+"提升输出激活所需的最短持续时间（以秒为单位）。如果“开启”持续时间低于此值，则"
+"“提升输出”将不会打开。"
 
 #: mycodo_flask/templates/pages/function_options/pid_options/output_volume_raise.html:11
 msgid ""
-"The maximum volume allowed for the Raise Output to be on for, per period."
-" If a volume is above this value, the Raise Output will turn on for this "
-"amount. 0 is disabled."
+"The maximum volume allowed for the Raise Output to be on for, per period. If "
+"a volume is above this value, the Raise Output will turn on for this amount. "
+"0 is disabled."
 msgstr ""
 
 #: mycodo_flask/templates/pages/function_options/trigger_options/edge.html:24
@@ -5749,15 +5811,17 @@ msgstr "小于或等于持续时间"
 
 #: mycodo_flask/templates/pages/function_options/trigger_options/output.html:30
 msgid ""
-"(Optional) Set this to a specific duration of time if the conditional "
-"should trigger when the output On duration equals this amount"
-msgstr "（可选）如果条件应在输出开启持续时间等于此数量时触发，则将此值设置为特定的持续时间"
+"(Optional) Set this to a specific duration of time if the conditional should "
+"trigger when the output On duration equals this amount"
+msgstr ""
+"（可选）如果条件应在输出开启持续时间等于此数量时触发，则将此值设置为特定的持"
+"续时间"
 
 #: mycodo_flask/templates/pages/function_options/trigger_options/output_pwm.html:15
 msgid ""
-"The conditional is triggered when the measured condition is greater than "
-"or less than the set value, or the measurement timestamp is greater than "
-"the value of seconds"
+"The conditional is triggered when the measured condition is greater than or "
+"less than the set value, or the measurement timestamp is greater than the "
+"value of seconds"
 msgstr "当测量条件大于或小于设定值或测量时间戳大于秒值时触发条件"
 
 #: mycodo_flask/templates/pages/function_options/trigger_options/output_pwm.html:17
@@ -5779,8 +5843,8 @@ msgstr "要检查的输出的占空比"
 #: mycodo_flask/templates/pages/function_options/trigger_options/run_pwm_method.html:4
 #: mycodo_flask/templates/pages/method_options/build_cascade.html:10
 msgid ""
-"Run this duration method, using the output value to set the Duty Cycle of"
-" a PWM output"
+"Run this duration method, using the output value to set the Duty Cycle of a "
+"PWM output"
 msgstr "运行此持续时间方法，使用输出值设置PWM输出的占空比"
 
 #: mycodo_flask/templates/pages/function_options/trigger_options/run_pwm_method.html:15
@@ -5789,8 +5853,8 @@ msgstr "将占空比应用于此PWM输出"
 
 #: mycodo_flask/templates/pages/function_options/trigger_options/run_pwm_method.html:26
 msgid ""
-"The duration between calculating and setting the Duty Cycle of the the "
-"PWM Output"
+"The duration between calculating and setting the Duty Cycle of the the PWM "
+"Output"
 msgstr "计算和设置PWM输出的占空比之间的持续时间"
 
 #: mycodo_flask/templates/pages/function_options/trigger_options/sunrise_sunset.html:41
@@ -5836,9 +5900,9 @@ msgstr "在开始计时器之前等待的持续时间"
 
 #: mycodo_flask/templates/pages/method_options/build_cascade.html:3
 msgid ""
-"Combine output of multiple methods. All listed methods run in parallel "
-"and their outputs are multiplied. The combined method ends when one of "
-"cascaded method ends."
+"Combine output of multiple methods. All listed methods run in parallel and "
+"their outputs are multiplied. The combined method ends when one of cascaded "
+"method ends."
 msgstr ""
 
 #: mycodo_flask/templates/pages/method_options/build_daily.html:3
@@ -5846,15 +5910,19 @@ msgid ""
 "Define the setpoint over a period of time based on specific times of the "
 "day. This method will repeat daily. Start the first entry at midnight "
 "(00:00) if you wish to fill the entire day."
-msgstr "根据一天中的特定时间定义一段时间内的设定值。这种方法每天都会重复。如果您希望填写整天，请在午夜（00:00）开始第一个条目。"
+msgstr ""
+"根据一天中的特定时间定义一段时间内的设定值。这种方法每天都会重复。如果您希望"
+"填写整天，请在午夜（00:00）开始第一个条目。"
 
 #: mycodo_flask/templates/pages/method_options/build_daily.html:4
 #: mycodo_flask/templates/pages/method_options/build_date.html:4
 msgid ""
-"The new entry's start time may be equal to the last entry's end time, but"
-" it cannot overlap. The default setpoint for the PID will be used if "
-"there is any unaccounted time."
-msgstr "新条目的开始时间可能等于最后一个条目的结束时间，但不能重叠。如果有任何未计时的时间，将使用PID的默认设定值。"
+"The new entry's start time may be equal to the last entry's end time, but it "
+"cannot overlap. The default setpoint for the PID will be used if there is "
+"any unaccounted time."
+msgstr ""
+"新条目的开始时间可能等于最后一个条目的结束时间，但不能重叠。如果有任何未计时"
+"的时间，将使用PID的默认设定值。"
 
 #: mycodo_flask/templates/pages/method_options/build_daily_bezier.html:3
 msgid ""
@@ -5862,47 +5930,50 @@ msgid ""
 "unfamiliar with a Bezier curve, it is recommended you use the <a "
 "href=\"https://www.desmos.com/calculator/cahqdxeshd\" "
 "target=\"_blank\">graphical Bezier curve generator</a> and use the 8 "
-"variables it creates for 4 points (each a set of x and y). The x-axis "
-"start (x3) and end (x0) will be automatically stretched or skewed to fit "
-"within a 24-hour period and this method will repeat daily."
+"variables it creates for 4 points (each a set of x and y). The x-axis start "
+"(x3) and end (x0) will be automatically stretched or skewed to fit within a "
+"24-hour period and this method will repeat daily."
 msgstr ""
 "基于三次贝塞尔曲线定义一天中的设定值。如果不熟悉贝塞尔曲线，建议您使用<a "
-"href=\"https://www.desmos.com/calculator/cahqdxeshd\" "
-"target=\"_blank\">图形贝塞尔曲线生成器</a>并使用它为4个点创建的8个变量（每个变量都是一组x和y）。 "
-"x轴开始（x3）和结束（x0）将自动拉伸或倾斜以适应24小时内，此方法将每天重复。"
+"href=\"https://www.desmos.com/calculator/cahqdxeshd\" target=\"_blank\">图形"
+"贝塞尔曲线生成器</a>并使用它为4个点创建的8个变量（每个变量都是一组x和y）。 x"
+"轴开始（x3）和结束（x0）将自动拉伸或倾斜以适应24小时内，此方法将每天重复。"
 
 #: mycodo_flask/templates/pages/method_options/build_daily_sine.html:3
 msgid ""
-"Define the setpoint over the day based on a sinusoidal wave defined by y "
-"= [A * sin(B * x + C)] + D, where A is amplitude, B is frequency, C is "
-"the angle shift, and D is the y-axis shift. This method will repeat "
-"daily."
+"Define the setpoint over the day based on a sinusoidal wave defined by y = "
+"[A * sin(B * x + C)] + D, where A is amplitude, B is frequency, C is the "
+"angle shift, and D is the y-axis shift. This method will repeat daily."
 msgstr ""
-"基于由y = [A * sin（B * x + C）] + D定义的正弦波定义一天中的设定值，其中A是幅度，B是频率，C是角度偏移，D是y - "
-"轴移位。这种方法每天都会重复。"
+"基于由y = [A * sin（B * x + C）] + D定义的正弦波定义一天中的设定值，其中A是幅"
+"度，B是频率，C是角度偏移，D是y - 轴移位。这种方法每天都会重复。"
 
 #: mycodo_flask/templates/pages/method_options/build_date.html:3
-msgid "Define the setpoint over a period of time based on specific times/dates."
+msgid ""
+"Define the setpoint over a period of time based on specific times/dates."
 msgstr "根据特定时间/日期定义一段时间内的设定值。"
 
 #: mycodo_flask/templates/pages/method_options/build_duration.html:9
 msgid ""
-"Define the setpoint over a period of time, based on specific durations of"
-" time."
+"Define the setpoint over a period of time, based on specific durations of "
+"time."
 msgstr "根据特定的持续时间，在一段时间内定义设定值。"
 
 #: mycodo_flask/templates/pages/method_options/build_duration.html:10
 msgid ""
-"Duration here is defined as the amount of time after the previous "
-"duration. If this is the first duration added, this will be the beginning"
-" of the method. If this is not the first duration added, it will execute "
-"after the last duration already in the method."
-msgstr "此处的持续时间定义为上一个持续时间之后的时间量。如果这是第一个添加的持续时间，这将是方法的开头。如果这不是添加的第一个持续时间，它将在方法中已经存在的最后一个持续时间之后执行。"
+"Duration here is defined as the amount of time after the previous duration. "
+"If this is the first duration added, this will be the beginning of the "
+"method. If this is not the first duration added, it will execute after the "
+"last duration already in the method."
+msgstr ""
+"此处的持续时间定义为上一个持续时间之后的时间量。如果这是第一个添加的持续时"
+"间，这将是方法的开头。如果这不是添加的第一个持续时间，它将在方法中已经存在的"
+"最后一个持续时间之后执行。"
 
 #: mycodo_flask/templates/pages/method_options/build_duration.html:39
 msgid ""
-"Use the following options to instruct the method to restart when it "
-"reaches the end."
+"Use the following options to instruct the method to restart when it reaches "
+"the end."
 msgstr "使用以下选项指示方法在到达结束时重新启动。"
 
 #: mycodo_flask/templates/pages/method_options/build_duration.html:40
@@ -5911,8 +5982,8 @@ msgstr "如果您不希望重复此方法，请不要使用此选项。"
 
 #: mycodo_flask/templates/pages/method_options/build_duration.html:41
 msgid ""
-"You may enter a duration (seconds) that the method will end after, "
-"otherwise leave blank to repeat forever."
+"You may enter a duration (seconds) that the method will end after, otherwise "
+"leave blank to repeat forever."
 msgstr "您可以输入方法将结束的持续时间（秒），否则留空以永久重复。"
 
 #: mycodo_flask/templates/settings/action.html:11
@@ -6014,8 +6085,7 @@ msgstr "设置的Pyro连接（客户守护程序通信）的超时时间（秒�
 
 #: mycodo_flask/templates/settings/general.html:153
 msgid ""
-"Enable Daemon debug logging for diagnosing issues. Requires Daemon "
-"restart."
+"Enable Daemon debug logging for diagnosing issues. Requires Daemon restart."
 msgstr "启用后台程序的调试日志记录来诊断问题。需要守护进程重新启动。"
 
 #: mycodo_flask/templates/settings/general.html:164
@@ -6032,8 +6102,7 @@ msgstr "检查以防止成功警报消息显示在页面顶部。"
 
 #: mycodo_flask/templates/settings/general.html:186
 msgid ""
-"Check to prevent Info alert messages from appearing at the top of the "
-"page."
+"Check to prevent Info alert messages from appearing at the top of the page."
 msgstr "检查以防止信息警报消息出现在页面顶部。"
 
 #: mycodo_flask/templates/settings/general.html:197
@@ -6061,8 +6130,8 @@ msgstr "网格单元的heigth，以像素为单位。"
 
 #: mycodo_flask/templates/settings/general.html:294
 msgid ""
-"The IP address to test if there is an active internet connection required"
-" to allow upgrading."
+"The IP address to test if there is an active internet connection required to "
+"allow upgrading."
 msgstr "IP地址，以测试是否有允许升级需要一个有效的互联网连接。"
 
 #: mycodo_flask/templates/settings/general.html:300
@@ -6280,7 +6349,7 @@ msgid "Dashboard with ID %(id)s successfully added"
 msgstr "用ID %(id)s 信息中心s成功加入"
 
 #: mycodo_flask/utils/utils_dashboard.py:248
-#, python-brace-format, python-format
+#, python-format, python-brace-format
 msgid "{dev} with ID %(id)s successfully added"
 msgstr "已成功添加ID为 %(id)s 的{dev}"
 
@@ -6360,9 +6429,11 @@ msgstr "错误：X0必须大于X3。"
 #: mycodo_flask/utils/utils_method.py:263
 #, python-format
 msgid ""
-"The new entry start time (%(st)s) cannot overlap the last entry's end "
-"time (%(et)s). Note: They may be the same time."
-msgstr "新的条目开始时间 (%(st)s) 不能与最后一个条目的结束时间 (%(et)s) 重叠。注意：它们可能是同一时间。"
+"The new entry start time (%(st)s) cannot overlap the last entry's end time "
+"(%(et)s). Note: They may be the same time."
+msgstr ""
+"新的条目开始时间 (%(st)s) 不能与最后一个条目的结束时间 (%(et)s) 重叠。注意："
+"它们可能是同一时间。"
 
 #: mycodo_flask/utils/utils_method.py:308
 #: mycodo_flask/utils/utils_method.py:312
@@ -6382,8 +6453,8 @@ msgstr "为 %(sec)s 秒增加了方法的持续时间"
 #: mycodo_flask/utils/utils_method.py:386
 #, python-format
 msgid ""
-"The entry start time (%(st)s) cannot overlap the previous entry's end "
-"time (%(et)s)"
+"The entry start time (%(st)s) cannot overlap the previous entry's end time "
+"(%(et)s)"
 msgstr "进入开始时间 (%(st)s) 不能与前一个条目的结束时间重叠 (%(et)s)"
 
 #: mycodo_flask/utils/utils_method.py:396
@@ -6413,8 +6484,7 @@ msgstr "%(err)s"
 #: mycodo_flask/utils/utils_pid.py:369
 #, fuzzy
 msgid ""
-"Cannot activate PID controller if the associated Input controller is "
-"inactive"
+"Cannot activate PID controller if the associated Input controller is inactive"
 msgstr "如果相关的传感器控制器处于非活动状态，则无法激活PID控"
 
 #: mycodo_flask/utils/utils_pid.py:376
@@ -6494,8 +6564,7 @@ msgstr "警报设置"
 #: mycodo_flask/utils/utils_settings.py:2180
 #, python-format
 msgid ""
-"Test email sent to %(recip)s. Check your inbox to see if it was "
-"successful."
+"Test email sent to %(recip)s. Check your inbox to see if it was successful."
 msgstr "测试发送给 %(recip)s 的电子邮件。检查收件箱是否成功。"
 
 #: mycodo_flask/utils/utils_settings.py:2377
@@ -6937,8 +7006,7 @@ msgstr "查看统计信息"
 
 #: widgets/widget_output_pwm_slider.py:104
 msgid ""
-"Invert the output status. Enable if the Invert Signal output option is "
-"set."
+"Invert the output status. Enable if the Invert Signal output option is set."
 msgstr ""
 
 #: widgets/widget_pid.py:228
@@ -6988,4 +7056,3 @@ msgstr ""
 #: widgets/widget_python_code.py:212
 msgid "Python code to execute every dashboard/widget refresh"
 msgstr ""
-
