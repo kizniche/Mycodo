@@ -192,8 +192,16 @@ case "${1:-''}" in
             adduser mycodo gpio
         fi
 
-        usermod -aG mycodo $USER
-        usermod -aG $USER mycodo
+        # Add the user who ran the install to the mycodo group, and mycodo to theirs.
+        # logname works through nested sudo. It's empty when run from the web interface.
+        INSTALL_USER=$(logname 2>/dev/null)
+        if [ -z "${INSTALL_USER}" ]; then
+            INSTALL_USER="${SUDO_USER}"
+        fi
+        if [ -n "${INSTALL_USER}" ] && [ "${INSTALL_USER}" != "root" ] && id "${INSTALL_USER}" > /dev/null 2>&1; then
+            usermod -aG mycodo "${INSTALL_USER}"
+            usermod -aG "${INSTALL_USER}" mycodo
+        fi
     ;;
     'generate-widget-html')
         printf "\n#### Generating widget HTML files\n"
