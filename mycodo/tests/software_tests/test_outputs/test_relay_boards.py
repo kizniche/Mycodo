@@ -1,24 +1,13 @@
 # coding=utf-8
 """Tests for relay board Outputs, with the boards mocked."""
-import logging
-
-import mock
-
 from mycodo.outputs.on_off_piplates_relayplate import OutputModule as PiPlatesRelay
 from mycodo.outputs.on_off_sparkfun_board_4_relays import OutputModule as SparkFunRelay
+from mycodo.tests.software_tests.hardware import make_module
 
 
 def make_output(module_class, **attributes):
-    """Build an Output without its database setup, as if initialize() had run."""
-    output = module_class.__new__(module_class)
-    output.logger = logging.getLogger(__name__)
-    output.device = mock.MagicMock()
-    output.output_setup = True
-    output.output_states = {}
-    output.running = True
-    for name, value in attributes.items():
-        setattr(output, name, value)
-    return output
+    """Build an Output as if initialize() had run."""
+    return make_module(module_class, output_setup=True, output_states={}, **attributes)
 
 
 def piplates_relay(on_state, state_shutdown):
