@@ -1,5 +1,5 @@
 # Mycodo base
-alembic==1.18.4
+alembic==1.20.1
 argparse==1.4.0
 bcrypt==5.0.0
 distro==1.9.0
