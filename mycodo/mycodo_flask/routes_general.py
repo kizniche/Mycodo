@@ -156,10 +156,22 @@ def send_note_attachment(filename):
     abort(404)
 
 
+def send_file_in_directory(directory, filename, **kwargs):
+    """Send a file only if it resolves to a file inside directory, else None."""
+    path_file = os.path.realpath(os.path.join(directory, filename))
+    if path_file.startswith(os.path.realpath(directory) + os.sep) and os.path.isfile(path_file):
+        return send_file(path_file, **kwargs)
+    return None
+
+
 @blueprint.route('/camera/<unique_id>/<img_type>/<filename>')
 @flask_login.login_required
 def camera_img_return_path(unique_id, img_type, filename):
     """Return an image from stills or time-lapses."""
+    # Silent: the widget requests images repeatedly, so don't queue a message each time
+    if not utils_general.user_has_permission('view_camera', silent=True):
+        abort(403)
+
     if img_type not in ['still', 'video', 'timelapse']:
         return "img_type not still, video, or timelapse"
 
@@ -169,75 +181,42 @@ def camera_img_return_path(unique_id, img_type, filename):
         CustomController.unique_id == unique_id).first()
 
     if camera:
-        camera_path = assure_path_exists(
-            os.path.join(PATH_CAMERAS, camera.unique_id))
-        if img_type == 'still':
-            if camera.path_still:
-                path = camera.path_still
-            else:
-                path = os.path.join(camera_path, img_type)
-        elif img_type == 'timelapse':
-            if camera.path_timelapse:
-                path = camera.path_timelapse
-            else:
-                path = os.path.join(camera_path, img_type)
-        else:
+        device_id = camera.unique_id
+        custom_paths = {'still': camera.path_still, 'timelapse': camera.path_timelapse}
+        if img_type not in custom_paths:
             return "Unknown Image Type"
-
-        path_file = os.path.join(path, filename)
-        if os.path.isfile(path_file) and os.path.realpath(path_file).startswith(os.path.realpath(path) + os.sep):
-            return send_file(path_file, mimetype='image/jpeg')
-
-        path_file = f"/tmp/{filename}"
-        if os.path.exists(path_file) and os.path.realpath(path_file).startswith("/tmp" + os.sep):
-            return send_file(path_file, mimetype='image/jpeg')
-
     elif function:
+        device_id = function.unique_id
         try:
             custom_options = json.loads(function.custom_options)
         except:
             custom_options = {}
+        custom_paths = {
+            each_type: custom_options.get(f'custom_path_{each_type}')
+            for each_type in ['still', 'video', 'timelapse']}
+    else:
+        return "Image not found"
 
-        camera_path = assure_path_exists(
-            os.path.join(PATH_CAMERAS, function.unique_id))
+    if custom_paths[img_type]:
+        path = custom_paths[img_type]
+    else:
+        path = os.path.join(
+            assure_path_exists(os.path.join(PATH_CAMERAS, device_id)), img_type)
 
-        if img_type == 'still':
-            if ('custom_path_still' in custom_options and
-                    custom_options['custom_path_still']):
-                path = custom_options['custom_path_still']
-            else:
-                path = os.path.join(camera_path, img_type)
-        elif img_type == 'video':
-            if ('custom_path_video' in custom_options and
-                    custom_options['custom_path_video']):
-                path = custom_options['custom_path_video']
-            else:
-                path = os.path.join(camera_path, img_type)
-        elif img_type == 'timelapse':
-            if ('custom_path_timelapse' in custom_options and
-                    custom_options['custom_path_timelapse']):
-                path = custom_options['custom_path_timelapse']
-            else:
-                path = os.path.join(camera_path, img_type)
-        else:
-            return "Unknown Image Type"
+    if img_type == 'video':
+        send_kwargs = {'download_name': filename}
+    else:
+        send_kwargs = {'mimetype': 'image/jpeg'}
 
-        path_file = os.path.join(path, filename)
-        if os.path.isfile(path_file) and os.path.realpath(path_file).startswith(os.path.realpath(path) + os.sep):
-            if img_type == 'video':
-                return send_file(path_file, download_name=filename)
-            else:
-                return send_file(path_file, mimetype='image/jpeg')
+    response = send_file_in_directory(path, filename, **send_kwargs)
 
-        path_file = f"/tmp/{filename}"
-        if (os.path.exists(path_file) and
-                os.path.realpath(path_file).startswith("/tmp" + os.sep)):
-            if img_type == 'video':
-                return send_file(path_file, download_name=filename)
-            else:
-                return send_file(path_file, mimetype='image/jpeg')
+    # "Acquire Image (and save temporary file)" saves only this file to /tmp
+    if response is None and filename == f'{device_id}_tmp.jpg':
+        response = send_file_in_directory('/tmp', filename, **send_kwargs)
 
-    return "Image not found"
+    if response is None:
+        return "Image not found"
+    return response
 
 
 def gen(camera):

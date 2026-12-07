@@ -579,6 +579,9 @@ class ProdConfig(object):
 
     WTF_CSRF_TIME_LIMIT = 60 * 60 * 24 * 7  # 1 week expiration
     REMEMBER_COOKIE_DURATION = timedelta(days=90)
+    # Browsers don't send the login cookies with requests from other websites
+    SESSION_COOKIE_SAMESITE = 'Lax'
+    REMEMBER_COOKIE_SAMESITE = 'Lax'
     SESSION_TYPE = "filesystem"
 
     # Ensure file containing the Flask secret_key exists
