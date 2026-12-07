@@ -34,7 +34,7 @@ ROLES = ('admin', 'monitor', 'guest', 'kiosk')
 PUBLIC = {
     '/api/', '/api/swagger.json', '/create_admin', '/favicon.png', '/forgot_password',
     '/login', '/login_keypad', '/login_keypad_code/', '/login_keypad_code/<code>',
-    '/login_password', '/logout', '/newremote/', '/remote_login', '/reset_password',
+    '/login_password', '/logout', '/reset_password',
     '/robots.txt', '/static/<path:filename>', '/swaggerui/<path:filename>',
 }
 
@@ -57,8 +57,6 @@ NOT_ALLOWED = {
     '/energy_usage_outputs': {'guest'},
     '/info': {'guest'},
     '/logview': {'guest', 'kiosk'},
-    '/remote/input': {'monitor', 'guest', 'kiosk'},
-    '/remote/setup': {'monitor', 'guest', 'kiosk'},
     '/settings/action': {'guest', 'kiosk'},
     '/settings/alerts': {'guest', 'kiosk'},
     '/settings/diagnostic': {'guest', 'kiosk'},

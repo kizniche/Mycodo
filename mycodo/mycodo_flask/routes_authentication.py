@@ -8,7 +8,7 @@ import socket
 import time
 
 import flask_login
-from flask import (flash, jsonify, make_response, redirect, render_template,
+from flask import (flash, make_response, redirect, render_template,
                    request, session, url_for)
 from flask.blueprints import Blueprint
 from flask_babel import gettext
@@ -383,62 +383,6 @@ def logout():
 
     flash(gettext("Successfully logged out"), 'success')
     return response
-
-
-@blueprint.route('/newremote/')
-def newremote():
-    """Verify authentication as a client computer to the remote admin."""
-    username = request.args.get('user')
-    pass_word = request.args.get('passw')
-
-    user = User.query.filter(
-        User.name == username).first()
-
-    if user:
-        if User().check_password(
-                pass_word, user.password_hash) == user.password_hash:
-            try:
-                with open('/opt/Mycodo/mycodo/mycodo_flask/ssl_certs/cert.pem', 'r') as cert:
-                    certificate_data = cert.read()
-            except Exception:
-                certificate_data = None
-            return jsonify(status=0,
-                           error_msg=None,
-                           hash=str(user.password_hash),
-                           certificate=certificate_data)
-    return jsonify(status=1,
-                   error_msg="Unable to authenticate with user and password.",
-                   hash=None,
-                   certificate=None)
-
-
-@blueprint.route('/remote_login', methods=('GET', 'POST'))
-def remote_admin_login():
-    """Authenticate Remote Admin login."""
-    password_hash = request.form.get('password_hash', None)
-    username = request.form.get('username', None)
-
-    if username and password_hash:
-        user = User.query.filter(
-            func.lower(User.name) == username).first()
-    else:
-        user = None
-
-    if user and str(user.password_hash) == str(password_hash):
-        login_user = User()
-        login_user.id = user.id
-        login_user.name = user.name
-        flask_login.login_user(login_user, remember=False)
-        return "Logged in via Remote Admin"
-    else:
-        return "ERROR"
-
-
-@blueprint.route('/auth/')
-@flask_login.login_required
-def remote_auth():
-    """Checks authentication for remote admin."""
-    return "authenticated"
 
 
 def admin_exists():

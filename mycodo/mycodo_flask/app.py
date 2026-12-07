@@ -24,7 +24,7 @@ from mycodo.mycodo_flask import (routes_admin, routes_authentication,
                                  routes_dashboard, routes_function,
                                  routes_general, routes_input, routes_method,
                                  routes_output, routes_page,
-                                 routes_password_reset, routes_remote_admin,
+                                 routes_password_reset,
                                  routes_settings, routes_static)
 from mycodo.mycodo_flask.api import api_blueprint, init_api
 from mycodo.mycodo_flask.extensions import db
@@ -87,10 +87,7 @@ def limit_login_forms(app):
     """
     limiter = app.extensions['mycodo_limiter']
     for endpoint, methods in (('routes_authentication.login_password', ['POST']),
-                              ('routes_authentication.login_keypad_code', None),
-                              # Remote Admin checks a password or password hash
-                              ('routes_authentication.newremote', None),
-                              ('routes_authentication.remote_admin_login', ['POST'])):
+                              ('routes_authentication.login_keypad_code', None)):
         app.view_functions[endpoint] = limiter.limit(
             "20 per 5 minutes", methods=methods)(app.view_functions[endpoint])
 
@@ -146,7 +143,6 @@ def register_blueprints(app):
     app.register_blueprint(routes_method.blueprint)  # register method views
     app.register_blueprint(routes_output.blueprint)  # register output views
     app.register_blueprint(routes_page.blueprint)  # register page views
-    app.register_blueprint(routes_remote_admin.blueprint)  # register remote admin views
     app.register_blueprint(routes_settings.blueprint)  # register settings views
     app.register_blueprint(routes_static.blueprint)  # register static routes
 

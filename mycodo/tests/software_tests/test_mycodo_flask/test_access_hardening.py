@@ -123,9 +123,7 @@ class RateLimitedConfig(TestConfig):
 
 @pytest.mark.parametrize('method, url, data', [
     ('POST', '/login_password', {'mycodo_username': 'admin', 'mycodo_password': 'wrong'}),
-    # Remote Admin checks a password (newremote) or a password hash (remote_login)
-    ('GET', '/newremote/?user=admin&passw=wrong', None),
-    ('POST', '/remote_login', {'username': 'admin', 'password_hash': 'wrong'}),
+    ('GET', '/login_keypad_code/1234', None),
 ])
 def test_login_form_is_rate_limited(method, url, data):
     app = create_app(config=RateLimitedConfig)
