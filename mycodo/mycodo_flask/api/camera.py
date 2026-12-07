@@ -94,7 +94,7 @@ class CameraGetLastImage(Resource):
          time_lapse_imgs) = utils_general.get_camera_image_info()
 
         camera_path = assure_path_exists(
-            os.path.join(PATH_CAMERAS, unique_id))
+            os.path.join(PATH_CAMERAS, camera.unique_id))
 
         path = ""
         filename = ""
@@ -113,16 +113,11 @@ class CameraGetLastImage(Resource):
         else:
             abort(422, custom=f'Unknown image type: {img_type}')
 
-        if path and os.path.isdir(path):
-            files = (files for files in os.listdir(path)
-                     if os.path.isfile(os.path.join(path, files)))
-        else:
-            files = []
-
         try:
-            if filename and filename in files:
-                path_file = os.path.join(path, filename)
-                if os.path.realpath(path_file).startswith(os.path.realpath(path) + os.sep):
+            if filename and path:
+                path_file = os.path.realpath(os.path.join(path, filename))
+                if (path_file.startswith(os.path.realpath(path) + os.sep) and
+                        os.path.isfile(path_file)):
                     return send_file(path_file, mimetype='image/jpeg')
 
             return abort(500)

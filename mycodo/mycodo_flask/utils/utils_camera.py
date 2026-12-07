@@ -281,21 +281,17 @@ def camera_timelapse_video(form_camera):
                 video_path, "Video_{name}_{ts}.mp4".format(
                     name=form_camera.timelapse_image_set.data, ts=timestamp))
 
-            cmd =  "/usr/bin/ffmpeg " \
-                   "-f image2 " \
-                   "-r {fps} " \
-                   "-i {path}/{seq}-%05d.jpg " \
-                   "-vcodec {codec} " \
-                   "-y {save}".format(
-                        seq=form_camera.timelapse_image_set.data,
-                        fps=form_camera.timelapse_fps.data,
-                        path=timelapse_path,
-                        codec=form_camera.timelapse_codec.data,
-                        save=path_file)
-            subprocess.Popen(cmd, shell=True)
+            cmd = [
+                "/usr/bin/ffmpeg",
+                "-f", "image2",
+                "-r", str(form_camera.timelapse_fps.data),
+                "-i", f"{timelapse_path}/{form_camera.timelapse_image_set.data}-%05d.jpg",
+                "-vcodec", form_camera.timelapse_codec.data,
+                "-y", path_file]
+            subprocess.Popen(cmd)
             messages["success"].append(
                 "The time-lapse video is being generated in the background with the command: {}."
-                " The video will be saved at {}".format(cmd, path_file))
+                " The video will be saved at {}".format(" ".join(cmd), path_file))
         except Exception as except_msg:
             messages["error"].append(except_msg)
 

@@ -46,6 +46,8 @@ def camera_img_acquire(image_type, camera_unique_id, max_age):
     """Capture an image and return the filename."""
     if not current_user.is_authenticated:
         return "You are not logged in and cannot access this endpoint"
+    if not utils_general.user_has_permission('view_camera', silent=True):
+        return Response('["Your permissions do not allow viewing cameras"]', mimetype='text/json')
 
     if image_type == 'new':
         tmp_filename = None
@@ -97,6 +99,8 @@ def camera_img_latest_timelapse(camera_unique_id, max_age):
     """Return the latest timelapse image information."""
     if not current_user.is_authenticated:
         return "You are not logged in and cannot access this endpoint"
+    if not utils_general.user_has_permission('view_camera', silent=True):
+        return Response('["Your permissions do not allow viewing cameras"]', mimetype='text/json')
 
     camera = Camera.query.filter(
         Camera.unique_id == camera_unique_id).first()
