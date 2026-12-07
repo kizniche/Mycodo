@@ -204,7 +204,6 @@ class InputModule(AbstractInput):
                 self.weather_time_dict["amount"] = int(self.weather_time.split("hour")[1])
                 self.api_url = "{base}&exclude=current,minutely,daily,alerts".format(base=base_url)
 
-            self.logger.debug("URL: {}".format(self.api_url.replace(self.api_key, "***")))
             self.logger.debug("Time Dict: {}".format(self.weather_time_dict))
 
     def get_measurement(self):

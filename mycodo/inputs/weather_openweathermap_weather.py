@@ -97,7 +97,6 @@ class InputModule(AbstractInput):
         if self.api_key and self.city:
             self.api_url = "https://api.openweathermap.org/data/2.5/weather?appid={key}&units=metric&q={city}".format(
                 key=self.api_key, city=self.city)
-            self.logger.debug("URL: {}".format(self.api_url.replace(self.api_key, "***")))
 
     def get_measurement(self):
         """Gets the weather data."""
