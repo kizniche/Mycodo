@@ -176,7 +176,7 @@ OUTPUT_INFORMATION = {
     'options_disabled': ['interface'],
 
     'dependencies_module': [
-        ('pip-pypi', 'pylint', 'pylint==3.0.1')
+        ('pip-pypi', 'pylint', 'pylint')
     ],
 
     'interfaces': ['PYTHON'],

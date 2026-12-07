@@ -42,7 +42,7 @@ INPUT_INFORMATION = {
 
     'dependencies_module': [
         ('internal', 'file-exists /opt/Mycodo/pigpio_installed', 'pigpio'),
-        ('pip-pypi', 'pigpio', 'pigpio==1.78')
+        ('pip-pypi', 'pigpio', 'pigpio')
     ],
 
     'interfaces': ['GPIO'],

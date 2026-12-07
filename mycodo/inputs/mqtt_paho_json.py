@@ -57,8 +57,8 @@ INPUT_INFORMATION = {
     'interfaces': ['Mycodo'],
 
     'dependencies_module': [
-        ('pip-pypi', 'paho', 'paho-mqtt==1.5.1'),
-        ('pip-pypi', 'jmespath', 'jmespath==0.10.0')
+        ('pip-pypi', 'paho', 'paho-mqtt'),
+        ('pip-pypi', 'jmespath', 'jmespath')
     ],
 
     'custom_options': [

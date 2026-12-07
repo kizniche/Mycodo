@@ -42,7 +42,7 @@ INPUT_INFORMATION = {
     'options_disabled': ['interface'],
 
     'dependencies_module': [
-        ('pip-pypi', 'adafruit_mcp3xxx', 'adafruit-circuitpython-mcp3xxx==1.4.11')
+        ('pip-pypi', 'adafruit_mcp3xxx', 'adafruit-circuitpython-mcp3xxx')
     ],
 
     'interfaces': ['UART'],

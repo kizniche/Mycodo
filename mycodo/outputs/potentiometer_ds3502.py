@@ -46,7 +46,7 @@ OUTPUT_INFORMATION = {
     'options_disabled': ['interface'],
 
     'dependencies_module': [
-        ('pip-pypi', 'usb.core', 'pyusb==1.1.1'),
+        ('pip-pypi', 'usb.core', 'pyusb'),
         ('pip-pypi', 'adafruit_extended_bus', 'Adafruit_Extended_Bus'),
         ('pip-pypi', 'adafruit_ds3502', 'adafruit-circuitpython-ds3502')
     ],

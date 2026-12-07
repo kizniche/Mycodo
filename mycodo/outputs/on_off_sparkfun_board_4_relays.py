@@ -52,7 +52,7 @@ OUTPUT_INFORMATION = {
     'options_disabled': ['interface'],
 
     'dependencies_module': [
-        ('pip-pypi', 'qwiic_relay', 'sparkfun-qwiic-relay==0.0.2')
+        ('pip-pypi', 'qwiic_relay', 'sparkfun-qwiic-relay')
     ],
 
     'interfaces': ['I2C'],

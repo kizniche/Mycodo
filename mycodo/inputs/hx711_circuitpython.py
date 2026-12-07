@@ -153,8 +153,8 @@ INPUT_INFORMATION = {
 
     'dependencies_module': [
         ('apt', 'libgpiod-dev', 'libgpiod-dev'),
-        ('pip-pypi', 'usb.core', 'pyusb==1.1.1'),
-        ('pip-pypi', 'adafruit_hx711', 'adafruit-circuitpython-hx711==1.1.0')
+        ('pip-pypi', 'usb.core', 'pyusb'),
+        ('pip-pypi', 'adafruit_hx711', 'adafruit-circuitpython-hx711')
     ],
 
     'interfaces': ['GPIO'],

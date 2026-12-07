@@ -150,8 +150,8 @@ INPUT_INFORMATION = {
     'options_disabled': ['interface'],
 
     'dependencies_module': [
-        ('pip-pypi', 'bme680', 'bme680==1.0.5'),
-        ('pip-pypi', 'smbus2', 'smbus2==0.4.1')
+        ('pip-pypi', 'bme680', 'bme680'),
+        ('pip-pypi', 'smbus2', 'smbus2')
     ],
 
     'interfaces': ['I2C'],

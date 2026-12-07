@@ -62,7 +62,7 @@ INPUT_INFORMATION = {
     ],
 
     'dependencies_module': [
-        ('pip-pypi', 'as7262', 'as7262==0.1.0'),
+        ('pip-pypi', 'as7262', 'as7262'),
     ],
 
     'interfaces': ['I2C'],

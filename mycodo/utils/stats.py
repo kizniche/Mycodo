@@ -11,8 +11,6 @@ from collections import OrderedDict
 import distro
 import geocoder
 import requests
-from influxdb import InfluxDBClient
-from influxdb.exceptions import InfluxDBServerError
 
 from mycodo.config import ID_FILE
 from mycodo.config import INSTALL_DIRECTORY
@@ -40,6 +38,53 @@ logger = logging.getLogger("mycodo.stats")
 #
 # Anonymous usage statistics collection and transmission
 #
+
+def escape_name(text):
+    """Escape a measurement name or tag value for InfluxDB line protocol."""
+    return (str(text).replace('\\', '\\\\').replace(' ', '\\ ')
+            .replace(',', '\\,').replace('=', '\\=').replace('\n', '\\n'))
+
+
+def field_value(value):
+    """Format a field value for InfluxDB line protocol."""
+    if isinstance(value, bool):
+        return 'true' if value else 'false'
+    if isinstance(value, int):
+        return f'{value}i'
+    if isinstance(value, float):
+        return repr(value)
+    escaped = str(value).replace('\\', '\\\\').replace('"', '\\"').replace('\n', '\\n')
+    return f'"{escaped}"'
+
+
+def stats_line_protocol(points):
+    """The points from add_stat_dict() as InfluxDB line protocol, as the influxdb package wrote them."""
+    lines = []
+    for point in points:
+        tags = ''.join(f',{escape_name(key)}={escape_name(value)}'
+                       for key, value in sorted(point['tags'].items()) if value != '')
+        fields = ','.join(f'{escape_name(key)}={field_value(value)}'
+                          for key, value in sorted(point['fields'].items()))
+        lines.append(f"{escape_name(point['measurement'])}{tags} {fields}")
+    return ''.join(f'{line}\n' for line in lines)
+
+
+def write_stats(points):
+    """Send the points to the stats server (InfluxDB 1.x write API)."""
+    response = requests.post(
+        f'http://{STATS_HOST}:{STATS_PORT}/write',
+        params={'db': STATS_DATABASE},
+        data=stats_line_protocol(points).encode('utf-8'),
+        headers={'Content-Type': 'application/octet-stream'},
+        auth=(STATS_USER, STATS_PASSWORD),
+        timeout=10)
+    if response.status_code != 204:
+        raise StatsServerError(f'{response.status_code} {response.text[:200]}')
+
+
+class StatsServerError(Exception):
+    """The stats server refused the write."""
+
 
 def add_stat_dict(stats_dict, anonymous_id, measurement, value):
     """Format statistics data for entry into Influxdb database."""
@@ -236,7 +281,6 @@ def send_anonymous_stats(start_time):
         add_update_csv(csv_file, 'stat', current_stat['stat'] + 5)
     """
     try:
-        client = InfluxDBClient(STATS_HOST, STATS_PORT, STATS_USER, STATS_PASSWORD, STATS_DATABASE)
         # Prepare stats before sending
         uptime = (time.time() - start_time) / 86400.0  # Days
         add_update_csv(STATS_CSV, 'uptime', uptime)
@@ -306,15 +350,15 @@ def send_anonymous_stats(start_time):
                                                     each_value)
 
         # Send stats to secure, remote influxdb server (only write permission)
-        client.write_points(formatted_stat_dict)
+        write_stats(formatted_stat_dict)
         logger.debug("Sent anonymous usage statistics")
         return 0
-    except requests.ConnectionError:
+    except (requests.ConnectionError, requests.Timeout):
         logger.debug("Could not send anonymous usage statistics: Connection "
                      "timed out (expected if there's no internet or the "
                      "server is down)")
-    except InfluxDBServerError as except_msg:
-        logger.error("Statistics: InfluxDB server error: {}".format(except_msg['error']))
+    except StatsServerError as except_msg:
+        logger.error("Statistics: InfluxDB server error: {}".format(except_msg))
     except Exception as except_msg:
         logger.exception(
             "Could not send anonymous usage statistics: {err}".format(

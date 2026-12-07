@@ -43,7 +43,7 @@ INPUT_INFORMATION = {
     ],
 
     'dependencies_module': [
-        ('pip-pypi', 'psutil', 'psutil==5.9.4')
+        ('pip-pypi', 'psutil', 'psutil')
     ],
 
     'custom_options': [

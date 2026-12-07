@@ -25,7 +25,13 @@ case "${1}" in
             printf "\n## Error: Virtualenv doesn't exist. Creating...\n"
             /bin/bash "${INSTALL_DIRECTORY}"/mycodo/scripts/upgrade_commands.sh setup-virtualenv
         fi
-        "${INSTALL_DIRECTORY}"/env/bin/python -m pip install --upgrade "${2}"
+        if [[ "${2}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*(\[[^]]*\])?$ ]] && [ -f "${INSTALL_DIRECTORY}"/install/constraints.txt ]; then
+            # A package name only: install the version in install/constraints.txt
+            "${INSTALL_DIRECTORY}"/env/bin/python -m pip install --upgrade -c "${INSTALL_DIRECTORY}"/install/constraints.txt "${2}"
+        else
+            # A pinned version, URL or path (e.g. from a custom module): install it as given
+            "${INSTALL_DIRECTORY}"/env/bin/python -m pip install --upgrade "${2}"
+        fi
     ;;
     'internal')
         case "${2}" in

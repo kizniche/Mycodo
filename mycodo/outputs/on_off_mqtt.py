@@ -38,7 +38,7 @@ OUTPUT_INFORMATION = {
     'message': 'Publish "on" or "off" (or any other strings of your choosing) to an MQTT server.',
 
     'dependencies_module': [
-        ('pip-pypi', 'paho', 'paho-mqtt==1.5.1')
+        ('pip-pypi', 'paho', 'paho-mqtt')
     ],
 
     'options_enabled': [

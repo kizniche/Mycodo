@@ -73,10 +73,10 @@ INPUT_INFORMATION = {
     'options_disabled': ['interface'],
 
     'dependencies_module': [
-        ('pip-pypi', 'psutil', 'psutil==5.9.4'),
+        ('pip-pypi', 'psutil', 'psutil'),
         ('apt', 'bluez', 'bluez'),
         ('apt', 'bluez-hcidump', 'bluez-hcidump'),
-        ('pip-pypi', 'ruuvitag_sensor', 'ruuvitag-sensor==2.0.0')
+        ('pip-pypi', 'ruuvitag_sensor', 'ruuvitag-sensor')
     ],
 
     'interfaces': ['BT'],

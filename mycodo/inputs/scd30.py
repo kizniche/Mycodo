@@ -58,7 +58,7 @@ INPUT_INFORMATION = {
     'options_disabled': ['interface'],
 
     'dependencies_module': [
-        ('pip-pypi', 'scd30_i2c', 'scd30-i2c==0.0.6')
+        ('pip-pypi', 'scd30_i2c', 'scd30-i2c')
     ],
 
     'interfaces': ['I2C'],

@@ -28,6 +28,7 @@ from mycodo.utils.actions import parse_action_information
 from mycodo.utils.functions import parse_function_information
 from mycodo.utils.inputs import parse_input_information
 from mycodo.utils.outputs import parse_output_information
+from mycodo.utils import pip_constraints
 from mycodo.utils.system_pi import (add_custom_measurements, add_custom_units,
                                     assure_path_exists, dpkg_package_exists,
                                     is_int, return_measurement_info,
@@ -1550,10 +1551,10 @@ def return_dependencies(device_type):
 
                                 # Get version
                                 version_mismatch = False
-                                if "==" in install_id:
+                                # The module's own pin, or install/constraints.txt for a bare name
+                                pypi_name, required_version = pip_constraints.required_version(install_id)
+                                if required_version:
                                     try:
-                                        pypi_name = install_id.split("==")[0]
-                                        required_version = install_id.split("==")[1]
                                         try:
                                             installed_version = version(pypi_name)
                                         except:

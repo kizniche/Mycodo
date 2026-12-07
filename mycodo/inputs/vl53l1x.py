@@ -40,8 +40,8 @@ INPUT_INFORMATION = {
     'options_disabled': ['interface'],
 
     'dependencies_module': [
-        ('pip-pypi', 'smbus2', 'smbus2==0.4.1'),
-        ('pip-pypi', 'VL53L1X', 'vl53l1x==0.0.5')
+        ('pip-pypi', 'smbus2', 'smbus2'),
+        ('pip-pypi', 'VL53L1X', 'vl53l1x')
     ],
 
     'interfaces': ['I2C'],
