@@ -8,6 +8,7 @@
   <meta name="description" content="">
   <meta name="author" content="">
   <link rel="icon" type="image/png" href="/favicon.png">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
 
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Mycodo {{mycodo_version}}">
@@ -50,10 +51,18 @@
     })(document,window.navigator,'standalone');
   </script>
 
-  <title>{% if settings.title_display == 'hostname' %}{{host}}{% elif settings.title_display == 'brand_text' %}{{settings.hostname_override}}{% endif %}{% block title %}{% endblock %} - Mycodo {{mycodo_version}}</title>
+  <title>{% if settings.title_display == 'brand_text' %}{{settings.hostname_override}}{% else %}{{host}}{% endif %}{% block title %}{% endblock %} - Mycodo {{mycodo_version}}</title>
 
   <script src="/static/js/popper.min.js"></script>
-  <script src="/static/js/jquery-3.4.1.min.js"></script>
+  <script src="/static/js/jquery-3.7.1.min.js"></script>
+  <script>
+    // Send the CSRF token with every form submission made with jQuery
+    $(document).ajaxSend(function(event, jqXHR, settings) {
+      if (!/^(GET|HEAD|OPTIONS|TRACE)$/i.test(settings.type) && !settings.crossDomain) {
+        jqXHR.setRequestHeader("X-CSRFToken", $('meta[name="csrf-token"]').attr('content'));
+      }
+    });
+  </script>
 
   <script src="/static/js/bootstrap.min.js"></script>
   <link href="/static/css/bootstrap.min.css" rel="stylesheet">
@@ -182,7 +191,7 @@
 
     <nav id="nav-respond" class="navbar navbar-expand-md{% if current_user.theme in dark_themes %} navbar-dark bg-dark{% else %} navbar-light bg-light{% endif %}">
 
-      <a class="navbar-brand" id="daemon-status" data-toggle="tooltip" data-placement="bottom" href="{{url_for('routes_general.index_page')}}" style="text-align: center; padding: 0 15px; font-size: 0.8em; font-weight: bold;{%- if daemon_status == "alive" -%} /*noinspection CssOverwrittenProperties*/color: #4E9258{%- else -%} /*noinspection CssOverwrittenProperties*/color: #F70D1A{%- endif -%}" title="{%- if daemon_status == "alive" -%}{{_('Daemon is Running')}}{%- else -%}{{_('Daemon is Not Running')}}{%- endif -%}">{% if settings.brand_display in ['hostname', 'brand_text'] %}{% if settings.brand_display == 'hostname' %}{{host}}{% elif settings.brand_display == 'brand_text' %}{{settings.hostname_override}}{% endif %} - {{mycodo_version}}<br><span id="time-update"></span>{% elif settings.brand_display == 'brand_image' %}<img height="{{settings.brand_image_height}}px" style="margin: 0.2em" src="/logo.jpg">{% endif %}</a>
+      <a class="navbar-brand" id="daemon-status" data-toggle="tooltip" data-placement="bottom" href="{{url_for('routes_general.index_page')}}" style="text-align: center; padding: 0 15px; font-size: 0.8em; font-weight: bold;{%- if daemon_status == "alive" -%} /*noinspection CssOverwrittenProperties*/color: #4E9258{%- else -%} /*noinspection CssOverwrittenProperties*/color: #F70D1A{%- endif -%}" title="{%- if daemon_status == "alive" -%}{{_('Daemon is Running')}}{%- else -%}{{_('Daemon is Not Running')}}{%- endif -%}">{% if settings.brand_display == 'brand_image' %}<img height="{{settings.brand_image_height}}px" style="margin: 0.2em" src="/logo.jpg">{% else %}{% if settings.brand_display == 'brand_text' %}{{settings.hostname_override}}{% else %}{{host}}{% endif %} - {{mycodo_version}}<br><span id="time-update"></span>{% endif %}</a>
       <button class="navbar-toggler" type="button" data-toggle="collapse" data-target="#navbarCollapse" aria-controls="navbarCollapse" aria-expanded="false" aria-label="Toggle navigation">
         <i class="fas fa-bars"></i>
       </button>
@@ -289,6 +298,7 @@
           </div>
 
           <form method="post" action="/change_preferences">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <div class="form-row" style="padding-top: 0.5em">
               <div class="col-auto">
                 <label class='form-check-label'>{{_('Language')}}</label>

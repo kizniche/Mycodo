@@ -14,6 +14,8 @@ from flask_limiter import Limiter
 from flask_login import current_user
 from flask_session import Session
 from flask_talisman import Talisman
+from flask_wtf.csrf import generate_csrf, validate_csrf
+from wtforms.validators import ValidationError
 
 from mycodo.config import INSTALL_DIRECTORY, LANGUAGES, ProdConfig
 from mycodo.databases.models import Misc, User, Widget, populate_db
@@ -45,11 +47,35 @@ def create_app(config=ProdConfig):
     app.config.from_object(config)
 
     register_extensions(app)
+    register_csrf_logging(app)
     register_blueprints(app)
     limit_login_forms(app)
     register_widget_endpoints(app)
 
     return app
+
+
+def register_csrf_logging(app):
+    """
+    Check the CSRF token on every form submission and log the ones without
+    a valid token. Nothing is refused yet: the log shows which pages still
+    need the token before the check is enforced.
+    """
+    # Flask-WTF only adds csrf_token() to templates when CSRFProtect is on
+    app.jinja_env.globals['csrf_token'] = generate_csrf
+
+    @app.before_request
+    def log_missing_csrf_token():
+        # The API uses API keys
+        if request.method in ('GET', 'HEAD', 'OPTIONS', 'TRACE') or request.path.startswith('/api/'):
+            return
+        token = request.form.get('csrf_token') or request.headers.get('X-CSRFToken')
+        try:
+            validate_csrf(token)
+        except ValidationError as err:
+            logger.warning(
+                f"CSRF check failed for {request.method} {request.path}: {err} "
+                f"This request will be refused in a future version.")
 
 
 def limit_login_forms(app):
@@ -101,6 +127,8 @@ def register_extensions(app):
                 if misc.force_https:
                     csp = {'default-src': ['*', '\'unsafe-inline\'', '\'unsafe-eval\'']}
                     Talisman(app, content_security_policy=csp)
+                    # Talisman marks the session cookie Secure; do the same for "remember me"
+                    app.config['REMEMBER_COOKIE_SECURE'] = True
 
 
 def register_blueprints(app):
