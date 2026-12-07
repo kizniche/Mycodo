@@ -54,7 +54,7 @@
   <title>{% if settings.title_display == 'hostname' %}{{host}}{% elif settings.title_display == 'brand_text' %}{{settings.hostname_override}}{% endif %}{% block title %}{% endblock %} - Mycodo {{mycodo_version}}</title>
 
   <script src="/static/js/popper.min.js"></script>
-  <script src="/static/js/jquery-3.4.1.min.js"></script>
+  <script src="/static/js/jquery-3.7.1.min.js"></script>
   <script>
     // Send the CSRF token with every form submission made with jQuery
     $(document).ajaxSend(function(event, jqXHR, settings) {
