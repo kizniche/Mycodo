@@ -14,6 +14,7 @@ from flask import (Response, abort, flash, jsonify, redirect, send_file,
 from flask.blueprints import Blueprint
 from flask_babel import gettext
 from flask_limiter import Limiter
+from markupsafe import escape
 from sqlalchemy import and_
 
 from mycodo.config import (DOCKER_CONTAINER, INSTALL_DIRECTORY, LOG_PATH,
@@ -116,7 +117,7 @@ def output_mod(output_id, channel, state, output_type, amount):
         if channel_dev:
             output_channel = channel_dev.channel
         else:
-            return f"Could not determine channel number from channel ID '{channel}'"
+            return f"Could not determine channel number from channel ID '{escape(channel)}'"
 
     daemon = DaemonControl()
     if (state in ['on', 'off'] and str_is_float(amount) and
@@ -130,14 +131,15 @@ def output_mod(output_id, channel, state, output_type, amount):
             output_type=output_type,
             amount=float(amount),
             output_channel=output_channel)
+        # Escaped: the reply is shown as HTML (in the page and in the toast)
         if out_status[0]:
-            return f'ERROR: {out_status[1]}'
+            return f'ERROR: {escape(out_status[1])}'
         else:
-            return f'SUCCESS: {out_status[1]}'
+            return f'SUCCESS: {escape(out_status[1])}'
     else:
         return 'ERROR: unknown parameters: ' \
-               f'output_id: {output_id}, channel: {channel}, ' \
-               f'state: {state}, output_type: {output_type}, amount: {amount}'
+               f'output_id: {escape(output_id)}, channel: {escape(channel)}, ' \
+               f'state: {escape(state)}, output_type: {escape(output_type)}, amount: {escape(amount)}'
 
 
 @blueprint.route('/note_attachment/<filename>')

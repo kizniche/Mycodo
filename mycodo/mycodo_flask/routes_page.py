@@ -46,6 +46,7 @@ from mycodo.mycodo_flask.utils.utils_general import return_dependencies
 from mycodo.utils.functions import parse_function_information
 from mycodo.utils.inputs import (list_analog_to_digital_converters,
                                  parse_input_information)
+from mycodo.utils.logs import tail_lines
 from mycodo.utils.outputs import output_types, parse_output_information
 from mycodo.utils.system_pi import (
     add_custom_measurements, add_custom_units, csv_to_list_of_str,
@@ -838,7 +839,6 @@ def page_logview():
     search = ''
     logfile = ''
     log_field = None
-    command = None
 
     if form_log_view.lines.data:
         lines = form_log_view.lines.data
@@ -849,33 +849,25 @@ def page_logview():
     if form_log_view.log.data:
         log_field = form_log_view.log.data
 
-    # Find which log file was requested, generate command to execute
-    if form_log_view.log.data == 'log_nginx':
+    # Find which log was requested and read its last lines
+    if form_log_view.log.data in ['log_nginx', 'log_flask']:
         if DOCKER_CONTAINER:
-            command = f'docker logs -n {lines} mycodo_nginx'
-            if search:
-                command += f' 2>&1 | grep "{search}"'
+            container = {'log_nginx': 'mycodo_nginx', 'log_flask': 'mycodo_flask'}[form_log_view.log.data]
+            command = ['docker', 'logs', '-n', str(lines), container]
         else:
-            command = f'journalctl -u nginx -n {lines} --no-pager'
-            if search:
-                command += f' | grep "{search}"'
-    elif form_log_view.log.data == 'log_flask':
-        if DOCKER_CONTAINER:
-            command = f'docker logs -n {lines} mycodo_flask'
-            if search:
-                command += f' 2>&1 | grep "{search}"'
-        else:
-            command = f'journalctl -u mycodoflask -n {lines} --no-pager'
-            if search:
-                command += f' | grep "{search}"'
+            service = {'log_nginx': 'nginx', 'log_flask': 'mycodoflask'}[form_log_view.log.data]
+            command = ['journalctl', '-u', service, '-n', str(lines), '--no-pager']
+        try:
+            log_output = subprocess.run(
+                command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout.decode('latin-1')
+        except OSError as err:
+            log_output = str(err)
+        if search:
+            log_output = ''.join(
+                line for line in log_output.splitlines(keepends=True) if search in line)
     elif form_log_view.log.data == 'log_pid_settings':
         logfile = DAEMON_LOG_FILE
-        logrotate_file = logfile + '.1'
-        if (logrotate_file and os.path.exists(logrotate_file) and
-                logfile and os.path.isfile(logfile)):
-            command = f'cat {logrotate_file} {logfile} | grep -a "PID Settings" | tail -n {lines}'
-        else:
-            command = f'grep -a "PID Settings" {logfile} | tail -n {lines}'
+        log_output = tail_lines(logfile, lines, search="PID Settings", search_first=True)
     else:
         if form_log_view.log.data == 'log_login':
             logfile = LOGIN_LOG_FILE
@@ -899,27 +891,9 @@ def page_logview():
             logfile = UPGRADE_LOG_FILE
         else:
             logfile = DAEMON_LOG_FILE  # Default
+        log_output = tail_lines(logfile, lines, search=search)
 
-        logrotate_file = logfile + '.1'
-        if (logrotate_file and os.path.exists(logrotate_file) and
-                logfile and os.path.isfile(logfile)):
-            command = f'cat {logrotate_file} {logfile} | tail -n {lines}'
-            if search:
-                command += f' | grep "{search}"'
-        elif os.path.isfile(logfile):
-            command = f'tail -n {lines} {logfile}'
-            if search:
-                command += f' | grep "{search}"'
-
-    # Execute command and generate the output to display to the user
-    if command:
-        log = subprocess.Popen(
-            command,
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, shell=True)
-        (log_output, _) = log.communicate()
-        log.wait()
-        log_output = str(log_output, 'latin-1')
-    else:
+    if log_output is None:
         log_output = 404
 
     return render_template('tools/logview.html',

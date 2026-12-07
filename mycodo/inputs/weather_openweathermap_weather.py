@@ -95,9 +95,8 @@ class InputModule(AbstractInput):
 
     def initialize(self):
         if self.api_key and self.city:
-            self.api_url = "http://api.openweathermap.org/data/2.5/weather?appid={key}&units=metric&q={city}".format(
+            self.api_url = "https://api.openweathermap.org/data/2.5/weather?appid={key}&units=metric&q={city}".format(
                 key=self.api_key, city=self.city)
-            self.logger.debug("URL: {}".format(self.api_url))
 
     def get_measurement(self):
         """Gets the weather data."""
@@ -122,7 +121,9 @@ class InputModule(AbstractInput):
                 self.logger.error("City Not Found")
                 return
         except Exception as e:
-            self.logger.error("Error acquiring weather information: {}".format(e))
+            # Connection errors include the URL, which has the API key
+            self.logger.error("Error acquiring weather information: {}".format(
+                str(e).replace(self.api_key, "***")))
             return
 
         self.logger.debug("Temp: {}, Hum: {}, Press: {}, Wind Speed: {}, Wind Direction: {}".format(

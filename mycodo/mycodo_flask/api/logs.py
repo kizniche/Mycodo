@@ -1,8 +1,6 @@
 # coding=utf-8
 import flask_login
 import logging
-import os
-import subprocess
 import traceback
 from flask_accept import accept
 from flask_restx import Resource
@@ -24,6 +22,7 @@ from mycodo.mycodo_flask.api.utils import return_list_of_dictionaries
 from mycodo.mycodo_flask.routes_admin import install_dependencies
 from mycodo.mycodo_flask.utils import utils_general
 from mycodo.mycodo_flask.utils.utils_general import return_dependencies
+from mycodo.utils.logs import tail_lines
 
 logger = logging.getLogger(__name__)
 
@@ -70,23 +69,8 @@ class LogTail(Resource):
             else:
                 return {'message': 'Unknown log type'}, 404
 
-            command = None
-            logrotate_file = logfile + '.1'
-            if (logrotate_file and os.path.exists(logrotate_file) and
-                    logfile and os.path.isfile(logfile)):
-                command = f'cat {logrotate_file} {logfile} | tail -n {last_lines}'
-            elif os.path.isfile(logfile):
-                command = f'tail -n {last_lines} {logfile}'
-
-            # Execute command and generate the output to display to the user
-            if command:
-                log = subprocess.Popen(
-                    command,
-                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, shell=True)
-                (log_output, _) = log.communicate()
-                log.wait()
-                log_output = str(log_output, 'latin-1')
-            else:
+            log_output = tail_lines(logfile, last_lines)
+            if log_output is None:
                 return {'message': 'Log not found'}, 404
 
             return {
