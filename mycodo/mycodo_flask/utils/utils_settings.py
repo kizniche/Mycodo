@@ -393,17 +393,21 @@ def settings_general_mod(form):
                     reload_frontend = True
 
                 mod_misc.rpyc_timeout = form.rpyc_timeout.data
-                mod_misc.custom_css = form.custom_css.data
+                # Empty when missing from the form, never NULL (the page would show "None")
+                mod_misc.custom_css = form.custom_css.data or ''
 
-                if mod_misc.custom_layout != form.custom_layout.data:
-                    mod_misc.custom_layout = form.custom_layout.data
+                if mod_misc.custom_layout != (form.custom_layout.data or ''):
+                    mod_misc.custom_layout = form.custom_layout.data or ''
                     assure_path_exists(PATH_TEMPLATE_USER)
                     update_layout(mod_misc.custom_layout)
                     reload_frontend = True
 
-                mod_misc.brand_display = form.brand_display.data
-                mod_misc.title_display = form.title_display.data
-                mod_misc.hostname_override = form.hostname_override.data
+                # Keep the current choice if the form didn't send a valid one
+                if form.brand_display.data in ['hostname', 'brand_text', 'brand_image']:
+                    mod_misc.brand_display = form.brand_display.data
+                if form.title_display.data in ['hostname', 'brand_text']:
+                    mod_misc.title_display = form.title_display.data
+                mod_misc.hostname_override = form.hostname_override.data or ''
                 if form.brand_image.data:
                     mod_misc.brand_image = form.brand_image.data.read()
                 mod_misc.brand_image_height = form.brand_image_height.data

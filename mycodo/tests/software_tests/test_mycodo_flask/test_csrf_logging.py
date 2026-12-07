@@ -75,3 +75,20 @@ def test_pages_have_the_token_for_javascript(admin):
 def test_forms_without_flask_wtf_token_have_one(admin, url):
     response = admin.get(url).maybe_follow()
     assert re.search(r'<input type="hidden" name="csrf_token" value="[^"]+">', response.text), url
+
+
+@pytest.mark.parametrize('url', ['/live', '/dashboard', '/input', '/output', '/function',
+                                 '/settings/general', '/admin/backup', '/notes', '/export'])
+def test_every_post_form_has_a_token(admin, url):
+    page = admin.get(url).maybe_follow().text
+    forms = re.findall(r'<form[^>]*method=["\']post["\'][^>]*>(.*?)</form>', page, re.S | re.I)
+    assert forms, url
+    for form in forms:
+        assert 'name="csrf_token"' in form, f"{url}: POST form without a token: {form[:200]}"
+
+
+def test_login_pages_forms_have_a_token(testapp):
+    for url in ('/login_password',):
+        page = testapp.get(url).text
+        for form in re.findall(r'<form[^>]*method=["\']post["\'][^>]*>(.*?)</form>', page, re.S | re.I):
+            assert 'name="csrf_token"' in form, url

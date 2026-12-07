@@ -33,7 +33,8 @@ logger = logging.getLogger("mycodo.utils.layouts")
 
 def update_layout(custom_layout):
     try:
-        if custom_layout:
+        # "None" was saved by Settings > General when the custom layout was empty
+        if custom_layout and custom_layout.strip() != 'None':
             # Use custom layout
             with open(PATH_TEMPLATE_LAYOUT, "w") as template:
                 template.write(custom_layout)
