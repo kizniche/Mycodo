@@ -20,6 +20,7 @@ from webtest import TestApp
 from mycodo.config import TestConfig
 from mycodo.databases.models import (Dashboard, Method, Notes, Role,
                                      populate_db)
+from mycodo.mycodo_client import DaemonControl
 from mycodo.mycodo_flask.app import create_app
 from mycodo.tests.software_tests.conftest import (create_admin_user,
                                                   create_guest_user,
@@ -68,6 +69,16 @@ NOT_ALLOWED = {
     '/settings/users': {'guest', 'kiosk'},
     '/settings/widget': {'guest', 'kiosk'},
 }
+
+
+@pytest.fixture(autouse=True)
+def no_daemon():
+    """
+    The tests don't run the Mycodo daemon. Routes that ask it for the Output
+    states get an empty answer instead of a connection error.
+    """
+    with mock.patch.object(DaemonControl, 'output_states_all', return_value={}):
+        yield
 
 
 @pytest.fixture(scope='module')
