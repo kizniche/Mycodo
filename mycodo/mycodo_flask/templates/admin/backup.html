@@ -14,6 +14,7 @@
     <p>{{_('Backups can be created to preserve Mycodo settings or restore them at a later time. Camera images are not backed up. To save measurement data, go to the Export / Import page.')}}</p>
 
     <form method="post" action="/admin/backup">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="row" style="padding-bottom: 1.5em">
       <div class="col-12 col-sm-3 col-md-2 small-gutters">
         {{form_backup.backup(class_='btn btn-primary', value='Create Backup')}}
@@ -28,6 +29,7 @@
     {% else %}
       {%- for each_backup in backup_dirs -%}
         <form method="post" action="/admin/backup">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         {{form_backup.selected_dir(class_='form-control', value=each_backup[0][14:])}}
         {{form_backup.full_path(class_='form-control', value=full_paths[loop.index0])}}
 

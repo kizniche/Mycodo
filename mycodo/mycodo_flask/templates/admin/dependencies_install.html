@@ -12,6 +12,7 @@
           <p>To install these dependencies, click the Install button below and wait for the install to complete before attempting to add the device again. Note that the frontend and the backend will be restarted following the install to allow detection of the newly-installed modules.</p>
 
           <form id="form_dependency_install" method="post">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" id="dependency_unmet" name="dependency_unmet" value="">
             <div class="row small-gutters" style="padding-left: 0.5em">
               <div class="col-auto">

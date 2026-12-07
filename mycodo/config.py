@@ -577,7 +577,8 @@ class ProdConfig(object):
         "endpointRoot": "mycodo-flask-profiler"
     }
 
-    WTF_CSRF_TIME_LIMIT = 60 * 60 * 24 * 7  # 1 week expiration
+    # Valid for the whole session: dashboards and kiosks stay open for weeks
+    WTF_CSRF_TIME_LIMIT = None
     REMEMBER_COOKIE_DURATION = timedelta(days=90)
     # Browsers don't send the login cookies with requests from other websites
     SESSION_COOKIE_SAMESITE = 'Lax'

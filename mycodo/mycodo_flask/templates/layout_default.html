@@ -8,6 +8,7 @@
   <meta name="description" content="">
   <meta name="author" content="">
   <link rel="icon" type="image/png" href="/favicon.png">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
 
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Mycodo {{mycodo_version}}">
@@ -54,6 +55,14 @@
 
   <script src="/static/js/popper.min.js"></script>
   <script src="/static/js/jquery-3.4.1.min.js"></script>
+  <script>
+    // Send the CSRF token with every form submission made with jQuery
+    $(document).ajaxSend(function(event, jqXHR, settings) {
+      if (!/^(GET|HEAD|OPTIONS|TRACE)$/i.test(settings.type) && !settings.crossDomain) {
+        jqXHR.setRequestHeader("X-CSRFToken", $('meta[name="csrf-token"]').attr('content'));
+      }
+    });
+  </script>
 
   <script src="/static/js/bootstrap.min.js"></script>
   <link href="/static/css/bootstrap.min.css" rel="stylesheet">

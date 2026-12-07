@@ -146,13 +146,12 @@ def output_mod(output_id, channel, state, output_type, amount):
 @flask_login.login_required
 def send_note_attachment(filename):
     """Return a file from the note attachment directory."""
-    file_path = os.path.join(PATH_NOTE_ATTACHMENTS, filename)
-    if file_path is not None:
-        try:
-            if os.path.realpath(file_path).startswith(os.path.realpath(PATH_NOTE_ATTACHMENTS) + os.sep):
-                return send_file(file_path, as_attachment=True)
-        except Exception:
-            logger.exception("Send note attachment")
+    try:
+        response = send_file_in_directory(PATH_NOTE_ATTACHMENTS, filename, as_attachment=True)
+        if response is not None:
+            return response
+    except Exception:
+        logger.exception("Send note attachment")
     abort(404)
 
 
