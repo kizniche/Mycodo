@@ -27,7 +27,7 @@ ACTION_INFORMATION = {
              'Warning: If using multiple MQTT Inputs or Functions, ensure the Client IDs are unique.',
 
     'dependencies_module': [
-        ('pip-pypi', 'paho', 'paho-mqtt==1.5.1')
+        ('pip-pypi', 'paho', 'paho-mqtt')
     ],
 
     'custom_options': [

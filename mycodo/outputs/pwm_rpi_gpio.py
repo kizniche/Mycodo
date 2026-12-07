@@ -44,7 +44,7 @@ OUTPUT_INFORMATION = {
     'options_disabled': ['interface'],
 
     'dependencies_module': [
-        ('pip-pypi', 'RPi.GPIO', 'RPi.GPIO==0.7.1'),
+        ('pip-pypi', 'RPi.GPIO', 'RPi.GPIO'),
     ],
 
     'interfaces': ['GPIO'],

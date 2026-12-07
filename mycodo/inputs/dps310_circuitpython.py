@@ -26,8 +26,8 @@ INPUT_INFORMATION = {
     "options_enabled": ["i2c_location", "period", "pre_output"],
     "options_disabled": ["interface"],
     "dependencies_module": [
-        ("pip-pypi", "adafruit_extended_bus", "Adafruit-extended-bus==1.0.2"),
-        ("pip-pypi", "adafruit_dps310", "adafruit-circuitpython-dps310==1.2.5"),
+        ("pip-pypi", "adafruit_extended_bus", "Adafruit-extended-bus"),
+        ("pip-pypi", "adafruit_dps310", "adafruit-circuitpython-dps310"),
     ],
     "interfaces": ["I2C"],
     "i2c_location": ["0x77", "0x76"],

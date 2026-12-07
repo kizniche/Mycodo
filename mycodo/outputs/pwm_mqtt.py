@@ -46,7 +46,7 @@ OUTPUT_INFORMATION = {
     'message': 'Publish a PWM value to an MQTT server.',
 
     'dependencies_module': [
-        ('pip-pypi', 'paho', 'paho-mqtt==1.5.1')
+        ('pip-pypi', 'paho', 'paho-mqtt')
     ],
 
     'custom_commands': [

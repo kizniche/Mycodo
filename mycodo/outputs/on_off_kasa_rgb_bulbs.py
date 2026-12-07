@@ -74,7 +74,7 @@ OUTPUT_INFORMATION = {
 
     'dependencies_module': [
         ('pip-pypi', 'kasa', 'python-kasa==0.5.0'),
-        ('pip-pypi', 'aio_msgpack_rpc', 'aio_msgpack_rpc==0.2.0')
+        ('pip-pypi', 'aio_msgpack_rpc', 'aio_msgpack_rpc')
     ],
 
     'interfaces': ['IP'],

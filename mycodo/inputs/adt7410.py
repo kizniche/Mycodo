@@ -31,9 +31,9 @@ INPUT_INFORMATION = {
     'options_disabled': ['interface'],
 
     'dependencies_module': [
-        ('pip-pypi', 'usb.core', 'pyusb==1.1.1'),
-        ('pip-pypi', 'adafruit_extended_bus', 'Adafruit-extended-bus==1.0.2'),
-        ('pip-pypi', 'adafruit_adt7410', 'adafruit-circuitpython-adt7410==1.2.5')
+        ('pip-pypi', 'usb.core', 'pyusb'),
+        ('pip-pypi', 'adafruit_extended_bus', 'Adafruit-extended-bus'),
+        ('pip-pypi', 'adafruit_adt7410', 'adafruit-circuitpython-adt7410')
     ],
 
     'interfaces': ['I2C'],

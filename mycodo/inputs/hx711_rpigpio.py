@@ -141,8 +141,8 @@ INPUT_INFORMATION = {
     'options_disabled': ['interface'],
 
     'dependencies_module': [
-        ('pip-pypi', 'RPi.GPIO', 'RPi.GPIO==0.7.1'),
-        ('pip-pypi', 'hx711', 'hx711==1.1.2.3')
+        ('pip-pypi', 'RPi.GPIO', 'RPi.GPIO'),
+        ('pip-pypi', 'hx711', 'hx711')
     ],
 
     'interfaces': ['GPIO'],

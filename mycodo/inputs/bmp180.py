@@ -43,8 +43,8 @@ INPUT_INFORMATION = {
     ],
 
     'dependencies_module': [
-        ('pip-pypi', 'Adafruit_BMP', 'Adafruit-BMP==1.5.4'),
-        ('pip-pypi', 'Adafruit_GPIO', 'Adafruit-GPIO==1.0.3')
+        ('pip-pypi', 'Adafruit_BMP', 'Adafruit-BMP'),
+        ('pip-pypi', 'Adafruit_GPIO', 'Adafruit-GPIO')
     ],
     'interfaces': ['I2C'],
     'i2c_location': ['0x77'],

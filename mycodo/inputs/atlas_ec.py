@@ -59,7 +59,7 @@ INPUT_INFORMATION = {
     'options_disabled': ['interface'],
 
     'dependencies_module': [
-        ('pip-pypi', 'pylibftdi', 'pylibftdi==0.24.0')
+        ('pip-pypi', 'pylibftdi', 'pylibftdi')
     ],
 
     'interfaces': ['I2C', 'UART', 'FTDI'],

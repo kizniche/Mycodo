@@ -99,7 +99,7 @@ OUTPUT_INFORMATION = {
     'options_disabled': ['interface'],
 
     'dependencies_module': [
-        ('pip-pypi', 'piplates', 'pi-plates==10.5')
+        ('pip-pypi', 'piplates', 'pi-plates')
     ],
 
     'interfaces': ['SPI'],

@@ -46,7 +46,7 @@ INPUT_INFORMATION = {
     ],
 
     'dependencies_module': [
-        ('pip-pypi', 'sht20', 'sht20==0.1.4')
+        ('pip-pypi', 'sht20', 'sht20')
     ],
 
     'interfaces': ['I2C'],

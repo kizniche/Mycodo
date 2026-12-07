@@ -102,7 +102,7 @@ INPUT_INFORMATION = {
              '/opt/Mycodo/env/bin/python setup.py install',
              'touch /opt/Mycodo/env/RTIMULib_installed'
          ]),
-        ('pip-pypi', 'sense_hat', 'sense-hat==2.2.0')
+        ('pip-pypi', 'sense_hat', 'sense-hat')
     ],
 
     'interfaces': ['I2C'],

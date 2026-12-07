@@ -8,7 +8,7 @@ without these tests a broken module just disappears from the web interface.
 """
 import os
 import re
-from collections import Counter, defaultdict, namedtuple
+from collections import Counter, namedtuple
 
 import pytest
 
@@ -23,6 +23,7 @@ from mycodo.utils.functions import parse_function_information
 from mycodo.utils.inputs import parse_input_information
 from mycodo.utils.modules import load_module_from_file
 from mycodo.utils.outputs import parse_output_information
+from mycodo.utils.pip_constraints import BARE_NAME, package_name, read_constraints
 from mycodo.utils.widgets import parse_widget_information
 from mycodo.widgets.base_widget import AbstractWidget
 
@@ -139,56 +140,79 @@ def test_app_finds_every_module(module_type):
     assert set(module_files(module_type)) - found == set()
 
 
-# Packages that modules intentionally pin to different versions, with the reason
-KNOWN_DIFFERENT_PINS = {
+# Built-in modules list a package name only, and its version is in
+# install/constraints.txt. These still pin their own version, with the reason.
+KNOWN_PINNED = {
     # The _0_4_2 Outputs exist for newer device firmware and use the newer library
     'python-kasa': 'separate modules for old and new Kasa firmware',
 }
 
+# Package names that built-in modules install at any version, with the reason
+KNOWN_UNPINNED = {
+    'wiringpi': 'not pinned before install/constraints.txt existed',
+    'adafruit-circuitpython-ds3502': 'not pinned before install/constraints.txt existed',
+}
 
-def package_name(name):
-    """Normalize a PyPI name (PEP 503): case-insensitive, -, _ and . are the same."""
-    return re.sub(r'[-_.]+', '-', name).lower()
 
-
-def module_pins():
-    """{package: {version: [module files]}} for every pip-pypi dependency pinned with ==."""
-    pins = defaultdict(lambda: defaultdict(list))
+def pip_dependencies():
+    """[(module file, pip spec)] for every pip-pypi dependency of the built-in modules."""
+    dependencies = []
     for module_type, file in ALL_FILES:
         _, information = load(module_type, file)
         for install_type, _, install_id in information.get('dependencies_module', []):
-            if install_type != 'pip-pypi':
-                continue
-            match = re.match(r'([A-Za-z0-9_.\-]+)(\[[^\]]*\])?==(\S+)$', install_id)
-            if match:
-                pins[package_name(match.group(1))][match.group(3)].append(f'{module_type}/{file}')
-    return pins
+            if install_type == 'pip-pypi':
+                dependencies.append((f'{module_type}/{file}', install_id))
+    return dependencies
 
 
-def test_modules_pin_the_same_versions():
-    """
-    Installing a module's dependency replaces the version another module needs,
-    and the other module then shows unmet dependencies.
-    """
-    conflicts = {package: {version: files for version, files in versions.items()}
-                 for package, versions in module_pins().items()
-                 if len(versions) > 1 and package not in KNOWN_DIFFERENT_PINS}
-    assert not conflicts, f"Modules pin different versions of the same package: {conflicts}"
-
-
-def test_module_pins_match_mycodo_requirements():
-    """
-    A module that pins a package Mycodo itself requires, at another version,
-    would replace Mycodo's own copy when its dependencies are installed.
-    """
-    requirements = {}
-    with open(os.path.join(INSTALL_DIRECTORY, 'install', 'requirements.txt')) as f:
+def pinned_versions(path):
+    """{package: version} for every package==version line in a requirements or constraints file."""
+    versions = {}
+    with open(path) as f:
         for line in f:
             match = re.match(r'([A-Za-z0-9_.\-]+)(\[[^\]]*\])?==([^\s;#]+)', line.strip())
             if match:
-                requirements[package_name(match.group(1))] = match.group(3)
-    mismatches = {package: dict(versions) for package, versions in module_pins().items()
-                  if package in requirements and set(versions) != {requirements[package]}}
+                versions[package_name(match.group(1))] = match.group(3)
+    return versions
+
+
+def test_built_in_modules_only_pin_known_exceptions():
+    """A version belongs in install/constraints.txt, so bumping it is a one-line change."""
+    pinned = [(file, spec) for file, spec in pip_dependencies()
+              if '==' in spec and package_name(spec.split('==')[0]) not in KNOWN_PINNED]
+    assert not pinned, f"Move these versions to install/constraints.txt: {pinned}"
+
+
+def test_module_packages_have_a_version_in_constraints():
+    """Every package name a built-in module installs has its version in install/constraints.txt."""
+    constraints = read_constraints()
+    requirements = pinned_versions(os.path.join(INSTALL_DIRECTORY, 'install', 'requirements.txt'))
+    missing = sorted({spec for file, spec in pip_dependencies()
+                      if BARE_NAME.match(spec)
+                      and package_name(BARE_NAME.match(spec).group(1)) not in constraints
+                      and package_name(spec) not in requirements
+                      and package_name(spec) not in KNOWN_UNPINNED})
+    assert not missing, f"Add these packages to install/constraints.txt: {missing}"
+
+
+def test_constraints_match_mycodo_requirements():
+    """
+    A module dependency at another version than Mycodo's own requirement
+    would replace Mycodo's copy when it's installed.
+    """
+    constraints = read_constraints()
+    requirements = pinned_versions(os.path.join(INSTALL_DIRECTORY, 'install', 'requirements.txt'))
+    mismatches = {package: (version, requirements[package])
+                  for package, version in constraints.items()
+                  if package in requirements and requirements[package] != version}
     assert not mismatches, (
-        f"Modules pin packages that install/requirements.txt also pins, at other versions "
-        f"(use the unpinned name instead): {mismatches}")
+        f"install/constraints.txt and install/requirements.txt pin different versions "
+        f"(constraints, requirements): {mismatches}")
+
+
+def test_constraints_are_all_used():
+    """A version nothing installs any more should be removed."""
+    used = {package_name(BARE_NAME.match(spec).group(1))
+            for _, spec in pip_dependencies() if BARE_NAME.match(spec)}
+    unused = sorted(set(read_constraints()) - used)
+    assert not unused, f"Nothing installs these, remove them from install/constraints.txt: {unused}"

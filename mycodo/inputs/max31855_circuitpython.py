@@ -35,7 +35,7 @@ INPUT_INFORMATION = {
     ],
     'options_disabled': ['interface'],
     'dependencies_module': [
-        ('pip-pypi', 'adafruit_max31855', 'adafruit-circuitpython-max31855==3.2.21')
+        ('pip-pypi', 'adafruit_max31855', 'adafruit-circuitpython-max31855')
     ],
 
     'interfaces': ['SPI'],

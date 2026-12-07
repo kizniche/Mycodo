@@ -41,7 +41,7 @@ INPUT_INFORMATION = {
     'options_disabled': ['interface'],
 
     'dependencies_module': [
-        ('pip-pypi', 'Adafruit_GPIO', 'Adafruit-GPIO==1.0.3'),
+        ('pip-pypi', 'Adafruit_GPIO', 'Adafruit-GPIO'),
     ],
 
     'interfaces': ['SPI'],

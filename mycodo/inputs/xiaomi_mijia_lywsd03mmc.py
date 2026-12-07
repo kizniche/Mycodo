@@ -66,7 +66,7 @@ INPUT_INFORMATION = {
         ('apt', 'bluez', 'bluez'),
         ('apt', 'bluetooth', 'bluetooth'),
         ('apt', 'libbluetooth-dev', 'libbluetooth-dev'),
-        ('pip-pypi', 'bluepy', 'bluepy==1.3.0'),
+        ('pip-pypi', 'bluepy', 'bluepy'),
         ('pip-pypi', 'bluetooth', 'git+https://github.com/pybluez/pybluez.git')
     ],
 

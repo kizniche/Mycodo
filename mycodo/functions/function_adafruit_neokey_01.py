@@ -127,9 +127,9 @@ FUNCTION_INFORMATION = {
     'message': 'This Function executes actions when a key is pressed. Add actions at the bottom of this module, then enter one or more short action IDs for each key, separated by commas. The Action ID is found next to the Action (for example, the Action "[Action 0559689e] Controller: Activate" has an Action ID of 0559689e. When entering Action ID(s), separate multiple IDs by commas (for example, "asdf1234" or "asdf1234,qwer5678,zxcv0987"). Actions will be executed in the order they are entered in the text string. Enter Action IDs to execute those actions when the key is pressed. If enable Toggling Actions, every other key press will execute Actions listed in Toggled Action IDs. The LED color of the key before being pressed, after being pressed, and while the last action is running. Color is an RGB string, with 0-255 for each color. For example, red is "255, 0, 0" and blue is "0, 0, 255".',
 
     'dependencies_module': [
-        ('pip-pypi', 'usb.core', 'pyusb==1.1.1'),
-        ('pip-pypi', 'adafruit_extended_bus', 'Adafruit-extended-bus==1.0.2'),
-        ('pip-pypi', 'adafruit_neokey', 'adafruit-circuitpython-neokey==1.1.2')
+        ('pip-pypi', 'usb.core', 'pyusb'),
+        ('pip-pypi', 'adafruit_extended_bus', 'Adafruit-extended-bus'),
+        ('pip-pypi', 'adafruit_neokey', 'adafruit-circuitpython-neokey')
     ],
 
     'options_enabled': [

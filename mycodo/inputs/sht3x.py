@@ -53,8 +53,8 @@ INPUT_INFORMATION = {
     'options_disabled': ['interface'],
 
     'dependencies_module': [
-        ('pip-pypi', 'Adafruit_GPIO', 'Adafruit-GPIO==1.0.3'),
-        ('pip-pypi', 'Adafruit_SHT31', 'Adafruit-SHT31==1.0.2')
+        ('pip-pypi', 'Adafruit_GPIO', 'Adafruit-GPIO'),
+        ('pip-pypi', 'Adafruit_SHT31', 'Adafruit-SHT31')
     ],
 
     'interfaces': ['I2C'],

@@ -79,7 +79,7 @@ INPUT_INFORMATION = {
 
     'dependencies_module': [
         ('pip-pypi', 'requests', 'requests'),
-        ('pip-pypi', 'jmespath', 'jmespath==0.10.0')
+        ('pip-pypi', 'jmespath', 'jmespath')
     ],
 
     'custom_options': [

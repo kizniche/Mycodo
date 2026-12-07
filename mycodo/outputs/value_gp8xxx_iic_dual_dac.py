@@ -55,8 +55,8 @@ OUTPUT_INFORMATION = {
                 GP8413: 15bit DAC Dual Channel I2C to 0-10V',
 
     'dependencies_module': [
-        ('pip-pypi', 'smbus2', 'smbus2==0.4.1'),
-        ('pip-pypi', 'GP8XXX_IIC', 'GP8XXX-IIC==0.0.4')
+        ('pip-pypi', 'smbus2', 'smbus2'),
+        ('pip-pypi', 'GP8XXX_IIC', 'GP8XXX-IIC')
     ],
 
     'options_enabled': [
