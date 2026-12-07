@@ -87,7 +87,10 @@ def limit_login_forms(app):
     """
     limiter = app.extensions['mycodo_limiter']
     for endpoint, methods in (('routes_authentication.login_password', ['POST']),
-                              ('routes_authentication.login_keypad_code', None)):
+                              ('routes_authentication.login_keypad_code', None),
+                              # Remote Admin checks a password or password hash
+                              ('routes_authentication.newremote', None),
+                              ('routes_authentication.remote_admin_login', ['POST'])):
         app.view_functions[endpoint] = limiter.limit(
             "20 per 5 minutes", methods=methods)(app.view_functions[endpoint])
 

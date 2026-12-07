@@ -743,6 +743,7 @@ def page_info():
 
 
 @blueprint.route('/ram')
+@flask_login.login_required
 def ram():
     """Return how much ram the frontend has used."""
     return f"{resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / float(1000)}"
