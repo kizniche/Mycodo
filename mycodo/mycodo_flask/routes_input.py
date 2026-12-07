@@ -151,6 +151,7 @@ def page_input_submit():
 
 
 @blueprint.route('/save_input_layout', methods=['POST'])
+@flask_login.login_required
 def save_input_layout():
     """Save positions of inputs."""
     if not utils_general.user_has_permission('edit_controllers'):

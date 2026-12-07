@@ -5,7 +5,7 @@ import os
 import flask_login
 import threading
 from io import BytesIO
-from flask import flash, jsonify, send_file, redirect, render_template, request, url_for
+from flask import abort, flash, jsonify, send_file, redirect, render_template, request, url_for
 from flask.blueprints import Blueprint
 
 from mycodo.config import (PATH_ACTIONS_CUSTOM, PATH_FUNCTIONS_CUSTOM,
@@ -74,6 +74,7 @@ def brand_logo():
             BytesIO(misc.brand_image),
             mimetype='image/jpg'
         )
+    abort(404)
 
 
 @blueprint.route('/settings/general', methods=('GET', 'POST'))

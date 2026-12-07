@@ -40,6 +40,7 @@ def inject_dictionary():
 
 
 @blueprint.route('/save_dashboard_layout', methods=['POST'])
+@flask_login.login_required
 def save_dashboard_layout():
     """Save positions and sizes of widgets of a particular dashboard."""
     if not utils_general.user_has_permission('edit_controllers'):

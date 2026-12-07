@@ -109,6 +109,7 @@ def page_output_submit():
 
 
 @blueprint.route('/save_output_layout', methods=['POST'])
+@flask_login.login_required
 def save_output_layout():
     """Save positions of outputs."""
     if not utils_general.user_has_permission('edit_controllers'):

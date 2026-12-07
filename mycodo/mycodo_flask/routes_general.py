@@ -86,12 +86,15 @@ def index_page():
 @flask_login.login_required
 def custom_css():
     """Load custom CSS"""
+    css = ""
     try:
         settings = Misc.query.first()
         if settings and settings.custom_css:
-            return settings.custom_css
+            css = settings.custom_css
     except:
-        return ""
+        logger.exception("Loading custom CSS")
+    # As text/css: with Force HTTPS, browsers refuse a stylesheet sent as text/html
+    return Response(css, mimetype='text/css')
 
 
 @blueprint.route('/settings', methods=('GET', 'POST'))

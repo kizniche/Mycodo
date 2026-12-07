@@ -99,10 +99,6 @@ LOCK_FILE_STREAM = os.path.join(LOCK_PATH, 'mycodo-camera-stream.pid')
 RUN_PATH = '/var/run'
 FRONTEND_PID_FILE = os.path.join(RUN_PATH, 'mycodoflask.pid')
 
-# Remote admin
-STORED_SSL_CERTIFICATE_PATH = os.path.join(
-    INSTALL_DIRECTORY, 'mycodo/mycodo_flask/ssl_certs/remote_admin')
-
 # Cameras
 PATH_CAMERAS = os.path.join(INSTALL_DIRECTORY, 'cameras')
 

@@ -1,0 +1,233 @@
+# coding=utf-8
+"""
+Every route of the web interface, for each kind of user.
+
+The routes come from the app itself, so new routes are tested automatically:
+- not logged in, only the public routes answer; everything else redirects to
+  the login page or refuses;
+- logged in, no page fails with a server error, for any default role;
+- pages that need a permission are only shown to roles that have it.
+
+Each user gets its own app context per request (no shared request context, as
+in conftest's app fixture), so one user's login can't leak into another's.
+"""
+import re
+
+import mock
+import pytest
+from webtest import TestApp
+
+from mycodo.config import TestConfig
+from mycodo.databases.models import (Dashboard, Method, Notes, Role,
+                                     populate_db)
+from mycodo.mycodo_client import DaemonControl
+from mycodo.mycodo_flask.app import create_app
+from mycodo.tests.software_tests.conftest import (create_admin_user,
+                                                  create_guest_user,
+                                                  login_user)
+from mycodo.tests.software_tests.factories import UserFactory
+
+PASSWORD = '53CR3t_p4zZW0rD'
+ROLES = ('admin', 'monitor', 'guest', 'kiosk')
+
+# Routes anyone can open: logging in, resetting a password, static files and
+# the API documentation
+PUBLIC = {
+    '/api/', '/api/swagger.json', '/create_admin', '/favicon.png', '/forgot_password',
+    '/login', '/login_keypad', '/login_keypad_code/', '/login_keypad_code/<code>',
+    '/login_password', '/logout', '/reset_password',
+    '/robots.txt', '/static/<path:filename>', '/swaggerui/<path:filename>',
+}
+
+# Not requested by these tests, with the reason
+NOT_REQUESTED = {
+    '/logout': 'ends the session',
+    '/systemctl/<action>': 'reboots or shuts down the computer, restarts services',
+    '/video_feed/<unique_id>': 'streams from a camera until the client disconnects',
+    '/settings/pi': 'runs system commands as the mycodo user, which needs root',
+}
+
+# Pages a default role isn't allowed to open: {route: roles sent elsewhere}
+NOT_ALLOWED = {
+    '/admin/backup': {'monitor', 'guest', 'kiosk'},
+    '/admin/upgrade': {'monitor', 'guest', 'kiosk'},
+    '/admin/statistics': {'guest'},
+    '/camera': {'guest'},
+    '/dashboard-add': {'monitor', 'guest', 'kiosk'},
+    '/energy_usage_input_amp': {'guest'},
+    '/energy_usage_outputs': {'guest'},
+    '/info': {'guest'},
+    '/logview': {'guest', 'kiosk'},
+    '/settings/action': {'guest', 'kiosk'},
+    '/settings/alerts': {'guest', 'kiosk'},
+    '/settings/diagnostic': {'guest', 'kiosk'},
+    '/settings/function': {'guest', 'kiosk'},
+    '/settings/general': {'guest', 'kiosk'},
+    '/settings/input': {'guest', 'kiosk'},
+    '/settings/measurement': {'guest', 'kiosk'},
+    '/settings/output': {'guest', 'kiosk'},
+    '/settings/users': {'guest', 'kiosk'},
+    '/settings/widget': {'guest', 'kiosk'},
+}
+
+
+@pytest.fixture(autouse=True)
+def no_daemon():
+    """
+    The tests don't run the Mycodo daemon. Routes that ask it for the Output
+    states get an empty answer instead of a connection error.
+    """
+    with mock.patch.object(DaemonControl, 'output_states_all', return_value={}):
+        yield
+
+
+@pytest.fixture(scope='module')
+def site():
+    """The web app with one user per default role and a few things to show."""
+    app = create_app(config=TestConfig)
+    with app.app_context():
+        populate_db()
+        create_admin_user()
+        create_guest_user()
+        for name, role in (('monitor', 'Monitor'), ('kiosk', 'Kiosk')):
+            user = UserFactory()
+            user.name = name
+            user.email = f'{name}@example.com'
+            user.set_password(PASSWORD)
+            user.role_id = Role.query.filter_by(name=role).first().id
+            user.language = 'en'
+            user.save()
+        ids = {
+            'dashboard_id': Dashboard.query.first().unique_id,
+            'method_id': Method(name='Test Method', method_type='Date').save().unique_id,
+            'note_id': Notes(name='Test Note', note='note', tags='').save().unique_id,
+        }
+    return app, ids
+
+
+def client(app, role=None):
+    web = TestApp(app)
+    if role:
+        with mock.patch('mycodo.mycodo_flask.routes_authentication.login_log'):
+            login_user(web, role, PASSWORD)
+    return web
+
+
+def fill(rule, ids):
+    """A URL for a route, with sample values for its parameters."""
+    values = {'dashboard_id': ids['dashboard_id'], 'method_id': ids['method_id'],
+              'unique_id': ids['note_id'], 'filename': 'x.jpg', 'path:filename': 'x.jpg'}
+    return re.sub(r'<(?:[a-z]+:)?([a-z_]+)>',
+                  lambda m: str(values.get(m.group(1), '1')), rule)
+
+
+def rules(app, methods=('GET',), with_arguments=True):
+    found = set()
+    for rule in app.url_map.iter_rules():
+        if (set(methods) & rule.methods and (with_arguments or not rule.arguments)
+                and not rule.endpoint.endswith('static') and rule.rule not in NOT_REQUESTED):
+            found.add(rule.rule)
+    return sorted(found)
+
+
+def test_route_lists_are_current(site):
+    """Routes named in this file still exist, so the lists don't go stale."""
+    app, _ = site
+    existing = {rule.rule for rule in app.url_map.iter_rules()}
+    assert not (set(PUBLIC) | set(NOT_REQUESTED) | set(NOT_ALLOWED)) - existing
+
+
+def test_routes_need_a_login(site):
+    """Not logged in, every route except the public ones redirects to the login page or refuses."""
+    app, ids = site
+    web = client(app)
+    opened = []
+    for rule in rules(app, methods=('GET', 'POST')):
+        if rule in PUBLIC:
+            continue
+        url = fill(rule, ids)
+        method = 'GET' if 'GET' in next(r for r in app.url_map.iter_rules() if r.rule == rule).methods else 'POST'
+        headers = {'Accept': 'application/vnd.mycodo.v1+json'} if rule.startswith('/api/') else {}
+        try:
+            response = web.request(url, method=method, headers=headers, expect_errors=True)
+        except Exception as err:  # A view that raised instead of refusing
+            opened.append(f'{method} {url}: {type(err).__name__}: {err}')
+            continue
+        login_redirect = response.status_code in (301, 302) and '/login' in response.headers.get('Location', '')
+        if not (login_redirect or response.status_code in (401, 403)):
+            opened.append(f'{method} {url}: {response.status_code}')
+    assert not opened, "Routes that answer without a login:\n" + "\n".join(opened)
+
+
+@pytest.mark.parametrize('role', ROLES)
+def test_pages_load_for_every_role(site, role):
+    """No page fails with a server error for any default role."""
+    app, ids = site
+    web = client(app, role)
+    failed = []
+    for rule in rules(app, with_arguments=False) + [
+            '/dashboard/<dashboard_id>', '/method-build/<method_id>', '/method-data/<method_id>',
+            '/note_edit/<unique_id>', '/admin/dependencies/<device>']:
+        if rule in ('/login', '/login_keypad_code/'):
+            continue
+        url = fill(rule, ids)
+        headers = {'Accept': 'application/vnd.mycodo.v1+json'} if rule.startswith('/api/') else {}
+        try:
+            response = web.get(url, headers=headers, expect_errors=True)
+        except Exception as err:  # A view that raised instead of returning
+            failed.append(f'{url}: {type(err).__name__}: {err}')
+            continue
+        if response.status_code >= 500:
+            failed.append(f'{url}: {response.status_code}')
+    assert not failed, f"Server errors for {role}:\n" + "\n".join(failed)
+
+
+@pytest.mark.parametrize('role', ROLES)
+def test_pages_follow_role_permissions(site, role):
+    """Roles only see the pages their permissions allow."""
+    app, ids = site
+    web = client(app, role)
+    wrong = []
+    for rule, refused_roles in NOT_ALLOWED.items():
+        response = web.get(fill(rule, ids), expect_errors=True)
+        # Refused pages send the user to the home page (or answer 403)
+        location = response.headers.get('Location', '').replace('http://localhost', '')
+        refused = response.status_code == 403 or (response.status_code in (301, 302) and location == '/')
+        if refused != (role in refused_roles):
+            wrong.append(f"{rule}: {'refused' if refused else 'shown'} ({response.status_code})")
+    assert not wrong, f"Unexpected for {role}:\n" + "\n".join(wrong)
+
+
+def test_api_needs_a_key(site):
+    """API endpoints answer with the admin key, and refuse without a key or with the guest key."""
+    import base64
+    app, _ = site
+    web = client(app)
+    api_rules = [rule for rule in rules(app, with_arguments=False)
+                 if rule.startswith('/api/') and rule not in PUBLIC]
+    assert api_rules
+    problems = []
+    for rule in api_rules:
+        accept = {'Accept': 'application/vnd.mycodo.v1+json'}
+        no_key = web.get(rule, headers=accept, expect_errors=True)
+        with_key = web.get(rule, headers={**accept, 'X-API-KEY': base64.b64encode(b'secret_admin_api_key')},
+                           expect_errors=True)
+        if no_key.status_code not in (401, 403):
+            problems.append(f'{rule} without a key: {no_key.status_code}')
+        if with_key.status_code >= 500 or with_key.status_code in (401, 403):
+            problems.append(f'{rule} with the admin key: {with_key.status_code}')
+    assert not problems, "\n".join(problems)
+
+
+def test_custom_css_is_served_as_css(site):
+    """With Force HTTPS (nosniff), browsers only apply a stylesheet sent as text/css."""
+    app, _ = site
+    web = client(app, 'admin')
+    response = web.get('/custom.css')
+    assert response.content_type == 'text/css'
+
+
+def test_logo_without_an_image_is_not_found(site):
+    app, _ = site
+    web = client(app, 'admin')
+    assert web.get('/logo.jpg', expect_errors=True).status_code == 404

@@ -121,7 +121,11 @@ class RateLimitedConfig(TestConfig):
     RATELIMIT_ENABLED = True
 
 
-def test_login_form_is_rate_limited():
+@pytest.mark.parametrize('method, url, data', [
+    ('POST', '/login_password', {'mycodo_username': 'admin', 'mycodo_password': 'wrong'}),
+    ('GET', '/login_keypad_code/1234', None),
+])
+def test_login_form_is_rate_limited(method, url, data):
     app = create_app(config=RateLimitedConfig)
     with app.app_context():
         populate_db()
@@ -131,10 +135,9 @@ def test_login_form_is_rate_limited():
     statuses = []
     with mock.patch('mycodo.mycodo_flask.routes_authentication.login_log'):
         for _ in range(22):
-            response = client.post(
-                '/login_password',
-                {'mycodo_username': 'admin', 'mycodo_password': 'wrong'},
-                extra_environ={'HTTP_X_REAL_IP': '203.0.113.9'},
+            send = client.post if method == 'POST' else client.get
+            response = send(
+                url, data, extra_environ={'HTTP_X_REAL_IP': '203.0.113.9'},
                 expect_errors=True)
             statuses.append(response.status_code)
     assert 429 not in statuses[:20], statuses

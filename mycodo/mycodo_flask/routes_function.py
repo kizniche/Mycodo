@@ -247,6 +247,7 @@ def page_function_submit():
 
 
 @blueprint.route('/save_function_layout', methods=['POST'])
+@flask_login.login_required
 def save_function_layout():
     """Save positions of functions."""
     if not utils_general.user_has_permission('edit_controllers'):
