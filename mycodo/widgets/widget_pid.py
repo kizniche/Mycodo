@@ -347,19 +347,19 @@ WIDGET_INFORMATION = {
 
   <div class="row small-gutters" style="padding: 1em 1.5em 0.5em 1.5em">
     <div id="button-activate-{{each_widget.unique_id}}" class="col-6">
-      <input class="btn btn-block btn-sm btn-primary activate_pid" id="activate_pid" name="{{widget_options['pid']}}/activate_pid" type="button" value="{{dict_translation['activate']['title']}}">
+      <input class="btn btn-block btn-sm btn-primary widget_pid_activate_pid" id="activate_pid" name="{{widget_options['pid']}}/activate_pid" type="button" value="{{dict_translation['activate']['title']}}">
     </div>
     <div id="button-deactivate-{{each_widget.unique_id}}" class="col-6">
-      <input class="btn btn-block btn-sm btn-primary deactivate_pid" id="deactivate_pid" name="{{widget_options['pid']}}/deactivate_pid" type="button" value="{{dict_translation['deactivate']['title']}}">
+      <input class="btn btn-block btn-sm btn-primary widget_pid_deactivate_pid" id="deactivate_pid" name="{{widget_options['pid']}}/deactivate_pid" type="button" value="{{dict_translation['deactivate']['title']}}">
     </div>
     <div id="button-resume-{{each_widget.unique_id}}" class="col-6">
-      <input class="btn btn-block btn-sm btn-primary resume_pid" id="resume_pid" name="{{widget_options['pid']}}/resume_pid" type="button" value="{{dict_translation['resume']['title']}}">
+      <input class="btn btn-block btn-sm btn-primary widget_pid_resume_pid" id="resume_pid" name="{{widget_options['pid']}}/resume_pid" type="button" value="{{dict_translation['resume']['title']}}">
     </div>
     <div id="button-pause-{{each_widget.unique_id}}" class="col-3">
-      <input class="btn btn-block btn-sm btn-primary pause_pid" id="pause_pid" name="{{widget_options['pid']}}/pause_pid" type="button" value="{{dict_translation['pause']['title']}}">
+      <input class="btn btn-block btn-sm btn-primary widget_pid_pause_pid" id="pause_pid" name="{{widget_options['pid']}}/pause_pid" type="button" value="{{dict_translation['pause']['title']}}">
     </div>
     <div id="button-hold-{{each_widget.unique_id}}" class="col-3">
-      <input class="btn btn-block btn-sm btn-primary hold_pid" id="hold_pid" name="{{widget_options['pid']}}/hold_pid" type="button" value="{{dict_translation['hold']['title']}}">
+      <input class="btn btn-block btn-sm btn-primary widget_pid_hold_pid" id="hold_pid" name="{{widget_options['pid']}}/hold_pid" type="button" value="{{dict_translation['hold']['title']}}">
     </div>
   </div>
 
@@ -369,7 +369,7 @@ WIDGET_INFORMATION = {
       <input class="form-control form-control-sm" id="setpoint_pid_{{widget_options['pid']}}" name="setpoint_pid_{{widget_options['pid']}}" type="number" value="{% if this_pid %}{{this_pid.setpoint}}{% endif %}" title="{{_('A numerical value to set the PID setpoint')}}">
     </div>
     <div class="col-6">
-      <input class="btn btn-block btn-sm btn-primary set_setpoint" id="set_setpoint" name="{{widget_options['pid']}}/set_setpoint_pid|" type="button" value="{{_('Set Setpoint')}}">
+      <input class="btn btn-block btn-sm btn-primary widget_pid_set_setpoint" id="set_setpoint" name="{{widget_options['pid']}}/set_setpoint_pid|" type="button" value="{{_('Set Setpoint')}}">
     </div>
   </div>
   {% endif %}
@@ -577,7 +577,7 @@ WIDGET_INFORMATION = {
 """,
 
     'widget_dashboard_js_ready': """
-  $('.activate_pid').click(function() {
+  $('.widget_pid_activate_pid').off('click.widget_pid').on('click.widget_pid', function() {
     const btn_val = this.name;
     const id = btn_val.split('/')[0];
     {% if not misc.hide_alert_info %}
@@ -585,7 +585,7 @@ WIDGET_INFORMATION = {
     {% endif %}
     modPID(btn_val);
   });
-  $('.deactivate_pid').click(function() {
+  $('.widget_pid_deactivate_pid').off('click.widget_pid').on('click.widget_pid', function() {
     const btn_val = this.name;
     const id = btn_val.split('/')[0];
     {% if not misc.hide_alert_info %}
@@ -593,7 +593,7 @@ WIDGET_INFORMATION = {
     {% endif %}
     modPID(btn_val);
   });
-  $('.pause_pid').click(function() {
+  $('.widget_pid_pause_pid').off('click.widget_pid').on('click.widget_pid', function() {
     const btn_val = this.name;
     const id = btn_val.split('/')[0];
     {% if not misc.hide_alert_info %}
@@ -601,7 +601,7 @@ WIDGET_INFORMATION = {
     {% endif %}
     modPID(btn_val);
   });
-  $('.hold_pid').click(function() {
+  $('.widget_pid_hold_pid').off('click.widget_pid').on('click.widget_pid', function() {
     const btn_val = this.name;
     const id = btn_val.split('/')[0];
     {% if not misc.hide_alert_info %}
@@ -609,7 +609,7 @@ WIDGET_INFORMATION = {
     {% endif %}
     modPID(btn_val);
   });
-  $('.resume_pid').click(function() {
+  $('.widget_pid_resume_pid').off('click.widget_pid').on('click.widget_pid', function() {
     const btn_val = this.name;
     const id = btn_val.split('/')[0];
     {% if not misc.hide_alert_info %}
@@ -617,7 +617,7 @@ WIDGET_INFORMATION = {
     {% endif %}
     modPID(btn_val);
   });
-  $('.set_setpoint').click(function() {
+  $('.widget_pid_set_setpoint').off('click.widget_pid').on('click.widget_pid', function() {
     const btn_val = this.name;
     const id = btn_val.split('/')[0];
     const setpoint = $('#setpoint_pid_' + id).val();

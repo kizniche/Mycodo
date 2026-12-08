@@ -180,13 +180,13 @@ WIDGET_INFORMATION = {
 
   <div class="row small-gutters" style="padding: 0.3em 1.5em 0 1.5em">
     <div class="col-auto">
-      <input class="btn btn-sm btn-primary turn_off_pwm_slider" id="turn_off" name="{{each_widget.unique_id}}/{{device_id}}/{{channel_id}}/off/sec/0" type="button" value="{{dict_translation['off']['title']}}">
+      <input class="btn btn-sm btn-primary widget_output_pwm_slider_turn_off_pwm_slider" id="turn_off" name="{{each_widget.unique_id}}/{{device_id}}/{{channel_id}}/off/sec/0" type="button" value="{{dict_translation['off']['title']}}">
     </div>
     <div class="col-auto">
       <input class="form-control-sm" id="pwm_slider_duty_cycle_on_amt_{{each_widget.unique_id}}_{{device_id}}_{{channel_id}}" name="duty_cycle_on_amt_{{each_widget.unique_id}}_{{device_id}}_{{channel_id}}" title="Select the PWM duty cycle (0.0 - 100.0)" type="number" step="any" value="" placeholder="% Duty Cycle">
     </div>
     <div class="col-auto">
-      <input class="btn btn-sm btn-primary duty_cycle_on_amt_pwm_slider" id="turn_on" name="{{each_widget.unique_id}}/{{device_id}}/{{channel_id}}/on/pwm/" type="button" value="{{_('PWM On')}}">
+      <input class="btn btn-sm btn-primary widget_output_pwm_slider_duty_cycle_on_amt_pwm_slider" id="turn_on" name="{{each_widget.unique_id}}/{{device_id}}/{{channel_id}}/on/pwm/" type="button" value="{{_('PWM On')}}">
     </div>
   </div>
 
@@ -345,7 +345,7 @@ WIDGET_INFORMATION = {
 """,
 
     'widget_dashboard_js_ready': """
-  $('.turn_off_pwm_slider').click(function() {
+  $('.widget_output_pwm_slider_turn_off_pwm_slider').off('click.widget_output_pwm_slider').on('click.widget_output_pwm_slider', function() {
     const btn_val = this.name;
     const send_cmd = btn_val.substring(btn_val.indexOf('/') + 1);
     {% if not misc.hide_alert_info %}
@@ -353,7 +353,7 @@ WIDGET_INFORMATION = {
     {% endif %}
     modOutputPWM(send_cmd);
   });
-  $('.duty_cycle_on_amt_pwm_slider').click(function() {
+  $('.widget_output_pwm_slider_duty_cycle_on_amt_pwm_slider').off('click.widget_output_pwm_slider').on('click.widget_output_pwm_slider', function() {
     const btn_val = this.name;
     const chart = btn_val.split('/')[0];
     const output_id = btn_val.split('/')[1];

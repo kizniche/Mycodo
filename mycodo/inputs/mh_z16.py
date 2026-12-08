@@ -42,6 +42,8 @@ INPUT_INFORMATION = {
     'measurements_name': 'CO2',
     'measurements_dict': measurements_dict,
     'url_manufacturer': 'https://www.winsen-sensor.com/sensors/co2-sensor/mh-z16.html',
+
+    'message': 'When using the UART interface on a Raspberry Pi, the serial console must be off so it does not use the serial port: run sudo raspi-config, choose Interface Options, Serial Port, answer No to a login shell over serial and Yes to the serial port hardware, then reboot. The UART location is usually /dev/serial0.',
     'url_datasheet': 'https://www.winsen-sensor.com/d/files/MH-Z16.pdf',
 
     'options_enabled': [

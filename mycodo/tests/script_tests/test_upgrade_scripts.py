@@ -179,3 +179,35 @@ def test_rollback_restores_the_previous_version(tmp_path):
     assert (install / '.upgrade').read_text().strip() == '2'
     assert (tmp_path / 'restore_steps').read_text().split() == [
         'update-mycodo-startup-script', 'web-server-update', 'restart-daemon', 'web-server-restart']
+
+
+# ---------------------------------------------------------------------------
+# Module dependency installs (dependencies.sh)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize('install_id, module_constraints', [
+    ('smbus2', True),                                    # a package name: constraints.txt version
+    ('git+https://github.com/x/y.git', False),           # a URL, e.g. RPi Power Monitor (#1399)
+    ('mypackage==1.0', False),                           # a custom module's own pin
+])
+def test_dependency_install_keeps_mycodo_packages(tmp_path, install_id, module_constraints):
+    install = tmp_path / 'Mycodo'
+    (install / 'mycodo' / 'scripts').mkdir(parents=True)
+    (install / 'install').mkdir()
+    shutil.copy(os.path.join(SCRIPTS, 'dependencies.sh'), install / 'mycodo' / 'scripts')
+    (install / 'install' / 'constraints.txt').write_text('smbus2==0.4.1\n')
+    # The Python in Mycodo's env: prints Mycodo's versions, records pip's arguments
+    write_script(str(install / 'env' / 'bin' / 'python'), f'''
+        if [ "$2" == "mycodo.utils.pip_constraints" ]; then echo "requests==2.34.2"; exit 0; fi
+        for arg in "$@"; do case "$arg" in /tmp/*.txt) cp "$arg" {tmp_path}/core.txt ;; esac; done
+        echo "$*" >> {tmp_path}/pip_calls
+    ''')
+    os.symlink('python', install / 'env' / 'bin' / 'python3')
+
+    result = run(['bash', str(install / 'mycodo' / 'scripts' / 'dependencies.sh'), 'pip-pypi', install_id])
+
+    assert result.returncode == 0, result.stdout
+    call = (tmp_path / 'pip_calls').read_text().strip()
+    assert call.endswith(install_id)
+    assert (tmp_path / 'core.txt').read_text().strip() == 'requests==2.34.2'  # Mycodo's versions were passed
+    assert (f'-c {install}/install/constraints.txt' in call) == module_constraints

@@ -397,12 +397,24 @@ WIDGET_INFORMATION = {
           {%- endif -%}
         {%- endfor -%}
         
-        {%- for each_function in function if each_function.unique_id == device_id -%}
-          {{each_function.measure|safe}}
+        {%- for each_function in function if each_function.unique_id == device_id and measurement_id in device_measurements_dict -%}
+          {{each_function.name}} (
+            {%- if not device_measurements_dict[measurement_id].single_channel -%}
+              {{'CH' + (device_measurements_dict[measurement_id].channel|int)|string}}
+            {%- endif -%}
+            {%- if device_measurements_dict[measurement_id].measurement -%}
+          {{', ' + dict_measurements[device_measurements_dict[measurement_id].measurement]['name']}}
+            {%- endif -%}
         {%- endfor -%}
 
-        {%- for each_pid in pid if each_pid.unique_id == device_id -%}
-          {{each_pid.measure|safe}}
+        {%- for each_pid in pid if each_pid.unique_id == device_id and measurement_id in device_measurements_dict -%}
+          {{each_pid.name}} (
+            {%- if not device_measurements_dict[measurement_id].single_channel -%}
+              {{'CH' + (device_measurements_dict[measurement_id].channel|int)|string}}
+            {%- endif -%}
+            {%- if device_measurements_dict[measurement_id].measurement -%}
+          {{', ' + dict_measurements[device_measurements_dict[measurement_id].measurement]['name']}}
+            {%- endif -%}
         {%- endfor -%})',
         data: [null],
         dataLabels: {
@@ -427,12 +439,12 @@ WIDGET_INFORMATION = {
           {{' ' + dict_units[device_measurements_dict[measurement_id].unit]['unit']}}
         {%- endfor -%}
         
-        {%- for each_function in function if each_function.unique_id == device_id -%}
-          {{' ' + each_function.measure_units|safe}}
+        {%- for each_function in function if each_function.unique_id == device_id and measurement_id in device_measurements_dict -%}
+          {{' ' + dict_units[device_measurements_dict[measurement_id].unit]['unit']}}
         {%- endfor -%}
 
-        {%- for each_pid in pid if each_pid.unique_id == device_id -%}
-          {{' ' + each_pid.measure_units|safe}}
+        {%- for each_pid in pid if each_pid.unique_id == device_id and measurement_id in device_measurements_dict -%}
+          {{' ' + dict_units[device_measurements_dict[measurement_id].unit]['unit']}}
         {%- endfor -%}'
         }
     }],
