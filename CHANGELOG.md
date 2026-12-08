@@ -10,6 +10,11 @@ Remote Admin, whose menu entry was removed in 2021, has been removed.
 
 ### Bugfixes
 
+ - Fix widget buttons sending their command several times when a custom widget made from a built-in one is on the dashboard ([#1486](https://github.com/kizniche/Mycodo/issues/1486), [#1656](https://github.com/kizniche/Mycodo/pull/1656))
+ - Fix angular gauges showing ")" as the name of Function and PID measurements, and no unit ([#1317](https://github.com/kizniche/Mycodo/issues/1317), [#1656](https://github.com/kizniche/Mycodo/pull/1656))
+ - Fix module dependencies replacing the versions of packages Mycodo needs, which broke Mycodo (for example after adding RPi Power Monitor). A module whose dependencies conflict now fails to install instead ([#1399](https://github.com/kizniche/Mycodo/issues/1399), [#1656](https://github.com/kizniche/Mycodo/pull/1656))
+ - Fix the SSD1309 display dependencies failing to install on Bookworm (libtiff6) ([#1422](https://github.com/kizniche/Mycodo/issues/1422), [#1656](https://github.com/kizniche/Mycodo/pull/1656))
+ - Explain in the MH-Z16, MH-Z19 and MH-Z19B Inputs that the Raspberry Pi serial console has to be turned off for the sensor to answer ([#1315](https://github.com/kizniche/Mycodo/issues/1315), [#1656](https://github.com/kizniche/Mycodo/pull/1656))
  - Fix the log viewer search being able to run commands on the computer ([#1649](https://github.com/kizniche/Mycodo/pull/1649))
  - Fix the output control route echoing unescaped text into the page ([#1649](https://github.com/kizniche/Mycodo/pull/1649))
  - Fix the OpenWeatherMap Inputs writing the API key to the log ([#1649](https://github.com/kizniche/Mycodo/pull/1649))
