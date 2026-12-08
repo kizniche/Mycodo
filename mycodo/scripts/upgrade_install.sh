@@ -170,6 +170,12 @@ runSelfUpgrade() {
 
   printf "Upgrading Mycodo to version %s\n\n" "$THIS_VERSION"
 
+  # Download first: if a download fails, nothing has been changed or stopped yet
+  if ! /bin/bash "${THIS_MYCODO_DIRECTORY}"/mycodo/scripts/upgrade_commands.sh fetch-upgrade-files "${CURRENT_MYCODO_DIRECTORY}"/env/bin/python ; then
+    printf "\nNothing was changed: Mycodo %s is still installed and running. Check the network connection and try the upgrade again.\n" "${CURRENT_VERSION}"
+    error_found
+  fi
+
   printf "Stopping the Mycodo daemon..."
   if ! service mycodo stop ; then
     printf "Error: Unable to stop the daemon. Continuing anyway...\n"
@@ -339,6 +345,7 @@ runSelfUpgrade() {
   printf "\n#### Completed Upgrade Stage 3 of 3 in %s seconds ####\n\n" "$((SECONDS - TIMER_START_stage_three))"
 
   printf "Upgrade completed. Review the log to ensure no critical errors were encountered\n"
+  rm -rf /var/cache/mycodo/upgrade
 
   set_status 0
 
@@ -361,4 +368,7 @@ copy_py_files() {
   printf "Done.\n"
 }
 
-runSelfUpgrade
+# Run the upgrade, unless the tests source this file for its functions
+if [ "${BASH_SOURCE[0]}" == "${0}" ]; then
+  runSelfUpgrade
+fi

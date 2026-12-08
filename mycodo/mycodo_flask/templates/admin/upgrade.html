@@ -38,6 +38,7 @@
   <!-- Route: /admin/upgrade -->
   <div class="container">
     {% include 'flash_messages.html' %}
+    {% include 'admin/dependency_failures.html' %}
 
     {% if not is_internet %}
 
