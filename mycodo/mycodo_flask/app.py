@@ -28,7 +28,8 @@ from mycodo.mycodo_flask import (routes_admin, routes_authentication,
                                  routes_settings, routes_static)
 from mycodo.mycodo_flask.api import api_blueprint, init_api
 from mycodo.mycodo_flask.extensions import db
-from mycodo.mycodo_flask.utils.utils_general import get_ip_address
+from mycodo.mycodo_flask.utils.utils_general import (get_ip_address,
+                                                     upgrade_dependency_failures)
 from mycodo.utils.layouts import update_layout
 from mycodo.utils.widgets import parse_widget_information
 
@@ -95,6 +96,7 @@ def limit_login_forms(app):
 def register_extensions(app):
     """register extensions to the app."""
     app.jinja_env.add_extension('jinja2.ext.do')  # Global values in jinja
+    app.jinja_env.globals['upgrade_dependency_failures'] = upgrade_dependency_failures
 
     db.init_app(app)  # Influx db time-series database
 

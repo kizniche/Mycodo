@@ -1,0 +1,181 @@
+# coding=utf-8
+"""
+Tests for the upgrade scripts, run as root (the scripts refuse otherwise) in
+temporary folders, with stub commands in place of apt, pip and Mycodo's
+upgrade commands. CI runs them in the scripts job with sudo.
+
+    sudo python -m pytest mycodo/tests/script_tests
+"""
+import os
+import shutil
+import subprocess
+import textwrap
+
+import pytest
+
+REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))
+SCRIPTS = os.path.join(REPO, 'mycodo', 'scripts')
+
+pytestmark = pytest.mark.skipif(os.geteuid() != 0, reason="the upgrade scripts must run as root")
+
+
+def write_script(path, body):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, 'w') as f:
+        f.write('#!/bin/bash\n' + textwrap.dedent(body))
+    os.chmod(path, 0o755)
+
+
+def run(command, **kwargs):
+    return subprocess.run(command, capture_output=True, text=True, timeout=120, **kwargs)
+
+
+# ---------------------------------------------------------------------------
+# Stage 3 (upgrade_post.sh): critical and optional steps
+# ---------------------------------------------------------------------------
+
+@pytest.fixture()
+def post_install(tmp_path):
+    """An install folder with the real upgrade_post.sh and a stub upgrade_commands.sh."""
+    install = tmp_path / 'Mycodo'
+    (install / 'mycodo' / 'scripts').mkdir(parents=True)
+    shutil.copy(os.path.join(SCRIPTS, 'upgrade_post.sh'), install / 'mycodo' / 'scripts')
+    # Records each step, and fails the one named in FAIL_STEP
+    write_script(str(install / 'mycodo' / 'scripts' / 'upgrade_commands.sh'), f'''
+        echo "$1" >> {tmp_path}/steps
+        [ "$1" != "${{FAIL_STEP}}" ]
+    ''')
+    return install
+
+
+def run_post(install, fail_step=''):
+    result = run(['bash', str(install / 'mycodo' / 'scripts' / 'upgrade_post.sh')],
+                 env={**os.environ, 'FAIL_STEP': fail_step})
+    steps_file = install.parent / 'steps'
+    steps = steps_file.read_text().split() if steps_file.exists() else []
+    return result, steps
+
+
+def test_post_runs_every_step(post_install):
+    result, steps = run_post(post_install)
+
+    assert result.returncode == 0, result.stdout
+    assert steps[0] == 'initialize' and steps[-1] == 'web-server-connect'
+    assert 'update-dependencies' in steps
+
+
+def test_post_stops_at_a_critical_step(post_install):
+    result, steps = run_post(post_install, 'update-alembic')
+
+    assert result.returncode == 1
+    assert steps[-1] == 'update-alembic'  # nothing after it ran
+    assert "upgrade step 'update-alembic' failed" in result.stdout
+
+
+def test_post_continues_after_an_optional_step(post_install):
+    result, steps = run_post(post_install, 'update-dependencies')
+
+    assert result.returncode == 0, result.stdout
+    assert steps[-1] == 'web-server-connect'
+    assert 'these optional steps failed: update-dependencies' in result.stdout
+
+
+# ---------------------------------------------------------------------------
+# Fetching before stage 2 (upgrade_commands.sh fetch-upgrade-files)
+# ---------------------------------------------------------------------------
+
+@pytest.fixture()
+def fetch(tmp_path):
+    """The real upgrade_commands.sh in a release folder, with apt and pip stubbed."""
+    release = tmp_path / 'Mycodo-new'
+    (release / 'mycodo' / 'scripts').mkdir(parents=True)
+    (release / 'install').mkdir()
+    shutil.copy(os.path.join(SCRIPTS, 'upgrade_commands.sh'), release / 'mycodo' / 'scripts')
+    (release / 'install' / 'requirements.txt').write_text('example==1.0\n')
+    bin_dir = tmp_path / 'bin'
+    # apt and the current install's Python fail where told to, and log their arguments
+    write_script(str(bin_dir / 'apt'), f'''
+        echo "apt $*" >> {tmp_path}/calls
+        if [ -n "${{APT_FAILS}}" ] && [[ "$*" == "-o Acquire::Retries=5 ${{APT_FAILS}}"* ]]; then exit 100; fi
+    ''')
+    python = tmp_path / 'python'
+    write_script(str(python), f'''
+        echo "python $*" >> {tmp_path}/calls
+        if [ -n "${{PIP_FAILS}}" ]; then exit 1; fi
+    ''')
+    cache = tmp_path / 'cache'
+
+    def run_fetch(apt_fails='', pip_fails=''):
+        env = {**os.environ, 'PATH': f'{bin_dir}:{os.environ["PATH"]}',
+               'MYCODO_UPGRADE_CACHE_DIR': str(cache), 'APT_FAILS': apt_fails, 'PIP_FAILS': pip_fails}
+        result = run(['bash', str(release / 'mycodo' / 'scripts' / 'upgrade_commands.sh'),
+                      'fetch-upgrade-files', str(python)], env=env)
+        calls = (tmp_path / 'calls').read_text().splitlines() if (tmp_path / 'calls').exists() else []
+        return result, calls
+
+    return run_fetch, release, cache
+
+
+def test_fetch_downloads_apt_and_python_packages(fetch):
+    run_fetch, release, cache = fetch
+    result, calls = run_fetch()
+
+    assert result.returncode == 0, result.stdout
+    assert calls[0] == 'apt -o Acquire::Retries=5 update -y'
+    assert calls[1].startswith('apt -o Acquire::Retries=5 install -y --download-only ')
+    assert calls[2] == (f'python -m pip download --retries 5 --timeout 60 -d {cache}/pip '
+                        f'-r {release}/install/requirements.txt')
+    assert (cache / 'pip').is_dir()
+
+
+@pytest.mark.parametrize('apt_fails, pip_fails, message', [
+    ('update -y', '', 'Could not update the apt package lists'),
+    ('install -y --download-only', '', 'Could not download apt packages'),
+    ('', 'yes', 'Could not download Python packages from PyPI (pypi.org) or piwheels'),
+])
+def test_fetch_failure_names_the_source(fetch, apt_fails, pip_fails, message):
+    run_fetch, _, _ = fetch
+    result, _ = run_fetch(apt_fails, pip_fails)
+
+    assert result.returncode == 1
+    assert message in result.stdout
+
+
+# ---------------------------------------------------------------------------
+# Stage 2 (upgrade_install.sh)
+# ---------------------------------------------------------------------------
+
+def test_install_fetches_before_changing_anything():
+    """The fetch runs before the daemon is stopped or any file is copied or moved."""
+    with open(os.path.join(SCRIPTS, 'upgrade_install.sh')) as f:
+        script = f.read()
+    upgrade = script.index('runSelfUpgrade() {')  # rollback() above it also stops services
+    fetch = script.index('fetch-upgrade-files', upgrade)
+    for change in ('service mycodo stop', 'cp -a "${CURRENT_MYCODO_DIRECTORY}"/env', 'mv "${CURRENT_MYCODO_DIRECTORY}"'):
+        assert fetch < script.index(change, upgrade), change
+
+
+def test_rollback_restores_the_previous_version(tmp_path):
+    install, backups = tmp_path / 'opt' / 'Mycodo', tmp_path / 'backups'
+    backup_dir = backups / 'Mycodo-backup-old'
+    (backup_dir / 'mycodo' / 'scripts').mkdir(parents=True)
+    (backup_dir / 'version').write_text('old')
+    write_script(str(backup_dir / 'mycodo' / 'scripts' / 'upgrade_commands.sh'),
+                 f'echo "$1" >> {tmp_path}/restore_steps\n')
+    install.mkdir(parents=True)
+    (install / 'version').write_text('new, failed')
+
+    result = run(['bash', '-c', f'''
+        source {SCRIPTS}/upgrade_install.sh
+        service() {{ :; }}
+        INSTALL_PATH={install} STATUS_FILE={install}/.upgrade BACKUP_PATH={backups}
+        BACKUP_DIR={backup_dir} NOW=now THIS_VERSION=9.9.9 CURRENT_VERSION=8.0.0
+        rollback
+    '''])
+
+    assert result.returncode == 1  # the upgrade still ends with an error
+    assert (install / 'version').read_text() == 'old'
+    assert (backups / 'Mycodo-failed-upgrade-now-9.9.9' / 'version').read_text() == 'new, failed'
+    assert (install / '.upgrade').read_text().strip() == '2'
+    assert (tmp_path / 'restore_steps').read_text().split() == [
+        'update-mycodo-startup-script', 'web-server-update', 'restart-daemon', 'web-server-restart']

@@ -14,6 +14,7 @@ RUN /home/mycodo/mycodo/scripts/upgrade_commands.sh ssl-certs-generate
 RUN /home/mycodo/mycodo/scripts/upgrade_commands.sh install-docker
 
 COPY ./install/requirements.txt /home/mycodo/install
+COPY ./install/constraints.txt /home/mycodo/install
 
 RUN /home/mycodo/mycodo/scripts/upgrade_commands.sh docker-update-pip
 RUN /home/mycodo/mycodo/scripts/upgrade_commands.sh docker-update-pip-packages

@@ -1,3 +1,5 @@
+# Module dependency versions (also read by Dependabot through this reference)
+-c constraints.txt
 # Mycodo base
 alembic==1.20.1
 argparse==1.4.0

@@ -1,4 +1,6 @@
 # -*- coding: utf-8 -*-
+import importlib
+import json
 import logging
 import os
 import sys
@@ -9,7 +11,8 @@ sys.path.append(
 
 from mycodo.config import (CAMERA_INFO, DEPENDENCIES_GENERAL,
                            DEPENDENCY_LOG_FILE, FUNCTION_INFO,
-                           INSTALL_DIRECTORY, METHOD_INFO)
+                           INSTALL_DIRECTORY, METHOD_INFO,
+                           UPGRADE_DEPENDENCY_FAILURES_FILE)
 from mycodo.databases.models import (Actions, Camera, Conditional,
                                      CustomController, EnergyUsage, Function,
                                      Input, Method, Output, Trigger, Widget)
@@ -56,7 +59,30 @@ def get_installed_apt_dependencies():
     return met_deps
 
 
+def record_failures(devices):
+    """
+    Write the modules whose dependencies are still unmet, for the Upgrade and
+    Dependencies pages. Returns them, {device: [packages]}.
+    """
+    importlib.invalidate_caches()  # See packages installed since this started
+    failures = {}
+    for each_device in devices:
+        unmet, _, _ = return_dependencies(each_device)
+        if unmet:
+            failures[each_device] = [each_dep[0] for each_dep in unmet]
+    if failures:
+        with open(UPGRADE_DEPENDENCY_FAILURES_FILE, 'w') as f:
+            json.dump(failures, f)
+        for each_device, packages in failures.items():
+            logger.error(f"Could not install the dependencies of {each_device}: {', '.join(packages)}")
+    return failures
+
+
 if __name__ == "__main__":
+    # Failures from a previous run no longer apply
+    if os.path.exists(UPGRADE_DEPENDENCY_FAILURES_FILE):
+        os.remove(UPGRADE_DEPENDENCY_FAILURES_FILE)
+
     dependencies = []
     devices = []
 
@@ -158,3 +184,8 @@ if __name__ == "__main__":
         output, err, stat = cmd_output(update_cmd, user='root')
         formatted_output = output.decode("utf-8").replace('\\n', '\n')
         logger.info(formatted_output)
+
+    # A failed module library doesn't stop the upgrade (this step is optional),
+    # but it's listed in the upgrade log and on the Upgrade page
+    if record_failures(devices):
+        sys.exit(1)

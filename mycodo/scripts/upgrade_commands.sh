@@ -21,6 +21,14 @@ WIRINGPI_URL_ARM64="https://github.com/WiringPi/WiringPi/releases/download/3.10/
 
 INFLUXDB1_VERSION="1.8.10"
 
+# Retry downloads instead of failing an upgrade on a brief network problem
+PIP_DOWNLOAD_OPTIONS=(--retries 5 --timeout 60)
+APT_DOWNLOAD_OPTIONS=(-o Acquire::Retries=5)
+WGET_DOWNLOAD_OPTIONS=(--tries=5 --timeout=60)
+
+# Packages fetched before an upgrade changes anything (see fetch-upgrade-files)
+UPGRADE_CACHE_DIR="${MYCODO_UPGRADE_CACHE_DIR:-/var/cache/mycodo/upgrade}"
+
 # Required apt packages
 APT_PKGS="curl gawk gcc g++ git jq libffi-dev libi2c-dev logrotate moreutils netcat-openbsd nginx python3 python3-dev python3-pip python3-setuptools python3-venv rng-tools sqlite3 unzip wget"
 
@@ -102,6 +110,16 @@ Docker-specific Commands:
   docker-update-pip-packages    Update required pip packages
   install-docker-ce-cli         Install Docker Client
 "
+
+# get_influxdb_file <address> <file>: use the copy fetched before the upgrade,
+# or download it into the current directory
+get_influxdb_file() {
+    if [ -f "${UPGRADE_CACHE_DIR}/$2" ]; then
+        cp "${UPGRADE_CACHE_DIR}/$2" "$2"
+    else
+        wget --quiet "${WGET_DOWNLOAD_OPTIONS[@]}" -O "$2" "$1$2"
+    fi
+}
 
 case "${1:-''}" in
     'backup-create')
@@ -283,9 +301,38 @@ case "${1:-''}" in
         fi
         "${MYCODO_PATH}"/env/bin/python "${MYCODO_PATH}"/alembic_db/alembic_post.py
     ;;
+    'fetch-upgrade-files')
+        # Run from the new release by upgrade_install.sh before it changes
+        # anything. $2 is the current install's Python, so the downloaded
+        # packages match the virtualenv the upgrade will use.
+        printf "\n#### Downloading the packages the upgrade needs\n"
+        PYTHON="${2:-${MYCODO_PATH}/env/bin/python}"
+        rm -rf "${UPGRADE_CACHE_DIR}"
+        mkdir -p "${UPGRADE_CACHE_DIR}"/pip
+
+        printf "Updating the apt package lists...\n"
+        if ! apt "${APT_DOWNLOAD_OPTIONS[@]}" update -y ; then
+            printf "\n#### Error: Could not update the apt package lists from the apt repositories (listed in /etc/apt/sources.list and /etc/apt/sources.list.d).\n"
+            exit 1
+        fi
+
+        printf "Downloading apt packages...\n"
+        # shellcheck disable=SC2086
+        if ! apt "${APT_DOWNLOAD_OPTIONS[@]}" install -y --download-only ${APT_PKGS} ; then
+            printf "\n#### Error: Could not download apt packages from the apt repositories.\n"
+            exit 1
+        fi
+
+        printf "Downloading Python packages...\n"
+        if ! "${PYTHON}" -m pip download "${PIP_DOWNLOAD_OPTIONS[@]}" -d "${UPGRADE_CACHE_DIR}"/pip -r "${MYCODO_PATH}"/install/requirements.txt ; then
+            printf "\n#### Error: Could not download Python packages from PyPI (pypi.org) or piwheels (piwheels.org).\n"
+            exit 1
+        fi
+        printf "#### All packages downloaded\n"
+    ;;
     'update-apt')
         printf "\n#### Updating apt repositories\n"
-        apt update -y
+        apt "${APT_DOWNLOAD_OPTIONS[@]}" update -y
     ;;
     'update-dependencies')
         printf "\n#### Checking for updates to dependencies\n"
@@ -426,6 +473,12 @@ case "${1:-''}" in
         if [[ "${CURRENT_VERSION}" != "${CORRECT_VERSION}" ]]; then
             printf "#### Incorrect InfluxDB version (v${CURRENT_VERSION}) installed. Should be v${CORRECT_VERSION}\n"
 
+            # Download first: if it fails, the installed InfluxDB is left alone
+            if ! get_influxdb_file "${INSTALL_ADDRESS}" "${INSTALL_FILE}" ; then
+                printf "#### Error: Could not download %s%s. InfluxDB was not changed.\n" "${INSTALL_ADDRESS}" "${INSTALL_FILE}"
+                exit 1
+            fi
+
             printf "#### Stopping influxdb 2.x (if installed)...\n"
             service influxd stop
 
@@ -433,8 +486,6 @@ case "${1:-''}" in
             DEBIAN_FRONTEND=noninteractive apt remove -y influxdb2 influxdb2-cli
 
             printf "#### Installing InfluxDB v${CORRECT_VERSION}...\n"
-
-            wget --quiet "${INSTALL_ADDRESS}${INSTALL_FILE}"
             dpkg -i "${INSTALL_FILE}"
             rm -rf "${INSTALL_FILE}"
 
@@ -480,6 +531,13 @@ case "${1:-''}" in
             if [[ "${CURRENT_VERSION}" != "${CORRECT_VERSION_INSTALL}" ]]; then
                 printf "#### Incorrect InfluxDB version (v${CURRENT_VERSION}) installed. Should be v${CORRECT_VERSION_INSTALL}\n"
 
+                # Download first: if it fails, the installed InfluxDB is left alone
+                printf "#### InfluxDB download location: ${SERV_ADDRESS}${INSTALL_FILE}\n"
+                if ! get_influxdb_file "${SERV_ADDRESS}" "${INSTALL_FILE}" ; then
+                    printf "#### Error: Could not download %s%s. InfluxDB was not changed.\n" "${SERV_ADDRESS}" "${INSTALL_FILE}"
+                    exit 1
+                fi
+
                 printf "#### Stopping influxdb 1.x (if installed)...\n"
                 service influxdb stop
 
@@ -487,9 +545,6 @@ case "${1:-''}" in
                 DEBIAN_FRONTEND=noninteractive apt remove -y influxdb
 
                 printf "#### Installing InfluxDB v${CORRECT_VERSION_INSTALL}...\n"
-                printf "#### InfluxDB download location: ${SERV_ADDRESS}${INSTALL_FILE}\n"
-
-                wget --quiet "${SERV_ADDRESS}${INSTALL_FILE}"
                 dpkg -i "${INSTALL_FILE}"
                 rm -rf "${INSTALL_FILE}"
 
@@ -507,7 +562,10 @@ case "${1:-''}" in
 
                 printf "#### Installing InfluxDB-Client v${CORRECT_VERSION_CLI}...\n"
 
-                wget --quiet "${CLIENT_ADDRESS}${CLIENT_FILE}"
+                if ! get_influxdb_file "${CLIENT_ADDRESS}" "${CLIENT_FILE}" ; then
+                    printf "#### Error: Could not download %s%s. The InfluxDB client was not changed.\n" "${CLIENT_ADDRESS}" "${CLIENT_FILE}"
+                    exit 1
+                fi
                 dpkg -i "${CLIENT_FILE}"
                 rm -rf "${CLIENT_FILE}"
 
@@ -626,7 +684,7 @@ case "${1:-''}" in
     'update-packages')
         printf "\n#### Installing prerequisite apt packages and update pip\n"
         apt remove -y apache2
-        apt install -y ${APT_PKGS}
+        apt "${APT_DOWNLOAD_OPTIONS[@]}" install -y ${APT_PKGS}
         apt clean
     ;;
     'update-permissions')
@@ -649,7 +707,7 @@ case "${1:-''}" in
         if [[ ! -d ${MYCODO_PATH}/env ]]; then
             printf "\n## Error: Virtualenv doesn't exist. Create with %s setup-virtualenv\n" "${0}"
         else
-            "${MYCODO_PATH}"/env/bin/python -m pip install --upgrade pip || exit 1
+            "${MYCODO_PATH}"/env/bin/python -m pip install "${PIP_DOWNLOAD_OPTIONS[@]}" --upgrade pip || exit 1
         fi
     ;;
     'update-pip3-packages')
@@ -659,8 +717,16 @@ case "${1:-''}" in
             printf "\n## Error: Virtualenv doesn't exist. Create with %s setup-virtualenv\n" "${0}"
             exit 1
         else
-            "${MYCODO_PATH}"/env/bin/python -m pip install --upgrade -r "${MYCODO_PATH}"/install/requirements.txt || exit 1
-            "${MYCODO_PATH}"/env/bin/python -m pip install --upgrade -r "${MYCODO_PATH}"/install/requirements-testing.txt
+            # Use the packages fetched before the upgrade, if any (fetch-upgrade-files)
+            FIND_LINKS=()
+            if [ -d "${UPGRADE_CACHE_DIR}"/pip ]; then
+                FIND_LINKS=(--find-links "${UPGRADE_CACHE_DIR}"/pip)
+            fi
+            "${MYCODO_PATH}"/env/bin/python -m pip install "${PIP_DOWNLOAD_OPTIONS[@]}" "${FIND_LINKS[@]}" --upgrade -r "${MYCODO_PATH}"/install/requirements.txt || exit 1
+            # Test packages are only for development installs (installed from master)
+            if [ -f "${MYCODO_PATH}"/.master ]; then
+                "${MYCODO_PATH}"/env/bin/python -m pip install "${PIP_DOWNLOAD_OPTIONS[@]}" --upgrade -r "${MYCODO_PATH}"/install/requirements-testing.txt
+            fi
         fi
     ;;
     'pip-clear-cache')
@@ -791,7 +857,7 @@ case "${1:-''}" in
         if [[ ! -d ${MYCODO_PATH}/env ]]; then
             printf "\n## Error: Virtualenv doesn't exist. Create with %s setup-virtualenv\n" "${0}"
         else
-            "${MYCODO_PATH}"/env/bin/python -m pip install --upgrade pip
+            "${MYCODO_PATH}"/env/bin/python -m pip install "${PIP_DOWNLOAD_OPTIONS[@]}" --upgrade pip
         fi
     ;;
     'docker-update-pip-packages')
@@ -800,7 +866,7 @@ case "${1:-''}" in
         if [[ ! -d ${MYCODO_PATH}/env ]]; then
             printf "\n## Error: Virtualenv doesn't exist. Create with %s setup-virtualenv\n" "${0}"
         else
-            "${MYCODO_PATH}"/env/bin/python -m pip install --no-cache-dir -r "${MYCODO_PATH}"/install/requirements.txt
+            "${MYCODO_PATH}"/env/bin/python -m pip install "${PIP_DOWNLOAD_OPTIONS[@]}" --no-cache-dir -r "${MYCODO_PATH}"/install/requirements.txt
         fi
     ;;
     'install-docker')

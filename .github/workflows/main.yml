@@ -52,6 +52,7 @@ jobs:
           cache-dependency-path: |
             install/requirements.txt
             install/requirements-testing.txt
+            install/constraints.txt
       - name: Install Python packages
         run: |
           python -m venv env
@@ -94,3 +95,7 @@ jobs:
         run: ruff check --select E9,F63,F7,F82 .
       - name: Report other ruff findings (does not fail the build)
         run: ruff check --exit-zero --statistics .
+      - name: Test the upgrade scripts (as root, as they run on a Pi)
+        run: |
+          pip install "$(grep '^pytest==' install/requirements-testing.txt)"
+          sudo "$(which python)" -m pytest -q -p no:cacheprovider mycodo/tests/script_tests

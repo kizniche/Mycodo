@@ -15,7 +15,8 @@ from importlib_metadata import version
 from sqlalchemy import and_
 
 from mycodo.config import (CAMERA_INFO, DEPENDENCIES_GENERAL, FUNCTION_INFO,
-                           METHOD_INFO, PATH_CAMERAS)
+                           METHOD_INFO, PATH_CAMERAS,
+                           UPGRADE_DEPENDENCY_FAILURES_FILE, UPGRADE_INIT_FILE)
 from mycodo.config_devices_units import MEASUREMENTS, UNITS
 from mycodo.config_translations import TRANSLATIONS
 from mycodo.databases.models import (PID, Camera, Conditional, Conversion,
@@ -1510,6 +1511,27 @@ def get_camera_image_info():
 
     return (latest_img_still_ts, latest_img_still_size, latest_img_still,
             latest_img_tl_ts, latest_img_tl_size, latest_img_tl, time_lapse_imgs)
+
+
+def upgrade_dependency_failures():
+    """
+    {device: [packages]} for modules whose dependencies the last upgrade
+    couldn't install and that are still missing. Empty while an upgrade runs.
+    """
+    try:
+        with open(UPGRADE_INIT_FILE) as f:
+            if f.read(1) == '1':
+                return {}
+        with open(UPGRADE_DEPENDENCY_FAILURES_FILE) as f:
+            failures = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    still_missing = {}
+    for device, packages in failures.items():
+        unmet, _, _ = return_dependencies(device)
+        if unmet:
+            still_missing[device] = [each_dep[0] for each_dep in unmet]
+    return still_missing
 
 
 def return_dependencies(device_type):

@@ -75,6 +75,8 @@ PATH_SETTINGS_BACKUP = os.path.join(INSTALL_DIRECTORY, 'mycodo/backup_settings')
 USAGE_REPORTS_PATH = os.path.join(INSTALL_DIRECTORY, 'output_usage_reports')
 DEPENDENCY_INIT_FILE = os.path.join(INSTALL_DIRECTORY, '.dependency')
 UPGRADE_INIT_FILE = os.path.join(INSTALL_DIRECTORY, '.upgrade')
+# Modules whose dependencies the last upgrade couldn't install (JSON)
+UPGRADE_DEPENDENCY_FAILURES_FILE = os.path.join(INSTALL_DIRECTORY, '.upgrade_dependency_failures')
 BACKUP_PATH = '/var/Mycodo-backups'  # Where Mycodo backups are stored
 
 # Log files

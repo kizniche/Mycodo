@@ -1,0 +1,14 @@
+{#- Shown on the Upgrade and Dependencies pages when the last upgrade couldn't
+    install some module libraries that are still missing -#}
+{%- set failures = upgrade_dependency_failures() -%}
+{%- if failures %}
+    <div class="alert alert-warning" role="alert">
+      {{_('The last upgrade could not install the libraries for these modules, so they may not work until they are installed:')}}
+      <ul style="margin: 0.5em 0">
+        {%- for device, packages in failures.items() %}
+        <li>{{device}} ({{packages|join(', ')}})</li>
+        {%- endfor %}
+      </ul>
+      {{_('Install them on the')}} <a href="/admin/dependencies">{{_('Dependencies')}}</a> {{_('page')}}.
+    </div>
+{%- endif %}
