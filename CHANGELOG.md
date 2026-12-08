@@ -1,3 +1,53 @@
+## 8.19.0 (Unreleased)
+
+This release fixes several security issues and makes upgrades more reliable. Upgrades now download everything they need before changing anything, so a failed download leaves the current version running unchanged.
+
+This release fixes a security issue in the log viewer: users allowed to view logs, including the Monitor role, could run commands on the computer. Upgrading is recommended.
+
+Forms submitted without their security (CSRF) token are now refused. If a custom layout, widget or script stops working after upgrading, turn off "Refuse Forms Without a Security Token" in Settings > General; the Flask log (Tools > Mycodo Logs) names the refused request. Custom layouts based on the old layout should load jquery-3.7.1.min.js instead of jquery-3.4.1.min.js.
+
+Remote Admin, whose menu entry was removed in 2021, has been removed.
+
+### Bugfixes
+
+ - Fix the log viewer search being able to run commands on the computer ([#1649](https://github.com/kizniche/Mycodo/pull/1649))
+ - Fix the output control route echoing unescaped text into the page ([#1649](https://github.com/kizniche/Mycodo/pull/1649))
+ - Fix the OpenWeatherMap Inputs writing the API key to the log ([#1649](https://github.com/kizniche/Mycodo/pull/1649))
+ - Fix the camera image route serving files from /tmp other than the camera's own image ([#1650](https://github.com/kizniche/Mycodo/pull/1650))
+ - Fix camera images being available to roles without the View Camera permission ([#1650](https://github.com/kizniche/Mycodo/pull/1650))
+ - Fix the top-left brand and daemon status disappearing when the Brand Display setting is empty ([#1651](https://github.com/kizniche/Mycodo/pull/1651))
+ - Fix saving Settings > General with an empty custom layout replacing every page with "None" ([#1651](https://github.com/kizniche/Mycodo/pull/1651))
+ - Fix new admin users getting a theme that doesn't load ([#1651](https://github.com/kizniche/Mycodo/pull/1651))
+ - Fix custom CSS not being applied when Force HTTPS is on ([#1653](https://github.com/kizniche/Mycodo/pull/1653))
+ - Fix server errors from the layout save routes when logged out and from the brand logo when none is set ([#1653](https://github.com/kizniche/Mycodo/pull/1653))
+ - Fix the InfluxDB upgrade removing the installed InfluxDB before downloading the new version ([#1654](https://github.com/kizniche/Mycodo/pull/1654))
+ - Fix apostrophes in translated text breaking JavaScript on some pages ([#1643](https://github.com/kizniche/Mycodo/pull/1643))
+ - Fix undefined names and identity comparisons found by ruff ([#1617](https://github.com/kizniche/Mycodo/pull/1617))
+
+### Features
+
+ - Upgrades download the packages they need before changing anything, and downloads retry ([#1654](https://github.com/kizniche/Mycodo/pull/1654))
+ - The Upgrade and Dependencies pages list modules whose libraries an upgrade couldn't install ([#1654](https://github.com/kizniche/Mycodo/pull/1654))
+ - Refuse forms submitted without their security token, with a setting in Settings > General to turn it off ([#1655](https://github.com/kizniche/Mycodo/pull/1655))
+ - Show "daemon not running" instead of server errors for Output states when the daemon is stopped ([#1655](https://github.com/kizniche/Mycodo/pull/1655))
+ - Keep the versions of module dependencies in one file, install/constraints.txt ([#1652](https://github.com/kizniche/Mycodo/pull/1652))
+ - Add Croatian and Ukrainian ([#1638](https://github.com/kizniche/Mycodo/pull/1638))
+
+### Miscellaneous
+
+ - Remove Remote Admin ([#1653](https://github.com/kizniche/Mycodo/pull/1653))
+ - Set the login cookies to SameSite=Lax, and mark the remember-me cookie Secure when Force HTTPS is on ([#1650](https://github.com/kizniche/Mycodo/pull/1650), [#1651](https://github.com/kizniche/Mycodo/pull/1651))
+ - Update jQuery to 3.7.1 ([#1651](https://github.com/kizniche/Mycodo/pull/1651))
+ - Send anonymous statistics without the influxdb package, which is removed ([#1652](https://github.com/kizniche/Mycodo/pull/1652))
+ - Only install the test packages on development installs ([#1654](https://github.com/kizniche/Mycodo/pull/1654))
+ - Manage translations on Weblate, add a translation glossary, and remove the docs translations ([#1640](https://github.com/kizniche/Mycodo/pull/1640), [#1641](https://github.com/kizniche/Mycodo/pull/1641), [#1645](https://github.com/kizniche/Mycodo/pull/1645))
+ - Update Python packages, including gunicorn 27.0.1 ([#1613](https://github.com/kizniche/Mycodo/pull/1613), [#1621](https://github.com/kizniche/Mycodo/pull/1621), [#1623](https://github.com/kizniche/Mycodo/pull/1623), [#1624](https://github.com/kizniche/Mycodo/pull/1624), [#1625](https://github.com/kizniche/Mycodo/pull/1625), [#1627](https://github.com/kizniche/Mycodo/pull/1627), [#1633](https://github.com/kizniche/Mycodo/pull/1633))
+ - Hold SQLAlchemy at 2.0 and python-dateutil at 2.x until v9 ([#1619](https://github.com/kizniche/Mycodo/pull/1619), [#1626](https://github.com/kizniche/Mycodo/pull/1626))
+ - Document the multi-channel API endpoint and add a contributing guide ([#1636](https://github.com/kizniche/Mycodo/pull/1636), [#1637](https://github.com/kizniche/Mycodo/pull/1637))
+ - Add tests: database migrations, every module loading, PID behavior, every route and role, Inputs from known bus data, settings export and import, CSRF tokens on every form, and the upgrade scripts ([#1630](https://github.com/kizniche/Mycodo/pull/1630), [#1631](https://github.com/kizniche/Mycodo/pull/1631), [#1634](https://github.com/kizniche/Mycodo/pull/1634), [#1635](https://github.com/kizniche/Mycodo/pull/1635), [#1646](https://github.com/kizniche/Mycodo/pull/1646), [#1653](https://github.com/kizniche/Mycodo/pull/1653), [#1654](https://github.com/kizniche/Mycodo/pull/1654), [#1655](https://github.com/kizniche/Mycodo/pull/1655))
+ - CI: split jobs, ruff, Python 3.11 and 3.13, gunicorn behind nginx in the install job, CodeQL workflow ([#1606](https://github.com/kizniche/Mycodo/pull/1606), [#1618](https://github.com/kizniche/Mycodo/pull/1618), [#1628](https://github.com/kizniche/Mycodo/pull/1628), [#1629](https://github.com/kizniche/Mycodo/pull/1629), [#1632](https://github.com/kizniche/Mycodo/pull/1632), [#1647](https://github.com/kizniche/Mycodo/pull/1647), [#1648](https://github.com/kizniche/Mycodo/pull/1648))
+
+
 ## 8.18.0 (2026.12.05)
 
 This release fixes several bugs, improves security, and makes upgrades safer. Upgrades now check for Python 3.11 or newer and enough free disk space before changing anything, and restore the previous version if a critical step fails.
