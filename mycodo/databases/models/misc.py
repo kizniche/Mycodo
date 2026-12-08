@@ -54,6 +54,7 @@ class Misc(CRUDMixin, db.Model):
     brand_image_height = db.Column(db.Integer, default=55)
     favicon_display = db.Column(db.String(16), default='default')
     brand_favicon = db.Column(db.BLOB, default=b'')
+    csrf_enforce = db.Column(db.Boolean, default=True)  # Refuse form submissions without a CSRF token
     custom_css = db.Column(db.Text().with_variant(LONGTEXT, "mysql", "mariadb"), default='')
     custom_layout = db.Column(db.Text().with_variant(LONGTEXT, "mysql", "mariadb"), default='')
 

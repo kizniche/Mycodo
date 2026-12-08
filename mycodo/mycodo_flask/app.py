@@ -7,7 +7,7 @@ import logging
 import os
 
 import flask_login
-from flask import Flask, flash, redirect, request, url_for
+from flask import Flask, Response, flash, redirect, request, url_for
 from flask_babel import Babel, gettext
 from flask_compress import Compress
 from flask_limiter import Limiter
@@ -48,7 +48,7 @@ def create_app(config=ProdConfig):
     app.config.from_object(config)
 
     register_extensions(app)
-    register_csrf_logging(app)
+    register_csrf_check(app)
     register_blueprints(app)
     limit_login_forms(app)
     register_widget_endpoints(app)
@@ -56,27 +56,40 @@ def create_app(config=ProdConfig):
     return app
 
 
-def register_csrf_logging(app):
+def register_csrf_check(app):
     """
-    Check the CSRF token on every form submission and log the ones without
-    a valid token. Nothing is refused yet: the log shows which pages still
-    need the token before the check is enforced.
+    Check the CSRF token on every form submission by a logged-in user.
+    Without a valid token the request is refused, unless that's turned off
+    in Settings > General; either way it's logged with the route.
     """
     # Flask-WTF only adds csrf_token() to templates when CSRFProtect is on
     app.jinja_env.globals['csrf_token'] = generate_csrf
 
     @app.before_request
-    def log_missing_csrf_token():
-        # The API uses API keys
-        if request.method in ('GET', 'HEAD', 'OPTIONS', 'TRACE') or request.path.startswith('/api/'):
+    def check_csrf_token():
+        # The API uses API keys. A forged request needs a logged-in browser, and
+        # the login forms check their own token.
+        if (request.method in ('GET', 'HEAD', 'OPTIONS', 'TRACE') or request.path.startswith('/api/')
+                or not current_user.is_authenticated):
             return
         token = request.form.get('csrf_token') or request.headers.get('X-CSRFToken')
         try:
             validate_csrf(token)
         except ValidationError as err:
-            logger.warning(
-                f"CSRF check failed for {request.method} {request.path}: {err} "
-                f"This request will be refused in a future version.")
+            if csrf_enforced():
+                logger.warning(f"Refused {request.method} {request.path}: {err} "
+                               f"(Settings > General: Refuse Forms Without a Security Token)")
+                return Response(
+                    "This form was submitted without its security token, so it was refused. "
+                    "Reload the page and try again.", status=400, mimetype='text/plain')
+            logger.warning(f"CSRF check failed for {request.method} {request.path}: {err}")
+
+    def csrf_enforced():
+        try:
+            misc = Misc.query.first()
+            return misc is None or misc.csrf_enforce is not False
+        except Exception:
+            return True
 
 
 def limit_login_forms(app):

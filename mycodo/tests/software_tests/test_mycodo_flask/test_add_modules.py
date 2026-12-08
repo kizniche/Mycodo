@@ -8,6 +8,8 @@ can spread the tests across CPU cores. The app, database and login are
 shared by all tests in this file on a worker (creating them takes about
 2 seconds), and each test removes what it added.
 """
+import re
+
 import mock
 import pytest
 from webtest import TestApp
@@ -84,6 +86,9 @@ def client():
     test_client = TestApp(app)
     with mock.patch('mycodo.mycodo_flask.routes_authentication.login_log'):
         login_user(test_client, 'admin', '53CR3t_p4zZW0rD')
+    # Send the CSRF token with every request, as the pages' JavaScript does
+    test_client.extra_environ['HTTP_X_CSRFTOKEN'] = re.search(
+        r'name="csrf-token" content="([^"]+)"', test_client.get('/live').text).group(1)
     yield test_client
     ctx.pop()
 

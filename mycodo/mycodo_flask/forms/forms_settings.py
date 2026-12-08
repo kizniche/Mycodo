@@ -106,6 +106,7 @@ class SettingsGeneral(FlaskForm):
     hide_info = BooleanField(lazy_gettext('Hide info messages'))
     hide_warning = BooleanField(lazy_gettext('Hide warning messages'))
     hide_tooltips = BooleanField(lazy_gettext('Hide Form Tooltips'))
+    csrf_enforce = BooleanField(lazy_gettext('Refuse Forms Without a Security Token'))
 
     use_database = StringField(lazy_gettext('Database'))
     measurement_db_retention_policy = StringField(lazy_gettext('Retention Policy'))

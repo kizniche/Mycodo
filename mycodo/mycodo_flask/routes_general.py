@@ -9,6 +9,7 @@ from importlib import import_module
 from io import StringIO
 
 import flask_login
+import Pyro5.errors
 from flask import (Response, abort, flash, jsonify, redirect, send_file,
                    send_from_directory, url_for)
 from flask.blueprints import Blueprint
@@ -244,7 +245,10 @@ def video_feed(unique_id):
 @flask_login.login_required
 def gpio_state():
     """Return all output states."""
-    return jsonify(get_all_output_states())
+    try:
+        return jsonify(get_all_output_states())
+    except Pyro5.errors.CommunicationError:
+        return jsonify({'error': 'The Mycodo daemon is not running'}), 503
 
 
 @blueprint.route('/outputstate_unique_id/<unique_id>/<channel_id>')
