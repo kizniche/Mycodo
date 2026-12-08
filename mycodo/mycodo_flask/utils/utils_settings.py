@@ -419,6 +419,7 @@ def settings_general_mod(form):
                 mod_misc.hide_alert_info = form.hide_info.data
                 mod_misc.hide_alert_warning = form.hide_warning.data
                 mod_misc.hide_tooltips = form.hide_tooltips.data
+                mod_misc.csrf_enforce = form.csrf_enforce.data
 
                 mod_misc.sample_rate_controller_conditional = form.sample_rate_controller_conditional.data
                 mod_misc.sample_rate_controller_function = form.sample_rate_controller_function.data

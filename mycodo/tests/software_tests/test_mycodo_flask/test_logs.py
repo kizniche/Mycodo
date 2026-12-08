@@ -21,6 +21,12 @@ def log_files(tmp_path):
     return str(log)
 
 
+def page_token(testapp):
+    """The CSRF token the pages send with their requests."""
+    import re
+    return re.search(r'name="csrf-token" content="([^"]+)"', testapp.get('/live').text).group(1)
+
+
 def test_tail_lines_reads_rotated_file_first(log_files):
     assert tail_lines(log_files, 7) == "old 3\nold 4\nnew 0\nnew 1\nnew 2\nnew 3\nnew 4\n"
 
@@ -57,6 +63,7 @@ def test_search_is_plain_text(log_files, tmp_path):
 def test_log_view_search_is_not_run(_, testapp, log_files, tmp_path):
     marker = tmp_path / "marker"
     login_user(testapp, 'admin', '53CR3t_p4zZW0rD')
+    testapp.extra_environ['HTTP_X_CSRFTOKEN'] = page_token(testapp)
 
     with mock.patch('mycodo.mycodo_flask.routes_page.DAEMON_LOG_FILE', log_files):
         response = testapp.post('/logview', {
@@ -69,6 +76,7 @@ def test_log_view_search_is_not_run(_, testapp, log_files, tmp_path):
 @mock.patch('mycodo.mycodo_flask.routes_authentication.login_log')
 def test_log_view_shows_last_lines(_, testapp, log_files):
     login_user(testapp, 'admin', '53CR3t_p4zZW0rD')
+    testapp.extra_environ['HTTP_X_CSRFTOKEN'] = page_token(testapp)
 
     with mock.patch('mycodo.mycodo_flask.routes_page.DAEMON_LOG_FILE', log_files):
         response = testapp.post('/logview', {'log': 'log_daemon', 'lines': '2', 'search': 'new'})

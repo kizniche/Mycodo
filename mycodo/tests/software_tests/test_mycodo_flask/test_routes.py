@@ -231,3 +231,19 @@ def test_logo_without_an_image_is_not_found(site):
     app, _ = site
     web = client(app, 'admin')
     assert web.get('/logo.jpg', expect_errors=True).status_code == 404
+
+
+def test_output_states_when_the_daemon_is_stopped(site):
+    """The Output page and the API say the daemon isn't running instead of failing."""
+    import base64
+    import Pyro5.errors
+    app, _ = site
+    web = client(app, 'admin')
+    with mock.patch.object(DaemonControl, 'output_states_all',
+                           side_effect=Pyro5.errors.CommunicationError('connection refused')):
+        page = web.get('/outputstate', expect_errors=True)
+        api = web.get('/api/outputs/', expect_errors=True, headers={
+            'Accept': 'application/vnd.mycodo.v1+json',
+            'X-API-KEY': base64.b64encode(b'secret_admin_api_key')})
+    assert page.status_code == 503 and page.json == {'error': 'The Mycodo daemon is not running'}
+    assert api.status_code == 503 and api.json['message'] == 'The Mycodo daemon is not running'

@@ -1,5 +1,5 @@
 # coding=utf-8
-"""Tests for the log-only CSRF check and the token in pages."""
+"""Tests for the CSRF check (Settings > General: Refuse Forms Without a Security Token) and the token in pages."""
 import logging
 import re
 
@@ -25,16 +25,48 @@ def page_token(testapp, url='/logview'):
 
 
 def csrf_warnings(caplog):
-    return [r.getMessage() for r in caplog.records if 'CSRF check failed' in r.getMessage()]
+    return [r.getMessage() for r in caplog.records
+            if 'CSRF check failed' in r.getMessage() or r.getMessage().startswith('Refused')]
 
 
-def test_post_without_token_is_logged_but_not_refused(admin, caplog):
+def set_enforce(enforce):
+    from mycodo.databases.models import Misc
+    misc = Misc.query.first()
+    misc.csrf_enforce = enforce
+    misc.save()
+
+
+def test_post_without_token_is_refused(admin, caplog):
+    """On by default."""
+    with caplog.at_level(logging.WARNING, logger=APP_LOGGER):
+        response = admin.post('/logview', {'log': 'log_daemon', 'lines': '5'}, expect_errors=True)
+    assert response.status_code == 400
+    assert 'submitted without its security token' in response.text
+    assert csrf_warnings(caplog) == [
+        "Refused POST /logview: The CSRF token is missing. "
+        "(Settings > General: Refuse Forms Without a Security Token)"]
+
+
+def test_post_without_token_is_only_logged_when_turned_off(admin, caplog):
+    set_enforce(False)
     with caplog.at_level(logging.WARNING, logger=APP_LOGGER):
         response = admin.post('/logview', {'log': 'log_daemon', 'lines': '5'})
     assert response.status_code == 200
-    assert csrf_warnings(caplog) == [
-        "CSRF check failed for POST /logview: The CSRF token is missing. "
-        "This request will be refused in a future version."]
+    assert csrf_warnings(caplog) == ["CSRF check failed for POST /logview: The CSRF token is missing."]
+
+
+def test_logged_out_requests_are_not_checked(testapp, caplog):
+    """A forged request needs a logged-in browser; the login forms check their own token."""
+    with caplog.at_level(logging.WARNING, logger=APP_LOGGER):
+        response = testapp.post('/logview', {'log': 'log_daemon'}, expect_errors=True)
+    assert response.status_code == 302  # to the login page
+    assert csrf_warnings(caplog) == []
+
+
+def test_setting_is_on_the_general_settings_page(admin):
+    page = admin.get('/settings/general').text
+    assert 'Refuse Forms Without a Security Token' in page
+    assert re.search(r'<input[^>]*checked[^>]*name="csrf_enforce"|<input[^>]*name="csrf_enforce"[^>]*checked', page)
 
 
 def test_post_with_token_in_form_is_not_logged(admin, caplog):
@@ -51,9 +83,11 @@ def test_post_with_token_in_header_is_not_logged(admin, caplog):
     assert csrf_warnings(caplog) == []
 
 
-def test_wrong_token_is_logged(admin, caplog):
+def test_wrong_token_is_refused(admin, caplog):
     with caplog.at_level(logging.WARNING, logger=APP_LOGGER):
-        admin.post('/logview', {'log': 'log_daemon', 'lines': '5', 'csrf_token': 'wrong'})
+        response = admin.post('/logview', {'log': 'log_daemon', 'lines': '5', 'csrf_token': 'wrong'},
+                              expect_errors=True)
+    assert response.status_code == 400
     assert len(csrf_warnings(caplog)) == 1
 
 

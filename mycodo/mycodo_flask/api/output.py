@@ -3,6 +3,7 @@ import logging
 import traceback
 
 import flask_login
+import Pyro5.errors
 from flask_accept import accept
 from flask_restx import Resource
 from flask_restx import abort
@@ -116,6 +117,8 @@ class Inputs(Resource):
                 return {'output devices': list_data,
                         'output channels': list_channels,
                         'output states': new_state_dict}, 200
+        except Pyro5.errors.CommunicationError:
+            abort(503, message='The Mycodo daemon is not running')
         except Exception:
             abort(500,
                   message='An exception occurred',

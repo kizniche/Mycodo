@@ -209,6 +209,17 @@
         </div>
       </div>
       <div class="form-group">
+        {{form_settings_general.csrf_enforce.label(class_='col-sm-12 control-label checkbox-nopad')}}
+        <div class="col-sm-12">
+          {%- if settings.csrf_enforce != false -%}
+            {{form_settings_general.csrf_enforce(checked=True)}}
+          {%- else -%}
+            {{form_settings_general.csrf_enforce()}}
+          {%- endif -%}
+          &nbsp;&nbsp;{{_('Protects against other websites submitting forms with your login. Turn off only if a custom widget, layout or script stops working; the Flask log (Tools > Mycodo Logs) names the refused request.')}}
+        </div>
+      </div>
+      <div class="form-group">
         {{form_settings_general.stats_opt_out.label(class_='col-sm-12 control-label checkbox-nopad')}}
         <div class="col-sm-12">
           {%- if settings.stats_opt_out == true -%}
