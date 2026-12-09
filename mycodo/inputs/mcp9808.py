@@ -25,7 +25,6 @@ INPUT_INFORMATION = {
 
     'dependencies_module': [
         ('pip-pypi', 'Adafruit_GPIO', 'Adafruit-GPIO'),
-        ('pip-pypi', 'Adafruit_MCP9808', 'git+https://github.com/adafruit/Adafruit_Python_MCP9808.git'),
     ],
 
     'interfaces': ['I2C'],
@@ -53,9 +52,9 @@ class InputModule(AbstractInput):
 
     def initialize(self):
         """Initialize the MCP9808 sensor class."""
-        from Adafruit_MCP9808 import MCP9808
+        from mycodo.devices.adafruit_mcp9808 import MCP9808
 
-        self.sensor = MCP9808.MCP9808(
+        self.sensor = MCP9808(
             address=int(str(self.input_dev.i2c_location), 16),
             busnum=self.input_dev.i2c_bus)
         self.sensor.begin()

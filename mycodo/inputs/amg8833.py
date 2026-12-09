@@ -44,7 +44,8 @@ INPUT_INFORMATION = {
         ('apt', 'zlib1g-dev', 'zlib1g-dev'),
         ('pip-pypi', 'colour', 'colour'),
         ('pip-pypi', 'PIL', 'Pillow'),
-        ('pip-pypi', 'Adafruit_AMG88xx', 'git+https://github.com/adafruit/Adafruit_AMG88xx_python.git')
+        ('pip-pypi', 'Adafruit_GPIO', 'Adafruit-GPIO'),
+        ('pip-pypi', 'Adafruit_bitfield', 'Adafruit-bitfield')
     ],
 
     'interfaces': ['I2C'],
@@ -72,7 +73,7 @@ class InputModule(AbstractInput):
             self.try_initialize()
 
     def initialize(self):
-        from Adafruit_AMG88xx import Adafruit_AMG88xx
+        from mycodo.devices.adafruit_amg88xx import Adafruit_AMG88xx
 
         self.sensor = Adafruit_AMG88xx(
             address=int(str(self.input_dev.i2c_location), 16),
