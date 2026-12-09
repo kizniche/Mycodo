@@ -101,3 +101,18 @@ def test_core_constraints(requirements, install_id, expected):
     assert len(lines) == len(set(lines))
     # Extras that aren't used (pandas, PySocks) aren't followed
     assert not [line for line in lines if line.lower().startswith(('pandas', 'pysocks'))]
+
+
+def test_module_constraints_fit_mycodo_packages():
+    """
+    A version in install/constraints.txt for a package Mycodo itself uses (even
+    indirectly) must be the version Mycodo has, or modules needing it couldn't
+    install (module dependencies are installed with Mycodo's versions as constraints).
+    """
+    mycodo = {pip_constraints.package_name(line.split('==')[0]): line.split('==')[1]
+              for line in pip_constraints.core_constraints('example-module')}
+    assert len(mycodo) > 10  # Mycodo's requirements are installed where the tests run
+    conflicts = {package: (version, mycodo[package])
+                 for package, version in pip_constraints.read_constraints().items()
+                 if package in mycodo and mycodo[package] != version}
+    assert not conflicts, f"install/constraints.txt vs Mycodo's installed versions: {conflicts}"
