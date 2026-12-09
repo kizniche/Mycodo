@@ -19,6 +19,8 @@ Remote Admin, whose menu entry was removed in 2021, has been removed.
  - Fix the SCD30 Input failing to install, which before 8.19.0 also replaced the smbus2 version other modules use ([#1657](https://github.com/kizniche/Mycodo/pull/1657))
  - Fix the AMG8833, MAX31855 and MCP9808 Inputs failing to install their dependencies ([#1657](https://github.com/kizniche/Mycodo/pull/1657))
  - Fix the MAX31855 Input reading the cold junction temperature 128 °C too low below 0 °C ([#1657](https://github.com/kizniche/Mycodo/pull/1657))
+ - Fix dashboard widgets showing empty when their HTML files were never generated, as in the Docker image ([#1543](https://github.com/kizniche/Mycodo/issues/1543), [#1658](https://github.com/kizniche/Mycodo/pull/1658))
+ - Fix the Asynchronous Graph CSV/XLS export showing the last measurement's values in the first measurement's column ([#1213](https://github.com/kizniche/Mycodo/issues/1213), [#1658](https://github.com/kizniche/Mycodo/pull/1658))
  - Fix the log viewer search being able to run commands on the computer ([#1649](https://github.com/kizniche/Mycodo/pull/1649))
  - Fix the output control route echoing unescaped text into the page ([#1649](https://github.com/kizniche/Mycodo/pull/1649))
  - Fix the OpenWeatherMap Inputs writing the API key to the log ([#1649](https://github.com/kizniche/Mycodo/pull/1649))
@@ -35,6 +37,7 @@ Remote Admin, whose menu entry was removed in 2021, has been removed.
 
 ### Features
 
+ - Show toasts below the nav bar whatever its height ([#1595](https://github.com/kizniche/Mycodo/issues/1595), [#1658](https://github.com/kizniche/Mycodo/pull/1658))
  - Upgrades download the packages they need before changing anything, and downloads retry ([#1654](https://github.com/kizniche/Mycodo/pull/1654))
  - The Upgrade and Dependencies pages list modules whose libraries an upgrade couldn't install ([#1654](https://github.com/kizniche/Mycodo/pull/1654))
  - Refuse forms submitted without their security token, with a setting in Settings > General to turn it off ([#1655](https://github.com/kizniche/Mycodo/pull/1655))
