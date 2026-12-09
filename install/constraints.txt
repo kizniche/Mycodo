@@ -11,7 +11,7 @@ Adafruit-ADS1x15==1.0.2
 Adafruit-bitfield==1.5.1
 Adafruit-BMP==1.5.4
 Adafruit_CCS811==0.2.1
-adafruit-circuitpython-ads1x15==2.2.25
+adafruit-circuitpython-ads1x15==3.0.5
 adafruit-circuitpython-adt7410==1.2.5
 adafruit-circuitpython-adxl34x==1.11.7
 adafruit-circuitpython-ahtx0==1.0.21
