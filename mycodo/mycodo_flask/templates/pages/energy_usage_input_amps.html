@@ -262,7 +262,9 @@ $(document).ready(function() {
             if (typeof(end_time)==='undefined') new_data.push([new Date().getTime(), null]);
             chart[chart_id].series[0].setData(new_data, false, false);
             let nav = chart[chart_id].get('navigator');
-            nav.setData(new_data, false, false);
+            // A copy: the navigator updates its data in place, which would change this
+            // series' data, and the CSV export reads it (#1213)
+            nav.setData(new_data.slice(), false, false);
           }
           chart[chart_id].redraw();
         }

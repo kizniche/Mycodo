@@ -142,7 +142,9 @@ $(document).ready(function() {
               new_data.push([new Date().getTime(), null]);
               chart[chart_number].series[series].setData(new_data, false, false);
               let nav = chart[chart_number].get('navigator');
-              nav.setData(new_data, false, false);
+              // A copy: the navigator updates its data in place, which would change this
+              // series' data, and the CSV export reads it (#1213)
+              nav.setData(new_data.slice(), false, false);
             }
 
           }

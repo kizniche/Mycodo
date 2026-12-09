@@ -174,4 +174,5 @@
 
 #toast-container {
     top: 60px;
+    top: var(--toast-top, 60px);  /* set from the nav bar's height in layout_default.html */
 }

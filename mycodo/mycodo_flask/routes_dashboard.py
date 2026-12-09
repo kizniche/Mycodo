@@ -23,9 +23,17 @@ from mycodo.utils.outputs import output_types, parse_output_information
 from mycodo.utils.system_pi import (
     add_custom_measurements, add_custom_units, parse_custom_option_values_json,
     parse_custom_option_values_output_channels_json, return_measurement_info)
+from mycodo.utils.widget_generate_html import generate_widget_html
 from mycodo.utils.widgets import parse_widget_information
 
 logger = logging.getLogger('mycodo.mycodo_flask.routes_dashboard')
+
+
+def widget_html_missing(widget_types):
+    """Whether any of these widget types is missing its generated HTML files."""
+    return any(
+        not os.path.exists(os.path.join(PATH_TEMPLATE_USER, f"widget_template_{widget_type}_{part}.html"))
+        for widget_type in widget_types for part in ('body', 'js', 'js_ready'))
 
 blueprint = Blueprint('routes_dashboard',
                       __name__,
@@ -196,6 +204,15 @@ def page_dashboard(dashboard_id):
         if 'generate_page_variables' in dict_widgets[each_dash_widget.graph_type]:
             custom_widget_variables[each_dash_widget.unique_id] = dict_widgets[each_dash_widget.graph_type]['generate_page_variables'](
                 each_dash_widget.unique_id, custom_options_values_widgets[each_dash_widget.unique_id])
+
+    # The widget HTML files are generated at install and upgrade. Where they're
+    # missing (the Docker image never generated them), the widgets were shown empty.
+    if widget_html_missing(widget_types_on_dashboard):
+        try:
+            for each_error in generate_widget_html():
+                logger.error(each_error)
+        except Exception:
+            logger.exception("Generating the missing widget HTML files")
 
     # generate lists of html files to include in dashboard template
     list_html_files_body = {}
