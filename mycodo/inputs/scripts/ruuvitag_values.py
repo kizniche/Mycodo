@@ -1,7 +1,14 @@
 # coding=utf-8
 import argparse
 import logging
-from ruuvitag_sensor.ruuvitag import RuuviTag
+import os
+
+# ruuvitag-sensor 3.0 and newer default to the Bleak adapter, which only works
+# asynchronously. Keep BlueZ (hcitool/hcidump), the default before 3.0, which
+# the synchronous RuuviTag.update() below uses.
+os.environ.setdefault('RUUVI_BLE_ADAPTER', 'bluez')
+
+from ruuvitag_sensor.ruuvitag import RuuviTag  # noqa: E402
 
 logging.getLogger('ruuvitag_sensor').setLevel(logging.CRITICAL)
 

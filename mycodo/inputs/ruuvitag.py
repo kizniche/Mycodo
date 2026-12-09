@@ -107,6 +107,10 @@ class InputModule(AbstractInput):
             self.try_initialize()
 
     def initialize(self):
+        import os
+
+        # BlueZ, as in ruuvitag-sensor before 3.0 (see inputs/scripts/ruuvitag_values.py)
+        os.environ.setdefault('RUUVI_BLE_ADAPTER', 'bluez')
         from ruuvitag_sensor.ruuvitag import RuuviTag
 
         self.ruuvitag = RuuviTag
