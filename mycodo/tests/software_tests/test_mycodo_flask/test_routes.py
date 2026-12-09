@@ -247,3 +247,4 @@ def test_output_states_when_the_daemon_is_stopped(site):
             'X-API-KEY': base64.b64encode(b'secret_admin_api_key')})
     assert page.status_code == 503 and page.json == {'error': 'The Mycodo daemon is not running'}
     assert api.status_code == 503 and api.json['message'] == 'The Mycodo daemon is not running'
+

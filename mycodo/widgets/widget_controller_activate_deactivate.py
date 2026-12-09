@@ -160,10 +160,10 @@ WIDGET_INFORMATION = {
 
   <div class="row small-gutters" style="padding: 1em 1.5em 0.5em 1.5em">
     <div id="button-activate-{{each_widget.unique_id}}" class="col-12">
-      <input class="btn btn-block btn-primary activate_controller" id="activate_controller" name="{{each_widget.unique_id}}/{{widget_options['controller']}}/activate" type="button" value="{{dict_translation['activate']['title']}}">
+      <input class="btn btn-block btn-primary widget_controller_activate_deactivate_activate_controller" id="activate_controller" name="{{each_widget.unique_id}}/{{widget_options['controller']}}/activate" type="button" value="{{dict_translation['activate']['title']}}">
     </div>
     <div id="button-deactivate-{{each_widget.unique_id}}" class="col-12">
-      <input class="btn btn-block btn-primary deactivate_controller" id="deactivate_controller" name="{{each_widget.unique_id}}/{{widget_options['controller']}}/deactivate" type="button" value="{{dict_translation['deactivate']['title']}}">
+      <input class="btn btn-block btn-primary widget_controller_activate_deactivate_deactivate_controller" id="deactivate_controller" name="{{each_widget.unique_id}}/{{widget_options['controller']}}/deactivate" type="button" value="{{dict_translation['deactivate']['title']}}">
     </div>
   </div>
 
@@ -237,7 +237,7 @@ WIDGET_INFORMATION = {
 """,
 
     'widget_dashboard_js_ready': """
-  $('.activate_controller').click(function() {
+  $('.widget_controller_activate_deactivate_activate_controller').off('click.widget_controller_activate_deactivate').on('click.widget_controller_activate_deactivate', function() {
     const btn_val = this.name;
     const id = btn_val.split('/')[0];
     {% if not misc.hide_alert_info %}
@@ -245,7 +245,7 @@ WIDGET_INFORMATION = {
     {% endif %}
     adctivate_deactivate_controller(btn_val);
   });
-  $('.deactivate_controller').click(function() {
+  $('.widget_controller_activate_deactivate_deactivate_controller').off('click.widget_controller_activate_deactivate').on('click.widget_controller_activate_deactivate', function() {
     const btn_val = this.name;
     const id = btn_val.split('/')[0];
     {% if not misc.hide_alert_info %}

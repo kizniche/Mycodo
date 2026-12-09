@@ -58,3 +58,66 @@ def required_version(install_id):
     if match:
         return match.group(1), constraints().get(package_name(match.group(1)))
     return install_id, None
+
+
+REQUIREMENTS_FILE = os.path.join(INSTALL_DIRECTORY, 'install', 'requirements.txt')
+
+
+def core_constraints(install_id, path=REQUIREMENTS_FILE, distribution=None):
+    """
+    Constraint lines for installing a module dependency: every package Mycodo
+    needs (install/requirements.txt and everything those require, at the
+    versions installed now), so a module's dependencies can't replace them as
+    a side effect. A package the module pins itself (package==version) is
+    left out, so a module that pins one of them installs as it did before.
+    """
+    from importlib import metadata
+
+    from packaging.requirements import Requirement
+
+    distribution = distribution or metadata.distribution
+
+    # Only a module's own pin (name==version) is exempt; a bare name keeps Mycodo's version
+    requested = None
+    if '==' in install_id and BARE_NAME.match(install_id.split('==')[0]):
+        requested = package_name(re.sub(r'\[.*\]$', '', install_id.split('==')[0]))
+
+    # Mycodo's requirements, with their extras: [(name, extras, pinned version)]
+    to_visit = []
+    with open(path) as f:
+        for line in f:
+            match = re.match(r'([A-Za-z0-9][A-Za-z0-9._\-]*)(\[[^\]]*\])?==([^\s;#]+)', line.strip())
+            if match:
+                extras = set(filter(None, (match.group(2) or '[]')[1:-1].replace(' ', '').split(',')))
+                to_visit.append((match.group(1), extras, match.group(3)))
+
+    versions = {}
+    seen = set()
+    while to_visit:
+        name, extras, pinned = to_visit.pop(0)
+        key = (package_name(name), frozenset(extras))
+        if key in seen:
+            continue
+        seen.add(key)
+        try:
+            dist = distribution(name)
+        except metadata.PackageNotFoundError:
+            if pinned:  # not installed yet: keep requirements.txt's version
+                versions.setdefault(package_name(name), (name, pinned))
+            continue
+        versions.setdefault(package_name(name), (dist.metadata['Name'], dist.version))
+        for each in dist.requires or []:
+            requirement = Requirement(each)
+            # Follow a requirement if its marker applies here, with or without the extras used
+            if requirement.marker and not any(
+                    requirement.marker.evaluate({'extra': extra}) for extra in ({''} | extras)):
+                continue
+            to_visit.append((requirement.name, set(requirement.extras), None))
+
+    return [f'{name}=={version}' for key, (name, version) in versions.items() if key != requested]
+
+
+if __name__ == '__main__':
+    # dependencies.sh: python -m mycodo.utils.pip_constraints <install_id> > file
+    import sys
+    print('\n'.join(core_constraints(sys.argv[1])))

@@ -43,7 +43,8 @@ INPUT_INFORMATION = {
     'url_datasheet': 'https://www.winsen-sensor.com/d/files/MH-Z19B.pdf',
 
     'message': 'This is the B version of the sensor that includes the ability to conduct '
-               'automatic baseline correction (ABC).',
+               'automatic baseline correction (ABC). '
+               'On a Raspberry Pi, the serial console must be off so it does not use the serial port: run sudo raspi-config, choose Interface Options, Serial Port, answer No to a login shell over serial and Yes to the serial port hardware, then reboot. The UART location is usually /dev/serial0.',
 
     'options_enabled': [
         'uart_location',

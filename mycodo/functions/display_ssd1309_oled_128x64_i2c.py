@@ -185,7 +185,7 @@ FUNCTION_INFORMATION = {
         ('apt', 'libfreetype6-dev', 'libfreetype6-dev'),
         ('apt', 'liblcms2-dev', 'liblcms2-dev'),
         ('apt', 'libopenjp2-7', 'libopenjp2-7'),
-        ('apt', 'libtiff5', 'libtiff5')
+        ('apt', 'libtiff6', 'libtiff6')
     ],
 
     'custom_options': [

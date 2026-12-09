@@ -25,13 +25,19 @@ case "${1}" in
             printf "\n## Error: Virtualenv doesn't exist. Creating...\n"
             /bin/bash "${INSTALL_DIRECTORY}"/mycodo/scripts/upgrade_commands.sh setup-virtualenv
         fi
+        # Mycodo's own package versions, so a module's dependencies can't replace
+        # them (a module that pins one of them itself still gets its version)
+        CORE_CONSTRAINTS=$(mktemp --suffix=.txt)
+        "${INSTALL_DIRECTORY}"/env/bin/python -m mycodo.utils.pip_constraints "${2}" > "${CORE_CONSTRAINTS}"
+
         if [[ "${2}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*(\[[^]]*\])?$ ]] && [ -f "${INSTALL_DIRECTORY}"/install/constraints.txt ]; then
             # A package name only: install the version in install/constraints.txt
-            "${INSTALL_DIRECTORY}"/env/bin/python -m pip install --retries 5 --timeout 60 --upgrade -c "${INSTALL_DIRECTORY}"/install/constraints.txt "${2}"
+            "${INSTALL_DIRECTORY}"/env/bin/python -m pip install --retries 5 --timeout 60 --upgrade -c "${INSTALL_DIRECTORY}"/install/constraints.txt -c "${CORE_CONSTRAINTS}" "${2}"
         else
             # A pinned version, URL or path (e.g. from a custom module): install it as given
-            "${INSTALL_DIRECTORY}"/env/bin/python -m pip install --retries 5 --timeout 60 --upgrade "${2}"
+            "${INSTALL_DIRECTORY}"/env/bin/python -m pip install --retries 5 --timeout 60 --upgrade -c "${CORE_CONSTRAINTS}" "${2}"
         fi
+        rm -f "${CORE_CONSTRAINTS}"
     ;;
     'internal')
         case "${2}" in

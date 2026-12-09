@@ -193,10 +193,10 @@ WIDGET_INFORMATION = {
 
     <div class="row small-gutters">
       <div class="col-auto">
-        <input class="btn btn-sm btn-primary turn_on" id="turn_on" name="{{each_widget.unique_id}}/{{device_id}}/{{channel_id}}/on/sec/0" type="button" value="{{dict_translation['on']['title']}}">
+        <input class="btn btn-sm btn-primary widget_output_turn_on" id="turn_on" name="{{each_widget.unique_id}}/{{device_id}}/{{channel_id}}/on/sec/0" type="button" value="{{dict_translation['on']['title']}}">
       </div>
       <div class="col-auto">
-        <input class="btn btn-sm btn-primary turn_off" id="turn_off" name="{{each_widget.unique_id}}/{{device_id}}/{{channel_id}}/off/sec/0" type="button" value="{{dict_translation['off']['title']}}">
+        <input class="btn btn-sm btn-primary widget_output_turn_off" id="turn_off" name="{{each_widget.unique_id}}/{{device_id}}/{{channel_id}}/off/sec/0" type="button" value="{{dict_translation['off']['title']}}">
       </div>
     </div>
 
@@ -209,7 +209,7 @@ WIDGET_INFORMATION = {
         <input class="form-control-sm" id="sec_on_amt_{{each_widget.unique_id}}_{{device_id}}_{{channel_id}}" name="sec_on_amt_{{each_widget.unique_id}}_{{device_id}}_{{channel_id}}" title="Turn this output on for this duration (Seconds)" type="number" step="any" value="">
       </div>
       <div class="col-auto">
-        <input class="btn btn-sm btn-primary sec_on_amt" id="turn_on" name="{{each_widget.unique_id}}/{{device_id}}/{{channel_id}}/on/sec/" type="button" value="{{_('Seconds On')}}">
+        <input class="btn btn-sm btn-primary widget_output_sec_on_amt" id="turn_on" name="{{each_widget.unique_id}}/{{device_id}}/{{channel_id}}/on/sec/" type="button" value="{{_('Seconds On')}}">
       </div>
     </div>
 
@@ -222,7 +222,7 @@ WIDGET_INFORMATION = {
         <input class="form-control-sm" id="duty_cycle_on_amt_{{each_widget.unique_id}}_{{device_id}}_{{channel_id}}" name="duty_cycle_on_amt_{{each_widget.unique_id}}_{{device_id}}_{{channel_id}}" title="Select the PWM duty cycle (0.0 - 100.0 %)" type="number" step="any" value="" placeholder="% Duty Cycle">
       </div>
       <div class="col-auto">
-        <input class="btn btn-sm btn-primary duty_cycle_on_amt" id="turn_on" name="{{each_widget.unique_id}}/{{device_id}}/{{channel_id}}/on/pwm/" type="button" value="{{_('Set PWM')}}">
+        <input class="btn btn-sm btn-primary widget_output_duty_cycle_on_amt" id="turn_on" name="{{each_widget.unique_id}}/{{device_id}}/{{channel_id}}/on/pwm/" type="button" value="{{_('Set PWM')}}">
       </div>
     </div>
 
@@ -235,7 +235,7 @@ WIDGET_INFORMATION = {
         <input class="form-control-sm" id="vol_on_amt_{{each_widget.unique_id}}_{{device_id}}_{{channel_id}}" name="sec_on_amt_{{each_widget.unique_id}}_{{device_id}}_{{channel_id}}" title="Instruct the output to dispense this volume (ml, l, etc.)" type="number" step="any" value="">
       </div>
       <div class="col-auto">
-        <input class="btn btn-sm btn-primary vol_on_amt" id="turn_on" name="{{each_widget.unique_id}}/{{device_id}}/{{channel_id}}/on/vol/" type="button" value="{{_('Send Volume')}}">
+        <input class="btn btn-sm btn-primary widget_output_vol_on_amt" id="turn_on" name="{{each_widget.unique_id}}/{{device_id}}/{{channel_id}}/on/vol/" type="button" value="{{_('Send Volume')}}">
       </div>
     </div>
 
@@ -248,7 +248,7 @@ WIDGET_INFORMATION = {
         <input class="form-control-sm" id="value_on_amt_{{each_widget.unique_id}}_{{device_id}}_{{channel_id}}" name="sec_on_amt_{{each_widget.unique_id}}_{{device_id}}_{{channel_id}}" title="Send this value to the output" type="number" step="any" value="">
       </div>
       <div class="col-auto">
-        <input class="btn btn-sm btn-primary value_on_amt" id="turn_on" name="{{each_widget.unique_id}}/{{device_id}}/{{channel_id}}/on/value/" type="button" value="{{_('Send Value')}}">
+        <input class="btn btn-sm btn-primary widget_output_value_on_amt" id="turn_on" name="{{each_widget.unique_id}}/{{device_id}}/{{channel_id}}/on/value/" type="button" value="{{_('Send Value')}}">
       </div>
     </div>
 
@@ -379,7 +379,7 @@ WIDGET_INFORMATION = {
 """,
 
     'widget_dashboard_js_ready': """
-  $('.turn_on').click(function() {
+  $('.widget_output_turn_on').off('click.widget_output').on('click.widget_output', function() {
     const btn_val = this.name;
     const send_cmd = btn_val.substring(btn_val.indexOf('/')+1);
     {% if not misc.hide_alert_info %}
@@ -387,7 +387,7 @@ WIDGET_INFORMATION = {
     {% endif %}
     modOutputOutput(send_cmd);
   });
-  $('.turn_off').click(function() {
+  $('.widget_output_turn_off').off('click.widget_output').on('click.widget_output', function() {
     const btn_val = this.name;
     const send_cmd = btn_val.substring(btn_val.indexOf('/') + 1);
     {% if not misc.hide_alert_info %}
@@ -395,7 +395,7 @@ WIDGET_INFORMATION = {
     {% endif %}
     modOutputOutput(send_cmd);
   });
-  $('.sec_on_amt').click(function() {
+  $('.widget_output_sec_on_amt').off('click.widget_output').on('click.widget_output', function() {
     const btn_val = this.name;
     const chart = btn_val.split('/')[0];
     const output_id = btn_val.split('/')[1];
@@ -407,7 +407,7 @@ WIDGET_INFORMATION = {
     {% endif %}
     modOutputOutput(send_cmd + on_sec);
   });   
-  $('.vol_on_amt').click(function() {
+  $('.widget_output_vol_on_amt').off('click.widget_output').on('click.widget_output', function() {
     const btn_val = this.name;
     const chart = btn_val.split('/')[0];
     const output_id = btn_val.split('/')[1];
@@ -419,7 +419,7 @@ WIDGET_INFORMATION = {
     {% endif %}
     modOutputOutput(send_cmd + on_vol);
   });
-  $('.value_on_amt').click(function() {
+  $('.widget_output_value_on_amt').off('click.widget_output').on('click.widget_output', function() {
     const btn_val = this.name;
     const chart = btn_val.split('/')[0];
     const output_id = btn_val.split('/')[1];
@@ -431,7 +431,7 @@ WIDGET_INFORMATION = {
     {% endif %}
     modOutputOutput(send_cmd + on_value);
   });
-  $('.duty_cycle_on_amt').click(function() {
+  $('.widget_output_duty_cycle_on_amt').off('click.widget_output').on('click.widget_output', function() {
     const btn_val = this.name;
     const chart = btn_val.split('/')[0];
     const output_id = btn_val.split('/')[1];
