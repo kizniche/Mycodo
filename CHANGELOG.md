@@ -1,6 +1,6 @@
 ## 8.19.0 (Unreleased)
 
-This release fixes several security issues and makes upgrades more reliable. Upgrades now download everything they need before changing anything, so a failed download leaves the current version running unchanged.
+This release fixes several security issues and makes upgrades more reliable. Upgrades now download everything they need before changing anything, so a failed download leaves the current version running unchanged. It also fixes a number of reported issues, and modules whose dependencies could no longer be installed.
 
 This release fixes a security issue in the log viewer: users allowed to view logs, including the Monitor role, could run commands on the computer. Upgrading is recommended.
 
