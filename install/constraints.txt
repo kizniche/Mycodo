@@ -67,7 +67,7 @@ luma.oled==3.8.1
 MCP342x==0.3.4
 miflora==0.7.1
 paho-mqtt==1.5.1
-pi-plates==10.5
+pi-plates==11.0
 pigpio==1.78
 Pillow==8.1.2
 psutil==5.9.4
