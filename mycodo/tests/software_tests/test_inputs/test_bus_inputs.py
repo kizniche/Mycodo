@@ -8,6 +8,7 @@ The raw data in each test is worked out from the sensor's datasheet formula for
 a chosen reading (written next to it), so a change in how an Input converts
 its data shows up here.
 """
+import sys
 from types import SimpleNamespace
 
 import mock
@@ -141,3 +142,89 @@ def test_mh_z16_uart(fake_libraries):
     assert values(sensor.get_measurement()) == {0: 600}
     serial_port.write.assert_called_once_with(
         bytearray([0xFF, 0x01, 0x86, 0x00, 0x00, 0x00, 0x00, 0x00, 0x79]))
+
+
+# Inputs whose sensor library is included in mycodo/devices. The library is
+# imported again in each test so it picks up that test's fake bus.
+
+def included_library(monkeypatch, name):
+    monkeypatch.delitem(sys.modules, f'mycodo.devices.{name}', raising=False)
+
+
+def test_scd30(fake_libraries, monkeypatch):
+    from mycodo.inputs import scd30
+    included_library(monkeypatch, 'scd30_i2c')
+    sensor, _, _ = make_input(scd30, fake_libraries, dict(i2c_location='0x61', i2c_bus=1), channels=5)
+    sensor.enable_self_calibration = True
+    i2c_msg = sys.modules['smbus2'].i2c_msg
+    sensor.initialize()
+    # Each word is followed by its CRC-8 (the datasheet's example: 0xBEEF -> 0x92).
+    # CO2 450.5 ppm, 23.25 C and 45.5 % as big-endian IEEE floats, two words each.
+    words = [0x43E1, 0x4000, 0x41BA, 0x0000, 0x4236, 0x0000]
+    i2c_msg.read.side_effect = [
+        [0x00, 0x01, crc8([0x00, 0x01])],  # data ready
+        [byte for word in words for byte in (word >> 8, word & 0xFF, crc8([word >> 8, word & 0xFF]))]]
+
+    result = values(sensor.get_measurement())
+
+    assert crc8([0xBE, 0xEF]) == 0x92
+    assert result[0] == pytest.approx(450.5)
+    assert result[1] == pytest.approx(23.25)
+    assert result[2] == pytest.approx(45.5)
+    assert result[3] == pytest.approx(10.8, abs=0.1)  # dew point
+    assert [c.args for c in i2c_msg.write.call_args_list] == [
+        (0x61, [0x53, 0x06, 0x00, 0x01, crc8([0x00, 0x01])]),  # self-calibration on
+        (0x61, [0x02, 0x02]),  # data ready?
+        (0x61, [0x03, 0x00])]  # read measurement
+
+
+def test_mcp9808(fake_libraries, monkeypatch):
+    from mycodo.inputs import mcp9808
+    included_library(monkeypatch, 'adafruit_mcp9808')
+    i2c = fake_libraries('Adafruit_GPIO.I2C')['Adafruit_GPIO.I2C']
+    sensor, _, _ = make_input(mcp9808, fake_libraries, dict(i2c_location='0x18', i2c_bus=1), channels=1)
+    device = i2c.get_i2c_device.return_value
+    # Manufacturer 0x0054, device 0x0400; ambient 0x0195 = 405 / 16 = 25.3125 C
+    device.readU16BE.side_effect = lambda register: {0x06: 0x0054, 0x07: 0x0400, 0x05: 0x0195}[register]
+    sensor.initialize()
+
+    assert values(sensor.get_measurement()) == {0: pytest.approx(25.3125)}
+    i2c.get_i2c_device.assert_called_once_with(0x18, busnum=1)
+    # Below zero: 0x1F70 has the sign bit set, 0xF70 / 16 - 256 = -9 C
+    device.readU16BE.side_effect = lambda register: 0x1F70
+    assert values(sensor.get_measurement()) == {0: pytest.approx(-9.0)}
+
+
+def test_max31855(fake_libraries, monkeypatch):
+    from mycodo.inputs import max31855
+    included_library(monkeypatch, 'adafruit_max31855')
+    fakes = fake_libraries('Adafruit_GPIO.SPI')
+    sensor, _, _ = make_input(max31855, fake_libraries, dict(pin_clock=11, pin_cs=8, pin_miso=9), channels=2)
+    sensor.initialize()
+    spi = fakes['Adafruit_GPIO.SPI'].BitBang.return_value
+    # Thermocouple 100 C = 400 (0.25 C steps) in bits 31-18, cold junction 25 C = 400 (0.0625 C steps) in bits 15-4
+    spi.read.return_value = [0x06, 0x40, 0x19, 0x00]
+
+    assert values(sensor.get_measurement()) == {0: pytest.approx(100.0), 1: pytest.approx(25.0)}
+    gpio = fakes['Adafruit_GPIO'].get_platform_gpio.return_value
+    fakes['Adafruit_GPIO.SPI'].BitBang.assert_called_once_with(gpio, 11, None, 9, 8)
+    # Below zero: -250 C = 16384 - 1000 and -0.0625 C = 4096 - 1, two's complement
+    spi.read.return_value = [0xF0, 0x60, 0xFF, 0xF0]
+    assert values(sensor.get_measurement()) == {0: pytest.approx(-250.0), 1: pytest.approx(-0.0625)}
+
+
+def test_amg8833(fake_libraries, monkeypatch):
+    from mycodo.inputs import amg8833
+    included_library(monkeypatch, 'adafruit_amg88xx')
+    i2c = fake_libraries('Adafruit_GPIO.I2C', 'Adafruit_bitfield')['Adafruit_GPIO.I2C']
+    sensor, _, _ = make_input(amg8833, fake_libraries, dict(i2c_location='0x69', i2c_bus=1), channels=64)
+    sensor.initialize()
+    # Pixels are 12-bit two's complement in 0.25 C steps, two registers each from 0x80:
+    # pixel n reads n * 4 (n C), except the last, 0xFF8 = -8 = -2 C
+    raw = [n * 4 for n in range(63)] + [0xFF8]
+    i2c.get_i2c_device.return_value.readU16.side_effect = lambda register: raw[(register - 0x80) // 2]
+
+    result = values(sensor.get_measurement())
+
+    i2c.get_i2c_device.assert_called_once_with(0x69, busnum=1)
+    assert result == {n: pytest.approx(float(n)) for n in range(63)} | {63: pytest.approx(-2.0)}

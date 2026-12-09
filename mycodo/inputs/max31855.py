@@ -40,7 +40,6 @@ INPUT_INFORMATION = {
     'options_disabled': ['interface'],
 
     'dependencies_module': [
-        ('pip-pypi', 'Adafruit_MAX31855', 'git+https://github.com/adafruit/Adafruit_Python_MAX31855.git'),
         ('pip-pypi', 'Adafruit_GPIO', 'Adafruit-GPIO')
     ],
 
@@ -62,7 +61,7 @@ class InputModule(AbstractInput):
             self.try_initialize()
 
     def initialize(self):
-        import Adafruit_MAX31855.MAX31855 as MAX31855
+        import mycodo.devices.adafruit_max31855 as MAX31855
 
         self.sensor = MAX31855.MAX31855(
             self.input_dev.pin_clock,

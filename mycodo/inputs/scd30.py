@@ -58,7 +58,7 @@ INPUT_INFORMATION = {
     'options_disabled': ['interface'],
 
     'dependencies_module': [
-        ('pip-pypi', 'scd30_i2c', 'scd30-i2c')
+        ('pip-pypi', 'smbus2', 'smbus2')
     ],
 
     'interfaces': ['I2C'],
@@ -106,7 +106,7 @@ class InputModule(AbstractInput):
             self.try_initialize()
 
     def initialize(self):
-        from scd30_i2c import SCD30
+        from mycodo.devices.scd30_i2c import SCD30
 
         self.sensor = SCD30()
 

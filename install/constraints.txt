@@ -8,6 +8,7 @@
 # installed without this file.
 
 Adafruit-ADS1x15==1.0.2
+Adafruit-bitfield==1.5.1
 Adafruit-BMP==1.5.4
 Adafruit_CCS811==0.2.1
 adafruit-circuitpython-ads1x15==2.2.25
@@ -79,8 +80,7 @@ RPi.GPIO==0.7.1
 rpi_rf==0.9.7
 rpimotorlib==2.7
 ruuvitag-sensor==2.0.0
-scd30-i2c==0.0.6
-scipy==1.8.0
+scipy==1.17.1
 sense-hat==2.2.0
 sht-sensor==18.4.2
 sht20==0.1.4
