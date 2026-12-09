@@ -170,11 +170,23 @@
       document.body.style.minHeight = "0";
       document.body.style.paddingTop = "0";
     }
+    set_toast_offset();
+  }
+
+  // Show toasts just below the nav bar, whatever its height (brand image,
+  // two-line brand text, expanded mobile menu). custom.css falls back to 60px.
+  function set_toast_offset() {
+    const nav = document.getElementById('nav-respond');
+    if (!nav) return;
+    const bottom = Math.max(nav.getBoundingClientRect().bottom, 0);
+    document.documentElement.style.setProperty('--toast-top', Math.round(bottom + 10) + 'px');
   }
 
   $(window).on('resize', function() {
     set_navbar_classes();
   });
+  window.addEventListener('scroll', set_toast_offset, {passive: true});
+  $(document).on('shown.bs.collapse hidden.bs.collapse', '#navbarCollapse', set_toast_offset);
 
   </script>
 
