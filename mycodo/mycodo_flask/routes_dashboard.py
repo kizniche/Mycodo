@@ -208,8 +208,11 @@ def page_dashboard(dashboard_id):
     # The widget HTML files are generated at install and upgrade. Where they're
     # missing (the Docker image never generated them), the widgets were shown empty.
     if widget_html_missing(widget_types_on_dashboard):
-        for each_error in generate_widget_html():
-            logger.error(each_error)
+        try:
+            for each_error in generate_widget_html():
+                logger.error(each_error)
+        except Exception:
+            logger.exception("Generating the missing widget HTML files")
 
     # generate lists of html files to include in dashboard template
     list_html_files_body = {}
