@@ -248,3 +248,36 @@ def test_output_states_when_the_daemon_is_stopped(site):
     assert page.status_code == 503 and page.json == {'error': 'The Mycodo daemon is not running'}
     assert api.status_code == 503 and api.json['message'] == 'The Mycodo daemon is not running'
 
+
+
+def test_dashboard_generates_missing_widget_html(site):
+    """
+    Where the widget HTML files were never generated (the Docker image), the
+    dashboard showed its widgets empty; it now generates them first (#1543).
+    """
+    from mycodo.databases.models import Widget
+    from mycodo.mycodo_flask import routes_dashboard
+    app, ids = site
+    with app.app_context():
+        widget_id = Widget(dashboard_id=ids['dashboard_id'], graph_type='widget_measurement',
+                           name='Test', custom_options='{}').save().unique_id
+    try:
+        web = client(app, 'admin')
+        for missing, calls in ((True, 1), (False, 0)):
+            with mock.patch.object(routes_dashboard, 'widget_html_missing', return_value=missing), \
+                    mock.patch.object(routes_dashboard, 'generate_widget_html', return_value=[]) as generate:
+                assert web.get(f"/dashboard/{ids['dashboard_id']}").status_code == 200
+            assert generate.call_count == calls
+    finally:
+        with app.app_context():
+            Widget.query.filter(Widget.unique_id == widget_id).first().delete()
+
+
+def test_widget_html_missing(tmp_path, monkeypatch):
+    from mycodo.mycodo_flask import routes_dashboard
+    monkeypatch.setattr(routes_dashboard, 'PATH_TEMPLATE_USER', str(tmp_path))
+    assert routes_dashboard.widget_html_missing(['widget_measurement'])
+    for part in ('body', 'js', 'js_ready'):
+        (tmp_path / f'widget_template_widget_measurement_{part}.html').write_text('')
+    assert not routes_dashboard.widget_html_missing(['widget_measurement'])
+    assert not routes_dashboard.widget_html_missing([])
