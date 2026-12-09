@@ -70,7 +70,7 @@ paho-mqtt==1.5.1
 pi-plates==10.5
 pigpio==1.78
 Pillow==8.1.2
-psutil==5.9.4
+psutil==7.2.2
 pylibftdi==0.24.0
 pylint==3.0.1
 pyusb==1.1.1
