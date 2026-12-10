@@ -11,7 +11,7 @@ Adafruit-ADS1x15==1.0.2
 Adafruit-bitfield==1.5.1
 Adafruit-BMP==1.5.4
 Adafruit_CCS811==0.2.1
-adafruit-circuitpython-ads1x15==2.2.25
+adafruit-circuitpython-ads1x15==2.4.4
 adafruit-circuitpython-adt7410==1.2.5
 adafruit-circuitpython-adxl34x==1.12.20
 adafruit-circuitpython-ahtx0==1.0.30
@@ -67,7 +67,7 @@ luma.oled==3.16.0
 MCP342x==0.3.5
 miflora==0.7.2
 paho-mqtt==1.5.1
-pi-plates==10.5
+pi-plates==10.6
 pigpio==1.78
 Pillow==13.0.0
 psutil==7.2.2
