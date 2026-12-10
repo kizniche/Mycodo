@@ -1,6 +1,6 @@
-## 8.19.0 (Unreleased)
+## 8.19.0 (2026.12.10)
 
-This release fixes several security issues and makes upgrades more reliable. Upgrades now download everything they need before changing anything, so a failed download leaves the current version running unchanged.
+This release fixes several security issues and makes upgrades more reliable. Upgrades now download everything they need before changing anything, so a failed download leaves the current version running unchanged. It also fixes a number of reported issues, and modules whose dependencies could no longer be installed.
 
 This release fixes a security issue in the log viewer: users allowed to view logs, including the Monitor role, could run commands on the computer. Upgrading is recommended.
 
@@ -54,6 +54,7 @@ Remote Admin, whose menu entry was removed in 2021, has been removed.
  - Only install the test packages on development installs ([#1654](https://github.com/kizniche/Mycodo/pull/1654))
  - Manage translations on Weblate, add a translation glossary, and remove the docs translations ([#1640](https://github.com/kizniche/Mycodo/pull/1640), [#1641](https://github.com/kizniche/Mycodo/pull/1641), [#1645](https://github.com/kizniche/Mycodo/pull/1645))
  - Update Python packages, including gunicorn 27.0.1 ([#1613](https://github.com/kizniche/Mycodo/pull/1613), [#1621](https://github.com/kizniche/Mycodo/pull/1621), [#1623](https://github.com/kizniche/Mycodo/pull/1623), [#1624](https://github.com/kizniche/Mycodo/pull/1624), [#1625](https://github.com/kizniche/Mycodo/pull/1625), [#1627](https://github.com/kizniche/Mycodo/pull/1627), [#1633](https://github.com/kizniche/Mycodo/pull/1633))
+ - Update module dependency versions, including Pillow 13, which now installs without compiling ([#1666](https://github.com/kizniche/Mycodo/pull/1666))
  - Hold SQLAlchemy at 2.0 and python-dateutil at 2.x until v9 ([#1619](https://github.com/kizniche/Mycodo/pull/1619), [#1626](https://github.com/kizniche/Mycodo/pull/1626))
  - Document the multi-channel API endpoint and add a contributing guide ([#1636](https://github.com/kizniche/Mycodo/pull/1636), [#1637](https://github.com/kizniche/Mycodo/pull/1637))
  - Add tests: database migrations, every module loading, PID behavior, every route and role, Inputs from known bus data, settings export and import, CSRF tokens on every form, and the upgrade scripts ([#1630](https://github.com/kizniche/Mycodo/pull/1630), [#1631](https://github.com/kizniche/Mycodo/pull/1631), [#1634](https://github.com/kizniche/Mycodo/pull/1634), [#1635](https://github.com/kizniche/Mycodo/pull/1635), [#1646](https://github.com/kizniche/Mycodo/pull/1646), [#1653](https://github.com/kizniche/Mycodo/pull/1653), [#1654](https://github.com/kizniche/Mycodo/pull/1654), [#1655](https://github.com/kizniche/Mycodo/pull/1655))

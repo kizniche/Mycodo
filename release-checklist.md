@@ -18,10 +18,11 @@ Notes to keep track of the steps involved in making a new release.
 - [ ] Update version in README.rst
 - [ ] Update version in mkdocs.yml
 - [ ] Update version placeholder in .github/ISSUE_TEMPLATE/bug-report.yml
-- [ ] Update changes in CHANGELOG.md
-   - Title in format "## 8.5.3 (2020-06-06)", with current date.
+- [ ] Update CHANGELOG.md
+   - Each pull request adds its lines under "## <next version> (Unreleased)" at the top as it's made, so the changes are already listed at release time.
+   - At release, replace "Unreleased" with the date: "## 8.5.3 (2020-06-06)".
    - Section headers "### Bugfixes", "### Features", and "### Miscellaneous".
-   - Changes as bullet list under each section header, with a link to issue(s) at the end of each short description (if applicable).
+   - Changes as bullet list under each section header, with a link to the issue(s) and the pull request at the end of each short description.
 - [ ] Commit changes and wait for the GitHub Actions CI to finish running pytests and verify all were successful.
 - [ ] Install mkdocs dependencies with ```/opt/Mycodo/env/bin/python -m pip install -r /opt/Mycodo/docs/requirements.txt```
 - [ ] Clone Mycodo fresh to a new directory and ensure mkdocs pip requirements are installed by running: ```cd Mycodo && sudo mycodo/scripts/upgrade_commands.sh setup-virtualenv && sudo env/bin/python -m pip install -r docs/requirements.txt```

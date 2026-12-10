@@ -25,6 +25,18 @@ updates:
       # stricter. Mycodo and user Python code use both. Remove this for v9.
       - dependency-name: "python-dateutil"
         versions: [">=3"]
+      # Module libraries (install/constraints.txt):
+      # scipy 1.18 requires Python 3.12, and Mycodo supports 3.11 (Bookworm).
+      - dependency-name: "scipy"
+        versions: [">=1.18"]
+      # ADS1x15 3.0 removed the P0-P3 channel constants that the AnyLeaf library
+      # (last released 2021) uses, and the version applies to every module.
+      - dependency-name: "adafruit-circuitpython-ads1x15"
+        versions: [">=3"]
+      # pi-plates 11 is a rewrite that needs gpiozero, which the RelayPlate Output
+      # doesn't install; it needs testing on the board before updating.
+      - dependency-name: "pi-plates"
+        versions: [">=11"]
   - package-ecosystem: "pip"
     directory: "/docs/" # Packages for building the docs site
     schedule:

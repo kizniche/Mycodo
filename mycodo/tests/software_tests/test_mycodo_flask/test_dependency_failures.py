@@ -64,3 +64,5 @@ def test_upgrade_and_dependencies_pages_show_them(_, testapp, status_files):
             page = testapp.get(url).maybe_follow().text
             assert 'The last upgrade could not install the libraries' in page, url
             assert '<li>BME680 (bme680)</li>' in page, url
+            # One sentence for translators, not "Install them on the" + "Dependencies" + "page"
+            assert '<a href="/admin/dependencies">Install them on the Dependencies page.</a>' in page, url
