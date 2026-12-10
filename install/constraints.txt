@@ -57,7 +57,7 @@ anyleaf==0.1.9
 as7262==0.1.0
 bluepy==1.3.0
 bme680==2.0.0
-bmp280==0.0.3
+bmp280==1.0.0
 colour==0.1.5
 GP8XXX-IIC==0.0.5
 grovepi==1.0.4
