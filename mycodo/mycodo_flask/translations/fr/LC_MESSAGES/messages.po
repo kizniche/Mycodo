@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Mycodo VERSION\n"
 "Report-Msgid-Bugs-To: mycodo@kylegabriel.com\n"
-"POT-Creation-Date: 2026-12-06 14:32-0500\n"
+"POT-Creation-Date: 2026-12-09 17:47-0500\n"
 "PO-Revision-Date: 2024-10-16 17:32+0000\n"
 "Last-Translator: Kyle Gabriel <kyletgabriel@gmail.com>\n"
 "Language-Team: French <https://translate.kylegabriel.com/projects/mycodo/git-"
@@ -691,9 +691,9 @@ msgstr "Calculer"
 #: actions/camera_timelapse_resume.py:38 actions/photo_email.py:40
 #: config_translations.py:32 functions/camera_libcamera.py:81
 #: functions/camera_libcamera.py:82 functions/camera_rpicam.py:81
-#: functions/camera_rpicam.py:82 mycodo_flask/templates/layout.html:220
-#: mycodo_flask/templates/layout_default.html:220
-#: mycodo_flask/templates/pages/camera.html:5 widgets/widget_camera.py:245
+#: functions/camera_rpicam.py:82 mycodo_flask/templates/layout.html:241
+#: mycodo_flask/templates/layout_default.html:241
+#: mycodo_flask/templates/pages/camera.html:5 widgets/widget_camera.py:249
 msgid "Camera"
 msgstr "Caméra"
 
@@ -716,7 +716,7 @@ msgstr "Commandes"
 msgid "Completed"
 msgstr "Terminé"
 
-#: config_translations.py:42 mycodo_flask/forms/forms_settings.py:150
+#: config_translations.py:42 mycodo_flask/forms/forms_settings.py:151
 msgid "Conditional"
 msgstr "Conditionnel"
 
@@ -753,8 +753,8 @@ msgstr "Personnaliser"
 msgid "Dashboard"
 msgstr "Tableau de bord"
 
-#: config_translations.py:52 mycodo_flask/templates/layout.html:193
-#: mycodo_flask/templates/layout_default.html:193
+#: config_translations.py:52 mycodo_flask/templates/layout.html:214
+#: mycodo_flask/templates/layout_default.html:214
 msgid "Data"
 msgstr "Les données"
 
@@ -780,7 +780,7 @@ msgstr "Défaut"
 #: mycodo_flask/templates/pages/function_options/pid_options.html:23
 #: mycodo_flask/templates/pages/function_options/trigger_options.html:15
 #: mycodo_flask/templates/pages/output_options.html:20
-#: mycodo_flask/utils/utils_settings.py:1024
+#: mycodo_flask/utils/utils_settings.py:1029
 msgid "Delete"
 msgstr "Effacer"
 
@@ -830,10 +830,10 @@ msgstr "Email"
 msgid "Enable"
 msgstr "Activer SSH"
 
-#: config_translations.py:82 mycodo_flask/templates/layout.html:223
-#: mycodo_flask/templates/layout.html:224
-#: mycodo_flask/templates/layout_default.html:223
-#: mycodo_flask/templates/layout_default.html:224
+#: config_translations.py:82 mycodo_flask/templates/layout.html:244
+#: mycodo_flask/templates/layout.html:245
+#: mycodo_flask/templates/layout_default.html:244
+#: mycodo_flask/templates/layout_default.html:245
 #: mycodo_flask/templates/pages/energy_usage_input_amps.html:3
 #: mycodo_flask/templates/pages/energy_usage_input_amps.html:5
 #: mycodo_flask/templates/pages/energy_usage_input_amps.html:30
@@ -859,7 +859,7 @@ msgstr "Exportation"
 msgid "Fail"
 msgstr "Échouer"
 
-#: config_translations.py:90 mycodo_flask/forms/forms_settings.py:153
+#: config_translations.py:90 mycodo_flask/forms/forms_settings.py:154
 #: mycodo_flask/templates/pages/function.html:56
 #: widgets/widget_function_status.py:54 widgets/widget_graph_synchronous.py:373
 msgid "Function"
@@ -892,21 +892,20 @@ msgstr "Inverser"
 
 #: config_translations.py:104 mycodo_flask/templates/tools/notes.html:149
 #: mycodo_flask/utils/utils_notes.py:453
-#: mycodo_flask/utils/utils_settings.py:495
-#: mycodo_flask/utils/utils_settings.py:590
-#: mycodo_flask/utils/utils_settings.py:760
-#: mycodo_flask/utils/utils_settings.py:855
-#: mycodo_flask/utils/utils_settings.py:889
-#: mycodo_flask/utils/utils_settings.py:1241
-#: mycodo_flask/utils/utils_settings.py:1358
-#: mycodo_flask/utils/utils_settings.py:1391
-#: mycodo_flask/utils/utils_settings.py:1620
+#: mycodo_flask/utils/utils_settings.py:500
+#: mycodo_flask/utils/utils_settings.py:595
+#: mycodo_flask/utils/utils_settings.py:765
+#: mycodo_flask/utils/utils_settings.py:860
+#: mycodo_flask/utils/utils_settings.py:894
+#: mycodo_flask/utils/utils_settings.py:1246
+#: mycodo_flask/utils/utils_settings.py:1363
+#: mycodo_flask/utils/utils_settings.py:1396
+#: mycodo_flask/utils/utils_settings.py:1625
 msgid "Import"
 msgstr "Importer"
 
 #: actions/force_input_measurements.py:13 config_translations.py:106
-#: mycodo_flask/forms/forms_settings.py:156
-#: mycodo_flask/templates/layout-remote.html:50
+#: mycodo_flask/forms/forms_settings.py:157
 #: mycodo_flask/templates/pages/function_options/pid_options.html:273
 msgid "Input"
 msgstr "Entrée"
@@ -1011,7 +1010,7 @@ msgstr "On"
 #: config_translations.py:138 functions/bang_bang.py:65
 #: functions/bang_bang_pwm.py:62 functions/pid_autotune.py:79
 #: mycodo_flask/forms/forms_pid.py:101 mycodo_flask/forms/forms_pid.py:103
-#: mycodo_flask/forms/forms_settings.py:159 widgets/widget_output.py:52
+#: mycodo_flask/forms/forms_settings.py:160 widgets/widget_output.py:52
 #: widgets/widget_output_pwm_slider.py:52
 msgid "Output"
 msgstr "Sortie"
@@ -1035,7 +1034,7 @@ msgstr "Mot de passe"
 msgid "Pause"
 msgstr "Pause"
 
-#: config_translations.py:146 mycodo_flask/forms/forms_settings.py:162
+#: config_translations.py:146 mycodo_flask/forms/forms_settings.py:163
 msgid "PID"
 msgstr "PID"
 
@@ -1091,9 +1090,9 @@ msgstr "Réinitialiser"
 msgid "Resume"
 msgstr "Continuer"
 
-#: config_translations.py:166 mycodo_flask/forms/forms_settings.py:338
-#: mycodo_flask/templates/layout.html:323
-#: mycodo_flask/templates/layout_default.html:323
+#: config_translations.py:166 mycodo_flask/forms/forms_settings.py:339
+#: mycodo_flask/templates/layout.html:345
+#: mycodo_flask/templates/layout_default.html:345
 #: mycodo_flask/templates/pages/actions.html:30
 #: mycodo_flask/templates/pages/data_options/input_options.html:21
 #: mycodo_flask/templates/pages/function_options/conditional_condition.html:9
@@ -1180,11 +1179,11 @@ msgstr "Étiquette"
 msgid "Text"
 msgstr "Texte"
 
-#: config_translations.py:202 mycodo_flask/forms/forms_settings.py:371
-#: mycodo_flask/forms/forms_settings.py:377
-#: mycodo_flask/forms/forms_settings.py:417
-#: mycodo_flask/templates/layout.html:305
-#: mycodo_flask/templates/layout_default.html:305
+#: config_translations.py:202 mycodo_flask/forms/forms_settings.py:372
+#: mycodo_flask/forms/forms_settings.py:378
+#: mycodo_flask/forms/forms_settings.py:418
+#: mycodo_flask/templates/layout.html:327
+#: mycodo_flask/templates/layout_default.html:327
 msgid "Theme"
 msgstr "Thème"
 
@@ -1224,11 +1223,11 @@ msgstr "Valeur"
 
 #: config_translations.py:218 config_translations.py:319
 #: config_translations.py:320 config_translations.py:387
-#: inputs/anyleaf_orp.py:52 mycodo_flask/forms/forms_settings.py:123
+#: inputs/anyleaf_orp.py:52 mycodo_flask/forms/forms_settings.py:124
 msgid "Voltage"
 msgstr "Tension"
 
-#: config_translations.py:222 mycodo_flask/forms/forms_settings.py:165
+#: config_translations.py:222 mycodo_flask/forms/forms_settings.py:166
 msgid "Widget"
 msgstr "Widget"
 
@@ -1363,16 +1362,16 @@ msgstr "Date limite"
 #: mycodo_flask/forms/forms_method.py:58 mycodo_flask/forms/forms_method.py:61
 #: mycodo_flask/forms/forms_method.py:119
 #: mycodo_flask/forms/forms_method.py:122 mycodo_flask/forms/forms_pid.py:108
-#: mycodo_flask/forms/forms_settings.py:150
-#: mycodo_flask/forms/forms_settings.py:153
-#: mycodo_flask/forms/forms_settings.py:156
-#: mycodo_flask/forms/forms_settings.py:159
-#: mycodo_flask/forms/forms_settings.py:162
-#: mycodo_flask/forms/forms_settings.py:165
+#: mycodo_flask/forms/forms_settings.py:151
+#: mycodo_flask/forms/forms_settings.py:154
+#: mycodo_flask/forms/forms_settings.py:157
+#: mycodo_flask/forms/forms_settings.py:160
+#: mycodo_flask/forms/forms_settings.py:163
+#: mycodo_flask/forms/forms_settings.py:166
 #: mycodo_flask/forms/forms_trigger.py:48
 #: mycodo_flask/forms/forms_trigger.py:50
-#: mycodo_flask/forms/forms_trigger.py:63 widgets/widget_camera.py:266
-#: widgets/widget_camera.py:274
+#: mycodo_flask/forms/forms_trigger.py:63 widgets/widget_camera.py:270
+#: widgets/widget_camera.py:278
 #: widgets/widget_controller_activate_deactivate.py:146
 #: widgets/widget_function_status.py:62 widgets/widget_gauge_angular.py:161
 #: widgets/widget_gauge_angular.py:169 widgets/widget_gauge_solid.py:183
@@ -1521,7 +1520,7 @@ msgstr "Afficher les lignes de débogage dans le journal Daemon"
 #: inputs/ads1256_analog_ph_ec.py:231 inputs/anyleaf_ph.py:71
 #: inputs/atlas_do.py:77 inputs/atlas_ec.py:90 inputs/atlas_o2.py:78
 #: inputs/atlas_orp.py:76 inputs/atlas_ph.py:80
-#: mycodo_flask/forms/forms_pid.py:108 widgets/widget_camera.py:266
+#: mycodo_flask/forms/forms_pid.py:108 widgets/widget_camera.py:270
 #: widgets/widget_gauge_angular.py:161 widgets/widget_gauge_solid.py:183
 #: widgets/widget_indicator.py:64 widgets/widget_measurement.py:64
 #: widgets/widget_output.py:60 widgets/widget_output_pwm_slider.py:60
@@ -1685,7 +1684,7 @@ msgid "MOSI"
 msgstr "MOSI"
 
 #: actions/input_action_mqtt_publish.py:52 actions/mqtt_publish.py:47
-#: config_translations.py:340 mycodo_flask/forms/forms_settings.py:113
+#: config_translations.py:340 mycodo_flask/forms/forms_settings.py:114
 #: outputs/on_off_mqtt.py:66 outputs/pwm_mqtt.py:86 outputs/value_mqtt.py:65
 msgid "Port"
 msgstr "Port"
@@ -1757,7 +1756,7 @@ msgstr ""
 msgid "Reference Resistance"
 msgstr "Résistance de référence"
 
-#: config_translations.py:366 widgets/widget_camera.py:274
+#: config_translations.py:366 widgets/widget_camera.py:278
 #: widgets/widget_controller_activate_deactivate.py:146
 #: widgets/widget_function_status.py:62 widgets/widget_gauge_angular.py:169
 #: widgets/widget_gauge_solid.py:191 widgets/widget_graph_synchronous.py:261
@@ -2094,8 +2093,8 @@ msgstr "Mesures de force à effectuer pour une entrée"
 
 #: actions/input_action_equation.py:11 actions/input_action_equation.py:38
 #: functions/equation.py:45 functions/equation_multi.py:112
-#: mycodo_flask/forms/forms_settings.py:302
-#: mycodo_flask/forms/forms_settings.py:310
+#: mycodo_flask/forms/forms_settings.py:303
+#: mycodo_flask/forms/forms_settings.py:311
 #: mycodo_flask/templates/pages/form_options/Measurements_Configure.html:15
 #: mycodo_flask/templates/pages/form_options/Measurements_Configure.html:101
 #: mycodo_flask/templates/pages/form_options/Measurements_Configure.html:118
@@ -2103,7 +2102,7 @@ msgid "Equation"
 msgstr "Équation"
 
 #: actions/input_action_mqtt_publish.py:44 actions/mqtt_publish.py:39
-#: mycodo_flask/forms/forms_settings.py:439
+#: mycodo_flask/forms/forms_settings.py:440
 #: mycodo_flask/templates/settings/general.html:79
 #: mycodo_flask/templates/settings/general.html:89 outputs/on_off_mqtt.py:58
 #: outputs/pwm_mqtt.py:78 outputs/value_mqtt.py:57
@@ -2492,8 +2491,8 @@ msgstr "Seulement allumé durant la mesure"
 msgid "LED Mode"
 msgstr "Mode LED"
 
-#: inputs/atlas_o2.py:87 mycodo_flask/templates/layout.html:243
-#: mycodo_flask/templates/layout_default.html:243
+#: inputs/atlas_o2.py:87 mycodo_flask/templates/layout.html:264
+#: mycodo_flask/templates/layout_default.html:264
 msgid "Manual"
 msgstr "Manuel"
 
@@ -2822,7 +2821,7 @@ msgstr "Temps"
 msgid "City"
 msgstr "Ville"
 
-#: mycodo_flask/app.py:266
+#: mycodo_flask/app.py:308
 msgid "Please log in to access this page"
 msgstr "Veuillez vous connecter pour accéder à cette page"
 
@@ -2925,24 +2924,24 @@ msgstr ""
 msgid "Successfully logged out"
 msgstr "Déconnecté avec succès"
 
-#: mycodo_flask/routes_general.py:856
+#: mycodo_flask/routes_general.py:843
 msgid "System rebooting in 10 seconds"
 msgstr "Système de redémarrage en 10 secondes"
 
-#: mycodo_flask/routes_general.py:858
+#: mycodo_flask/routes_general.py:845
 msgid "System shutting down in 10 seconds"
 msgstr "Système d'arrêt en 10 secondes"
 
-#: mycodo_flask/routes_general.py:860
+#: mycodo_flask/routes_general.py:847
 msgid "Command to restart the daemon sent"
 msgstr "Commande pour redémarrer le démon envoyé"
 
-#: mycodo_flask/routes_general.py:862
+#: mycodo_flask/routes_general.py:849
 #, fuzzy
 msgid "Frontend reloading in 10 seconds"
 msgstr "Système de redémarrage en 10 secondes"
 
-#: mycodo_flask/routes_page.py:241
+#: mycodo_flask/routes_page.py:242
 msgid "Cannot start stream if time-lapse is active."
 msgstr "Impossible de démarrer le flux si time-lapse est actif."
 
@@ -2959,60 +2958,48 @@ msgstr ""
 msgid "Code expired or invalid"
 msgstr "Code expiré ou invalide"
 
-#: mycodo_flask/forms/forms_authentication.py:23
+#: mycodo_flask/forms/forms_authentication.py:22
 #: mycodo_flask/forms/forms_settings.py:92
-#: mycodo_flask/forms/forms_settings.py:378
-#: mycodo_flask/templates/create_admin.html:39
-#: mycodo_flask/templates/create_admin.html:85
-#: mycodo_flask/templates/layout.html:294
-#: mycodo_flask/templates/layout_default.html:294
-#: mycodo_flask/templates/login_password.html:40
+#: mycodo_flask/forms/forms_settings.py:379
+#: mycodo_flask/templates/create_admin.html:40
+#: mycodo_flask/templates/create_admin.html:87
+#: mycodo_flask/templates/layout.html:316
+#: mycodo_flask/templates/layout_default.html:316
+#: mycodo_flask/templates/login_password.html:41
 msgid "Language"
 msgstr "La langue"
 
+#: mycodo_flask/forms/forms_authentication.py:43
 #: mycodo_flask/forms/forms_authentication.py:44
-#: mycodo_flask/forms/forms_authentication.py:45
+#: mycodo_flask/forms/forms_authentication.py:92
 #: mycodo_flask/forms/forms_authentication.py:93
-#: mycodo_flask/forms/forms_authentication.py:94
-#: mycodo_flask/forms/forms_settings.py:364
-#: mycodo_flask/forms/forms_settings.py:406
+#: mycodo_flask/forms/forms_settings.py:365
 #: mycodo_flask/forms/forms_settings.py:407
+#: mycodo_flask/forms/forms_settings.py:408
 msgid "Repeat Password"
 msgstr "Répéter le mot de passe"
 
-#: mycodo_flask/forms/forms_authentication.py:73
+#: mycodo_flask/forms/forms_authentication.py:72
 msgid "Reset Method"
 msgstr "Méthode de réinitialisation"
 
-#: mycodo_flask/forms/forms_authentication.py:75
+#: mycodo_flask/forms/forms_authentication.py:74
 msgid "Save Reset Code to File"
 msgstr "Sauvegarder le code de réinitialisation dans un fichier"
 
-#: mycodo_flask/forms/forms_authentication.py:76
+#: mycodo_flask/forms/forms_authentication.py:75
 msgid "Email Reset Code"
 msgstr "Email du code de réinitialisation"
 
-#: mycodo_flask/forms/forms_authentication.py:82
+#: mycodo_flask/forms/forms_authentication.py:81
 msgid "Submit"
 msgstr "Suggérer"
 
-#: mycodo_flask/forms/forms_authentication.py:95
+#: mycodo_flask/forms/forms_authentication.py:94
 msgid "Change Password"
 msgstr "Changer le mot de passe"
 
-#: mycodo_flask/forms/forms_authentication.py:105
-msgid "Domain or IP Address"
-msgstr "Domaine ou adresse IP"
-
-#: mycodo_flask/forms/forms_authentication.py:116
-msgid "Add Host"
-msgstr "Ajouter un hôte"
-
-#: mycodo_flask/forms/forms_authentication.py:117
-msgid "Delete Host"
-msgstr "Supprimer l'hôte"
-
-#: mycodo_flask/forms/forms_authentication.py:121
+#: mycodo_flask/forms/forms_authentication.py:98
 msgid "I Understand"
 msgstr "Je comprends"
 
@@ -3668,366 +3655,370 @@ msgstr "Masquer les messages d'avertissement"
 msgid "Hide Form Tooltips"
 msgstr "Masquer les info-bulles du formulaire"
 
-#: mycodo_flask/forms/forms_settings.py:110
+#: mycodo_flask/forms/forms_settings.py:109
+msgid "Refuse Forms Without a Security Token"
+msgstr ""
+
+#: mycodo_flask/forms/forms_settings.py:111
 msgid "Database"
 msgstr "Base de données"
 
-#: mycodo_flask/forms/forms_settings.py:111
+#: mycodo_flask/forms/forms_settings.py:112
 msgid "Retention Policy"
 msgstr "Politique de conservation"
 
-#: mycodo_flask/forms/forms_settings.py:112
+#: mycodo_flask/forms/forms_settings.py:113
 #, fuzzy
 msgid "Database Hostname"
 msgstr "Nom de la base de données"
 
-#: mycodo_flask/forms/forms_settings.py:114
-msgid "Database Name"
-msgstr "Nom de la base de données"
-
 #: mycodo_flask/forms/forms_settings.py:115
-#, fuzzy
-msgid "Database Username"
+msgid "Database Name"
 msgstr "Nom de la base de données"
 
 #: mycodo_flask/forms/forms_settings.py:116
 #, fuzzy
+msgid "Database Username"
+msgstr "Nom de la base de données"
+
+#: mycodo_flask/forms/forms_settings.py:117
+#, fuzzy
 msgid "Database Password"
 msgstr "Réinitialiser le mot de passe"
 
-#: mycodo_flask/forms/forms_settings.py:119
+#: mycodo_flask/forms/forms_settings.py:120
 msgid "Grid Cell Height (px)"
 msgstr "Grille Hauteur de cellules (px)"
 
-#: mycodo_flask/forms/forms_settings.py:121
+#: mycodo_flask/forms/forms_settings.py:122
 msgid "Max Amps"
 msgstr "Courant Max"
 
-#: mycodo_flask/forms/forms_settings.py:125
+#: mycodo_flask/forms/forms_settings.py:126
 msgid "Cost per kWh"
 msgstr "Coût par kWh"
 
-#: mycodo_flask/forms/forms_settings.py:126
+#: mycodo_flask/forms/forms_settings.py:127
 msgid "Currency Unit"
 msgstr "Unité monétaire"
 
-#: mycodo_flask/forms/forms_settings.py:127
+#: mycodo_flask/forms/forms_settings.py:128
 msgid "Day of Month"
 msgstr "Jour du mois"
 
-#: mycodo_flask/forms/forms_settings.py:128
+#: mycodo_flask/forms/forms_settings.py:129
 msgid "Generate Usage/Cost Report"
 msgstr "Générer un rapport d'utilisation / coût"
 
-#: mycodo_flask/forms/forms_settings.py:129
+#: mycodo_flask/forms/forms_settings.py:130
 msgid "Time Span to Generate"
 msgstr "Temps nécessaire pour générer"
 
-#: mycodo_flask/forms/forms_settings.py:131
+#: mycodo_flask/forms/forms_settings.py:132
 msgid "Day of Week/Month to Generate"
 msgstr "Jour de la semaine / mois à générer"
 
-#: mycodo_flask/forms/forms_settings.py:133
+#: mycodo_flask/forms/forms_settings.py:134
 msgid "Hour of Day to Generate"
 msgstr "Heure du jour pour générer"
 
-#: mycodo_flask/forms/forms_settings.py:137
-#: mycodo_flask/templates/settings/general.html:385
+#: mycodo_flask/forms/forms_settings.py:138
+#: mycodo_flask/templates/settings/general.html:396
 msgid "Hour Options: 0-23"
 msgstr "Options de l'heure : 0-23"
 
-#: mycodo_flask/forms/forms_settings.py:141
+#: mycodo_flask/forms/forms_settings.py:142
 msgid "Opt-out of statistics"
 msgstr "Désactivation des statistiques"
 
-#: mycodo_flask/forms/forms_settings.py:142
+#: mycodo_flask/forms/forms_settings.py:143
 msgid "Check for Updates"
 msgstr "Vérifier les mises à jour"
 
-#: mycodo_flask/forms/forms_settings.py:143
+#: mycodo_flask/forms/forms_settings.py:144
 msgid "Internet Test IP Address"
 msgstr "Essai Adresse IP"
 
-#: mycodo_flask/forms/forms_settings.py:145
+#: mycodo_flask/forms/forms_settings.py:146
 msgid "Internet Test Port"
 msgstr "Test de Port Internet"
 
-#: mycodo_flask/forms/forms_settings.py:147
+#: mycodo_flask/forms/forms_settings.py:148
 msgid "Internet Test Timeout"
 msgstr "Délai d'attente de test Internet"
 
-#: mycodo_flask/forms/forms_settings.py:150
-#: mycodo_flask/forms/forms_settings.py:153
-#: mycodo_flask/forms/forms_settings.py:156
-#: mycodo_flask/forms/forms_settings.py:159
-#: mycodo_flask/forms/forms_settings.py:162
-#: mycodo_flask/forms/forms_settings.py:165
+#: mycodo_flask/forms/forms_settings.py:151
+#: mycodo_flask/forms/forms_settings.py:154
+#: mycodo_flask/forms/forms_settings.py:157
+#: mycodo_flask/forms/forms_settings.py:160
+#: mycodo_flask/forms/forms_settings.py:163
+#: mycodo_flask/forms/forms_settings.py:166
 msgid "Sample Rate"
 msgstr "Taux d'échantillonnage"
 
-#: mycodo_flask/forms/forms_settings.py:177
+#: mycodo_flask/forms/forms_settings.py:178
 msgid "Import Controller Module"
 msgstr "Contrôleur module d'importation"
 
-#: mycodo_flask/forms/forms_settings.py:187
-#: mycodo_flask/forms/forms_settings.py:220
-#: mycodo_flask/forms/forms_settings.py:253
+#: mycodo_flask/forms/forms_settings.py:188
+#: mycodo_flask/forms/forms_settings.py:221
+#: mycodo_flask/forms/forms_settings.py:254
 #, fuzzy
 msgid "Replace"
 msgstr "Espaceur"
 
-#: mycodo_flask/forms/forms_settings.py:196
+#: mycodo_flask/forms/forms_settings.py:197
 #: mycodo_flask/templates/settings/action.html:13
 msgid "Import Action Module"
 msgstr "Module d'action d'importation"
 
-#: mycodo_flask/forms/forms_settings.py:210
+#: mycodo_flask/forms/forms_settings.py:211
 #: mycodo_flask/templates/settings/input.html:13
 msgid "Import Input Module"
 msgstr "Module d'entrée d'importation"
 
-#: mycodo_flask/forms/forms_settings.py:229
+#: mycodo_flask/forms/forms_settings.py:230
 #: mycodo_flask/templates/settings/output.html:13
 msgid "Import Output Module"
 msgstr "Importer le module de sortie"
 
-#: mycodo_flask/forms/forms_settings.py:243
+#: mycodo_flask/forms/forms_settings.py:244
 #: mycodo_flask/templates/settings/widget.html:13
 msgid "Import Widget Module"
 msgstr "Importer le module Widget"
 
-#: mycodo_flask/forms/forms_settings.py:262
-#: mycodo_flask/forms/forms_settings.py:271
+#: mycodo_flask/forms/forms_settings.py:263
+#: mycodo_flask/forms/forms_settings.py:272
 msgid "Measurement ID"
 msgstr "ID mesure"
 
-#: mycodo_flask/forms/forms_settings.py:264
-#: mycodo_flask/forms/forms_settings.py:272
+#: mycodo_flask/forms/forms_settings.py:265
+#: mycodo_flask/forms/forms_settings.py:273
 msgid "Measurement Name"
 msgstr "Nom de la mesure"
 
-#: mycodo_flask/forms/forms_settings.py:265
-#: mycodo_flask/forms/forms_settings.py:273
+#: mycodo_flask/forms/forms_settings.py:266
+#: mycodo_flask/forms/forms_settings.py:274
 msgid "Measurement Units"
 msgstr "Unités de mesure"
 
-#: mycodo_flask/forms/forms_settings.py:266
+#: mycodo_flask/forms/forms_settings.py:267
 #: mycodo_flask/templates/settings/measurement.html:13
 msgid "Add Measurement"
 msgstr "Ajouter une mesure"
 
-#: mycodo_flask/forms/forms_settings.py:279
-#: mycodo_flask/forms/forms_settings.py:289
+#: mycodo_flask/forms/forms_settings.py:280
+#: mycodo_flask/forms/forms_settings.py:290
 msgid "Unit ID"
 msgstr "ID d'unité"
 
-#: mycodo_flask/forms/forms_settings.py:281
-#: mycodo_flask/forms/forms_settings.py:290
+#: mycodo_flask/forms/forms_settings.py:282
+#: mycodo_flask/forms/forms_settings.py:291
 msgid "Unit Name"
 msgstr "Nom de l'unité"
 
-#: mycodo_flask/forms/forms_settings.py:283
-#: mycodo_flask/forms/forms_settings.py:291
+#: mycodo_flask/forms/forms_settings.py:284
+#: mycodo_flask/forms/forms_settings.py:292
 msgid "Unit Abbreviation"
 msgstr "Unité Abréviation"
 
-#: mycodo_flask/forms/forms_settings.py:284
+#: mycodo_flask/forms/forms_settings.py:285
 #: mycodo_flask/templates/settings/measurement.html:50
 msgid "Add Unit"
 msgstr "Ajouter une unité"
 
-#: mycodo_flask/forms/forms_settings.py:298
-#: mycodo_flask/forms/forms_settings.py:308
+#: mycodo_flask/forms/forms_settings.py:299
+#: mycodo_flask/forms/forms_settings.py:309
 msgid "Convert From Unit"
 msgstr "Convertir de l'unité"
 
-#: mycodo_flask/forms/forms_settings.py:300
-#: mycodo_flask/forms/forms_settings.py:309
+#: mycodo_flask/forms/forms_settings.py:301
+#: mycodo_flask/forms/forms_settings.py:310
 msgid "Convert To Unit"
 msgstr "Convertir en unité"
 
-#: mycodo_flask/forms/forms_settings.py:303
+#: mycodo_flask/forms/forms_settings.py:304
 #: mycodo_flask/templates/settings/measurement.html:83
 msgid "Add Conversion"
 msgstr "Ajouter une conversion"
 
-#: mycodo_flask/forms/forms_settings.py:321
+#: mycodo_flask/forms/forms_settings.py:322
 msgid "Role Name"
 msgstr "Nom de rôle"
 
-#: mycodo_flask/forms/forms_settings.py:322
+#: mycodo_flask/forms/forms_settings.py:323
 #: mycodo_flask/templates/tools/logview.html:3
 msgid "View Logs"
 msgstr "Regardes les connexions"
 
-#: mycodo_flask/forms/forms_settings.py:323
+#: mycodo_flask/forms/forms_settings.py:324
 msgid "View Stats"
 msgstr "Afficher les statistiques"
 
-#: mycodo_flask/forms/forms_settings.py:324
+#: mycodo_flask/forms/forms_settings.py:325
 msgid "View Camera"
 msgstr "Voir la caméra"
 
-#: mycodo_flask/forms/forms_settings.py:325
+#: mycodo_flask/forms/forms_settings.py:326
 msgid "View Settings"
 msgstr "Paramètres d'affichage"
 
-#: mycodo_flask/forms/forms_settings.py:326
+#: mycodo_flask/forms/forms_settings.py:327
 msgid "Edit Users"
 msgstr "Modifier les utilisateurs"
 
-#: mycodo_flask/forms/forms_settings.py:327
+#: mycodo_flask/forms/forms_settings.py:328
 msgid "Edit Controllers"
 msgstr "Modifier les contrôleurs"
 
-#: mycodo_flask/forms/forms_settings.py:328
+#: mycodo_flask/forms/forms_settings.py:329
 msgid "Edit Settings"
 msgstr "Modifier les paramètres"
 
-#: mycodo_flask/forms/forms_settings.py:329
-#: mycodo_flask/templates/forgot_password.html:26
-#: mycodo_flask/templates/reset_password.html:26
+#: mycodo_flask/forms/forms_settings.py:330
+#: mycodo_flask/templates/forgot_password.html:27
+#: mycodo_flask/templates/reset_password.html:27
 msgid "Reset Password"
 msgstr "Réinitialiser le mot de passe"
 
-#: mycodo_flask/forms/forms_settings.py:331
+#: mycodo_flask/forms/forms_settings.py:332
 msgid "Add Role"
 msgstr "Ajouter un rôle"
 
-#: mycodo_flask/forms/forms_settings.py:337
+#: mycodo_flask/forms/forms_settings.py:338
 msgid "Default Login Page"
 msgstr "Page de Login par défaut"
 
-#: mycodo_flask/forms/forms_settings.py:356
-#: mycodo_flask/forms/forms_settings.py:397
+#: mycodo_flask/forms/forms_settings.py:357
+#: mycodo_flask/forms/forms_settings.py:398
 msgid "Passwords must match"
 msgstr "les mots de passe doivent correspondre"
 
-#: mycodo_flask/forms/forms_settings.py:359
-#: mycodo_flask/forms/forms_settings.py:401
+#: mycodo_flask/forms/forms_settings.py:360
+#: mycodo_flask/forms/forms_settings.py:402
 msgid "Password must be 6 or more characters"
 msgstr "Le mot de passe doit comporter 6 caractères ou plus"
 
-#: mycodo_flask/forms/forms_settings.py:366
-#: mycodo_flask/forms/forms_settings.py:409
+#: mycodo_flask/forms/forms_settings.py:367
 #: mycodo_flask/forms/forms_settings.py:410
+#: mycodo_flask/forms/forms_settings.py:411
 msgid "Keypad Code"
 msgstr "Code du clavier"
 
-#: mycodo_flask/forms/forms_settings.py:367
+#: mycodo_flask/forms/forms_settings.py:368
 msgid "Optional"
 msgstr "Optionnel"
 
-#: mycodo_flask/forms/forms_settings.py:369
+#: mycodo_flask/forms/forms_settings.py:370
 msgid "Role"
 msgstr "Rôle"
 
-#: mycodo_flask/forms/forms_settings.py:372
+#: mycodo_flask/forms/forms_settings.py:373
 #: mycodo_flask/templates/settings/users.html:130
 msgid "Add User"
 msgstr "Ajouter un utilisateur"
 
-#: mycodo_flask/forms/forms_settings.py:392
+#: mycodo_flask/forms/forms_settings.py:393
 msgid "New Password"
 msgstr "nouveau mot de passe"
 
-#: mycodo_flask/forms/forms_settings.py:413
+#: mycodo_flask/forms/forms_settings.py:414
 msgid "Role ID"
 msgstr "ID de rôle"
 
-#: mycodo_flask/forms/forms_settings.py:429
+#: mycodo_flask/forms/forms_settings.py:430
 msgid "Enable I2C"
 msgstr "Activer I2C"
 
-#: mycodo_flask/forms/forms_settings.py:430
+#: mycodo_flask/forms/forms_settings.py:431
 msgid "Disable I2C"
 msgstr "Désactiver I2C"
 
-#: mycodo_flask/forms/forms_settings.py:431
+#: mycodo_flask/forms/forms_settings.py:432
 msgid "Enable 1-Wire"
 msgstr "Activer 1-Wire"
 
-#: mycodo_flask/forms/forms_settings.py:432
+#: mycodo_flask/forms/forms_settings.py:433
 msgid "Disable 1-Wire"
 msgstr "Désactiver 1-Wire"
 
-#: mycodo_flask/forms/forms_settings.py:433
+#: mycodo_flask/forms/forms_settings.py:434
 msgid "Enable Serial"
 msgstr "Activer série"
 
-#: mycodo_flask/forms/forms_settings.py:434
+#: mycodo_flask/forms/forms_settings.py:435
 msgid "Disable Serial"
 msgstr "Désactiver série"
 
-#: mycodo_flask/forms/forms_settings.py:435
+#: mycodo_flask/forms/forms_settings.py:436
 msgid "Enable SPI"
 msgstr "Activer SPI"
 
-#: mycodo_flask/forms/forms_settings.py:436
+#: mycodo_flask/forms/forms_settings.py:437
 msgid "Disable SPI"
 msgstr "Désactiver SPI"
 
-#: mycodo_flask/forms/forms_settings.py:437
+#: mycodo_flask/forms/forms_settings.py:438
 msgid "Enable SSH"
 msgstr "Activer SSH"
 
-#: mycodo_flask/forms/forms_settings.py:438
+#: mycodo_flask/forms/forms_settings.py:439
 msgid "Disable SSH"
 msgstr "Désactiver SSH"
 
-#: mycodo_flask/forms/forms_settings.py:440
+#: mycodo_flask/forms/forms_settings.py:441
 msgid "Change Hostname"
 msgstr "Changer le nom de l'hôte"
 
-#: mycodo_flask/forms/forms_settings.py:441
+#: mycodo_flask/forms/forms_settings.py:442
 msgid "Configure pigpiod"
 msgstr "Configurez pigpiod"
 
-#: mycodo_flask/forms/forms_settings.py:442
+#: mycodo_flask/forms/forms_settings.py:443
 msgid "Reconfigure"
 msgstr "Reconfigurer"
 
-#: mycodo_flask/forms/forms_settings.py:450
+#: mycodo_flask/forms/forms_settings.py:451
 msgid "Delete All Dashboards"
 msgstr "Supprimer tout Dashboards"
 
-#: mycodo_flask/forms/forms_settings.py:451
+#: mycodo_flask/forms/forms_settings.py:452
 msgid "Delete All Inputs"
 msgstr "Supprimer toutes les entrées"
 
-#: mycodo_flask/forms/forms_settings.py:452
+#: mycodo_flask/forms/forms_settings.py:453
 msgid "Delete All Notes and Note Tags"
 msgstr "Supprimer toutes les notes et balises de note"
 
-#: mycodo_flask/forms/forms_settings.py:453
+#: mycodo_flask/forms/forms_settings.py:454
 msgid "Delete All Outputs"
 msgstr "Supprimer toutes les sorties"
 
-#: mycodo_flask/forms/forms_settings.py:454
+#: mycodo_flask/forms/forms_settings.py:455
 msgid "Delete Settings Database"
 msgstr "Supprimer la base de données de paramètres"
 
-#: mycodo_flask/forms/forms_settings.py:455
 #: mycodo_flask/forms/forms_settings.py:456
+#: mycodo_flask/forms/forms_settings.py:457
 msgid "Delete File"
 msgstr "Supprimer le fichier"
 
-#: mycodo_flask/forms/forms_settings.py:459
-#: mycodo_flask/utils/utils_settings.py:2409
+#: mycodo_flask/forms/forms_settings.py:460
+#: mycodo_flask/utils/utils_settings.py:2414
 msgid "Reset Email Counter"
 msgstr "Remise à zéro Email compteur"
 
-#: mycodo_flask/forms/forms_settings.py:460
-#: mycodo_flask/utils/utils_settings.py:2426
+#: mycodo_flask/forms/forms_settings.py:461
+#: mycodo_flask/utils/utils_settings.py:2431
 msgid "Install Dependencies"
 msgstr "Installer les dépendances"
 
-#: mycodo_flask/forms/forms_settings.py:461
+#: mycodo_flask/forms/forms_settings.py:462
 msgid "Regenerate Widget HTML"
 msgstr "Générer la vidéo"
 
-#: mycodo_flask/forms/forms_settings.py:462
-#: mycodo_flask/utils/utils_settings.py:2480
+#: mycodo_flask/forms/forms_settings.py:463
+#: mycodo_flask/utils/utils_settings.py:2485
 msgid "Set to Upgrade to Master"
 msgstr "Définir pour mettre à niveau vers le maître"
 
@@ -4105,8 +4096,8 @@ msgid "Error 500: Internal Server Error"
 msgstr "Erreur 500 - Erreur interne du serveur"
 
 #: mycodo_flask/templates/create_admin.html:12
-#: mycodo_flask/templates/create_admin.html:80
-#: mycodo_flask/templates/create_admin.html:109
+#: mycodo_flask/templates/create_admin.html:81
+#: mycodo_flask/templates/create_admin.html:111
 msgid "Create Admin"
 msgstr "Créer un administrateur"
 
@@ -4114,7 +4105,7 @@ msgstr "Créer un administrateur"
 msgid "Welcome to Mycodo"
 msgstr "Bienvenue à Mycodo"
 
-#: mycodo_flask/templates/create_admin.html:51
+#: mycodo_flask/templates/create_admin.html:52
 msgid ""
 "This appears to be a new Mycodo install. Please create an administrator "
 "user. Read and accept the agreement to begin."
@@ -4122,11 +4113,11 @@ msgstr ""
 "Il semble s'agir d'une nouvelle installation de Mycodo. Veuillez créer un "
 "utilisateur administrateur. Lisez et acceptez l'accord pour commencer."
 
-#: mycodo_flask/templates/create_admin.html:54
+#: mycodo_flask/templates/create_admin.html:55
 msgid "NO WARRANTY NOTICE"
 msgstr "PAS D'AVIS DE GARANTIE"
 
-#: mycodo_flask/templates/create_admin.html:58
+#: mycodo_flask/templates/create_admin.html:59
 msgid ""
 "Mycodo is free software: you can redistribute it and/or modify it under the "
 "terms of the GNU General Public License as published by the Free Software "
@@ -4149,7 +4140,7 @@ msgstr ""
 "cas, voir <a href=\"http://www.gnu.org/licenses/\" target=\"_blank\">http://"
 "www.gnu.org/licenses/</a>."
 
-#: mycodo_flask/templates/create_admin.html:60
+#: mycodo_flask/templates/create_admin.html:61
 msgid ""
 "Mycodo collects anonymous usage statistics to aid with development. You can "
 "opt-out at any time from the Configuration page, after you log in."
@@ -4158,11 +4149,11 @@ msgstr ""
 "développement. Vous pouvez vous désinscrire à tout moment à partir de la "
 "page de configuration, après vous être connecté."
 
-#: mycodo_flask/templates/create_admin.html:95
+#: mycodo_flask/templates/create_admin.html:97
 msgid "Login information is stored locally"
 msgstr "Les informations de connexion sont stockées localement"
 
-#: mycodo_flask/templates/create_admin.html:96
+#: mycodo_flask/templates/create_admin.html:98
 msgid ""
 "Usernames must be 3 to 64 characters, passwords >3 characters, and contain "
 "only letters and numbers"
@@ -4178,24 +4169,14 @@ msgstr "Info"
 msgid "Warning"
 msgstr "Avertissement"
 
-#: mycodo_flask/templates/layout-remote.html:47
-#: mycodo_flask/templates/layout.html:208
-#: mycodo_flask/templates/layout_default.html:208
-msgid "Setup"
-msgstr "Installer"
-
-#: mycodo_flask/templates/layout-remote.html:56
-msgid "Exit"
-msgstr "Sortie"
-
 #: mycodo_flask/templates/layout-settings.html:34
 #: widgets/widget_graph_synchronous.py:363
 msgid "Inputs"
 msgstr "Contributions"
 
 #: mycodo_flask/templates/layout-settings.html:35
-#: mycodo_flask/templates/layout.html:223
-#: mycodo_flask/templates/layout_default.html:223
+#: mycodo_flask/templates/layout.html:244
+#: mycodo_flask/templates/layout_default.html:244
 #: mycodo_flask/templates/pages/energy_usage_outputs.html:5
 #: mycodo_flask/templates/pages/energy_usage_outputs.html:30
 #: widgets/widget_graph_synchronous.py:383
@@ -4239,35 +4220,36 @@ msgstr "Des alertes"
 msgid "Diagnostics"
 msgstr "Diagnostiques"
 
-#: mycodo_flask/templates/layout.html:89 mycodo_flask/templates/layout.html:98
-#: mycodo_flask/templates/layout.html:185
-#: mycodo_flask/templates/layout_default.html:89
+#: mycodo_flask/templates/layout.html:98 mycodo_flask/templates/layout.html:107
+#: mycodo_flask/templates/layout.html:206
 #: mycodo_flask/templates/layout_default.html:98
-#: mycodo_flask/templates/layout_default.html:185
+#: mycodo_flask/templates/layout_default.html:107
+#: mycodo_flask/templates/layout_default.html:206
 msgid "Daemon is Not Running"
 msgstr "Daemon ne fonctionne pas"
 
-#: mycodo_flask/templates/layout.html:94 mycodo_flask/templates/layout.html:185
-#: mycodo_flask/templates/layout_default.html:94
-#: mycodo_flask/templates/layout_default.html:185
+#: mycodo_flask/templates/layout.html:103
+#: mycodo_flask/templates/layout.html:206
+#: mycodo_flask/templates/layout_default.html:103
+#: mycodo_flask/templates/layout_default.html:206
 msgid "Daemon is Running"
 msgstr "Daemon est en cours d'exécution"
 
-#: mycodo_flask/templates/layout.html:104
-#: mycodo_flask/templates/layout_default.html:104
+#: mycodo_flask/templates/layout.html:113
+#: mycodo_flask/templates/layout_default.html:113
 msgid "Cannot Check Daemon Status"
 msgstr "Impossible de vérifier l'état du démon"
 
-#: mycodo_flask/templates/layout.html:125
-#: mycodo_flask/templates/layout_default.html:125
+#: mycodo_flask/templates/layout.html:134
+#: mycodo_flask/templates/layout_default.html:134
 #: mycodo_flask/templates/pages/output.html:114
 #: mycodo_flask/templates/user_templates/widget_template_widget_output_js.html:105
 #: mycodo_flask/templates/user_templates/widget_template_widget_output_pwm_slider_js.html:137
 msgid "No Connection"
 msgstr "Pas de connection"
 
-#: mycodo_flask/templates/layout.html:195
-#: mycodo_flask/templates/layout_default.html:195
+#: mycodo_flask/templates/layout.html:216
+#: mycodo_flask/templates/layout_default.html:216
 #: mycodo_flask/templates/pages/live.html:3
 #: mycodo_flask/templates/pages/live.html:5
 #: mycodo_flask/templates/settings/general.html:59
@@ -4275,88 +4257,93 @@ msgstr "Pas de connection"
 msgid "Live Measurements"
 msgstr "Mesures en direct"
 
-#: mycodo_flask/templates/layout.html:196
-#: mycodo_flask/templates/layout_default.html:196
+#: mycodo_flask/templates/layout.html:217
+#: mycodo_flask/templates/layout_default.html:217
 #: mycodo_flask/templates/pages/graph-async.html:3
 #: mycodo_flask/templates/pages/graph-async.html:26
 msgid "Asynchronous Graphs"
 msgstr "Graphique Asynchrone"
 
-#: mycodo_flask/templates/layout.html:198
-#: mycodo_flask/templates/layout_default.html:198
+#: mycodo_flask/templates/layout.html:219
+#: mycodo_flask/templates/layout_default.html:219
 msgid "Dashboards"
 msgstr "Tableaux de bord"
 
-#: mycodo_flask/templates/layout.html:203
-#: mycodo_flask/templates/layout_default.html:203
+#: mycodo_flask/templates/layout.html:224
+#: mycodo_flask/templates/layout_default.html:224
 msgid "Add Dashboard"
 msgstr "Ajouter Dashboard"
 
-#: mycodo_flask/templates/layout.html:218
-#: mycodo_flask/templates/layout_default.html:218
+#: mycodo_flask/templates/layout.html:229
+#: mycodo_flask/templates/layout_default.html:229
+msgid "Setup"
+msgstr "Installer"
+
+#: mycodo_flask/templates/layout.html:239
+#: mycodo_flask/templates/layout_default.html:239
 msgid "More"
 msgstr "Plus"
 
-#: mycodo_flask/templates/layout.html:224
-#: mycodo_flask/templates/layout_default.html:224
+#: mycodo_flask/templates/layout.html:245
+#: mycodo_flask/templates/layout_default.html:245
 #: mycodo_flask/templates/pages/energy_usage_input_amps.html:5
 #: mycodo_flask/templates/pages/energy_usage_input_amps.html:30
 msgid "Amp Measure"
 msgstr "Mesure de l'ampérage"
 
-#: mycodo_flask/templates/layout.html:241
-#: mycodo_flask/templates/layout_default.html:241
+#: mycodo_flask/templates/layout.html:262
+#: mycodo_flask/templates/layout_default.html:262
 #: mycodo_flask/templates/pages/function_options/conditional_options.html:21
 msgid "Help"
 msgstr "Aidez-moi"
 
-#: mycodo_flask/templates/layout.html:243
-#: mycodo_flask/templates/layout_default.html:243
+#: mycodo_flask/templates/layout.html:264
+#: mycodo_flask/templates/layout_default.html:264
 msgid "Online"
 msgstr "En ligne"
 
-#: mycodo_flask/templates/layout.html:244
-#: mycodo_flask/templates/layout_default.html:244
+#: mycodo_flask/templates/layout.html:265
+#: mycodo_flask/templates/layout_default.html:265
 msgid "API Info"
 msgstr "Info API"
 
-#: mycodo_flask/templates/layout.html:245
-#: mycodo_flask/templates/layout_default.html:245
+#: mycodo_flask/templates/layout.html:266
+#: mycodo_flask/templates/layout_default.html:266
 msgid "API Docs"
 msgstr "Documents de l'API"
 
-#: mycodo_flask/templates/layout.html:247
-#: mycodo_flask/templates/layout_default.html:247
+#: mycodo_flask/templates/layout.html:268
+#: mycodo_flask/templates/layout_default.html:268
 msgid "Mycodo on Github"
 msgstr "Mycodo sur Github"
 
-#: mycodo_flask/templates/layout.html:248
-#: mycodo_flask/templates/layout_default.html:248
+#: mycodo_flask/templates/layout.html:269
+#: mycodo_flask/templates/layout_default.html:269
 msgid "Submit an Issue"
 msgstr "Soumettre un problème"
 
-#: mycodo_flask/templates/layout.html:249
-#: mycodo_flask/templates/layout_default.html:249
+#: mycodo_flask/templates/layout.html:270
+#: mycodo_flask/templates/layout_default.html:270
 msgid "Discussion Forum"
 msgstr "Forum de discussion"
 
-#: mycodo_flask/templates/layout.html:250
-#: mycodo_flask/templates/layout_default.html:250
+#: mycodo_flask/templates/layout.html:271
+#: mycodo_flask/templates/layout_default.html:271
 msgid "Edit Translations"
 msgstr "Editer les traductions"
 
-#: mycodo_flask/templates/layout.html:251
-#: mycodo_flask/templates/layout_default.html:251
+#: mycodo_flask/templates/layout.html:272
+#: mycodo_flask/templates/layout_default.html:272
 msgid "Changelog"
 msgstr "Journal des modifications"
 
-#: mycodo_flask/templates/layout.html:252
-#: mycodo_flask/templates/layout_default.html:252
+#: mycodo_flask/templates/layout.html:273
+#: mycodo_flask/templates/layout_default.html:273
 msgid "Donate"
 msgstr "Faire un don"
 
-#: mycodo_flask/templates/layout.html:259
-#: mycodo_flask/templates/layout_default.html:259
+#: mycodo_flask/templates/layout.html:280
+#: mycodo_flask/templates/layout_default.html:280
 #: mycodo_flask/templates/pages/dashboard_entry.html:26
 #: mycodo_flask/templates/pages/data_options/input_entry.html:21
 #: mycodo_flask/templates/pages/data_options/input_spacer.html:17
@@ -4371,13 +4358,13 @@ msgstr "Faire un don"
 msgid "Configure"
 msgstr "Configurer"
 
-#: mycodo_flask/templates/layout.html:260
-#: mycodo_flask/templates/layout_default.html:260
+#: mycodo_flask/templates/layout.html:281
+#: mycodo_flask/templates/layout_default.html:281
 msgid "Mycodo Logs"
 msgstr "Logs de Mycodo"
 
-#: mycodo_flask/templates/layout.html:261
-#: mycodo_flask/templates/layout_default.html:261
+#: mycodo_flask/templates/layout.html:282
+#: mycodo_flask/templates/layout_default.html:282
 #: mycodo_flask/templates/pages/info.html:3
 #: mycodo_flask/templates/pages/info.html:5
 #: mycodo_flask/templates/settings/general.html:60
@@ -4387,69 +4374,69 @@ msgstr "Informations système"
 
 #: mycodo_flask/templates/admin/dependencies.html:3
 #: mycodo_flask/templates/admin/dependencies.html:5
-#: mycodo_flask/templates/admin/dependencies.html:44
-#: mycodo_flask/templates/layout.html:263
-#: mycodo_flask/templates/layout_default.html:263
+#: mycodo_flask/templates/admin/dependencies.html:45
+#: mycodo_flask/templates/layout.html:284
+#: mycodo_flask/templates/layout_default.html:284
 msgid "Dependencies"
 msgstr "Les dépendances"
 
-#: mycodo_flask/templates/layout.html:265
-#: mycodo_flask/templates/layout_default.html:265
+#: mycodo_flask/templates/layout.html:286
+#: mycodo_flask/templates/layout_default.html:286
 msgid "Upgrade"
 msgstr "Surclassement"
 
 #: mycodo_flask/templates/admin/backup.html:3
 #: mycodo_flask/templates/admin/backup.html:5
 #: mycodo_flask/templates/admin/backup.html:12
-#: mycodo_flask/templates/layout.html:266
-#: mycodo_flask/templates/layout_default.html:266
+#: mycodo_flask/templates/layout.html:287
+#: mycodo_flask/templates/layout_default.html:287
 msgid "Backup Restore"
 msgstr "Restauration de sauvegarde"
 
-#: mycodo_flask/templates/layout.html:268
-#: mycodo_flask/templates/layout_default.html:268
+#: mycodo_flask/templates/layout.html:289
+#: mycodo_flask/templates/layout_default.html:289
 msgid "Restart Backend"
 msgstr "Redémarrer le backend"
 
-#: mycodo_flask/templates/layout.html:269
-#: mycodo_flask/templates/layout_default.html:269
+#: mycodo_flask/templates/layout.html:290
+#: mycodo_flask/templates/layout_default.html:290
 msgid "Restart Frontend"
 msgstr "Redémarrer le frontend"
 
-#: mycodo_flask/templates/layout.html:271
-#: mycodo_flask/templates/layout_default.html:271
+#: mycodo_flask/templates/layout.html:292
+#: mycodo_flask/templates/layout_default.html:292
 msgid "Restart System"
 msgstr "Redémarrer le système"
 
-#: mycodo_flask/templates/layout.html:272
-#: mycodo_flask/templates/layout_default.html:272
+#: mycodo_flask/templates/layout.html:293
+#: mycodo_flask/templates/layout_default.html:293
 msgid "Shutdown System"
 msgstr "Système d'arrêt"
 
-#: mycodo_flask/templates/layout.html:274
-#: mycodo_flask/templates/layout.html:288
-#: mycodo_flask/templates/layout_default.html:274
-#: mycodo_flask/templates/layout_default.html:288
+#: mycodo_flask/templates/layout.html:295
+#: mycodo_flask/templates/layout.html:309
+#: mycodo_flask/templates/layout_default.html:295
+#: mycodo_flask/templates/layout_default.html:309
 msgid "Preferences"
 msgstr "Préférences"
 
-#: mycodo_flask/templates/layout.html:275
-#: mycodo_flask/templates/layout_default.html:275
+#: mycodo_flask/templates/layout.html:296
+#: mycodo_flask/templates/layout_default.html:296
 msgid "Logout"
 msgstr "Se déconnecter"
 
-#: mycodo_flask/templates/layout.html:296
-#: mycodo_flask/templates/layout_default.html:296
+#: mycodo_flask/templates/layout.html:318
+#: mycodo_flask/templates/layout_default.html:318
 #: mycodo_flask/templates/settings/general.html:46
 msgid "Selecting a language will override the web browser's language"
 msgstr "La sélection d'une langue remplace la langue du navigateur Web"
 
-#: mycodo_flask/templates/admin/dependencies_install.html:18
-#: mycodo_flask/templates/admin/dependencies_install.html:35
-#: mycodo_flask/templates/layout.html:320
-#: mycodo_flask/templates/layout.html:358
-#: mycodo_flask/templates/layout_default.html:320
-#: mycodo_flask/templates/layout_default.html:358
+#: mycodo_flask/templates/admin/dependencies_install.html:19
+#: mycodo_flask/templates/admin/dependencies_install.html:36
+#: mycodo_flask/templates/layout.html:342
+#: mycodo_flask/templates/layout.html:380
+#: mycodo_flask/templates/layout_default.html:342
+#: mycodo_flask/templates/layout_default.html:380
 #: mycodo_flask/templates/pages/dashboard_options.html:10
 #: mycodo_flask/templates/pages/data_options/input_options.html:18
 #: mycodo_flask/templates/pages/function_options/conditional_options.html:9
@@ -4467,7 +4454,7 @@ msgid "You're logged in already!"
 msgstr "Vous êtes déjà connecté !"
 
 #: mycodo_flask/templates/login_keypad.html:59
-#: mycodo_flask/templates/login_password.html:59
+#: mycodo_flask/templates/login_password.html:60
 msgid "Log In"
 msgstr "S'identifier"
 
@@ -4475,19 +4462,19 @@ msgstr "S'identifier"
 msgid "Password Login"
 msgstr "Mot de passe Identifiant"
 
-#: mycodo_flask/templates/login_password.html:57
+#: mycodo_flask/templates/login_password.html:58
 msgid "Remember me"
 msgstr "Souviens-toi de moi"
 
-#: mycodo_flask/templates/login_password.html:57
+#: mycodo_flask/templates/login_password.html:58
 msgid "90 days"
 msgstr "90 jours"
 
-#: mycodo_flask/templates/login_password.html:63
+#: mycodo_flask/templates/login_password.html:64
 msgid "Forgot password?"
 msgstr "Mot de passe oublié ?"
 
-#: mycodo_flask/templates/login_password.html:63
+#: mycodo_flask/templates/login_password.html:64
 msgid "Keypad Login"
 msgstr "Login du clavier"
 
@@ -4502,7 +4489,7 @@ msgstr ""
 "sauvegardées. Pour enregistrer les données de mesure, accédez à la page "
 "Export / Import."
 
-#: mycodo_flask/templates/admin/dependencies.html:45
+#: mycodo_flask/templates/admin/dependencies.html:46
 msgid ""
 "Several software dependencies used by Mycodo features may be disabled. This "
 "is done to speed up the initial installation process. This page can be used "
@@ -4515,9 +4502,21 @@ msgstr ""
 "dépendances installées et la possibilité d’installer des dépendances non "
 "satisfaites."
 
-#: mycodo_flask/templates/admin/dependencies_install.html:21
+#: mycodo_flask/templates/admin/dependencies_install.html:22
 msgid "Install"
 msgstr "Installer"
+
+#: mycodo_flask/templates/admin/dependency_failures.html:6
+msgid ""
+"The last upgrade could not install the libraries for these modules, so they "
+"may not work until they are installed:"
+msgstr ""
+
+#: mycodo_flask/templates/admin/dependency_failures.html:12
+#, fuzzy
+#| msgid "Install Dependencies"
+msgid "Install them on the Dependencies page."
+msgstr "Installer les dépendances"
 
 #: mycodo_flask/templates/admin/statistics.html:6
 msgid "Statistics"
@@ -4527,7 +4526,7 @@ msgstr "Statistiques"
 msgid "Collected Statistics"
 msgstr "Statistiques collectées"
 
-#: mycodo_flask/templates/admin/upgrade.html:45
+#: mycodo_flask/templates/admin/upgrade.html:46
 msgid ""
 "No internet connection detected. To upgrade Mycodo automatically, you will "
 "need an internet connection. Refresh the page when one is connected."
@@ -4536,11 +4535,11 @@ msgstr ""
 "automatiquement, vous aurez besoin d'une connexion Internet. Actualiser la "
 "page quand on est connecté."
 
-#: mycodo_flask/templates/admin/upgrade.html:51
+#: mycodo_flask/templates/admin/upgrade.html:52
 msgid "Mycodo is currently in the process of an upgrade"
 msgstr "Mycodo est actuellement en cours de mise à niveau"
 
-#: mycodo_flask/templates/admin/upgrade.html:52
+#: mycodo_flask/templates/admin/upgrade.html:53
 #, fuzzy
 msgid ""
 "If an upgrade is not currently in progress, you may delete the /opt/"
@@ -4549,7 +4548,7 @@ msgstr ""
 "Si une mise à niveau n'est pas en cours, vous pouvez supprimer le fichier "
 "~ / Mycodo / .upgrade pour pouvoir relancer le processus de mise à niveau."
 
-#: mycodo_flask/templates/admin/upgrade.html:53
+#: mycodo_flask/templates/admin/upgrade.html:54
 msgid ""
 "An upgrade often takes several minutes, and in some cases longer, to "
 "complete. Give the process ample time to run before doing anything. When the "
@@ -4566,7 +4565,7 @@ msgstr ""
 "deviennent actifs. Si vous rencontrez un problème, essayez de redémarrer le "
 "serveur avant de créer un nouveau problème avec github."
 
-#: mycodo_flask/templates/admin/upgrade.html:54
+#: mycodo_flask/templates/admin/upgrade.html:55
 msgid ""
 "You can monitor the upgrade progress with the live log view, below, by "
 "navigating to Configure -> Mycodo Logs -> Upgrade Log, or by opening /var/"
@@ -4581,16 +4580,16 @@ msgstr ""
 "erreur se produit, il est conseillé d'inspecter l'ensemble du journal afin "
 "de diagnostiquer le problème."
 
-#: mycodo_flask/templates/admin/upgrade.html:91
+#: mycodo_flask/templates/admin/upgrade.html:92
 msgid "There was an error that occurred during the upgrade"
 msgstr "Une erreur s'est produite lors de la mise à niveau"
 
-#: mycodo_flask/templates/admin/upgrade.html:92
+#: mycodo_flask/templates/admin/upgrade.html:93
 msgid "View the upgrade log at /var/log/mycodo/mycodoupgrade.log."
 msgstr ""
 "Affichez le journal de mise à niveau à /var/log/mycodo/mycodoupgrade.log."
 
-#: mycodo_flask/templates/admin/upgrade.html:93
+#: mycodo_flask/templates/admin/upgrade.html:94
 #, fuzzy
 msgid ""
 "Delete /opt/Mycodo/.upgrade to acknowledge this message and restore upgrade "
@@ -4599,12 +4598,12 @@ msgstr ""
 "Supprimez ~ / Mycodo / .upgrade pour accuser réception de ce message et "
 "restaurer la fonctionnalité de mise à niveau."
 
-#: mycodo_flask/templates/admin/upgrade.html:119
+#: mycodo_flask/templates/admin/upgrade.html:120
 msgid "No upgrade is available. You are running the latest release, version"
 msgstr ""
 "Aucune mise à niveau n'est disponible. Vous exécutez la dernière mise à jour"
 
-#: mycodo_flask/templates/admin/upgrade.html:133
+#: mycodo_flask/templates/admin/upgrade.html:134
 msgid ""
 "Click the button below to begin the upgrade process. Note: An upgrade often "
 "takes several minutes, and in rare cases hours, to complete. During that "
@@ -4623,15 +4622,15 @@ msgstr ""
 "Faites confiance mais vérifiez : traitez la nouvelle version comme instable "
 "jusqu'à ce que vous ayez vérifié qu'elle fonctionne comme prévu)."
 
-#: mycodo_flask/templates/admin/upgrade.html:152
+#: mycodo_flask/templates/admin/upgrade.html:153
 msgid "Current to latest versions"
 msgstr "Vers les dernières versions"
 
-#: mycodo_flask/templates/admin/upgrade.html:160
+#: mycodo_flask/templates/admin/upgrade.html:161
 msgid "current"
 msgstr "actuel"
 
-#: mycodo_flask/templates/admin/upgrade.html:160
+#: mycodo_flask/templates/admin/upgrade.html:161
 msgid "latest"
 msgstr "dernier"
 
@@ -4860,7 +4859,7 @@ msgstr ""
 msgid "Asynchronous Graph"
 msgstr "Graphique asynchrone"
 
-#: mycodo_flask/templates/pages/graph-async.html:89
+#: mycodo_flask/templates/pages/graph-async.html:90
 #: mycodo_flask/templates/tools/note_edit.html:18
 #: mycodo_flask/templates/tools/notes.html:136
 msgid ""
@@ -5148,7 +5147,6 @@ msgstr "désactivé"
 #: mycodo_flask/templates/pages/function_options/conditional_options.html:33
 #: mycodo_flask/templates/pages/function_options/custom_function_options.html:118
 #: mycodo_flask/templates/pages/function_options/pid_options.html:35
-#: mycodo_flask/templates/remote/setup.html:83
 msgid "Status"
 msgstr "Statut"
 
@@ -5860,7 +5858,7 @@ msgid "Imported Function Modules"
 msgstr "Modules de fonction importés"
 
 #: mycodo_flask/templates/settings/general.html:38
-#: mycodo_flask/utils/utils_settings.py:469
+#: mycodo_flask/utils/utils_settings.py:474
 msgid "General Settings"
 msgstr "réglages généraux"
 
@@ -5956,21 +5954,28 @@ msgstr ""
 "Masquer les info-bulles qui apparaissent sur les entrées du formulaire."
 
 #: mycodo_flask/templates/settings/general.html:219
+msgid ""
+"Protects against other websites submitting forms with your login. Turn off "
+"only if a custom widget, layout or script stops working; the Flask log "
+"(Tools > Mycodo Logs) names the refused request."
+msgstr ""
+
+#: mycodo_flask/templates/settings/general.html:230
 msgid "Check if you do not wish to send anonymous usage statistics."
 msgstr ""
 "Vérifiez si vous ne souhaitez pas envoyer de statistiques d'utilisation "
 "anonymes."
 
-#: mycodo_flask/templates/settings/general.html:219
+#: mycodo_flask/templates/settings/general.html:230
 msgid "View collected statistics"
 msgstr "Voir les statistiques collectées"
 
-#: mycodo_flask/templates/settings/general.html:283
+#: mycodo_flask/templates/settings/general.html:294
 #, fuzzy
 msgid "The height of the grid cell, in pixels."
 msgstr "La hauteur de la cellule de grille, en pixels."
 
-#: mycodo_flask/templates/settings/general.html:294
+#: mycodo_flask/templates/settings/general.html:305
 msgid ""
 "The IP address to test if there is an active internet connection required to "
 "allow upgrading."
@@ -5978,43 +5983,43 @@ msgstr ""
 "L'adresse IP pour vérifier s'il y a une connexion Internet requise pour "
 "permettre la mise à niveau."
 
-#: mycodo_flask/templates/settings/general.html:300
+#: mycodo_flask/templates/settings/general.html:311
 msgid "The port of the internet test IP address."
 msgstr "Le port de l'adresse IP de test Internet."
 
-#: mycodo_flask/templates/settings/general.html:306
+#: mycodo_flask/templates/settings/general.html:317
 msgid "The timeout period (seconds) for testing the internet connection."
 msgstr "Le délai d'attente (secondes) pour tester la connexion Internet."
 
-#: mycodo_flask/templates/settings/general.html:317
+#: mycodo_flask/templates/settings/general.html:328
 msgid "Check if you would like Mycodo to automatically check for upgrades."
 msgstr ""
 "Vérifiez si vous souhaitez que Mycodo vérifie automatiquement les mises à "
 "niveau."
 
-#: mycodo_flask/templates/settings/general.html:328
+#: mycodo_flask/templates/settings/general.html:339
 msgid "Set the maximum allowed amperage to be switched on at any given time"
 msgstr "Définir l'intensité maximale autorisée à activer à un moment donné"
 
-#: mycodo_flask/templates/settings/general.html:334
+#: mycodo_flask/templates/settings/general.html:345
 msgid "Set the voltage used to power the devices powered by the outputs"
 msgstr ""
 "Définir la tension utilisée pour alimenter les appareils alimentés par les "
 "sorties"
 
-#: mycodo_flask/templates/settings/general.html:340
+#: mycodo_flask/templates/settings/general.html:351
 msgid "Set the cost per kilowatt-hour"
 msgstr "Définir le coût par kilowattheure"
 
-#: mycodo_flask/templates/settings/general.html:346
+#: mycodo_flask/templates/settings/general.html:357
 msgid "Set the unit of currency used to pay for the electricity"
 msgstr "Définir l'unité de devise utilisée pour payer l'électricité"
 
-#: mycodo_flask/templates/settings/general.html:352
+#: mycodo_flask/templates/settings/general.html:363
 msgid "Set a day of the month to calculate monthly power usage"
 msgstr "Définir un jour du mois pour calculer la consommation mensuelle"
 
-#: mycodo_flask/templates/settings/general.html:363
+#: mycodo_flask/templates/settings/general.html:374
 msgid ""
 "Automatically generate output usage reports on a daily/weekly/monthly "
 "schedule"
@@ -6022,11 +6027,11 @@ msgstr ""
 "Générer automatiquement des rapports d'utilisation de sortie sur un "
 "calendrier quotidien / hebdomadaire / mensuel"
 
-#: mycodo_flask/templates/settings/general.html:369
+#: mycodo_flask/templates/settings/general.html:380
 msgid "How often to generate a report"
 msgstr "À quelle fréquence générer un rapport"
 
-#: mycodo_flask/templates/settings/general.html:379
+#: mycodo_flask/templates/settings/general.html:390
 msgid "Day Options: Daily: 1-7 (1=Monday), Monthly: 1-28"
 msgstr "Options du jour : Quotidien : 1-7 (1 = lundi), mensuel : 1-28"
 
@@ -6119,9 +6124,9 @@ msgid "Select one or more tags"
 msgstr "Sélectionnez un ou plusieurs tags"
 
 #: mycodo_flask/templates/user_templates/widget_template_widget_graph_synchronous_title_bar.html:8
-#: mycodo_flask/utils/utils_settings.py:625
-#: mycodo_flask/utils/utils_settings.py:1069
-#: mycodo_flask/utils/utils_settings.py:1487
+#: mycodo_flask/utils/utils_settings.py:630
+#: mycodo_flask/utils/utils_settings.py:1074
+#: mycodo_flask/utils/utils_settings.py:1492
 #, fuzzy
 msgid "Update"
 msgstr "Dupliquer"
@@ -6202,32 +6207,32 @@ msgstr "Tableau de bord avec ID %(id)s ajouté avec succès"
 msgid "{dev} with ID %(id)s successfully added"
 msgstr "{dev} avec l'ID %(id)s ajouté avec succès"
 
-#: mycodo_flask/utils/utils_general.py:1234
-#: mycodo_flask/utils/utils_general.py:1245
-#: mycodo_flask/utils/utils_general.py:1276
-#: mycodo_flask/utils/utils_general.py:1281
+#: mycodo_flask/utils/utils_general.py:1236
+#: mycodo_flask/utils/utils_general.py:1247
+#: mycodo_flask/utils/utils_general.py:1278
+#: mycodo_flask/utils/utils_general.py:1283
 #, python-format
 msgid "%(msg)s"
 msgstr "%(msg)s"
 
-#: mycodo_flask/utils/utils_general.py:1242
+#: mycodo_flask/utils/utils_general.py:1244
 #, python-format
 msgid "Entry with ID %(id)s not found"
 msgstr "Entrée avec ID %(id)s introuvable"
 
-#: mycodo_flask/utils/utils_general.py:1255
-#: mycodo_flask/utils/utils_general.py:1266
+#: mycodo_flask/utils/utils_general.py:1257
+#: mycodo_flask/utils/utils_general.py:1268
 #: mycodo_flask/utils/utils_input.py:273
-#: mycodo_flask/utils/utils_settings.py:483
+#: mycodo_flask/utils/utils_settings.py:488
 #, python-format
 msgid "Error in the %(field)s field - %(err)s"
 msgstr "Erreur dans le champ %(field)s - %(err)s"
 
-#: mycodo_flask/utils/utils_general.py:1314
+#: mycodo_flask/utils/utils_general.py:1316
 msgid "Cannot move above the first item in the list"
 msgstr "Ne peut pas bouger au-dessus du premier élément de la liste"
 
-#: mycodo_flask/utils/utils_general.py:1318
+#: mycodo_flask/utils/utils_general.py:1320
 msgid "Cannot move below the last item in the list"
 msgstr "Ne peut pas bouger sous le dernier article de la liste"
 
@@ -6333,7 +6338,7 @@ msgstr ""
 "Utilisation de l'énergie avec l'ID %(id)s (%(uuid)s) ajouté avec succès"
 
 #: mycodo_flask/utils/utils_notes.py:217 mycodo_flask/utils/utils_notes.py:258
-#: mycodo_flask/utils/utils_settings.py:2352
+#: mycodo_flask/utils/utils_settings.py:2357
 msgid "File"
 msgstr "Fichier"
 
@@ -6359,19 +6364,6 @@ msgstr ""
 "Impossible d'activer le contrôleur PID si les ID de sortie et / ou de sortie "
 "inférieurs ne sont pas sélectionnés"
 
-#: mycodo_flask/utils/utils_remote_host.py:146
-#, python-format
-msgid "Remote Host %(host)s with ID %(id)s (%(uuid)s) successfully added"
-msgstr "Host distant %(host)s avec l'ID %(id)s (%(uuid)s) ajouté avec succès"
-
-#: mycodo_flask/utils/utils_remote_host.py:157
-#: mycodo_flask/utils/utils_remote_host.py:161
-#: mycodo_flask/utils/utils_remote_host.py:165
-#: mycodo_flask/utils/utils_remote_host.py:186
-#, python-format
-msgid "Error: %(err)s"
-msgstr "Erreur : %(err)s"
-
 #: mycodo_flask/utils/utils_settings.py:115
 #: mycodo_flask/utils/utils_settings.py:134
 #: mycodo_flask/utils/utils_settings.py:148
@@ -6394,42 +6386,42 @@ msgstr "Un autre utilisateur a déjà cette adresse e-mail."
 msgid "Invalid password"
 msgstr "Mot de passe incorrect"
 
-#: mycodo_flask/utils/utils_settings.py:1672
+#: mycodo_flask/utils/utils_settings.py:1677
 #, python-format
 msgid "Measurement with ID %(id)s (%(uuid)s) successfully added"
 msgstr "Mesure avec ID %(id)s (%(uuid)s) ajouté avec succès"
 
-#: mycodo_flask/utils/utils_settings.py:1760
-#: mycodo_flask/utils/utils_settings.py:1800
-#: mycodo_flask/utils/utils_settings.py:1853
+#: mycodo_flask/utils/utils_settings.py:1765
+#: mycodo_flask/utils/utils_settings.py:1805
+#: mycodo_flask/utils/utils_settings.py:1858
 msgid "Unit"
 msgstr "Unité"
 
-#: mycodo_flask/utils/utils_settings.py:1782
+#: mycodo_flask/utils/utils_settings.py:1787
 #, python-format
 msgid "Unit with ID %(id)s (%(uuid)s) successfully added"
 msgstr "Unité avec ID %(id)s (%(uuid)s) ajouté avec succès"
 
-#: mycodo_flask/utils/utils_settings.py:1891
-#: mycodo_flask/utils/utils_settings.py:1933
-#: mycodo_flask/utils/utils_settings.py:1966
+#: mycodo_flask/utils/utils_settings.py:1896
+#: mycodo_flask/utils/utils_settings.py:1938
+#: mycodo_flask/utils/utils_settings.py:1971
 msgid "Conversion"
 msgstr "Conversion"
 
-#: mycodo_flask/utils/utils_settings.py:1915
+#: mycodo_flask/utils/utils_settings.py:1920
 #, python-format
 msgid "Conversion with ID %(id)s (%(uuid)s) successfully added"
 msgstr "Conversion avec ID %(id)s (%(uuid)s) ajouté avec succès"
 
-#: mycodo_flask/utils/utils_settings.py:2158
+#: mycodo_flask/utils/utils_settings.py:2163
 msgid "Pi Settings"
 msgstr "Paramètres Pi"
 
-#: mycodo_flask/utils/utils_settings.py:2168
+#: mycodo_flask/utils/utils_settings.py:2173
 msgid "Alert Settings"
 msgstr "Paramètres d'alerte"
 
-#: mycodo_flask/utils/utils_settings.py:2180
+#: mycodo_flask/utils/utils_settings.py:2185
 #, python-format
 msgid ""
 "Test email sent to %(recip)s. Check your inbox to see if it was successful."
@@ -6437,11 +6429,11 @@ msgstr ""
 "E-mail de test envoyé à %(recip)s. Vérifiez votre boîte de réception pour "
 "voir si elle a réussi."
 
-#: mycodo_flask/utils/utils_settings.py:2377
+#: mycodo_flask/utils/utils_settings.py:2382
 msgid "Recreate InfluxDB 1.x Database"
 msgstr ""
 
-#: mycodo_flask/utils/utils_settings.py:2393
+#: mycodo_flask/utils/utils_settings.py:2398
 msgid "Recreate InfluxDB 2.x Database"
 msgstr ""
 
@@ -6666,33 +6658,33 @@ msgstr "Convertisseur numérique-analogique"
 msgid "Off Value"
 msgstr "Valeur désactivée"
 
-#: widgets/widget_camera.py:246
+#: widgets/widget_camera.py:250
 msgid "Select the camera to display"
 msgstr "Sélectionnez la caméra à afficher"
 
-#: widgets/widget_camera.py:253
+#: widgets/widget_camera.py:257
 msgid "Acquire Image (and save new file)"
 msgstr "Acquérir une image (et enregistrer un nouveau fichier)"
 
-#: widgets/widget_camera.py:254
+#: widgets/widget_camera.py:258
 #, fuzzy
 msgid "Acquire Image (and save temporary file)"
 msgstr "Acquérir une image (et enregistrer un nouveau fichier)"
 
-#: widgets/widget_camera.py:255
+#: widgets/widget_camera.py:259
 msgid "Display Live Video Stream"
 msgstr "Afficher le flux vidéo en direct"
 
-#: widgets/widget_camera.py:256
+#: widgets/widget_camera.py:260
 msgid "Display Latest Timelapse Image"
 msgstr "Afficher la dernière image Timelapse"
 
-#: widgets/widget_camera.py:281 widgets/widget_measurement.py:138
+#: widgets/widget_camera.py:285 widgets/widget_measurement.py:138
 #: widgets/widget_measurement_multi.py:144
 msgid "Show Timestamp"
 msgstr "Afficher l'horodatage"
 
-#: widgets/widget_camera.py:282 widgets/widget_output.py:76
+#: widgets/widget_camera.py:286 widgets/widget_output.py:76
 #: widgets/widget_output_pwm_slider.py:76 widgets/widget_pid.py:252
 msgid "Show the timestamp on the widget"
 msgstr "Afficher l'horodatage sur le widget"
@@ -6924,6 +6916,27 @@ msgstr "Code Python (sur rafraîchissement)"
 msgid "Python code to execute every dashboard/widget refresh"
 msgstr ""
 "Code Python à exécuter à chaque rafraîchissement du tableau de bord/widget"
+
+#~ msgid "Domain or IP Address"
+#~ msgstr "Domaine ou adresse IP"
+
+#~ msgid "Add Host"
+#~ msgstr "Ajouter un hôte"
+
+#~ msgid "Delete Host"
+#~ msgstr "Supprimer l'hôte"
+
+#~ msgid "Exit"
+#~ msgstr "Sortie"
+
+#, python-format
+#~ msgid "Remote Host %(host)s with ID %(id)s (%(uuid)s) successfully added"
+#~ msgstr ""
+#~ "Host distant %(host)s avec l'ID %(id)s (%(uuid)s) ajouté avec succès"
+
+#, python-format
+#~ msgid "Error: %(err)s"
+#~ msgstr "Erreur : %(err)s"
 
 #~ msgid "Mycodo Environmental Monitoring and Regulation System"
 #~ msgstr "Système de surveillance et de régulation environnementale Mycodo"

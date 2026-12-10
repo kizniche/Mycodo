@@ -7,11 +7,11 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Mycodo1 8.11.0\n"
 "Report-Msgid-Bugs-To: mycodo@kylegabriel.com\n"
-"POT-Creation-Date: 2026-12-06 14:32-0500\n"
+"POT-Creation-Date: 2026-12-09 17:47-0500\n"
 "PO-Revision-Date: 2022-09-12 02:06+0000\n"
 "Last-Translator: Kyle Gabriel <business@kylegabriel.com>\n"
-"Language-Team: Serbian <http://translate.kylegabriel.com:8080/projects/"
-"mycodo/translations/sr/>\n"
+"Language-Team: Serbian <https://translate.kylegabriel.com/projects/mycodo/"
+"git-translation/sr/>\n"
 "Language: sr\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -697,9 +697,9 @@ msgstr "Израчунајте"
 #: actions/camera_timelapse_resume.py:38 actions/photo_email.py:40
 #: config_translations.py:32 functions/camera_libcamera.py:81
 #: functions/camera_libcamera.py:82 functions/camera_rpicam.py:81
-#: functions/camera_rpicam.py:82 mycodo_flask/templates/layout.html:220
-#: mycodo_flask/templates/layout_default.html:220
-#: mycodo_flask/templates/pages/camera.html:5 widgets/widget_camera.py:245
+#: functions/camera_rpicam.py:82 mycodo_flask/templates/layout.html:241
+#: mycodo_flask/templates/layout_default.html:241
+#: mycodo_flask/templates/pages/camera.html:5 widgets/widget_camera.py:249
 msgid "Camera"
 msgstr "Камера"
 
@@ -723,7 +723,7 @@ msgstr "Цомманд"
 msgid "Completed"
 msgstr "завршен"
 
-#: config_translations.py:42 mycodo_flask/forms/forms_settings.py:150
+#: config_translations.py:42 mycodo_flask/forms/forms_settings.py:151
 msgid "Conditional"
 msgstr "Условни"
 
@@ -760,8 +760,8 @@ msgstr "Обичај"
 msgid "Dashboard"
 msgstr "Командна табла"
 
-#: config_translations.py:52 mycodo_flask/templates/layout.html:193
-#: mycodo_flask/templates/layout_default.html:193
+#: config_translations.py:52 mycodo_flask/templates/layout.html:214
+#: mycodo_flask/templates/layout_default.html:214
 msgid "Data"
 msgstr "Дата"
 
@@ -787,7 +787,7 @@ msgstr "Уобичајено"
 #: mycodo_flask/templates/pages/function_options/pid_options.html:23
 #: mycodo_flask/templates/pages/function_options/trigger_options.html:15
 #: mycodo_flask/templates/pages/output_options.html:20
-#: mycodo_flask/utils/utils_settings.py:1024
+#: mycodo_flask/utils/utils_settings.py:1029
 msgid "Delete"
 msgstr "Обриши"
 
@@ -837,10 +837,10 @@ msgstr "Е-Маил"
 msgid "Enable"
 msgstr "Омогући ССХ"
 
-#: config_translations.py:82 mycodo_flask/templates/layout.html:223
-#: mycodo_flask/templates/layout.html:224
-#: mycodo_flask/templates/layout_default.html:223
-#: mycodo_flask/templates/layout_default.html:224
+#: config_translations.py:82 mycodo_flask/templates/layout.html:244
+#: mycodo_flask/templates/layout.html:245
+#: mycodo_flask/templates/layout_default.html:244
+#: mycodo_flask/templates/layout_default.html:245
 #: mycodo_flask/templates/pages/energy_usage_input_amps.html:3
 #: mycodo_flask/templates/pages/energy_usage_input_amps.html:5
 #: mycodo_flask/templates/pages/energy_usage_input_amps.html:30
@@ -866,7 +866,7 @@ msgstr "Извоз"
 msgid "Fail"
 msgstr "фаил"
 
-#: config_translations.py:90 mycodo_flask/forms/forms_settings.py:153
+#: config_translations.py:90 mycodo_flask/forms/forms_settings.py:154
 #: mycodo_flask/templates/pages/function.html:56
 #: widgets/widget_function_status.py:54 widgets/widget_graph_synchronous.py:373
 msgid "Function"
@@ -899,21 +899,20 @@ msgstr "Инверт"
 
 #: config_translations.py:104 mycodo_flask/templates/tools/notes.html:149
 #: mycodo_flask/utils/utils_notes.py:453
-#: mycodo_flask/utils/utils_settings.py:495
-#: mycodo_flask/utils/utils_settings.py:590
-#: mycodo_flask/utils/utils_settings.py:760
-#: mycodo_flask/utils/utils_settings.py:855
-#: mycodo_flask/utils/utils_settings.py:889
-#: mycodo_flask/utils/utils_settings.py:1241
-#: mycodo_flask/utils/utils_settings.py:1358
-#: mycodo_flask/utils/utils_settings.py:1391
-#: mycodo_flask/utils/utils_settings.py:1620
+#: mycodo_flask/utils/utils_settings.py:500
+#: mycodo_flask/utils/utils_settings.py:595
+#: mycodo_flask/utils/utils_settings.py:765
+#: mycodo_flask/utils/utils_settings.py:860
+#: mycodo_flask/utils/utils_settings.py:894
+#: mycodo_flask/utils/utils_settings.py:1246
+#: mycodo_flask/utils/utils_settings.py:1363
+#: mycodo_flask/utils/utils_settings.py:1396
+#: mycodo_flask/utils/utils_settings.py:1625
 msgid "Import"
 msgstr "Увоз"
 
 #: actions/force_input_measurements.py:13 config_translations.py:106
-#: mycodo_flask/forms/forms_settings.py:156
-#: mycodo_flask/templates/layout-remote.html:50
+#: mycodo_flask/forms/forms_settings.py:157
 #: mycodo_flask/templates/pages/function_options/pid_options.html:273
 msgid "Input"
 msgstr "Улазни"
@@ -1019,7 +1018,7 @@ msgstr "на"
 #: config_translations.py:138 functions/bang_bang.py:65
 #: functions/bang_bang_pwm.py:62 functions/pid_autotune.py:79
 #: mycodo_flask/forms/forms_pid.py:101 mycodo_flask/forms/forms_pid.py:103
-#: mycodo_flask/forms/forms_settings.py:159 widgets/widget_output.py:52
+#: mycodo_flask/forms/forms_settings.py:160 widgets/widget_output.py:52
 #: widgets/widget_output_pwm_slider.py:52
 msgid "Output"
 msgstr "Оутпут"
@@ -1043,7 +1042,7 @@ msgstr "Пассворд"
 msgid "Pause"
 msgstr "Пауза"
 
-#: config_translations.py:146 mycodo_flask/forms/forms_settings.py:162
+#: config_translations.py:146 mycodo_flask/forms/forms_settings.py:163
 msgid "PID"
 msgstr "ПИД"
 
@@ -1099,9 +1098,9 @@ msgstr "Ресетовати"
 msgid "Resume"
 msgstr "Резиме"
 
-#: config_translations.py:166 mycodo_flask/forms/forms_settings.py:338
-#: mycodo_flask/templates/layout.html:323
-#: mycodo_flask/templates/layout_default.html:323
+#: config_translations.py:166 mycodo_flask/forms/forms_settings.py:339
+#: mycodo_flask/templates/layout.html:345
+#: mycodo_flask/templates/layout_default.html:345
 #: mycodo_flask/templates/pages/actions.html:30
 #: mycodo_flask/templates/pages/data_options/input_options.html:21
 #: mycodo_flask/templates/pages/function_options/conditional_condition.html:9
@@ -1189,11 +1188,11 @@ msgstr "Таг"
 msgid "Text"
 msgstr "текст"
 
-#: config_translations.py:202 mycodo_flask/forms/forms_settings.py:371
-#: mycodo_flask/forms/forms_settings.py:377
-#: mycodo_flask/forms/forms_settings.py:417
-#: mycodo_flask/templates/layout.html:305
-#: mycodo_flask/templates/layout_default.html:305
+#: config_translations.py:202 mycodo_flask/forms/forms_settings.py:372
+#: mycodo_flask/forms/forms_settings.py:378
+#: mycodo_flask/forms/forms_settings.py:418
+#: mycodo_flask/templates/layout.html:327
+#: mycodo_flask/templates/layout_default.html:327
 msgid "Theme"
 msgstr "Тхеме"
 
@@ -1234,11 +1233,11 @@ msgstr ""
 
 #: config_translations.py:218 config_translations.py:319
 #: config_translations.py:320 config_translations.py:387
-#: inputs/anyleaf_orp.py:52 mycodo_flask/forms/forms_settings.py:123
+#: inputs/anyleaf_orp.py:52 mycodo_flask/forms/forms_settings.py:124
 msgid "Voltage"
 msgstr "Волтажа"
 
-#: config_translations.py:222 mycodo_flask/forms/forms_settings.py:165
+#: config_translations.py:222 mycodo_flask/forms/forms_settings.py:166
 msgid "Widget"
 msgstr "видгет"
 
@@ -1374,16 +1373,16 @@ msgstr ""
 #: mycodo_flask/forms/forms_method.py:58 mycodo_flask/forms/forms_method.py:61
 #: mycodo_flask/forms/forms_method.py:119
 #: mycodo_flask/forms/forms_method.py:122 mycodo_flask/forms/forms_pid.py:108
-#: mycodo_flask/forms/forms_settings.py:150
-#: mycodo_flask/forms/forms_settings.py:153
-#: mycodo_flask/forms/forms_settings.py:156
-#: mycodo_flask/forms/forms_settings.py:159
-#: mycodo_flask/forms/forms_settings.py:162
-#: mycodo_flask/forms/forms_settings.py:165
+#: mycodo_flask/forms/forms_settings.py:151
+#: mycodo_flask/forms/forms_settings.py:154
+#: mycodo_flask/forms/forms_settings.py:157
+#: mycodo_flask/forms/forms_settings.py:160
+#: mycodo_flask/forms/forms_settings.py:163
+#: mycodo_flask/forms/forms_settings.py:166
 #: mycodo_flask/forms/forms_trigger.py:48
 #: mycodo_flask/forms/forms_trigger.py:50
-#: mycodo_flask/forms/forms_trigger.py:63 widgets/widget_camera.py:266
-#: widgets/widget_camera.py:274
+#: mycodo_flask/forms/forms_trigger.py:63 widgets/widget_camera.py:270
+#: widgets/widget_camera.py:278
 #: widgets/widget_controller_activate_deactivate.py:146
 #: widgets/widget_function_status.py:62 widgets/widget_gauge_angular.py:161
 #: widgets/widget_gauge_angular.py:169 widgets/widget_gauge_solid.py:183
@@ -1534,7 +1533,7 @@ msgstr "Схов дебуг линије у Даемон Приступи"
 #: inputs/ads1256_analog_ph_ec.py:231 inputs/anyleaf_ph.py:71
 #: inputs/atlas_do.py:77 inputs/atlas_ec.py:90 inputs/atlas_o2.py:78
 #: inputs/atlas_orp.py:76 inputs/atlas_ph.py:80
-#: mycodo_flask/forms/forms_pid.py:108 widgets/widget_camera.py:266
+#: mycodo_flask/forms/forms_pid.py:108 widgets/widget_camera.py:270
 #: widgets/widget_gauge_angular.py:161 widgets/widget_gauge_solid.py:183
 #: widgets/widget_indicator.py:64 widgets/widget_measurement.py:64
 #: widgets/widget_output.py:60 widgets/widget_output_pwm_slider.py:60
@@ -1701,7 +1700,7 @@ msgid "MOSI"
 msgstr ""
 
 #: actions/input_action_mqtt_publish.py:52 actions/mqtt_publish.py:47
-#: config_translations.py:340 mycodo_flask/forms/forms_settings.py:113
+#: config_translations.py:340 mycodo_flask/forms/forms_settings.py:114
 #: outputs/on_off_mqtt.py:66 outputs/pwm_mqtt.py:86 outputs/value_mqtt.py:65
 msgid "Port"
 msgstr "Порт"
@@ -1773,7 +1772,7 @@ msgstr ""
 msgid "Reference Resistance"
 msgstr "Референце Ресистанце"
 
-#: config_translations.py:366 widgets/widget_camera.py:274
+#: config_translations.py:366 widgets/widget_camera.py:278
 #: widgets/widget_controller_activate_deactivate.py:146
 #: widgets/widget_function_status.py:62 widgets/widget_gauge_angular.py:169
 #: widgets/widget_gauge_solid.py:191 widgets/widget_graph_synchronous.py:261
@@ -2117,8 +2116,8 @@ msgstr "Сила мерења да се спроведе за унос"
 
 #: actions/input_action_equation.py:11 actions/input_action_equation.py:38
 #: functions/equation.py:45 functions/equation_multi.py:112
-#: mycodo_flask/forms/forms_settings.py:302
-#: mycodo_flask/forms/forms_settings.py:310
+#: mycodo_flask/forms/forms_settings.py:303
+#: mycodo_flask/forms/forms_settings.py:311
 #: mycodo_flask/templates/pages/form_options/Measurements_Configure.html:15
 #: mycodo_flask/templates/pages/form_options/Measurements_Configure.html:101
 #: mycodo_flask/templates/pages/form_options/Measurements_Configure.html:118
@@ -2126,7 +2125,7 @@ msgid "Equation"
 msgstr "Екуатион"
 
 #: actions/input_action_mqtt_publish.py:44 actions/mqtt_publish.py:39
-#: mycodo_flask/forms/forms_settings.py:439
+#: mycodo_flask/forms/forms_settings.py:440
 #: mycodo_flask/templates/settings/general.html:79
 #: mycodo_flask/templates/settings/general.html:89 outputs/on_off_mqtt.py:58
 #: outputs/pwm_mqtt.py:78 outputs/value_mqtt.py:57
@@ -2528,8 +2527,8 @@ msgstr "Пре током мерења"
 msgid "LED Mode"
 msgstr ""
 
-#: inputs/atlas_o2.py:87 mycodo_flask/templates/layout.html:243
-#: mycodo_flask/templates/layout_default.html:243
+#: inputs/atlas_o2.py:87 mycodo_flask/templates/layout.html:264
+#: mycodo_flask/templates/layout_default.html:264
 msgid "Manual"
 msgstr ""
 
@@ -2857,7 +2856,7 @@ msgstr ""
 msgid "City"
 msgstr ""
 
-#: mycodo_flask/app.py:266
+#: mycodo_flask/app.py:308
 msgid "Please log in to access this page"
 msgstr "Молимо пријавите се за приступ овој страници"
 
@@ -2957,24 +2956,24 @@ msgstr ""
 msgid "Successfully logged out"
 msgstr "Успешно одјављен"
 
-#: mycodo_flask/routes_general.py:856
+#: mycodo_flask/routes_general.py:843
 msgid "System rebooting in 10 seconds"
 msgstr "Систем се поново покреће за 10 секунди"
 
-#: mycodo_flask/routes_general.py:858
+#: mycodo_flask/routes_general.py:845
 msgid "System shutting down in 10 seconds"
 msgstr "Систем се гаси за 10 секунди"
 
-#: mycodo_flask/routes_general.py:860
+#: mycodo_flask/routes_general.py:847
 msgid "Command to restart the daemon sent"
 msgstr "Наредба за поновно покретање посланог демона"
 
-#: mycodo_flask/routes_general.py:862
+#: mycodo_flask/routes_general.py:849
 #, fuzzy
 msgid "Frontend reloading in 10 seconds"
 msgstr "Систем се поново покреће за 10 секунди"
 
-#: mycodo_flask/routes_page.py:241
+#: mycodo_flask/routes_page.py:242
 msgid "Cannot start stream if time-lapse is active."
 msgstr "Није могуће покренути ток ако је активан временски интервал."
 
@@ -2991,60 +2990,48 @@ msgstr ""
 msgid "Code expired or invalid"
 msgstr ""
 
-#: mycodo_flask/forms/forms_authentication.py:23
+#: mycodo_flask/forms/forms_authentication.py:22
 #: mycodo_flask/forms/forms_settings.py:92
-#: mycodo_flask/forms/forms_settings.py:378
-#: mycodo_flask/templates/create_admin.html:39
-#: mycodo_flask/templates/create_admin.html:85
-#: mycodo_flask/templates/layout.html:294
-#: mycodo_flask/templates/layout_default.html:294
-#: mycodo_flask/templates/login_password.html:40
+#: mycodo_flask/forms/forms_settings.py:379
+#: mycodo_flask/templates/create_admin.html:40
+#: mycodo_flask/templates/create_admin.html:87
+#: mycodo_flask/templates/layout.html:316
+#: mycodo_flask/templates/layout_default.html:316
+#: mycodo_flask/templates/login_password.html:41
 msgid "Language"
 msgstr "Језик"
 
+#: mycodo_flask/forms/forms_authentication.py:43
 #: mycodo_flask/forms/forms_authentication.py:44
-#: mycodo_flask/forms/forms_authentication.py:45
+#: mycodo_flask/forms/forms_authentication.py:92
 #: mycodo_flask/forms/forms_authentication.py:93
-#: mycodo_flask/forms/forms_authentication.py:94
-#: mycodo_flask/forms/forms_settings.py:364
-#: mycodo_flask/forms/forms_settings.py:406
+#: mycodo_flask/forms/forms_settings.py:365
 #: mycodo_flask/forms/forms_settings.py:407
+#: mycodo_flask/forms/forms_settings.py:408
 msgid "Repeat Password"
 msgstr "Поновите лозинку"
 
-#: mycodo_flask/forms/forms_authentication.py:73
+#: mycodo_flask/forms/forms_authentication.py:72
 msgid "Reset Method"
 msgstr ""
 
-#: mycodo_flask/forms/forms_authentication.py:75
+#: mycodo_flask/forms/forms_authentication.py:74
 msgid "Save Reset Code to File"
 msgstr ""
 
-#: mycodo_flask/forms/forms_authentication.py:76
+#: mycodo_flask/forms/forms_authentication.py:75
 msgid "Email Reset Code"
 msgstr ""
 
-#: mycodo_flask/forms/forms_authentication.py:82
+#: mycodo_flask/forms/forms_authentication.py:81
 msgid "Submit"
 msgstr "прихвати"
 
-#: mycodo_flask/forms/forms_authentication.py:95
+#: mycodo_flask/forms/forms_authentication.py:94
 msgid "Change Password"
 msgstr ""
 
-#: mycodo_flask/forms/forms_authentication.py:105
-msgid "Domain or IP Address"
-msgstr "Домена или ИП адреса"
-
-#: mycodo_flask/forms/forms_authentication.py:116
-msgid "Add Host"
-msgstr "Адд Хост"
-
-#: mycodo_flask/forms/forms_authentication.py:117
-msgid "Delete Host"
-msgstr "Делете Хост"
-
-#: mycodo_flask/forms/forms_authentication.py:121
+#: mycodo_flask/forms/forms_authentication.py:98
 msgid "I Understand"
 msgstr "Разумем"
 
@@ -3712,371 +3699,375 @@ msgstr "Сакриј поруке упозорења"
 msgid "Hide Form Tooltips"
 msgstr "Хиде Форм Тоолтипс"
 
-#: mycodo_flask/forms/forms_settings.py:110
-msgid "Database"
+#: mycodo_flask/forms/forms_settings.py:109
+msgid "Refuse Forms Without a Security Token"
 msgstr ""
 
 #: mycodo_flask/forms/forms_settings.py:111
-msgid "Retention Policy"
+msgid "Database"
 msgstr ""
 
 #: mycodo_flask/forms/forms_settings.py:112
+msgid "Retention Policy"
+msgstr ""
+
+#: mycodo_flask/forms/forms_settings.py:113
 #, fuzzy
 msgid "Database Hostname"
 msgstr "Датабасе Версион"
 
-#: mycodo_flask/forms/forms_settings.py:114
+#: mycodo_flask/forms/forms_settings.py:115
 #, fuzzy
 msgid "Database Name"
 msgstr "Датабасе Версион"
 
-#: mycodo_flask/forms/forms_settings.py:115
+#: mycodo_flask/forms/forms_settings.py:116
 #, fuzzy
 msgid "Database Username"
 msgstr "Датабасе Версион"
 
-#: mycodo_flask/forms/forms_settings.py:116
+#: mycodo_flask/forms/forms_settings.py:117
 #, fuzzy
 msgid "Database Password"
 msgstr "Нев Пассворд"
 
-#: mycodo_flask/forms/forms_settings.py:119
+#: mycodo_flask/forms/forms_settings.py:120
 msgid "Grid Cell Height (px)"
 msgstr "Мрежа ћелија Висина (пк)"
 
-#: mycodo_flask/forms/forms_settings.py:121
+#: mycodo_flask/forms/forms_settings.py:122
 msgid "Max Amps"
 msgstr "Мак Ампс"
 
-#: mycodo_flask/forms/forms_settings.py:125
+#: mycodo_flask/forms/forms_settings.py:126
 msgid "Cost per kWh"
 msgstr "Цена по кВх"
 
-#: mycodo_flask/forms/forms_settings.py:126
+#: mycodo_flask/forms/forms_settings.py:127
 msgid "Currency Unit"
 msgstr "Цурренци Унит"
 
-#: mycodo_flask/forms/forms_settings.py:127
+#: mycodo_flask/forms/forms_settings.py:128
 msgid "Day of Month"
 msgstr "Дан у мјесецу"
 
-#: mycodo_flask/forms/forms_settings.py:128
+#: mycodo_flask/forms/forms_settings.py:129
 msgid "Generate Usage/Cost Report"
 msgstr "Генеришите извештај о употреби / трошку"
 
-#: mycodo_flask/forms/forms_settings.py:129
+#: mycodo_flask/forms/forms_settings.py:130
 msgid "Time Span to Generate"
 msgstr "Временски период за генерисање"
 
-#: mycodo_flask/forms/forms_settings.py:131
+#: mycodo_flask/forms/forms_settings.py:132
 msgid "Day of Week/Month to Generate"
 msgstr "Генерисање дана у недељи / месецу"
 
-#: mycodo_flask/forms/forms_settings.py:133
+#: mycodo_flask/forms/forms_settings.py:134
 msgid "Hour of Day to Generate"
 msgstr "Хоур оф Даи то Генерате"
 
-#: mycodo_flask/forms/forms_settings.py:137
-#: mycodo_flask/templates/settings/general.html:385
+#: mycodo_flask/forms/forms_settings.py:138
+#: mycodo_flask/templates/settings/general.html:396
 msgid "Hour Options: 0-23"
 msgstr "Опције сата: 0-23"
 
-#: mycodo_flask/forms/forms_settings.py:141
+#: mycodo_flask/forms/forms_settings.py:142
 msgid "Opt-out of statistics"
 msgstr "Искључивање статистике"
 
-#: mycodo_flask/forms/forms_settings.py:142
+#: mycodo_flask/forms/forms_settings.py:143
 msgid "Check for Updates"
 msgstr "Провери ажурирања"
 
-#: mycodo_flask/forms/forms_settings.py:143
+#: mycodo_flask/forms/forms_settings.py:144
 msgid "Internet Test IP Address"
 msgstr "Интернет тест ИП адреса"
 
-#: mycodo_flask/forms/forms_settings.py:145
+#: mycodo_flask/forms/forms_settings.py:146
 msgid "Internet Test Port"
 msgstr "Интернет тест порт"
 
-#: mycodo_flask/forms/forms_settings.py:147
+#: mycodo_flask/forms/forms_settings.py:148
 msgid "Internet Test Timeout"
 msgstr "Интернет тест Истекло"
 
-#: mycodo_flask/forms/forms_settings.py:150
-#: mycodo_flask/forms/forms_settings.py:153
-#: mycodo_flask/forms/forms_settings.py:156
-#: mycodo_flask/forms/forms_settings.py:159
-#: mycodo_flask/forms/forms_settings.py:162
-#: mycodo_flask/forms/forms_settings.py:165
+#: mycodo_flask/forms/forms_settings.py:151
+#: mycodo_flask/forms/forms_settings.py:154
+#: mycodo_flask/forms/forms_settings.py:157
+#: mycodo_flask/forms/forms_settings.py:160
+#: mycodo_flask/forms/forms_settings.py:163
+#: mycodo_flask/forms/forms_settings.py:166
 #, fuzzy
 msgid "Sample Rate"
 msgstr "Температуре"
 
-#: mycodo_flask/forms/forms_settings.py:177
+#: mycodo_flask/forms/forms_settings.py:178
 msgid "Import Controller Module"
 msgstr "Увоз Контролер Модул"
 
-#: mycodo_flask/forms/forms_settings.py:187
-#: mycodo_flask/forms/forms_settings.py:220
-#: mycodo_flask/forms/forms_settings.py:253
+#: mycodo_flask/forms/forms_settings.py:188
+#: mycodo_flask/forms/forms_settings.py:221
+#: mycodo_flask/forms/forms_settings.py:254
 #, fuzzy
 msgid "Replace"
 msgstr "Спацер"
 
-#: mycodo_flask/forms/forms_settings.py:196
+#: mycodo_flask/forms/forms_settings.py:197
 #: mycodo_flask/templates/settings/action.html:13
 #, fuzzy
 msgid "Import Action Module"
 msgstr "Импорт Инпут Модуле"
 
-#: mycodo_flask/forms/forms_settings.py:210
+#: mycodo_flask/forms/forms_settings.py:211
 #: mycodo_flask/templates/settings/input.html:13
 msgid "Import Input Module"
 msgstr "Импорт Инпут Модуле"
 
-#: mycodo_flask/forms/forms_settings.py:229
+#: mycodo_flask/forms/forms_settings.py:230
 #: mycodo_flask/templates/settings/output.html:13
 msgid "Import Output Module"
 msgstr ""
 
-#: mycodo_flask/forms/forms_settings.py:243
+#: mycodo_flask/forms/forms_settings.py:244
 #: mycodo_flask/templates/settings/widget.html:13
 msgid "Import Widget Module"
 msgstr ""
 
-#: mycodo_flask/forms/forms_settings.py:262
-#: mycodo_flask/forms/forms_settings.py:271
+#: mycodo_flask/forms/forms_settings.py:263
+#: mycodo_flask/forms/forms_settings.py:272
 msgid "Measurement ID"
 msgstr "merenje ИД"
 
-#: mycodo_flask/forms/forms_settings.py:264
-#: mycodo_flask/forms/forms_settings.py:272
+#: mycodo_flask/forms/forms_settings.py:265
+#: mycodo_flask/forms/forms_settings.py:273
 msgid "Measurement Name"
 msgstr "Име мере"
 
-#: mycodo_flask/forms/forms_settings.py:265
-#: mycodo_flask/forms/forms_settings.py:273
+#: mycodo_flask/forms/forms_settings.py:266
+#: mycodo_flask/forms/forms_settings.py:274
 msgid "Measurement Units"
 msgstr "Мјерне јединице"
 
-#: mycodo_flask/forms/forms_settings.py:266
+#: mycodo_flask/forms/forms_settings.py:267
 #: mycodo_flask/templates/settings/measurement.html:13
 msgid "Add Measurement"
 msgstr "Адд Меасуремент"
 
-#: mycodo_flask/forms/forms_settings.py:279
-#: mycodo_flask/forms/forms_settings.py:289
+#: mycodo_flask/forms/forms_settings.py:280
+#: mycodo_flask/forms/forms_settings.py:290
 msgid "Unit ID"
 msgstr "ИД јединице"
 
-#: mycodo_flask/forms/forms_settings.py:281
-#: mycodo_flask/forms/forms_settings.py:290
+#: mycodo_flask/forms/forms_settings.py:282
+#: mycodo_flask/forms/forms_settings.py:291
 msgid "Unit Name"
 msgstr "Назив јединице"
 
-#: mycodo_flask/forms/forms_settings.py:283
-#: mycodo_flask/forms/forms_settings.py:291
+#: mycodo_flask/forms/forms_settings.py:284
+#: mycodo_flask/forms/forms_settings.py:292
 msgid "Unit Abbreviation"
 msgstr "Скраћеница јединице"
 
-#: mycodo_flask/forms/forms_settings.py:284
+#: mycodo_flask/forms/forms_settings.py:285
 #: mycodo_flask/templates/settings/measurement.html:50
 msgid "Add Unit"
 msgstr "Адд Унит"
 
-#: mycodo_flask/forms/forms_settings.py:298
-#: mycodo_flask/forms/forms_settings.py:308
+#: mycodo_flask/forms/forms_settings.py:299
+#: mycodo_flask/forms/forms_settings.py:309
 msgid "Convert From Unit"
 msgstr "Претвори из јединице"
 
-#: mycodo_flask/forms/forms_settings.py:300
-#: mycodo_flask/forms/forms_settings.py:309
+#: mycodo_flask/forms/forms_settings.py:301
+#: mycodo_flask/forms/forms_settings.py:310
 msgid "Convert To Unit"
 msgstr "Претвори у јединицу"
 
-#: mycodo_flask/forms/forms_settings.py:303
+#: mycodo_flask/forms/forms_settings.py:304
 #: mycodo_flask/templates/settings/measurement.html:83
 msgid "Add Conversion"
 msgstr "Додај конверзију"
 
-#: mycodo_flask/forms/forms_settings.py:321
+#: mycodo_flask/forms/forms_settings.py:322
 msgid "Role Name"
 msgstr "Име улоге"
 
-#: mycodo_flask/forms/forms_settings.py:322
+#: mycodo_flask/forms/forms_settings.py:323
 #: mycodo_flask/templates/tools/logview.html:3
 msgid "View Logs"
 msgstr "Виев Логс"
 
-#: mycodo_flask/forms/forms_settings.py:323
+#: mycodo_flask/forms/forms_settings.py:324
 msgid "View Stats"
 msgstr "Виев Статс"
 
-#: mycodo_flask/forms/forms_settings.py:324
+#: mycodo_flask/forms/forms_settings.py:325
 msgid "View Camera"
 msgstr "Виев Цамера"
 
-#: mycodo_flask/forms/forms_settings.py:325
+#: mycodo_flask/forms/forms_settings.py:326
 msgid "View Settings"
 msgstr "Прикажи поставке"
 
-#: mycodo_flask/forms/forms_settings.py:326
+#: mycodo_flask/forms/forms_settings.py:327
 msgid "Edit Users"
 msgstr "Измени кориснике"
 
-#: mycodo_flask/forms/forms_settings.py:327
+#: mycodo_flask/forms/forms_settings.py:328
 msgid "Edit Controllers"
 msgstr "Едит Цонтроллерс"
 
-#: mycodo_flask/forms/forms_settings.py:328
+#: mycodo_flask/forms/forms_settings.py:329
 msgid "Edit Settings"
 msgstr "Измена подешавања"
 
-#: mycodo_flask/forms/forms_settings.py:329
-#: mycodo_flask/templates/forgot_password.html:26
-#: mycodo_flask/templates/reset_password.html:26
+#: mycodo_flask/forms/forms_settings.py:330
+#: mycodo_flask/templates/forgot_password.html:27
+#: mycodo_flask/templates/reset_password.html:27
 msgid "Reset Password"
 msgstr ""
 
-#: mycodo_flask/forms/forms_settings.py:331
+#: mycodo_flask/forms/forms_settings.py:332
 msgid "Add Role"
 msgstr "Адд Роле"
 
-#: mycodo_flask/forms/forms_settings.py:337
+#: mycodo_flask/forms/forms_settings.py:338
 msgid "Default Login Page"
 msgstr ""
 
-#: mycodo_flask/forms/forms_settings.py:356
-#: mycodo_flask/forms/forms_settings.py:397
+#: mycodo_flask/forms/forms_settings.py:357
+#: mycodo_flask/forms/forms_settings.py:398
 msgid "Passwords must match"
 msgstr "шифре морају да се подударају"
 
-#: mycodo_flask/forms/forms_settings.py:359
-#: mycodo_flask/forms/forms_settings.py:401
+#: mycodo_flask/forms/forms_settings.py:360
+#: mycodo_flask/forms/forms_settings.py:402
 msgid "Password must be 6 or more characters"
 msgstr "Лозинка мора бити 6 или више знакова"
 
-#: mycodo_flask/forms/forms_settings.py:366
-#: mycodo_flask/forms/forms_settings.py:409
+#: mycodo_flask/forms/forms_settings.py:367
 #: mycodo_flask/forms/forms_settings.py:410
+#: mycodo_flask/forms/forms_settings.py:411
 msgid "Keypad Code"
 msgstr ""
 
-#: mycodo_flask/forms/forms_settings.py:367
+#: mycodo_flask/forms/forms_settings.py:368
 #, fuzzy
 msgid "Optional"
 msgstr "опционо"
 
-#: mycodo_flask/forms/forms_settings.py:369
+#: mycodo_flask/forms/forms_settings.py:370
 msgid "Role"
 msgstr "Улога"
 
-#: mycodo_flask/forms/forms_settings.py:372
+#: mycodo_flask/forms/forms_settings.py:373
 #: mycodo_flask/templates/settings/users.html:130
 msgid "Add User"
 msgstr "Додати корисника"
 
-#: mycodo_flask/forms/forms_settings.py:392
+#: mycodo_flask/forms/forms_settings.py:393
 msgid "New Password"
 msgstr "Нев Пассворд"
 
-#: mycodo_flask/forms/forms_settings.py:413
+#: mycodo_flask/forms/forms_settings.py:414
 msgid "Role ID"
 msgstr "ИД улоге"
 
-#: mycodo_flask/forms/forms_settings.py:429
+#: mycodo_flask/forms/forms_settings.py:430
 msgid "Enable I2C"
 msgstr "Енабле И2Ц"
 
-#: mycodo_flask/forms/forms_settings.py:430
+#: mycodo_flask/forms/forms_settings.py:431
 msgid "Disable I2C"
 msgstr "Онемогући И2Ц"
 
-#: mycodo_flask/forms/forms_settings.py:431
+#: mycodo_flask/forms/forms_settings.py:432
 msgid "Enable 1-Wire"
 msgstr "Омогући 1-Вире"
 
-#: mycodo_flask/forms/forms_settings.py:432
+#: mycodo_flask/forms/forms_settings.py:433
 msgid "Disable 1-Wire"
 msgstr "Онемогући 1-Вире"
 
-#: mycodo_flask/forms/forms_settings.py:433
+#: mycodo_flask/forms/forms_settings.py:434
 msgid "Enable Serial"
 msgstr "Енабле Сериал"
 
-#: mycodo_flask/forms/forms_settings.py:434
+#: mycodo_flask/forms/forms_settings.py:435
 msgid "Disable Serial"
 msgstr "Онемогући серијски"
 
-#: mycodo_flask/forms/forms_settings.py:435
+#: mycodo_flask/forms/forms_settings.py:436
 msgid "Enable SPI"
 msgstr "Омогући СПИ"
 
-#: mycodo_flask/forms/forms_settings.py:436
+#: mycodo_flask/forms/forms_settings.py:437
 msgid "Disable SPI"
 msgstr "Онемогући СПИ"
 
-#: mycodo_flask/forms/forms_settings.py:437
+#: mycodo_flask/forms/forms_settings.py:438
 msgid "Enable SSH"
 msgstr "Омогући ССХ"
 
-#: mycodo_flask/forms/forms_settings.py:438
+#: mycodo_flask/forms/forms_settings.py:439
 msgid "Disable SSH"
 msgstr "Онемогући ССХ"
 
-#: mycodo_flask/forms/forms_settings.py:440
+#: mycodo_flask/forms/forms_settings.py:441
 msgid "Change Hostname"
 msgstr "Цханге Хостнаме"
 
-#: mycodo_flask/forms/forms_settings.py:441
+#: mycodo_flask/forms/forms_settings.py:442
 msgid "Configure pigpiod"
 msgstr "Цонфигуре пигпиод"
 
-#: mycodo_flask/forms/forms_settings.py:442
+#: mycodo_flask/forms/forms_settings.py:443
 msgid "Reconfigure"
 msgstr "Рецонфигуре"
 
-#: mycodo_flask/forms/forms_settings.py:450
+#: mycodo_flask/forms/forms_settings.py:451
 msgid "Delete All Dashboards"
 msgstr "Делете свим таблама"
 
-#: mycodo_flask/forms/forms_settings.py:451
+#: mycodo_flask/forms/forms_settings.py:452
 msgid "Delete All Inputs"
 msgstr "Избриши све улазе"
 
-#: mycodo_flask/forms/forms_settings.py:452
+#: mycodo_flask/forms/forms_settings.py:453
 msgid "Delete All Notes and Note Tags"
 msgstr "Избриши све напомене и напомене"
 
-#: mycodo_flask/forms/forms_settings.py:453
+#: mycodo_flask/forms/forms_settings.py:454
 msgid "Delete All Outputs"
 msgstr "Избриши све излазе"
 
-#: mycodo_flask/forms/forms_settings.py:454
+#: mycodo_flask/forms/forms_settings.py:455
 msgid "Delete Settings Database"
 msgstr "Избриши базу података поставки"
 
-#: mycodo_flask/forms/forms_settings.py:455
 #: mycodo_flask/forms/forms_settings.py:456
+#: mycodo_flask/forms/forms_settings.py:457
 msgid "Delete File"
 msgstr "Делете Филе"
 
-#: mycodo_flask/forms/forms_settings.py:459
-#: mycodo_flask/utils/utils_settings.py:2409
+#: mycodo_flask/forms/forms_settings.py:460
+#: mycodo_flask/utils/utils_settings.py:2414
 msgid "Reset Email Counter"
 msgstr "Ресет-маил Цоунтер-"
 
-#: mycodo_flask/forms/forms_settings.py:460
-#: mycodo_flask/utils/utils_settings.py:2426
+#: mycodo_flask/forms/forms_settings.py:461
+#: mycodo_flask/utils/utils_settings.py:2431
 #, fuzzy
 msgid "Install Dependencies"
 msgstr "Инсталирајте све зависности"
 
-#: mycodo_flask/forms/forms_settings.py:461
+#: mycodo_flask/forms/forms_settings.py:462
 msgid "Regenerate Widget HTML"
 msgstr ""
 
-#: mycodo_flask/forms/forms_settings.py:462
-#: mycodo_flask/utils/utils_settings.py:2480
+#: mycodo_flask/forms/forms_settings.py:463
+#: mycodo_flask/utils/utils_settings.py:2485
 msgid "Set to Upgrade to Master"
 msgstr ""
 
@@ -4155,8 +4146,8 @@ msgid "Error 500: Internal Server Error"
 msgstr "Грешка 500: Интерна грешка сервера"
 
 #: mycodo_flask/templates/create_admin.html:12
-#: mycodo_flask/templates/create_admin.html:80
-#: mycodo_flask/templates/create_admin.html:109
+#: mycodo_flask/templates/create_admin.html:81
+#: mycodo_flask/templates/create_admin.html:111
 msgid "Create Admin"
 msgstr "Цреате Админ"
 
@@ -4164,7 +4155,7 @@ msgstr "Цреате Админ"
 msgid "Welcome to Mycodo"
 msgstr ""
 
-#: mycodo_flask/templates/create_admin.html:51
+#: mycodo_flask/templates/create_admin.html:52
 msgid ""
 "This appears to be a new Mycodo install. Please create an administrator "
 "user. Read and accept the agreement to begin."
@@ -4172,11 +4163,11 @@ msgstr ""
 "Чини се да је ово нова Мицодо инсталација. Направите администраторског "
 "корисника. Прочитајте и прихватите уговор да бисте започели."
 
-#: mycodo_flask/templates/create_admin.html:54
+#: mycodo_flask/templates/create_admin.html:55
 msgid "NO WARRANTY NOTICE"
 msgstr ""
 
-#: mycodo_flask/templates/create_admin.html:58
+#: mycodo_flask/templates/create_admin.html:59
 msgid ""
 "Mycodo is free software: you can redistribute it and/or modify it under the "
 "terms of the GNU General Public License as published by the Free Software "
@@ -4189,17 +4180,17 @@ msgid ""
 "\" target=\"_blank\">http://www.gnu.org/licenses/</a>."
 msgstr ""
 
-#: mycodo_flask/templates/create_admin.html:60
+#: mycodo_flask/templates/create_admin.html:61
 msgid ""
 "Mycodo collects anonymous usage statistics to aid with development. You can "
 "opt-out at any time from the Configuration page, after you log in."
 msgstr ""
 
-#: mycodo_flask/templates/create_admin.html:95
+#: mycodo_flask/templates/create_admin.html:97
 msgid "Login information is stored locally"
 msgstr "Информације за пријављивање се чувају локално"
 
-#: mycodo_flask/templates/create_admin.html:96
+#: mycodo_flask/templates/create_admin.html:98
 msgid ""
 "Usernames must be 3 to 64 characters, passwords >3 characters, and contain "
 "only letters and numbers"
@@ -4215,24 +4206,14 @@ msgstr "Инфо"
 msgid "Warning"
 msgstr ""
 
-#: mycodo_flask/templates/layout-remote.html:47
-#: mycodo_flask/templates/layout.html:208
-#: mycodo_flask/templates/layout_default.html:208
-msgid "Setup"
-msgstr "Поставити"
-
-#: mycodo_flask/templates/layout-remote.html:56
-msgid "Exit"
-msgstr "Излаз"
-
 #: mycodo_flask/templates/layout-settings.html:34
 #: widgets/widget_graph_synchronous.py:363
 msgid "Inputs"
 msgstr "Инпутс"
 
 #: mycodo_flask/templates/layout-settings.html:35
-#: mycodo_flask/templates/layout.html:223
-#: mycodo_flask/templates/layout_default.html:223
+#: mycodo_flask/templates/layout.html:244
+#: mycodo_flask/templates/layout_default.html:244
 #: mycodo_flask/templates/pages/energy_usage_outputs.html:5
 #: mycodo_flask/templates/pages/energy_usage_outputs.html:30
 #: widgets/widget_graph_synchronous.py:383
@@ -4276,35 +4257,36 @@ msgstr "Алертс"
 msgid "Diagnostics"
 msgstr "Дијагностика"
 
-#: mycodo_flask/templates/layout.html:89 mycodo_flask/templates/layout.html:98
-#: mycodo_flask/templates/layout.html:185
-#: mycodo_flask/templates/layout_default.html:89
+#: mycodo_flask/templates/layout.html:98 mycodo_flask/templates/layout.html:107
+#: mycodo_flask/templates/layout.html:206
 #: mycodo_flask/templates/layout_default.html:98
-#: mycodo_flask/templates/layout_default.html:185
+#: mycodo_flask/templates/layout_default.html:107
+#: mycodo_flask/templates/layout_default.html:206
 msgid "Daemon is Not Running"
 msgstr "Даемон не ради"
 
-#: mycodo_flask/templates/layout.html:94 mycodo_flask/templates/layout.html:185
-#: mycodo_flask/templates/layout_default.html:94
-#: mycodo_flask/templates/layout_default.html:185
+#: mycodo_flask/templates/layout.html:103
+#: mycodo_flask/templates/layout.html:206
+#: mycodo_flask/templates/layout_default.html:103
+#: mycodo_flask/templates/layout_default.html:206
 msgid "Daemon is Running"
 msgstr "Даемон је Трчање"
 
-#: mycodo_flask/templates/layout.html:104
-#: mycodo_flask/templates/layout_default.html:104
+#: mycodo_flask/templates/layout.html:113
+#: mycodo_flask/templates/layout_default.html:113
 msgid "Cannot Check Daemon Status"
 msgstr "Није могуће проверити статус демона"
 
-#: mycodo_flask/templates/layout.html:125
-#: mycodo_flask/templates/layout_default.html:125
+#: mycodo_flask/templates/layout.html:134
+#: mycodo_flask/templates/layout_default.html:134
 #: mycodo_flask/templates/pages/output.html:114
 #: mycodo_flask/templates/user_templates/widget_template_widget_output_js.html:105
 #: mycodo_flask/templates/user_templates/widget_template_widget_output_pwm_slider_js.html:137
 msgid "No Connection"
 msgstr "Без конекције"
 
-#: mycodo_flask/templates/layout.html:195
-#: mycodo_flask/templates/layout_default.html:195
+#: mycodo_flask/templates/layout.html:216
+#: mycodo_flask/templates/layout_default.html:216
 #: mycodo_flask/templates/pages/live.html:3
 #: mycodo_flask/templates/pages/live.html:5
 #: mycodo_flask/templates/settings/general.html:59
@@ -4312,90 +4294,95 @@ msgstr "Без конекције"
 msgid "Live Measurements"
 msgstr "Ливе Меасурементс"
 
-#: mycodo_flask/templates/layout.html:196
-#: mycodo_flask/templates/layout_default.html:196
+#: mycodo_flask/templates/layout.html:217
+#: mycodo_flask/templates/layout_default.html:217
 #: mycodo_flask/templates/pages/graph-async.html:3
 #: mycodo_flask/templates/pages/graph-async.html:26
 msgid "Asynchronous Graphs"
 msgstr "Асинц"
 
-#: mycodo_flask/templates/layout.html:198
-#: mycodo_flask/templates/layout_default.html:198
+#: mycodo_flask/templates/layout.html:219
+#: mycodo_flask/templates/layout_default.html:219
 msgid "Dashboards"
 msgstr "контролне табле"
 
-#: mycodo_flask/templates/layout.html:203
-#: mycodo_flask/templates/layout_default.html:203
+#: mycodo_flask/templates/layout.html:224
+#: mycodo_flask/templates/layout_default.html:224
 msgid "Add Dashboard"
 msgstr "Додај Дасхбоард"
 
-#: mycodo_flask/templates/layout.html:218
-#: mycodo_flask/templates/layout_default.html:218
+#: mycodo_flask/templates/layout.html:229
+#: mycodo_flask/templates/layout_default.html:229
+msgid "Setup"
+msgstr "Поставити"
+
+#: mycodo_flask/templates/layout.html:239
+#: mycodo_flask/templates/layout_default.html:239
 msgid "More"
 msgstr "Више"
 
-#: mycodo_flask/templates/layout.html:224
-#: mycodo_flask/templates/layout_default.html:224
+#: mycodo_flask/templates/layout.html:245
+#: mycodo_flask/templates/layout_default.html:245
 #: mycodo_flask/templates/pages/energy_usage_input_amps.html:5
 #: mycodo_flask/templates/pages/energy_usage_input_amps.html:30
 #, fuzzy
 msgid "Amp Measure"
 msgstr "Температуре"
 
-#: mycodo_flask/templates/layout.html:241
-#: mycodo_flask/templates/layout_default.html:241
+#: mycodo_flask/templates/layout.html:262
+#: mycodo_flask/templates/layout_default.html:262
 #: mycodo_flask/templates/pages/function_options/conditional_options.html:21
 msgid "Help"
 msgstr "Помоћ"
 
-#: mycodo_flask/templates/layout.html:243
-#: mycodo_flask/templates/layout_default.html:243
+#: mycodo_flask/templates/layout.html:264
+#: mycodo_flask/templates/layout_default.html:264
 msgid "Online"
 msgstr ""
 
-#: mycodo_flask/templates/layout.html:244
-#: mycodo_flask/templates/layout_default.html:244
+#: mycodo_flask/templates/layout.html:265
+#: mycodo_flask/templates/layout_default.html:265
 msgid "API Info"
 msgstr ""
 
-#: mycodo_flask/templates/layout.html:245
-#: mycodo_flask/templates/layout_default.html:245
+#: mycodo_flask/templates/layout.html:266
+#: mycodo_flask/templates/layout_default.html:266
 msgid "API Docs"
 msgstr ""
 
-#: mycodo_flask/templates/layout.html:247
-#: mycodo_flask/templates/layout_default.html:247
+#: mycodo_flask/templates/layout.html:268
+#: mycodo_flask/templates/layout_default.html:268
 msgid "Mycodo on Github"
 msgstr "Мицодо на Гитхубу"
 
-#: mycodo_flask/templates/layout.html:248
-#: mycodo_flask/templates/layout_default.html:248
+#: mycodo_flask/templates/layout.html:269
+#: mycodo_flask/templates/layout_default.html:269
 msgid "Submit an Issue"
 msgstr "Субмит а Иссуе"
 
-#: mycodo_flask/templates/layout.html:249
-#: mycodo_flask/templates/layout_default.html:249
+#: mycodo_flask/templates/layout.html:270
+#: mycodo_flask/templates/layout_default.html:270
 msgid "Discussion Forum"
 msgstr "Форум"
 
-#: mycodo_flask/templates/layout.html:250
-#: mycodo_flask/templates/layout_default.html:250
+#: mycodo_flask/templates/layout.html:271
+#: mycodo_flask/templates/layout_default.html:271
 #, fuzzy
 msgid "Edit Translations"
 msgstr "Измена подешавања"
 
-#: mycodo_flask/templates/layout.html:251
-#: mycodo_flask/templates/layout_default.html:251
+#: mycodo_flask/templates/layout.html:272
+#: mycodo_flask/templates/layout_default.html:272
 msgid "Changelog"
 msgstr "Цхангелог"
 
-#: mycodo_flask/templates/layout.html:252
-#: mycodo_flask/templates/layout_default.html:252
+#: mycodo_flask/templates/layout.html:273
+#: mycodo_flask/templates/layout_default.html:273
 msgid "Donate"
 msgstr "донирати"
 
-#: mycodo_flask/templates/layout.html:259
-#: mycodo_flask/templates/layout_default.html:259
+#: mycodo_flask/templates/layout.html:280
+#: mycodo_flask/templates/layout_default.html:280
 #: mycodo_flask/templates/pages/dashboard_entry.html:26
 #: mycodo_flask/templates/pages/data_options/input_entry.html:21
 #: mycodo_flask/templates/pages/data_options/input_spacer.html:17
@@ -4410,13 +4397,13 @@ msgstr "донирати"
 msgid "Configure"
 msgstr "Цонфигуре"
 
-#: mycodo_flask/templates/layout.html:260
-#: mycodo_flask/templates/layout_default.html:260
+#: mycodo_flask/templates/layout.html:281
+#: mycodo_flask/templates/layout_default.html:281
 msgid "Mycodo Logs"
 msgstr "Мицодо Логс"
 
-#: mycodo_flask/templates/layout.html:261
-#: mycodo_flask/templates/layout_default.html:261
+#: mycodo_flask/templates/layout.html:282
+#: mycodo_flask/templates/layout_default.html:282
 #: mycodo_flask/templates/pages/info.html:3
 #: mycodo_flask/templates/pages/info.html:5
 #: mycodo_flask/templates/settings/general.html:60
@@ -4426,69 +4413,69 @@ msgstr "Информациони систем"
 
 #: mycodo_flask/templates/admin/dependencies.html:3
 #: mycodo_flask/templates/admin/dependencies.html:5
-#: mycodo_flask/templates/admin/dependencies.html:44
-#: mycodo_flask/templates/layout.html:263
-#: mycodo_flask/templates/layout_default.html:263
+#: mycodo_flask/templates/admin/dependencies.html:45
+#: mycodo_flask/templates/layout.html:284
+#: mycodo_flask/templates/layout_default.html:284
 msgid "Dependencies"
 msgstr "Зависности"
 
-#: mycodo_flask/templates/layout.html:265
-#: mycodo_flask/templates/layout_default.html:265
+#: mycodo_flask/templates/layout.html:286
+#: mycodo_flask/templates/layout_default.html:286
 msgid "Upgrade"
 msgstr "Упграде"
 
 #: mycodo_flask/templates/admin/backup.html:3
 #: mycodo_flask/templates/admin/backup.html:5
 #: mycodo_flask/templates/admin/backup.html:12
-#: mycodo_flask/templates/layout.html:266
-#: mycodo_flask/templates/layout_default.html:266
+#: mycodo_flask/templates/layout.html:287
+#: mycodo_flask/templates/layout_default.html:287
 msgid "Backup Restore"
 msgstr "Бацкуп Ресторе"
 
-#: mycodo_flask/templates/layout.html:268
-#: mycodo_flask/templates/layout_default.html:268
+#: mycodo_flask/templates/layout.html:289
+#: mycodo_flask/templates/layout_default.html:289
 msgid "Restart Backend"
 msgstr "Рестарт Бацкенд"
 
-#: mycodo_flask/templates/layout.html:269
-#: mycodo_flask/templates/layout_default.html:269
+#: mycodo_flask/templates/layout.html:290
+#: mycodo_flask/templates/layout_default.html:290
 msgid "Restart Frontend"
 msgstr "Рестарт Фронтенд"
 
-#: mycodo_flask/templates/layout.html:271
-#: mycodo_flask/templates/layout_default.html:271
+#: mycodo_flask/templates/layout.html:292
+#: mycodo_flask/templates/layout_default.html:292
 msgid "Restart System"
 msgstr "Рестарт Систем"
 
-#: mycodo_flask/templates/layout.html:272
-#: mycodo_flask/templates/layout_default.html:272
+#: mycodo_flask/templates/layout.html:293
+#: mycodo_flask/templates/layout_default.html:293
 msgid "Shutdown System"
 msgstr "Схутдовн Систем"
 
-#: mycodo_flask/templates/layout.html:274
-#: mycodo_flask/templates/layout.html:288
-#: mycodo_flask/templates/layout_default.html:274
-#: mycodo_flask/templates/layout_default.html:288
+#: mycodo_flask/templates/layout.html:295
+#: mycodo_flask/templates/layout.html:309
+#: mycodo_flask/templates/layout_default.html:295
+#: mycodo_flask/templates/layout_default.html:309
 msgid "Preferences"
 msgstr ""
 
-#: mycodo_flask/templates/layout.html:275
-#: mycodo_flask/templates/layout_default.html:275
+#: mycodo_flask/templates/layout.html:296
+#: mycodo_flask/templates/layout_default.html:296
 msgid "Logout"
 msgstr "Одјавити се"
 
-#: mycodo_flask/templates/layout.html:296
-#: mycodo_flask/templates/layout_default.html:296
+#: mycodo_flask/templates/layout.html:318
+#: mycodo_flask/templates/layout_default.html:318
 #: mycodo_flask/templates/settings/general.html:46
 msgid "Selecting a language will override the web browser's language"
 msgstr "Избор језика ће надјачати језик веб прегледача"
 
-#: mycodo_flask/templates/admin/dependencies_install.html:18
-#: mycodo_flask/templates/admin/dependencies_install.html:35
-#: mycodo_flask/templates/layout.html:320
-#: mycodo_flask/templates/layout.html:358
-#: mycodo_flask/templates/layout_default.html:320
-#: mycodo_flask/templates/layout_default.html:358
+#: mycodo_flask/templates/admin/dependencies_install.html:19
+#: mycodo_flask/templates/admin/dependencies_install.html:36
+#: mycodo_flask/templates/layout.html:342
+#: mycodo_flask/templates/layout.html:380
+#: mycodo_flask/templates/layout_default.html:342
+#: mycodo_flask/templates/layout_default.html:380
 #: mycodo_flask/templates/pages/dashboard_options.html:10
 #: mycodo_flask/templates/pages/data_options/input_options.html:18
 #: mycodo_flask/templates/pages/function_options/conditional_options.html:9
@@ -4506,7 +4493,7 @@ msgid "You're logged in already!"
 msgstr "Већ сте се пријавили!"
 
 #: mycodo_flask/templates/login_keypad.html:59
-#: mycodo_flask/templates/login_password.html:59
+#: mycodo_flask/templates/login_password.html:60
 msgid "Log In"
 msgstr ""
 
@@ -4515,19 +4502,19 @@ msgstr ""
 msgid "Password Login"
 msgstr "Пассворд"
 
-#: mycodo_flask/templates/login_password.html:57
+#: mycodo_flask/templates/login_password.html:58
 msgid "Remember me"
 msgstr "Сети ме се"
 
-#: mycodo_flask/templates/login_password.html:57
+#: mycodo_flask/templates/login_password.html:58
 msgid "90 days"
 msgstr "90 дана"
 
-#: mycodo_flask/templates/login_password.html:63
+#: mycodo_flask/templates/login_password.html:64
 msgid "Forgot password?"
 msgstr "Заборавили сте лозинку?"
 
-#: mycodo_flask/templates/login_password.html:63
+#: mycodo_flask/templates/login_password.html:64
 #, fuzzy
 msgid "Keypad Login"
 msgstr "Рок"
@@ -4542,7 +4529,7 @@ msgstr ""
 "их касније вратиле. Слике фотоапарата се не копирају. Да бисте сачували "
 "мерне податке, идите на страницу Екпорт / Импорт."
 
-#: mycodo_flask/templates/admin/dependencies.html:45
+#: mycodo_flask/templates/admin/dependencies.html:46
 msgid ""
 "Several software dependencies used by Mycodo features may be disabled. This "
 "is done to speed up the initial installation process. This page can be used "
@@ -4554,9 +4541,20 @@ msgstr ""
 "страница се може користити за одређивање које су зависности инсталиране и "
 "могућност инсталирања тренутно неиспуњених зависности."
 
-#: mycodo_flask/templates/admin/dependencies_install.html:21
+#: mycodo_flask/templates/admin/dependencies_install.html:22
 msgid "Install"
 msgstr ""
+
+#: mycodo_flask/templates/admin/dependency_failures.html:6
+msgid ""
+"The last upgrade could not install the libraries for these modules, so they "
+"may not work until they are installed:"
+msgstr ""
+
+#: mycodo_flask/templates/admin/dependency_failures.html:12
+#, fuzzy
+msgid "Install them on the Dependencies page."
+msgstr "Инсталирајте све зависности"
 
 #: mycodo_flask/templates/admin/statistics.html:6
 msgid "Statistics"
@@ -4566,7 +4564,7 @@ msgstr "Статистика"
 msgid "Collected Statistics"
 msgstr "Прикупљена статистика"
 
-#: mycodo_flask/templates/admin/upgrade.html:45
+#: mycodo_flask/templates/admin/upgrade.html:46
 msgid ""
 "No internet connection detected. To upgrade Mycodo automatically, you will "
 "need an internet connection. Refresh the page when one is connected."
@@ -4574,11 +4572,11 @@ msgstr ""
 "Није откривена интернет веза. Да бисте аутоматски надоградили Мицодо, "
 "требаће вам интернет веза. Освежите страницу када је једна повезана."
 
-#: mycodo_flask/templates/admin/upgrade.html:51
+#: mycodo_flask/templates/admin/upgrade.html:52
 msgid "Mycodo is currently in the process of an upgrade"
 msgstr "Мицодо је тренутно у процесу надоградње"
 
-#: mycodo_flask/templates/admin/upgrade.html:52
+#: mycodo_flask/templates/admin/upgrade.html:53
 #, fuzzy
 msgid ""
 "If an upgrade is not currently in progress, you may delete the /opt/"
@@ -4587,7 +4585,7 @@ msgstr ""
 "Ако надоградња тренутно није у току, можете избрисати датотеку ~ / "
 "Мицодо / .упграде да бисте могли поново покренути процес надоградње."
 
-#: mycodo_flask/templates/admin/upgrade.html:53
+#: mycodo_flask/templates/admin/upgrade.html:54
 msgid ""
 "An upgrade often takes several minutes, and in some cases longer, to "
 "complete. Give the process ample time to run before doing anything. When the "
@@ -4604,7 +4602,7 @@ msgstr ""
 "грешку, покушајте да поново покренете позадину пре него што креирате нову "
 "гитуб проблем."
 
-#: mycodo_flask/templates/admin/upgrade.html:54
+#: mycodo_flask/templates/admin/upgrade.html:55
 msgid ""
 "You can monitor the upgrade progress with the live log view, below, by "
 "navigating to Configure -> Mycodo Logs -> Upgrade Log, or by opening /var/"
@@ -4618,15 +4616,15 @@ msgstr ""
 "секунди. Ако се појави грешка, препоручљиво је да се изврши увид у цео "
 "дневник како би се откривању проблема."
 
-#: mycodo_flask/templates/admin/upgrade.html:91
+#: mycodo_flask/templates/admin/upgrade.html:92
 msgid "There was an error that occurred during the upgrade"
 msgstr "Дошло је до грешке током надоградње"
 
-#: mycodo_flask/templates/admin/upgrade.html:92
+#: mycodo_flask/templates/admin/upgrade.html:93
 msgid "View the upgrade log at /var/log/mycodo/mycodoupgrade.log."
 msgstr "Погледајте дневник ажурирања на /вар/лог/мицодо/мицодоупграде.лог."
 
-#: mycodo_flask/templates/admin/upgrade.html:93
+#: mycodo_flask/templates/admin/upgrade.html:94
 #, fuzzy
 msgid ""
 "Delete /opt/Mycodo/.upgrade to acknowledge this message and restore upgrade "
@@ -4635,11 +4633,11 @@ msgstr ""
 "Избришите ~ / Мицодо / .упграде да бисте потврдили ову поруку и обновили "
 "функционалност надоградње."
 
-#: mycodo_flask/templates/admin/upgrade.html:119
+#: mycodo_flask/templates/admin/upgrade.html:120
 msgid "No upgrade is available. You are running the latest release, version"
 msgstr "Није доступна надоградња. Покренули сте најновију верзију"
 
-#: mycodo_flask/templates/admin/upgrade.html:133
+#: mycodo_flask/templates/admin/upgrade.html:134
 msgid ""
 "Click the button below to begin the upgrade process. Note: An upgrade often "
 "takes several minutes, and in rare cases hours, to complete. During that "
@@ -4657,15 +4655,15 @@ msgstr ""
 "куповину поверења: третирајте нову верзију као нестабилну док не потврдите "
 "да функционише како се очекује)."
 
-#: mycodo_flask/templates/admin/upgrade.html:152
+#: mycodo_flask/templates/admin/upgrade.html:153
 msgid "Current to latest versions"
 msgstr "Актуелно у најновијим верзијама"
 
-#: mycodo_flask/templates/admin/upgrade.html:160
+#: mycodo_flask/templates/admin/upgrade.html:161
 msgid "current"
 msgstr "Тренутни"
 
-#: mycodo_flask/templates/admin/upgrade.html:160
+#: mycodo_flask/templates/admin/upgrade.html:161
 msgid "latest"
 msgstr "најновији"
 
@@ -4884,7 +4882,7 @@ msgstr ""
 msgid "Asynchronous Graph"
 msgstr "Асинцхроноус Грапх"
 
-#: mycodo_flask/templates/pages/graph-async.html:89
+#: mycodo_flask/templates/pages/graph-async.html:90
 #: mycodo_flask/templates/tools/note_edit.html:18
 #: mycodo_flask/templates/tools/notes.html:136
 msgid ""
@@ -5170,7 +5168,6 @@ msgstr "Дисаблед"
 #: mycodo_flask/templates/pages/function_options/conditional_options.html:33
 #: mycodo_flask/templates/pages/function_options/custom_function_options.html:118
 #: mycodo_flask/templates/pages/function_options/pid_options.html:35
-#: mycodo_flask/templates/remote/setup.html:83
 #, fuzzy
 msgid "Status"
 msgstr "Поново покренути"
@@ -5845,7 +5842,7 @@ msgid "Imported Function Modules"
 msgstr ""
 
 #: mycodo_flask/templates/settings/general.html:38
-#: mycodo_flask/utils/utils_settings.py:469
+#: mycodo_flask/utils/utils_settings.py:474
 msgid "General Settings"
 msgstr "Генерал Сеттингс"
 
@@ -5937,19 +5934,26 @@ msgid "Hide tooltips that pop up over form inputs."
 msgstr "Сакријте описе који се појављују преко уноса у облику обрасца."
 
 #: mycodo_flask/templates/settings/general.html:219
+msgid ""
+"Protects against other websites submitting forms with your login. Turn off "
+"only if a custom widget, layout or script stops working; the Flask log "
+"(Tools > Mycodo Logs) names the refused request."
+msgstr ""
+
+#: mycodo_flask/templates/settings/general.html:230
 msgid "Check if you do not wish to send anonymous usage statistics."
 msgstr "Проверите да ли желите да пошаљете анонимну статистику употребе."
 
-#: mycodo_flask/templates/settings/general.html:219
+#: mycodo_flask/templates/settings/general.html:230
 msgid "View collected statistics"
 msgstr "Погледајте прикупљене статистике"
 
-#: mycodo_flask/templates/settings/general.html:283
+#: mycodo_flask/templates/settings/general.html:294
 #, fuzzy
 msgid "The height of the grid cell, in pixels."
 msgstr "Висина на мреже ћелије, у пикселима."
 
-#: mycodo_flask/templates/settings/general.html:294
+#: mycodo_flask/templates/settings/general.html:305
 msgid ""
 "The IP address to test if there is an active internet connection required to "
 "allow upgrading."
@@ -5957,42 +5961,42 @@ msgstr ""
 "ИП адреса на тесту ако је потребно да се омогући унапређивање активна "
 "интернет конекција."
 
-#: mycodo_flask/templates/settings/general.html:300
+#: mycodo_flask/templates/settings/general.html:311
 msgid "The port of the internet test IP address."
 msgstr "Порт оф тхе Интернет тест ИП адресу."
 
-#: mycodo_flask/templates/settings/general.html:306
+#: mycodo_flask/templates/settings/general.html:317
 msgid "The timeout period (seconds) for testing the internet connection."
 msgstr "Тимеоут Период (секунди) за тестирање интернет конекцију."
 
-#: mycodo_flask/templates/settings/general.html:317
+#: mycodo_flask/templates/settings/general.html:328
 msgid "Check if you would like Mycodo to automatically check for upgrades."
 msgstr "Проверите да ли желите да Мицодо аутоматски провери надоградње."
 
-#: mycodo_flask/templates/settings/general.html:328
+#: mycodo_flask/templates/settings/general.html:339
 msgid "Set the maximum allowed amperage to be switched on at any given time"
 msgstr "Подесите максималну дозвољену струју за укључивање у било ком тренутку"
 
-#: mycodo_flask/templates/settings/general.html:334
+#: mycodo_flask/templates/settings/general.html:345
 msgid "Set the voltage used to power the devices powered by the outputs"
 msgstr ""
 "Подесите напон који се користи за напајање уређаја који се напајају на "
 "излазима"
 
-#: mycodo_flask/templates/settings/general.html:340
+#: mycodo_flask/templates/settings/general.html:351
 msgid "Set the cost per kilowatt-hour"
 msgstr "Поставите цену по киловат-сату"
 
-#: mycodo_flask/templates/settings/general.html:346
+#: mycodo_flask/templates/settings/general.html:357
 msgid "Set the unit of currency used to pay for the electricity"
 msgstr ""
 "Подесите јединицу валуте која се користи за плаћање електричне енергије"
 
-#: mycodo_flask/templates/settings/general.html:352
+#: mycodo_flask/templates/settings/general.html:363
 msgid "Set a day of the month to calculate monthly power usage"
 msgstr "Подесите дан у месецу за израчунавање месечне потрошње енергије"
 
-#: mycodo_flask/templates/settings/general.html:363
+#: mycodo_flask/templates/settings/general.html:374
 msgid ""
 "Automatically generate output usage reports on a daily/weekly/monthly "
 "schedule"
@@ -6000,11 +6004,11 @@ msgstr ""
 "Аутоматски генеришите извештаје о употреби на дневном / недељном / месечном "
 "распореду"
 
-#: mycodo_flask/templates/settings/general.html:369
+#: mycodo_flask/templates/settings/general.html:380
 msgid "How often to generate a report"
 msgstr "Колико често генерисати извештај"
 
-#: mycodo_flask/templates/settings/general.html:379
+#: mycodo_flask/templates/settings/general.html:390
 msgid "Day Options: Daily: 1-7 (1=Monday), Monthly: 1-28"
 msgstr "Дневне опције: Дневно: 1-7 (1 = понедељак), Месечно: 1-28"
 
@@ -6098,9 +6102,9 @@ msgid "Select one or more tags"
 msgstr "Изаберите једну или више ознака"
 
 #: mycodo_flask/templates/user_templates/widget_template_widget_graph_synchronous_title_bar.html:8
-#: mycodo_flask/utils/utils_settings.py:625
-#: mycodo_flask/utils/utils_settings.py:1069
-#: mycodo_flask/utils/utils_settings.py:1487
+#: mycodo_flask/utils/utils_settings.py:630
+#: mycodo_flask/utils/utils_settings.py:1074
+#: mycodo_flask/utils/utils_settings.py:1492
 #, fuzzy
 msgid "Update"
 msgstr "донирати"
@@ -6181,32 +6185,32 @@ msgstr "Контролна табла са ИД %(id)s успешно додат
 msgid "{dev} with ID %(id)s successfully added"
 msgstr "{dev} са ИД %(id)s успешно додато"
 
-#: mycodo_flask/utils/utils_general.py:1234
-#: mycodo_flask/utils/utils_general.py:1245
-#: mycodo_flask/utils/utils_general.py:1276
-#: mycodo_flask/utils/utils_general.py:1281
+#: mycodo_flask/utils/utils_general.py:1236
+#: mycodo_flask/utils/utils_general.py:1247
+#: mycodo_flask/utils/utils_general.py:1278
+#: mycodo_flask/utils/utils_general.py:1283
 #, python-format
 msgid "%(msg)s"
 msgstr "%(msg)s"
 
-#: mycodo_flask/utils/utils_general.py:1242
+#: mycodo_flask/utils/utils_general.py:1244
 #, python-format
 msgid "Entry with ID %(id)s not found"
 msgstr "Унос са ИД %(id)s није пронађен"
 
-#: mycodo_flask/utils/utils_general.py:1255
-#: mycodo_flask/utils/utils_general.py:1266
+#: mycodo_flask/utils/utils_general.py:1257
+#: mycodo_flask/utils/utils_general.py:1268
 #: mycodo_flask/utils/utils_input.py:273
-#: mycodo_flask/utils/utils_settings.py:483
+#: mycodo_flask/utils/utils_settings.py:488
 #, python-format
 msgid "Error in the %(field)s field - %(err)s"
 msgstr "Грешка у пољу %(field)s - %(err)s"
 
-#: mycodo_flask/utils/utils_general.py:1314
+#: mycodo_flask/utils/utils_general.py:1316
 msgid "Cannot move above the first item in the list"
 msgstr "Не може да се помери изнад прве ставке на листи"
 
-#: mycodo_flask/utils/utils_general.py:1318
+#: mycodo_flask/utils/utils_general.py:1320
 msgid "Cannot move below the last item in the list"
 msgstr "Не може да се помери испод последње ставке на листи"
 
@@ -6304,7 +6308,7 @@ msgid "Energy Usage with ID %(id)s (%(uuid)s) successfully added"
 msgstr "Енергија Употреба са ИД %(id)s (%(uuid)s) је успешно додат"
 
 #: mycodo_flask/utils/utils_notes.py:217 mycodo_flask/utils/utils_notes.py:258
-#: mycodo_flask/utils/utils_settings.py:2352
+#: mycodo_flask/utils/utils_settings.py:2357
 msgid "File"
 msgstr "Филе"
 
@@ -6331,19 +6335,6 @@ msgstr ""
 "Не може се активирати ПИД регулатор ако се не одаберу подизање и / или нижи "
 "излазни ИД"
 
-#: mycodo_flask/utils/utils_remote_host.py:146
-#, python-format
-msgid "Remote Host %(host)s with ID %(id)s (%(uuid)s) successfully added"
-msgstr "Удаљени хост %(host)s са ИД %(id)s (%(uuid)s) је успјешно додан"
-
-#: mycodo_flask/utils/utils_remote_host.py:157
-#: mycodo_flask/utils/utils_remote_host.py:161
-#: mycodo_flask/utils/utils_remote_host.py:165
-#: mycodo_flask/utils/utils_remote_host.py:186
-#, python-format
-msgid "Error: %(err)s"
-msgstr "Грешка: %(err)s"
-
 #: mycodo_flask/utils/utils_settings.py:115
 #: mycodo_flask/utils/utils_settings.py:134
 #: mycodo_flask/utils/utils_settings.py:148
@@ -6366,42 +6357,42 @@ msgstr "Други корисник већ има ту адресу е-пошт�
 msgid "Invalid password"
 msgstr "Неважећа лозинка"
 
-#: mycodo_flask/utils/utils_settings.py:1672
+#: mycodo_flask/utils/utils_settings.py:1677
 #, python-format
 msgid "Measurement with ID %(id)s (%(uuid)s) successfully added"
 msgstr "Мерење са ИД %(id)s (%(uuid)s) је успешно додато"
 
-#: mycodo_flask/utils/utils_settings.py:1760
-#: mycodo_flask/utils/utils_settings.py:1800
-#: mycodo_flask/utils/utils_settings.py:1853
+#: mycodo_flask/utils/utils_settings.py:1765
+#: mycodo_flask/utils/utils_settings.py:1805
+#: mycodo_flask/utils/utils_settings.py:1858
 msgid "Unit"
 msgstr "Јединица"
 
-#: mycodo_flask/utils/utils_settings.py:1782
+#: mycodo_flask/utils/utils_settings.py:1787
 #, python-format
 msgid "Unit with ID %(id)s (%(uuid)s) successfully added"
 msgstr "Јединица са ИД %(id)s (%(uuid)s) је успешно додата"
 
-#: mycodo_flask/utils/utils_settings.py:1891
-#: mycodo_flask/utils/utils_settings.py:1933
-#: mycodo_flask/utils/utils_settings.py:1966
+#: mycodo_flask/utils/utils_settings.py:1896
+#: mycodo_flask/utils/utils_settings.py:1938
+#: mycodo_flask/utils/utils_settings.py:1971
 msgid "Conversion"
 msgstr "Конверзија"
 
-#: mycodo_flask/utils/utils_settings.py:1915
+#: mycodo_flask/utils/utils_settings.py:1920
 #, python-format
 msgid "Conversion with ID %(id)s (%(uuid)s) successfully added"
 msgstr "Конверзија са ИД %(id)s (%(uuid)s) је успешно додата"
 
-#: mycodo_flask/utils/utils_settings.py:2158
+#: mycodo_flask/utils/utils_settings.py:2163
 msgid "Pi Settings"
 msgstr "Пи Сеттингс"
 
-#: mycodo_flask/utils/utils_settings.py:2168
+#: mycodo_flask/utils/utils_settings.py:2173
 msgid "Alert Settings"
 msgstr "Поставке упозорења"
 
-#: mycodo_flask/utils/utils_settings.py:2180
+#: mycodo_flask/utils/utils_settings.py:2185
 #, python-format
 msgid ""
 "Test email sent to %(recip)s. Check your inbox to see if it was successful."
@@ -6409,11 +6400,11 @@ msgstr ""
 "Е-пошта теста послата на %(recip)s. Проверите своју пристиглу пошту да бисте "
 "видели да ли је била успешна."
 
-#: mycodo_flask/utils/utils_settings.py:2377
+#: mycodo_flask/utils/utils_settings.py:2382
 msgid "Recreate InfluxDB 1.x Database"
 msgstr ""
 
-#: mycodo_flask/utils/utils_settings.py:2393
+#: mycodo_flask/utils/utils_settings.py:2398
 msgid "Recreate InfluxDB 2.x Database"
 msgstr ""
 
@@ -6642,33 +6633,33 @@ msgstr ""
 msgid "Off Value"
 msgstr ""
 
-#: widgets/widget_camera.py:246
+#: widgets/widget_camera.py:250
 msgid "Select the camera to display"
 msgstr ""
 
-#: widgets/widget_camera.py:253
+#: widgets/widget_camera.py:257
 msgid "Acquire Image (and save new file)"
 msgstr "Преузми слику (и сачувај нову датотеку)"
 
-#: widgets/widget_camera.py:254
+#: widgets/widget_camera.py:258
 #, fuzzy
 msgid "Acquire Image (and save temporary file)"
 msgstr "Преузми слику (и сачувај нову датотеку)"
 
-#: widgets/widget_camera.py:255
+#: widgets/widget_camera.py:259
 msgid "Display Live Video Stream"
 msgstr "Прикажи Ливе Видео Стреам"
 
-#: widgets/widget_camera.py:256
+#: widgets/widget_camera.py:260
 msgid "Display Latest Timelapse Image"
 msgstr "Приказ најновијих слика"
 
-#: widgets/widget_camera.py:281 widgets/widget_measurement.py:138
+#: widgets/widget_camera.py:285 widgets/widget_measurement.py:138
 #: widgets/widget_measurement_multi.py:144
 msgid "Show Timestamp"
 msgstr "Прикажи временску ознаку"
 
-#: widgets/widget_camera.py:282 widgets/widget_output.py:76
+#: widgets/widget_camera.py:286 widgets/widget_output.py:76
 #: widgets/widget_output_pwm_slider.py:76 widgets/widget_pid.py:252
 msgid "Show the timestamp on the widget"
 msgstr ""
@@ -6899,6 +6890,26 @@ msgstr ""
 #: widgets/widget_python_code.py:212
 msgid "Python code to execute every dashboard/widget refresh"
 msgstr ""
+
+#~ msgid "Domain or IP Address"
+#~ msgstr "Домена или ИП адреса"
+
+#~ msgid "Add Host"
+#~ msgstr "Адд Хост"
+
+#~ msgid "Delete Host"
+#~ msgstr "Делете Хост"
+
+#~ msgid "Exit"
+#~ msgstr "Излаз"
+
+#, python-format
+#~ msgid "Remote Host %(host)s with ID %(id)s (%(uuid)s) successfully added"
+#~ msgstr "Удаљени хост %(host)s са ИД %(id)s (%(uuid)s) је успјешно додан"
+
+#, python-format
+#~ msgid "Error: %(err)s"
+#~ msgstr "Грешка: %(err)s"
 
 #, fuzzy
 #~ msgid "Information"
