@@ -72,7 +72,7 @@ pigpio==1.78
 Pillow==13.0.0
 psutil==7.2.2
 pylibftdi==0.25.0
-pylint==3.0.1
+pylint==4.1.5
 pyusb==1.3.1
 quick2wire-api==0.0.0.2
 RPi.bme280==0.2.4
