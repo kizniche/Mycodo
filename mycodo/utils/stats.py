@@ -3,6 +3,7 @@ import csv
 import hashlib
 import logging
 import os
+import platform
 import pwd
 import resource
 import time
@@ -12,6 +13,7 @@ import distro
 import geocoder
 import requests
 
+from mycodo.config import DOCKER_CONTAINER
 from mycodo.config import ID_FILE
 from mycodo.config import INSTALL_DIRECTORY
 from mycodo.config import MYCODO_VERSION
@@ -30,6 +32,7 @@ from mycodo.databases.models import Method
 from mycodo.databases.models import Output
 from mycodo.databases.models import PID
 from mycodo.databases.models import Trigger
+from mycodo.databases.models import Widget
 from mycodo.utils.database import db_retrieve_table_daemon
 
 logger = logging.getLogger("mycodo.stats")
@@ -220,6 +223,57 @@ def get_anonymous_id():
     return anon_id
 
 
+def get_os_version():
+    """The OS release number, for example 12.0 (Debian 12) or 24.04 (Ubuntu 24.04)."""
+    try:
+        return float(distro.version())
+    except ValueError:
+        return 0.0
+
+
+def get_install_details():
+    """The fields of the install_details point."""
+    return {
+        'architecture': platform.machine(),
+        'python_version': platform.python_version(),
+        'os_release': f'{distro.id()} {distro.version()}'.strip(),
+        'docker': int(DOCKER_CONTAINER),
+    }
+
+
+def get_module_counts():
+    """
+    How many of each module type are in use, for example {'input:DHT22': 2}.
+    Built-in module types are counted by name. Custom modules are only counted
+    as '<kind>:custom', so their names, which could identify a person or a
+    place, are never sent.
+    """
+    from mycodo.utils.actions import parse_action_information
+    from mycodo.utils.functions import parse_function_information
+    from mycodo.utils.inputs import parse_input_information
+    from mycodo.utils.outputs import parse_output_information
+    from mycodo.utils.widgets import parse_widget_information
+
+    kinds = [
+        ('input', Input, 'device', parse_input_information),
+        ('output', Output, 'output_type', parse_output_information),
+        ('function', CustomController, 'device', parse_function_information),
+        ('action', Actions, 'action_type', parse_action_information),
+        ('widget', Widget, 'graph_type', parse_widget_information),
+    ]
+    counts = {}
+    for kind, table, column, parse_information in kinds:
+        built_in = set(parse_information(exclude_custom=True))
+        for each_row in db_retrieve_table_daemon(table):
+            module_type = getattr(each_row, column)
+            if not module_type:
+                continue
+            name = module_type if module_type in built_in else 'custom'
+            key = f'{kind}:{name}'
+            counts[key] = counts.get(key, 0) + 1
+    return counts
+
+
 def recreate_stat_file():
     """
     Create a statistics file with basic stats
@@ -239,7 +293,7 @@ def recreate_stat_file():
         ['stat', 'value'],
         ['id', get_anonymous_id()],
         ['uptime', 0.0],
-        ['os_version', float(distro.linux_distribution()[1])],
+        ['os_version', get_os_version()],
         ['RPi_revision', get_pi_revision()],
         ['Mycodo_revision', MYCODO_VERSION],
         ['master_branch', int(os.path.exists(os.path.join(INSTALL_DIRECTORY, '.master')))],
@@ -337,6 +391,9 @@ def send_anonymous_stats(start_time):
                            resource.RUSAGE_SELF).ru_maxrss / float(1000))
 
         add_update_csv(STATS_CSV, 'Mycodo_revision', MYCODO_VERSION)
+        # Refreshed on every send: the OS can be upgraded, and an SD card moved to another Pi
+        add_update_csv(STATS_CSV, 'os_version', get_os_version())
+        add_update_csv(STATS_CSV, 'RPi_revision', get_pi_revision())
         add_update_csv(STATS_CSV, 'master_branch', int(os.path.exists(os.path.join(INSTALL_DIRECTORY, '.master'))))
 
         # Combine stats into list of dictionaries
@@ -348,6 +405,18 @@ def send_anonymous_stats(start_time):
                                                     new_stats_dict['id'],
                                                     each_key,
                                                     each_value)
+
+        # Typed fields, one point each: install details and module types in use
+        formatted_stat_dict.append({
+            "measurement": "install_details",
+            "tags": {"anonymous_id": new_stats_dict['id']},
+            "fields": get_install_details()})
+        module_counts = get_module_counts()
+        if module_counts:
+            formatted_stat_dict.append({
+                "measurement": "module_counts",
+                "tags": {"anonymous_id": new_stats_dict['id']},
+                "fields": module_counts})
 
         # Send stats to secure, remote influxdb server (only write permission)
         write_stats(formatted_stat_dict)

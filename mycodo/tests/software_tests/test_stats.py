@@ -63,3 +63,50 @@ def test_write_stats_refused():
 @pytest.mark.parametrize('value,expected', [(True, 'true'), (3, '3i'), (1.5, '1.5'), ('x', '"x"')])
 def test_field_values(value, expected):
     assert stats.field_value(value) == expected
+
+
+def test_install_details_line_protocol():
+    point = {'measurement': 'install_details', 'tags': {'anonymous_id': 'a1b2c3d4e5'},
+             'fields': {'architecture': 'aarch64', 'python_version': '3.11.2',
+                        'os_release': 'debian 12', 'docker': 0}}
+    assert stats.stats_line_protocol([point]) == (
+        'install_details,anonymous_id=a1b2c3d4e5 '
+        'architecture="aarch64",docker=0i,os_release="debian 12",python_version="3.11.2"\n')
+
+
+def test_install_details_fields():
+    with mock.patch.object(stats.platform, 'machine', return_value='armv7l'), \
+            mock.patch.object(stats.platform, 'python_version', return_value='3.13.5'), \
+            mock.patch.object(stats.distro, 'id', return_value='debian'), \
+            mock.patch.object(stats.distro, 'version', return_value='13'), \
+            mock.patch.object(stats, 'DOCKER_CONTAINER', True):
+        assert stats.get_install_details() == {
+            'architecture': 'armv7l', 'python_version': '3.13.5', 'os_release': 'debian 13', 'docker': 1}
+
+
+@pytest.mark.parametrize('version,expected', [('12', 12.0), ('24.04', 24.04), ('', 0.0), ('n/a', 0.0)])
+def test_os_version(version, expected):
+    with mock.patch.object(stats.distro, 'version', return_value=version):
+        assert stats.get_os_version() == expected
+
+
+def test_module_counts_send_custom_modules_only_as_a_count():
+    rows = {
+        stats.Input: [mock.Mock(device='DHT22'), mock.Mock(device='DHT22'),
+                      mock.Mock(device='MY_GREENHOUSE_SENSOR'), mock.Mock(device=None)],
+        stats.Output: [mock.Mock(output_type='wired')],
+        stats.CustomController: [],
+        stats.Actions: [mock.Mock(action_type='output_on_off'), mock.Mock(action_type='')],
+        stats.Widget: [mock.Mock(graph_type='graph'), mock.Mock(graph_type='MY_WIDGET')],
+    }
+    with mock.patch.object(stats, 'db_retrieve_table_daemon', side_effect=lambda table: rows[table]), \
+            mock.patch('mycodo.utils.inputs.parse_input_information', return_value={'DHT22': {}}), \
+            mock.patch('mycodo.utils.outputs.parse_output_information', return_value={'wired': {}}), \
+            mock.patch('mycodo.utils.functions.parse_function_information', return_value={}), \
+            mock.patch('mycodo.utils.actions.parse_action_information', return_value={'output_on_off': {}}), \
+            mock.patch('mycodo.utils.widgets.parse_widget_information', return_value={'graph': {}}):
+        counts = stats.get_module_counts()
+
+    assert counts == {'input:DHT22': 2, 'input:custom': 1, 'output:wired': 1,
+                      'action:output_on_off': 1, 'widget:graph': 1, 'widget:custom': 1}
+    assert not any('MY_' in key for key in counts)
