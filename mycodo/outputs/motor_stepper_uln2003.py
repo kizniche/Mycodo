@@ -144,6 +144,11 @@ class OutputModule(AbstractOutput):
             OUTPUT_INFORMATION['custom_channel_options'], output_channels)
 
     def initialize(self):
+        import os
+
+        # RpiMotorLib 4 writes ~/.config/rpiMotorLib/config.ini on import unless
+        # the backend is set here. "null" auto-detects, RPi.GPIO first, as 2.x used.
+        os.environ.setdefault('RPIMOTORLIB_GPIO_BACKEND', 'null')
         from RpiMotorLib import RpiMotorLib
 
         self.setup_output_variables(OUTPUT_INFORMATION)
