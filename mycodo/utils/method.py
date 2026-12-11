@@ -271,6 +271,9 @@ class DurationMethod(AbstractMethod):
         start_time = parse_db_time(method_start_time, datetime.datetime.min)
 
         duration_in_seconds = self.cycle_duration()
+        if duration_in_seconds == 0:
+            return None, True
+
         seconds_from_start = (now - start_time).total_seconds()
 
         if seconds_from_start >= duration_in_seconds:
@@ -336,11 +339,15 @@ class DurationMethod(AbstractMethod):
 
     def determine_end_time(self, method_start_time):
         method_start_time = parse_db_time(method_start_time, datetime.datetime.min)
+        cycle_duration = self.cycle_duration()
+        if cycle_duration == 0:
+            return method_start_time
+
         repeat_duration = self.repeat_duration()
 
         if repeat_duration is None:
             # if not repeated, the end time is always based on the total configured duration
-            return method_start_time + datetime.timedelta(seconds=self.cycle_duration())
+            return method_start_time + datetime.timedelta(seconds=cycle_duration)
         elif repeat_duration > 0:
             # specific total duration in seconds is given
             return method_start_time + datetime.timedelta(seconds=repeat_duration)
