@@ -78,7 +78,7 @@ quick2wire-api==0.0.0.2
 RPi.bme280==0.2.4
 RPi.GPIO==0.7.1
 rpi_rf==0.9.7
-rpimotorlib==2.7
+rpimotorlib==4.0.0
 ruuvitag-sensor==4.1.0
 scipy==1.17.1
 sense-hat==2.6.0
