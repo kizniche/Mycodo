@@ -1,7 +1,4 @@
-mkdocs[i18n]==1.6.1
-mkdocs-i18n==0.4.6
-mkdocs-material==9.5.39
+mkdocs==1.6.1
+mkdocs-material==9.8.2
 mkdocs-minify-plugin==0.8.0
-mkdocs-with-pdf==0.9.3
-Pillow==10.4.0
-Pygments==2.18.0  # syntax highlighting
+Pygments==2.21.0  # syntax highlighting
