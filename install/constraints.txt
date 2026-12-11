@@ -62,7 +62,7 @@ colour==0.1.5
 GP8XXX-IIC==0.0.5
 grovepi==1.0.4
 hx711==1.1.2.3
-jmespath==0.10.0
+jmespath==1.1.0
 luma.oled==3.16.0
 MCP342x==0.3.5
 miflora==0.7.2
