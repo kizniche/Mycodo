@@ -66,7 +66,7 @@ jmespath==0.10.0
 luma.oled==3.16.0
 MCP342x==0.3.5
 miflora==0.7.2
-paho-mqtt==1.5.1
+paho-mqtt==1.6.1
 pi-plates==10.5
 pigpio==1.78
 Pillow==13.0.0
