@@ -421,7 +421,7 @@ FUNCTION_INFO = {
     'conditional_conditional': {
         'name': f"{T['conditional']['title']} {T['controller']['title']}",
         'dependencies_module': [
-            ('pip-pypi', 'pylint', 'pylint==3.0.1')
+            ('pip-pypi', 'pylint', 'pylint')
         ]
     },
     'pid_pid': {
