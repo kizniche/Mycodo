@@ -14,6 +14,7 @@ from mycodo.utils.influx import (read_influxdb_list, read_influxdb_multi,
                                  read_influxdb_single, valid_date_str,
                                  write_influxdb_value)
 from mycodo.utils.system_pi import add_custom_units
+from mycodo.utils.utils import utc_now
 
 logger = logging.getLogger(__name__)
 
@@ -159,7 +160,7 @@ class MeasurementsHistorical(Resource):
         if epoch_start < 0 or epoch_end < 0:
             abort(422, custom='epoch_start and epoch_end must be >= 0')
 
-        utc_offset_timedelta = datetime.datetime.utcnow() - datetime.datetime.now()
+        utc_offset_timedelta = utc_now() - datetime.datetime.now()
 
         if epoch_start:
             start = datetime.datetime.fromtimestamp(float(epoch_start))

@@ -49,6 +49,7 @@ from mycodo.utils.influx import read_influxdb_list
 from mycodo.utils.system_pi import add_custom_measurements
 from mycodo.utils.system_pi import return_measurement_info
 from mycodo.utils.system_pi import str_is_float
+from mycodo.utils.utils import utc_now
 
 logger = logging.getLogger(__name__)
 
@@ -65,7 +66,7 @@ def past_data(unique_id, measure_type, measurement_id, past_seconds):
 
         tag = NoteTags.query.filter(NoteTags.unique_id == unique_id).first()
         notes = Notes.query.filter(
-            Notes.date_time >= (datetime.datetime.utcnow() - datetime.timedelta(seconds=int(past_seconds)))).all()
+            Notes.date_time >= (utc_now() - datetime.timedelta(seconds=int(past_seconds)))).all()
 
         for each_note in notes:
             if tag.unique_id in each_note.tags.split(','):

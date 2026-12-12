@@ -8,7 +8,7 @@ REST stands for Representational State Transfer. This is an architectural patter
 
 ### Authentication
 
-An API Key can be generated from the User Settings page (`[Gear Icon] -> Configure -> Users`). This is stored as a 128-bit bytes object in the database, but will be presented to the user as a base64-encoded string. This can be used to access HTTPS endpoints.
+An API Key can be generated from the User Settings page (`[Gear Icon] -> Configure -> Users`). It's shown once, as a base64-encoded string, when it's generated, so copy it then. Mycodo only stores a hash of the key: a lost key can't be looked up, so generate a new one. The key can be used to access HTTPS endpoints.
 
 Mycodo supports several authentication methods. All API requests must be made over HTTPS. Calls made over plain HTTP will fail. API requests without authentication will fail.
 

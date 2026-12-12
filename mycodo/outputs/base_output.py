@@ -25,6 +25,7 @@ from mycodo.mycodo_client import DaemonControl
 from mycodo.utils.database import db_retrieve_table_daemon
 from mycodo.utils.influx import write_influxdb_value
 from mycodo.utils.outputs import output_types
+from mycodo.utils.utils import utc_now
 
 
 class AbstractOutput(AbstractBaseController):
@@ -312,7 +313,7 @@ class AbstractOutput(AbstractBaseController):
                             duration_on = float(-time_on)
                         else:
                             duration_on = float(time_on)
-                        timestamp = datetime.datetime.utcnow() - datetime.timedelta(seconds=abs(duration_on))
+                        timestamp = utc_now() - datetime.timedelta(seconds=abs(duration_on))
 
                         write_db = threading.Thread(
                             target=write_influxdb_value,
@@ -406,7 +407,7 @@ class AbstractOutput(AbstractBaseController):
                         remaining_time = (
                             self.output_on_until[output_channel] - current_time).total_seconds()
                     duration_sec = (abs(self.output_last_duration[output_channel]) - remaining_time)
-                    timestamp = (datetime.datetime.utcnow() - datetime.timedelta(seconds=duration_sec))
+                    timestamp = (utc_now() - datetime.timedelta(seconds=duration_sec))
 
                     # Store negative amount if a negative amount is received
                     if self.output_last_duration[output_channel] < 0:
@@ -420,7 +421,7 @@ class AbstractOutput(AbstractBaseController):
                     # at the timestamp it turned ON
                     duration_sec = (
                         current_time - self.output_time_turned_on[output_channel]).total_seconds()
-                    timestamp = datetime.datetime.utcnow() - datetime.timedelta(seconds=duration_sec)
+                    timestamp = utc_now() - datetime.timedelta(seconds=duration_sec)
                     self.output_time_turned_on[output_channel] = None
 
                 # determine which measurement of the output_channel is a duration

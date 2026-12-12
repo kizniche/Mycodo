@@ -29,6 +29,7 @@ from mycodo.utils.system_pi import (
     assure_path_exists, cmd_output,
     parse_custom_option_values_output_channels_json, return_measurement_info,
     set_user_grp)
+from mycodo.utils.utils import utc_now
 
 logger = logging.getLogger("mycodo.tools")
 
@@ -268,7 +269,7 @@ def calc_energy_usage(
     end_seconds = int(time.mktime(
         time.strptime(end_string, '%m/%d/%Y %H:%M')))
 
-    utc_offset_timedelta = datetime.datetime.utcnow() - datetime.datetime.now()
+    utc_offset_timedelta = utc_now() - datetime.datetime.now()
     start = datetime.datetime.fromtimestamp(float(start_seconds))
     start += utc_offset_timedelta
     start_str = start.strftime('%Y-%m-%dT%H:%M:%S.%fZ')

@@ -1,5 +1,4 @@
 # coding=utf-8
-import datetime
 
 from flask_babel import lazy_gettext
 
@@ -13,6 +12,7 @@ from mycodo.utils.database import db_retrieve_table_daemon
 from mycodo.utils.influx import add_measurements_influxdb
 from mycodo.utils.inputs import parse_measurement
 from mycodo.utils.utils import random_alphanumeric
+from mycodo.utils.utils import utc_now
 
 # Measurements
 measurements_dict = {}
@@ -257,7 +257,7 @@ class InputModule(AbstractInput):
             self.logger.error(f"Payload could not be decoded: {exc}")
             return
 
-        datetime_utc = datetime.datetime.utcnow()
+        datetime_utc = utc_now()
         measurement = {}
         channel = None
         for each_channel in self.channels_measurement:

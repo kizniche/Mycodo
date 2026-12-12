@@ -1,4 +1,5 @@
 # coding=utf-8
+import hashlib
 import secrets
 import uuid
 
@@ -35,6 +36,16 @@ class CRUDMixin(object):
 def set_api_key(length):
     """Generates an API key of specific length."""
     return secrets.token_bytes(length)
+
+
+def hash_api_key(api_key):
+    """What the users table stores of an API key (bytes): its SHA-256 digest, not the key."""
+    return hashlib.sha256(api_key).digest()
+
+
+def hash_reset_code(code):
+    """What the users table stores of a password reset code: its SHA-256, not the code."""
+    return hashlib.sha256(code.encode('utf-8')).hexdigest()
 
 
 def set_uuid():

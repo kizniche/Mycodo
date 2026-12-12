@@ -13,6 +13,7 @@ import logging
 
 from mycodo.abstract_base_controller import AbstractBaseController
 from mycodo.databases.models import Input
+from mycodo.utils.utils import utc_now
 
 
 class AbstractInput(AbstractBaseController):
@@ -217,7 +218,7 @@ class AbstractInput(AbstractBaseController):
         if timestamp:
             self.return_dict[chan]['timestamp_utc'] = timestamp
         else:
-            self.return_dict[chan]['timestamp_utc'] = datetime.datetime.utcnow()
+            self.return_dict[chan]['timestamp_utc'] = utc_now()
 
     #
     # Accessory functions

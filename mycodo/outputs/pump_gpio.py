@@ -3,7 +3,6 @@
 # pump_gpio.py - Output for a generic pump controlled by a GPIO
 #
 import copy
-import datetime
 import threading
 import time
 
@@ -15,6 +14,7 @@ from mycodo.utils.constraints_pass import constraints_pass_positive_or_zero_valu
 from mycodo.utils.constraints_pass import constraints_pass_positive_value
 from mycodo.utils.database import db_retrieve_table_daemon
 from mycodo.utils.influx import add_measurements_influxdb
+from mycodo.utils.utils import utc_now
 
 # Measurements
 measurements_dict = {
@@ -192,7 +192,7 @@ class OutputModule(AbstractOutput):
         self.logger.debug("Output turned on")
         self.GPIO.output(self.options_channels['pin'][0], self.options_channels['on_state'][0])
         timer_dispense = time.time() + total_dispense_seconds
-        timestamp_start = datetime.datetime.utcnow()
+        timestamp_start = utc_now()
 
         while time.time() < timer_dispense and self.currently_dispensing:
             time.sleep(0.01)
@@ -224,7 +224,7 @@ class OutputModule(AbstractOutput):
 
         self.currently_dispensing = True
         timer_dispense = time.time() + total_dispense_seconds
-        timestamp_start = datetime.datetime.utcnow()
+        timestamp_start = utc_now()
 
         while time.time() < timer_dispense and self.currently_dispensing:
             # On for duration

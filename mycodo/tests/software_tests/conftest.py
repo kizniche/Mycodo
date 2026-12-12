@@ -16,6 +16,7 @@ from webtest import TestApp
 from mycodo.mycodo_flask.extensions import db as _db
 from mycodo.tests.software_tests import hardware
 from mycodo.tests.software_tests.factories import UserFactory
+from mycodo.databases import hash_api_key
 from mycodo.databases.models import Role
 from mycodo.databases.models import User
 from mycodo.databases.models import populate_db
@@ -84,7 +85,7 @@ def create_admin_user():
         user = UserFactory()
         user.name = 'admin'
         user.set_password('53CR3t_p4zZW0rD')
-        user.api_key = b'secret_admin_api_key'
+        user.api_key = hash_api_key(b'secret_admin_api_key')
         user.language = 'en'
         user.save()
         user.role_id = Role.query.filter_by(name='Admin').first().id
@@ -98,7 +99,7 @@ def create_guest_user():
         user.name = 'guest'
         user.email = 'guest@email.com'
         user.set_password('53CR3t_p4zZW0rD')
-        user.api_key = b'secret_guest_api_key'
+        user.api_key = hash_api_key(b'secret_guest_api_key')
         user.role_id = Role.query.filter_by(name='Guest').first().id
         user.language = 'en'
         user.save()

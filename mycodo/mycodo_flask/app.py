@@ -18,6 +18,7 @@ from flask_wtf.csrf import generate_csrf, validate_csrf
 from wtforms.validators import ValidationError
 
 from mycodo.config import INSTALL_DIRECTORY, LANGUAGES, ProdConfig
+from mycodo.databases import hash_api_key
 from mycodo.databases.models import Misc, User, Widget, populate_db
 from mycodo.databases.utils import enable_wal, session_scope
 from mycodo.mycodo_flask import (routes_admin, routes_authentication,
@@ -272,7 +273,7 @@ def extension_login_manager(app):
         try:  # first, try to login using the api_key url arg
             api_key = req.args.get('api_key').replace(' ', '+')
             api_key = base64.b64decode(api_key)
-            user = User.query.filter_by(api_key=api_key).first()
+            user = User.query.filter_by(api_key=hash_api_key(api_key)).first()
             if user:
                 return user
         except:
@@ -282,7 +283,7 @@ def extension_login_manager(app):
             api_key = req.headers.get('Authorization')
             api_key = api_key.replace('Basic ', '', 1)
             api_key = base64.b64decode(api_key)
-            user = User.query.filter_by(api_key=api_key).first()
+            user = User.query.filter_by(api_key=hash_api_key(api_key)).first()
             if user:
                 return user
         except:
@@ -291,7 +292,7 @@ def extension_login_manager(app):
         try:  # next, try to login using X-API-KEY
             api_key = req.headers.get('X-API-KEY')
             api_key = base64.b64decode(api_key)
-            user = User.query.filter_by(api_key=api_key).first()
+            user = User.query.filter_by(api_key=hash_api_key(api_key)).first()
             if user:
                 return user
         except:

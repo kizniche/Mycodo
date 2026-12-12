@@ -21,6 +21,7 @@
 #
 #  Contact at kylegabriel.com
 
+import datetime
 import logging
 import random
 import os
@@ -29,6 +30,16 @@ import string
 import sys
 
 logger = logging.getLogger("mycodo.utils")
+
+
+def utc_now():
+    """The current UTC time without a time zone, like the deprecated datetime.utcnow()."""
+    return datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+
+
+def utc_from_timestamp(timestamp):
+    """A POSIX timestamp as UTC without a time zone, like the deprecated datetime.utcfromtimestamp()."""
+    return datetime.datetime.fromtimestamp(timestamp, datetime.timezone.utc).replace(tzinfo=None)
 
 
 def append_to_log(log_file, str_append):
