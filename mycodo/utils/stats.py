@@ -6,6 +6,7 @@ import os
 import platform
 import pwd
 import resource
+import struct
 import time
 from collections import OrderedDict
 
@@ -232,9 +233,14 @@ def get_os_version():
 
 
 def get_install_details():
-    """The fields of the install_details point."""
+    """
+    The fields of the install_details point. The architecture is the kernel's:
+    a 32-bit OS on a 64-bit kernel (the default on a Pi 4 or 5) reports aarch64,
+    so python_bits says whether Mycodo itself runs 32-bit or 64-bit.
+    """
     return {
         'architecture': platform.machine(),
+        'python_bits': struct.calcsize('P') * 8,
         'python_version': platform.python_version(),
         'os_release': f'{distro.id()} {distro.version()}'.strip(),
         'docker': int(DOCKER_CONTAINER),

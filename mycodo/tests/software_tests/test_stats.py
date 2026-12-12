@@ -67,21 +67,24 @@ def test_field_values(value, expected):
 
 def test_install_details_line_protocol():
     point = {'measurement': 'install_details', 'tags': {'anonymous_id': 'a1b2c3d4e5'},
-             'fields': {'architecture': 'aarch64', 'python_version': '3.11.2',
+             'fields': {'architecture': 'aarch64', 'python_bits': 32, 'python_version': '3.11.2',
                         'os_release': 'debian 12', 'docker': 0}}
     assert stats.stats_line_protocol([point]) == (
         'install_details,anonymous_id=a1b2c3d4e5 '
-        'architecture="aarch64",docker=0i,os_release="debian 12",python_version="3.11.2"\n')
+        'architecture="aarch64",docker=0i,os_release="debian 12",python_bits=32i,python_version="3.11.2"\n')
 
 
 def test_install_details_fields():
-    with mock.patch.object(stats.platform, 'machine', return_value='armv7l'), \
+    # A 32-bit OS on a 64-bit kernel: the kernel says aarch64, Python's pointers are 4 bytes
+    with mock.patch.object(stats.platform, 'machine', return_value='aarch64'), \
+            mock.patch.object(stats.struct, 'calcsize', return_value=4), \
             mock.patch.object(stats.platform, 'python_version', return_value='3.13.5'), \
             mock.patch.object(stats.distro, 'id', return_value='debian'), \
             mock.patch.object(stats.distro, 'version', return_value='13'), \
             mock.patch.object(stats, 'DOCKER_CONTAINER', True):
         assert stats.get_install_details() == {
-            'architecture': 'armv7l', 'python_version': '3.13.5', 'os_release': 'debian 13', 'docker': 1}
+            'architecture': 'aarch64', 'python_bits': 32, 'python_version': '3.13.5',
+            'os_release': 'debian 13', 'docker': 1}
 
 
 @pytest.mark.parametrize('version,expected', [('12', 12.0), ('24.04', 24.04), ('', 0.0), ('n/a', 0.0)])
