@@ -236,28 +236,38 @@ def test_a_failed_upgrade_starts_the_stopped_daemon_again(tmp_path, daemon_stopp
     assert services == (['mycodo start'] if daemon_stopped else [])
 
 
-def test_a_failed_upgrade_moves_the_data_folders_back(tmp_path):
-    """Failing before the new version is moved in: camera images and usage reports go back."""
-    current, new = tmp_path / 'opt' / 'Mycodo', tmp_path / 'Mycodo-new'
-    current.mkdir(parents=True)
-    (new / 'cameras').mkdir(parents=True)
-    (new / 'cameras' / 'image.jpg').write_text('jpg')
-    (new / 'output_usage_reports').mkdir()
+def test_data_folders_move_only_after_the_swap():
+    """
+    Camera images and usage reports never go into the download folder, which is in /tmp
+    (cleared at boot, or in RAM): they move from the previous version once the new one is in.
+    """
+    with open(os.path.join(SCRIPTS, 'upgrade_install.sh')) as f:
+        script = f.read()
+    upgrade = script.index('runSelfUpgrade() {')
+    assert 'cameras' not in script[upgrade:script.index('mv "${THIS_MYCODO_DIRECTORY}" "${INSTALL_PATH}"', upgrade)]
+    swapped = script.index('mv "${THIS_MYCODO_DIRECTORY}" "${INSTALL_PATH}"', upgrade)
+    assert script.index('move_data "${BACKUP_DIR}" "${INSTALL_PATH}"', upgrade) > swapped
+
+
+def test_move_data(tmp_path):
+    """The data folders move from the previous version, and never over a folder already there."""
+    backup, install = tmp_path / 'backup', tmp_path / 'Mycodo'
+    (backup / 'cameras').mkdir(parents=True)
+    (backup / 'cameras' / 'image.jpg').write_text('jpg')
+    (backup / 'output_usage_reports').mkdir()
+    (backup / 'output_usage_reports' / 'old.csv').write_text('old')
+    (install / 'output_usage_reports').mkdir(parents=True)
 
     result = run(['bash', '-c', f'''
         source {SCRIPTS}/upgrade_install.sh
-        service() {{ :; }}
-        INSTALL_PATH={current} STATUS_FILE={current}/.upgrade DAEMON_STOPPED=1
-        CURRENT_MYCODO_DIRECTORY={current} THIS_MYCODO_DIRECTORY={new}
-        MOVED_PATHS=(cameras output_usage_reports)
-        error_found
+        move_data {backup} {install}
     '''])
 
-    assert result.returncode == 1
-    assert (current / 'cameras' / 'image.jpg').read_text() == 'jpg'
-    assert (current / 'output_usage_reports').is_dir()
-    assert not (new / 'cameras').exists() and not (new / 'output_usage_reports').exists()
-    assert (current / '.upgrade').read_text().strip() == '2'
+    assert result.returncode == 0, result.stdout
+    assert (install / 'cameras' / 'image.jpg').read_text() == 'jpg'
+    assert not (backup / 'cameras').exists()
+    assert (backup / 'output_usage_reports' / 'old.csv').exists()  # not moved over the existing one
+    assert not (install / 'output_usage_reports' / 'output_usage_reports').exists()
 
 
 def test_rollback_restores_the_previous_version(tmp_path):
@@ -269,7 +279,7 @@ def test_rollback_restores_the_previous_version(tmp_path):
                  f'echo "$1" >> {tmp_path}/restore_steps\n')
     install.mkdir(parents=True)
     (install / 'version').write_text('new, failed')
-    # Camera images moved into the new version in stage 2
+    # Camera images moved into the new version after the swap
     (install / 'cameras').mkdir()
     (install / 'cameras' / 'image.jpg').write_text('jpg')
 
@@ -278,7 +288,6 @@ def test_rollback_restores_the_previous_version(tmp_path):
         service() {{ :; }}
         INSTALL_PATH={install} STATUS_FILE={install}/.upgrade BACKUP_PATH={backups}
         BACKUP_DIR={backup_dir} NOW=now THIS_VERSION=9.9.9 CURRENT_VERSION=8.0.0
-        MOVED_PATHS=(cameras)
         rollback
     '''])
 

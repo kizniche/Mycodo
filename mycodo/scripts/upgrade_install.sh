@@ -45,15 +45,17 @@ set_status() {
   fi
 }
 
-# Data folders moved into the new version in stage 2 (cameras, usage reports)
-MOVED_PATHS=()
+# Data folders that go from the previous version to the new one (camera images, usage reports)
+DATA_PATHS=(output_usage_reports cameras)
 
-# Move the data folders back from a new version that wasn't installed or failed
-move_data_back() {
+# Move the data folders from one install to another, never over an existing one. Both
+# installs are on persistent storage. The download folder isn't: it's in /tmp, which is
+# cleared at boot (or kept in RAM), so the data never goes there.
+move_data() {
   local from="$1" to="$2" each_path
-  for each_path in "${MOVED_PATHS[@]}" ; do
+  for each_path in "${DATA_PATHS[@]}" ; do
     if [ -e "${from}/${each_path}" ] && [ ! -e "${to}/${each_path}" ] ; then
-      printf "Moving %s back to %s..." "${each_path}" "${to}"
+      printf "Moving %s to %s..." "${each_path}" "${to}"
       if mv "${from}/${each_path}" "${to}/" ; then
         printf "Done.\n"
       else
@@ -65,10 +67,8 @@ move_data_back() {
 
 error_found() {
   set_status 2
-  # The upgrade stopped the daemon, and the previous version is still installed: put back
-  # the data folders already moved into the new version, and start the daemon again
+  # The upgrade stopped the daemon, and the previous version is still installed: start it again
   if [ -n "${DAEMON_STOPPED}" ] ; then
-    move_data_back "${THIS_MYCODO_DIRECTORY}" "${CURRENT_MYCODO_DIRECTORY}"
     printf "\nStarting the Mycodo daemon again..."
     if service mycodo start ; then
       printf "Done.\n"
@@ -103,7 +103,7 @@ rollback() {
     error_found
   fi
   printf "Done.\n"
-  move_data_back "${FAILED_DIR}" "${INSTALL_PATH}"
+  move_data "${FAILED_DIR}" "${INSTALL_PATH}"
 
   # Put the service files and web server configuration back to the previous version's
   RESTORE_CMD=(/bin/bash "${INSTALL_PATH}/mycodo/scripts/upgrade_commands.sh")
@@ -297,18 +297,16 @@ runSelfUpgrade() {
     printf "Done.\n"
   fi
 
-  # Large data directories and the upgrade status file: move them
-  for each_path in output_usage_reports cameras .upgrade ; do
-    if [ -e "${CURRENT_MYCODO_DIRECTORY}/${each_path}" ] ; then
-      printf "Moving %s..." "${each_path}"
-      if ! mv "${CURRENT_MYCODO_DIRECTORY}/${each_path}" "${THIS_MYCODO_DIRECTORY}" ; then
-        printf "Failed: Error while trying to move %s.\n" "${each_path}"
-      elif [ "${each_path}" != ".upgrade" ] ; then
-        MOVED_PATHS+=("${each_path}")
-      fi
+  # The upgrade status file goes with the new version. The data folders don't go into the
+  # download folder: they move from the previous version after the swap (move_data).
+  if [ -e "${CURRENT_MYCODO_DIRECTORY}/.upgrade" ] ; then
+    printf "Moving .upgrade..."
+    if mv "${CURRENT_MYCODO_DIRECTORY}/.upgrade" "${THIS_MYCODO_DIRECTORY}" ; then
       printf "Done.\n"
+    else
+      printf "Failed: Error while trying to move .upgrade.\n"
     fi
-  done
+  fi
 
   if [ ! -d "${BACKUP_PATH}" ] ; then
     mkdir "${BACKUP_PATH}"
@@ -334,6 +332,10 @@ runSelfUpgrade() {
   printf "Done.\n"
   # The new version is installed: if stage 3 fails, rollback restores and restarts the previous one
   DAEMON_STOPPED=
+
+  # Camera images and usage reports, from the previous version (now in the backup folder).
+  # If a move fails, the folder stays in the backup.
+  move_data "${BACKUP_DIR}" "${INSTALL_PATH}"
 
   cd "${INSTALL_PATH}" || return
 
