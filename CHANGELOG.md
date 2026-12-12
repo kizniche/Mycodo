@@ -9,6 +9,7 @@
  - Anonymous statistics also send the CPU architecture, whether Mycodo runs 32-bit or 64-bit, Python version, OS release, whether Mycodo runs in Docker, and how many of each built-in module type are in use (custom modules only as a count) ([#1681](https://github.com/kizniche/Mycodo/pull/1681), [#1682](https://github.com/kizniche/Mycodo/pull/1682))
  - Use SQLite's write-ahead log for the settings database, so reading it no longer waits for a write by the web interface or daemon, and copy it with SQLite's backup function for settings exports, imports, backups and upgrades ([#1683](https://github.com/kizniche/Mycodo/pull/1683))
  - Store API keys and password reset codes hashed. An API key is shown only when it's generated, so copy it then ([#1684](https://github.com/kizniche/Mycodo/pull/1684))
+ - Prepare for Mycodo 9: upgrades stay on 8.x, and the upgrade page links to Mycodo 9 as a new install once it's released ([#1685](https://github.com/kizniche/Mycodo/pull/1685))
 
 
 ## 8.19.0 (2026.12.10)
