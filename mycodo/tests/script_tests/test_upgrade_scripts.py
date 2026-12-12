@@ -10,6 +10,7 @@ import os
 import shutil
 import sqlite3
 import subprocess
+import tempfile
 import textwrap
 from contextlib import closing
 
@@ -195,6 +196,87 @@ def test_upgrade_to_a_new_major_version_is_refused(command):
 # ---------------------------------------------------------------------------
 # Stage 2 (upgrade_install.sh)
 # ---------------------------------------------------------------------------
+
+def stage_on_opt(tmp_path, download):
+    """Run stage_on_opt with /opt in tmp_path. Returns the result and its variables."""
+    opt = tmp_path / 'opt'
+    opt.mkdir(exist_ok=True)
+    result = run(['bash', '-c', f'''
+        source {SCRIPTS}/upgrade_install.sh
+        THIS_MYCODO_DIRECTORY={download} CURRENT_MYCODO_INSTALL_DIRECTORY={opt}
+        stage_on_opt
+        echo "THIS=$THIS_MYCODO_DIRECTORY"
+        echo "STAGING=$STAGING_ON_OPT"
+    '''])
+    lines = dict(line.split('=', 1) for line in result.stdout.splitlines() if '=' in line)
+    return result, opt, lines.get('THIS'), lines.get('STAGING')
+
+
+def test_a_download_on_another_filesystem_is_staged_on_opt(tmp_path):
+    """
+    A download in a RAM-backed /tmp (Trixie) moves to /opt's filesystem before anything
+    changes, so the virtualenv copy goes to disk and moving it into place is a rename.
+    """
+    if not os.path.isdir('/dev/shm') or os.stat('/dev/shm').st_dev == os.stat(tmp_path).st_dev:
+        pytest.skip('needs /dev/shm on another filesystem than the tests')
+    with tempfile.TemporaryDirectory(dir='/dev/shm') as ram:
+        download = os.path.join(ram, 'Mycodo-8.20.0')
+        os.makedirs(os.path.join(download, 'mycodo'))
+        with open(os.path.join(download, 'version'), 'w') as f:
+            f.write('new')
+
+        result, opt, this, staging = stage_on_opt(tmp_path, download)
+
+        assert result.returncode == 0, result.stdout
+        assert this == staging == str(opt / 'Mycodo-upgrade')
+        assert (opt / 'Mycodo-upgrade' / 'version').read_text() == 'new'
+        assert not os.path.exists(download)
+
+
+def test_a_download_on_the_same_filesystem_stays(tmp_path):
+    download = tmp_path / 'tmp' / 'Mycodo-8.20.0'
+    download.mkdir(parents=True)
+    result, _, this, staging = stage_on_opt(tmp_path, download)
+    assert result.returncode == 0, result.stdout
+    assert (this, staging) == (str(download), '')
+    assert download.is_dir()
+
+
+def test_a_download_staged_on_opt_by_8_20_stays(tmp_path):
+    download = tmp_path / 'opt' / 'Mycodo-upgrade'
+    download.mkdir(parents=True)
+    result, _, this, staging = stage_on_opt(tmp_path, download)
+    assert this == staging == str(download)
+    assert download.is_dir()
+
+
+@pytest.mark.parametrize('staged', [True, False])
+def test_a_failed_upgrade_removes_its_staging_folder_on_opt(tmp_path, staged):
+    """The staging folder on /opt isn't cleared at boot like /tmp, so a failure removes it."""
+    install, staging = tmp_path / 'opt' / 'Mycodo', tmp_path / 'opt' / 'Mycodo-upgrade'
+    install.mkdir(parents=True)
+    staging.mkdir()
+    result = run(['bash', '-c', f'''
+        source {SCRIPTS}/upgrade_install.sh
+        INSTALL_PATH={install} STATUS_FILE={install}/.upgrade STAGING_ON_OPT={staging if staged else ''}
+        error_found
+    '''])
+    assert result.returncode == 1
+    assert staging.exists() is not staged
+
+
+def test_install_stages_on_opt_before_changing_anything():
+    """After the free-space check, before the fetch or any change, and cleared once installed."""
+    with open(os.path.join(SCRIPTS, 'upgrade_install.sh')) as f:
+        script = f.read()
+    upgrade = script.index('runSelfUpgrade() {')
+    staged = script.index('\n  stage_on_opt\n', upgrade)
+    assert script.index('Continuing with the upgrade', upgrade) < staged
+    for change in ('fetch-upgrade-files', 'service mycodo stop', 'cp -a "${CURRENT_MYCODO_DIRECTORY}"/env'):
+        assert staged < script.index(change, upgrade), change
+    swapped = script.index('mv "${THIS_MYCODO_DIRECTORY}" "${INSTALL_PATH}"', upgrade)
+    assert swapped < script.index('STAGING_ON_OPT=\n', swapped)
+
 
 def test_install_fetches_before_changing_anything():
     """The fetch runs before the daemon is stopped or any file is copied or moved."""

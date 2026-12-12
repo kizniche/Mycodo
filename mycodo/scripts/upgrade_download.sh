@@ -70,7 +70,9 @@ runDownloadMycodo() {
 
   fi
 
-  MYCODO_NEW_TMP_DIR="/tmp/Mycodo-${UPDATE_VERSION}"
+  # On the filesystem of /opt, not /tmp (in RAM on some systems, cleared at boot): moving the
+  # new version into place is then a rename, and the free-space check covers it
+  MYCODO_NEW_TMP_DIR="${INSTALL_DIRECTORY}/Mycodo-upgrade"
   TARBALL_FILE="mycodo-${UPDATE_VERSION}"
 
   if [ "${UPDATE_URL}" == "None" ] ; then

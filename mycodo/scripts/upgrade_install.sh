@@ -69,8 +69,37 @@ move_data() {
   done
 }
 
+# Stage the new version on the filesystem of /opt. Versions before 8.20 download it to /tmp,
+# which can be in RAM (Trixie) and is cleared at boot: the virtualenv copy could fill it,
+# and moving the new version into place would be a slow copy instead of a rename, after
+# the current version was already moved to the backup folder.
+stage_on_opt() {
+  if [ "$(basename "${THIS_MYCODO_DIRECTORY}")" == "Mycodo-upgrade" ] ; then
+    STAGING_ON_OPT="${THIS_MYCODO_DIRECTORY}"  # downloaded there (8.20 and later)
+    return
+  fi
+  if [ "$(stat -c %d "${THIS_MYCODO_DIRECTORY}")" == "$(stat -c %d "${CURRENT_MYCODO_INSTALL_DIRECTORY}")" ] ; then
+    return  # already on the same filesystem: moving it into place is a rename
+  fi
+  local staging="${CURRENT_MYCODO_INSTALL_DIRECTORY}/Mycodo-upgrade"
+  rm -rf "${staging}"
+  printf "Moving the downloaded version from %s to %s..." "${THIS_MYCODO_DIRECTORY}" "${staging}"
+  if ! mv "${THIS_MYCODO_DIRECTORY}" "${staging}" ; then
+    printf "Failed: Error while trying to move it.\n"
+    rm -rf "${staging}"
+    error_found
+  fi
+  printf "Done.\n"
+  THIS_MYCODO_DIRECTORY="${staging}"
+  STAGING_ON_OPT="${staging}"
+}
+
 error_found() {
   set_status 2
+  # The new version wasn't installed: remove its staging folder on /opt, which isn't cleared at boot
+  if [ -n "${STAGING_ON_OPT}" ] && [ -d "${STAGING_ON_OPT}" ] ; then
+    rm -rf "${STAGING_ON_OPT}"
+  fi
   # The upgrade stopped the daemon, and the previous version is still installed: start it again
   if [ -n "${DAEMON_STOPPED}" ] ; then
     printf "\nStarting the Mycodo daemon again..."
@@ -189,6 +218,8 @@ runSelfUpgrade() {
     error_found
   fi
   printf "%s MB free, about %s MB needed. Continuing with the upgrade.\n" "${FREE_MB}" "${NEEDED_MB}"
+
+  stage_on_opt
 
   # If upgrading from version 7, upgrade without wiping database
   if [[ "$MAJOR" == 7 ]] && [[ "$RELEASE_WIPE" = true ]]; then
@@ -336,6 +367,7 @@ runSelfUpgrade() {
   printf "Done.\n"
   # The new version is installed: if stage 3 fails, rollback restores and restarts the previous one
   DAEMON_STOPPED=
+  STAGING_ON_OPT=
 
   # Camera images and usage reports, from the previous version (now in the backup folder).
   # If a move fails, the folder stays in the backup.
