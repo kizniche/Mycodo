@@ -5,6 +5,7 @@ import io
 import logging
 import os
 import shutil
+import tempfile
 import time
 import zipfile
 from collections import OrderedDict
@@ -19,6 +20,7 @@ from mycodo.config import (INSTALL_DIRECTORY, PATH_ACTIONS_CUSTOM,
                            USAGE_REPORTS_PATH)
 from mycodo.databases.models import (Conversion, DeviceMeasurements,
                                      EnergyUsage, Misc, Output, OutputChannel)
+from mycodo.databases.utils import copy_database
 from mycodo.utils.database import db_retrieve_table_daemon
 from mycodo.utils.influx import (average_past_seconds,
                                  average_start_end_seconds, output_sec_on)
@@ -87,10 +89,13 @@ def create_settings_export(save_path=None):
         data = io.BytesIO()
         with zipfile.ZipFile(data, mode='w') as z:
             try:
-                z.write(SQL_DATABASE_MYCODO,
-                        os.path.basename(SQL_DATABASE_MYCODO))
-            except:
-                logger.error(f"Could not find database file {SQL_DATABASE_MYCODO}")
+                # Export a copy that includes changes still in the WAL file
+                with tempfile.TemporaryDirectory() as tmp_dir:
+                    db_copy = os.path.join(tmp_dir, os.path.basename(SQL_DATABASE_MYCODO))
+                    copy_database(SQL_DATABASE_MYCODO, db_copy)
+                    z.write(db_copy, os.path.basename(SQL_DATABASE_MYCODO))
+            except Exception as err:
+                logger.error(f"Could not export database file {SQL_DATABASE_MYCODO}: {err}")
 
             export_directories = [
                 (PATH_FUNCTIONS_CUSTOM, "custom_functions"),

@@ -56,6 +56,7 @@ Options:
                                 Ex.: '/var/Mycodo-backups/Mycodo-backup-2018-03-11_21-19-15-5.6.4/'
   compile-mycodo-wrapper        Compile mycodo_wrapper.c
   compile-translations          Compile language translations for web interface
+  copy-databases [from] [to]    Copy the SQLite databases in folder [from] to folder [to], while in use
   create-files-directories      Create required directories
   create-symlinks               Create required symlinks
   create-user                   Create 'mycodo' user and add to appropriate groups
@@ -138,6 +139,26 @@ case "${1:-''}" in
         printf "\n#### Compiling Translations\n"
         cd "${MYCODO_PATH}"/mycodo || return
         "${MYCODO_PATH}"/env/bin/pybabel compile -d mycodo_flask/translations
+    ;;
+    'copy-databases')
+        # SQLite's backup function makes a consistent copy that includes changes still in the
+        # WAL file, which copying the database file alone would miss, while Mycodo keeps
+        # writing to the database. Without the sqlite3 command, copy the files.
+        for each_db in "$2"/*.db; do
+            [[ -e "${each_db}" ]] || continue
+            destination="$3/$(basename "${each_db}")"
+            rm -f "${destination}" "${destination}-wal" "${destination}-shm"
+            if command -v sqlite3 > /dev/null; then
+                sqlite3 -cmd ".timeout 10000" "${each_db}" ".backup '${destination}'" || exit 1
+                chown --reference="${each_db}" "${destination}" || exit 1
+                chmod --reference="${each_db}" "${destination}" || exit 1
+            else
+                cp -p "${each_db}" "${destination}" || exit 1
+                if [[ -e "${each_db}-wal" ]]; then
+                    cp -p "${each_db}-wal" "${destination}-wal" || exit 1
+                fi
+            fi
+        done
     ;;
     'create-files-directories')
         printf "\n#### Creating files and directories\n"

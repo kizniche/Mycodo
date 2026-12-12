@@ -52,7 +52,7 @@ from mycodo.controllers.controller_trigger import TriggerController
 from mycodo.controllers.controller_widget import WidgetController
 from mycodo.databases.models import (PID, Camera, Conditional,
                                      CustomController, Input, Misc, Trigger)
-from mycodo.databases.utils import session_scope
+from mycodo.databases.utils import enable_wal, session_scope
 from mycodo.devices.camera import camera_record
 from mycodo.utils.actions import (get_condition_value,
                                   get_condition_value_dict,
@@ -1425,6 +1425,8 @@ if __name__ == '__main__':
 
     # Parse commandline arguments
     args = parse_args()
+
+    enable_wal(MYCODO_DB_PATH)
 
     debug = False
     misc = db_retrieve_table_daemon(Misc, entry='first')

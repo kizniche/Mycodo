@@ -19,7 +19,7 @@ from wtforms.validators import ValidationError
 
 from mycodo.config import INSTALL_DIRECTORY, LANGUAGES, ProdConfig
 from mycodo.databases.models import Misc, User, Widget, populate_db
-from mycodo.databases.utils import session_scope
+from mycodo.databases.utils import enable_wal, session_scope
 from mycodo.mycodo_flask import (routes_admin, routes_authentication,
                                  routes_dashboard, routes_function,
                                  routes_general, routes_input, routes_method,
@@ -133,6 +133,8 @@ def register_extensions(app):
     # Check user option to force all web connections to use SSL
     # Fail if the URI is empty (pytest is running)
     if app.config['SQLALCHEMY_DATABASE_URI'] != 'sqlite://':
+        enable_wal(app.config['SQLALCHEMY_DATABASE_URI'])
+
         with session_scope(app.config['SQLALCHEMY_DATABASE_URI']) as new_session:
             misc = new_session.query(Misc).first()
             if misc:

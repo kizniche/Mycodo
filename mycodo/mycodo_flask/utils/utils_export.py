@@ -21,6 +21,7 @@ from mycodo.config import (ALEMBIC_VERSION, DATABASE_NAME, DOCKER_CONTAINER, IMP
                            PATH_USER_SCRIPTS, PATH_WIDGETS_CUSTOM,
                            SQL_DATABASE_MYCODO, DATABASE_PATH)
 from mycodo.config_translations import TRANSLATIONS
+from mycodo.databases.utils import copy_database, replace_database
 from mycodo.mycodo_flask.utils.utils_general import (flash_form_errors,
                                                      flash_success_errors)
 from mycodo.scripts.measurement_db import get_influxdb_info
@@ -296,12 +297,14 @@ def import_settings(form):
                 backup_name = f"{SQL_DATABASE_MYCODO}.backup_{datetime.datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}"
                 full_path_backup = os.path.join(DATABASE_PATH, backup_name)
 
+                # Copy instead of moving files: the web interface keeps its connections to
+                # mycodo.db, and a moved database would be read with the old WAL file
                 append_to_log(IMPORT_LOG_FILE,
-                              f"\n\n[{datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] Renaming {SQL_DATABASE_MYCODO} to {full_path_backup}")
-                os.rename(SQL_DATABASE_MYCODO, full_path_backup)  # rename current database to backup name
+                              f"\n\n[{datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] Copying {SQL_DATABASE_MYCODO} to {full_path_backup}")
+                copy_database(SQL_DATABASE_MYCODO, full_path_backup)
                 append_to_log(IMPORT_LOG_FILE,
-                              f"\n\n[{datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] Moving {imported_database} to {SQL_DATABASE_MYCODO}")
-                shutil.move(imported_database, SQL_DATABASE_MYCODO)  # move unzipped database to Mycodo
+                              f"\n\n[{datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] Replacing the contents of {SQL_DATABASE_MYCODO} with {imported_database}")
+                replace_database(imported_database, SQL_DATABASE_MYCODO)
 
                 delete_directories = [
                     PATH_FUNCTIONS_CUSTOM,

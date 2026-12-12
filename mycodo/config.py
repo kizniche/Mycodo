@@ -47,6 +47,10 @@ try:
 except:
     MYCODO_DB_PATH = f'sqlite:///{SQL_DATABASE_MYCODO}'
 
+# Seconds a SQLite connection waits for another connection's write to finish
+# before failing with "database is locked" (Python's default is 5)
+SQLITE_BUSY_TIMEOUT = 10
+
 # Misc paths
 PATH_1WIRE = '/sys/bus/w1/devices/'
 PATH_CONTROLLERS = os.path.join(INSTALL_DIRECTORY, 'mycodo/controllers')
@@ -554,6 +558,8 @@ except:
 class ProdConfig(object):
     """Production Configuration."""
     SQLALCHEMY_DATABASE_URI = MYCODO_DB_PATH
+    SQLALCHEMY_ENGINE_OPTIONS = (
+        {'connect_args': {'timeout': SQLITE_BUSY_TIMEOUT}} if MYCODO_DB_PATH.startswith('sqlite') else {})
     SQLALCHEMY_TRACK_MODIFICATIONS = False
 
     FLASK_PROFILER = {

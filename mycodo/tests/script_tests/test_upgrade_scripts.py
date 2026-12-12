@@ -8,8 +8,10 @@ upgrade commands. CI runs them in the scripts job with sudo.
 """
 import os
 import shutil
+import sqlite3
 import subprocess
 import textwrap
+from contextlib import closing
 
 import pytest
 
@@ -139,6 +141,46 @@ def test_fetch_failure_names_the_source(fetch, apt_fails, pip_fails, message):
 
     assert result.returncode == 1
     assert message in result.stdout
+
+
+# ---------------------------------------------------------------------------
+# Copying the databases in use, for upgrades and backups (copy-databases)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize('copy_with', ['sqlite3', 'cp'])
+def test_copy_databases_includes_changes_still_in_the_wal(tmp_path, copy_with):
+    current, new = tmp_path / 'current', tmp_path / 'new'
+    current.mkdir()
+    new.mkdir()
+    env = dict(os.environ)
+    if copy_with == 'sqlite3':
+        if not shutil.which('sqlite3'):
+            pytest.skip('the sqlite3 command is not installed')
+    else:
+        # A PATH without the sqlite3 command
+        bin_dir = tmp_path / 'bin'
+        bin_dir.mkdir()
+        for command in ('basename', 'chmod', 'chown', 'cp', 'dirname', 'rm'):
+            os.symlink(shutil.which(command), bin_dir / command)
+        env['PATH'] = str(bin_dir)
+    in_use = sqlite3.connect(current / 'mycodo.db')  # the web interface keeps running
+    in_use.execute('PRAGMA journal_mode=WAL')
+    in_use.execute('CREATE TABLE t (x TEXT)')
+    in_use.execute("INSERT INTO t VALUES ('in the WAL')")
+    in_use.commit()
+    assert (current / 'mycodo.db-wal').stat().st_size > 0
+    os.chown(current / 'mycodo.db', 1000, 1000)  # like the mycodo user's
+    os.chmod(current / 'mycodo.db', 0o664)
+
+    result = run(['/bin/bash', os.path.join(SCRIPTS, 'upgrade_commands.sh'), 'copy-databases',
+                  str(current), str(new)], env=env)
+    in_use.close()
+
+    assert result.returncode == 0, result.stdout
+    with closing(sqlite3.connect(new / 'mycodo.db')) as conn:
+        assert conn.execute('SELECT x FROM t').fetchall() == [('in the WAL',)]
+    copied = os.stat(new / 'mycodo.db')
+    assert (copied.st_uid, copied.st_gid, copied.st_mode & 0o777) == (1000, 1000, 0o664)
 
 
 # ---------------------------------------------------------------------------
