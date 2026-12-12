@@ -104,6 +104,6 @@ if __name__ == "__main__":
                     if 'input_library' in each_data and each_data['input_library']:
                         name_str += " ({})".format(each_data['input_library'])
 
-                out_file.write(f"### [{name_str}](/Mycodo/Supported-Inputs/#{safe_link(name_str)})\n")
+                out_file.write(f"### [{name_str}](Supported-Inputs.md#{safe_link(name_str)})\n")
 
                 out_file.write("\n")

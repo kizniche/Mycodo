@@ -1,6 +1,6 @@
 {% extends "layout.html" %}
 {% set active_page = "info" %}
-{% set help_page = ["https://kizniche.github.io/Mycodo/System-Information/", _('System Information')] %}
+{% set help_page = ["https://kizniche.github.io/Mycodo/8/System-Information/", _('System Information')] %}
 
 {% block title %} - {{_('System Information')}}{% endblock %}
 {% block head %}
@@ -27,12 +27,12 @@
         <br>{{_('Python Version')}}: <span style="color: #4E9258; font-weight: bold;">{{python_version}}</span>
         <br>{{_('Database Version')}}:&nbsp;
         {%- if database_version == correct_database_version -%}<span style="color: #4E9258; font-weight: bold;">{{database_version}}</span>
-            {%- else -%}<span style="color: #F70D1A; font-weight: bold;">{{database_version}}</span> (Incorrect Version. Should be {{correct_database_version}}) <a href="https://kizniche.github.io/Mycodo/Troubleshooting/#incorrect-database-version"><span style="font-size: 16px" class="fas fa-question-circle"></span></a>
+            {%- else -%}<span style="color: #F70D1A; font-weight: bold;">{{database_version}}</span> (Incorrect Version. Should be {{correct_database_version}}) <a href="https://kizniche.github.io/Mycodo/8/Troubleshooting/#incorrect-database-version"><span style="font-size: 16px" class="fas fa-question-circle"></span></a>
             {%- endif -%}
         <br>{{_('Database URL')}}: <span class="hide" style="font-weight: bold;">{{database_url}}</span>
         <br>{{_('Daemon Status')}}:&nbsp
         {%- if daemon_status == "alive" %}<span style="color: #4E9258; font-weight: bold;">{{_('Running')}}</span>
-        {%- else %}<span style="color: #F70D1A; font-weight: bold;">{{_('Not Running')}}</span> <a href="https://kizniche.github.io/Mycodo/Troubleshooting/#daemon-not-running"><span style="font-size: 16px" class="fas fa-question-circle"></span></a>
+        {%- else %}<span style="color: #F70D1A; font-weight: bold;">{{_('Not Running')}}</span> <a href="https://kizniche.github.io/Mycodo/8/Troubleshooting/#daemon-not-running"><span style="font-size: 16px" class="fas fa-question-circle"></span></a>
         {% endif %}
         {% if daemon_up %}
           <br>{{_('Daemon RAM Usage')}}: <span style="color: #4E9258; font-weight: bold;">{{ram_use_daemon}} MB</span>

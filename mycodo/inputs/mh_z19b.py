@@ -161,7 +161,7 @@ class InputModule(AbstractInput):
     def get_measurement(self):
         """Gets the MH-Z19's CO2 concentration in ppmv."""
         if not self.ser:
-            self.logger.error("Error 101: Device not set up. See https://kizniche.github.io/Mycodo/Error-Codes#error-101 for more info.")
+            self.logger.error("Error 101: Device not set up. See https://kizniche.github.io/Mycodo/8/Error-Codes#error-101 for more info.")
             return
 
         self.return_dict = copy.deepcopy(measurements_dict)

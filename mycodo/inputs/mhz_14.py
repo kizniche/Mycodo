@@ -268,7 +268,7 @@ class InputModule(AbstractInput):
         if not self.ser and not self.gpio:
             self.logger.error(
                 "Error 101: Device not set up. "
-                "See https://kizniche.github.io/Mycodo/Error-Codes#error-101 for more info.")
+                "See https://kizniche.github.io/Mycodo/8/Error-Codes#error-101 for more info.")
             return
 
         self.return_dict = copy.deepcopy(measurements_dict)
@@ -300,7 +300,7 @@ class InputModule(AbstractInput):
             else:
                 self.logger.error(
                     "Error 101: Device not set up. "
-                    "See https://kizniche.github.io/Mycodo/Error-Codes#error-101 for more info.")
+                    "See https://kizniche.github.io/Mycodo/8/Error-Codes#error-101 for more info.")
                 return None
         except:
             self.logger.exception("read_co2()")

@@ -17,6 +17,7 @@
  - Store API keys and password reset codes hashed. An API key is shown only when it's generated, so copy it then ([#1684](https://github.com/kizniche/Mycodo/pull/1684))
  - Prepare for Mycodo 9: upgrades stay on 8.x, and the upgrade page links to Mycodo 9 as a new install once it's released ([#1685](https://github.com/kizniche/Mycodo/pull/1685))
  - The Upgrade page explains what happens during an upgrade and what to do if one fails ([#1685](https://github.com/kizniche/Mycodo/pull/1685))
+ - Publish the manual in a folder for each major version (https://kizniche.github.io/Mycodo/8/) with a version menu: the main address opens the newest stable version, and 8.x links to its own manual ([#1689](https://github.com/kizniche/Mycodo/pull/1689))
 
 
 ## 8.19.0 (2026.12.10)

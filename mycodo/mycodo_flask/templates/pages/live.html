@@ -1,6 +1,6 @@
 {% extends "layout.html" %}
 {% set active_page = "live" %}
-{% set help_page = ["https://kizniche.github.io/Mycodo/Data-Viewing/#live-measurements", _('Live Measurements')] %}
+{% set help_page = ["https://kizniche.github.io/Mycodo/8/Data-Viewing/#live-measurements", _('Live Measurements')] %}
 
 {% block title %} - {{_('Live Measurements')}}{% endblock %}
 
@@ -86,7 +86,7 @@
 
     {%- if not activated_inputs and not activated_functions -%}
     <div>
-      {{_('No Inputs/Functions Activated')}}. <a href="/input">Click here</a> to go to the Input page. Read the <a href="https://kizniche.github.io/Mycodo">Manual</a> to become more familiar with the system and configuration options.
+      {{_('No Inputs/Functions Activated')}}. <a href="/input">Click here</a> to go to the Input page. Read the <a href="https://kizniche.github.io/Mycodo/8/">Manual</a> to become more familiar with the system and configuration options.
     </div>
     {%- endif -%}
 

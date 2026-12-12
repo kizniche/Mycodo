@@ -193,13 +193,13 @@ class OutputModule(AbstractOutput):
     def output_switch(self, state, output_type=None, amount=None, output_channel=None):
         if not self.is_setup():
             msg = "Error 101: Device not set up. " \
-                  "See https://kizniche.github.io/Mycodo/Error-Codes#error-101 for more info."
+                  "See https://kizniche.github.io/Mycodo/8/Error-Codes#error-101 for more info."
             self.logger.error(msg)
             return msg
 
         if not self.is_setup(channel=output_channel):
             msg = f"Error 101: Output channel {output_channel} not set up, cannot turn it on or off. " \
-                  "See https://kizniche.github.io/Mycodo/Error-Codes#error-101 for more info."
+                  "See https://kizniche.github.io/Mycodo/8/Error-Codes#error-101 for more info."
             self.logger.error(msg)
             return msg
 

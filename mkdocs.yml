@@ -93,4 +93,7 @@ nav:
   - Troubleshooting.md
 
 extra:
-  version: 8.19.0
+  # Each major version is published in its own folder (/8/, /9/) by
+  # mycodo/scripts/deploy_docs.py, with a menu to switch between them
+  version:
+    provider: mike
