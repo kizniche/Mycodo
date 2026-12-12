@@ -412,17 +412,24 @@ def send_anonymous_stats(start_time):
                                                     each_key,
                                                     each_value)
 
-        # Typed fields, one point each: install details and module types in use
-        formatted_stat_dict.append({
-            "measurement": "install_details",
-            "tags": {"anonymous_id": new_stats_dict['id']},
-            "fields": get_install_details()})
-        module_counts = get_module_counts()
-        if module_counts:
+        # Typed fields, one point each: install details and module types in use.
+        # Each is left out on its own if it fails, so the other statistics are still sent.
+        try:
             formatted_stat_dict.append({
-                "measurement": "module_counts",
+                "measurement": "install_details",
                 "tags": {"anonymous_id": new_stats_dict['id']},
-                "fields": module_counts})
+                "fields": get_install_details()})
+        except Exception:
+            logger.exception("Statistics: could not get the install details")
+        try:
+            module_counts = get_module_counts()
+            if module_counts:
+                formatted_stat_dict.append({
+                    "measurement": "module_counts",
+                    "tags": {"anonymous_id": new_stats_dict['id']},
+                    "fields": module_counts})
+        except Exception:
+            logger.exception("Statistics: could not count the module types in use")
 
         # Send stats to secure, remote influxdb server (only write permission)
         write_stats(formatted_stat_dict)
