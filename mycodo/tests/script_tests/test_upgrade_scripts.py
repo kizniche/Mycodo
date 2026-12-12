@@ -278,6 +278,15 @@ def test_install_stages_on_opt_before_changing_anything():
     assert swapped < script.index('STAGING_ON_OPT=\n', swapped)
 
 
+def test_a_failed_check_removes_a_download_on_opt():
+    """A version downloaded to /opt/Mycodo-upgrade (8.20) is removed if a pre-upgrade check fails."""
+    with open(os.path.join(SCRIPTS, 'upgrade_install.sh')) as f:
+        script = f.read()
+    upgrade = script.index('runSelfUpgrade() {')
+    marked = script.index('    STAGING_ON_OPT="${THIS_MYCODO_DIRECTORY}"\n', upgrade)
+    assert marked < script.index('Checking Python version', upgrade)
+
+
 def test_install_fetches_before_changing_anything():
     """The fetch runs before the daemon is stopped or any file is copied or moved."""
     with open(os.path.join(SCRIPTS, 'upgrade_install.sh')) as f:

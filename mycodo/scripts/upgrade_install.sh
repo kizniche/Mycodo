@@ -166,6 +166,11 @@ runSelfUpgrade() {
     exit 1
   fi
 
+  # Downloaded to /opt/Mycodo-upgrade (8.20 and later): a failed pre-upgrade check removes it too
+  if [ "$(basename "${THIS_MYCODO_DIRECTORY}")" == "Mycodo-upgrade" ] ; then
+    STAGING_ON_OPT="${THIS_MYCODO_DIRECTORY}"
+  fi
+
   if [ -d "${CURRENT_MYCODO_DIRECTORY}" ] ; then
     printf "Found currently-installed version of Mycodo. Checking version...\n"
     CURRENT_VERSION=$("${CURRENT_MYCODO_INSTALL_DIRECTORY}"/Mycodo/env/bin/python3 "${CURRENT_MYCODO_INSTALL_DIRECTORY}"/Mycodo/mycodo/utils/github_release_info.py -c 2>&1)
