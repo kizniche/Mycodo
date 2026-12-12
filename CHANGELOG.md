@@ -3,7 +3,7 @@
 ### Bugfixes
 
  - Fix values from measurement URLs being inserted into InfluxDB queries unescaped ([#1684](https://github.com/kizniche/Mycodo/pull/1684))
- - Fix a failed upgrade leaving the daemon stopped when it failed before the new version was installed ([#1685](https://github.com/kizniche/Mycodo/pull/1685))
+ - Fix a failed upgrade leaving the daemon stopped, and camera images and output usage reports outside the installed version ([#1685](https://github.com/kizniche/Mycodo/pull/1685))
 
 ### Miscellaneous
 
