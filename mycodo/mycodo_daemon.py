@@ -251,21 +251,30 @@ class DaemonController:
                 self.controller_locks[cont_id] = threading.RLock()
             return self.controller_locks[cont_id]
 
-    def controller_activate(self, cont_id):
+    def controller_activate(self, cont_id, startup=False):
         """
         Activate currently-inactive controller
+
+        If it doesn't start, or its previous thread is still stopping, it's set inactive in the
+        database again (the web interface sets it active first), so the web interface shows what
+        runs. Not at daemon startup: a controller that fails then (for example a sensor that
+        isn't ready yet at boot) stays active and is tried again at the next start.
 
         :return: 0 for success, 1 for fail, with success or error message
         :rtype: int, str
 
         :param cont_id: Unique ID for controller
         :type cont_id: str
+        :param startup: True when the daemon starts its active controllers
+        :type startup: bool
         """
         cont_type = self.determine_controller_type(cont_id)
         if cont_type not in CONTROLLER_TYPES:
             message = f"Controller with ID {cont_id} not found."
             self.logger.error(message)
             return 1, message
+
+        controller_table, controller_class = CONTROLLER_TYPES[cont_type]
 
         with self.controller_lock(cont_id):
             # Check whether a thread for this controller still exists, rather
@@ -277,13 +286,14 @@ class DaemonController:
                 if existing.stop_requested.is_set():
                     message = f"Cannot activate {cont_type} controller with ID {cont_id}: " \
                               "It's still stopping. Try again shortly."
+                    # Nothing runs once it has stopped
+                    if not startup:
+                        self.set_inactive(controller_table, cont_id)
                 else:
                     message = f"Cannot activate {cont_type} controller with ID {cont_id}: " \
                               "It's already active."
                 self.logger.warning(message)
                 return 1, message
-
-            controller_table, controller_class = CONTROLLER_TYPES[cont_type]
 
             with session_scope(MYCODO_DB_PATH) as new_session:
                 mod_cont = new_session.query(controller_table).filter(
@@ -309,17 +319,31 @@ class DaemonController:
                           f"{CONTROLLER_READY_TIMEOUT_SEC} seconds and was told to stop. " \
                           "Check the daemon log for errors."
                 self.logger.error(message)
+                if not startup:
+                    self.set_inactive(controller_table, cont_id)
                 return 1, message
 
             if not controller.is_running():
                 message = f"{cont_type} controller with ID {cont_id} failed to start. " \
                           "Check the daemon log for errors."
                 self.logger.error(message)
+                if not startup:
+                    self.set_inactive(controller_table, cont_id)
                 return 1, message
 
         message = f"{cont_type} controller with ID {cont_id} activated."
         self.logger.debug(message)
         return 0, message
+
+    @staticmethod
+    def set_inactive(controller_table, cont_id):
+        """Set a controller inactive in the database, after it didn't start."""
+        with session_scope(MYCODO_DB_PATH) as new_session:
+            mod_cont = new_session.query(controller_table).filter(
+                controller_table.unique_id == cont_id).first()
+            if mod_cont:
+                mod_cont.is_activated = False
+                new_session.commit()
 
     def controller_deactivate(self, cont_id):
         """
@@ -914,7 +938,7 @@ class DaemonController:
             for each_entry in db_tables[each_controller]:
                 if each_entry.is_activated:
                     try:
-                        self.controller_activate(each_entry.unique_id)
+                        self.controller_activate(each_entry.unique_id, startup=True)
                     except Exception as except_msg:
                         # Log and continue, so one controller that fails to
                         # start doesn't stop the rest from starting

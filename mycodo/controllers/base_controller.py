@@ -106,7 +106,9 @@ class AbstractController(AbstractBaseController):
             dur = (timeit.default_timer() - self.thread_startup_timer) * 1000
             self.logger.info(f"Activated in {dur:.1f} ms")
 
-            while self.running:
+            # Also check stop_requested: a stop that runs while mark_ready() sets running
+            # could leave running True
+            while self.running and not self.stop_requested.is_set():
                 try:
                     self.loop()
                 except Pyro5.errors.TimeoutError:

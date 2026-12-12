@@ -28,12 +28,8 @@ import time
 
 from mycodo.config import MYCODO_DB_PATH
 from mycodo.controllers.base_controller import AbstractController
-from mycodo.databases.models import CustomController
-from mycodo.databases.models import Input
 from mycodo.databases.models import Misc
-from mycodo.databases.models import Output
 from mycodo.databases.models import OutputChannel
-from mycodo.databases.models import PID
 from mycodo.databases.models import SMTP
 from mycodo.databases.models import Trigger
 from mycodo.databases.utils import session_scope
@@ -331,14 +327,8 @@ class TriggerController(AbstractController, threading.Thread):
 
     def check_triggers(self):
         """
-        Check if any Triggers are activated and
-        execute their actions if so.
-
-        For example, if measured temperature is above 30C, notify me@gmail.com
-
-        "if measured temperature is above 30C" is the Trigger to check.
-        "notify me@gmail.com" is the Trigger Action to execute if the
-        Trigger is True.
+        Execute the Actions of this timer Trigger (Daily Time Point/Span,
+        Duration, Sunrise/Sunset). loop() calls this when the timer is due.
         """
         now = time.time()
         timestamp = datetime.datetime.fromtimestamp(now).strftime(
@@ -348,43 +338,13 @@ class TriggerController(AbstractController, threading.Thread):
         trigger = db_retrieve_table_daemon(
             Trigger, unique_id=self.unique_id, entry='first')
 
-        device_id = trigger.measurement.split(',')[0]
-
-        device = None
-
-        input_dev = db_retrieve_table_daemon(
-            Input, unique_id=device_id, entry='first')
-        if input_dev:
-            device = input_dev
-
-        function = db_retrieve_table_daemon(
-            CustomController, unique_id=device_id, entry='first')
-        if function:
-            device = CustomController
-
-        output = db_retrieve_table_daemon(
-            Output, unique_id=device_id, entry='first')
-        if output:
-            device = output
-
-        pid = db_retrieve_table_daemon(
-            PID, unique_id=device_id, entry='first')
-        if pid:
-            device = pid
-
-        if not device:
-            message += " Error: Controller not Input, Function, Output, or PID"
-            self.logger.error(message)
-            return
-
         # Calculate the sunrise/sunset times and find the next time this trigger should trigger
-        elif trigger.trigger_type == 'trigger_sunrise_sunset':
+        if trigger.trigger_type == 'trigger_sunrise_sunset':
             # Since the check time is the trigger time, we will only calculate and set the next trigger time
             self.timer_period = suntime_calculate_next_sunrise_sunset_epoch(
                 trigger.latitude, trigger.longitude, trigger.date_offset_days,
                 trigger.time_offset_minutes, trigger.rise_or_set)
 
-        # If the code hasn't returned by now, action should be executed
         actions = parse_action_information()
         trigger_controller_actions(
             actions,
