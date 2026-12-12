@@ -239,3 +239,50 @@ def test_slow_stop_keeps_tracking_thread(daemon):
     assert status == 1
     assert "still stopping" in message
     assert len(FakeController.instances) == 1
+
+
+@pytest.mark.parametrize('failure', ['error', 'timeout'])
+@pytest.mark.parametrize('startup', [False, True])
+def test_failed_activation_is_set_inactive_except_at_startup(daemon, failure, startup):
+    """
+    The web interface shows what runs: a controller that doesn't start is set inactive
+    again. At daemon startup it stays active, so it's tried again at the next start.
+    """
+    if failure == 'error':
+        FakeController.init_error = True
+    else:
+        FakeController.init_delay = 2  # Longer than the 1 second timeout in the fixture
+
+    with patch.object(daemon, 'set_inactive') as set_inactive:
+        status, _ = daemon.controller_activate(CONT_ID, startup=startup)
+
+    assert status == 1
+    assert set_inactive.called is not startup
+
+
+def test_started_controller_stays_active(daemon):
+    with patch.object(daemon, 'set_inactive') as set_inactive:
+        assert daemon.controller_activate(CONT_ID)[0] == 0
+    set_inactive.assert_not_called()
+
+
+def test_stop_while_marking_ready_never_loops():
+    """
+    A stop that runs completely between mark_ready() checking stop_requested and setting
+    running (possible at daemon shutdown) leaves running True: the loop must still not run.
+    """
+    class StoppedWhileMarkingReady(FakeController):
+        def initialize_variables(self):
+            self.stop_requested.set()
+            self.running = True  # what mark_ready() sets after its check
+            self.ready.set()
+
+    FakeController.instances = []
+    controller = StoppedWhileMarkingReady(threading.Event(), CONT_ID)
+    controller.start()
+    controller.join(timeout=5)
+    alive = controller.is_alive()
+    controller.running = False  # end it, if the loop did run
+
+    assert not alive
+    assert controller.loop_count == 0
