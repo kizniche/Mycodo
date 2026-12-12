@@ -8,6 +8,7 @@
  - Fix upgrades on systems where /tmp is in RAM, such as Trixie: the new version is now prepared on the same disk as Mycodo, so the upgrade can't run out of memory or leave a partial install after a power cut ([#1687](https://github.com/kizniche/Mycodo/pull/1687))
  - Fix a controller activated from the web interface staying active when it didn't start ([#1687](https://github.com/kizniche/Mycodo/pull/1687))
  - Fix timer Triggers (Daily Time Point, Daily Time Span, Duration, Sunrise/Sunset) not running their Actions when there are no Inputs, Functions, Outputs or PIDs ([#1687](https://github.com/kizniche/Mycodo/pull/1687))
+ - Fix an error every PID or Trigger period when its Duration Method has a repeat but no steps with a duration: the method now ends, with a warning in the log ([#1680](https://github.com/kizniche/Mycodo/pull/1680))
 
 ### Miscellaneous
 
