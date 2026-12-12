@@ -2,7 +2,7 @@
 
 ### Miscellaneous
 
- - Anonymous statistics also send the CPU architecture, Python version, OS release, whether Mycodo runs in Docker, and how many of each built-in module type are in use (custom modules only as a count) ([#1681](https://github.com/kizniche/Mycodo/pull/1681))
+ - Anonymous statistics also send the CPU architecture, whether Mycodo runs 32-bit or 64-bit, Python version, OS release, whether Mycodo runs in Docker, and how many of each built-in module type are in use (custom modules only as a count) ([#1681](https://github.com/kizniche/Mycodo/pull/1681), [#1682](https://github.com/kizniche/Mycodo/pull/1682))
 
 
 ## 8.19.0 (2026.12.10)
