@@ -34,9 +34,9 @@ Support
 Documentation
 ~~~~~~~~~~~~~
 
-`Mycodo Manual <https://kizniche.github.io/Mycodo>`__
+`Mycodo Manual <https://kizniche.github.io/Mycodo/8/>`__
 
-`Mycodo API <https://kizniche.github.io/Mycodo/mycodo-api.html>`__ (Version: v1)
+`Mycodo API <https://kizniche.github.io/Mycodo/8/mycodo-api.html>`__ (Version: v1)
 
 `Mycodo Wiki <https://github.com/kizniche/Mycodo/wiki>`__
 
@@ -64,18 +64,18 @@ I have always made Mycodo free and I don't intend on changing that. However, if 
 Features
 --------
 
--  `Inputs <https://kizniche.github.io/Mycodo/Inputs/>`__ that record measurements from sensors, GPIO pin states, analog-to-digital converters, and more (or create your own `Custom Inputs <https://kizniche.github.io/Mycodo/Inputs/#custom-inputs>`__). See all `Supported Inputs <https://kizniche.github.io/Mycodo/Supported-Inputs-By-Measurement/>`__.
--  `Outputs <https://kizniche.github.io/Mycodo/Outputs/>`__ that perform actions such as switching GPIO pins high/low, generating PWM signals, executing shell scripts and Python code, and more (or create your own `Custom Outputs <https://kizniche.github.io/Mycodo/Outputs/#custom-outputs>`__). See all `Supported Outputs <https://kizniche.github.io/Mycodo/Supported-Outputs/>`__.
--  `Functions <https://kizniche.github.io/Mycodo/Functions/>`__ that perform tasks, such as coupling Inputs and Outputs in interesting ways, such as `PID <https://kizniche.github.io/Mycodo/Functions/#pid-controller>`__, `Conditional <https://kizniche.github.io/Mycodo/Functions/#conditional>`__, `Trigger <https://kizniche.github.io/Mycodo/Functions/#trigger>`__, to name a few (or create your own `Custom Functions <https://kizniche.github.io/Mycodo/Functions/#custom-functions>`__). See all `Supported Functions <https://kizniche.github.io/Mycodo/Supported-Functions/>`__.
--  `Web Interface <https://kizniche.github.io/Mycodo/About/#web-interface>`__ for securely accessing Mycodo using a web browser on your local network or anywhere in the world with an internet connection, to view and configure the system, which includes several light and dark themes.
--  `Dashboards <https://kizniche.github.io/Mycodo/Data-Viewing/#dashboard>`__ that display configurable widgets, including interactive live and historical graphs, gauges, output state indicators, measurements, and more (or create your own `Custom Widgets <https://kizniche.github.io/Mycodo/Widgets/#custom-widgets>`__). See all `Supported Widgets <https://kizniche.github.io/Mycodo/Supported-Widgets/>`__.
--  `Alert Notifications <https://kizniche.github.io/Mycodo/Alerts/>`__ to send emails when measurements reach or exceed user-specified thresholds, important for knowing immediately when issues arise.
--  `Setpoint Tracking <https://kizniche.github.io/Mycodo/Methods/>`__ for changing a PID controller setpoint over time, for use with things like terrariums, reflow ovens, thermal cyclers, sous-vide cooking, and more.
--  `Notes <https://kizniche.github.io/Mycodo/Notes/>`__ to record events, alerts, and other important points in time, which can be overlaid on graphs to visualize events with your measurement data.
--  `Cameras <https://kizniche.github.io/Mycodo/Camera/>`__ for remote live streaming, image capture, and time-lapse photography.
--  `Energy Usage Measurement <https://kizniche.github.io/Mycodo/Energy-Usage/>`__ for calculating and tracking power consumption and cost over time.
--  `Upgrade System <https://kizniche.github.io/Mycodo/Upgrade-Backup-Restore/>`__ to easily upgrade the Mycodo system to the latest release to get the newest features or restore to a previously-backed up version.
--  `Translations <https://kizniche.github.io/Mycodo/Translations/>`__ that enable the web interface to be presented in different `Languages <https://github.com/kizniche/Mycodo#features>`__.
+-  `Inputs <https://kizniche.github.io/Mycodo/8/Inputs/>`__ that record measurements from sensors, GPIO pin states, analog-to-digital converters, and more (or create your own `Custom Inputs <https://kizniche.github.io/Mycodo/8/Inputs/#custom-inputs>`__). See all `Supported Inputs <https://kizniche.github.io/Mycodo/8/Supported-Inputs-By-Measurement/>`__.
+-  `Outputs <https://kizniche.github.io/Mycodo/8/Outputs/>`__ that perform actions such as switching GPIO pins high/low, generating PWM signals, executing shell scripts and Python code, and more (or create your own `Custom Outputs <https://kizniche.github.io/Mycodo/8/Outputs/#custom-outputs>`__). See all `Supported Outputs <https://kizniche.github.io/Mycodo/8/Supported-Outputs/>`__.
+-  `Functions <https://kizniche.github.io/Mycodo/8/Functions/>`__ that perform tasks, such as coupling Inputs and Outputs in interesting ways, such as `PID <https://kizniche.github.io/Mycodo/8/Functions/#pid-controller>`__, `Conditional <https://kizniche.github.io/Mycodo/8/Functions/#conditional>`__, `Trigger <https://kizniche.github.io/Mycodo/8/Functions/#trigger>`__, to name a few (or create your own `Custom Functions <https://kizniche.github.io/Mycodo/8/Functions/#custom-functions>`__). See all `Supported Functions <https://kizniche.github.io/Mycodo/8/Supported-Functions/>`__.
+-  `Web Interface <https://kizniche.github.io/Mycodo/8/About/#web-interface>`__ for securely accessing Mycodo using a web browser on your local network or anywhere in the world with an internet connection, to view and configure the system, which includes several light and dark themes.
+-  `Dashboards <https://kizniche.github.io/Mycodo/8/Data-Viewing/#dashboard>`__ that display configurable widgets, including interactive live and historical graphs, gauges, output state indicators, measurements, and more (or create your own `Custom Widgets <https://kizniche.github.io/Mycodo/8/Data-Viewing/#custom-widgets>`__). See all `Supported Widgets <https://kizniche.github.io/Mycodo/8/Supported-Widgets/>`__.
+-  `Alert Notifications <https://kizniche.github.io/Mycodo/8/Alerts/>`__ to send emails when measurements reach or exceed user-specified thresholds, important for knowing immediately when issues arise.
+-  `Setpoint Tracking <https://kizniche.github.io/Mycodo/8/Methods/>`__ for changing a PID controller setpoint over time, for use with things like terrariums, reflow ovens, thermal cyclers, sous-vide cooking, and more.
+-  `Notes <https://kizniche.github.io/Mycodo/8/Notes/>`__ to record events, alerts, and other important points in time, which can be overlaid on graphs to visualize events with your measurement data.
+-  `Cameras <https://kizniche.github.io/Mycodo/8/Camera/>`__ for remote live streaming, image capture, and time-lapse photography.
+-  `Energy Usage Measurement <https://kizniche.github.io/Mycodo/8/Energy-Usage/>`__ for calculating and tracking power consumption and cost over time.
+-  `Upgrade System <https://kizniche.github.io/Mycodo/8/Upgrade-Backup-Restore/>`__ to easily upgrade the Mycodo system to the latest release to get the newest features or restore to a previously-backed up version.
+-  `Translations <https://translate.kylegabriel.com/projects/mycodo/>`__ that enable the web interface to be presented in different `Languages <https://github.com/kizniche/Mycodo#features>`__.
 
 .. image:: https://kylegabriel.com/projects/wp-content/uploads/sites/3/2020/06/Screenshot_2020-04-25-hydra-Default-Dashboard-Mycodo-8-4-0-dashboard_2.png
    :target: https://kylegabriel.com/projects/wp-content/uploads/sites/3/2020/06/Screenshot_2020-04-25-hydra-Default-Dashboard-Mycodo-8-4-0-dashboard_2.png
@@ -184,7 +184,7 @@ Docker support is experimental, but if you want to try it, read the docker `READ
 REST API
 --------
 
-The latest API documentation can be found here: `API Information <https://kizniche.github.io/Mycodo/API/>`__ and `API Endpoint Documentation <https://kizniche.github.io/Mycodo/mycodo-api.html>`__.
+The latest API documentation can be found here: `API Information <https://kizniche.github.io/Mycodo/8/API/>`__ and `API Endpoint Documentation <https://kizniche.github.io/Mycodo/8/mycodo-api.html>`__.
 
 About PID Control
 -----------------
@@ -199,17 +199,17 @@ A `proportional–integral–derivative (PID) controller <https://en.wikipedia.o
 
 The top graph visualizes the regulation of temperature. The red line is the desired temperature (setpoint) that has been configured to change over the course of each day. The blue line is the actual recorded temperature. The green vertical bars represent how long a heater has been activated for every 20-second period. This regulation was achieved with minimal tuning, and already displays a very minimal deviation from the setpoint (±0.5° Celsius). Further tuning would reduce this variability further.
 
-See the `PID Controller <https://kizniche.github.io/Mycodo/Functions/#pid-controller>`__ and `PID Tuning <https://kizniche.github.io/Mycodo/Functions/#pid-tuning>`__ sections of the manual for more information.
+See the `PID Controller <https://kizniche.github.io/Mycodo/8/Functions/#pid-controller>`__ and `PID Tuning <https://kizniche.github.io/Mycodo/8/Functions/#pid-tuning>`__ sections of the manual for more information.
 
 Supported Inputs and Outputs
 ----------------------------
 
-All supported Inputs, Outputs, and other devices can be found under the `Supported Devices <https://kizniche.github.io/Mycodo/Supported-Inputs-By-Measurement/>`__ section of the manual.
+All supported Inputs, Outputs, and other devices can be found under the `Supported Devices <https://kizniche.github.io/Mycodo/8/Supported-Inputs-By-Measurement/>`__ section of the manual.
 
 Custom Inputs, Outputs, Functions, Actions, and Widgets
 -------------------------------------------------------
 
-Mycodo supports importing custom Input, Output, Function, Action, and Widget modules. you can find more information about each in the manual under `Custom Inputs <https://kizniche.github.io/Mycodo/Inputs/#custom-inputs>`__, `Custom Outputs <https://kizniche.github.io/Mycodo/Outputs/#custom-outputs>`__, `Custom Functions <https://kizniche.github.io/Mycodo/Functions/#custom-functions>`__, `Custom Actions <https://kizniche.github.io/Mycodo/Actions/#custom-actions>`__, and `Custom Widgets <https://kizniche.github.io/Mycodo/Data-Viewing/#custom-widgets>`__.
+Mycodo supports importing custom Input, Output, Function, Action, and Widget modules. you can find more information about each in the manual under `Custom Inputs <https://kizniche.github.io/Mycodo/8/Inputs/#custom-inputs>`__, `Custom Outputs <https://kizniche.github.io/Mycodo/8/Outputs/#custom-outputs>`__, `Custom Functions <https://kizniche.github.io/Mycodo/8/Functions/#custom-functions>`__, `Custom Actions <https://kizniche.github.io/Mycodo/8/Actions/#custom-actions>`__, and `Custom Widgets <https://kizniche.github.io/Mycodo/8/Data-Viewing/#custom-widgets>`__.
 
 If you would like to add to the list of supported Inputs, Outputs, Functions, Actions, and Widgets, submit a pull request with the module you created (see `Contributing <https://github.com/kizniche/Mycodo/blob/master/CONTRIBUTING.md>`__) or suggest it in `Discussions <https://github.com/kizniche/Mycodo/discussions/categories/ideas>`__.
 
@@ -246,7 +246,7 @@ Mycodo has been translated to several languages. Weblate is now used so anyone c
 
 |Translation Table|
 
-The web interface is available in English, Chinese, Croatian, Dutch, French, German, Indonesian, Italian, Norwegian, Polish, Portuguese, Russian, Serbian, Spanish, Swedish, Turkish, and Ukrainian. The `manual <https://kizniche.github.io/Mycodo/>`__ is in English.
+The web interface is available in English, Chinese, Croatian, Dutch, French, German, Indonesian, Italian, Norwegian, Polish, Portuguese, Russian, Serbian, Spanish, Swedish, Turkish, and Ukrainian. The `manual <https://kizniche.github.io/Mycodo/8/>`__ is in English.
 
 The install script will prompt you to select a language. This will be the set language when you first open the web user interface. You may change this at a later time on the settings page at ``[Gear Icon] -> Configure -> General -> Language``.
 

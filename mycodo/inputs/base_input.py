@@ -207,7 +207,7 @@ class AbstractInput(AbstractBaseController):
         if value is None:
             self.logger.error(
                 f"Error 100: Cannot set a value of '{value}' of type {type(value)}. Must be a float or string "
-                f"representing a float. See https://kizniche.github.io/Mycodo/Error-Codes#error-100 for more info.")
+                f"representing a float. See https://kizniche.github.io/Mycodo/8/Error-Codes#error-100 for more info.")
             return
 
         if not self.is_enabled(chan):
