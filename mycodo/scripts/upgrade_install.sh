@@ -54,7 +54,11 @@ DATA_PATHS=(output_usage_reports cameras)
 move_data() {
   local from="$1" to="$2" each_path
   for each_path in "${DATA_PATHS[@]}" ; do
-    if [ -e "${from}/${each_path}" ] && [ ! -e "${to}/${each_path}" ] ; then
+    if [ ! -e "${from}/${each_path}" ] ; then
+      continue
+    elif [ -e "${to}/${each_path}" ] ; then
+      printf "Not moving %s: %s already has one. It's still in %s.\n" "${each_path}" "${to}" "${from}"
+    else
       printf "Moving %s to %s..." "${each_path}" "${to}"
       if mv "${from}/${each_path}" "${to}/" ; then
         printf "Done.\n"

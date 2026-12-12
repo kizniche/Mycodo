@@ -268,6 +268,7 @@ def test_move_data(tmp_path):
     assert not (backup / 'cameras').exists()
     assert (backup / 'output_usage_reports' / 'old.csv').exists()  # not moved over the existing one
     assert not (install / 'output_usage_reports' / 'output_usage_reports').exists()
+    assert f"Not moving output_usage_reports: {install} already has one. It's still in {backup}." in result.stdout
 
 
 def test_rollback_restores_the_previous_version(tmp_path):
