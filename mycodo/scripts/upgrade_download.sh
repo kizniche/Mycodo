@@ -54,13 +54,19 @@ runDownloadMycodo() {
   elif [ "$UPGRADE_TYPE" == "force-upgrade-master" ]; then
 
     # If this script is executed with the 'force-upgrade-master' argument,
-    # an upgrade will be performed with the latest git commit from the repo
-    # master instead of the release version
+    # an upgrade will be performed with the latest git commit from the repo's
+    # development branch (UPGRADE_BRANCH in config.py) instead of the release
+    # version: master until 8.20.0, then 8.x, since master becomes Mycodo 9
 
-    UPDATE_VERSION="master"
-    printf "\n\nUpgrade script executed with the 'force-upgrade-master' argument. Upgrading from github repo master.\n"
-    UPDATE_URL="https://github.com/kizniche/Mycodo/archive/master.tar.gz"
-    TARBALL_FILE="Mycodo-master"
+    UPGRADE_BRANCH=$("${INSTALL_DIRECTORY}"/Mycodo/env/bin/python3 "${INSTALL_DIRECTORY}"/Mycodo/mycodo/utils/github_release_info.py -b 2>&1)
+    if ! [[ "${UPGRADE_BRANCH}" =~ ^[A-Za-z0-9._-]+$ ]] ; then
+      printf "\n\nUnable to upgrade. Could not read the branch to upgrade from: %s\n" "${UPGRADE_BRANCH}"
+      error_found
+    fi
+
+    UPDATE_VERSION="${UPGRADE_BRANCH}"
+    printf "\n\nUpgrade script executed with the 'force-upgrade-master' argument. Upgrading from github repo branch %s.\n" "${UPGRADE_BRANCH}"
+    UPDATE_URL="https://github.com/kizniche/Mycodo/archive/${UPGRADE_BRANCH}.tar.gz"
 
   fi
 

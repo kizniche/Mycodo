@@ -194,6 +194,25 @@ def test_measurement_routes_only_take_ids(site, url):
     assert client(app, 'admin').get(url, expect_errors=True).status_code == 404
 
 
+def test_upgrade_page_links_to_a_new_major_version(site, tmp_path, monkeypatch):
+    """Mycodo 9 is a new install: the upgrade page links to it and offers only the newer 8.x release."""
+    from mycodo.mycodo_flask import routes_admin
+    app, _ = site
+    status = tmp_path / '.upgrade'
+    status.write_text('0')
+    monkeypatch.setattr(routes_admin, 'UPGRADE_INIT_FILE', str(status))
+    release = mock.Mock()
+    release.github_upgrade_exists.return_value = (True, ['99.0.1', '99.0.0'], [], '100.0.0', [])
+    release.newer_major_release.return_value = '100.0.0'
+    with mock.patch.object(routes_admin, 'internet', return_value=True), \
+            mock.patch.object(routes_admin, 'MycodoRelease', return_value=release), \
+            mock.patch.object(routes_admin, 'MYCODO_VERSION', '99.0.0'):
+        page = client(app, 'admin').get('/admin/upgrade').text
+    assert 'releases/tag/v100.0.0' in page and "It's a new install, not an upgrade" in page
+    assert 'releases/tag/v99.0.1' in page  # the upgrade it offers
+    assert 'Major version change detected' not in page and 'Next Major Version' not in page
+
+
 @pytest.mark.parametrize('role', ROLES)
 def test_pages_follow_role_permissions(site, role):
     """Roles only see the pages their permissions allow."""

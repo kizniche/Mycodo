@@ -17,15 +17,15 @@ MYCODO_VERSION = '8.19.0'
 ALEMBIC_VERSION = '1976043ed2e5'
 
 # FORCE UPGRADE MASTER
-# Set True to enable upgrading to the master branch of the Mycodo repository.
+# Set True to enable upgrading to the development branch (UPGRADE_BRANCH) of the Mycodo repository.
 # Set False to enable upgrading to the latest Release version (default).
 # Do not use this feature unless you know what you're doing or have been
 # instructed to do so, as it can really mess up your system.
 FORCE_UPGRADE_MASTER = False
 
-# Final release for each major version number
-# Used to determine proper upgrade page to display
-FINAL_RELEASES = ['5.7.3', '6.4.7', '7.10.0']
+# The branch an upgrade to master downloads. The 8.20.0 release sets it to '8.x':
+# master becomes Mycodo 9 then, which is a new install, not an upgrade.
+UPGRADE_BRANCH = 'master'
 
 # Flask Profiler
 # Accessed at https://127.0.0.1/mycodo-flask-profiler

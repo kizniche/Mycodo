@@ -14,7 +14,7 @@ from packaging.version import parse
 sys.path.append(os.path.abspath(os.path.join(
     os.path.dirname(__file__), os.path.pardir) + '/..'))
 
-from mycodo.config import MYCODO_VERSION, TAGS_URL
+from mycodo.config import MYCODO_VERSION, TAGS_URL, UPGRADE_BRANCH
 
 logger = logging.getLogger("mycodo.github_release_info")
 
@@ -94,10 +94,10 @@ class MycodoRelease:
             current_maj_version = int(MYCODO_VERSION.split('.')[0])
             releases = self.github_releases(current_maj_version)
 
-            if releases:
-                if (parse(releases[0]) > parse(MYCODO_VERSION) or
-                        parse(current_latest_tag[0]) > parse(MYCODO_VERSION)):
-                    upgrade_exists = True
+            # Only a newer release of the installed major version is an upgrade:
+            # a new major version is a new install (see newer_major_release())
+            if releases and parse(releases[0]) > parse(MYCODO_VERSION):
+                upgrade_exists = True
         except Exception:
             logger.exception("github_upgrade_exists()")
             errors.append(
@@ -105,6 +105,21 @@ class MycodoRelease:
                 "online release versions. Upgrade checks can "
                 "be disabled in the Mycodo configuration.")
         return upgrade_exists, releases, self.mycodo_tags, current_latest_tag, errors
+
+    def newer_major_release(self):
+        """
+        The latest release of a newer major version than the one installed (for
+        example 9.0.0 on 8.20.0), or None. It's a new install, not an upgrade.
+        """
+        try:
+            current_maj_version = int(MYCODO_VERSION.split('.')[0])
+            newer = [tag[1:] for tag in self.mycodo_tags
+                     if int(tag[1:].split('.')[0]) > current_maj_version]
+            if newer:
+                return self.sort_reverse_list(newer)[0]
+        except Exception:
+            logger.exception("newer_major_release()")
+        return None
 
     def is_latest_installed(self):
         """
@@ -190,6 +205,8 @@ class MycodoRelease:
 
 
 def parseargs(p):
+    p.add_argument('-b', '--branch', action='store_true',
+                   help='Return the branch an upgrade to master downloads.')
     p.add_argument('-c', '--currentversion', action='store_true',
                    help='Return the currently-installed version.')
     p.add_argument('-i', '--islatest', action='store_true',
@@ -217,6 +234,8 @@ if __name__ == "__main__":
         print(mycodo_release.is_latest_installed())
     elif args.currentversion:
         print(MYCODO_VERSION)
+    elif args.branch:
+        print(UPGRADE_BRANCH)
     elif args.latest or args.majornumber:
         if args.latest and args.majornumber:
             print("Error: Can only use -l or -m, not both.")

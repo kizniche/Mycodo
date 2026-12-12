@@ -183,6 +183,13 @@ def test_copy_databases_includes_changes_still_in_the_wal(tmp_path, copy_with):
     assert (copied.st_uid, copied.st_gid, copied.st_mode & 0o777) == (1000, 1000, 0o664)
 
 
+def test_wipe_upgrade_to_a_new_major_version_is_refused():
+    """A new major version is a new install: the wipe upgrade command changes nothing."""
+    result = run(['/bin/bash', os.path.join(SCRIPTS, 'upgrade_commands.sh'), 'upgrade-release-wipe', '9'])
+    assert result.returncode == 1
+    assert 'Mycodo 9 is a new install, not an upgrade' in result.stdout
+
+
 # ---------------------------------------------------------------------------
 # Stage 2 (upgrade_install.sh)
 # ---------------------------------------------------------------------------

@@ -707,7 +707,7 @@ Sometimes issues arise in the system as a result of incompatible configurations,
 </tr>
 <tr>
 <td>Set to Upgrade to Master</td>
-<td>This will change FORCE_UPGRADE_MASTER to True in config.py. This is a way to instruct the upgrade system to upgrade to the master branch on GitHub without having to log in and manually edit the config.py file.</td>
+<td>This will change FORCE_UPGRADE_MASTER to True in config.py. This is a way to instruct the upgrade system to upgrade to the development branch on GitHub without having to log in and manually edit the config.py file. From Mycodo 8.20.0, this is the 8.x branch, since master is Mycodo 9.</td>
 </tr>
 </tbody>
 </table>
