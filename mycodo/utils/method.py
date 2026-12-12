@@ -272,6 +272,10 @@ class DurationMethod(AbstractMethod):
 
         duration_in_seconds = self.cycle_duration()
         if duration_in_seconds == 0:
+            if self.logger:
+                self.logger.warning(
+                    f"Method {self.method_name} has no steps with a duration, so it ended. "
+                    "Add a step with a duration to use it.")
             return None, True
 
         seconds_from_start = (now - start_time).total_seconds()

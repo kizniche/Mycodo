@@ -7,10 +7,10 @@ from mycodo.databases.models import Method, MethodData
 from mycodo.utils.method import DurationMethod
 
 
-def make_duration_method(*rows):
+def make_duration_method(*rows, logger=None):
     query = Mock()
     query.filter.return_value.all.return_value = list(rows)
-    return DurationMethod(Method(method_type='Duration'), query)
+    return DurationMethod(Method(method_type='Duration', name='Test method'), query, logger)
 
 
 @pytest.mark.parametrize('repeat_duration', [None, 600])
@@ -20,6 +20,17 @@ def test_duration_method_with_only_repeat_ends_immediately(repeat_duration):
 
     assert method.calculate_setpoint(start + timedelta(seconds=1), start) == (None, True)
     assert method.determine_end_time(start) == start
+
+
+def test_duration_method_with_only_repeat_says_why_it_ended():
+    """A PID using it switches off, so the log says why."""
+    logger = Mock()
+    method = make_duration_method(MethodData(duration_sec=0, duration_end=None), logger=logger)
+    start = datetime(2026, 1, 1)
+
+    assert method.calculate_setpoint(start + timedelta(seconds=1), start) == (None, True)
+    logger.warning.assert_called_once()
+    assert 'Test method' in logger.warning.call_args.args[0]
 
 
 def test_duration_method_with_timed_step_still_repeats():
