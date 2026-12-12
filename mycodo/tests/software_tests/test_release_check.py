@@ -32,11 +32,16 @@ def release_check(installed, tags):
     # Before, the first character of 9.0.0 made an upgrade available forever
     (['8.20.0', '9.0.0'], False, '9.0.0'),
     (['8.20.0', '8.20.1', '9.0.0', '9.1.0'], True, '9.1.0'),
+    # Pre-release tags aren't releases (and their suffix broke sorting), in GitHub's alphabetical order
+    (['8.20.0', '9.0.0-beta.1'], False, None),
+    (['8.20.0', '8.20.1-rc1', '9.0.0', '9.0.0-beta.1', '9.1.0'], False, '9.1.0'),
 ])
 def test_upgrades_stay_within_the_major_version(tags, upgrade_exists, newer_major):
-    found, versions, newer, errors = release_check('8.20.0', tags)
+    with mock.patch.object(releases.logger, 'exception') as logged:
+        found, versions, newer, errors = release_check('8.20.0', tags)
     assert (found, newer, errors) == (upgrade_exists, newer_major, [])
-    assert all(version.startswith('8.') for version in versions)
+    assert all(version.startswith('8.') and '-' not in version for version in versions)
+    logged.assert_not_called()
 
 
 def test_no_tags():

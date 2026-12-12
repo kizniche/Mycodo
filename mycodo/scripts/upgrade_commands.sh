@@ -95,7 +95,7 @@ Options:
   update-pip3                   Update pip
   update-pip3-packages          Update required pip packages
   upgrade-mycodo                Upgrade Mycodo to latest compatible release and preserve database and virtualenv
-  upgrade-release-major {ver}   Upgrade Mycodo to a major version release {ver} and preserve database and virtualenv
+  upgrade-release-major {ver}   Upgrade Mycodo to the newest release of major version {ver} (not newer than the installed one)
   upgrade-release-wipe {ver}    Refused: a new major version is a new install, not an upgrade
   upgrade-master                Upgrade Mycodo to the master branch at https://github.com/kizniche/Mycodo
   upgrade-post                  Execute post-upgrade script
@@ -757,6 +757,11 @@ case "${1:-''}" in
         /bin/bash "${MYCODO_PATH}"/mycodo/scripts/upgrade_download.sh upgrade-release-major "${MYCODO_MAJOR_VERSION}"
     ;;
     'upgrade-release-major')
+        # Upgrades stay within the installed major version: a newer one is a new install
+        if [[ "${2}" =~ ^[0-9]+$ ]] && (( 10#${2} > MYCODO_MAJOR_VERSION )); then
+            printf "Mycodo %s is a new install, not an upgrade. Install it as its release notes describe.\n" "${2}"
+            exit 1
+        fi
         /bin/bash "${MYCODO_PATH}"/mycodo/scripts/upgrade_download.sh upgrade-release-major "${2}"
     ;;
     'upgrade-release-wipe')

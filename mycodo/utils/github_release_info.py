@@ -40,7 +40,9 @@ class MycodoRelease:
             for each_tag in response_tags:
                 if "ref" in each_tag and "/" in each_tag['ref']:
                     tag_full = each_tag['ref'].split('/')
-                    if len(tag_full) == 3 and re.match(r'v(\d+)\.(\d+)\.\d+', tag_full[2]):
+                    # Releases only: a pre-release tag such as v9.0.0-beta.1 isn't
+                    # an upgrade, and its suffix would break sorting the versions
+                    if len(tag_full) == 3 and re.fullmatch(r'v\d+\.\d+\.\d+', tag_full[2]):
                         parsed_tags.append(tag_full[2])
         except socket.gaierror:
             logger.error("Cannot connect")
