@@ -1,3 +1,10 @@
+## 8.20.0 (Unreleased)
+
+### Miscellaneous
+
+ - Anonymous statistics also send the CPU architecture, Python version, OS release, whether Mycodo runs in Docker, and how many of each built-in module type are in use (custom modules only as a count) ([#1681](https://github.com/kizniche/Mycodo/pull/1681))
+
+
 ## 8.19.0 (2026.12.10)
 
 This release fixes several security issues and makes upgrades more reliable. Upgrades now download everything they need before changing anything, so a failed download leaves the current version running unchanged. It also fixes a number of reported issues, and modules whose dependencies could no longer be installed.
