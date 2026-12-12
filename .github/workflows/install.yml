@@ -6,9 +6,11 @@ on:
   push:
     branches:
       - master
+      - 8.x
   pull_request:
     branches:
       - master
+      - 8.x
     paths:
       - 'install/**'
       - 'mycodo/scripts/**'

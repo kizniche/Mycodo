@@ -19,10 +19,10 @@ from packaging.version import parse as parse_version
 
 from mycodo.config import (BACKUP_LOG_FILE, BACKUP_PATH, CAMERA_INFO,
                            DEPENDENCIES_GENERAL, DEPENDENCY_INIT_FILE,
-                           DEPENDENCY_LOG_FILE, FINAL_RELEASES,
-                           FORCE_UPGRADE_MASTER, FUNCTION_INFO,
-                           INSTALL_DIRECTORY, METHOD_INFO, MYCODO_VERSION,
-                           RESTORE_LOG_FILE, STATS_CSV, UPGRADE_INIT_FILE,
+                           DEPENDENCY_LOG_FILE, FORCE_UPGRADE_MASTER,
+                           FUNCTION_INFO, INSTALL_DIRECTORY, METHOD_INFO,
+                           MYCODO_VERSION, RESTORE_LOG_FILE, STATS_CSV,
+                           UPGRADE_BRANCH, UPGRADE_INIT_FILE,
                            UPGRADE_LOG_FILE, UPGRADE_TMP_LOG_FILE)
 from mycodo.databases.models import Misc
 from mycodo.mycodo_flask.extensions import db
@@ -537,13 +537,14 @@ def admin_upgrade():
      mycodo_releases,
      current_latest_release,
      errors) = mycodo_releases_check.github_upgrade_exists()
+    # A new major version is a new install: the page only links to it
+    newer_major_release = mycodo_releases_check.newer_major_release()
 
     if errors:
         for each_error in errors:
             flash(each_error, 'error')
 
     if releases and current_latest_release and "." in current_latest_release:
-        current_latest_major_version = current_latest_release.split('.')[0]
         current_major_release = releases[0]
         current_releases = []
         releases_behind = None
@@ -556,7 +557,6 @@ def admin_upgrade():
             upgrade_available = True
     else:
         current_releases = []
-        current_latest_major_version = '0'
         current_major_release = '0.0.0'
         releases_behind = 0
 
@@ -602,7 +602,7 @@ def admin_upgrade():
                 subprocess.Popen(cmd, shell=True)
 
                 upgrade = 1
-                flash(gettext("The upgrade (from master branch) has started"), "success")
+                flash(f"{gettext('The upgrade has started')} ({UPGRADE_BRANCH})", "success")
             else:
                 try:
                     os.remove(UPGRADE_TMP_LOG_FILE)
@@ -621,42 +621,21 @@ def admin_upgrade():
                 mod_misc.mycodo_upgrade_available = False
                 db.session.commit()
                 flash(gettext("The upgrade has started"), "success")
-        elif (form_upgrade.upgrade_next_major_version.data and
-                upgrade_available):
-            if not not_enough_space_upgrade():
-                try:
-                    os.remove(UPGRADE_TMP_LOG_FILE)
-                except FileNotFoundError:
-                    pass
-                cmd = "{pth}/mycodo/scripts/mycodo_wrapper upgrade-release-wipe {ver}" \
-                      " | ts '[%Y-%m-%d %H:%M:%S]' 2>&1 | tee -a {log} {tmp_log}".format(
-                    pth=INSTALL_DIRECTORY,
-                    ver=current_latest_major_version,
-                    log=UPGRADE_LOG_FILE,
-                    tmp_log=UPGRADE_TMP_LOG_FILE)
-                subprocess.Popen(cmd, shell=True)
-
-                upgrade = 1
-                mod_misc = Misc.query.first()
-                mod_misc.mycodo_upgrade_available = False
-                db.session.commit()
-                flash(gettext(
-                    "The major version upgrade has started"), "success")
         else:
             flash(gettext(
                 "You cannot upgrade if an upgrade is not available"),
                 "error")
 
     return render_template('admin/upgrade.html',
-                           final_releases=FINAL_RELEASES,
                            force_upgrade_master=FORCE_UPGRADE_MASTER,
+                           newer_major_release=newer_major_release,
+                           upgrade_branch=UPGRADE_BRANCH,
                            form_backup=form_backup,
                            form_upgrade=form_upgrade,
                            current_release=MYCODO_VERSION,
                            current_releases=current_releases,
                            current_major_release=current_major_release,
                            current_latest_release=current_latest_release,
-                           current_latest_major_version=current_latest_major_version,
                            releases_behind=releases_behind,
                            upgrade_available=upgrade_available,
                            upgrade=upgrade,

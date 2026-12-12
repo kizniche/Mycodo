@@ -183,6 +183,15 @@ def test_copy_databases_includes_changes_still_in_the_wal(tmp_path, copy_with):
     assert (copied.st_uid, copied.st_gid, copied.st_mode & 0o777) == (1000, 1000, 0o664)
 
 
+@pytest.mark.parametrize('command', ['upgrade-release-wipe', 'upgrade-release-major'])
+def test_upgrade_to_a_new_major_version_is_refused(command):
+    """A new major version is a new install: neither command downloads or changes anything."""
+    result = run(['/bin/bash', os.path.join(SCRIPTS, 'upgrade_commands.sh'), command, '9'])
+    assert result.returncode == 1
+    assert 'Mycodo 9 is a new install, not an upgrade' in result.stdout
+    assert 'Downloading' not in result.stdout
+
+
 # ---------------------------------------------------------------------------
 # Stage 2 (upgrade_install.sh)
 # ---------------------------------------------------------------------------
@@ -197,6 +206,71 @@ def test_install_fetches_before_changing_anything():
         assert fetch < script.index(change, upgrade), change
 
 
+def test_install_marks_the_daemon_stopped_until_the_new_version_is_in():
+    """Between stopping the daemon and moving the new version in, a failure starts the daemon again."""
+    with open(os.path.join(SCRIPTS, 'upgrade_install.sh')) as f:
+        script = f.read()
+    upgrade = script.index('runSelfUpgrade() {')
+    stopped = script.index('service mycodo stop', upgrade)
+    marked = script.index('DAEMON_STOPPED=1', upgrade)
+    moved = script.index('mv "${THIS_MYCODO_DIRECTORY}" "${INSTALL_PATH}"', upgrade)
+    cleared = script.index('DAEMON_STOPPED=\n', moved)
+    post = script.index('upgrade_post.sh', moved)
+    assert stopped < marked < moved < cleared < post
+
+
+@pytest.mark.parametrize('daemon_stopped', ['1', ''])
+def test_a_failed_upgrade_starts_the_stopped_daemon_again(tmp_path, daemon_stopped):
+    install = tmp_path / 'Mycodo'
+    install.mkdir()
+    result = run(['bash', '-c', f'''
+        source {SCRIPTS}/upgrade_install.sh
+        service() {{ echo "$*" >> {tmp_path}/services; }}
+        INSTALL_PATH={install} STATUS_FILE={install}/.upgrade DAEMON_STOPPED={daemon_stopped}
+        error_found
+    '''])
+
+    assert result.returncode == 1
+    assert (install / '.upgrade').read_text().strip() == '2'
+    services = (tmp_path / 'services').read_text().splitlines() if (tmp_path / 'services').exists() else []
+    assert services == (['mycodo start'] if daemon_stopped else [])
+
+
+def test_data_folders_move_only_after_the_swap():
+    """
+    Camera images and usage reports never go into the download folder, which is in /tmp
+    (cleared at boot, or in RAM): they move from the previous version once the new one is in.
+    """
+    with open(os.path.join(SCRIPTS, 'upgrade_install.sh')) as f:
+        script = f.read()
+    upgrade = script.index('runSelfUpgrade() {')
+    assert 'cameras' not in script[upgrade:script.index('mv "${THIS_MYCODO_DIRECTORY}" "${INSTALL_PATH}"', upgrade)]
+    swapped = script.index('mv "${THIS_MYCODO_DIRECTORY}" "${INSTALL_PATH}"', upgrade)
+    assert script.index('move_data "${BACKUP_DIR}" "${INSTALL_PATH}"', upgrade) > swapped
+
+
+def test_move_data(tmp_path):
+    """The data folders move from the previous version, and never over a folder already there."""
+    backup, install = tmp_path / 'backup', tmp_path / 'Mycodo'
+    (backup / 'cameras').mkdir(parents=True)
+    (backup / 'cameras' / 'image.jpg').write_text('jpg')
+    (backup / 'output_usage_reports').mkdir()
+    (backup / 'output_usage_reports' / 'old.csv').write_text('old')
+    (install / 'output_usage_reports').mkdir(parents=True)
+
+    result = run(['bash', '-c', f'''
+        source {SCRIPTS}/upgrade_install.sh
+        move_data {backup} {install}
+    '''])
+
+    assert result.returncode == 0, result.stdout
+    assert (install / 'cameras' / 'image.jpg').read_text() == 'jpg'
+    assert not (backup / 'cameras').exists()
+    assert (backup / 'output_usage_reports' / 'old.csv').exists()  # not moved over the existing one
+    assert not (install / 'output_usage_reports' / 'output_usage_reports').exists()
+    assert f"Not moving output_usage_reports: {install} already has one. It's still in {backup}." in result.stdout
+
+
 def test_rollback_restores_the_previous_version(tmp_path):
     install, backups = tmp_path / 'opt' / 'Mycodo', tmp_path / 'backups'
     backup_dir = backups / 'Mycodo-backup-old'
@@ -206,6 +280,9 @@ def test_rollback_restores_the_previous_version(tmp_path):
                  f'echo "$1" >> {tmp_path}/restore_steps\n')
     install.mkdir(parents=True)
     (install / 'version').write_text('new, failed')
+    # Camera images moved into the new version after the swap
+    (install / 'cameras').mkdir()
+    (install / 'cameras' / 'image.jpg').write_text('jpg')
 
     result = run(['bash', '-c', f'''
         source {SCRIPTS}/upgrade_install.sh
@@ -217,7 +294,9 @@ def test_rollback_restores_the_previous_version(tmp_path):
 
     assert result.returncode == 1  # the upgrade still ends with an error
     assert (install / 'version').read_text() == 'old'
+    assert (install / 'cameras' / 'image.jpg').read_text() == 'jpg'
     assert (backups / 'Mycodo-failed-upgrade-now-9.9.9' / 'version').read_text() == 'new, failed'
+    assert not (backups / 'Mycodo-failed-upgrade-now-9.9.9' / 'cameras').exists()
     assert (install / '.upgrade').read_text().strip() == '2'
     assert (tmp_path / 'restore_steps').read_text().split() == [
         'update-mycodo-startup-script', 'web-server-update', 'restart-daemon', 'web-server-restart']

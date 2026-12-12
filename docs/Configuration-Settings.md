@@ -706,8 +706,8 @@ Sometimes issues arise in the system as a result of incompatible configurations,
 <td>Start the dependency install script that will install all needed dependencies for the entire Mycodo system.</td>
 </tr>
 <tr>
-<td>Set to Upgrade to Master</td>
-<td>This will change FORCE_UPGRADE_MASTER to True in config.py. This is a way to instruct the upgrade system to upgrade to the master branch on GitHub without having to log in and manually edit the config.py file.</td>
+<td>Set to Upgrade to the Development Version</td>
+<td>This will change FORCE_UPGRADE_MASTER to True in config.py, so the next upgrade installs the newest unreleased code from the development branch on GitHub instead of a release. From Mycodo 8.20.0, this is the 8.x branch, since master is Mycodo 9. Use it to test a fix before it's released, not on a system you depend on. After that upgrade, the Upgrade page offers releases again.</td>
 </tr>
 </tbody>
 </table>
