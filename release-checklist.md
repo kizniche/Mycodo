@@ -16,7 +16,6 @@ Notes to keep track of the steps involved in making a new release.
     - Note: f-strings cannot be used with gettext() for translations, use format()
 - [ ] Update config.py variables MYCODO_VERSION and ALEMBIC_VERSION (if applicable).
 - [ ] Update version in README.rst
-- [ ] Update version in mkdocs.yml
 - [ ] Update version placeholder in .github/ISSUE_TEMPLATE/bug-report.yml
 - [ ] Update CHANGELOG.md
    - Each pull request adds its lines under "## <next version> (Unreleased)" at the top as it's made, so the changes are already listed at release time.
@@ -24,9 +23,9 @@ Notes to keep track of the steps involved in making a new release.
    - Section headers "### Bugfixes", "### Features", and "### Miscellaneous".
    - Changes as bullet list under each section header, with a link to the issue(s) and the pull request at the end of each short description.
 - [ ] Commit changes and wait for the GitHub Actions CI to finish running pytests and verify all were successful.
-- [ ] Install mkdocs dependencies with ```/opt/Mycodo/env/bin/python -m pip install -r /opt/Mycodo/docs/requirements.txt```
-- [ ] Clone Mycodo fresh to a new directory and ensure mkdocs pip requirements are installed by running: ```cd Mycodo && sudo mycodo/scripts/upgrade_commands.sh setup-virtualenv && sudo env/bin/python -m pip install -r docs/requirements.txt```
-- [ ] Run ```cd Mycodo && env/bin/python -m mkdocs gh-deploy``` to generate and push docs to gh-pages branch (for https://kizniche.github.io/Mycodo)
+- [ ] Publish the manual: on GitHub, Actions -> Deploy docs -> Run workflow, on the release's branch, with its major version (8 for 8.x), title (8.x) and "Open this version at https://kizniche.github.io/Mycodo/" on for the newest stable release. Then check that https://kizniche.github.io/Mycodo/ opens it.
+   - Each major version has its own folder (https://kizniche.github.io/Mycodo/8/), and the workflow only replaces that folder. Don't use `mkdocs gh-deploy`: it replaces the whole site.
+   - To look at the manual first: ```pip install -r docs/requirements.txt``` and ```mkdocs serve```.
 - [ ] Optionally, a naive Mycodo system with code prior to the yet-to-be released version can be upgraded to master to test its ability to upgrade (useful if experimental database schema changes are being performed during the upgrade).
 - [ ] Make GitHub Release
    - Tag version follows format "vMAJOR.MINOR.BUGFIX" (e.g. v8.0.3)

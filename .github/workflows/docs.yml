@@ -1,0 +1,56 @@
+name: Deploy docs
+
+# Publishes this branch's manual into its folder of https://kizniche.github.io/Mycodo/
+# (the gh-pages branch): /8/ for 8.x, /9/ for Mycodo 9. Run it from the Actions tab,
+# choosing the branch, after a release or a change to the manual.
+# See mycodo/scripts/deploy_docs.py.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Manual folder: the major version (8 for the 8.x branch)"
+        required: true
+        default: "8"
+      title:
+        description: "Name in the manual's version menu"
+        required: true
+        default: "8.x"
+      default:
+        description: "Open this version at https://kizniche.github.io/Mycodo/ (only for the newest stable release)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: docs-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - name: Install MkDocs and mike
+        run: pip install -r docs/requirements.txt
+      - name: Publish
+        env:
+          VERSION: ${{ inputs.version }}
+          TITLE: ${{ inputs.title }}
+          DEFAULT: ${{ inputs.default }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          args=("$VERSION" --title "$TITLE" --push)
+          if [ "$DEFAULT" == "true" ]; then
+            args+=(--default)
+          fi
+          python mycodo/scripts/deploy_docs.py "${args[@]}"
