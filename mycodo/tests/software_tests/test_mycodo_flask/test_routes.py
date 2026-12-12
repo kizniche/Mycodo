@@ -194,23 +194,50 @@ def test_measurement_routes_only_take_ids(site, url):
     assert client(app, 'admin').get(url, expect_errors=True).status_code == 404
 
 
-def test_upgrade_page_links_to_a_new_major_version(site, tmp_path, monkeypatch):
-    """Mycodo 9 is a new install: the upgrade page links to it and offers only the newer 8.x release."""
+def upgrade_page(site, tmp_path, monkeypatch, status='0', releases=('99.0.0',), newer_major=None,
+                 force_master=False, branch='8.x'):
+    """The upgrade page for an admin, with Mycodo 99.0.0 installed and these releases on GitHub."""
     from mycodo.mycodo_flask import routes_admin
     app, _ = site
-    status = tmp_path / '.upgrade'
-    status.write_text('0')
-    monkeypatch.setattr(routes_admin, 'UPGRADE_INIT_FILE', str(status))
+    status_file = tmp_path / '.upgrade'
+    status_file.write_text(status)
+    monkeypatch.setattr(routes_admin, 'UPGRADE_INIT_FILE', str(status_file))
+    monkeypatch.setattr(routes_admin, 'FORCE_UPGRADE_MASTER', force_master)
+    monkeypatch.setattr(routes_admin, 'UPGRADE_BRANCH', branch)
     release = mock.Mock()
-    release.github_upgrade_exists.return_value = (True, ['99.0.1', '99.0.0'], [], '100.0.0', [])
-    release.newer_major_release.return_value = '100.0.0'
+    release.github_upgrade_exists.return_value = (releases[0] != '99.0.0', list(releases), [], releases[0], [])
+    release.newer_major_release.return_value = newer_major
     with mock.patch.object(routes_admin, 'internet', return_value=True), \
             mock.patch.object(routes_admin, 'MycodoRelease', return_value=release), \
             mock.patch.object(routes_admin, 'MYCODO_VERSION', '99.0.0'):
-        page = client(app, 'admin').get('/admin/upgrade').text
-    assert 'releases/tag/v100.0.0' in page and "It's a new install, not an upgrade" in page
-    assert 'releases/tag/v99.0.1' in page  # the upgrade it offers
+        return client(app, 'admin').get('/admin/upgrade').text
+
+
+def test_upgrade_page_links_to_a_new_major_version(site, tmp_path, monkeypatch):
+    """Mycodo 100 is a new install: the page links to it, and offers the newer 99.x release."""
+    page = upgrade_page(site, tmp_path, monkeypatch, releases=('99.0.1', '99.0.0'), newer_major='100.0.0')
+    assert 'releases/tag/v100.0.0' in page and 'a new install, not an upgrade' in page
+    assert 'releases/tag/v99.0.1' in page and 'blob/8.x/CHANGELOG.md' in page
+    assert 'If a download fails, nothing is changed' in page
     assert 'Major version change detected' not in page and 'Next Major Version' not in page
+
+
+def test_upgrade_page_without_an_upgrade(site, tmp_path, monkeypatch):
+    page = upgrade_page(site, tmp_path, monkeypatch)
+    assert 'running 99.0.0, the newest 99.x release' in page
+
+
+def test_upgrade_page_after_a_failed_upgrade(site, tmp_path, monkeypatch):
+    """It says how to restart the backend and clear the error, from the web interface."""
+    page = upgrade_page(site, tmp_path, monkeypatch, status='2')
+    assert 'The last upgrade failed' in page
+    assert 'Restart Backend' in page and 'Delete File: .upgrade' in page
+
+
+def test_upgrade_page_for_the_development_version(site, tmp_path, monkeypatch):
+    page = upgrade_page(site, tmp_path, monkeypatch, force_master=True)
+    assert 'newest unreleased code from the 8.x branch' in page and 'tree/8.x' in page
+    assert '/opt/Mycodo/mycodo/config.py' in page
 
 
 @pytest.mark.parametrize('role', ROLES)

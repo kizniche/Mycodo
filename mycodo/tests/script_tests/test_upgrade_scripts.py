@@ -204,6 +204,36 @@ def test_install_fetches_before_changing_anything():
         assert fetch < script.index(change, upgrade), change
 
 
+def test_install_marks_the_daemon_stopped_until_the_new_version_is_in():
+    """Between stopping the daemon and moving the new version in, a failure starts the daemon again."""
+    with open(os.path.join(SCRIPTS, 'upgrade_install.sh')) as f:
+        script = f.read()
+    upgrade = script.index('runSelfUpgrade() {')
+    stopped = script.index('service mycodo stop', upgrade)
+    marked = script.index('DAEMON_STOPPED=1', upgrade)
+    moved = script.index('mv "${THIS_MYCODO_DIRECTORY}" "${INSTALL_PATH}"', upgrade)
+    cleared = script.index('DAEMON_STOPPED=\n', moved)
+    post = script.index('upgrade_post.sh', moved)
+    assert stopped < marked < moved < cleared < post
+
+
+@pytest.mark.parametrize('daemon_stopped', ['1', ''])
+def test_a_failed_upgrade_starts_the_stopped_daemon_again(tmp_path, daemon_stopped):
+    install = tmp_path / 'Mycodo'
+    install.mkdir()
+    result = run(['bash', '-c', f'''
+        source {SCRIPTS}/upgrade_install.sh
+        service() {{ echo "$*" >> {tmp_path}/services; }}
+        INSTALL_PATH={install} STATUS_FILE={install}/.upgrade DAEMON_STOPPED={daemon_stopped}
+        error_found
+    '''])
+
+    assert result.returncode == 1
+    assert (install / '.upgrade').read_text().strip() == '2'
+    services = (tmp_path / 'services').read_text().splitlines() if (tmp_path / 'services').exists() else []
+    assert services == (['mycodo start'] if daemon_stopped else [])
+
+
 def test_rollback_restores_the_previous_version(tmp_path):
     install, backups = tmp_path / 'opt' / 'Mycodo', tmp_path / 'backups'
     backup_dir = backups / 'Mycodo-backup-old'

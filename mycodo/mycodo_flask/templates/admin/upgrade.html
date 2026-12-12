@@ -39,44 +39,52 @@
   <div class="container">
     {% include 'flash_messages.html' %}
     {% include 'admin/dependency_failures.html' %}
+    {% set major = current_release.split('.')[0] if current_release else '' %}
 
     {% if newer_major_release and upgrade != 1 %}
     <div class="alert alert-info" style="margin-top: 0.5em">
-      Mycodo <a href="https://github.com/kizniche/Mycodo/releases/tag/v{{newer_major_release}}" target="_blank">{{newer_major_release}}</a> is available. It's a new install, not an upgrade: this page only upgrades to newer {{current_release.split('.')[0]}}.x releases. Its release notes explain how to move to it.
+      Mycodo <a href="https://github.com/kizniche/Mycodo/releases/tag/v{{newer_major_release}}" target="_blank">{{newer_major_release}}</a>
+      {{_("is available. It's a new install, not an upgrade, so this page doesn't install it. Its release notes explain how to install it.")}}
+      {{_('%(major)s.x releases with fixes still appear here.', major=major)}}
     </div>
     {% endif %}
 
     {% if not is_internet %}
 
     <div style="padding: 0.5em 0">
-      {{_('No internet connection detected. To upgrade Mycodo automatically, you will need an internet connection. Refresh the page when one is connected.')}} The settings for detecting the presence of an internet connection can be found on the Upgrade Options section of the Configuration page.
+      <p>{{_("Mycodo couldn't reach the internet, which the upgrade needs. Refresh this page when the connection is back.")}}</p>
+      <p>{{_('The address used for this test is set in [Gear Icon] -> Configure -> General -> Upgrade Settings.')}}</p>
     </div>
 
     {% elif upgrade == 1 %}
 
     <div style="padding: 0.5em 0">
-      <p>{{_('Mycodo is currently in the process of an upgrade')}}</p>
-      <p>{{_('If an upgrade is not currently in progress, you may delete the /opt/Mycodo/.upgrade file to be able to reinitiate the upgrade process.')}}</p>
-      <p>{{_('An upgrade often takes several minutes, and in some cases longer, to complete. Give the process ample time to run before doing anything. When the upgrade has successfully finished, the daemon status indicator at the top left will change from red to green. Some drivers require the backend to be restarted for them to become active. If you experience an erorr, attempt to restart the backend before creating a new github issue.')}}</p>
-      <p>{{_('You can monitor the upgrade progress with the live log view, below, by navigating to Configure -> Mycodo Logs -> Upgrade Log, or by opening /var/log/mycodo/mycodoupgrade.log. Below is the upgrade log, updated every 5 seconds. If an error occurs, it is advisable to inspect the entire log in order to diagnose the issue.')}}</p>
+      <p>{{_('Mycodo is upgrading. The log below updates every 5 seconds.')}}</p>
+      <p>{{_('While the backend is stopped, the daemon status at the top left is red. When the upgrade is done, it turns green: refresh the page to see the new version.')}}</p>
+      <p>{{_('The full log is at /var/log/mycodo/mycodoupgrade.log and on [Gear Icon] -> Mycodo Logs (Mycodo Upgrade).')}}</p>
+      <p>{{_('If no upgrade is running, for example after a power cut during one, clear this status with [Gear Icon] -> Configure -> Diagnostics -> Delete File: .upgrade.')}}</p>
     </div>
     <pre style="overflow:auto; resize: vertical; height:400px" id="upgrade_status"></pre>
 
     {% elif upgrade == 2 %}
 
     <div style="padding: 0.5em 0">
-      <p>{{_('There was an error that occurred during the upgrade')}}</p>
-      <p>{{_('View the upgrade log at /var/log/mycodo/mycodoupgrade.log.')}}</p>
-      <p>{{_('Delete /opt/Mycodo/.upgrade to acknowledge this message and restore upgrade functionality.')}}</p>
+      <p>{{_('The last upgrade failed. The upgrade log shows where: [Gear Icon] -> Mycodo Logs (Mycodo Upgrade), or /var/log/mycodo/mycodoupgrade.log.')}}</p>
+      <ul>
+        <li>{{_("If it failed before installing the new version, the installed version wasn't changed.")}}</li>
+        <li>{{_('If it failed while installing it, the previous version was put back.')}}</li>
+      </ul>
+      <p>{{_('If the daemon status at the top left is red, select [Gear Icon] -> Restart Backend.')}}</p>
+      <p>{{_('To try again, clear this message with [Gear Icon] -> Configure -> Diagnostics -> Delete File: .upgrade.')}}</p>
     </div>
 
     {% elif force_upgrade_master %}
 
     <div style="padding: 1em 0 1.5em 0">
-      <p>MANUAL UPGRADE MODE</p>
-      <p>FORCE_UPGRADE_MASTER has been set to True in /opt/Mycodo/config.py.</p>
-      <p>Pressing upgrade below will perform an upgrade from the <a href="https://github.com/kizniche/Mycodo/archive/{{upgrade_branch}}.tar.gz">{{upgrade_branch}}.tar.gz</a> archive of the <a href="https://github.com/kizniche/Mycodo/tree/{{upgrade_branch}}">Mycodo {{upgrade_branch}} branch</a> instead of the Release version.</p>
-      <p>If you would like to upgrade to the latest Release version instead, set <code>FORCE_UPGRADE_MASTER = False</code> in /opt/Mycodo/mycodo/config.py, restart the web UI with the <code>sudo service mycodoflask restart</code> command, then refresh this page.</p>
+      <p>{{_('Upgrade to the development version is on (FORCE_UPGRADE_MASTER = True in /opt/Mycodo/mycodo/config.py, set by [Gear Icon] -> Configure -> Diagnostics).')}}</p>
+      <p>{{_('The Upgrade button installs the newest unreleased code from the %(branch)s branch, not a release. Use it to test a fix before it is released, not on a system you depend on.', branch=upgrade_branch)}}
+        (<a href="https://github.com/kizniche/Mycodo/tree/{{upgrade_branch}}" target="_blank">{{upgrade_branch}}</a>)</p>
+      <p>{{_('After this upgrade, the page offers releases again. To offer releases now instead, set FORCE_UPGRADE_MASTER = False in that file and run:')}} <code>sudo service mycodoflask restart</code></p>
     </div>
     <div class="form-inline" style="padding-bottom: 1em">
       <form method="post" action="/admin/upgrade">
@@ -93,21 +101,25 @@
     {% elif not upgrade_available %}
 
     <div style="padding: 0.5em 0">
-      {{_('No upgrade is available. You are running the latest release, version')}} <a href="https://github.com/kizniche/Mycodo/releases/tag/v{{current_release}}" target="_blank">{{ current_release }}</a>
+      {{_("You're running %(version)s, the newest %(major)s.x release.", version=current_release, major=major)}}
     </div>
 
     {% elif upgrade_available %}
 
     <div style="padding: 0.5em 0">
-      Installed version: <a href="https://github.com/kizniche/Mycodo/releases/tag/v{{current_release}}" target="_blank">{{current_release}}</a>
-      <br>Latest version: <a href="https://github.com/kizniche/Mycodo/releases/tag/v{{current_major_release}}" target="_blank">{{current_major_release}}</a>
+      {{_('Installed')}}: <a href="https://github.com/kizniche/Mycodo/releases/tag/v{{current_release}}" target="_blank">{{current_release}}</a>
+      <br>{{_('Newest %(major)s.x release', major=major)}}: <a href="https://github.com/kizniche/Mycodo/releases/tag/v{{current_major_release}}" target="_blank">{{current_major_release}}</a>
+      {%- if releases_behind %}<br>{{_('Newer releases')}}: {{releases_behind}}{% endif %}
+      <br>{{_('What changed')}}: <a href="https://github.com/kizniche/Mycodo/blob/{{upgrade_branch}}/CHANGELOG.md" target="_blank">{{_('Changelog')}}</a>
     </div>
     <div style="padding: 0.5em 0">
-      You are {{releases_behind}} release{% if releases_behind is not none and releases_behind > 1 %}s{% endif %} behind the latest version.
-      <br>Refer to the <a href="https://github.com/kizniche/Mycodo/blob/master/CHANGELOG.md" target="_blank">Changelog</a> for a list of all changes.
-    </div>
-    <div style="padding: 1em 0 1.5em 0">
-      {{_('Click the button below to begin the upgrade process. Note: An upgrade often takes several minutes, and in rare cases hours, to complete. During that time, the Mycodo web interface and server recording sensors and manipulating outputs (among other services) will be completely shut down. It is not recommended not perform an upgrade on a production machine (i.e. trust buy verify: treat the new version as unstable until you have verified it works as expected).')}}
+      {{_('Before you upgrade:')}}
+      <ul>
+        <li>{{_('The upgrade first downloads everything it needs. If a download fails, nothing is changed.')}}</li>
+        <li>{{_("The backend then stops for several minutes, longer on older Pis. Inputs, Functions and Outputs don't run, and each Output goes to its shutdown state. The web interface stays available and shows the progress.")}}</li>
+        <li>{{_('The current version is kept in /var/Mycodo-backups. If the upgrade fails while installing the new version, the previous version is put back automatically.')}}</li>
+        <li>{{_('As with any new version, check that your setup works as expected before relying on it.')}}</li>
+      </ul>
     </div>
     <div class="form-inline" style="padding-bottom: 1em">
       <form method="post" action="/admin/upgrade">

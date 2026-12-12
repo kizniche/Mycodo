@@ -47,6 +47,15 @@ set_status() {
 
 error_found() {
   set_status 2
+  # The upgrade stopped the daemon, and the previous version is still installed: start it again
+  if [ -n "${DAEMON_STOPPED}" ] ; then
+    printf "\nStarting the Mycodo daemon again..."
+    if service mycodo start ; then
+      printf "Done.\n"
+    else
+      printf "Failed: Restart it with [Gear Icon] -> Restart Backend.\n"
+    fi
+  fi
   printf "\n\n"
   printf "#### ERROR ####\n"
   printf "There was an error detected during the upgrade. Please review the log at /var/log/mycodo/mycodoupgrade.log\n"
@@ -181,6 +190,8 @@ runSelfUpgrade() {
     printf "Error: Unable to stop the daemon. Continuing anyway...\n"
   fi
   printf "Done.\n"
+  # Until the new version is moved in, error_found starts the daemon again
+  DAEMON_STOPPED=1
 
   if [ -d "${CURRENT_MYCODO_DIRECTORY}"/env ] ; then
     printf "Copying env directory..."
@@ -295,10 +306,11 @@ runSelfUpgrade() {
   if ! mv "${THIS_MYCODO_DIRECTORY}" "${INSTALL_PATH}" ; then
     printf "Failed: Error while trying to move new Mycodo install from %s to %s. Restoring the previous version.\n" "${THIS_MYCODO_DIRECTORY}" "${INSTALL_PATH}"
     mv "${BACKUP_DIR}" "${CURRENT_MYCODO_DIRECTORY}"
-    service mycodo start
     error_found
   fi
   printf "Done.\n"
+  # The new version is installed: if stage 3 fails, rollback restores and restarts the previous one
+  DAEMON_STOPPED=
 
   cd "${INSTALL_PATH}" || return
 
