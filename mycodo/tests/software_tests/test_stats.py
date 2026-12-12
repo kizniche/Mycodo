@@ -113,3 +113,23 @@ def test_module_counts_send_custom_modules_only_as_a_count():
     assert counts == {'input:DHT22': 2, 'input:custom': 1, 'output:wired': 1,
                       'action:output_on_off': 1, 'widget:graph': 1, 'widget:custom': 1}
     assert not any('MY_' in key for key in counts)
+
+
+@pytest.mark.parametrize('failing', ['get_install_details', 'get_module_counts'])
+def test_a_failing_new_statistic_leaves_out_only_itself(failing):
+    """The statistics sent before 8.20 still go out if the install details or module counts fail."""
+    sent = []
+    csv = OrderedDict([('stat', 'value'), ('id', 'a1b2c3d4e5f6'), ('Mycodo_revision', '8.20.0')])
+    with mock.patch.object(stats, 'db_retrieve_table_daemon', return_value=mock.MagicMock()), \
+            mock.patch.object(stats, 'add_update_csv'), \
+            mock.patch.object(stats, 'return_stat_file_dict', return_value=csv), \
+            mock.patch.object(stats, 'geocoder'), \
+            mock.patch.object(stats, 'get_install_details', return_value={'docker': 0}), \
+            mock.patch.object(stats, 'get_module_counts', return_value={'input:DHT22': 1}), \
+            mock.patch.object(stats, failing, side_effect=RuntimeError('broken')), \
+            mock.patch.object(stats, 'write_stats', side_effect=sent.extend):
+        assert stats.send_anonymous_stats(0) == 0
+
+    measurements = {point['measurement'] for point in sent}
+    assert {'id', 'Mycodo_revision'} <= measurements
+    assert {'install_details', 'module_counts'} - measurements == {failing.replace('get_', '')}
