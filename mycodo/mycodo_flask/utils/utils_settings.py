@@ -34,6 +34,7 @@ from mycodo.config import UPGRADE_INIT_FILE
 from mycodo.config_devices_units import MEASUREMENTS
 from mycodo.config_devices_units import UNITS
 from mycodo.config_translations import TRANSLATIONS
+from mycodo.databases import hash_api_key
 from mycodo.databases import set_api_key
 from mycodo.databases.models import Actions
 from mycodo.databases.models import Conversion
@@ -245,9 +246,9 @@ def generate_api_key(form):
         mod_user = User.query.filter(
             User.unique_id == form.user_id.data).first()
         api_key = set_api_key(128)
-        mod_user.api_key = api_key
+        mod_user.api_key = hash_api_key(api_key)  # the key is shown now, then can't be
         db.session.commit()
-        messages["success"].append("Generated API Key")
+        messages["success"].append("Generated API Key. Copy it now: it can't be shown again.")
     except Exception as except_msg:
         messages["error"].append(except_msg)
 

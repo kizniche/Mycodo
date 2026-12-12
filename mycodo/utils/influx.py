@@ -1,6 +1,7 @@
 # coding=utf-8
 import datetime
 import logging
+import re
 import threading
 import time
 
@@ -13,6 +14,15 @@ from mycodo.utils.database import db_retrieve_table_daemon
 from mycodo.utils.system_pi import return_measurement_info
 
 logger = logging.getLogger("mycodo.influx")
+
+# A Flux time or duration: 2026-12-12T00:00:00.000000Z, -1h30m
+FLUX_TIME = re.compile(r'^[0-9A-Za-z:.+\-]+$')
+
+
+def flux_string(value):
+    """A value as a Flux string literal, so it can't end the string or be interpolated."""
+    escaped = str(value).replace('\\', '\\\\').replace('"', '\\"').replace('${', '\\${')
+    return f'"{escaped}"'
 
 
 #
@@ -206,7 +216,18 @@ def query_flux(unit, unique_id,
         logger.error(f"Unknown Influxdb version: {settings.measurement_db_version}")
         return
 
-    query = f'from(bucket: "{bucket}")'
+    if ts_str:
+        # Used to add InfluxQL to the Flux query, which then always failed
+        logger.error("query_flux(): ts_str isn't supported, use start_str and end_str")
+        client.close()
+        return
+    for each_time in (start_str, end_str):
+        if each_time and not FLUX_TIME.match(str(each_time)):
+            logger.error(f"query_flux(): not a time or duration: {each_time!r}")
+            client.close()
+            return
+
+    query = f'from(bucket: {flux_string(bucket)})'
 
     if past_sec:
         query += f' |> range(start: -{int(past_sec)}s)'
@@ -220,19 +241,17 @@ def query_flux(unit, unique_id,
         query += f' |> range(start: -99999d)'
 
     if min_value:
-        query += f' |> filter(fn: (r) => r._value > {min_value})'
+        query += f' |> filter(fn: (r) => r._value > {float(min_value)})'
     if max_value:
-        query += f' |> filter(fn: (r) => r._value < {max_value})'
+        query += f' |> filter(fn: (r) => r._value < {float(max_value)})'
 
-    query += f' |> filter(fn: (r) => r["_measurement"] == "{unit}")'
-    query += f' |> filter(fn: (r) => r["device_id"] == "{unique_id}")'
+    query += f' |> filter(fn: (r) => r["_measurement"] == {flux_string(unit)})'
+    query += f' |> filter(fn: (r) => r["device_id"] == {flux_string(unique_id)})'
 
     if channel is not None:
-        query += f' |> filter(fn: (r) => r["channel"] == "{channel}")'
+        query += f' |> filter(fn: (r) => r["channel"] == {flux_string(channel)})'
     if measure:
-        query += f' |> filter(fn: (r) => r["measure"] == "{measure}")'
-    if ts_str:
-        query += " AND time = '{ts}'".format(ts=ts_str)
+        query += f' |> filter(fn: (r) => r["measure"] == {flux_string(measure)})'
 
     server_side_windowed = False
     if group_sec:
@@ -243,12 +262,12 @@ def query_flux(unit, unique_id,
         # https://github.com/influxdata/influxdb/pull/23520
         if settings.measurement_db_version == '2':
             # Safe to use aggregateWindow with mean on InfluxDB 2.x
-            query += f' |> aggregateWindow(every: {group_sec}s, fn: mean)'
+            query += f' |> aggregateWindow(every: {int(group_sec)}s, fn: mean)'
         elif settings.measurement_db_version == '1' and not value:
             # For InfluxDB 1.x, avoid aggregateWindow(mean) and perform windowing via window() + reduce().
             # This computes a per-window mean server-side to avoid transferring all raw points.
             query += (
-                f' |> window(every: {group_sec}s)'
+                f' |> window(every: {int(group_sec)}s)'
                 ' |> reduce('
                 'identity: {sum: 0.0, count: 0}, '
                 'fn: (r, accumulator) => ({'
@@ -260,7 +279,7 @@ def query_flux(unit, unique_id,
             )
             server_side_windowed = True
     if limit:
-        query += f' |> limit(n:{limit})'
+        query += f' |> limit(n:{int(limit)})'
 
     if value:
         if value == "LAST":

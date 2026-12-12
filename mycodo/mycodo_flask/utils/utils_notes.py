@@ -26,6 +26,7 @@ from mycodo.mycodo_flask.extensions import db
 from mycodo.mycodo_flask.utils.utils_general import delete_entry_with_id
 from mycodo.mycodo_flask.utils.utils_general import flash_success_errors
 from mycodo.utils.system_pi import assure_path_exists
+from mycodo.utils.utils import utc_from_timestamp
 
 logger = logging.getLogger(__name__)
 
@@ -563,4 +564,4 @@ def import_notes(form):
 
 def datetime_time_to_utc(datetime_time):
     timestamp = str(time.mktime(datetime_time.timetuple()))[:-2]
-    return datetime.utcfromtimestamp(int(timestamp))
+    return utc_from_timestamp(int(timestamp))

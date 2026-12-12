@@ -8,6 +8,7 @@ from mycodo.inputs.base_input import AbstractInput
 from mycodo.mycodo_client import DaemonControl
 from mycodo.utils.database import db_retrieve_table_daemon
 from mycodo.utils.influx import write_influxdb_value
+from mycodo.utils.utils import utc_now
 
 # Measurements
 measurements_dict = {
@@ -152,7 +153,7 @@ class InputModule(AbstractInput):
                 args=(self.unique_id, measurements_dict[0]['unit'], rising_or_falling,),
                 kwargs={'channel': 0,
                         'measure': measurements_dict[0]['measurement'],
-                        'timestamp': datetime.datetime.utcnow()})
+                        'timestamp': utc_now()})
             write_db.start()
 
             trigger = db_retrieve_table_daemon(Trigger)

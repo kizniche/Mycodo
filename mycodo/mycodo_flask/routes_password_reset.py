@@ -3,7 +3,7 @@
 import datetime
 import logging
 import os
-import random
+import secrets
 import socket
 import string
 
@@ -12,6 +12,7 @@ from flask.blueprints import Blueprint
 from flask_babel import gettext
 
 from mycodo.config import INSTALL_DIRECTORY
+from mycodo.databases import hash_reset_code
 from mycodo.databases.models import SMTP, Role, User
 from mycodo.mycodo_flask.extensions import db
 from mycodo.mycodo_flask.forms import forms_authentication
@@ -56,8 +57,11 @@ def forgot_password():
                         error.append("Cannot reset password of this user")
 
             if not error:
+                reset_code = None
                 if user:
-                    user.password_reset_code = generate_reset_code(30)
+                    # Only a hash of the code is stored; the code is sent or written below
+                    reset_code = generate_reset_code(30)
+                    user.password_reset_code = hash_reset_code(reset_code)
                     user.password_reset_code_expiration = datetime.datetime.now() + datetime.timedelta(minutes=30)
                     db.session.commit()
 
@@ -75,7 +79,7 @@ def forgot_password():
                                 user=user.name,
                                 host=hostname,
                                 time=now.strftime("%d/%m/%Y %H:%M"),
-                                code=user.password_reset_code)
+                                code=reset_code)
                         send_email(
                             smtp.host, smtp.protocol, smtp.port,
                             smtp.user, smtp.passw, smtp.email_from,
@@ -93,7 +97,7 @@ def forgot_password():
                                     user=user.name,
                                     host=hostname,
                                     time=now.strftime("%d/%m/%Y %H:%M"),
-                                    code=user.password_reset_code)
+                                    code=reset_code)
                             out_file.write(msg)
                     flash("If the user name exists, a file will be created at {} with instructions "
                           "for resetting your password.".format(save_path), "success")
@@ -128,7 +132,8 @@ def reset_password():
         if not error:
             wrong_code_msg = gettext("Code expired or invalid")
             # Check if code exists
-            user = User.query.filter(User.password_reset_code == form_reset_password.password_reset_code.data).first()
+            user = User.query.filter(
+                User.password_reset_code == hash_reset_code(form_reset_password.password_reset_code.data)).first()
 
             if user:
                 # code found, now check if code has expired
@@ -159,4 +164,4 @@ def reset_password():
 
 def generate_reset_code(length):
     characters = string.ascii_letters + string.digits
-    return ''.join(random.choice(characters) for _ in range(length))
+    return ''.join(secrets.choice(characters) for _ in range(length))

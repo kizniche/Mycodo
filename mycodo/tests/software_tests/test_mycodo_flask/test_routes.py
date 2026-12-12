@@ -182,6 +182,18 @@ def test_pages_load_for_every_role(site, role):
     assert not failed, f"Server errors for {role}:\n" + "\n".join(failed)
 
 
+@pytest.mark.parametrize('url', [
+    '/last/not-a-uuid/input/1/0',
+    '/export_data/a%22b/1/0/1',
+    '/async/1/input/1/0/0',
+    '/async_usage/a4d2b1c8-1f3e-4d5a-9b6c-7d8e9f0a1b2c/kWh/not-a-channel/0/0',
+])
+def test_measurement_routes_only_take_ids(site, url):
+    """Values from the URL that go into a measurement query must be a device ID and a channel number."""
+    app, _ = site
+    assert client(app, 'admin').get(url, expect_errors=True).status_code == 404
+
+
 @pytest.mark.parametrize('role', ROLES)
 def test_pages_follow_role_permissions(site, role):
     """Roles only see the pages their permissions allow."""

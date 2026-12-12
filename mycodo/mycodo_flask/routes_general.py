@@ -4,6 +4,7 @@ import datetime
 import json
 import logging
 import os
+import re
 import subprocess
 from importlib import import_module
 from io import StringIO
@@ -33,6 +34,7 @@ from mycodo.utils.influx import (influx_to_list, influxdb_get_count_points,
                                  influxdb_get_first_point, query_string)
 from mycodo.utils.system_pi import (assure_path_exists, is_int,
                                     return_measurement_info, str_is_float)
+from mycodo.utils.utils import utc_from_timestamp, utc_now
 
 blueprint = Blueprint('routes_general',
                       __name__,
@@ -287,10 +289,21 @@ def download_file(dl_type, filename):
     return '', 204
 
 
+# Device and tag IDs (unique_id) are UUIDs
+DEVICE_ID = re.compile(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$')
+
+
+def is_device_id(value):
+    """Whether a device ID from a URL is a UUID, before it goes into a measurement query."""
+    return bool(DEVICE_ID.match(value))
+
+
 @blueprint.route('/last/<unique_id>/<measure_type>/<measurement_id>/<period>')
 @flask_login.login_required
 def last_data(unique_id, measure_type, measurement_id, period):
     """Return the most recent time and value from influxdb."""
+    if not is_device_id(unique_id):
+        abort(404)
     if not str_is_float(period):
         return '', 204
 
@@ -355,6 +368,8 @@ def export_data(unique_id, measurement_id, start_seconds, end_seconds):
     Return data from start_seconds to end_seconds from influxdb.
     Used for exporting data.
     """
+    if not is_device_id(unique_id):
+        abort(404)
     settings = Misc.query.first()
     output = Output.query.filter(Output.unique_id == unique_id).first()
     input_dev = Input.query.filter(Input.unique_id == unique_id).first()
@@ -376,7 +391,7 @@ def export_data(unique_id, measurement_id, start_seconds, end_seconds):
     channel, unit, measurement = return_measurement_info(
         device_measurement, conversion)
 
-    utc_offset_timedelta = datetime.datetime.utcnow() - datetime.datetime.now()
+    utc_offset_timedelta = utc_now() - datetime.datetime.now()
     start = datetime.datetime.fromtimestamp(float(start_seconds))
     start += utc_offset_timedelta
     start_str = start.strftime('%Y-%m-%dT%H:%M:%S.%fZ')
@@ -425,6 +440,8 @@ def async_data(device_id, device_type, measurement_id, start_seconds, end_second
     Return data from start_seconds to end_seconds from influxdb.
     Used for asynchronous graph display of many points (up to millions).
     """
+    if not is_device_id(device_id):
+        abort(404)
     count_points = None
     first_point = None
 
@@ -434,11 +451,11 @@ def async_data(device_id, device_type, measurement_id, start_seconds, end_second
         notes_list = []
         tag = NoteTags.query.filter(NoteTags.unique_id == device_id).first()
 
-        start = datetime.datetime.utcfromtimestamp(float(start_seconds))
+        start = utc_from_timestamp(float(start_seconds))
         if end_seconds == '0':
-            end = datetime.datetime.utcnow()
+            end = utc_now()
         else:
-            end = datetime.datetime.utcfromtimestamp(float(end_seconds))
+            end = utc_from_timestamp(float(end_seconds))
 
         notes = Notes.query.filter(
             and_(Notes.date_time >= start, Notes.date_time <= end)).all()
@@ -497,14 +514,14 @@ def async_data(device_id, device_type, measurement_id, start_seconds, end_second
         if settings.measurement_db_name == 'influxdb':
             first_point = influxdb_get_first_point(data)
 
-        end = datetime.datetime.utcnow()
+        end = utc_now()
         end_str = end.strftime('%Y-%m-%dT%H:%M:%S.%fZ')
 
     # Set the time frame to the past start epoch to now
     elif start_seconds != '0' and end_seconds == '0':
-        start = datetime.datetime.utcfromtimestamp(float(start_seconds))
+        start = utc_from_timestamp(float(start_seconds))
         start_str = start.strftime('%Y-%m-%dT%H:%M:%S.%fZ')
-        end = datetime.datetime.utcnow()
+        end = utc_now()
         end_str = end.strftime('%Y-%m-%dT%H:%M:%S.%fZ')
 
         data = query_string(
@@ -536,9 +553,9 @@ def async_data(device_id, device_type, measurement_id, start_seconds, end_second
         if settings.measurement_db_name == 'influxdb':
             first_point = influxdb_get_first_point(data)
     else:
-        start = datetime.datetime.utcfromtimestamp(float(start_seconds))
+        start = utc_from_timestamp(float(start_seconds))
         start_str = start.strftime('%Y-%m-%dT%H:%M:%S.%fZ')
-        end = datetime.datetime.utcfromtimestamp(float(end_seconds))
+        end = utc_from_timestamp(float(end_seconds))
         end_str = end.strftime('%Y-%m-%dT%H:%M:%S.%fZ')
 
         data = query_string(
@@ -638,6 +655,8 @@ def async_usage_data(device_id, unit, channel, start_seconds, end_seconds):
     Return data from start_seconds to end_seconds from influxdb.
     Used for asynchronous energy usage display of many points (up to millions).
     """
+    if not is_device_id(device_id) or not is_int(channel):
+        abort(404)
     settings = Misc.query.first()
 
     first_point = None
@@ -645,9 +664,9 @@ def async_usage_data(device_id, unit, channel, start_seconds, end_seconds):
     # Set the time frame to the past year if start/end not specified
     if start_seconds == '0' and end_seconds == '0':
         # Get how many points there are in the past year
-        end = datetime.datetime.utcnow()
+        end = utc_now()
         end_str = end.strftime('%Y-%m-%dT%H:%M:%S.%fZ')
-        start = datetime.datetime.utcfromtimestamp(float(end.timestamp() - 60 * 60 * 24 * 365))
+        start = utc_from_timestamp(float(end.timestamp() - 60 * 60 * 24 * 365))
         start_str = start.strftime('%Y-%m-%dT%H:%M:%S.%fZ')
 
         data = query_string(
@@ -677,9 +696,9 @@ def async_usage_data(device_id, unit, channel, start_seconds, end_seconds):
 
     # Set the time frame to the past start epoch to now
     elif start_seconds != '0' and end_seconds == '0':
-        start = datetime.datetime.utcfromtimestamp(float(start_seconds))
+        start = utc_from_timestamp(float(start_seconds))
         start_str = start.strftime('%Y-%m-%dT%H:%M:%S.%fZ')
-        end = datetime.datetime.utcnow()
+        end = utc_now()
         end_str = end.strftime('%Y-%m-%dT%H:%M:%S.%fZ')
 
         data = query_string(
@@ -709,9 +728,9 @@ def async_usage_data(device_id, unit, channel, start_seconds, end_seconds):
         if settings.measurement_db_name == 'influxdb':
             first_point = influxdb_get_first_point(data)
     else:
-        start = datetime.datetime.utcfromtimestamp(float(start_seconds))
+        start = utc_from_timestamp(float(start_seconds))
         start_str = start.strftime('%Y-%m-%dT%H:%M:%S.%fZ')
-        end = datetime.datetime.utcfromtimestamp(float(end_seconds))
+        end = utc_from_timestamp(float(end_seconds))
         end_str = end.strftime('%Y-%m-%dT%H:%M:%S.%fZ')
 
         data = query_string(

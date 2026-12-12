@@ -16,6 +16,7 @@ from mycodo.utils.actions import run_input_actions
 from mycodo.utils.database import db_retrieve_table_daemon
 from mycodo.utils.influx import add_measurements_influxdb
 from mycodo.utils.inputs import parse_measurement
+from mycodo.utils.utils import utc_now
 
 
 def constraints_pass_positive_value(mod_input, value):
@@ -322,7 +323,7 @@ class InputModule(AbstractInput):
             self.first_run = False
 
             if self.latest_datetime:
-                utc_now = datetime.datetime.utcnow()
+                utc_now = utc_now()
                 seconds_since_last = (utc_now - self.latest_datetime).total_seconds()
                 if seconds_since_last < seconds_seven_days:
                     seconds_download = seconds_since_last

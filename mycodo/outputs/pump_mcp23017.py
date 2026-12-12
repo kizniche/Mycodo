@@ -3,7 +3,6 @@
 # pump_mcp23017.py - Pump Output for MCP23017
 #
 import copy
-import datetime
 import threading
 import time
 from collections import OrderedDict
@@ -17,6 +16,7 @@ from mycodo.utils.constraints_pass import constraints_pass_positive_value
 from mycodo.utils.database import db_retrieve_table_daemon
 from mycodo.utils.influx import add_measurements_influxdb
 from mycodo.utils.lockfile import LockFile
+from mycodo.utils.utils import utc_now
 
 # Measurements
 measurements_dict = OrderedDict()
@@ -234,7 +234,7 @@ class OutputModule(AbstractOutput):
         self.logger.debug("Output turned on")
         self.turn_on_off(channel, "on")
         timer_dispense = time.time() + total_dispense_seconds
-        timestamp_start = datetime.datetime.utcnow()
+        timestamp_start = utc_now()
 
         while time.time() < timer_dispense and self.currently_dispensing[channel]:
             time.sleep(0.01)
@@ -268,7 +268,7 @@ class OutputModule(AbstractOutput):
 
         self.currently_dispensing[channel] = True
         timer_dispense = time.time() + total_dispense_seconds
-        timestamp_start = datetime.datetime.utcnow()
+        timestamp_start = utc_now()
 
         while time.time() < timer_dispense and self.currently_dispensing[channel]:
             # On for duration

@@ -1,11 +1,11 @@
 # coding=utf-8
-import datetime
 
 from sqlalchemy.dialects.mysql import LONGTEXT
 
 from mycodo.databases import CRUDMixin
 from mycodo.databases import set_uuid
 from mycodo.mycodo_flask.extensions import db
+from mycodo.utils.utils import utc_now
 
 
 class Notes(CRUDMixin, db.Model):
@@ -14,7 +14,7 @@ class Notes(CRUDMixin, db.Model):
 
     id = db.Column(db.Integer, unique=True, primary_key=True)
     unique_id = db.Column(db.String(36), nullable=False, unique=True, default=set_uuid)  # ID for influxdb entries
-    date_time = db.Column(db.DateTime, default=datetime.datetime.utcnow)
+    date_time = db.Column(db.DateTime, default=utc_now)
     name = db.Column(db.Text, default=None)
     tags = db.Column(db.Text, default=None)
     files = db.Column(db.Text, default=None)
