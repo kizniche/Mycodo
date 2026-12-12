@@ -255,9 +255,10 @@ class DaemonController:
         """
         Activate currently-inactive controller
 
-        If it doesn't start, it's set inactive in the database again, so the web interface
-        shows what runs. Not at daemon startup: a controller that fails then (for example a
-        sensor that isn't ready yet at boot) stays active and is tried again at the next start.
+        If it doesn't start, or its previous thread is still stopping, it's set inactive in the
+        database again (the web interface sets it active first), so the web interface shows what
+        runs. Not at daemon startup: a controller that fails then (for example a sensor that
+        isn't ready yet at boot) stays active and is tried again at the next start.
 
         :return: 0 for success, 1 for fail, with success or error message
         :rtype: int, str
@@ -273,6 +274,8 @@ class DaemonController:
             self.logger.error(message)
             return 1, message
 
+        controller_table, controller_class = CONTROLLER_TYPES[cont_type]
+
         with self.controller_lock(cont_id):
             # Check whether a thread for this controller still exists, rather
             # than whether it reports running. A controller that is starting
@@ -283,13 +286,14 @@ class DaemonController:
                 if existing.stop_requested.is_set():
                     message = f"Cannot activate {cont_type} controller with ID {cont_id}: " \
                               "It's still stopping. Try again shortly."
+                    # Nothing runs once it has stopped
+                    if not startup:
+                        self.set_inactive(controller_table, cont_id)
                 else:
                     message = f"Cannot activate {cont_type} controller with ID {cont_id}: " \
                               "It's already active."
                 self.logger.warning(message)
                 return 1, message
-
-            controller_table, controller_class = CONTROLLER_TYPES[cont_type]
 
             with session_scope(MYCODO_DB_PATH) as new_session:
                 mod_cont = new_session.query(controller_table).filter(

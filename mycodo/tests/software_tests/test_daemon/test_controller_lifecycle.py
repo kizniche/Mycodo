@@ -266,6 +266,35 @@ def test_started_controller_stays_active(daemon):
     set_inactive.assert_not_called()
 
 
+def test_activation_refused_while_stopping_is_set_inactive(daemon):
+    """
+    The web interface sets a controller active before asking the daemon. If the previous
+    thread is still stopping, the activation is refused and nothing runs once it has stopped.
+    """
+    FakeController.loop_delay = 3  # One loop() takes longer than the 1 second stop timeout
+    assert daemon.controller_activate(CONT_ID)[0] == 0
+    time.sleep(0.1)  # Let it enter loop()
+    assert daemon.controller_deactivate(CONT_ID)[0] == 1
+
+    with patch.object(daemon, 'set_inactive') as set_inactive:
+        status, message = daemon.controller_activate(CONT_ID)
+
+    assert status == 1
+    assert "still stopping" in message
+    set_inactive.assert_called_once()
+
+
+def test_activation_refused_while_active_stays_active(daemon):
+    assert daemon.controller_activate(CONT_ID)[0] == 0
+
+    with patch.object(daemon, 'set_inactive') as set_inactive:
+        status, message = daemon.controller_activate(CONT_ID)
+
+    assert status == 1
+    assert "already active" in message
+    set_inactive.assert_not_called()
+
+
 def test_stop_while_marking_ready_never_loops():
     """
     A stop that runs completely between mark_ready() checking stop_requested and setting
