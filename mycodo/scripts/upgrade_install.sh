@@ -45,10 +45,30 @@ set_status() {
   fi
 }
 
+# Data folders moved into the new version in stage 2 (cameras, usage reports)
+MOVED_PATHS=()
+
+# Move the data folders back from a new version that wasn't installed or failed
+move_data_back() {
+  local from="$1" to="$2" each_path
+  for each_path in "${MOVED_PATHS[@]}" ; do
+    if [ -e "${from}/${each_path}" ] && [ ! -e "${to}/${each_path}" ] ; then
+      printf "Moving %s back to %s..." "${each_path}" "${to}"
+      if mv "${from}/${each_path}" "${to}/" ; then
+        printf "Done.\n"
+      else
+        printf "Failed: It's still in %s.\n" "${from}"
+      fi
+    fi
+  done
+}
+
 error_found() {
   set_status 2
-  # The upgrade stopped the daemon, and the previous version is still installed: start it again
+  # The upgrade stopped the daemon, and the previous version is still installed: put back
+  # the data folders already moved into the new version, and start the daemon again
   if [ -n "${DAEMON_STOPPED}" ] ; then
+    move_data_back "${THIS_MYCODO_DIRECTORY}" "${CURRENT_MYCODO_DIRECTORY}"
     printf "\nStarting the Mycodo daemon again..."
     if service mycodo start ; then
       printf "Done.\n"
@@ -83,6 +103,7 @@ rollback() {
     error_found
   fi
   printf "Done.\n"
+  move_data_back "${FAILED_DIR}" "${INSTALL_PATH}"
 
   # Put the service files and web server configuration back to the previous version's
   RESTORE_CMD=(/bin/bash "${INSTALL_PATH}/mycodo/scripts/upgrade_commands.sh")
@@ -282,6 +303,8 @@ runSelfUpgrade() {
       printf "Moving %s..." "${each_path}"
       if ! mv "${CURRENT_MYCODO_DIRECTORY}/${each_path}" "${THIS_MYCODO_DIRECTORY}" ; then
         printf "Failed: Error while trying to move %s.\n" "${each_path}"
+      elif [ "${each_path}" != ".upgrade" ] ; then
+        MOVED_PATHS+=("${each_path}")
       fi
       printf "Done.\n"
     fi
