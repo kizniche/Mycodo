@@ -120,6 +120,43 @@ def test_export_contains_database_and_custom_modules(install):
     assert 'custom_inputs/my_sensor.py' in names
 
 
+def test_export_includes_changes_still_in_the_wal(install, tmp_path):
+    make_database(install.database, other)
+    in_use = sqlite3.connect(install.database)  # the web interface or daemon, in WAL mode
+    in_use.execute('PRAGMA journal_mode=WAL')
+    in_use.execute("UPDATE input SET name = 'Changed just before exporting'")
+    in_use.commit()
+    assert install.database.with_name('mycodo.db-wal').stat().st_size > 0
+
+    zipfile.ZipFile(io.BytesIO(exported(install))).extract('mycodo.db', tmp_path / 'export')
+    in_use.close()
+
+    assert 'Changed just before exporting' in str(contents(tmp_path / 'export' / 'mycodo.db'))
+
+
+def test_import_into_a_database_in_use(install):
+    """The web interface keeps its connection: it reads the imported settings, still in WAL mode."""
+    make_database(install.database, configured)
+    expected = contents(install.database)
+    data = exported(install)
+    install.database.unlink()
+    make_database(install.database, other)
+    in_use = sqlite3.connect(install.database)
+    in_use.execute('PRAGMA journal_mode=WAL')
+    in_use.execute("UPDATE input SET name = 'Only in the WAL'")
+    in_use.commit()
+
+    assert utils_export.import_settings(upload(data, export_name())) is True
+
+    assert in_use.execute('SELECT name FROM input').fetchall() == [('Greenhouse Temperature',)]
+    assert in_use.execute('PRAGMA journal_mode').fetchone()[0] == 'wal'
+    in_use.close()
+    assert contents(install.database) == expected
+    # The backup has the change that was only in the WAL file
+    backups = [p for p in install.database.parent.iterdir() if '.backup_' in p.name]
+    assert len(backups) == 1 and 'Only in the WAL' in str(contents(backups[0]))
+
+
 def test_import_restores_exported_settings(install):
     make_database(install.database, configured)
     (install.custom['PATH_INPUTS_CUSTOM'] / 'my_sensor.py').write_text('INPUT_INFORMATION = {}')
@@ -140,7 +177,7 @@ def test_import_restores_exported_settings(install):
     # The replaced database is kept as a backup
     backups = [p for p in install.database.parent.iterdir() if '.backup_' in p.name]
     assert len(backups) == 1 and 'Something else' in str(contents(backups[0]))
-    # Then the daemon is stopped before the swap, and the upgrade runs in the background
+    # Then the daemon is stopped before the database is replaced, and the upgrade runs in the background
     assert 'daemon_stop' in install.commands.call_args_list[0].args[0]
     install.finish_thread.assert_called_once()
 

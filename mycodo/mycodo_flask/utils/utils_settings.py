@@ -29,6 +29,7 @@ from mycodo.config import PATH_INPUTS_CUSTOM
 from mycodo.config import PATH_OUTPUTS_CUSTOM
 from mycodo.config import PATH_TEMPLATE_USER
 from mycodo.config import PATH_WIDGETS_CUSTOM
+from mycodo.config import SQL_DATABASE_MYCODO
 from mycodo.config import UPGRADE_INIT_FILE
 from mycodo.config_devices_units import MEASUREMENTS
 from mycodo.config_devices_units import UNITS
@@ -2338,7 +2339,11 @@ def settings_diagnostic_delete_settings_database():
 
     if not error:
         try:
-            os.remove('/opt/Mycodo/databases/mycodo.db')
+            os.remove(SQL_DATABASE_MYCODO)
+            # Its WAL files, or a new database would be read with them
+            for each_file in (f'{SQL_DATABASE_MYCODO}-wal', f'{SQL_DATABASE_MYCODO}-shm'):
+                if os.path.exists(each_file):
+                    os.remove(each_file)
             cmd = "{pth}/mycodo/scripts/mycodo_wrapper frontend_reload" \
                   " | ts '[%Y-%m-%d %H:%M:%S]'" \
                   " >> {log} 2>&1".format(pth=INSTALL_DIRECTORY,

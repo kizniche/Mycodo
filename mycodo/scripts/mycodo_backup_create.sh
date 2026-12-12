@@ -26,8 +26,16 @@ printf "\n#### Create backup initiated %s ####\n" "${NOW}"
 mkdir -p /var/Mycodo-backups
 
 printf "Backing up current Mycodo from %s/Mycodo to %s..." "${INSTALL_DIRECTORY}" "${TMP_DIR}"
-if ! rsync -avq --exclude=cameras --exclude=env --exclude=.upgrade "${INSTALL_DIRECTORY}"/Mycodo "${TMP_DIR}" ; then
+# The databases in use are copied next, with SQLite, instead of their files
+if ! rsync -avq --exclude=cameras --exclude=env --exclude=.upgrade --exclude='/Mycodo/databases/*.db' --exclude='/Mycodo/databases/*.db-*' "${INSTALL_DIRECTORY}"/Mycodo "${TMP_DIR}" ; then
     printf "Failed: Error while trying to back up current Mycodo install from %s/Mycodo to %s.\n" "${INSTALL_DIRECTORY}" "${BACKUP_DIR}"
+    error_found
+fi
+printf "Done.\n"
+
+printf "Copying databases..."
+if ! /bin/bash "${INSTALL_DIRECTORY}"/Mycodo/mycodo/scripts/upgrade_commands.sh copy-databases "${INSTALL_DIRECTORY}"/Mycodo/databases "${TMP_DIR}"/Mycodo/databases ; then
+    printf "Failed: Error while trying to copy the databases to %s/Mycodo/databases.\n" "${TMP_DIR}"
     error_found
 fi
 printf "Done.\n"

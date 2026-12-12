@@ -192,7 +192,7 @@ runSelfUpgrade() {
   fi
 
   printf "Copying databases..."
-  if ! cp "${CURRENT_MYCODO_DIRECTORY}"/databases/*.db "${THIS_MYCODO_DIRECTORY}"/databases ; then
+  if ! /bin/bash "${THIS_MYCODO_DIRECTORY}"/mycodo/scripts/upgrade_commands.sh copy-databases "${CURRENT_MYCODO_DIRECTORY}"/databases "${THIS_MYCODO_DIRECTORY}"/databases ; then
     printf "Failed: Error while trying to copy databases."
     error_found
   fi
