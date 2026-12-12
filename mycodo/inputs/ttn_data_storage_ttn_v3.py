@@ -297,8 +297,7 @@ class InputModule(AbstractInput):
             self.first_run = False
 
             if self.latest_datetime:
-                utc_now = utc_now()
-                seconds_since_last = (utc_now - self.latest_datetime).total_seconds()
+                seconds_since_last = (utc_now() - self.latest_datetime).total_seconds()
                 if seconds_since_last < seconds_seven_days:
                     seconds_download = seconds_since_last
 
