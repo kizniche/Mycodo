@@ -1,3 +1,10 @@
+## 8.20.1 (Unreleased)
+
+### Bugfixes
+
+ - Fix upgrades rolling back when the web interface runs on other ports or another website answers on port 80: the ports are kept in /etc/nginx/mycodoflask_ports.conf, which upgrades don't replace ([#1693](https://github.com/kizniche/Mycodo/pull/1693))
+
+
 ## 8.20.0 (2026.12.12)
 
 ### Bugfixes
