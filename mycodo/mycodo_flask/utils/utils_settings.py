@@ -2488,7 +2488,7 @@ def settings_regenerate_widget_html():
 
 
 def settings_diagnostic_upgrade_master():
-    action = gettext("Set to Upgrade to Master")
+    action = gettext("Set to Upgrade to the Development Version")
     error = []
 
     if not error:

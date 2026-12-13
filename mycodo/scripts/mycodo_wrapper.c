@@ -161,9 +161,9 @@ static void usage(void) {
   printf("   update_dependencies:        Install unmet dependencies and update installed dependencies\n");
   printf("   update_permissions:         Set the Mycodo file/folder permissions\n");
   printf("   upgrade_database:           Upgrade the database\n");
-  printf("   upgrade-master:             Upgrade Mycodo to the latest master branch on github\n");
-  printf("   upgrade-release-major [VERSION]: Upgrade Mycodo to the latest major version on github\n");
-  printf("   upgrade-release-wipe [VERSION]:  Upgrade to the latest major version and wipe database and virtualenv\n");
+  printf("   upgrade-master:             Upgrade Mycodo to the development branch on github (UPGRADE_BRANCH in config.py)\n");
+  printf("   upgrade-release-major [VERSION]: Upgrade Mycodo to the newest release of a major version (not newer than the installed one)\n");
+  printf("   upgrade-release-wipe [VERSION]:  Refused: a new major version is a new install, not an upgrade\n");
 }
 
 /* Commands that map directly to an upgrade_commands.sh subcommand */

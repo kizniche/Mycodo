@@ -16,7 +16,7 @@ from flask import send_file
 from flask.blueprints import Blueprint
 
 from mycodo.config import (ALEMBIC_VERSION, INSTALL_DIRECTORY, LANGUAGES,
-                           MYCODO_VERSION, THEMES, THEMES_DARK)
+                           MYCODO_VERSION, THEMES, THEMES_DARK, UPGRADE_BRANCH)
 from mycodo.config import PATH_STATIC
 from mycodo.config_translations import TRANSLATIONS
 from mycodo.databases.models import Dashboard, Misc
@@ -37,7 +37,8 @@ logger = logging.getLogger(__name__)
 def version_display(install_directory=INSTALL_DIRECTORY):
     """
     Return the version to show in the interface. Installs upgraded to the
-    master branch show it, with the commit if it was recorded in .master.
+    development version show its branch (UPGRADE_BRANCH: 8.x from 8.20.0),
+    with the commit if it was recorded in .master.
     The file only changes during an upgrade, which restarts the web server.
     """
     try:
@@ -46,8 +47,8 @@ def version_display(install_directory=INSTALL_DIRECTORY):
     except OSError:
         return MYCODO_VERSION
     if re.fullmatch(r'[0-9a-f]{40}', commit):
-        return f"{MYCODO_VERSION} (master {commit[:7]})"
-    return f"{MYCODO_VERSION} (master)"
+        return f"{MYCODO_VERSION} ({UPGRADE_BRANCH} {commit[:7]})"
+    return f"{MYCODO_VERSION} ({UPGRADE_BRANCH})"
 
 
 def before_request_admin_exist():
@@ -105,7 +106,8 @@ def inject_variables():
                 settings=misc,
                 template_exists=template_exists,
                 themes=THEMES,
-                upgrade_available=misc.mycodo_upgrade_available)
+                upgrade_available=misc.mycodo_upgrade_available,
+                upgrade_branch=UPGRADE_BRANCH)
 
 
 @blueprint.app_errorhandler(404)
