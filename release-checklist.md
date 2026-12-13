@@ -38,11 +38,12 @@ Notes to keep track of the steps involved in making a new release. These are for
 From 8.20.0 on, master is Mycodo 9, and 8.x fixes are released from the `8.x` branch.
 
 - [ ] Merge the fixes into 8.x. Each pull request adds its line under "## 8.20.N (Unreleased)" in 8.x's CHANGELOG.md. A bug that's also on master gets its own pull request there (`git cherry-pick -x <commit>`).
+- [ ] Check 8.x's dependencies: the latest Dependency audit run passed for 8.x (Actions -> Dependency audit, or run it), and Dependabot's pull requests into 8.x are merged or closed.
 - [ ] On 8.x: set MYCODO_VERSION in mycodo/config.py and the version in README.rst, and replace "Unreleased" with the date. If modules or interface text changed, run generate_all.sh as above. Wait for CI.
 - [ ] Test the upgrade: on an install of the previous 8.20.x, upgrade to the development version, which installs the 8.x branch.
-- [ ] Release from 8.x, not as Latest: ```gh release create v8.20.N --target 8.x --latest=false --title 8.20.N --notes-file notes.md```, with the changelog section in notes.md.
+- [ ] Release from 8.x: ```gh release create v8.20.N --target 8.x --title 8.20.N --notes-file notes.md```, with the changelog section in notes.md. Once Mycodo 9.0.0 is released, add `--latest=false`.
    - `--target 8.x`: a tag made on master would upgrade every 8.x install to Mycodo 9.
-   - `--latest=false`: GitHub makes a new release Latest by default, and the install command installs the Latest release.
+   - `--latest=false`: GitHub makes a new release Latest by default, and the install command installs the Latest release, which is Mycodo 9 from 9.0.0 on. Until then, the newest 8.20.x is Latest.
 - [ ] Publish the manual: Deploy docs on the 8.x branch, version 8, title 8.x. Once Mycodo 9.0.0 is released, turn off "Open this version at https://kizniche.github.io/Mycodo/" (the workflow refuses it then).
 - [ ] Upgrade an install of the previous release with the Upgrade button.
 
@@ -52,7 +53,7 @@ The README, the manual and 8.20.0's web interface link to the 8.x branch, so it 
 
 - [ ] In the 8.20.0 release pull request, set `UPGRADE_BRANCH = '8.x'` in mycodo/config.py. Merge it.
 - [ ] Right away, create the branch from that commit: ```git fetch origin && git push origin origin/master:refs/heads/8.x```. Protect it like master (Settings -> Rules).
-- [ ] Publish the manual and release 8.20.0 as Latest, as above. The tag is on the same commit as the branch.
-- [ ] Merge the pull request that adds 8.x's Dependabot entries and dependency audit (they need the branch).
+- [ ] Publish the manual (Deploy docs on 8.x), then release 8.20.0 as Latest with the target set to 8.x, so the tag is on the branch's commit even if something merged into master meanwhile.
+- [ ] Merge the pull request that adds 8.x's Dependabot entries and dependency audit (they need the branch). Then disable and enable the Dependency audit workflow once (Actions -> Dependency audit -> "..." menu), so GitHub emails its failed runs to you.
 - [ ] On an 8.20.0 install, upgrade to the development version: it should install the 8.x branch.
 - [ ] The first Mycodo 9 commit on master replaces mycodo/scripts/upgrade_install.sh with one that refuses to upgrade, changes nothing and writes 2 to .upgrade. Versions 7.10.0 to 8.19 run that file when they upgrade to master.
