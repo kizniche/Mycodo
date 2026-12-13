@@ -46,6 +46,7 @@ From 8.20.0 on, master is Mycodo 9, and 8.x fixes are released from the `8.x` br
    - `--latest=false`: GitHub makes a new release Latest by default, and the install command installs the Latest release, which is Mycodo 9 from 9.0.0 on. Until then, the newest 8.20.x is Latest.
 - [ ] Publish the manual: Deploy docs on the 8.x branch, version 8, title 8.x. Once Mycodo 9.0.0 is released, turn off "Open this version at https://kizniche.github.io/Mycodo/" (the workflow refuses it then).
 - [ ] Upgrade an install of the previous release with the Upgrade button.
+- [ ] Until Mycodo 9.0.0 is released, copy the release's changelog section into master's CHANGELOG.md with a pull request, since that's the copy people see on GitHub.
 
 ### Creating the 8.x branch (once, with 8.20.0)
 
