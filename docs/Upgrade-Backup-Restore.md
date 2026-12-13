@@ -17,6 +17,8 @@ What happens during an upgrade:
 
 A new major version (for example Mycodo 9 for an 8.x install) is a new install, not an upgrade. The Upgrade page links to it, and its release notes explain how to install it.
 
+8.x keeps getting fix releases (8.20.x) until 12 months after Mycodo 9.0.0 is released, and the Upgrade page offers them as usual.
+
 ## Backup-Restore
 
 Page\: `[Gear Icon] -> Backup Restore`

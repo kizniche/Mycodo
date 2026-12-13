@@ -78,6 +78,11 @@ env/bin/ruff check --select E9,F63,F7,F82 .
 - **Database changes** need a migration. From `alembic_db/`, run `../env/bin/alembic revision -m "describe the change"`, fill in `upgrade()` and `downgrade()`, and set `ALEMBIC_VERSION` in `mycodo/config.py` to the new revision. `test_alembic.py` checks both, and that an older database upgrades to match the current models.
 - **PID behavior** is recorded in `tests/software_tests/fixtures/pid_golden.json`. A change to the PID that changes its results fails `test_pid.py`. If the change is intended, regenerate the file from the repository root with `env/bin/python -m mycodo.tests.software_tests.test_pid` and include it in the pull request.
 
+## Branches
+
+- `master` is the next major version: Mycodo 9, once 8.20.0 is released. Until then, everything goes to master.
+- `8.x` gets fixes for the 8.20.x releases, until 12 months after Mycodo 9.0.0 is released. Send an 8.x fix as a pull request into 8.x. If the bug is also on master, open a second pull request there (`git cherry-pick -x <commit>`).
+
 ## Pull requests
 
 - Keep each pull request to one change. Small pull requests are reviewed faster.
