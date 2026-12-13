@@ -181,8 +181,11 @@ def redirect_version(page):
 
 
 def default_version(branch, remote):
-    """The version the main address opens (None if it doesn't redirect to one yet)."""
-    for ref in (branch, f'{remote}/{branch}'):
+    """
+    The version the main address opens (None if it doesn't redirect to one yet). The
+    published branch first: a local copy can be behind it.
+    """
+    for ref in (f'{remote}/{branch}', branch):
         result = subprocess.run(['git', 'show', f'{ref}:index.html'], cwd=REPO_ROOT,
                                 capture_output=True, text=True, encoding='utf-8', errors='replace')
         if result.returncode == 0:

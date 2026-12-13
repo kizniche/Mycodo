@@ -48,8 +48,11 @@ From 8.20.0 on, master is Mycodo 9, and 8.x fixes are released from the `8.x` br
 
 ### Creating the 8.x branch (once, with 8.20.0)
 
-- [ ] In the 8.20.0 release pull request, set `UPGRADE_BRANCH = '8.x'` in mycodo/config.py. Release 8.20.0 from master as Latest, as above.
-- [ ] Create the branch from the tag: ```git push origin v8.20.0^{commit}:refs/heads/8.x```. Protect it like master (Settings -> Rules).
+The README, the manual and 8.20.0's web interface link to the 8.x branch, so it has to exist before the manual is published or the release is made.
+
+- [ ] In the 8.20.0 release pull request, set `UPGRADE_BRANCH = '8.x'` in mycodo/config.py. Merge it.
+- [ ] Right away, create the branch from that commit: ```git fetch origin && git push origin origin/master:refs/heads/8.x```. Protect it like master (Settings -> Rules).
+- [ ] Publish the manual and release 8.20.0 as Latest, as above. The tag is on the same commit as the branch.
 - [ ] Merge the pull request that adds 8.x's Dependabot entries and dependency audit (they need the branch).
 - [ ] On an 8.20.0 install, upgrade to the development version: it should install the 8.x branch.
 - [ ] The first Mycodo 9 commit on master replaces mycodo/scripts/upgrade_install.sh with one that refuses to upgrade, changes nothing and writes 2 to .upgrade. Versions 7.10.0 to 8.19 run that file when they upgrade to master.
