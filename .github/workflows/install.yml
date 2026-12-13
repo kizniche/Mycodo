@@ -75,8 +75,12 @@ jobs:
           pgrep -af "[g]unicorn .*start_flask_ui:app"
           # A page from Mycodo (login or create admin), not an nginx error page
           curl -kfsSL https://127.0.0.1 | grep -q 'name="csrf_token"'
-          # Give the checkout back to the runner for the remaining steps
-          sudo chown -R "$(id -un):$(id -gn)" "$GITHUB_WORKSPACE"
+      - name: Give the checkout back to the runner
+        # initialize makes it the mycodo user's. Also after a failure, so the log step below
+        # can start in the checkout. Runs from / because the runner can't enter it until then.
+        if: always()
+        working-directory: /
+        run: sudo chown -R "$(id -un):$(id -gn)" "$GITHUB_WORKSPACE"
       - name: Show web interface logs
         if: failure()
         run: |
