@@ -13,7 +13,7 @@ from flask_babel import lazy_gettext as lg
 sys.path.append(os.path.abspath(os.path.dirname(__file__)))
 from config_translations import TRANSLATIONS as T
 
-MYCODO_VERSION = '8.19.0'
+MYCODO_VERSION = '8.20.0'
 ALEMBIC_VERSION = '1976043ed2e5'
 
 # FORCE UPGRADE MASTER
@@ -23,9 +23,9 @@ ALEMBIC_VERSION = '1976043ed2e5'
 # instructed to do so, as it can really mess up your system.
 FORCE_UPGRADE_MASTER = False
 
-# The branch an upgrade to master downloads. The 8.20.0 release sets it to '8.x':
-# master becomes Mycodo 9 then, which is a new install, not an upgrade.
-UPGRADE_BRANCH = 'master'
+# The branch an upgrade to the development version downloads. master is Mycodo 9,
+# which is a new install, not an upgrade, so 8.x upgrades from the 8.x branch.
+UPGRADE_BRANCH = '8.x'
 
 # Flask Profiler
 # Accessed at https://127.0.0.1/mycodo-flask-profiler
