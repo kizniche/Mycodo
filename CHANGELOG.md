@@ -1,3 +1,11 @@
+## 8.20.1 (2026.12.13)
+
+### Bugfixes
+
+ - Fix upgrades rolling back when the web interface runs on other ports or another website answers on port 80: the ports are kept in /etc/nginx/mycodoflask_ports.conf, which upgrades don't replace ([#1693](https://github.com/kizniche/Mycodo/pull/1693))
+ - Fix every page showing a "TemplateNotFound: layout.html" error for about two minutes near the end of an upgrade ([#1698](https://github.com/kizniche/Mycodo/pull/1698))
+
+
 ## 8.20.0 (2026.12.12)
 
 ### Bugfixes
