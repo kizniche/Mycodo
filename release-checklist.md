@@ -1,6 +1,6 @@
 ### Pre-Release Checklist
 
-Notes to keep track of the steps involved in making a new release.
+Notes to keep track of the steps involved in making a new release. These are for a release from master. For an 8.x fix release from 8.20.0 on, see "8.x fix release" below.
 
 - [ ] Check that the IP address in /opt/Mycodo/mycodo/scripts/generate_manual_api.sh (or the API_SERV_IP environment variable) is accessible and is the latest yet-to-be released version of Mycodo.
 - [ ] Ensure the virtualenv exists with ```sudo /opt/Mycodo/mycodo/scripts/upgrade_commands.sh setup-virtualenv-full```
@@ -26,9 +26,33 @@ Notes to keep track of the steps involved in making a new release.
 - [ ] Publish the manual: on GitHub, Actions -> Deploy docs -> Run workflow, on the release's branch, with its major version (8 for 8.x), title (8.x) and "Open this version at https://kizniche.github.io/Mycodo/" on for the newest stable release. Then check that https://kizniche.github.io/Mycodo/ opens it.
    - Each major version has its own folder (https://kizniche.github.io/Mycodo/8/), and the workflow only replaces that folder. Don't use `mkdocs gh-deploy`: it replaces the whole site.
    - To look at the manual first: ```pip install -r docs/requirements.txt``` and ```mkdocs serve```.
-- [ ] Optionally, a naive Mycodo system with code prior to the yet-to-be released version can be upgraded to master to test its ability to upgrade (useful if experimental database schema changes are being performed during the upgrade).
+- [ ] Optionally, upgrade a test install of the previous release to the development version (`[Gear Icon] -> Configure -> Diagnostics -> Set to Upgrade to the Development Version`), to test the upgrade before releasing (useful when the database schema changes).
 - [ ] Make GitHub Release
    - Tag version follows format "vMAJOR.MINOR.BUGFIX" (e.g. v8.0.3)
    - Release title is the same but without "v" (e.g. 8.0.3)
    - Description is copied from CHANGELOG.md
 - [ ] Attempt an upgrade with a naive Mycodo at a release prior to the new release.
+
+### 8.x fix release (8.20.N)
+
+From 8.20.0 on, master is Mycodo 9, and 8.x fixes are released from the `8.x` branch.
+
+- [ ] Merge the fixes into 8.x. Each pull request adds its line under "## 8.20.N (Unreleased)" in 8.x's CHANGELOG.md. A bug that's also on master gets its own pull request there (`git cherry-pick -x <commit>`).
+- [ ] On 8.x: set MYCODO_VERSION in mycodo/config.py and the version in README.rst, and replace "Unreleased" with the date. If modules or interface text changed, run generate_all.sh as above. Wait for CI.
+- [ ] Test the upgrade: on an install of the previous 8.20.x, upgrade to the development version, which installs the 8.x branch.
+- [ ] Release from 8.x, not as Latest: ```gh release create v8.20.N --target 8.x --latest=false --title 8.20.N --notes-file notes.md```, with the changelog section in notes.md.
+   - `--target 8.x`: a tag made on master would upgrade every 8.x install to Mycodo 9.
+   - `--latest=false`: GitHub makes a new release Latest by default, and the install command installs the Latest release.
+- [ ] Publish the manual: Deploy docs on the 8.x branch, version 8, title 8.x. Once Mycodo 9.0.0 is released, turn off "Open this version at https://kizniche.github.io/Mycodo/" (the workflow refuses it then).
+- [ ] Upgrade an install of the previous release with the Upgrade button.
+
+### Creating the 8.x branch (once, with 8.20.0)
+
+The README, the manual and 8.20.0's web interface link to the 8.x branch, so it has to exist before the manual is published or the release is made.
+
+- [ ] In the 8.20.0 release pull request, set `UPGRADE_BRANCH = '8.x'` in mycodo/config.py. Merge it.
+- [ ] Right away, create the branch from that commit: ```git fetch origin && git push origin origin/master:refs/heads/8.x```. Protect it like master (Settings -> Rules).
+- [ ] Publish the manual and release 8.20.0 as Latest, as above. The tag is on the same commit as the branch.
+- [ ] Merge the pull request that adds 8.x's Dependabot entries and dependency audit (they need the branch).
+- [ ] On an 8.20.0 install, upgrade to the development version: it should install the 8.x branch.
+- [ ] The first Mycodo 9 commit on master replaces mycodo/scripts/upgrade_install.sh with one that refuses to upgrade, changes nothing and writes 2 to .upgrade. Versions 7.10.0 to 8.19 run that file when they upgrade to master.

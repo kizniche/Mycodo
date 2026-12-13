@@ -97,7 +97,7 @@ Options:
   upgrade-mycodo                Upgrade Mycodo to latest compatible release and preserve database and virtualenv
   upgrade-release-major {ver}   Upgrade Mycodo to the newest release of major version {ver} (not newer than the installed one)
   upgrade-release-wipe {ver}    Refused: a new major version is a new install, not an upgrade
-  upgrade-master                Upgrade Mycodo to the master branch at https://github.com/kizniche/Mycodo
+  upgrade-master                Upgrade Mycodo to the development branch (UPGRADE_BRANCH in config.py) at https://github.com/kizniche/Mycodo
   upgrade-post                  Execute post-upgrade script
   web-server-connect            Attempt to connect to the web server
   web-server-reload             Reload nginx and the Flask web server
@@ -744,7 +744,7 @@ case "${1:-''}" in
                 FIND_LINKS=(--find-links "${UPGRADE_CACHE_DIR}"/pip)
             fi
             "${MYCODO_PATH}"/env/bin/python -m pip install "${PIP_DOWNLOAD_OPTIONS[@]}" "${FIND_LINKS[@]}" --upgrade -r "${MYCODO_PATH}"/install/requirements.txt || exit 1
-            # Test packages are only for development installs (installed from master)
+            # Test packages are only for development installs (upgraded to the development version)
             if [ -f "${MYCODO_PATH}"/.master ]; then
                 "${MYCODO_PATH}"/env/bin/python -m pip install "${PIP_DOWNLOAD_OPTIONS[@]}" --upgrade -r "${MYCODO_PATH}"/install/requirements-testing.txt
             fi

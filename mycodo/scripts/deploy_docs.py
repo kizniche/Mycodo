@@ -165,12 +165,37 @@ def write_root_files(site, version):
 
 
 def deployed_versions(site):
-    """Folder names of the published versions, from mike's versions.json."""
+    """Folder names of the published versions and their aliases, from mike's versions.json."""
     try:
         with open(os.path.join(site, 'versions.json'), encoding='utf-8') as f:
-            return {entry['version'] for entry in json.load(f)}
+            entries = json.load(f)
     except FileNotFoundError:
         return set()
+    return {name for entry in entries for name in [entry['version']] + entry.get('aliases', [])}
+
+
+def redirect_version(page):
+    """The folder mike's redirect page at the main address opens ('8' for url=8/), or None."""
+    match = re.search(r'url=([^/"\s]+)/', page)
+    return match.group(1) if match else None
+
+
+def default_version(branch, remote):
+    """
+    The version the main address opens (None if it doesn't redirect to one yet). The
+    published branch first: a local copy can be behind it.
+    """
+    for ref in (f'{remote}/{branch}', branch):
+        result = subprocess.run(['git', 'show', f'{ref}:index.html'], cwd=REPO_ROOT,
+                                capture_output=True, text=True, encoding='utf-8', errors='replace')
+        if result.returncode == 0:
+            return redirect_version(result.stdout)
+    return None
+
+
+def opens_newer_version(version, default):
+    """True if the main address opens a newer major version than this one."""
+    return bool(default and default.isdigit() and int(default) > int(version))
 
 
 def main():
@@ -192,6 +217,12 @@ def main():
     title = args.title or args.version
     if not re.fullmatch(r'[\w .()-]+', title):
         sys.exit(f'Use letters, numbers, spaces, dots, dashes or parentheses in the title, not {title}')
+
+    if args.default:
+        default = default_version(args.branch, args.remote)
+        if opens_newer_version(args.version, default):
+            sys.exit(f'The main address opens the newer /{default}/. Publish /{args.version}/ without --default '
+                     '(in the Deploy docs workflow, turn off "Open this version at https://kizniche.github.io/Mycodo/").')
 
     run('mike', 'deploy', args.version, '--title', title, '--branch', args.branch, '--remote', args.remote)
     if args.default:

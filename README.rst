@@ -179,7 +179,7 @@ Mycodo currently supports InfluxDB as the time-series database used to store mea
 Docker
 ~~~~~~
 
-Docker support is experimental, but if you want to try it, read the docker `README.md <https://github.com/kizniche/Mycodo/blob/master/docker/README.md>`__. There is also a `Docker Issue (#637) <https://github.com/kizniche/Mycodo/issues/637>`__ on github for those that wish to help with development.
+Docker support is experimental, but if you want to try it, read the docker `README.md <https://github.com/kizniche/Mycodo/blob/8.x/docker/README.md>`__. There is also a `Docker Issue (#637) <https://github.com/kizniche/Mycodo/issues/637>`__ on github for those that wish to help with development.
 
 REST API
 --------
@@ -211,7 +211,7 @@ Custom Inputs, Outputs, Functions, Actions, and Widgets
 
 Mycodo supports importing custom Input, Output, Function, Action, and Widget modules. you can find more information about each in the manual under `Custom Inputs <https://kizniche.github.io/Mycodo/8/Inputs/#custom-inputs>`__, `Custom Outputs <https://kizniche.github.io/Mycodo/8/Outputs/#custom-outputs>`__, `Custom Functions <https://kizniche.github.io/Mycodo/8/Functions/#custom-functions>`__, `Custom Actions <https://kizniche.github.io/Mycodo/8/Actions/#custom-actions>`__, and `Custom Widgets <https://kizniche.github.io/Mycodo/8/Data-Viewing/#custom-widgets>`__.
 
-If you would like to add to the list of supported Inputs, Outputs, Functions, Actions, and Widgets, submit a pull request with the module you created (see `Contributing <https://github.com/kizniche/Mycodo/blob/master/CONTRIBUTING.md>`__) or suggest it in `Discussions <https://github.com/kizniche/Mycodo/discussions/categories/ideas>`__.
+If you would like to add to the list of supported Inputs, Outputs, Functions, Actions, and Widgets, submit a pull request with the module you created (see `Contributing <https://github.com/kizniche/Mycodo/blob/8.x/CONTRIBUTING.md>`__) or suggest it in `Discussions <https://github.com/kizniche/Mycodo/discussions/categories/ideas>`__.
 
 Additionally, I have another github repository devoted to custom modules that do not necessarily fit with the built-in set and are not included by default with Mycodo, but can be imported. These can be found at `kizniche/Mycodo-custom <https://github.com/kizniche/Mycodo-custom>`__.
 
@@ -229,7 +229,7 @@ https://RadicalDIY.com
 License
 -------
 
-See `License.txt <https://github.com/kizniche/Mycodo/blob/master/LICENSE.txt>`__
+See `License.txt <https://github.com/kizniche/Mycodo/blob/8.x/LICENSE.txt>`__
 
 Mycodo is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
 
