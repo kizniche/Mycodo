@@ -1,0 +1,44 @@
+name: Dependency audit
+
+# Checks the Python packages of master and the 8.x branch for known
+# vulnerabilities with pip-audit (Python Packaging Authority). Dependabot's alerts
+# only cover master, the default branch. Scheduled workflows only start from the
+# default branch, so this file on master checks both branches.
+#
+# GitHub emails a failed scheduled run to whoever last changed the cron line or
+# re-enabled the workflow.
+on:
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        branch: [master, 8.x]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.branch }}
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - name: Install Mycodo's packages
+        run: |
+          python -m venv env
+          env/bin/pip install -r install/requirements.txt
+      - name: Install pip-audit
+        run: pip install pip-audit==2.10.1
+      - name: Audit Mycodo's packages and what they install
+        run: pip-audit --path env/lib/python3.11/site-packages
+      - name: Audit the module libraries (install/constraints.txt)
+        if: ${{ !cancelled() }}
+        run: pip-audit --no-deps --disable-pip -r install/constraints.txt
