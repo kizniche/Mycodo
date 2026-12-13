@@ -34,6 +34,8 @@ jobs:
       - name: Install Mycodo's packages
         run: |
           python -m venv env
+          # The installer upgrades pip first, so installs don't have Python's bundled pip
+          env/bin/python -m pip install --upgrade pip
           env/bin/pip install -r install/requirements.txt
       - name: Install pip-audit
         run: pip install pip-audit==2.10.1
