@@ -71,6 +71,26 @@ move_data() {
   done
 }
 
+# Templates the web interface generates for each install: the page layout and the parts of the
+# dashboard widgets. A release doesn't have them. The web interface that's running keeps
+# rendering pages until stage 3 restarts it, from the new version's files once those are in
+# place, so it needs them there. Stage 3 and that restart generate them again.
+GENERATED_TEMPLATES=(layout.html user_templates)
+copy_generated_templates() {
+  local from="$1/mycodo/mycodo_flask/templates" to="$2/mycodo/mycodo_flask/templates" each
+  for each in "${GENERATED_TEMPLATES[@]}"; do
+    if [ ! -e "${from}/${each}" ] ; then
+      continue
+    fi
+    printf "Copying the web interface's %s..." "${each}"
+    if cp -a "${from}/${each}" "${to}/" ; then
+      printf "Done.\n"
+    else
+      printf "Failed: Pages may show an error until the upgrade finishes.\n"
+    fi
+  done
+}
+
 # Stage the new version on the filesystem of /opt. Versions before 8.20 download it to /tmp,
 # which can be in RAM (Trixie) and is cleared at boot: the virtualenv copy could fill it,
 # and moving the new version into place would be a slow copy instead of a rename, after
@@ -343,6 +363,9 @@ runSelfUpgrade() {
     fi
     printf "Done.\n"
   fi
+
+  # For the web interface that keeps running until stage 3 restarts it
+  copy_generated_templates "${CURRENT_MYCODO_DIRECTORY}" "${THIS_MYCODO_DIRECTORY}"
 
   # The upgrade status file goes with the new version. The data folders don't go into the
   # download folder: they move from the previous version after the swap (move_data).
