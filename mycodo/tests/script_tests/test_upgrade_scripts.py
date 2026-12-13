@@ -7,6 +7,7 @@ upgrade commands. CI runs them in the scripts job with sudo.
     sudo python -m pytest mycodo/tests/script_tests
 """
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -391,6 +392,119 @@ def test_rollback_restores_the_previous_version(tmp_path):
     assert (install / '.upgrade').read_text().strip() == '2'
     assert (tmp_path / 'restore_steps').read_text().split() == [
         'update-mycodo-startup-script', 'web-server-update', 'restart-daemon', 'web-server-restart']
+
+
+# ---------------------------------------------------------------------------
+# Web interface ports and the connection check
+# ---------------------------------------------------------------------------
+
+def web_server_ports(tmp_path, *args):
+    """Run upgrade_commands.sh web-server-ports with the ports file in tmp_path."""
+    ports_file = tmp_path / 'mycodoflask_ports.conf'
+    result = run(['/bin/bash', os.path.join(SCRIPTS, 'upgrade_commands.sh'), 'web-server-ports', *args],
+                 env={**os.environ, 'MYCODO_NGINX_PORTS_FILE': str(ports_file)})
+    return result, ports_file
+
+
+def listen_lines(ports_file):
+    return [line for line in ports_file.read_text().splitlines() if line.startswith('listen')]
+
+
+def test_a_new_install_gets_the_standard_ports(tmp_path):
+    result, ports_file = web_server_ports(tmp_path)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert listen_lines(ports_file) == ['listen 80;', 'listen 443 ssl;']
+
+
+def test_ports_changed_in_an_older_install_are_kept(tmp_path):
+    """Before 8.20.1 the ports were in install/mycodoflask_nginx.conf, which the upgrade replaces."""
+    old_conf = tmp_path / 'old_nginx.conf'
+    old_conf.write_text('server {\n'
+                        '    listen 8099;\n'
+                        '    listen 8443 ssl;  # other websites use 443\n'
+                        '    # listen 80;\n'
+                        '    client_max_body_size 30M;\n'
+                        '}\n')
+
+    result, ports_file = web_server_ports(tmp_path, str(old_conf))
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert listen_lines(ports_file) == ['listen 8099;', 'listen 8443 ssl;']
+
+
+def test_an_older_config_without_listen_lines_gets_the_standard_ports(tmp_path):
+    old_conf = tmp_path / 'old_nginx.conf'
+    old_conf.write_text('server {\n    include /etc/nginx/mycodoflask_ports.conf;\n}\n')
+
+    result, ports_file = web_server_ports(tmp_path, str(old_conf))
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert listen_lines(ports_file) == ['listen 80;', 'listen 443 ssl;']
+
+
+def test_the_ports_file_is_never_replaced(tmp_path):
+    (tmp_path / 'mycodoflask_ports.conf').write_text('listen 8099;\n')
+    old_conf = tmp_path / 'old_nginx.conf'
+    old_conf.write_text('server {\n    listen 80;\n}\n')
+
+    result, ports_file = web_server_ports(tmp_path, str(old_conf))
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert ports_file.read_text() == 'listen 8099;\n'
+
+
+def test_the_nginx_config_takes_its_ports_from_the_ports_file():
+    with open(os.path.join(REPO, 'install', 'mycodoflask_nginx.conf')) as f:
+        conf = f.read()
+    assert 'include /etc/nginx/mycodoflask_ports.conf;' in conf
+    assert not re.search(r'^\s*listen\s', conf, re.MULTILINE)
+
+
+def test_the_upgrade_keeps_the_previous_versions_ports():
+    """After the swap and before stage 3 enables the web server, from the previous version's config."""
+    with open(os.path.join(SCRIPTS, 'upgrade_install.sh')) as f:
+        script = f.read()
+    upgrade = script.index('runSelfUpgrade() {')
+    swapped = script.index('mv "${THIS_MYCODO_DIRECTORY}" "${INSTALL_PATH}"', upgrade)
+    ports = script.index('web-server-ports "${BACKUP_DIR}"/install/mycodoflask_nginx.conf', upgrade)
+    post = script.index('upgrade_post.sh', swapped)
+    assert swapped < ports < post
+
+
+@pytest.mark.parametrize('created', [True, False])
+def test_a_rollback_removes_a_ports_file_the_upgrade_created(tmp_path, created):
+    """The previous version doesn't use it. A ports file from before the upgrade stays."""
+    install, backups = tmp_path / 'opt' / 'Mycodo', tmp_path / 'backups'
+    backup_dir = backups / 'Mycodo-backup-old'
+    (backup_dir / 'mycodo' / 'scripts').mkdir(parents=True)
+    write_script(str(backup_dir / 'mycodo' / 'scripts' / 'upgrade_commands.sh'), ':\n')
+    install.mkdir(parents=True)
+    ports_file = tmp_path / 'mycodoflask_ports.conf'
+    ports_file.write_text('listen 8099;\n')
+
+    run(['bash', '-c', f'''
+        source {SCRIPTS}/upgrade_install.sh
+        service() {{ :; }}
+        INSTALL_PATH={install} STATUS_FILE={install}/.upgrade BACKUP_PATH={backups}
+        BACKUP_DIR={backup_dir} NOW=now THIS_VERSION=9.9.9 CURRENT_VERSION=8.0.0
+        NGINX_PORTS_FILE={ports_file} NGINX_PORTS_CREATED={'1' if created else ''}
+        rollback
+    '''])
+
+    assert ports_file.exists() is not created
+
+
+def test_the_connection_check_goes_through_the_web_interface_socket(tmp_path):
+    """Not through nginx, so it works whatever ports nginx uses and whatever other websites answer on 80."""
+    bin_dir = tmp_path / 'bin'
+    write_script(str(bin_dir / 'curl'), f'echo "$@" > {tmp_path}/curl_args\n')
+
+    result = run(['/bin/bash', os.path.join(SCRIPTS, 'upgrade_commands.sh'), 'web-server-connect'],
+                 env={**os.environ, 'PATH': f'{bin_dir}:{os.environ["PATH"]}'})
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert '--unix-socket /usr/local/mycodoflask.sock http://localhost/' in (tmp_path / 'curl_args').read_text()
 
 
 # ---------------------------------------------------------------------------
