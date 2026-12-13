@@ -19,6 +19,19 @@ A new major version (for example Mycodo 9 for an 8.x install) is a new install, 
 
 8.x keeps getting fix releases (8.20.x) until 12 months after Mycodo 9.0.0 is released, and the Upgrade page offers them as usual.
 
+### Web Interface Ports
+
+nginx serves the web interface on ports 80 (HTTP) and 443 (HTTPS). To use other ports, for example when other websites on the same computer use 80 and 443, change the `listen` lines in `/etc/nginx/mycodoflask_ports.conf`:
+
+```
+listen 8099;
+listen 8443 ssl;
+```
+
+Then restart nginx with `sudo service nginx restart`. Upgrades don't replace this file, so the ports are kept.
+
+Before 8.20.1, the ports were in `/opt/Mycodo/install/mycodoflask_nginx.conf`, which upgrades replace. The upgrade to 8.20.1 copies the ports from there into `/etc/nginx/mycodoflask_ports.conf`.
+
 ## Backup-Restore
 
 Page\: `[Gear Icon] -> Backup Restore`

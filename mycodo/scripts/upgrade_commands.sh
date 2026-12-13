@@ -29,6 +29,10 @@ WGET_DOWNLOAD_OPTIONS=(--tries=5 --timeout=60)
 # Packages fetched before an upgrade changes anything (see fetch-upgrade-files)
 UPGRADE_CACHE_DIR="${MYCODO_UPGRADE_CACHE_DIR:-/var/cache/mycodo/upgrade}"
 
+# The ports nginx serves the web interface on, included by install/mycodoflask_nginx.conf.
+# Upgrades replace that file but not this one (see web-server-ports).
+NGINX_PORTS_FILE="${MYCODO_NGINX_PORTS_FILE:-/etc/nginx/mycodoflask_ports.conf}"
+
 # Required apt packages
 APT_PKGS="curl gawk gcc g++ git jq libffi-dev libi2c-dev logrotate moreutils netcat-openbsd nginx python3 python3-dev python3-pip python3-setuptools python3-venv rng-tools sqlite3 unzip wget"
 
@@ -104,6 +108,7 @@ Options:
   web-server-restart            Restart nginx and the Flask web server
   web-server-disable            Disable the web server service
   web-server-enable             Enable the web server service
+  web-server-ports [conf]       Create the web interface ports file if it doesn't exist, with the listen lines from an older install's nginx config (conf) or the standard ports
   web-server-update             Update the web server configuration files
 
 Docker-specific Commands:
@@ -775,17 +780,19 @@ case "${1:-''}" in
         /bin/bash "${MYCODO_PATH}"/mycodo/scripts/upgrade_post.sh
     ;;
     'web-server-connect')
-        printf "\n#### Connecting to http://localhost (creates Mycodo database if it doesn't exist)\n"
+        printf "\n#### Connecting to the web interface (creates Mycodo database if it doesn't exist)\n"
+        # Through gunicorn's socket rather than nginx, so it works whatever ports nginx
+        # serves the web interface on and whatever other websites the computer has.
         # Try for up to 5 minutes (30 tries, 10 seconds apart). Fails if the web interface never responds.
         for try in {1..30}; do
-            if wget --quiet --no-check-certificate -p http://localhost/ -O /dev/null; then
-                printf "#### Successfully connected to http://localhost\n"
+            if curl -fsS -o /dev/null --unix-socket /usr/local/mycodoflask.sock http://localhost/; then
+                printf "#### Successfully connected to the web interface\n"
                 exit 0
             fi
-            printf "#### Could not connect to http://localhost (try %s of 30). Trying again in 10 seconds...\n" "${try}"
+            printf "#### Could not connect to the web interface (try %s of 30). Trying again in 10 seconds...\n" "${try}"
             sleep 10
         done
-        printf "#### Error: Could not connect to http://localhost\n"
+        printf "#### Error: Could not connect to the web interface\n"
         exit 1
     ;;
     'web-server-reload')
@@ -809,8 +816,34 @@ case "${1:-''}" in
         systemctl disable mycodoflask.service
         rm -rf /etc/systemd/system/mycodoflask.service
     ;;
+    'web-server-ports')
+        # Written once and never replaced, so ports changed there survive upgrades.
+        # Before 8.20.1 the listen lines were in install/mycodoflask_nginx.conf, which
+        # upgrades replace: the first upgrade passes the old install's copy to keep them.
+        if [ -f "${NGINX_PORTS_FILE}" ]; then
+            printf "\n#### Web interface ports: keeping %s\n" "${NGINX_PORTS_FILE}"
+            exit 0
+        fi
+        LISTEN_LINES=""
+        if [ -n "${2}" ] && [ -f "${2}" ]; then
+            LISTEN_LINES=$(sed -n 's/^[[:space:]]*\(listen[[:space:]][^;#]*;\).*$/\1/p' "${2}")
+        fi
+        if [ -z "${LISTEN_LINES}" ]; then
+            LISTEN_LINES=$(printf 'listen 80;\nlisten 443 ssl;')
+        fi
+        printf "\n#### Web interface ports: writing %s\n" "${NGINX_PORTS_FILE}"
+        if ! {
+            printf "# The ports nginx serves Mycodo's web interface on. Upgrades don't replace this file.\n"
+            printf "# After changing it, run: sudo service nginx restart\n"
+            printf "%s\n" "${LISTEN_LINES}"
+        } > "${NGINX_PORTS_FILE}" ; then
+            exit 1
+        fi
+        cat "${NGINX_PORTS_FILE}"
+    ;;
     'web-server-enable')
         printf "\n#### Enabling services for fronted\n"
+        /bin/bash "${MYCODO_PATH}"/mycodo/scripts/upgrade_commands.sh web-server-ports || exit 1
         ln -sf "${MYCODO_PATH}"/install/mycodoflask_nginx.conf /etc/nginx/sites-enabled/default
         systemctl enable nginx
         systemctl enable "${MYCODO_PATH}"/install/mycodoflask.service

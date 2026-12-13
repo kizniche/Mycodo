@@ -14,6 +14,8 @@ INSTALL_PATH="/opt/Mycodo"
 STATUS_FILE="${INSTALL_PATH}/.upgrade"
 BACKUP_PATH="/var/Mycodo-backups"
 FREE_SPACE_MARGIN_MB=200
+# The web interface ports file (same as upgrade_commands.sh)
+NGINX_PORTS_FILE="${MYCODO_NGINX_PORTS_FILE:-/etc/nginx/mycodoflask_ports.conf}"
 
 if [ "$EUID" -ne 0 ] ; then
   printf "Must be run as root.\n"
@@ -137,6 +139,11 @@ rollback() {
   fi
   printf "Done.\n"
   move_data "${FAILED_DIR}" "${INSTALL_PATH}"
+
+  # The previous version doesn't use a ports file this upgrade created
+  if [ -n "${NGINX_PORTS_CREATED}" ] ; then
+    rm -f "${NGINX_PORTS_FILE}"
+  fi
 
   # Put the service files and web server configuration back to the previous version's
   RESTORE_CMD=(/bin/bash "${INSTALL_PATH}/mycodo/scripts/upgrade_commands.sh")
@@ -377,6 +384,14 @@ runSelfUpgrade() {
   # Camera images and usage reports, from the previous version (now in the backup folder).
   # If a move fails, the folder stays in the backup.
   move_data "${BACKUP_DIR}" "${INSTALL_PATH}"
+
+  # The web interface ports. Before 8.20.1 they were in the nginx config this upgrade
+  # replaces, so the previous version's listen lines go into the ports file, which
+  # upgrades keep (for example ports changed to leave 80 and 443 to other websites).
+  if [ ! -f "${NGINX_PORTS_FILE}" ] ; then
+    NGINX_PORTS_CREATED=1
+  fi
+  /bin/bash "${INSTALL_PATH}"/mycodo/scripts/upgrade_commands.sh web-server-ports "${BACKUP_DIR}"/install/mycodoflask_nginx.conf
 
   cd "${INSTALL_PATH}" || return
 
