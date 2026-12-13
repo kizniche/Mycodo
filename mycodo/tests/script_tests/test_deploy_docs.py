@@ -102,6 +102,58 @@ def test_root_files_come_from_the_default_version(tmp_path):
     assert os.path.exists(os.path.join(site, '.nojekyll'))
 
 
+def test_aliases_count_as_versions(tmp_path):
+    """An alias folder (mike deploy 9 latest) isn't an old page to replace with redirects."""
+    site = str(tmp_path)
+    make_site(site)
+    write(os.path.join(site, 'latest', 'Error-Codes', 'index.html'), 'alias')
+    write(os.path.join(site, 'versions.json'),
+          '[{"version": "9", "title": "9", "aliases": ["latest"]}, {"version": "8", "title": "8.x", "aliases": []}]')
+
+    versions = deploy_docs.deployed_versions(site)
+    deploy_docs.write_root_redirects(site, '8', BASE_URL, versions)
+
+    assert versions == {'8', '9', 'latest'}
+    assert read(os.path.join(site, 'latest', 'Error-Codes', 'index.html')) == 'alias'
+
+
+# mike's page at the main address (from https://kizniche.github.io/Mycodo/)
+MIKE_REDIRECT = """<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Redirecting</title>
+  <noscript>
+    <meta http-equiv="refresh" content="1; url=8/" />
+  </noscript>
+  <script>
+    window.location.replace(
+      "8/" + window.location.search + window.location.hash
+    );
+  </script>
+</head>
+<body>
+  Redirecting to <a href="8/">8/</a>...
+</body>
+</html>
+"""
+
+
+def test_the_main_address_version_is_read_from_mikes_page():
+    assert deploy_docs.redirect_version(MIKE_REDIRECT) == '8'
+    assert deploy_docs.redirect_version(MIKE_REDIRECT.replace('8/', '9/')) == '9'
+    assert deploy_docs.redirect_version('<html>an old manual home page</html>') is None
+
+
+def test_an_older_version_cant_take_the_main_address():
+    """After 9.0.0, publishing 8.x with the workflow's defaults mustn't point the main address back to /8/."""
+    assert deploy_docs.opens_newer_version('8', '9')
+    assert not deploy_docs.opens_newer_version('8', '8')
+    assert not deploy_docs.opens_newer_version('9', '8')
+    assert not deploy_docs.opens_newer_version('8', None)
+    assert not deploy_docs.opens_newer_version('8', 'latest')
+
+
 def test_a_version_only_goes_in_its_own_folder():
     """A branch's manual can't be published into another major version's folder."""
     major = deploy_docs.mycodo_major_version()
