@@ -363,6 +363,48 @@ def test_move_data(tmp_path):
     assert f"Not moving output_usage_reports: {install} already has one. It's still in {backup}." in result.stdout
 
 
+def templates_dir(install):
+    return install / 'mycodo' / 'mycodo_flask' / 'templates'
+
+
+def test_generated_templates_are_copied_to_the_new_version(tmp_path):
+    """
+    The web interface that's running renders pages from the new version's files until
+    stage 3 restarts it, so the layout and widget templates it generated must be there.
+    """
+    old, new = tmp_path / 'old', tmp_path / 'new'
+    (templates_dir(old) / 'user_templates').mkdir(parents=True)
+    (templates_dir(old) / 'layout.html').write_text('layout')
+    (templates_dir(old) / 'user_templates' / 'widget_body.html').write_text('widget')
+    templates_dir(new).mkdir(parents=True)
+
+    result = run(['bash', '-c', f'source {SCRIPTS}/upgrade_install.sh; copy_generated_templates {old} {new}'])
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (templates_dir(new) / 'layout.html').read_text() == 'layout'
+    assert (templates_dir(new) / 'user_templates' / 'widget_body.html').read_text() == 'widget'
+
+
+def test_generated_templates_that_dont_exist_are_skipped(tmp_path):
+    old, new = tmp_path / 'old', tmp_path / 'new'
+    templates_dir(old).mkdir(parents=True)
+    templates_dir(new).mkdir(parents=True)
+
+    result = run(['bash', '-c', f'source {SCRIPTS}/upgrade_install.sh; copy_generated_templates {old} {new}'])
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert os.listdir(templates_dir(new)) == []
+
+
+def test_generated_templates_are_copied_before_the_swap():
+    with open(os.path.join(SCRIPTS, 'upgrade_install.sh')) as f:
+        script = f.read()
+    upgrade = script.index('runSelfUpgrade() {')
+    copied = script.index('copy_generated_templates "${CURRENT_MYCODO_DIRECTORY}" "${THIS_MYCODO_DIRECTORY}"', upgrade)
+    swapped = script.index('mv "${THIS_MYCODO_DIRECTORY}" "${INSTALL_PATH}"', upgrade)
+    assert copied < swapped
+
+
 def test_rollback_restores_the_previous_version(tmp_path):
     install, backups = tmp_path / 'opt' / 'Mycodo', tmp_path / 'backups'
     backup_dir = backups / 'Mycodo-backup-old'
