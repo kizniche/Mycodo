@@ -58,3 +58,31 @@ updates:
       github-actions:
         patterns:
           - "*"
+
+  # The 8.x branch (8.20.x fix releases). Dependabot's alerts and security pull
+  # requests only cover master, the default branch, so .github/workflows/audit.yml
+  # checks 8.x's packages for known vulnerabilities too.
+  - package-ecosystem: "pip"
+    directory: "/install/"
+    target-branch: "8.x"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      python-8x-patch:
+        update-types:
+          - "patch"
+    ignore:
+      # Patch releases only: a minor or major update could change what custom
+      # modules and user scripts rely on (this also keeps the version limits above)
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    target-branch: "8.x"
+    schedule:
+      interval: "weekly"
+    groups:
+      github-actions-8x:
+        patterns:
+          - "*"
