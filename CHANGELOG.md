@@ -18,6 +18,7 @@
  - Prepare for Mycodo 9: upgrades stay on 8.x, and the upgrade page links to Mycodo 9 as a new install once it's released ([#1685](https://github.com/kizniche/Mycodo/pull/1685))
  - The Upgrade page explains what happens during an upgrade and what to do if one fails ([#1685](https://github.com/kizniche/Mycodo/pull/1685))
  - Publish the manual in a folder for each major version (https://kizniche.github.io/Mycodo/8/) with a version menu: the main address opens the newest stable version, and 8.x links to its own manual ([#1689](https://github.com/kizniche/Mycodo/pull/1689))
+ - Document the supported versions and how 8.x is maintained once master is Mycodo 9, and point 8.x's links to master at the 8.x branch ([#1690](https://github.com/kizniche/Mycodo/pull/1690))
 
 
 ## 8.19.0 (2026.12.10)
