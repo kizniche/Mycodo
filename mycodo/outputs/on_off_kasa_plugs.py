@@ -5,7 +5,6 @@
 import asyncio
 import random
 import time
-import traceback
 from threading import Event
 from threading import Thread
 
@@ -14,6 +13,7 @@ from flask_babel import lazy_gettext
 from mycodo.config_translations import TRANSLATIONS
 from mycodo.databases.models import OutputChannel
 from mycodo.outputs.base_output import AbstractOutput
+from mycodo.utils.kasa_rpc import RECONNECT_SECONDS, error_text, keep_connecting, stop_rpc_server
 from mycodo.utils.constraints_pass import constraints_pass_positive_or_zero_value
 from mycodo.utils.constraints_pass import constraints_pass_positive_value
 from mycodo.utils.database import db_retrieve_table_daemon
@@ -186,22 +186,31 @@ class OutputModule(AbstractOutput):
             time.sleep(2)
 
         if self.output_setup:
-            if self.options_channels['state_startup'][0] == 1:
-                self.outlet_change(True)
-            elif self.options_channels['state_startup'][0] == 0:
-                self.outlet_change(False)
+            self.on_connect()
+        else:
+            self.logger.warning(
+                f"Couldn't connect to the device. Trying again every {RECONNECT_SECONDS} seconds.")
+            Thread(target=keep_connecting, daemon=True,
+                   args=(self, self.connect, self.is_setup, self.on_connect)).start()
 
-            if (self.options_channels['state_startup'][0] in [0, 1] and
-                    self.options_channels['trigger_functions_startup'][0]):
-                try:
-                    self.check_triggers(self.unique_id, output_channel=0)
-                except Exception as err:
-                    self.logger.error(
-                        f"Could not check Trigger for channel 0 of output {self.unique_id}: {err}")
+    def on_connect(self):
+        """Startup states, Triggers and status checks, once connected to the device."""
+        if self.options_channels['state_startup'][0] == 1:
+            self.outlet_change(True)
+        elif self.options_channels['state_startup'][0] == 0:
+            self.outlet_change(False)
 
-            if self.status_update_period:
-                self.status_thread = Thread(target=self.status_update)
-                self.status_thread.start()
+        if (self.options_channels['state_startup'][0] in [0, 1] and
+                self.options_channels['trigger_functions_startup'][0]):
+            try:
+                self.check_triggers(self.unique_id, output_channel=0)
+            except Exception as err:
+                self.logger.error(
+                    f"Could not check Trigger for channel 0 of output {self.unique_id}: {err}")
+
+        if self.status_update_period:
+            self.status_thread = Thread(target=self.status_update)
+            self.status_thread.start()
 
     def aio_rpc_server(self, started_evt, loop, logger):
         import aio_msgpack_rpc
@@ -219,22 +228,22 @@ class OutputModule(AbstractOutput):
                     self.strip = SmartPlug(self.address)
                     await self.strip.update()
                     return 0, f'Strip {self.strip.alias}: {self.strip.hw_info}'
-                except Exception:
-                    return 1, str(traceback.print_exc())
+                except Exception as err:
+                    return 1, error_text(err)
 
             async def outlet_on(self):
                 try:
                     await self.strip.turn_on()
                     return 0, "success"
-                except Exception:
-                    return 1, str(traceback.print_exc())
+                except Exception as err:
+                    return 1, error_text(err)
 
             async def outlet_off(self):
                 try:
                     await self.strip.turn_off()
                     return 0, "success"
-                except Exception:
-                    return 1, str(traceback.print_exc())
+                except Exception as err:
+                    return 1, error_text(err)
 
             async def get_status(self):
                 try:
@@ -244,8 +253,8 @@ class OutputModule(AbstractOutput):
                     else:
                         channel_stat = False
                     return 0, channel_stat
-                except Exception:
-                    return 1, str(traceback.print_exc())
+                except Exception as err:
+                    return 1, error_text(err)
 
         async def main(address, port):
             server = None
@@ -263,6 +272,7 @@ class OutputModule(AbstractOutput):
             finally:
                 if server:
                     server.close()
+                    await server.wait_closed()
                 else:
                     logger.error("Asyncio RPC server couldn't start")
 
@@ -278,14 +288,15 @@ class OutputModule(AbstractOutput):
 
         logger.info("Asyncio RPC server ended")
 
-    def connect(self):
+    def connect(self, log_errors=True):
         import aio_msgpack_rpc
 
         async def connect(port):
             client = aio_msgpack_rpc.Client(*await asyncio.open_connection("127.0.0.1", port))
             status, msg = await client.call("connect")
             if status:
-                self.logger.error(f"Connecting to power strip: Error: {msg}")
+                log = self.logger.error if log_errors else self.logger.debug
+                log(f"Connecting to power strip: Error: {msg}")
             else:
                 self.logger.debug(f"Connecting to power strip: {msg}")
                 self.output_setup = True
@@ -377,3 +388,4 @@ class OutputModule(AbstractOutput):
             elif self.options_channels['state_shutdown'][0] == 0:
                 self.output_switch('off')
         self.running = False
+        stop_rpc_server(self)
