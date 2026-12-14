@@ -83,6 +83,39 @@ def test_stopping_frees_the_rpc_port(kasa, module_file, kasa_class, extra):
     assert can_listen(port)
 
 
+def stops_with_a_client_connected(module, port, stop):
+    """From Python 3.12.1 on (3.13 on Trixie), Server.wait_closed() waits for open client
+    connections, and the modules' calls leave theirs open, so stopping mustn't wait for it."""
+    with socket.create_connection(('127.0.0.1', port)):
+        time.sleep(0.2)  # The server accepts the connection
+        started = time.time()
+        stop()
+        assert time.time() - started < 2
+        assert not module.rpc_server_thread.is_alive()
+        assert can_listen(port)
+
+
+@pytest.mark.parametrize('module_file, kasa_class, extra', OUTPUTS, ids=IDS)
+def test_stopping_with_a_client_connected(kasa, module_file, kasa_class, extra):
+    port = free_port()
+    output = start_rpc_server(module_file, extra, port)
+
+    stops_with_a_client_connected(output, port, output.stop_output)
+
+
+def test_energy_meter_stops_with_a_client_connected(kasa):
+    port = free_port()
+    meter = make_module(kasa_energy_meter.InputModule, logger=logging.getLogger('test_kasa'),
+                        plug_address='192.0.2.10', asyncio_rpc_port=port, input_setup=False)
+    started = threading.Event()
+    meter.rpc_server_thread = threading.Thread(
+        target=meter.aio_rpc_server, args=(started, asyncio.new_event_loop(), 'plug', meter.logger))
+    meter.rpc_server_thread.start()
+    assert started.wait(5)
+
+    stops_with_a_client_connected(meter, port, meter.stop_input)
+
+
 @pytest.mark.parametrize('module_file, kasa_class, extra', OUTPUTS, ids=IDS)
 def test_connect_error_has_the_reason(kasa, module_file, kasa_class, extra):
     """Errors used to read 'Error: None' (the return value of traceback.print_exc())."""

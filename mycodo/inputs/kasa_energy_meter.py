@@ -262,8 +262,7 @@ class InputModule(AbstractInput):
                 started_evt.set()
             finally:
                 if server:
-                    server.close()
-                    await server.wait_closed()
+                    server.close()  # Closes the listening socket right away
                 else:
                     logger.error("Asyncio RPC server couldn't start")
 
