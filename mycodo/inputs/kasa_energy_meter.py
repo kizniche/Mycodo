@@ -12,6 +12,7 @@ from flask_babel import lazy_gettext
 
 from mycodo.config_translations import TRANSLATIONS
 from mycodo.inputs.base_input import AbstractInput
+from mycodo.utils.kasa_rpc import error_text, stop_rpc_server
 from mycodo.utils.constraints_pass import constraints_pass_positive_value
 
 # Measurements
@@ -152,9 +153,15 @@ class InputModule(AbstractInput):
             time.sleep(2)
 
     def get_measurement(self):
-        """Gets the humidity and temperature."""
+        """Gets the energy stats."""
+        if not self.input_setup and self.rpc_server_thread:
+            try:  # The device may have been off or unreachable when the Input started
+                self.connect(log_errors=False)
+            except Exception as err:
+                self.connect_error = error_text(err)
+
         if not self.input_setup:
-            self.logger.error(f"Input not set up")
+            self.logger.error("Input not set up")
             if self.connect_error:
                 self.logger.error(self.connect_error)
             return None
@@ -202,8 +209,8 @@ class InputModule(AbstractInput):
                     self.plug = SmartDevice(self.address)
                     await self.plug.update()
                     return 0, f'Plug {self.plug.alias}: {self.plug.hw_info}'
-                except Exception:
-                    return 1, str(traceback.print_exc())
+                except Exception as err:
+                    return 1, error_text(err)
 
             async def energy_stats(self):
                 try:
@@ -256,6 +263,7 @@ class InputModule(AbstractInput):
             finally:
                 if server:
                     server.close()
+                    await server.wait_closed()
                 else:
                     logger.error("Asyncio RPC server couldn't start")
 
@@ -271,7 +279,7 @@ class InputModule(AbstractInput):
 
         logger.info("Asyncio RPC server ended")
 
-    def connect(self):
+    def connect(self, log_errors=True):
         import aio_msgpack_rpc
 
         async def connect(port):
@@ -279,7 +287,8 @@ class InputModule(AbstractInput):
             status, msg = await client.call("connect")
 
             if status:
-                self.logger.error(f"Connecting to plug: Error: {msg}")
+                log = self.logger.error if log_errors else self.logger.debug
+                log(f"Connecting to plug: Error: {msg}")
                 self.connect_error = msg
             else:
                 self.logger.debug(f"Connecting to plug: {msg}")
@@ -333,6 +342,11 @@ class InputModule(AbstractInput):
         loop.run_until_complete(energy_stats(self.asyncio_rpc_port))
 
         return return_dict
+
+    def stop_input(self):
+        """Called when Input is deactivated."""
+        self.running = False
+        stop_rpc_server(self)
 
     def clear_total_kwh(self, args_dict):
         self.logger.info(f"Clear energy stats returned: {self.clear_energy_stats()}")
