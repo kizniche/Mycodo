@@ -2,6 +2,7 @@
 
 ### Bugfixes
 
+ - Fix Kasa plugs, power strips, bulbs and energy statistics staying "not set up" when the device was off or unreachable as Mycodo started: they now reconnect, give the reason for connection errors, and start again right away after a settings change ([#1706](https://github.com/kizniche/Mycodo/pull/1706))
  - Fix the System and Mycodo RAM Input's Mycodo Frontend RAM Used measurement logging an error every period: it now reads the web interface's RAM directly, and its endpoint option is removed ([#1704](https://github.com/kizniche/Mycodo/pull/1704))
 
 
