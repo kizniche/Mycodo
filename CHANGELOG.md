@@ -1,3 +1,10 @@
+## 8.20.2 (Unreleased)
+
+### Bugfixes
+
+ - Fix the System and Mycodo RAM Input's Mycodo Frontend RAM Used measurement logging an error every period: it now reads the web interface's RAM directly, and its endpoint option is removed ([#1704](https://github.com/kizniche/Mycodo/pull/1704))
+
+
 ## 8.20.1 (2026.12.13)
 
 ### Bugfixes
