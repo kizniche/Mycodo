@@ -4,6 +4,9 @@ import copy
 from mycodo.inputs.base_input import AbstractInput
 from mycodo.mycodo_client import DaemonControl
 
+# The web interface's processes: gunicorn running start_flask_ui:app
+FRONTEND_COMMAND = ('gunicorn', 'start_flask_ui:app')
+
 # Measurements
 measurements_dict = {
     0: {
@@ -44,19 +47,47 @@ INPUT_INFORMATION = {
 
     'dependencies_module': [
         ('pip-pypi', 'psutil', 'psutil')
-    ],
-
-    'custom_options': [
-        {
-            'id': 'endpoint_frontend_ram',
-            'type': 'text',
-            'default_value': 'https://127.0.0.1/ram',
-            'required': False,
-            'name': 'Mycodo Frontend RAM Endpoint',
-            'phrase': 'The endpoint to get Mycodo frontend ram usage'
-        }
     ]
 }
+
+
+def peak_ram_kb(process):
+    """A process's peak resident memory in kB (VmHWM, what getrusage() reports
+    as ru_maxrss), or its current resident memory if that can't be read."""
+    try:
+        with open(f'/proc/{process.pid}/status') as status:
+            for line in status:
+                if line.startswith('VmHWM:'):
+                    return int(line.split()[1])
+    except (OSError, ValueError, IndexError):
+        pass
+    return process.memory_info().rss / 1024.0
+
+
+def frontend_ram():
+    """MB of RAM used by the web interface's worker processes (their peak, like the
+    daemon's value), or None if the web interface isn't running on this system."""
+    import psutil
+
+    processes = []
+    for process in psutil.process_iter(['pid', 'ppid', 'cmdline']):
+        command = ' '.join(process.info['cmdline'] or [])
+        if all(part in command for part in FRONTEND_COMMAND):
+            processes.append(process)
+    if not processes:
+        return None
+
+    # gunicorn's workers serve the pages; their parent is the gunicorn master
+    pids = {process.info['pid'] for process in processes}
+    workers = [p for p in processes if p.info['ppid'] in pids] or processes
+
+    total_kb = 0
+    for worker in workers:
+        try:
+            total_kb += peak_ram_kb(worker)
+        except psutil.Error:  # The worker exited, for example a restart
+            pass
+    return total_kb / 1000.0
 
 
 class InputModule(AbstractInput):
@@ -67,12 +98,9 @@ class InputModule(AbstractInput):
         super().__init__(input_dev, testing=testing, name=__name__)
 
         self.control = None
-
-        self.endpoint_frontend_ram = None
+        self.frontend_missing_logged = False
 
         if not testing:
-            self.setup_custom_options(
-                INPUT_INFORMATION['custom_options'], input_dev)
             self.try_initialize()
 
     def initialize(self):
@@ -98,10 +126,16 @@ class InputModule(AbstractInput):
 
         if self.is_enabled(3):
             try:
-                import requests
-                response = requests.get(self.endpoint_frontend_ram, verify=False)
-                self.value_set(3, float(response.content))
-            except:
+                ram = frontend_ram()
+                if ram is not None:
+                    self.value_set(3, ram)
+                    self.frontend_missing_logged = False
+                elif not self.frontend_missing_logged:
+                    self.logger.warning(
+                        "Mycodo Frontend RAM Used: the web interface isn't running on this "
+                        "system (with Docker, it runs in another container)")
+                    self.frontend_missing_logged = True
+            except Exception:
                 self.logger.exception("getting frontend ram usage")
 
         return self.return_dict
