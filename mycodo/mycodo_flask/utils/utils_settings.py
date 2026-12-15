@@ -600,7 +600,9 @@ def settings_function_delete(form):
 
     controller_device_name = form.controller_id.data
     file_name = '{}.py'.format(form.controller_id.data.lower())
-    full_path_file = os.path.join(PATH_FUNCTIONS_CUSTOM, file_name)
+    full_path_file = utils_general.path_in_directory(PATH_FUNCTIONS_CUSTOM, file_name)
+    if not full_path_file or not os.path.isfile(full_path_file):
+        error.append("Module file not found: {}".format(file_name))
 
     if not error:
         # Check if any Controller entries exist
@@ -865,7 +867,9 @@ def settings_action_delete(form):
 
     action_device_name = form.action_id.data
     file_name = '{}.py'.format(form.action_id.data.lower())
-    full_path_file = os.path.join(PATH_ACTIONS_CUSTOM, file_name)
+    full_path_file = utils_general.path_in_directory(PATH_ACTIONS_CUSTOM, file_name)
+    if not full_path_file or not os.path.isfile(full_path_file):
+        error.append("Module file not found: {}".format(file_name))
 
     # Check if any action entries exist
     action_dev = Actions.query.filter(
@@ -1044,6 +1048,11 @@ def settings_input_delete(form):
         # Fall back to the name-derived path for backward compatibility
         full_path_file = os.path.join(
             PATH_INPUTS_CUSTOM, '{}.py'.format(input_device_name.lower()))
+
+    # Only custom Inputs can be deleted
+    full_path_file = utils_general.path_in_directory(PATH_INPUTS_CUSTOM, full_path_file)
+    if not full_path_file or not os.path.isfile(full_path_file):
+        error.append("Module file not found: {}".format(input_device_name))
 
     if not error:
         # Check if any Input entries exist
@@ -1368,7 +1377,9 @@ def settings_output_delete(form):
 
     output_device_name = form.output_id.data
     file_name = '{}.py'.format(form.output_id.data.lower())
-    full_path_file = os.path.join(PATH_OUTPUTS_CUSTOM, file_name)
+    full_path_file = utils_general.path_in_directory(PATH_OUTPUTS_CUSTOM, file_name)
+    if not full_path_file or not os.path.isfile(full_path_file):
+        error.append("Module file not found: {}".format(file_name))
 
     if not error:
         # Check if any Output entries exist
@@ -1630,7 +1641,9 @@ def settings_widget_delete(form):
 
     widget_device_name = form.widget_id.data
     file_name = '{}.py'.format(form.widget_id.data.lower())
-    full_path_file = os.path.join(PATH_WIDGETS_CUSTOM, file_name)
+    full_path_file = utils_general.path_in_directory(PATH_WIDGETS_CUSTOM, file_name)
+    if not full_path_file or not os.path.isfile(full_path_file):
+        error.append("Module file not found: {}".format(file_name))
 
     if not error:
         # Check if any Widget entries exist

@@ -1158,6 +1158,19 @@ def user_has_permission(permission, silent=False):
     return False
 
 
+def path_in_directory(directory, path):
+    """
+    The real path of path (a name in directory, or an absolute path) if it's inside
+    directory, else None. Keeps a name from a form ('..', an absolute path, or a
+    link pointing elsewhere) from reaching files outside the directory.
+    """
+    directory = os.path.realpath(directory)
+    real_path = os.path.realpath(os.path.join(directory, path))
+    if real_path.startswith(directory + os.sep):
+        return real_path
+    return None
+
+
 def dashboard_widget_get_info(dashboard_id=None):
     """Generate a dictionary of information of all dashboard widgets."""
     dashboards = {}
