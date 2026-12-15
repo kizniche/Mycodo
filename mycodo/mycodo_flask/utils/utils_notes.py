@@ -25,14 +25,28 @@ from mycodo.databases.models import Notes
 from mycodo.mycodo_flask.extensions import db
 from mycodo.mycodo_flask.utils.utils_general import delete_entry_with_id
 from mycodo.mycodo_flask.utils.utils_general import flash_success_errors
+from mycodo.mycodo_flask.utils.utils_general import path_in_directory
 from mycodo.utils.system_pi import assure_path_exists
 from mycodo.utils.utils import utc_from_timestamp
 
 logger = logging.getLogger(__name__)
 
+
+def attachment_name(note_id, name):
+    """
+    A note attachment's file name: the note's ID and the name without any folder.
+    Commas would split the note's list of files. None if the name is empty.
+    """
+    name = os.path.basename((name or '').replace('\\', '/')).replace(',', '_')
+    if not name:
+        return None
+    return "{pre}_{name}".format(pre=note_id, name=name)
+
+
 #
 # Tags
 #
+
 
 def tag_add(form):
     action = '{action} {controller}'.format(
@@ -141,9 +155,10 @@ def note_add(form):
         assure_path_exists(PATH_NOTE_ATTACHMENTS)
         filename_list = []
         for each_file in form.files.raw_data:
-            file_name = "{pre}_{name}".format(
-                pre=new_note.unique_id, name=each_file.filename)
-            file_save_path = os.path.join(PATH_NOTE_ATTACHMENTS, file_name)
+            file_name = attachment_name(new_note.unique_id, each_file.filename)
+            if not file_name:
+                continue
+            file_save_path = path_in_directory(PATH_NOTE_ATTACHMENTS, file_name)
             each_file.save(file_save_path)
             filename_list.append(file_name)
         new_note.files = ",".join(filename_list)
@@ -196,9 +211,10 @@ def note_mod(form):
         else:
             filename_list = []
         for each_file in form.files.raw_data:
-            file_name = "{pre}_{name}".format(
-                pre=mod_note.unique_id, name=each_file.filename)
-            file_save_path = os.path.join(PATH_NOTE_ATTACHMENTS, file_name)
+            file_name = attachment_name(mod_note.unique_id, each_file.filename)
+            if not file_name:
+                continue
+            file_save_path = path_in_directory(PATH_NOTE_ATTACHMENTS, file_name)
             each_file.save(file_save_path)
             filename_list.append(file_name)
         mod_note.files = ",".join(filename_list)
@@ -220,31 +236,29 @@ def file_rename(form):
 
     if not form.note_unique_id.data:
         error.append("Unique id is empty")
-    if not form.note_unique_id.data:
+
+    new_file_name = attachment_name(form.note_unique_id.data, form.rename_name.data)
+    if not new_file_name:
         error.append("New file name cannot be blank")
 
     mod_note = Notes.query.filter(
         Notes.unique_id == form.note_unique_id.data).first()
-    files_list = mod_note.files.split(",")
+    files_list = mod_note.files.split(",") if mod_note and mod_note.files else []
 
-    new_file_name = "{id}_{name}".format(
-        id=form.note_unique_id.data,
-        name=form.rename_name.data)
-
+    # Only a file the note lists, inside the attachment directory
+    full_file_path = None
     if form.file_selected.data in files_list:
+        full_file_path = path_in_directory(PATH_NOTE_ATTACHMENTS, form.file_selected.data)
+    if not full_file_path:
+        error.append("File not found in note")
+
+    if not error:
         # Replace old name with new name
         files_list[files_list.index(form.file_selected.data)] = new_file_name
-    else:
-        error.append("File not foun din note")
-
-    if mod_note.files:
         try:
-            full_file_path = os.path.join(
-                PATH_NOTE_ATTACHMENTS, form.file_selected.data)
-            new_file_path = os.path.join(PATH_NOTE_ATTACHMENTS, new_file_name)
-            os.rename(full_file_path, new_file_path)
-        except:
-            error.append("Could not remove file from filesystem")
+            os.rename(full_file_path, path_in_directory(PATH_NOTE_ATTACHMENTS, new_file_name))
+        except Exception as e:
+            error.append("Could not rename file: {}".format(e))
 
     if not error:
         mod_note.files = ",".join(files_list)
@@ -264,18 +278,18 @@ def file_del(form):
 
     mod_note = Notes.query.filter(
         Notes.unique_id == form.note_unique_id.data).first()
-    files_list = mod_note.files.split(",")
+    files_list = mod_note.files.split(",") if mod_note and mod_note.files else []
 
+    # Only a file the note lists, inside the attachment directory
+    full_file_path = None
     if form.file_selected.data in files_list:
-        try:
-            files_list.remove(form.file_selected.data)
-        except Exception as e:
-            error.append(
-                "Could not remove file from note: {}".format(e))
+        full_file_path = path_in_directory(PATH_NOTE_ATTACHMENTS, form.file_selected.data)
+    if not full_file_path:
+        error.append("File not found in note")
 
-    if mod_note.files:
+    if not error:
+        files_list.remove(form.file_selected.data)
         try:
-            full_file_path = os.path.join(PATH_NOTE_ATTACHMENTS, form.file_selected.data)
             os.remove(full_file_path)
         except Exception as e:
             error.append(
@@ -535,9 +549,12 @@ def import_notes(form):
                                 new_note.save()
 
                                 for each_file_name in line['Files'].split(','):
-                                    count_attach += 1
-                                    os.rename(os.path.join(path_attachments, each_file_name),
-                                              os.path.join(PATH_NOTE_ATTACHMENTS, each_file_name))
+                                    # Only files inside the export's and the attachment directories
+                                    path_from = path_in_directory(path_attachments, each_file_name)
+                                    path_to = path_in_directory(PATH_NOTE_ATTACHMENTS, each_file_name)
+                                    if path_from and path_to and os.path.isfile(path_from):
+                                        os.rename(path_from, path_to)
+                                        count_attach += 1
                             else:
                                 count_notes_skipped += 1
 

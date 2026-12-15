@@ -2,6 +2,8 @@
 
 ### Bugfixes
 
+ - Fix the dependency install used by the Input, Output and Function pages not checking the Edit Controllers permission ([#1710](https://github.com/kizniche/Mycodo/pull/1710))
+ - Fix module deletes and note attachment deletes, renames and uploads being able to reach files outside their folders ([#1710](https://github.com/kizniche/Mycodo/pull/1710))
  - Fix Kasa plugs, power strips, bulbs and energy statistics staying "not set up" when the device was off or unreachable as Mycodo started: they now reconnect and then apply their startup state, give the reason for connection errors, and start again right away after a settings change ([#1706](https://github.com/kizniche/Mycodo/pull/1706))
  - Fix the System and Mycodo RAM Input's Mycodo Frontend RAM Used measurement logging an error every period: it now reads the web interface's RAM directly, and its endpoint option is removed ([#1704](https://github.com/kizniche/Mycodo/pull/1704))
 
