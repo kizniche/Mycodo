@@ -263,7 +263,7 @@ def install_dependencies(dependencies):
         f.write("\n\n[{time}] #### Dependency install complete.\n\n".format(time=now))
 
 
-@blueprint.route('/admin/dependency_install/<device>', methods=('GET', 'POST'))
+@blueprint.route('/admin/dependency_install/<device>', methods=('POST',))
 @flask_login.login_required
 def admin_dependency_install(device):
     """Install Dependencies."""
@@ -273,6 +273,12 @@ def admin_dependency_install(device):
         "warning": [],
         "error": []
     }
+
+    if not utils_general.user_has_permission('edit_controllers', silent=True):
+        messages["error"].append("You don't have permission to install dependencies")
+        return jsonify(data={
+            'messages': messages
+        })
 
     try:
         device_unmet_dependencies, _, _ = utils_general.return_dependencies(device)

@@ -256,6 +256,40 @@ def test_pages_follow_role_permissions(site, role):
     assert not wrong, f"Unexpected for {role}:\n" + "\n".join(wrong)
 
 
+def csrf_token(web):
+    """A form token for the logged-in user, from a page any user can open."""
+    page = web.get('/admin/dependencies/0')
+    return next(form['csrf_token'].value for form in page.forms.values() if 'csrf_token' in form.fields)
+
+
+@pytest.mark.parametrize('role', ROLES)
+def test_dependency_install_needs_edit_controllers(site, role, tmp_path):
+    """Installing runs as root and restarts Mycodo, so only roles that can edit controllers may start it."""
+    from mycodo.mycodo_flask import routes_admin
+    app, _ = site
+    web = client(app, role)
+    with mock.patch.object(routes_admin, 'DEPENDENCY_INIT_FILE', str(tmp_path / 'dependency_init')),             mock.patch.object(routes_admin, 'threading') as threading,             mock.patch.object(routes_admin.utils_general, 'return_dependencies', return_value=([], [], [])):
+        response = web.post('/admin/dependency_install/MYCODO_RAM', {'csrf_token': csrf_token(web)})
+
+    messages = response.json['data']['messages']
+    if role == 'admin':
+        threading.Thread.assert_called_once()
+        assert messages['success'] == ["Dependency install initiated"]
+    else:
+        threading.Thread.assert_not_called()
+        assert messages['error'] == ["You don't have permission to install dependencies"]
+        # The Dependencies page (opened for the form token) writes 0; an install writes 1
+        status = tmp_path / 'dependency_init'
+        assert not status.exists() or status.read_text() == '0'
+
+
+def test_dependency_install_only_by_post(site):
+    """A GET has no form token, so another site could send it through a logged-in browser."""
+    app, _ = site
+    response = client(app, 'admin').get('/admin/dependency_install/MYCODO_RAM', expect_errors=True)
+    assert response.status_code == 405
+
+
 def test_api_needs_a_key(site):
     """API endpoints answer with the admin key, and refuse without a key or with the guest key."""
     import base64
