@@ -138,6 +138,7 @@ def page_dashboard(dashboard_id):
         elif form_base.widget_add.data:
             unmet_dependencies, reload_flask = utils_dashboard.widget_add(form_base, request.form)
             if not unmet_dependencies and reload_flask:
+                reload_frontend_soon()
                 return redirect(url_for(
                     'routes_dashboard.restart_flask_auto_advance_page',
                     dashboard_id=this_dashboard.unique_id))
@@ -345,13 +346,20 @@ def page_dashboard(dashboard_id):
                            widget=widget)
 
 
-@blueprint.route('/reload_flask/<dashboard_id>')
-@flask_login.login_required
-def restart_flask_auto_advance_page(dashboard_id=""):
-    """Wait then automatically load next page"""
+def reload_frontend_soon():
+    """Reload the web interface in 10 seconds, once the wait page has loaded."""
     logger.info("Reloading frontend in 10 seconds")
     cmd = f"sleep 10 && {INSTALL_DIRECTORY}/mycodo/scripts/mycodo_wrapper frontend_reload 2>&1"
     subprocess.Popen(cmd, shell=True)
 
+
+@blueprint.route('/reload_flask/<dashboard_id>')
+@flask_login.login_required
+def restart_flask_auto_advance_page(dashboard_id=""):
+    """
+    The page shown while the web interface reloads after the first Widget of a type is
+    added, which then loads the dashboard. The Widget add starts the reload, so opening
+    this page doesn't.
+    """
     return render_template('pages/wait_and_autoload.html',
                            dashboard_id=dashboard_id)

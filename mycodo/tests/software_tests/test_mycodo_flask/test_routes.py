@@ -290,6 +290,33 @@ def test_dependency_install_only_by_post(site):
     assert response.status_code == 405
 
 
+@pytest.mark.parametrize('role', ROLES)
+def test_reload_wait_page_doesnt_reload(site, role):
+    """A link to the wait page (from another site, too) mustn't restart the web interface."""
+    from mycodo.mycodo_flask import routes_dashboard
+    app, ids = site
+    with mock.patch.object(routes_dashboard, 'subprocess') as subprocess:
+        response = client(app, role).get(f"/reload_flask/{ids['dashboard_id']}")
+
+    assert response.status_code == 200
+    subprocess.Popen.assert_not_called()
+
+
+def test_first_widget_of_a_type_reloads_the_web_interface(site):
+    from mycodo.mycodo_flask import routes_dashboard
+    app, ids = site
+    web = client(app, 'admin')
+    page = web.get(f"/dashboard/{ids['dashboard_id']}")
+    token = next(form['csrf_token'].value for form in page.forms.values() if 'csrf_token' in form.fields)
+    with mock.patch.object(routes_dashboard.utils_dashboard, 'widget_add', return_value=([], True)),             mock.patch.object(routes_dashboard, 'subprocess') as subprocess:
+        response = web.post(f"/dashboard/{ids['dashboard_id']}", {'csrf_token': token, 'widget_add': 'Add'})
+
+    assert response.status_code == 302
+    assert response.headers['Location'].endswith(f"/reload_flask/{ids['dashboard_id']}")
+    subprocess.Popen.assert_called_once()
+    assert 'frontend_reload' in subprocess.Popen.call_args.args[0]
+
+
 def test_api_needs_a_key(site):
     """API endpoints answer with the admin key, and refuse without a key or with the guest key."""
     import base64
