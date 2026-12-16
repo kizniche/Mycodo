@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 import copy
+import functools
 import importlib
 import json
 import logging
@@ -41,6 +42,58 @@ logger = logging.getLogger(__name__)
 #
 # Custom options
 #
+
+def options_dict(custom_options):
+    """Saved custom options (a JSON string or a dict) as a dict; {} if there are none."""
+    if isinstance(custom_options, dict):
+        return custom_options
+    try:
+        options = json.loads(custom_options) if custom_options else {}
+    except (TypeError, ValueError):
+        return {}
+    return options if isinstance(options, dict) else {}
+
+
+def secret_value(each_option, submitted, saved):
+    """
+    The value to save for a text option. Options marked 'secret' (passwords, API keys)
+    are never sent back to the page, so an empty field keeps the saved value.
+    """
+    if each_option.get('secret') and not submitted:
+        return saved.get(each_option['id']) or ''
+    return submitted
+
+
+@functools.lru_cache(maxsize=1)
+def secret_option_ids():
+    """The IDs of the options that modules (and their channels and Actions) mark 'secret'."""
+    ids = set()
+    for parse in (parse_input_information, parse_output_information,
+                  parse_function_information, parse_action_information):
+        try:
+            modules = parse()
+        except Exception:
+            logger.exception("Finding secret options")
+            continue
+        for each_module in modules.values():
+            for key in ('custom_options', 'custom_channel_options'):
+                for each_option in each_module.get(key, []):
+                    if isinstance(each_option, dict) and each_option.get('secret') and 'id' in each_option:
+                        ids.add(each_option['id'])
+    return frozenset(ids)
+
+
+def redact_secret_options(custom_options):
+    """Saved custom options (JSON) with the values of secret options blanked, for the API."""
+    options = options_dict(custom_options)
+    if not options:
+        return custom_options
+    secret_ids = secret_option_ids()
+    for key in options:
+        if key in secret_ids and options[key]:
+            options[key] = ''
+    return json.dumps(options)
+
 
 def custom_options_return_string(error, dict_options, mod_dev, request_form):
     # Custom options
@@ -174,6 +227,9 @@ def custom_options_return_json(
     else:
         dict_options_return = {}
 
+    # Saved values, for options the page doesn't show (secret)
+    saved = options_dict(custom_options) or options_dict(getattr(mod_dev, 'custom_options', None))
+
     # TODO: name these the same in next major release
     if mod_dev is None:
         pass
@@ -257,7 +313,7 @@ def custom_options_return_json(
                                  mod_dev) = each_option['constraints_pass'](
                                     mod_dev, request_form.get(key))
                             if constraints_pass:
-                                value = request_form.get(key)
+                                value = secret_value(each_option, request_form.get(key), saved)
 
                         elif each_option['type'] == 'select_multi_measurement':
                             if 'constraints_pass' in each_option:
@@ -305,9 +361,13 @@ def custom_channel_options_return_json(
         channel,
         mod_dev=None,
         device=None,
-        use_defaults=False):
+        use_defaults=False,
+        saved_options=None):
     # Custom channel_options
     dict_options_return = {}
+
+    # The channel's saved values, for options the page doesn't show (secret)
+    saved = options_dict(saved_options)
 
     # TODO: name same name in next major release
     if mod_dev is None:
@@ -406,7 +466,7 @@ def custom_channel_options_return_json(
                                  mod_dev) = each_option['constraints_pass'](
                                     mod_dev, request_form.get(key))
                             if constraints_pass:
-                                value = request_form.get(key)
+                                value = secret_value(each_option, request_form.get(key), saved)
 
                         elif each_option['type'] == 'select_multi_measurement':
                             if 'constraints_pass' in each_option:
