@@ -1,3 +1,10 @@
+## 8.20.3 (Unreleased)
+
+### Bugfixes
+
+ - Fix saved passwords and API keys in module options (MQTT, TTN, OpenWeatherMap, Remote Mycodo) being sent to the Input, Output and Function pages, which every logged-in user can open, and to the API: they're now password fields that keep the saved value when left empty ([#1718](https://github.com/kizniche/Mycodo/pull/1718))
+
+
 ## 8.20.2 (2026.12.15)
 
 ### Bugfixes
