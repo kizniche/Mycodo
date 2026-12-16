@@ -40,7 +40,7 @@ adafruit-circuitpython-scd4x==1.4.13
 adafruit-circuitpython-seesaw==1.18.2
 adafruit-circuitpython-sht31d==2.3.31
 adafruit_circuitpython_sht4x==1.0.27
-adafruit_circuitpython_shtc3==1.1.22
+adafruit_circuitpython_shtc3==1.1.23
 adafruit-circuitpython-si7021==4.1.19
 adafruit-circuitpython-ssd1306==2.12.24
 adafruit-circuitpython-veml7700==2.2.2
