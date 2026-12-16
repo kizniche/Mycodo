@@ -175,7 +175,7 @@ OUTPUT_INFORMATION = {
             'default_value': '',
             'required': False,
             'name': lazy_gettext('Password'),
-            'phrase': 'Password for connecting to the server. Leave blank to disable.'
+            'phrase': 'Password for connecting to the server'
         },
         {
             'id': 'mqtt_use_websockets',
