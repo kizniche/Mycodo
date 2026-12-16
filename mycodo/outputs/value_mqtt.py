@@ -116,6 +116,7 @@ OUTPUT_INFORMATION = {
         {
             'id': 'password',
             'type': 'text',
+            'secret': True,
             'default_value': '',
             'required': False,
             'name': lazy_gettext('Password'),

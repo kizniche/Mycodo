@@ -95,6 +95,7 @@ INPUT_INFORMATION = {
         {
             'id': 'app_api_key',
             'type': 'text',
+            'secret': True,
             'default_value': '',
             'required': True,
             'name': 'App API Key',

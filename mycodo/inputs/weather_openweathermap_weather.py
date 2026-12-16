@@ -62,6 +62,7 @@ INPUT_INFORMATION = {
         {
             'id': 'api_key',
             'type': 'text',
+            'secret': True,
             'default_value': '',
             'required': True,
             'name': lazy_gettext('API Key'),

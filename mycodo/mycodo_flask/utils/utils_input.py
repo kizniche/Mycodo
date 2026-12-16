@@ -548,7 +548,8 @@ def input_mod(form_mod, request_form):
             messages["error"], custom_options_channels_json_postsave_tmp = custom_channel_options_return_json(
                 messages["error"], dict_inputs, request_form,
                 form_mod.input_id.data, each_channel.channel,
-                device=mod_input.device, use_defaults=False)
+                device=mod_input.device, use_defaults=False,
+                saved_options=each_channel.custom_options)
             custom_options_channels_dict_postsave[each_channel.channel] = json.loads(
                 custom_options_channels_json_postsave_tmp)
 
