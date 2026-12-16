@@ -32,7 +32,8 @@ class BackupInfluxdb(Resource):
         """
         Return an archive of an influxdb measurement database export.
         """
-        if not user_has_permission('view_settings'):
+        # The same permission as the Export page
+        if not user_has_permission('edit_controllers', silent=True):
             abort(403)
 
         try:
@@ -59,7 +60,9 @@ class BackupInfluxdb(Resource):
         """
         Return an archive of the Mycodo confgiuration export.
         """
-        if not user_has_permission('view_settings'):
+        # The same permission as the Export page: the archive holds every setting,
+        # including passwords the settings pages don't show
+        if not user_has_permission('edit_controllers', silent=True):
             abort(403)
 
         try:
