@@ -94,8 +94,7 @@ A spacer to organize Inputs.
 - Measurements: RAM Allocation
 - Libraries: psutil, resource.getrusage()
 - Dependencies: [psutil](https://pypi.org/project/psutil)
-<table><thead><tr class="header"><th>Option</th><th>Type</th><th>Description</th></tr></thead><tbody><tr><td>Measurements Enabled</td><td>Multi-Select</td><td>The measurements to record</td></tr><tr><td>Period (Seconds)</td><td>Decimal</td><td>The duration between measurements or actions</td></tr><tr><td>Mycodo Frontend RAM Endpoint</td><td>Text
-- Default Value: https://127.0.0.1/ram</td><td>The endpoint to get Mycodo frontend ram usage</td></tr></tbody></table>
+<table><thead><tr class="header"><th>Option</th><th>Type</th><th>Description</th></tr></thead><tbody><tr><td>Measurements Enabled</td><td>Multi-Select</td><td>The measurements to record</td></tr><tr><td>Period (Seconds)</td><td>Decimal</td><td>The duration between measurements or actions</td></tr></tbody></table>
 
 ### Mycodo: Test Input: Save your own measurement value
 
