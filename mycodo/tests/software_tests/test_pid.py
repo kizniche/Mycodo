@@ -208,6 +208,67 @@ def test_pid_scenario(name):
     assert len(result) == len(expected)
 
 
+# ---------------------------------------------------------------------------
+# Pause and Hold after the PID has been running
+# ---------------------------------------------------------------------------
+
+def step_controller(controller, measurement):
+    def get_measurement():
+        controller.last_measurement_success = True
+        controller.last_measurement = measurement
+    controller.get_last_measurement_pid = get_measurement
+    controller.control.reset_mock()
+    controller.check_pid()
+    return [[name, list(args), dict(kwargs)] for name, args, kwargs in controller.control.mock_calls]
+
+
+def make_running_controller():
+    controller = make_controller(dict(direction='raise', i=0.5))
+    controller.write_pid_values = lambda: None
+    controller.write_pid_output_influxdb = lambda *args: None
+    step_controller(controller, 20)
+    return controller
+
+
+def test_held_pid_keeps_control_variable_and_outputs():
+    controller = make_running_controller()
+    calls_before_hold = step_controller(controller, 20)
+    control_variable = controller.PID_Controller.control_variable
+    integrator = controller.PID_Controller.integrator
+
+    controller.is_held = True
+    for measurement in (22, 24, 30):
+        calls = step_controller(controller, measurement)
+        assert controller.PID_Controller.control_variable == control_variable
+        assert controller.PID_Controller.integrator == integrator
+        assert calls == calls_before_hold
+
+
+def test_held_pid_turns_outputs_off_without_a_measurement():
+    controller = make_running_controller()
+    controller.is_held = True
+
+    def no_measurement():
+        controller.last_measurement_success = False
+    controller.get_last_measurement_pid = no_measurement
+    controller.control.reset_mock()
+    controller.check_pid()
+
+    assert [name for name, _, _ in controller.control.mock_calls] == ['output_off']
+
+
+def test_paused_pid_keeps_control_variable_and_leaves_outputs_alone():
+    controller = make_running_controller()
+    control_variable = controller.PID_Controller.control_variable
+    integrator = controller.PID_Controller.integrator
+
+    controller.is_paused = True
+    for measurement in (22, 24, 30):
+        assert step_controller(controller, measurement) == []
+        assert controller.PID_Controller.control_variable == control_variable
+        assert controller.PID_Controller.integrator == integrator
+
+
 if __name__ == '__main__':
     with open(GOLDEN_FILE, 'w') as golden_file:
         json.dump({name: run_scenario(name) for name in ALL_SCENARIOS},

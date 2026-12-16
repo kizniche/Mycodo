@@ -256,85 +256,22 @@
  ],
  "held": [
   {
-   "control_variable": 7.5,
+   "control_variable": 0.0,
    "measurement": 20,
-   "output_calls": [
-    [
-     "output_on",
-     [
-      "raise_output"
-     ],
-     {
-      "amount": 7.5,
-      "min_off": 0,
-      "output_channel": 0,
-      "output_type": "sec"
-     }
-    ]
-   ],
-   "written": [
-    "pid_values",
-    [
-     "s",
-     "duration_time",
-     6,
-     7.5
-    ]
-   ]
+   "output_calls": [],
+   "written": []
   },
   {
-   "control_variable": 7.0,
+   "control_variable": 0.0,
    "measurement": 22,
-   "output_calls": [
-    [
-     "output_on",
-     [
-      "raise_output"
-     ],
-     {
-      "amount": 7.0,
-      "min_off": 0,
-      "output_channel": 0,
-      "output_type": "sec"
-     }
-    ]
-   ],
-   "written": [
-    "pid_values",
-    [
-     "s",
-     "duration_time",
-     6,
-     7.0
-    ]
-   ]
+   "output_calls": [],
+   "written": []
   },
   {
-   "control_variable": 5.5,
+   "control_variable": 0.0,
    "measurement": 24,
-   "output_calls": [
-    [
-     "output_on",
-     [
-      "raise_output"
-     ],
-     {
-      "amount": 5.5,
-      "min_off": 0,
-      "output_channel": 0,
-      "output_type": "sec"
-     }
-    ]
-   ],
-   "written": [
-    "pid_values",
-    [
-     "s",
-     "duration_time",
-     6,
-     5.5
-    ]
-   ]
+   "output_calls": [],
+   "written": []
   }
  ],
  "lower_on_off": [
@@ -1323,28 +1260,22 @@
  ],
  "paused": [
   {
-   "control_variable": 7.5,
+   "control_variable": 0.0,
    "measurement": 20,
    "output_calls": [],
-   "written": [
-    "pid_values"
-   ]
+   "written": []
   },
   {
-   "control_variable": 7.0,
+   "control_variable": 0.0,
    "measurement": 22,
    "output_calls": [],
-   "written": [
-    "pid_values"
-   ]
+   "written": []
   },
   {
-   "control_variable": 5.5,
+   "control_variable": 0.0,
    "measurement": 24,
    "output_calls": [],
-   "written": [
-    "pid_values"
-   ]
+   "written": []
   }
  ],
  "paused_and_held": [

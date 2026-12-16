@@ -232,12 +232,14 @@ class PIDController(AbstractController, threading.Thread):
         """Get measurement and apply to PID controller."""
         # If PID is active, retrieve measurement and update
         # the control variable.
-        # A PID on hold will sustain the current output and
-        # not update the control variable.
-        if self.is_activated and (not self.is_paused or not self.is_held):
+        # A paused PID doesn't read the measurement or change its outputs.
+        # A held PID still reads the measurement, so it turns its outputs
+        # off if the measurement can't be read, but it keeps the current
+        # control variable.
+        if self.is_activated and not self.is_paused:
             self.get_last_measurement_pid()
 
-            if self.last_measurement_success:
+            if self.last_measurement_success and not self.is_held:
                 if self.setpoint_tracking_type == 'method' and self.setpoint_tracking_id != '':
                     # Update setpoint using a method
                     this_pid = db_retrieve_table_daemon(PID, unique_id=self.unique_id)
