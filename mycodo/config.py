@@ -13,7 +13,7 @@ from flask_babel import lazy_gettext as lg
 sys.path.append(os.path.abspath(os.path.dirname(__file__)))
 from config_translations import TRANSLATIONS as T
 
-MYCODO_VERSION = '8.20.1'
+MYCODO_VERSION = '8.20.2'
 ALEMBIC_VERSION = '1976043ed2e5'
 
 # FORCE UPGRADE MASTER
