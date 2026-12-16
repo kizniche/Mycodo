@@ -86,6 +86,9 @@ def method_builder(method_id):
 
     # Create new method
     elif method_id == '0':
+        # Creating a method is a form submission (a GET would let a link create one)
+        if request.method != 'POST':
+            return redirect(url_for('routes_method.method_list'))
         unmet_dependencies = utils_method.method_create(form_create_method)
         if unmet_dependencies:
             return redirect(url_for('routes_admin.admin_dependencies',
@@ -207,7 +210,7 @@ def method_builder(method_id):
     return redirect('/method')
 
 
-@blueprint.route('/method-delete/<method_id>')
+@blueprint.route('/method-delete/<method_id>', methods=('POST',))
 @flask_login.login_required
 def method_delete(method_id):
     """Delete a method."""
