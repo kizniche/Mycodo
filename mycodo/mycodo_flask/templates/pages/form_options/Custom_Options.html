@@ -13,6 +13,26 @@
 </div>
 <div class="row small-gutters align-items-end" style="padding: 0.5em">
 
+    {% elif each_option['type'] == 'text' and each_option.get('secret') %}
+      {#- A password or key: the saved value is never sent to the page, and an empty field keeps it -#}
+      {% if channel_options %}
+        {% set saved_secret = custom_options_values[unique_id][channel][each_option['id']] %}
+      {% elif custom_options_values %}
+        {% set saved_secret = custom_options_values[unique_id][each_option['id']] %}
+      {% else %}
+        {% set saved_secret = none %}
+      {% endif %}
+
+<div class="{% if 'col_width' in each_option %}col-{{each_option['col_width']}}{% else %}col-auto{% endif %}">
+  <label class="control-label" for="{{name_prefix}}{{each_option['id']}}">{{each_option['name']}}</label>
+  <div>
+    <input class="form-control" id="{{name_prefix}}{{each_option['id']}}" name="{{name_prefix}}{{each_option['id']}}" title="{{each_option['phrase']}}" type="password" autocomplete="new-password" value=""
+    {%- if saved_secret %} placeholder="{{_('Saved (leave empty to keep it)')}}"{% endif -%}
+    {%- if 'disabled' in each_option and each_option['disabled'] %} disabled{%- endif -%}
+    >
+  </div>
+</div>
+
     {% elif each_option['type'] in ['float', 'integer', 'text'] %}
 
 <div class="{% if 'col_width' in each_option %}col-{{each_option['col_width']}}{% else %}col-auto{% endif %}">

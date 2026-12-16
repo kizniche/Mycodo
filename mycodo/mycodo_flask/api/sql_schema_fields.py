@@ -3,6 +3,15 @@ from flask_restx import fields
 
 from mycodo.mycodo_flask.api import api
 
+
+class CustomOptions(fields.String):
+    """A device's custom options, with the values of secret options (passwords, API keys) blanked."""
+
+    def format(self, value):
+        from mycodo.mycodo_flask.utils.utils_general import redact_secret_options
+        return super().format(redact_secret_options(value))
+
+
 function_fields = api.model('Function Device Fields', {
     'id': fields.Integer,
     'unique_id': fields.String,
@@ -10,7 +19,7 @@ function_fields = api.model('Function Device Fields', {
     'device': fields.String,
     'is_activated': fields.Boolean,
     'log_level_debug': fields.Boolean,
-    'custom_options': fields.String
+    'custom_options': CustomOptions
 })
 
 function_channel_fields = api.model('Function Channel Fields', {
@@ -19,7 +28,7 @@ function_channel_fields = api.model('Function Channel Fields', {
     'function_id': fields.String,
     'channel': fields.Integer,
     'name': fields.String,
-    'custom_options': fields.String,
+    'custom_options': CustomOptions,
 })
 
 conversion_fields = api.model('Measurement Conversion Fields', {
@@ -100,7 +109,7 @@ input_fields = api.model('Input Settings Fields', {
     'times_check': fields.Integer,
     'deadline': fields.Integer,
     'datetime': fields.DateTime,
-    'custom_options': fields.String
+    'custom_options': CustomOptions
 })
 
 input_channel_fields = api.model('Function Channel Fields', {
@@ -109,7 +118,7 @@ input_channel_fields = api.model('Function Channel Fields', {
     'input_id': fields.String,
     'channel': fields.Integer,
     'name': fields.String,
-    'custom_options': fields.String,
+    'custom_options': CustomOptions,
 })
 
 measurement_fields = api.model('Measurement Settings Fields', {
@@ -133,7 +142,7 @@ output_fields = api.model('Output Device Fields', {
     'ftdi_location': fields.String,
     'uart_location': fields.String,
     'baud_rate': fields.Integer,
-    'custom_options': fields.String
+    'custom_options': CustomOptions
 })
 
 output_channel_fields = api.model('Output Channel Fields', {
@@ -142,7 +151,7 @@ output_channel_fields = api.model('Output Channel Fields', {
     'output_id': fields.String,
     'channel': fields.Integer,
     'name': fields.String,
-    'custom_options': fields.String,
+    'custom_options': CustomOptions,
 })
 
 pid_fields = api.model('PID Settings Fields', {
