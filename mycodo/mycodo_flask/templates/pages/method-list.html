@@ -70,7 +70,7 @@
             <input class="form-control btn btn-primary btn-sm" type="button" onclick="setClipboard('{{each_method.unique_id}}')" title="[{{'%02d' % each_method.id}} UUID: {{each_method.unique_id}}, {{dict_translation['copy_to_clipboard']['phrase']}}" value="[{{method_info[each_method.method_type]['name']}}] {{each_method.name}}" type="text">
           </div>
           <div class="col-auto">
-            <a href="/method-delete/{{each_method.unique_id}}" class="btn btn-primary" role="button" onclick="return confirm('Are you sure you want to delete this?')">{{dict_translation['delete']['title']}}</a>
+            <form method="post" action="/method-delete/{{each_method.unique_id}}" style="margin: 0" onsubmit="return confirm('Are you sure you want to delete this?')"><input type="hidden" name="csrf_token" value="{{csrf_token()}}"><button type="submit" class="btn btn-primary">{{dict_translation['delete']['title']}}</button></form>
           </div>
           <div class="col-auto">
             <a href="/method-build/{{each_method.unique_id}}" class="btn btn-primary" role="button">{{_('Edit')}}</a>

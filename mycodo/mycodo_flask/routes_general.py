@@ -831,7 +831,7 @@ def daemon_active():
         return '0'
 
 
-@blueprint.route('/systemctl/<action>')
+@blueprint.route('/systemctl/<action>', methods=('POST',))
 @flask_login.login_required
 def computer_command(action):
     """Execute one of several commands as root."""
