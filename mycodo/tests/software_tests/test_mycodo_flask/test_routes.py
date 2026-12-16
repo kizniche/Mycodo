@@ -338,6 +338,28 @@ def test_api_needs_a_key(site):
     assert not problems, "\n".join(problems)
 
 
+@pytest.mark.parametrize('export', ['export_settings', 'export_influxdb'])
+@pytest.mark.parametrize('role', ROLES)
+def test_api_exports_need_edit_controllers(site, role, export):
+    """
+    The exports need the same permission as the Export page: the settings archive is the
+    whole settings database, with the SMTP password and every user's password hash.
+    """
+    from mycodo.mycodo_flask.api import export_import
+    app, _ = site
+    web = client(app, role)
+    with mock.patch.object(export_import, export, return_value='archive') as make_archive:
+        response = web.get(f'/api/export_import/{export}',
+                           headers={'Accept': 'application/vnd.mycodo.v1+json'}, expect_errors=True)
+
+    if role == 'admin':
+        assert response.status_code == 200
+        make_archive.assert_called_once()
+    else:
+        assert response.status_code == 403
+        make_archive.assert_not_called()
+
+
 def test_custom_css_is_served_as_css(site):
     """With Force HTTPS (nosniff), browsers only apply a stylesheet sent as text/css."""
     app, _ = site
