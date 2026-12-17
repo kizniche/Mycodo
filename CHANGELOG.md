@@ -1,3 +1,10 @@
+## 9.0.0 (Unreleased)
+
+### Miscellaneous
+
+ - Upgrading Mycodo 8.19 or older to the development version (master, now Mycodo 9) stops without changing anything, and says how to get the newest 8.x release instead ([#1727](https://github.com/kizniche/Mycodo/pull/1727))
+
+
 ## 8.20.2 (2026.12.15)
 
 ### Bugfixes

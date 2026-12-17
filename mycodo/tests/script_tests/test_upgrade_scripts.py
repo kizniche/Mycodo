@@ -11,7 +11,6 @@ import re
 import shutil
 import sqlite3
 import subprocess
-import tempfile
 import textwrap
 from contextlib import closing
 
@@ -195,245 +194,68 @@ def test_upgrade_to_a_new_major_version_is_refused(command):
 
 
 # ---------------------------------------------------------------------------
-# Stage 2 (upgrade_install.sh)
+# Stage 2 (upgrade_install.sh): Mycodo 9 refuses to upgrade 8.x and older
 # ---------------------------------------------------------------------------
 
-def stage_on_opt(tmp_path, download):
-    """Run stage_on_opt with /opt in tmp_path. Returns the result and its variables."""
-    opt = tmp_path / 'opt'
-    opt.mkdir(exist_ok=True)
+def refuse_upgrade(tmp_path, download, root_link_to=None):
+    """Run the refusal from a copy in a download folder, with Mycodo 8.19.0 installed in
+    tmp_path/opt/Mycodo (or root_link_to). Never the real /var/mycodo-root."""
+    install = tmp_path / 'opt' / 'Mycodo'
+    (install / 'mycodo').mkdir(parents=True, exist_ok=True)
+    (install / 'mycodo' / 'config.py').write_text("MYCODO_VERSION = '8.19.0'\n")
+    (install / '.upgrade').write_text('1')
+    (download / 'mycodo' / 'scripts').mkdir(parents=True, exist_ok=True)
+    shutil.copy(os.path.join(SCRIPTS, 'upgrade_install.sh'), download / 'mycodo' / 'scripts')
+    root_link = tmp_path / 'mycodo-root'
+    root_link.symlink_to(root_link_to or install)
     result = run(['bash', '-c', f'''
-        source {SCRIPTS}/upgrade_install.sh
-        THIS_MYCODO_DIRECTORY={download} CURRENT_MYCODO_INSTALL_DIRECTORY={opt}
-        stage_on_opt
-        echo "THIS=$THIS_MYCODO_DIRECTORY"
-        echo "STAGING=$STAGING_ON_OPT"
+        source {download}/mycodo/scripts/upgrade_install.sh
+        ROOT_LINK={root_link}
+        refuse_upgrade
     '''])
-    lines = dict(line.split('=', 1) for line in result.stdout.splitlines() if '=' in line)
-    return result, opt, lines.get('THIS'), lines.get('STAGING')
+    return result, install
 
 
-def test_a_download_on_another_filesystem_is_staged_on_opt(tmp_path):
-    """
-    A download in a RAM-backed /tmp (Trixie) moves to /opt's filesystem before anything
-    changes, so the virtualenv copy goes to disk and moving it into place is a rename.
-    """
-    if not os.path.isdir('/dev/shm') or os.stat('/dev/shm').st_dev == os.stat(tmp_path).st_dev:
-        pytest.skip('needs /dev/shm on another filesystem than the tests')
-    with tempfile.TemporaryDirectory(dir='/dev/shm') as ram:
-        download = os.path.join(ram, 'Mycodo-8.20.0')
-        os.makedirs(os.path.join(download, 'mycodo'))
-        with open(os.path.join(download, 'version'), 'w') as f:
-            f.write('new')
+def test_an_upgrade_from_8_is_refused_and_changes_nothing(tmp_path):
+    """8.19 and older download master to /tmp and run this file from it."""
+    download = tmp_path / 'tmp' / 'Mycodo-master'
+    result, install = refuse_upgrade(tmp_path, download)
 
-        result, opt, this, staging = stage_on_opt(tmp_path, download)
-
-        assert result.returncode == 0, result.stdout
-        assert this == staging == str(opt / 'Mycodo-upgrade')
-        assert (opt / 'Mycodo-upgrade' / 'version').read_text() == 'new'
-        assert not os.path.exists(download)
+    assert result.returncode == 1
+    assert 'Mycodo 9 is a new install, not an upgrade' in result.stdout
+    assert 'Nothing was changed: Mycodo 8.19.0 is still installed and running.' in result.stdout
+    assert f'FORCE_UPGRADE_MASTER = True in {install}/mycodo/config.py' in result.stdout
+    assert f'Delete {install}/.upgrade' in result.stdout
+    assert (install / '.upgrade').read_text().strip() == '2'
+    assert (install / 'mycodo' / 'config.py').read_text() == "MYCODO_VERSION = '8.19.0'\n"
+    assert sorted(os.listdir(install)) == ['.upgrade', 'mycodo']
+    # Left in /tmp, like any download that fails a check: cleared at boot, replaced by the next one
+    assert download.exists()
 
 
-def test_a_download_on_the_same_filesystem_stays(tmp_path):
-    download = tmp_path / 'tmp' / 'Mycodo-8.20.0'
-    download.mkdir(parents=True)
-    result, _, this, staging = stage_on_opt(tmp_path, download)
-    assert result.returncode == 0, result.stdout
-    assert (this, staging) == (str(download), '')
-    assert download.is_dir()
-
-
-def test_a_download_staged_on_opt_by_8_20_stays(tmp_path):
+def test_a_download_next_to_the_install_is_removed(tmp_path):
+    """8.20 and later download to Mycodo-upgrade next to the install, which isn't cleared at boot."""
     download = tmp_path / 'opt' / 'Mycodo-upgrade'
-    download.mkdir(parents=True)
-    result, _, this, staging = stage_on_opt(tmp_path, download)
-    assert this == staging == str(download)
-    assert download.is_dir()
-
-
-@pytest.mark.parametrize('staged', [True, False])
-def test_a_failed_upgrade_removes_its_staging_folder_on_opt(tmp_path, staged):
-    """The staging folder on /opt isn't cleared at boot like /tmp, so a failure removes it."""
-    install, staging = tmp_path / 'opt' / 'Mycodo', tmp_path / 'opt' / 'Mycodo-upgrade'
-    install.mkdir(parents=True)
-    staging.mkdir()
-    result = run(['bash', '-c', f'''
-        source {SCRIPTS}/upgrade_install.sh
-        INSTALL_PATH={install} STATUS_FILE={install}/.upgrade STAGING_ON_OPT={staging if staged else ''}
-        error_found
-    '''])
-    assert result.returncode == 1
-    assert staging.exists() is not staged
-
-
-def test_install_stages_on_opt_before_changing_anything():
-    """After the free-space check, before the fetch or any change, and cleared once installed."""
-    with open(os.path.join(SCRIPTS, 'upgrade_install.sh')) as f:
-        script = f.read()
-    upgrade = script.index('runSelfUpgrade() {')
-    staged = script.index('\n  stage_on_opt\n', upgrade)
-    assert script.index('Continuing with the upgrade', upgrade) < staged
-    for change in ('fetch-upgrade-files', 'service mycodo stop', 'cp -a "${CURRENT_MYCODO_DIRECTORY}"/env'):
-        assert staged < script.index(change, upgrade), change
-    swapped = script.index('mv "${THIS_MYCODO_DIRECTORY}" "${INSTALL_PATH}"', upgrade)
-    assert swapped < script.index('STAGING_ON_OPT=\n', swapped)
-
-
-def test_a_failed_check_removes_a_download_on_opt():
-    """A version downloaded to /opt/Mycodo-upgrade (8.20) is removed if a pre-upgrade check fails."""
-    with open(os.path.join(SCRIPTS, 'upgrade_install.sh')) as f:
-        script = f.read()
-    upgrade = script.index('runSelfUpgrade() {')
-    marked = script.index('    STAGING_ON_OPT="${THIS_MYCODO_DIRECTORY}"\n', upgrade)
-    assert marked < script.index('Checking Python version', upgrade)
-
-
-def test_install_fetches_before_changing_anything():
-    """The fetch runs before the daemon is stopped or any file is copied or moved."""
-    with open(os.path.join(SCRIPTS, 'upgrade_install.sh')) as f:
-        script = f.read()
-    upgrade = script.index('runSelfUpgrade() {')  # rollback() above it also stops services
-    fetch = script.index('fetch-upgrade-files', upgrade)
-    for change in ('service mycodo stop', 'cp -a "${CURRENT_MYCODO_DIRECTORY}"/env', 'mv "${CURRENT_MYCODO_DIRECTORY}"'):
-        assert fetch < script.index(change, upgrade), change
-
-
-def test_install_marks_the_daemon_stopped_until_the_new_version_is_in():
-    """Between stopping the daemon and moving the new version in, a failure starts the daemon again."""
-    with open(os.path.join(SCRIPTS, 'upgrade_install.sh')) as f:
-        script = f.read()
-    upgrade = script.index('runSelfUpgrade() {')
-    stopped = script.index('service mycodo stop', upgrade)
-    marked = script.index('DAEMON_STOPPED=1', upgrade)
-    moved = script.index('mv "${THIS_MYCODO_DIRECTORY}" "${INSTALL_PATH}"', upgrade)
-    cleared = script.index('DAEMON_STOPPED=\n', moved)
-    post = script.index('upgrade_post.sh', moved)
-    assert stopped < marked < moved < cleared < post
-
-
-@pytest.mark.parametrize('daemon_stopped', ['1', ''])
-def test_a_failed_upgrade_starts_the_stopped_daemon_again(tmp_path, daemon_stopped):
-    install = tmp_path / 'Mycodo'
-    install.mkdir()
-    result = run(['bash', '-c', f'''
-        source {SCRIPTS}/upgrade_install.sh
-        service() {{ echo "$*" >> {tmp_path}/services; }}
-        INSTALL_PATH={install} STATUS_FILE={install}/.upgrade DAEMON_STOPPED={daemon_stopped}
-        error_found
-    '''])
+    result, install = refuse_upgrade(tmp_path, download)
 
     assert result.returncode == 1
+    assert not download.exists()
+    assert (install / 'mycodo' / 'config.py').exists()
     assert (install / '.upgrade').read_text().strip() == '2'
-    services = (tmp_path / 'services').read_text().splitlines() if (tmp_path / 'services').exists() else []
-    assert services == (['mycodo start'] if daemon_stopped else [])
 
 
-def test_data_folders_move_only_after_the_swap():
-    """
-    Camera images and usage reports never go into the download folder, which is in /tmp
-    (cleared at boot, or in RAM): they move from the previous version once the new one is in.
-    """
-    with open(os.path.join(SCRIPTS, 'upgrade_install.sh')) as f:
-        script = f.read()
-    upgrade = script.index('runSelfUpgrade() {')
-    assert 'cameras' not in script[upgrade:script.index('mv "${THIS_MYCODO_DIRECTORY}" "${INSTALL_PATH}"', upgrade)]
-    swapped = script.index('mv "${THIS_MYCODO_DIRECTORY}" "${INSTALL_PATH}"', upgrade)
-    assert script.index('move_data "${BACKUP_DIR}" "${INSTALL_PATH}"', upgrade) > swapped
+def test_the_installed_version_is_never_changed(tmp_path):
+    """Run from the installed version itself (even named Mycodo-upgrade): nothing is changed or removed."""
+    installed = tmp_path / 'opt' / 'Mycodo-upgrade'
+    (installed / 'mycodo').mkdir(parents=True)
+    (installed / '.upgrade').write_text('0')
+    result, _ = refuse_upgrade(tmp_path, installed, root_link_to=installed)
 
-
-def test_move_data(tmp_path):
-    """The data folders move from the previous version, and never over a folder already there."""
-    backup, install = tmp_path / 'backup', tmp_path / 'Mycodo'
-    (backup / 'cameras').mkdir(parents=True)
-    (backup / 'cameras' / 'image.jpg').write_text('jpg')
-    (backup / 'output_usage_reports').mkdir()
-    (backup / 'output_usage_reports' / 'old.csv').write_text('old')
-    (install / 'output_usage_reports').mkdir(parents=True)
-
-    result = run(['bash', '-c', f'''
-        source {SCRIPTS}/upgrade_install.sh
-        move_data {backup} {install}
-    '''])
-
-    assert result.returncode == 0, result.stdout
-    assert (install / 'cameras' / 'image.jpg').read_text() == 'jpg'
-    assert not (backup / 'cameras').exists()
-    assert (backup / 'output_usage_reports' / 'old.csv').exists()  # not moved over the existing one
-    assert not (install / 'output_usage_reports' / 'output_usage_reports').exists()
-    assert f"Not moving output_usage_reports: {install} already has one. It's still in {backup}." in result.stdout
-
-
-def templates_dir(install):
-    return install / 'mycodo' / 'mycodo_flask' / 'templates'
-
-
-def test_generated_templates_are_copied_to_the_new_version(tmp_path):
-    """
-    The web interface that's running renders pages from the new version's files until
-    stage 3 restarts it, so the layout and widget templates it generated must be there.
-    """
-    old, new = tmp_path / 'old', tmp_path / 'new'
-    (templates_dir(old) / 'user_templates').mkdir(parents=True)
-    (templates_dir(old) / 'layout.html').write_text('layout')
-    (templates_dir(old) / 'user_templates' / 'widget_body.html').write_text('widget')
-    templates_dir(new).mkdir(parents=True)
-
-    result = run(['bash', '-c', f'source {SCRIPTS}/upgrade_install.sh; copy_generated_templates {old} {new}'])
-
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert (templates_dir(new) / 'layout.html').read_text() == 'layout'
-    assert (templates_dir(new) / 'user_templates' / 'widget_body.html').read_text() == 'widget'
-
-
-def test_generated_templates_that_dont_exist_are_skipped(tmp_path):
-    old, new = tmp_path / 'old', tmp_path / 'new'
-    templates_dir(old).mkdir(parents=True)
-    templates_dir(new).mkdir(parents=True)
-
-    result = run(['bash', '-c', f'source {SCRIPTS}/upgrade_install.sh; copy_generated_templates {old} {new}'])
-
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert os.listdir(templates_dir(new)) == []
-
-
-def test_generated_templates_are_copied_before_the_swap():
-    with open(os.path.join(SCRIPTS, 'upgrade_install.sh')) as f:
-        script = f.read()
-    upgrade = script.index('runSelfUpgrade() {')
-    copied = script.index('copy_generated_templates "${CURRENT_MYCODO_DIRECTORY}" "${THIS_MYCODO_DIRECTORY}"', upgrade)
-    swapped = script.index('mv "${THIS_MYCODO_DIRECTORY}" "${INSTALL_PATH}"', upgrade)
-    assert copied < swapped
-
-
-def test_rollback_restores_the_previous_version(tmp_path):
-    install, backups = tmp_path / 'opt' / 'Mycodo', tmp_path / 'backups'
-    backup_dir = backups / 'Mycodo-backup-old'
-    (backup_dir / 'mycodo' / 'scripts').mkdir(parents=True)
-    (backup_dir / 'version').write_text('old')
-    write_script(str(backup_dir / 'mycodo' / 'scripts' / 'upgrade_commands.sh'),
-                 f'echo "$1" >> {tmp_path}/restore_steps\n')
-    install.mkdir(parents=True)
-    (install / 'version').write_text('new, failed')
-    # Camera images moved into the new version after the swap
-    (install / 'cameras').mkdir()
-    (install / 'cameras' / 'image.jpg').write_text('jpg')
-
-    result = run(['bash', '-c', f'''
-        source {SCRIPTS}/upgrade_install.sh
-        service() {{ :; }}
-        INSTALL_PATH={install} STATUS_FILE={install}/.upgrade BACKUP_PATH={backups}
-        BACKUP_DIR={backup_dir} NOW=now THIS_VERSION=9.9.9 CURRENT_VERSION=8.0.0
-        rollback
-    '''])
-
-    assert result.returncode == 1  # the upgrade still ends with an error
-    assert (install / 'version').read_text() == 'old'
-    assert (install / 'cameras' / 'image.jpg').read_text() == 'jpg'
-    assert (backups / 'Mycodo-failed-upgrade-now-9.9.9' / 'version').read_text() == 'new, failed'
-    assert not (backups / 'Mycodo-failed-upgrade-now-9.9.9' / 'cameras').exists()
-    assert (install / '.upgrade').read_text().strip() == '2'
-    assert (tmp_path / 'restore_steps').read_text().split() == [
-        'update-mycodo-startup-script', 'web-server-update', 'restart-daemon', 'web-server-restart']
+    assert result.returncode == 1
+    assert 'Cannot perform upgrade to the Mycodo instance already installed' in result.stdout
+    assert 'Mycodo 9 is a new install' not in result.stdout
+    assert (installed / '.upgrade').read_text() == '0'
+    assert (installed / 'mycodo' / 'scripts' / 'upgrade_install.sh').exists()
 
 
 # ---------------------------------------------------------------------------
@@ -501,40 +323,6 @@ def test_the_nginx_config_takes_its_ports_from_the_ports_file():
         conf = f.read()
     assert 'include /etc/nginx/mycodoflask_ports.conf;' in conf
     assert not re.search(r'^\s*listen\s', conf, re.MULTILINE)
-
-
-def test_the_upgrade_keeps_the_previous_versions_ports():
-    """After the swap and before stage 3 enables the web server, from the previous version's config."""
-    with open(os.path.join(SCRIPTS, 'upgrade_install.sh')) as f:
-        script = f.read()
-    upgrade = script.index('runSelfUpgrade() {')
-    swapped = script.index('mv "${THIS_MYCODO_DIRECTORY}" "${INSTALL_PATH}"', upgrade)
-    ports = script.index('web-server-ports "${BACKUP_DIR}"/install/mycodoflask_nginx.conf', upgrade)
-    post = script.index('upgrade_post.sh', swapped)
-    assert swapped < ports < post
-
-
-@pytest.mark.parametrize('created', [True, False])
-def test_a_rollback_removes_a_ports_file_the_upgrade_created(tmp_path, created):
-    """The previous version doesn't use it. A ports file from before the upgrade stays."""
-    install, backups = tmp_path / 'opt' / 'Mycodo', tmp_path / 'backups'
-    backup_dir = backups / 'Mycodo-backup-old'
-    (backup_dir / 'mycodo' / 'scripts').mkdir(parents=True)
-    write_script(str(backup_dir / 'mycodo' / 'scripts' / 'upgrade_commands.sh'), ':\n')
-    install.mkdir(parents=True)
-    ports_file = tmp_path / 'mycodoflask_ports.conf'
-    ports_file.write_text('listen 8099;\n')
-
-    run(['bash', '-c', f'''
-        source {SCRIPTS}/upgrade_install.sh
-        service() {{ :; }}
-        INSTALL_PATH={install} STATUS_FILE={install}/.upgrade BACKUP_PATH={backups}
-        BACKUP_DIR={backup_dir} NOW=now THIS_VERSION=9.9.9 CURRENT_VERSION=8.0.0
-        NGINX_PORTS_FILE={ports_file} NGINX_PORTS_CREATED={'1' if created else ''}
-        rollback
-    '''])
-
-    assert ports_file.exists() is not created
 
 
 def test_the_connection_check_goes_through_the_web_interface_socket(tmp_path):
