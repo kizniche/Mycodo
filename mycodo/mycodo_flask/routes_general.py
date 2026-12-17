@@ -209,7 +209,8 @@ def camera_img_return_path(unique_id, img_type, filename):
             assure_path_exists(os.path.join(PATH_CAMERAS, device_id)), img_type)
 
     if img_type == 'video':
-        send_kwargs = {'download_name': filename}
+        # A download, so a file in the video folder is never shown as a page
+        send_kwargs = {'as_attachment': True, 'download_name': filename}
     else:
         send_kwargs = {'mimetype': 'image/jpeg'}
 
