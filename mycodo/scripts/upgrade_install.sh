@@ -5,6 +5,9 @@
 # anything: they download the master branch when upgrading to the development version
 # (8.20 and later download 8.x). This changes nothing but the upgrade status, so the web
 # interface shows the error and points to this log. Mycodo 9 doesn't upgrade with this file.
+#
+# Keep this file in every Mycodo 9 release: once 9.0.0 is out, 8.19 and older also run it
+# when they upgrade to it as a new major version.
 
 exec 2>&1
 
