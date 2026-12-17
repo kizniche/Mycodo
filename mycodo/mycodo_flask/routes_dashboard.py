@@ -78,7 +78,7 @@ def page_dashboard_default():
         'routes_dashboard.page_dashboard', dashboard_id=dashboard.unique_id))
 
 
-@blueprint.route('/dashboard-add', methods=('GET', 'POST'))
+@blueprint.route('/dashboard-add', methods=('POST',))
 @flask_login.login_required
 def page_dashboard_add():
     """Add a dashboard."""

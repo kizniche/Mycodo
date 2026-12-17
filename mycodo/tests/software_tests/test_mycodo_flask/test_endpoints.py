@@ -76,15 +76,12 @@ def test_routes_when_not_logged_in(testapp):
         'method',
         'method-build/0',
         'method-data/0',
-        'method-delete/0',
         'output',
         'settings/alerts',
         'settings/general',
         'settings/input',
         'settings/measurement',
         'settings/users',
-        'systemctl/restart',
-        'systemctl/shutdown',
         'energy_usage_outputs',
         'energy_usage_input_amp',
         'video_feed/0'
@@ -373,9 +370,7 @@ def test_routes_logged_in_as_guest(_, testapp):
         ('settings/diagnostic', '<!-- Route: /live -->'),
         ('settings/general', '<!-- Route: /live -->'),
         ('settings/measurement', '<!-- Route: /live -->'),
-        ('settings/users', '<!-- Route: /live -->'),
-        ('systemctl/restart', '<!-- Route: /live -->'),
-        ('systemctl/shutdown', '<!-- Route: /live -->')
+        ('settings/users', '<!-- Route: /live -->')
     ]
     for index, route in enumerate(routes):
         print("test_routes_logged_in_as_guest: Test Route ({}/{}): testapp.get('/{}').maybe_follow()".format(
