@@ -18,8 +18,8 @@ import pytest
 from webtest import TestApp
 
 from mycodo.config import TestConfig
-from mycodo.databases.models import (Dashboard, Method, Notes, Role,
-                                     populate_db)
+from mycodo.databases.models import (Dashboard, DisplayOrder, Method, Notes,
+                                     Role, populate_db)
 from mycodo.mycodo_client import DaemonControl
 from mycodo.mycodo_flask.app import create_app
 from mycodo.tests.software_tests.conftest import (create_admin_user,
@@ -53,7 +53,6 @@ NOT_ALLOWED = {
     '/admin/upgrade': {'monitor', 'guest', 'kiosk'},
     '/admin/statistics': {'guest'},
     '/camera': {'guest'},
-    '/dashboard-add': {'monitor', 'guest', 'kiosk'},
     '/energy_usage_input_amp': {'guest'},
     '/energy_usage_outputs': {'guest'},
     '/info': {'guest'},
@@ -358,6 +357,79 @@ def test_api_exports_need_edit_controllers(site, role, export):
     else:
         assert response.status_code == 403
         make_archive.assert_not_called()
+
+
+def page_token(web, ids):
+    """A form token from the dashboard, which every role can open."""
+    page = web.get(f"/dashboard/{ids['dashboard_id']}")
+    return next(form['csrf_token'].value for form in page.forms.values() if 'csrf_token' in form.fields)
+
+
+@pytest.mark.parametrize('url', ['/systemctl/daemon_restart', '/systemctl/shutdown', '/dashboard-add',
+                                 '/method-delete/<method_id>'])
+def test_actions_refuse_a_get(site, url):
+    """A link (from another site, too) can't restart, shut down, add or delete: they take a form with its token."""
+    from mycodo.mycodo_flask import routes_general
+    app, ids = site
+    with mock.patch.object(routes_general, 'subprocess') as subprocess:
+        response = client(app, 'admin').get(fill(url, ids), expect_errors=True)
+    assert response.status_code == 405
+    subprocess.Popen.assert_not_called()
+
+
+def test_method_build_creates_only_from_the_form(site):
+    from mycodo.mycodo_flask import routes_method
+    app, ids = site
+    web = client(app, 'admin')
+    token = page_token(web, ids)
+    # The test system lacks the methods' dependencies, so the creation itself is mocked
+    with mock.patch.object(routes_method.utils_method, 'method_create', return_value=['missing']) as create:
+        web.get('/method-build/0')
+        create.assert_not_called()
+        web.post('/method-build/0', {'csrf_token': token, 'method_type': 'Date', 'name': 'From the form'})
+        create.assert_called_once()
+
+
+@pytest.mark.parametrize('role, allowed', [('admin', True), ('monitor', False)])
+def test_system_commands_by_form(site, role, allowed):
+    from mycodo.mycodo_flask import routes_general
+    app, ids = site
+    web = client(app, role)
+    token = page_token(web, ids)
+    with mock.patch.object(routes_general, 'subprocess') as subprocess:
+        web.post('/systemctl/daemon_restart', {'csrf_token': token})
+    if allowed:
+        subprocess.Popen.assert_called_once()
+        assert 'mycodo_wrapper daemon_restart' in subprocess.Popen.call_args.args[0]
+    else:
+        subprocess.Popen.assert_not_called()
+
+
+@pytest.mark.parametrize('role, allowed', [('admin', True), ('monitor', False)])
+def test_dashboard_add_by_form(site, role, allowed):
+    app, ids = site
+    web = client(app, role)
+    token = page_token(web, ids)
+    with app.app_context():
+        before = Dashboard.query.count()
+    web.post('/dashboard-add', {'csrf_token': token})
+    with app.app_context():
+        assert Dashboard.query.count() == before + (1 if allowed else 0)
+
+
+@pytest.mark.parametrize('role, allowed', [('admin', True), ('monitor', False)])
+def test_method_delete_by_form(site, role, allowed):
+    app, ids = site
+    with app.app_context():
+        method_id = Method(name='To delete', method_type='Date').save().unique_id
+        # Listed in the method order, as a method created from its form is
+        order = DisplayOrder.query.first()
+        order.method = ','.join(filter(None, [order.method, method_id]))
+        order.save()
+    web = client(app, role)
+    web.post(f'/method-delete/{method_id}', {'csrf_token': page_token(web, ids)})
+    with app.app_context():
+        assert Method.query.filter(Method.unique_id == method_id).count() == (0 if allowed else 1)
 
 
 def test_custom_css_is_served_as_css(site):
