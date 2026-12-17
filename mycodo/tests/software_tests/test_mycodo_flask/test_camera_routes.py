@@ -79,6 +79,27 @@ def test_only_the_camera_temporary_image_is_served_from_tmp(_, testapp, camera, 
 
 
 @mock.patch('mycodo.mycodo_flask.routes_authentication.login_log')
+def test_videos_are_downloads(_, testapp, camera, tmp_path):
+    """Any file in the video folder, default or custom, is sent as a download."""
+    video = tmp_path / "cameras" / camera.unique_id / "video"
+    custom = tmp_path / "custom_video"
+    for folder in (video, custom):
+        folder.mkdir(parents=True)
+        (folder / "Video-1.mp4").write_bytes(b"video")
+        (folder / "page.html").write_bytes(b"<script>page</script>")
+    login_user(testapp, 'admin', PASSWORD)
+
+    for custom_path in ('', str(custom)):
+        camera.custom_options = json.dumps({'custom_path_video': custom_path})
+        camera.save()
+        for filename, body in (('Video-1.mp4', b"video"), ('page.html', b"<script>page</script>")):
+            response = testapp.get(f'/camera/{camera.unique_id}/video/{filename}')
+            assert response.body == body
+            disposition = response.headers['Content-Disposition']
+            assert disposition.startswith('attachment;') and filename in disposition
+
+
+@mock.patch('mycodo.mycodo_flask.routes_authentication.login_log')
 def test_camera_image_needs_view_camera(_, testapp, camera):
     """The default Guest role can't view cameras."""
     login_user(testapp, 'guest', PASSWORD)
