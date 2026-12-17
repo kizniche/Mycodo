@@ -5,6 +5,19 @@
  - Upgrading Mycodo 8.19 or older to the development version (master, now Mycodo 9) stops without changing anything, and says how to get the newest 8.x release instead ([#1727](https://github.com/kizniche/Mycodo/pull/1727))
 
 
+## 8.20.3 (2026.12.17)
+
+### Bugfixes
+
+ - Fix saved passwords and API keys in module options (MQTT, TTN, OpenWeatherMap, Remote Mycodo) being sent to the Input, Output and Function pages, which every logged-in user can open, and to the API: they're now password fields that keep the saved value when left empty ([#1718](https://github.com/kizniche/Mycodo/pull/1718))
+ - Fix restart, shutdown, Add Dashboard and method delete running from a plain link, so another site could trigger them through a logged-in browser: they need a form with its token ([#1723](https://github.com/kizniche/Mycodo/pull/1723))
+ - Fix files in a camera Function's video folder being shown as a page in the browser: they're now always sent as a download, and videos still play on the Function's page ([#1725](https://github.com/kizniche/Mycodo/pull/1725))
+
+### Miscellaneous
+
+ - Update Python packages ([#1721](https://github.com/kizniche/Mycodo/pull/1721))
+
+
 ## 8.20.2 (2026.12.15)
 
 ### Bugfixes
