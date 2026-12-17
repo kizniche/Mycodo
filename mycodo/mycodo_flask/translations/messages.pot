@@ -6,9 +6,9 @@
 #, fuzzy
 msgid ""
 msgstr ""
-"Project-Id-Version: Mycodo 8.20.0\n"
+"Project-Id-Version: Mycodo 8.20.3\n"
 "Report-Msgid-Bugs-To: mycodo@kylegabriel.com\n"
-"POT-Creation-Date: 2026-12-12 20:26-0500\n"
+"POT-Creation-Date: 2026-12-17 18:40-0500\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -475,7 +475,7 @@ msgid "Kilogram"
 msgstr ""
 
 #: actions/clear_total_kWh.py:13 config_devices_units.py:446
-#: inputs/kasa_energy_meter.py:77
+#: inputs/kasa_energy_meter.py:78
 msgid "Kilowatt-hour"
 msgstr ""
 
@@ -772,7 +772,7 @@ msgstr ""
 #: mycodo_flask/templates/pages/function_options/pid_options.html:23
 #: mycodo_flask/templates/pages/function_options/trigger_options.html:15
 #: mycodo_flask/templates/pages/output_options.html:20
-#: mycodo_flask/utils/utils_settings.py:1031
+#: mycodo_flask/utils/utils_settings.py:1035
 msgid "Delete"
 msgstr ""
 
@@ -879,16 +879,16 @@ msgid "Invert"
 msgstr ""
 
 #: config_translations.py:104 mycodo_flask/templates/tools/notes.html:149
-#: mycodo_flask/utils/utils_notes.py:454
+#: mycodo_flask/utils/utils_notes.py:468
 #: mycodo_flask/utils/utils_settings.py:502
 #: mycodo_flask/utils/utils_settings.py:597
-#: mycodo_flask/utils/utils_settings.py:767
-#: mycodo_flask/utils/utils_settings.py:862
-#: mycodo_flask/utils/utils_settings.py:896
-#: mycodo_flask/utils/utils_settings.py:1248
-#: mycodo_flask/utils/utils_settings.py:1365
-#: mycodo_flask/utils/utils_settings.py:1398
-#: mycodo_flask/utils/utils_settings.py:1627
+#: mycodo_flask/utils/utils_settings.py:769
+#: mycodo_flask/utils/utils_settings.py:864
+#: mycodo_flask/utils/utils_settings.py:900
+#: mycodo_flask/utils/utils_settings.py:1257
+#: mycodo_flask/utils/utils_settings.py:1374
+#: mycodo_flask/utils/utils_settings.py:1409
+#: mycodo_flask/utils/utils_settings.py:1638
 msgid "Import"
 msgstr ""
 
@@ -958,7 +958,7 @@ msgid "Measurement"
 msgstr ""
 
 #: actions/pid_method.py:51 config_translations.py:124
-#: mycodo_flask/routes_method.py:216
+#: mycodo_flask/routes_method.py:219
 #: mycodo_flask/templates/pages/function_options/pid_options.html:272
 #: mycodo_flask/templates/pages/method-list.html:41
 msgid "Method"
@@ -1010,10 +1010,10 @@ msgstr ""
 msgid "Past"
 msgstr ""
 
-#: actions/input_action_mqtt_publish.py:100 actions/mqtt_publish.py:116
-#: config_translations.py:142 inputs/mqtt_paho.py:118
-#: inputs/mqtt_paho_json.py:133 mycodo_flask/templates/settings/users.html:117
-#: outputs/on_off_mqtt.py:176 outputs/pwm_mqtt.py:134 outputs/value_mqtt.py:121
+#: actions/input_action_mqtt_publish.py:101 actions/mqtt_publish.py:117
+#: config_translations.py:142 inputs/mqtt_paho.py:119
+#: inputs/mqtt_paho_json.py:134 mycodo_flask/templates/settings/users.html:117
+#: outputs/on_off_mqtt.py:177 outputs/pwm_mqtt.py:135 outputs/value_mqtt.py:122
 msgid "Password"
 msgstr ""
 
@@ -1405,7 +1405,7 @@ msgstr ""
 #: outputs/on_off_neopixel_rgb.py:176 outputs/on_off_neopixel_rgb_spi.py:168
 #: outputs/on_off_python.py:258 outputs/on_off_shell.py:105
 #: outputs/on_off_wireless_rpi_rf.py:138 outputs/pwm_python.py:294
-#: outputs/pwm_shell.py:130 outputs/remote_output_on_off.py:116
+#: outputs/pwm_shell.py:130 outputs/remote_output_on_off.py:117
 msgid "Force Command"
 msgstr ""
 
@@ -1791,7 +1791,7 @@ msgstr ""
 msgid "The input voltage to the sensor"
 msgstr ""
 
-#: config_translations.py:390 outputs/pwm_gpio.py:122 outputs/pwm_mqtt.py:196
+#: config_translations.py:390 outputs/pwm_gpio.py:122 outputs/pwm_mqtt.py:197
 #: outputs/pwm_pca9685.py:154 outputs/pwm_python.py:273
 #: outputs/pwm_rpi_gpio.py:120 outputs/pwm_shell.py:109
 msgid "Shutdown Value"
@@ -1822,7 +1822,7 @@ msgstr ""
 msgid "The duration to wait before the first operation"
 msgstr ""
 
-#: config_translations.py:396 outputs/pwm_gpio.py:102 outputs/pwm_mqtt.py:176
+#: config_translations.py:396 outputs/pwm_gpio.py:102 outputs/pwm_mqtt.py:177
 #: outputs/pwm_pca9685.py:133 outputs/pwm_python.py:253
 #: outputs/pwm_rpi_gpio.py:100 outputs/pwm_shell.py:89
 msgid "Startup Value"
@@ -1844,10 +1844,10 @@ msgstr ""
 #: outputs/on_off_python.py:244 outputs/on_off_sequent_8_relay_hat.py:110
 #: outputs/on_off_shell.py:91 outputs/on_off_sparkfun_board_4_relays.py:91
 #: outputs/on_off_wireless_rpi_rf.py:124 outputs/on_off_xl9535.py:88
-#: outputs/pwm_gpio.py:114 outputs/pwm_mqtt.py:188 outputs/pwm_pca9685.py:145
+#: outputs/pwm_gpio.py:114 outputs/pwm_mqtt.py:189 outputs/pwm_pca9685.py:145
 #: outputs/pwm_python.py:265 outputs/pwm_rpi_gpio.py:112
-#: outputs/pwm_shell.py:101 outputs/remote_output_on_off.py:109
-#: outputs/remote_output_pwm.py:137
+#: outputs/pwm_shell.py:101 outputs/remote_output_on_off.py:110
+#: outputs/remote_output_pwm.py:138
 #: outputs/waveshare_8channel_pi_relay_board_b_gpio.py:88
 msgid "Shutdown State"
 msgstr ""
@@ -1868,9 +1868,9 @@ msgstr ""
 #: outputs/on_off_python.py:232 outputs/on_off_sequent_8_relay_hat.py:99
 #: outputs/on_off_shell.py:79 outputs/on_off_sparkfun_board_4_relays.py:80
 #: outputs/on_off_wireless_rpi_rf.py:112 outputs/on_off_xl9535.py:77
-#: outputs/pwm_gpio.py:94 outputs/pwm_mqtt.py:168 outputs/pwm_pca9685.py:124
+#: outputs/pwm_gpio.py:94 outputs/pwm_mqtt.py:169 outputs/pwm_pca9685.py:124
 #: outputs/pwm_python.py:245 outputs/pwm_rpi_gpio.py:92 outputs/pwm_shell.py:81
-#: outputs/remote_output_on_off.py:97 outputs/remote_output_pwm.py:118
+#: outputs/remote_output_on_off.py:98 outputs/remote_output_pwm.py:119
 #: outputs/waveshare_8channel_pi_relay_board_b_gpio.py:77
 msgid "Startup State"
 msgstr ""
@@ -2009,7 +2009,7 @@ msgstr ""
 
 #: actions/clear_total_kWh.py:13 actions/clear_total_volume.py:13
 #: inputs/atlas_flow.py:204 inputs/hall_flow.py:61
-#: inputs/kasa_energy_meter.py:77
+#: inputs/kasa_energy_meter.py:78
 msgid "Clear Total"
 msgstr ""
 
@@ -2736,26 +2736,26 @@ msgstr ""
 msgid "Sensor Name"
 msgstr ""
 
-#: inputs/weather_openweathermap_onecall.py:86
-#: inputs/weather_openweathermap_weather.py:67
+#: inputs/weather_openweathermap_onecall.py:87
+#: inputs/weather_openweathermap_weather.py:68
 msgid "API Key"
 msgstr ""
 
-#: inputs/weather_openweathermap_onecall.py:94
+#: inputs/weather_openweathermap_onecall.py:95
 #: mycodo_flask/forms/forms_trigger.py:32
 msgid "Latitude (decimal)"
 msgstr ""
 
-#: inputs/weather_openweathermap_onecall.py:102
+#: inputs/weather_openweathermap_onecall.py:103
 #: mycodo_flask/forms/forms_trigger.py:34
 msgid "Longitude (decimal)"
 msgstr ""
 
-#: inputs/weather_openweathermap_onecall.py:167
+#: inputs/weather_openweathermap_onecall.py:168
 msgid "Time"
 msgstr ""
 
-#: inputs/weather_openweathermap_weather.py:75
+#: inputs/weather_openweathermap_weather.py:76
 msgid "City"
 msgstr ""
 
@@ -2775,17 +2775,17 @@ msgstr ""
 msgid "Restore in progress"
 msgstr ""
 
-#: mycodo_flask/routes_admin.py:520
+#: mycodo_flask/routes_admin.py:526
 msgid ""
 "There was an error encountered during the upgrade process. Check the "
 "upgrade log for details."
 msgstr ""
 
-#: mycodo_flask/routes_admin.py:623
+#: mycodo_flask/routes_admin.py:629
 msgid "The upgrade has started"
 msgstr ""
 
-#: mycodo_flask/routes_admin.py:626
+#: mycodo_flask/routes_admin.py:632
 msgid "You cannot upgrade if an upgrade is not available"
 msgstr ""
 
@@ -2841,19 +2841,19 @@ msgstr ""
 msgid "Successfully logged out"
 msgstr ""
 
-#: mycodo_flask/routes_general.py:862
+#: mycodo_flask/routes_general.py:863
 msgid "System rebooting in 10 seconds"
 msgstr ""
 
-#: mycodo_flask/routes_general.py:864
+#: mycodo_flask/routes_general.py:865
 msgid "System shutting down in 10 seconds"
 msgstr ""
 
-#: mycodo_flask/routes_general.py:866
+#: mycodo_flask/routes_general.py:867
 msgid "Command to restart the daemon sent"
 msgstr ""
 
-#: mycodo_flask/routes_general.py:868
+#: mycodo_flask/routes_general.py:869
 msgid "Frontend reloading in 10 seconds"
 msgstr ""
 
@@ -3900,12 +3900,12 @@ msgid "Delete File"
 msgstr ""
 
 #: mycodo_flask/forms/forms_settings.py:460
-#: mycodo_flask/utils/utils_settings.py:2420
+#: mycodo_flask/utils/utils_settings.py:2433
 msgid "Reset Email Counter"
 msgstr ""
 
 #: mycodo_flask/forms/forms_settings.py:461
-#: mycodo_flask/utils/utils_settings.py:2437
+#: mycodo_flask/utils/utils_settings.py:2450
 msgid "Install Dependencies"
 msgstr ""
 
@@ -3914,7 +3914,7 @@ msgid "Regenerate Widget HTML"
 msgstr ""
 
 #: mycodo_flask/forms/forms_settings.py:463
-#: mycodo_flask/utils/utils_settings.py:2491
+#: mycodo_flask/utils/utils_settings.py:2504
 msgid "Set to Upgrade to the Development Version"
 msgstr ""
 
@@ -4642,7 +4642,7 @@ msgstr ""
 #: outputs/on_off_wireless_rpi_rf.py:146 outputs/on_off_xl9535.py:114
 #: outputs/pump_atlas_ezo_pmp.py:101 outputs/pump_gpio.py:138
 #: outputs/pump_mcp23017.py:147 outputs/pump_pcf8574.py:140
-#: outputs/pwm_gpio.py:164 outputs/pwm_mqtt.py:218 outputs/pwm_pca9685.py:176
+#: outputs/pwm_gpio.py:164 outputs/pwm_mqtt.py:219 outputs/pwm_pca9685.py:176
 #: outputs/pwm_python.py:302 outputs/pwm_rpi_gpio.py:151
 #: outputs/pwm_shell.py:138
 #: outputs/waveshare_8channel_pi_relay_board_b_gpio.py:114
@@ -4945,6 +4945,10 @@ msgstr ""
 #: mycodo_flask/templates/settings/measurement.html:6
 #: mycodo_flask/templates/settings/measurement.html:11
 msgid "Measurement Settings"
+msgstr ""
+
+#: mycodo_flask/templates/pages/form_options/Custom_Options.html:30
+msgid "Saved (leave empty to keep it)"
 msgstr ""
 
 #: mycodo_flask/templates/pages/form_options/FTDI.html:21
@@ -5834,9 +5838,9 @@ msgid "Select one or more tags"
 msgstr ""
 
 #: mycodo_flask/templates/user_templates/widget_template_widget_graph_synchronous_title_bar.html:8
-#: mycodo_flask/utils/utils_settings.py:632
-#: mycodo_flask/utils/utils_settings.py:1076
-#: mycodo_flask/utils/utils_settings.py:1494
+#: mycodo_flask/utils/utils_settings.py:634
+#: mycodo_flask/utils/utils_settings.py:1085
+#: mycodo_flask/utils/utils_settings.py:1505
 msgid "Update"
 msgstr ""
 
@@ -5907,32 +5911,32 @@ msgstr ""
 msgid "{dev} with ID %(id)s successfully added"
 msgstr ""
 
-#: mycodo_flask/utils/utils_general.py:1236
-#: mycodo_flask/utils/utils_general.py:1247
-#: mycodo_flask/utils/utils_general.py:1278
-#: mycodo_flask/utils/utils_general.py:1283
+#: mycodo_flask/utils/utils_general.py:1309
+#: mycodo_flask/utils/utils_general.py:1320
+#: mycodo_flask/utils/utils_general.py:1351
+#: mycodo_flask/utils/utils_general.py:1356
 #, python-format
 msgid "%(msg)s"
 msgstr ""
 
-#: mycodo_flask/utils/utils_general.py:1244
+#: mycodo_flask/utils/utils_general.py:1317
 #, python-format
 msgid "Entry with ID %(id)s not found"
 msgstr ""
 
-#: mycodo_flask/utils/utils_general.py:1257
-#: mycodo_flask/utils/utils_general.py:1268
+#: mycodo_flask/utils/utils_general.py:1330
+#: mycodo_flask/utils/utils_general.py:1341
 #: mycodo_flask/utils/utils_input.py:273
 #: mycodo_flask/utils/utils_settings.py:490
 #, python-format
 msgid "Error in the %(field)s field - %(err)s"
 msgstr ""
 
-#: mycodo_flask/utils/utils_general.py:1316
+#: mycodo_flask/utils/utils_general.py:1389
 msgid "Cannot move above the first item in the list"
 msgstr ""
 
-#: mycodo_flask/utils/utils_general.py:1320
+#: mycodo_flask/utils/utils_general.py:1393
 msgid "Cannot move below the last item in the list"
 msgstr ""
 
@@ -5954,7 +5958,7 @@ msgstr ""
 msgid "Pin (GPIO) must be set"
 msgstr ""
 
-#: mycodo_flask/utils/utils_input.py:852
+#: mycodo_flask/utils/utils_input.py:853
 msgid ""
 "Activate controller before attempting to force the acquisition of "
 "measurements"
@@ -6021,14 +6025,14 @@ msgstr ""
 msgid "Energy Usage with ID %(id)s (%(uuid)s) successfully added"
 msgstr ""
 
-#: mycodo_flask/utils/utils_notes.py:218 mycodo_flask/utils/utils_notes.py:259
-#: mycodo_flask/utils/utils_settings.py:2363
+#: mycodo_flask/utils/utils_notes.py:234 mycodo_flask/utils/utils_notes.py:273
+#: mycodo_flask/utils/utils_settings.py:2376
 msgid "File"
 msgstr ""
 
-#: mycodo_flask/utils/utils_output.py:415
-#: mycodo_flask/utils/utils_output.py:420
-#: mycodo_flask/utils/utils_output.py:425
+#: mycodo_flask/utils/utils_output.py:416
+#: mycodo_flask/utils/utils_output.py:421
+#: mycodo_flask/utils/utils_output.py:426
 #, python-format
 msgid "%(err)s"
 msgstr ""
@@ -6065,53 +6069,53 @@ msgstr ""
 msgid "Invalid password"
 msgstr ""
 
-#: mycodo_flask/utils/utils_settings.py:1679
+#: mycodo_flask/utils/utils_settings.py:1692
 #, python-format
 msgid "Measurement with ID %(id)s (%(uuid)s) successfully added"
 msgstr ""
 
-#: mycodo_flask/utils/utils_settings.py:1767
-#: mycodo_flask/utils/utils_settings.py:1807
-#: mycodo_flask/utils/utils_settings.py:1860
+#: mycodo_flask/utils/utils_settings.py:1780
+#: mycodo_flask/utils/utils_settings.py:1820
+#: mycodo_flask/utils/utils_settings.py:1873
 msgid "Unit"
 msgstr ""
 
-#: mycodo_flask/utils/utils_settings.py:1789
+#: mycodo_flask/utils/utils_settings.py:1802
 #, python-format
 msgid "Unit with ID %(id)s (%(uuid)s) successfully added"
 msgstr ""
 
-#: mycodo_flask/utils/utils_settings.py:1898
-#: mycodo_flask/utils/utils_settings.py:1940
-#: mycodo_flask/utils/utils_settings.py:1973
+#: mycodo_flask/utils/utils_settings.py:1911
+#: mycodo_flask/utils/utils_settings.py:1953
+#: mycodo_flask/utils/utils_settings.py:1986
 msgid "Conversion"
 msgstr ""
 
-#: mycodo_flask/utils/utils_settings.py:1922
+#: mycodo_flask/utils/utils_settings.py:1935
 #, python-format
 msgid "Conversion with ID %(id)s (%(uuid)s) successfully added"
 msgstr ""
 
-#: mycodo_flask/utils/utils_settings.py:2165
+#: mycodo_flask/utils/utils_settings.py:2178
 msgid "Pi Settings"
 msgstr ""
 
-#: mycodo_flask/utils/utils_settings.py:2175
+#: mycodo_flask/utils/utils_settings.py:2188
 msgid "Alert Settings"
 msgstr ""
 
-#: mycodo_flask/utils/utils_settings.py:2187
+#: mycodo_flask/utils/utils_settings.py:2200
 #, python-format
 msgid ""
 "Test email sent to %(recip)s. Check your inbox to see if it was "
 "successful."
 msgstr ""
 
-#: mycodo_flask/utils/utils_settings.py:2388
+#: mycodo_flask/utils/utils_settings.py:2401
 msgid "Recreate InfluxDB 1.x Database"
 msgstr ""
 
-#: mycodo_flask/utils/utils_settings.py:2404
+#: mycodo_flask/utils/utils_settings.py:2417
 msgid "Recreate InfluxDB 2.x Database"
 msgstr ""
 
@@ -6179,7 +6183,7 @@ msgstr ""
 #: outputs/on_off_python.py:251 outputs/on_off_sequent_8_relay_hat.py:128
 #: outputs/on_off_shell.py:98 outputs/on_off_sparkfun_board_4_relays.py:109
 #: outputs/on_off_wireless_rpi_rf.py:131 outputs/on_off_xl9535.py:106
-#: outputs/remote_output_on_off.py:123
+#: outputs/remote_output_on_off.py:124
 #: outputs/waveshare_8channel_pi_relay_board_b_gpio.py:106
 msgid "Trigger Functions at Startup"
 msgstr ""
@@ -6196,7 +6200,7 @@ msgstr ""
 #: outputs/on_off_wireless_rpi_rf.py:146 outputs/on_off_xl9535.py:114
 #: outputs/pump_atlas_ezo_pmp.py:101 outputs/pump_gpio.py:138
 #: outputs/pump_mcp23017.py:147 outputs/pump_pcf8574.py:140
-#: outputs/pwm_gpio.py:164 outputs/pwm_mqtt.py:218 outputs/pwm_pca9685.py:176
+#: outputs/pwm_gpio.py:164 outputs/pwm_mqtt.py:219 outputs/pwm_pca9685.py:176
 #: outputs/pwm_python.py:302 outputs/pwm_rpi_gpio.py:151
 #: outputs/pwm_shell.py:138
 #: outputs/waveshare_8channel_pi_relay_board_b_gpio.py:114
@@ -6281,15 +6285,15 @@ msgstr ""
 msgid "Frequency (Hertz)"
 msgstr ""
 
-#: outputs/pwm_gpio.py:149 outputs/pwm_mqtt.py:203 outputs/pwm_pca9685.py:161
+#: outputs/pwm_gpio.py:149 outputs/pwm_mqtt.py:204 outputs/pwm_pca9685.py:161
 #: outputs/pwm_python.py:280 outputs/pwm_rpi_gpio.py:136
-#: outputs/pwm_shell.py:116 outputs/remote_output_pwm.py:151
+#: outputs/pwm_shell.py:116 outputs/remote_output_pwm.py:152
 msgid "Invert Signal"
 msgstr ""
 
-#: outputs/pwm_gpio.py:156 outputs/pwm_mqtt.py:210 outputs/pwm_pca9685.py:168
+#: outputs/pwm_gpio.py:156 outputs/pwm_mqtt.py:211 outputs/pwm_pca9685.py:168
 #: outputs/pwm_python.py:287 outputs/pwm_rpi_gpio.py:143
-#: outputs/pwm_shell.py:123 outputs/remote_output_pwm.py:158
+#: outputs/pwm_shell.py:123 outputs/remote_output_pwm.py:159
 msgid "Invert Stored Signal"
 msgstr ""
 
@@ -6321,7 +6325,7 @@ msgstr ""
 msgid "The host or IP address of the remote Mycodo"
 msgstr ""
 
-#: outputs/remote_output_on_off.py:69 outputs/remote_output_pwm.py:89
+#: outputs/remote_output_on_off.py:70 outputs/remote_output_pwm.py:90
 msgid "The API key of the remote Mycodo"
 msgstr ""
 
