@@ -3,7 +3,7 @@ name: Deploy docs
 # Publishes this branch's manual into its folder of https://kizniche.github.io/Mycodo/
 # (the gh-pages branch): /8/ for 8.x, /9/ for Mycodo 9. Run it from the Actions tab,
 # choosing the branch, after a release or a change to the manual.
-# See mycodo/scripts/deploy_docs.py.
+# See tools/deploy_docs.py.
 on:
   workflow_dispatch:
     inputs:
@@ -53,4 +53,4 @@ jobs:
           if [ "$DEFAULT" == "true" ]; then
             args+=(--default)
           fi
-          python mycodo/scripts/deploy_docs.py "${args[@]}"
+          python tools/deploy_docs.py "${args[@]}"

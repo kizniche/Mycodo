@@ -1,6 +1,6 @@
 name: Dependency audit
 
-# Checks the Python packages of master and the 8.x branch for known
+# Checks the Python packages of master (Mycodo 9) and the 8.x branch for known
 # vulnerabilities with pip-audit (Python Packaging Authority). Dependabot's alerts
 # only cover master, the default branch. Scheduled workflows only start from the
 # default branch, so this file on master checks both branches.
@@ -16,17 +16,14 @@ permissions:
   contents: read
 
 jobs:
-  audit:
+  audit-8x:
+    name: audit (8.x)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        branch: [master, 8.x]
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ matrix.branch }}
+          ref: 8.x
       - name: Set up Python 3.11
         uses: actions/setup-python@v7
         with:
@@ -44,3 +41,26 @@ jobs:
       - name: Audit the module libraries (install/constraints.txt)
         if: ${{ !cancelled() }}
         run: pip-audit --no-deps --disable-pip -r install/constraints.txt
+
+  audit-master:
+    name: audit (master)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: master
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - name: Install uv and pip-audit
+        run: pip install "uv==0.14.0" pip-audit==2.10.1
+      - name: Audit Mycodo 9's locked packages (uv.lock, without the development tools)
+        run: |
+          uv export --locked --no-dev --no-emit-project --no-hashes --format requirements-txt > requirements.txt
+          if grep -q -v -E '^\s*(#|$)' requirements.txt; then
+            pip-audit --no-deps --disable-pip -r requirements.txt
+          else
+            echo "No packages locked yet"
+          fi
