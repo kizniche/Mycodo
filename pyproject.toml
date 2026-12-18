@@ -34,6 +34,7 @@ mycodo-admin = "mycodo.admin.cli:main"
 dev = [
     "mypy>=1.13",
     "packaging>=24",
+    "pint>=0.25",
     "pytest>=8.3",
     "ruff>=0.8",
 ]

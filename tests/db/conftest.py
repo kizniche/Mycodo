@@ -1,20 +1,6 @@
 import pytest
 
-from mycodo.db import Channel, Database, Device, DeviceKind, Measurement, upgrade
-
-
-@pytest.fixture
-def new_database(tmp_path):
-    """An empty database file, before any migration."""
-    database = Database(tmp_path / "mycodo.db")
-    yield database
-    database.close()
-
-
-@pytest.fixture
-def database(new_database):
-    upgrade(new_database)
-    return new_database
+from mycodo.db import Channel, Device, DeviceKind, Measurement
 
 
 @pytest.fixture
