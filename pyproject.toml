@@ -17,7 +17,10 @@ classifiers = [
     "Programming Language :: Python :: 3",
 ]
 # Mycodo 9's dependencies are added with the code that uses them (plan milestone 1)
-dependencies = []
+dependencies = [
+    "alembic>=1.16",
+    "sqlalchemy>=2.1",
+]
 
 [project.urls]
 Homepage = "https://github.com/kizniche/Mycodo"
