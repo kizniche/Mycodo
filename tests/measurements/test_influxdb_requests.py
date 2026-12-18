@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 import httpx
 import pytest
 
-from mycodo.measurements import Function, InfluxDBStore, Point, StoreError
+from mycodo.measurements import Function, InfluxDBStore, Point, PointsRefused, StoreError
 
 pytestmark = pytest.mark.anyio
 
@@ -115,14 +115,37 @@ async def test_check_says_when_the_bucket_is_missing():
     ("answer", "message"),
     [
         (httpx.Response(401, json={"code": "unauthorized", "message": "unauthorized access"}), "refused the token"),
-        (httpx.Response(404, json={"message": 'bucket "mycodo" not found'}), 'answered 404: bucket "mycodo" not found'),
+        (httpx.Response(429, json={"message": "too many requests"}), "answered 429: too many requests"),
         (httpx.Response(503, text="upstream unavailable"), "answered 503: upstream unavailable"),
     ],
 )
-async def test_a_refusal_is_a_store_error_that_says_why(answer, message):
+async def test_an_answer_that_can_pass_is_a_store_error_to_try_again(answer, message):
     store = store_answering(lambda request: answer)
-    with pytest.raises(StoreError, match=message):
+    with pytest.raises(StoreError, match=message) as error:
         await store.write([Point(FIRST, NOON, 1.0)])
+    assert not isinstance(error.value, PointsRefused)
+
+
+@pytest.mark.parametrize(
+    ("status", "message", "partial"),
+    [
+        # Some points were older than the bucket keeps: InfluxDB wrote the others
+        (422, "failure writing points to database: partial write: points beyond retention policy dropped=2", True),
+        (400, "unable to parse 'mycodo value=': missing field value", False),
+        (413, "request too large", False),
+    ],
+)
+async def test_points_influxdb_wont_take_are_told_apart_from_an_outage(status, message, partial):
+    store = store_answering(lambda request: httpx.Response(status, json={"message": message}))
+    with pytest.raises(PointsRefused, match=f"answered {status}") as error:
+        await store.write([Point(FIRST, NOON, 1.0)])
+    assert error.value.partial is partial
+
+
+async def test_a_query_that_fails_while_running_is_a_store_error():
+    store = store_answering(csv_answer("error,reference\nfailed to initialize execute state: bucket not found,897\n"))
+    with pytest.raises(StoreError, match="couldn't run the query: failed to initialize execute state"):
+        await store.range(FIRST, NOON, NOON + timedelta(hours=1))
 
 
 async def test_an_unreachable_influxdb_is_a_store_error():

@@ -11,7 +11,18 @@ _ID = re.compile("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 
 class StoreError(Exception):
-    """The store couldn't be reached or refused the request. Nothing was written."""
+    """The store couldn't be reached or answered with an error. Trying again later can work."""
+
+
+class PointsRefused(StoreError):
+    """The store won't take these points, now or later (too old for it to keep, for example).
+
+    ``partial`` says the store kept the points of the batch it could take.
+    """
+
+    def __init__(self, message: str, partial: bool = False) -> None:
+        super().__init__(message)
+        self.partial = partial
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,10 +82,14 @@ class MeasurementStore(Protocol):
     """
 
     async def check(self) -> None:
-        """Raise StoreError, saying what's wrong, unless the store can be read and written."""
+        """Raise StoreError, saying what's wrong, unless the store answers and has what Mycodo writes to."""
 
     async def write(self, points: list[Point]) -> None:
-        """Store the points, all or none. A point at the time of an earlier one replaces it."""
+        """Store the points. A point at the time of an earlier one replaces it.
+
+        Raises StoreError when the store can't be reached (nothing was stored, try again later)
+        and PointsRefused when it won't take some of them at all.
+        """
 
     async def last(self, measurement_ids: list[str], since: datetime | None = None) -> dict[str, Point]:
         """The newest point of each measurement that has one, not older than ``since``."""

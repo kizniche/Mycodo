@@ -5,69 +5,71 @@ group's base unit. A unit without a group converts to nothing else. tests/units 
 factor here against Pint, the units library.
 """
 
+from fractions import Fraction
+
 from mycodo.units.types import Dimension, Kind, Unit
 
-_F = 5 / 9
+_F = Fraction(5, 9)
 
-# key, name, symbol, group, factor, offset
-_UNITS: tuple[tuple[str, str, str, str | None, float, float], ...] = (
+# key, name, symbol, group, factor, offset. Decimals are written as text, so they're exact.
+_UNITS: tuple[tuple[str, str, str, str | None, int | str | Fraction, int | str | Fraction], ...] = (
     # Temperature, base kelvin
-    ("celsius", "Celsius", "°C", "temperature", 1, 273.15),
-    ("fahrenheit", "Fahrenheit", "°F", "temperature", _F, 459.67 * _F),
+    ("celsius", "Celsius", "°C", "temperature", 1, "273.15"),
+    ("fahrenheit", "Fahrenheit", "°F", "temperature", _F, Fraction("459.67") * _F),
     ("kelvin", "Kelvin", "K", "temperature", 1, 0),
     # Parts of a whole, base 1
     ("decimal", "Decimal", "", "ratio", 1, 0),
-    ("percent", "Percent", "%", "ratio", 1e-2, 0),
-    ("ppt", "Parts per thousand", "ppt", "ratio", 1e-3, 0),
-    ("ppm", "Parts per million", "ppm", "ratio", 1e-6, 0),
-    ("ppb", "Parts per billion", "ppb", "ratio", 1e-9, 0),
+    ("percent", "Percent", "%", "ratio", "0.01", 0),
+    ("ppt", "Parts per thousand", "ppt", "ratio", "0.001", 0),
+    ("ppm", "Parts per million", "ppm", "ratio", Fraction(1, 10**6), 0),
+    ("ppb", "Parts per billion", "ppb", "ratio", Fraction(1, 10**9), 0),
     # Pressure, base pascal
     ("pascal", "Pascal", "Pa", "pressure", 1, 0),
     ("hectopascal", "Hectopascal", "hPa", "pressure", 100, 0),
     ("kilopascal", "Kilopascal", "kPa", "pressure", 1000, 0),
-    ("psi", "Pounds per square inch", "psi", "pressure", 6894.757293168361, 0),
-    ("centimeter_of_water", "Centimeters of water", "cmH₂O", "pressure", 98.0665, 0),
+    ("psi", "Pounds per square inch", "psi", "pressure", "6894.757293168361", 0),
+    ("centimeter_of_water", "Centimeters of water", "cmH₂O", "pressure", "98.0665", 0),
     # Length, base meter
     ("meter", "Meter", "m", "length", 1, 0),
-    ("centimeter", "Centimeter", "cm", "length", 1e-2, 0),
-    ("millimeter", "Millimeter", "mm", "length", 1e-3, 0),
-    ("foot", "Foot", "ft", "length", 0.3048, 0),
+    ("centimeter", "Centimeter", "cm", "length", "0.01", 0),
+    ("millimeter", "Millimeter", "mm", "length", "0.001", 0),
+    ("foot", "Foot", "ft", "length", "0.3048", 0),
     # Speed, base meter per second
     ("meter_per_second", "Meters per second", "m/s", "speed", 1, 0),
-    ("mile_per_hour", "Miles per hour", "mph", "speed", 0.44704, 0),
-    ("knot", "Knot", "kn", "speed", 1852 / 3600, 0),
+    ("mile_per_hour", "Miles per hour", "mph", "speed", "0.44704", 0),
+    ("knot", "Knot", "kn", "speed", Fraction(1852, 3600), 0),
     # Acceleration, base meter per second squared
     ("meter_per_second_squared", "Meters per second squared", "m/s²", "acceleration", 1, 0),
-    ("g_force", "G-force", "g", "acceleration", 9.80665, 0),
+    ("g_force", "G-force", "g", "acceleration", "9.80665", 0),
     # Frequency, base hertz
     ("hertz", "Hertz", "Hz", "frequency", 1, 0),
-    ("kilohertz", "Kilohertz", "kHz", "frequency", 1e3, 0),
-    ("megahertz", "Megahertz", "MHz", "frequency", 1e6, 0),
+    ("kilohertz", "Kilohertz", "kHz", "frequency", 1000, 0),
+    ("megahertz", "Megahertz", "MHz", "frequency", 10**6, 0),
     # Time, base second
-    ("microsecond", "Microsecond", "µs", "time", 1e-6, 0),
+    ("microsecond", "Microsecond", "µs", "time", Fraction(1, 10**6), 0),
     ("second", "Second", "s", "time", 1, 0),
     ("minute", "Minute", "min", "time", 60, 0),
     ("hour", "Hour", "h", "time", 3600, 0),
     ("day", "Day", "d", "time", 86400, 0),
     # Data, base byte
-    ("kilobyte", "Kilobyte", "kB", "data", 1e3, 0),
-    ("megabyte", "Megabyte", "MB", "data", 1e6, 0),
-    ("gigabyte", "Gigabyte", "GB", "data", 1e9, 0),
+    ("kilobyte", "Kilobyte", "kB", "data", 1000, 0),
+    ("megabyte", "Megabyte", "MB", "data", 10**6, 0),
+    ("gigabyte", "Gigabyte", "GB", "data", 10**9, 0),
     # Electrical
     ("volt", "Volt", "V", "voltage", 1, 0),
-    ("millivolt", "Millivolt", "mV", "voltage", 1e-3, 0),
+    ("millivolt", "Millivolt", "mV", "voltage", "0.001", 0),
     ("ampere", "Ampere", "A", "current", 1, 0),
-    ("milliampere", "Milliampere", "mA", "current", 1e-3, 0),
+    ("milliampere", "Milliampere", "mA", "current", "0.001", 0),
     # Volume, base liter
     ("liter", "Liter", "L", "volume", 1, 0),
-    ("milliliter", "Milliliter", "mL", "volume", 1e-3, 0),
+    ("milliliter", "Milliliter", "mL", "volume", "0.001", 0),
     # Mass, base kilogram
     ("kilogram", "Kilogram", "kg", "mass", 1, 0),
-    ("gram", "Gram", "g", "mass", 1e-3, 0),
+    ("gram", "Gram", "g", "mass", "0.001", 0),
     # Volume flow, base liter per second
     ("liter_per_second", "Liters per second", "L/s", "flow", 1, 0),
-    ("liter_per_minute", "Liters per minute", "L/min", "flow", 1 / 60, 0),
-    ("liter_per_hour", "Liters per hour", "L/h", "flow", 1 / 3600, 0),
+    ("liter_per_minute", "Liters per minute", "L/min", "flow", Fraction(1, 60), 0),
+    ("liter_per_hour", "Liters per hour", "L/h", "flow", Fraction(1, 3600), 0),
     # Units that convert to nothing else
     ("none", "Unitless", "", None, 1, 0),
     ("bool", "Boolean", "", None, 1, 0),
@@ -101,7 +103,7 @@ _UNITS: tuple[tuple[str, str, str, str | None, float, float], ...] = (
     ("ppm_per_minute", "Parts per million per minute", "ppm/min", None, 1, 0),
 )
 
-UNITS: dict[str, Unit] = {row[0]: Unit(*row) for row in _UNITS}
+UNITS: dict[str, Unit] = {row[0]: Unit(*row[:4], Fraction(row[4]), Fraction(row[5])) for row in _UNITS}
 
 # key, name, the unit its values are stored in, the units it can be shown in
 _DIMENSIONS: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (

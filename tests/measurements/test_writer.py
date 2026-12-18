@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from mycodo.measurements import MeasurementWriter, MemoryStore, Point, StoreError
+from mycodo.measurements import MeasurementWriter, MemoryStore, Point, PointsRefused, StoreError
 
 pytestmark = pytest.mark.anyio
 
@@ -15,18 +15,37 @@ MINUTE = timedelta(minutes=1)
 
 
 class Outage(MemoryStore):
-    """A store that can be switched off, and counts the points of each write."""
+    """A store that can be switched off, can refuse some values, and counts the points of each write."""
 
-    def __init__(self):
+    def __init__(self, refuses=(), partial=False):
         super().__init__()
         self.down = False
         self.writes = []
+        # Values the store won't take, and whether it keeps the rest of a batch that has one (as InfluxDB's 422)
+        self.refuses = set(refuses)
+        self.partial = partial
 
     async def write(self, points):
         if self.down:
             raise StoreError("InfluxDB can't be reached")
         self.writes.append(len(points))
+        if any(point.value in self.refuses for point in points):
+            if self.partial:
+                await super().write([point for point in points if point.value not in self.refuses])
+            raise PointsRefused("points beyond retention policy", partial=self.partial)
         await super().write(points)
+
+
+async def eventually(check, timeout=10.0):
+    """Wait until ``check()`` is true: the writer works on its own time, and a Raspberry Pi can be slow."""
+    deadline = asyncio.get_running_loop().time() + timeout
+    while not check() and asyncio.get_running_loop().time() < deadline:
+        await asyncio.sleep(0.01)
+    assert check()
+
+
+def lines(file):
+    return file.read_text(encoding="utf-8").splitlines() if file.exists() else []
 
 
 @pytest.fixture
@@ -114,11 +133,92 @@ async def test_values_waiting_at_stop_survive_a_restart(measurement_id, tmp_path
     assert not file.with_name("pending.json.tmp").exists()
 
 
-async def test_a_damaged_file_is_set_aside_not_fatal(measurement_id, tmp_path):
+async def test_lines_that_cant_be_read_are_skipped(measurement_id, tmp_path):
     file = tmp_path / "pending.json"
-    for content in ("not json", '[["not-an-id", 0, 1.0]]', '[["' + measurement_id + '", 0, "NaN"]]', "[[1, 2]]"):
-        file.write_text(content, encoding="utf-8")
-        assert MeasurementWriter(Outage(), pending_file=file).pending == 0
+    good = f'["{measurement_id}", 1796126400000000, 21.5]'
+    file.write_text(
+        "\n".join(["not json", '["not-an-id", 0, 1.0]', good, f'["{measurement_id}", 0, "NaN"]', "[1, 2]", good[:20]]),
+        encoding="utf-8",
+    )
+    writer = MeasurementWriter(Outage(), pending_file=file)
+    assert writer.pending == 1
+    store = Outage()
+    writer = MeasurementWriter(store, pending_file=file)
+    await writer.stop()
+    assert await stored(store, measurement_id) == [Point(measurement_id, NOON, 21.5)]
+
+
+async def test_a_point_the_store_wont_take_is_dropped_and_the_rest_written(measurement_id):
+    # The store takes none of a batch that has a refused point in it
+    store = Outage(refuses={3.0, 11.0})
+    writer = MeasurementWriter(store, batch_size=8)
+    for point in points(measurement_id, 20):
+        writer.add(point)
+    assert await writer.flush()
+    assert (writer.pending, writer.refused, writer.store_reachable) == (0, 2, True)
+    assert [point.value for point in await stored(store, measurement_id)] == [
+        float(value) for value in range(20) if value not in (3, 11)
+    ]
+    # Found by halving the batch, not one request per point
+    assert len(store.writes) < 20
+
+
+async def test_a_batch_the_store_took_part_of_isnt_sent_again(measurement_id):
+    # As InfluxDB with points older than it keeps: it writes the others and says so
+    store = Outage(refuses={0.0, 1.0}, partial=True)
+    writer = MeasurementWriter(store, batch_size=5)
+    for point in points(measurement_id, 12):
+        writer.add(point)
+    assert await writer.flush()
+    assert (writer.pending, store.writes) == (0, [5, 5, 2])
+    assert [point.value for point in await stored(store, measurement_id)] == [float(value) for value in range(2, 12)]
+    # Later values aren't held up
+    writer.add(Point(measurement_id, NOON + 30 * MINUTE, 30.0))
+    assert await writer.flush()
+    assert len(await stored(store, measurement_id)) == 11
+
+
+async def test_only_new_values_are_added_to_the_file_during_an_outage(measurement_id, tmp_path):
+    file = tmp_path / "pending.json"
+    store = Outage()
+    store.down = True
+    writer = MeasurementWriter(store, pending_file=file, interval=0.02, max_retry_interval=0.02, max_pending=10)
+    writer.start()
+    for point in points(measurement_id, 3):
+        writer.add(point)
+    await eventually(lambda: len(lines(file)) == 3)
+    first = lines(file)
+    writer.add(Point(measurement_id, NOON + 3 * MINUTE, 3.0))
+    # The first three lines weren't written again, one was added
+    await eventually(lambda: len(lines(file)) == 4)
+    assert lines(file)[:3] == first
+    # More arrive than are kept (10): only the ones still waiting are added
+    for point in points(measurement_id, 40, start=NOON + timedelta(hours=1)):
+        writer.add(point)
+    await eventually(lambda: len(lines(file)) == 14)
+    # Once the file is twice what's kept it's started over, so it never grows without end
+    for point in points(measurement_id, 40, start=NOON + timedelta(hours=2)):
+        writer.add(point)
+    await eventually(lambda: len(lines(file)) == 10)
+    await writer.stop()
+    assert MeasurementWriter(Outage(), pending_file=file).pending == 10
+
+
+async def test_the_writer_keeps_running_after_something_unexpected(measurement_id):
+    class Broken(Outage):
+        async def write(self, points):
+            if not self.writes:
+                self.writes.append(0)
+                raise RuntimeError("a bug in the store")
+            await super().write(points)
+
+    store = Broken()
+    writer = MeasurementWriter(store, interval=0.02)
+    writer.start()
+    writer.add(Point(measurement_id, NOON, 1.0))
+    await eventually(lambda: writer.pending == 0)
+    assert len(await stored(store, measurement_id)) == 1
+    await writer.stop()
 
 
 async def test_the_writer_runs_on_its_own_and_backs_off_during_an_outage(measurement_id, tmp_path):
@@ -127,16 +227,14 @@ async def test_the_writer_runs_on_its_own_and_backs_off_during_an_outage(measure
     writer = MeasurementWriter(store, pending_file=file, interval=0.02, max_retry_interval=0.05)
     writer.start()
     writer.add(Point(measurement_id, NOON, 1.0))
-    await asyncio.sleep(0.1)
-    assert (writer.pending, len(await stored(store, measurement_id))) == (0, 1)
+    await eventually(lambda: writer.pending == 0)
+    assert len(await stored(store, measurement_id)) == 1
     store.down = True
     writer.add(Point(measurement_id, NOON + MINUTE, 2.0))
-    await asyncio.sleep(0.15)
     # Kept, and saved in case of a restart while the store is down
-    assert (writer.pending, writer.store_reachable, file.exists()) == (1, False, True)
+    await eventually(lambda: (writer.pending, writer.store_reachable, file.exists()) == (1, False, True))
     store.down = False
-    await asyncio.sleep(0.2)
-    assert (writer.pending, writer.store_reachable, file.exists()) == (0, True, False)
+    await eventually(lambda: (writer.pending, writer.store_reachable, file.exists()) == (0, True, False))
     await writer.stop()
     assert len(await stored(store, measurement_id)) == 2
 

@@ -43,6 +43,16 @@ def test_built_in_conversions_are_linear_and_kept():
     assert conversion(sum(values) / 3) == pytest.approx(sum(conversion(value) for value in values) / 3)
 
 
+def test_conversions_are_exact_where_the_numbers_are():
+    units = Units()
+    assert units.convert(100, "celsius", "fahrenheit") == 212.0
+    assert units.convert(212, "fahrenheit", "celsius") == 100.0
+    assert units.convert(0, "celsius", "kelvin") == 273.15
+    assert units.convert(1, "hectopascal", "pascal") == 100.0
+    conversion = units.conversion("celsius", "fahrenheit")
+    assert (conversion.factor, conversion.offset) == (1.8, 32.0)
+
+
 @pytest.mark.parametrize(("from_unit", "to_unit"), [("celsius", "percent"), ("lux", "full_spectrum"), ("ph", "volt")])
 def test_units_of_different_things_dont_convert(from_unit, to_unit):
     units = Units()
@@ -116,6 +126,33 @@ def test_a_users_conversion_that_isnt_linear_works_one_way():
     assert units.convert(500, "raw", "decimal") == pytest.approx(0.5)
 
 
+@pytest.mark.parametrize("expression", ["round(x)", "floor(x)", "x // 1", "max(x, -100)", "min(x, 1000)"])
+def test_rounding_and_clamping_arent_taken_for_linear(expression):
+    units = Units(units=[Unit("raw", "Raw reading")], conversions=[("raw", "percent", expression)])
+    conversion = units.conversion("raw", "percent")
+    assert not conversion.linear
+    assert conversion(2.6) == Units(units=[Unit("raw", "Raw")], conversions=[("raw", "percent", expression)]).convert(
+        2.6, "raw", "percent"
+    )
+    assert conversion(5000) == (1000 if expression.startswith("min") else 5000)
+    assert conversion(2.6) != 2.6 or expression.startswith(("max", "min"))
+    # And so they have no reverse
+    assert not units.convertible("percent", "raw")
+
+
+def test_a_users_linear_conversion_keeps_the_numbers_typed():
+    units = Units(units=[Unit("my_f", "My Fahrenheit")], conversions=[("celsius", "my_f", "x * 1.8 + 32")])
+    conversion = units.conversion("celsius", "my_f")
+    assert (conversion.factor, conversion.offset) == (1.8, 32.0)
+    assert units.convert(100, "celsius", "my_f") == 212.0
+    assert units.convert(212, "my_f", "celsius") == pytest.approx(100)
+
+
+def test_a_conversion_with_rounding_to_decimals_works():
+    units = Units(units=[Unit("raw", "Raw reading")], conversions=[("raw", "percent", "round(x / 10.23, 1)")])
+    assert units.convert(512, "raw", "percent") == 50.0
+
+
 def test_a_users_unit_reaches_the_units_its_conversion_leads_to():
     units = Units(
         units=[Unit("inch_of_mercury", "Inches of mercury", "inHg")],
@@ -137,6 +174,9 @@ def test_a_users_unit_reaches_the_units_its_conversion_leads_to():
         {"conversions": [("celsius", "furlong", "x")]},
         {"conversions": [("celsius", "percent", "import os")]},
         {"conversions": [("celsius", "percent", "y * 2")]},
+        # Never gives a number, whatever the value
+        {"conversions": [("celsius", "percent", "sqrt(0 - x * x - 1)")]},
+        {"conversions": [("celsius", "percent", "min(x)")]},
     ],
 )
 def test_a_users_additions_cant_replace_or_break_the_built_in_ones(arguments):

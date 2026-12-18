@@ -18,6 +18,7 @@ import httpx
 from mycodo.measurements.types import (
     Function,
     Point,
+    PointsRefused,
     StoreError,
     check_every,
     check_id,
@@ -59,12 +60,17 @@ class InfluxDBStore:
             value = check_value(point.value)
             microseconds = (check_time(point.time) - _EPOCH) // _MICROSECOND
             lines.append(f"{NAME},measurement_id={check_id(point.measurement_id)} value={value!r} {microseconds}")
-        await self._request(
-            "POST",
-            "/api/v2/write",
-            params={"org": self.org, "bucket": self.bucket, "precision": "us"},
-            content="\n".join(lines).encode(),
-        )
+        try:
+            await self._request(
+                "POST",
+                "/api/v2/write",
+                params={"org": self.org, "bucket": self.bucket, "precision": "us"},
+                content="\n".join(lines).encode(),
+            )
+        except _Refused as error:
+            # 422: InfluxDB wrote the points it could take and refused the rest (older than
+            # the bucket keeps, for example). Other refusals: it wrote none of them.
+            raise PointsRefused(str(error), partial=error.status == 422) from None
 
     async def last(self, measurement_ids: list[str], since: datetime | None = None) -> dict[str, Point]:
         if not measurement_ids:
@@ -134,6 +140,9 @@ class InfluxDBStore:
                 header = None
             elif header is None:
                 header = row
+            elif "error" in header and "_time" not in header:
+                # A query that fails while it runs is answered with 200 and a table holding the error
+                raise StoreError(f"InfluxDB couldn't run the query: {dict(zip(header, row, strict=False))['error']}")
             else:
                 values = dict(zip(header, row, strict=True))
                 time = datetime.fromisoformat(values["_time"]).astimezone(UTC)
@@ -161,15 +170,26 @@ class InfluxDBStore:
             )
         except httpx.HTTPError as error:
             raise StoreError(f"InfluxDB can't be reached at {self._url}: {error or type(error).__name__}") from None
-        if response.status_code == 401:
+        status = response.status_code
+        if status == 401:
             raise StoreError("InfluxDB refused the token")
-        if response.status_code >= 400:
+        if status >= 400:
             try:
                 message = response.json().get("message", "")
             except ValueError:
                 message = response.text[:200]
-            raise StoreError(f"InfluxDB answered {response.status_code}: {message}")
+            text = f"InfluxDB answered {status}: {message}"
+            # Too many requests and server errors pass; the other 4xx answers are about the request itself
+            raise StoreError(text) if status == 429 or status >= 500 else _Refused(text, status)
         return response
+
+
+class _Refused(StoreError):
+    """InfluxDB refused the request itself: sending it again gets the same answer."""
+
+    def __init__(self, message: str, status: int) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 def _only(measurement_id: str) -> str:

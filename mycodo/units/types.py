@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from fractions import Fraction
 
 
 class UnitError(ValueError):
@@ -14,10 +15,11 @@ class Unit:
     name: str
     # Shown next to values
     symbol: str = ""
-    # Units of one group convert to each other: value * factor + offset is the value in the group's base unit
+    # Units of one group convert to each other: value * factor + offset is the value in the group's
+    # base unit. Kept as exact fractions, so 100 celsius is exactly 212 fahrenheit.
     group: str | None = None
-    factor: float = 1.0
-    offset: float = 0.0
+    factor: Fraction = Fraction(1)
+    offset: Fraction = Fraction(0)
 
 
 @dataclass(frozen=True, slots=True)

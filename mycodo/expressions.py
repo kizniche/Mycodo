@@ -13,6 +13,20 @@ from collections.abc import Callable, Sequence
 
 MAX_LENGTH = 500
 
+def _power(base: float, exponent: float) -> float:
+    result: float | complex = base**exponent
+    if isinstance(result, complex):
+        # Python answers a root of a negative number with a complex number
+        raise ValueError("a negative number can't be raised to a fraction")
+    return result
+
+
+def _round(value: float, digits: float = 0.0) -> float:
+    if digits != int(digits):
+        raise ValueError("round's number of decimals is a whole number")
+    return round(value, int(digits))
+
+
 _BINARY: dict[type[ast.operator], Callable[[float, float], float]] = {
     ast.Add: operator.add,
     ast.Sub: operator.sub,
@@ -20,23 +34,24 @@ _BINARY: dict[type[ast.operator], Callable[[float, float], float]] = {
     ast.Div: operator.truediv,
     ast.FloorDiv: operator.floordiv,
     ast.Mod: operator.mod,
-    ast.Pow: operator.pow,
+    ast.Pow: _power,
 }
 _UNARY: dict[type[ast.unaryop], Callable[[float], float]] = {ast.UAdd: operator.pos, ast.USub: operator.neg}
-_FUNCTIONS: dict[str, Callable[..., float]] = {
-    "abs": abs,
-    "min": min,
-    "max": max,
-    "round": round,
-    "sqrt": math.sqrt,
-    "exp": math.exp,
-    "log": math.log,
-    "log10": math.log10,
-    "sin": math.sin,
-    "cos": math.cos,
-    "tan": math.tan,
-    "floor": math.floor,
-    "ceil": math.ceil,
+# Each function with the fewest and the most values it takes
+_FUNCTIONS: dict[str, tuple[Callable[..., float], int, int]] = {
+    "abs": (abs, 1, 1),
+    "min": (min, 2, 20),
+    "max": (max, 2, 20),
+    "round": (_round, 1, 2),
+    "sqrt": (math.sqrt, 1, 1),
+    "exp": (math.exp, 1, 1),
+    "log": (math.log, 1, 2),
+    "log10": (math.log10, 1, 1),
+    "sin": (math.sin, 1, 1),
+    "cos": (math.cos, 1, 1),
+    "tan": (math.tan, 1, 1),
+    "floor": (math.floor, 1, 1),
+    "ceil": (math.ceil, 1, 1),
 }
 _CONSTANTS = {"pi": math.pi, "e": math.e}
 
@@ -92,6 +107,10 @@ class Expression:
         elif isinstance(node, ast.Call):
             if not isinstance(node.func, ast.Name) or node.func.id not in _FUNCTIONS or node.keywords:
                 raise ExpressionError(f"Only these functions can be used: {', '.join(sorted(_FUNCTIONS))}")
+            _, fewest, most = _FUNCTIONS[node.func.id]
+            if not fewest <= len(node.args) <= most:
+                takes = str(fewest) if fewest == most else f"{fewest} to {most}"
+                raise ExpressionError(f"{node.func.id} takes {takes} values, not {len(node.args)}")
             for argument in node.args:
                 self._check(argument)
         else:
@@ -108,4 +127,58 @@ class Expression:
         if isinstance(node, ast.UnaryOp):
             return _UNARY[type(node.op)](self._evaluate(node.operand, names))
         assert isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-        return float(_FUNCTIONS[node.func.id](*(self._evaluate(argument, names) for argument in node.args)))
+        function = _FUNCTIONS[node.func.id][0]
+        return float(function(*(self._evaluate(argument, names) for argument in node.args)))
+
+    def linear(self) -> tuple[float, float] | None:
+        """The factor and offset when the expression is ``variable * factor + offset``, or None.
+
+        Read from the expression itself, so it's exact and certain: only the variable, numbers,
+        + and -, and multiplying or dividing by a number make a linear expression. Anything
+        else that involves the variable (a power, rounding, a function) doesn't.
+        """
+        if len(self.variables) != 1:
+            return None
+        try:
+            found = self._linear(self._tree)
+        except (ArithmeticError, ValueError, TypeError):
+            return None
+        if found is None or not all(math.isfinite(number) for number in found):
+            return None
+        return found
+
+    def _linear(self, node: ast.expr) -> tuple[float, float] | None:
+        if isinstance(node, ast.Name) and node.id in self.variables:
+            return 1.0, 0.0
+        if isinstance(node, ast.Constant | ast.Name):
+            return 0.0, self._evaluate(node, {})
+        if isinstance(node, ast.UnaryOp):
+            operand = self._linear(node.operand)
+            if operand is None:
+                return None
+            sign = -1.0 if isinstance(node.op, ast.USub) else 1.0
+            return sign * operand[0], sign * operand[1]
+        if isinstance(node, ast.BinOp):
+            left, right = self._linear(node.left), self._linear(node.right)
+            if left is None or right is None:
+                return None
+            if isinstance(node.op, ast.Add):
+                return left[0] + right[0], left[1] + right[1]
+            if isinstance(node.op, ast.Sub):
+                return left[0] - right[0], left[1] - right[1]
+            if isinstance(node.op, ast.Mult) and right[0] == 0:
+                return left[0] * right[1], left[1] * right[1]
+            if isinstance(node.op, ast.Mult) and left[0] == 0:
+                return right[0] * left[1], right[1] * left[1]
+            if isinstance(node.op, ast.Div) and right[0] == 0:
+                return left[0] / right[1], left[1] / right[1]
+            if left[0] == 0 and right[0] == 0:
+                # Only numbers: 2 ** 10
+                return 0.0, _BINARY[type(node.op)](left[1], right[1])
+            return None
+        assert isinstance(node, ast.Call)
+        arguments = [self._linear(argument) for argument in node.args]
+        if any(argument is None or argument[0] != 0 for argument in arguments):
+            return None
+        # Only numbers: sqrt(2)
+        return 0.0, self._evaluate(node, {})

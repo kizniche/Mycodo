@@ -1,14 +1,13 @@
 """Every unit and kind of measurement Mycodo knows, and the conversions between units."""
 
-import math
 from collections.abc import Iterable
 
 from mycodo.expressions import Expression, ExpressionError
 from mycodo.units.builtin import DIMENSIONS, KINDS, UNITS
 from mycodo.units.types import Conversion, Kind, Unit, UnitError
 
-# Where a user's conversion is tried to see whether it's linear
-_PROBES = (0.0, 1.0, 2.0, 10.0, -7.0)
+# A user's conversion has to work for at least one of these, or it's refused
+_PROBES = (0.0, 1.0, 2.5, 100.0, -7.0, 1e-3, 1e4)
 
 
 class Units:
@@ -93,8 +92,8 @@ class Units:
             return Conversion(
                 source.key,
                 target.key,
-                factor=source.factor / target.factor,
-                offset=(source.offset - target.offset) / target.factor,
+                factor=float(source.factor / target.factor),
+                offset=float((source.offset - target.offset) / target.factor),
             )
         direct = self._direct(source.key, target.key)
         if direct is not None:
@@ -129,17 +128,20 @@ class Units:
             function = Expression(expression)
         except ExpressionError as error:
             raise UnitError(f"The conversion from {from_unit} to {to_unit} can't be used: {error}") from None
-        try:
-            results = [function(probe) for probe in _PROBES]
-        except ExpressionError:
-            return Conversion(from_unit, to_unit, function=function)
-        offset, factor = results[0], results[1] - results[0]
-        if all(
-            math.isclose(result, probe * factor + offset, rel_tol=1e-9, abs_tol=1e-12)
-            for probe, result in zip(_PROBES, results, strict=True)
-        ):
-            return Conversion(from_unit, to_unit, factor=factor, offset=offset)
+        linear = function.linear()
+        if linear is not None:
+            return Conversion(from_unit, to_unit, factor=linear[0], offset=linear[1])
+        if not any(_works(function, probe) for probe in _PROBES):
+            raise UnitError(f"The conversion from {from_unit} to {to_unit} can't be worked out for any value")
         return Conversion(from_unit, to_unit, function=function)
+
+
+def _works(function: Expression, value: float) -> bool:
+    try:
+        function(value)
+    except ExpressionError:
+        return False
+    return True
 
 
 def _same_group(first: Unit | None, second: Unit | None) -> bool:

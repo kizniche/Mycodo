@@ -2,7 +2,7 @@
 
 from mycodo.measurements.influxdb import InfluxDBStore
 from mycodo.measurements.memory import MemoryStore
-from mycodo.measurements.types import Function, MeasurementStore, Point, StoreError
+from mycodo.measurements.types import Function, MeasurementStore, Point, PointsRefused, StoreError
 from mycodo.measurements.writer import MeasurementWriter
 
 __all__ = [
@@ -12,5 +12,6 @@ __all__ = [
     "MeasurementWriter",
     "MemoryStore",
     "Point",
+    "PointsRefused",
     "StoreError",
 ]
