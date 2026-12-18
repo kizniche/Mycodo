@@ -43,14 +43,29 @@ class Outputs(Protocol):
 class Context(Protocol):
     """What Mycodo gives a running module. The daemon has one; mycodo.module.testing has one for tests."""
 
-    options: Any
-    channels: Mapping[int, Any]
-    measurements: Mapping[int, Any]
-    log: logging.Logger
-    state: MutableMapping[str, Any]
-    outputs: Outputs
-    units: Any
-    stopping: bool
+    @property
+    def options(self) -> Any: ...
+
+    @property
+    def channels(self) -> Mapping[int, Any]: ...
+
+    @property
+    def measurements(self) -> Mapping[int, Any]: ...
+
+    @property
+    def log(self) -> logging.Logger: ...
+
+    @property
+    def state(self) -> MutableMapping[str, Any]: ...
+
+    @property
+    def outputs(self) -> Outputs: ...
+
+    @property
+    def units(self) -> Any: ...
+
+    @property
+    def stopping(self) -> bool: ...
 
     def latest(self, measurement: Any, max_age: timedelta | float | None = None) -> float | None: ...
 
