@@ -33,7 +33,7 @@ These are the checks CI runs.
 ### Layout
 
 - `mycodo/`: the Mycodo 9 package. `mycodo/admin/` is the `mycodo-admin` command.
-- `mycodo/db/`: the settings database (SQLite): the tables in `models.py`, opening it in `engine.py`, and its migrations. Until Mycodo 9.0.0 is released there is one migration, changed together with the models; `tests/db/test_migration.py` checks they match.
+- `mycodo/db/`: the settings database (SQLite): the tables in `models.py`, opening it in `engine.py`, the built-in roles in `defaults.py`, and its migrations. Until Mycodo 9.0.0 is released there is one migration, changed together with the models; `tests/db/test_migration.py` checks they match.
 - `mycodo/scripts/upgrade_install.sh`: refuses to upgrade Mycodo 8.19 and older to Mycodo 9. Those versions download master (and later the 9.x releases) and run this file from the download, so it must stay at this path, unchanged in what it does. `tests/test_refuse_upgrade.py` checks it.
 - `tests/`: the tests.
 - `tools/deploy_docs.py`: publishes the manual (the Deploy docs workflow).
