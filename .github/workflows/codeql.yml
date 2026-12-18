@@ -32,7 +32,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: [actions, c-cpp, javascript-typescript, python]
+        # Mycodo 9 has no C or JavaScript yet; the 8.x branch's copy of this file scans its own.
+        language: [actions, python]
     steps:
       - uses: actions/checkout@v7
       - uses: github/codeql-action/init@v4
@@ -43,7 +44,6 @@ jobs:
             paths-ignore:
               # Generated API docs, which bundle the ReDoc viewer's JavaScript
               - docs/mycodo-api.html
-              - mycodo/mycodo_flask/static/manual/mycodo-api.html
       - uses: github/codeql-action/analyze@v4
         with:
           category: /language:${{ matrix.language }}

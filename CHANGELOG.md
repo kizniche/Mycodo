@@ -3,6 +3,7 @@
 ### Miscellaneous
 
  - Upgrading Mycodo 8.19 or older to the development version (master, now Mycodo 9) stops without changing anything, and says how to get the newest 8.x release instead ([#1727](https://github.com/kizniche/Mycodo/pull/1727))
+ - Mycodo 9 development starts from a new code layout on master; Mycodo 8 continues on the 8.x branch ([#1730](https://github.com/kizniche/Mycodo/pull/1730))
 
 
 ## 8.20.3 (2026.12.17)

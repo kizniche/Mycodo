@@ -94,6 +94,6 @@ nav:
 
 extra:
   # Each major version is published in its own folder (/8/, /9/) by
-  # mycodo/scripts/deploy_docs.py, with a menu to switch between them
+  # tools/deploy_docs.py, with a menu to switch between them
   version:
     provider: mike

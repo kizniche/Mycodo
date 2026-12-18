@@ -1,14 +1,14 @@
 name: Mycodo
 
+# Mycodo 9 on master. The 8.x branch has its own copy of this workflow for Mycodo 8.
+
 on:
   push:
     branches:
       - master
-      - 8.x
   pull_request:
     branches:
       - master
-      - 8.x
 
 permissions:
   contents: read
@@ -17,87 +17,56 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  UV_VERSION: "0.14.0"
+
 jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - name: Install uv
+        run: pip install "uv==${UV_VERSION}"
+      - name: Install Mycodo and its development tools from the lock file
+        run: uv sync --locked --python "$(which python)"
+      - name: Lint (ruff)
+        run: uv run ruff check .
+      - name: Type check (mypy)
+        run: uv run mypy
+
+  # The branch ruleset requires a check named "scripts" on master and 8.x
+  scripts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check the script that refuses upgrades from Mycodo 8.19 and older
+        run: |
+          bash -n mycodo/scripts/upgrade_install.sh
+          shellcheck --severity=error mycodo/scripts/upgrade_install.sh
+
   tests:
     name: tests (${{ matrix.python }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        # 3.11 is the minimum supported version, 3.13 ships with Debian 13 (Trixie)
         python: ['3.11', '3.13']
-    services:
-      influxdb:
-        image: influxdb:2.7.12
-        ports:
-          - 8086:8086
-        env:
-          # Same organization, bucket and user as the Mycodo install
-          DOCKER_INFLUXDB_INIT_MODE: setup
-          DOCKER_INFLUXDB_INIT_USERNAME: mycodo
-          DOCKER_INFLUXDB_INIT_PASSWORD: mmdu77sj3nIoiajjs
-          DOCKER_INFLUXDB_INIT_ORG: mycodo
-          DOCKER_INFLUXDB_INIT_BUCKET: mycodo_db
-        options: >-
-          --health-cmd "influx ping"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 20
     steps:
       - uses: actions/checkout@v7
       - name: Set up Python ${{ matrix.python }}
         uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
-          cache: pip
-          cache-dependency-path: |
-            install/requirements.txt
-            install/requirements-testing.txt
-            install/constraints.txt
-      - name: Install Python packages
-        run: |
-          python -m venv env
-          env/bin/pip install -r install/requirements.txt -r install/requirements-testing.txt
-      - name: Create the mycodo user, database and generated templates
-        run: |
-          sudo useradd -M mycodo
-          env/bin/python -c "from mycodo.mycodo_flask.app import create_app; create_app()"
+      - name: Install uv
+        run: pip install "uv==${UV_VERSION}"
+      - name: Install Mycodo and its development tools from the lock file
+        run: uv sync --locked --python "$(which python)"
       - name: Test with pytest
-        # Coverage is measured once, on the minimum Python version
-        run: |
-          cd mycodo && ../env/bin/pytest -W ignore::DeprecationWarning -n auto --dist loadgroup --durations=15 ${{ matrix.python == '3.11' && '--cov=. --cov-config=../pyproject.toml --cov-report=' || '' }} tests/software_tests
-      - name: Coverage report
-        if: matrix.python == '3.11'
-        run: |
-          cd mycodo
-          printf "Total coverage: %s%%\n" "$(../env/bin/coverage report --rcfile=../pyproject.toml --format=total)"
-          ../env/bin/coverage report --rcfile=../pyproject.toml --format=markdown --skip-empty --sort=cover >> "$GITHUB_STEP_SUMMARY"
-
-  scripts:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-      - name: Check upgrade and install scripts
-        run: |
-          for script in install/setup.sh mycodo/scripts/upgrade_download.sh mycodo/scripts/upgrade_install.sh mycodo/scripts/upgrade_post.sh mycodo/scripts/upgrade_commands.sh; do
-            bash -n "$script"
-            shellcheck --severity=error "$script"
-          done
-      - name: Compile mycodo_wrapper with warnings as errors
-        run: gcc -Wall -Wextra -Werror -o /tmp/mycodo_wrapper mycodo/scripts/mycodo_wrapper.c
-      - name: Set up Python 3.11
-        uses: actions/setup-python@v7
-        with:
-          python-version: '3.11'
-      - name: Install ruff
-        run: pip install "$(grep '^ruff==' install/requirements-testing.txt)"
-      - name: Check for Python errors with ruff (syntax errors, undefined names)
-        run: ruff check --select E9,F63,F7,F82 .
-      - name: Report other ruff findings (does not fail the build)
-        run: ruff check --exit-zero --statistics .
-      - name: Test the upgrade scripts (as root, as they run on a Pi)
-        run: |
-          pip install "$(grep '^pytest==' install/requirements-testing.txt)"
-          sudo "$(which python)" -m pytest -q -p no:cacheprovider mycodo/tests/script_tests
+        run: uv run pytest
