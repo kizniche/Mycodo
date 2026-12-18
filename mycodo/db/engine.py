@@ -24,7 +24,8 @@ class Database:
 
     Use ``read()`` to look things up and ``write()`` to change them: a write takes the
     database's write lock when it starts, so it never fails halfway because another process
-    changed something in between, and two writes wait for each other instead.
+    changed something in between, and two writes wait for each other instead. The same goes
+    for ``engine`` (reads only) and ``write_engine``.
     """
 
     def __init__(self, path: Path, busy_timeout: float = BUSY_TIMEOUT) -> None:
@@ -48,11 +49,13 @@ class Database:
         @event.listens_for(self.engine, "begin")
         def on_begin(connection: Connection) -> None:
             write = connection.get_execution_options().get(_WRITE, False)
+            # A read can't change anything, so nothing is ever written without the write lock
+            connection.exec_driver_sql(f"PRAGMA query_only = {'OFF' if write else 'ON'}")
             connection.exec_driver_sql("BEGIN IMMEDIATE" if write else "BEGIN")
 
     @contextmanager
     def read(self) -> Iterator[Session]:
-        """A session for reading. Nothing changed in it is saved."""
+        """A session for reading. The database refuses any change made in it."""
         with Session(self.engine) as session:
             yield session
 

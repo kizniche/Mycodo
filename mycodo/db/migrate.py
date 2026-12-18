@@ -5,6 +5,7 @@ Mycodo 9.0. There is no downgrade: Mycodo copies the database before an upgrade 
 rollback restores the copy.
 """
 
+import re
 from pathlib import Path
 
 from alembic import command
@@ -44,6 +45,16 @@ def current_revision(database: Database) -> str | None:
         return MigrationContext.configure(connection).get_current_revision()
 
 
+def _unknown_revision(revision: str) -> str:
+    # Mycodo 8's revisions are 12 hexadecimal characters; Mycodo 9's are numbers (0001)
+    if re.fullmatch("[0-9a-f]{12}", revision):
+        return (
+            f"This is a Mycodo 8 database (revision {revision}). Mycodo 9 can't open it: "
+            "its settings database is new, not an upgrade of Mycodo 8's"
+        )
+    return f"The database is from a newer version of Mycodo (revision {revision}) than this one"
+
+
 def _set_foreign_keys(connection: Connection, on: bool) -> None:
     # On the driver's connection: SQLite only accepts this outside a transaction, and any
     # statement run through SQLAlchemy would begin one
@@ -69,9 +80,7 @@ def upgrade(database: Database, revision: str = "head") -> None:
             with connection.begin():
                 current = MigrationContext.configure(connection).get_current_revision()
                 if current is not None and current not in known:
-                    raise MigrationError(
-                        f"The database is from a newer version of Mycodo (revision {current}) than this one"
-                    )
+                    raise MigrationError(_unknown_revision(current))
                 command.upgrade(_config(connection), revision)
                 broken = connection.exec_driver_sql("PRAGMA foreign_key_check").fetchall()
                 if broken:

@@ -30,7 +30,7 @@ def test_a_new_database_gets_its_tables(new_database):
 def test_the_migrations_create_exactly_what_the_models_declare(database, tmp_path):
     from_models = Database(tmp_path / "from_models.db")
     try:
-        Base.metadata.create_all(from_models.engine)
+        Base.metadata.create_all(from_models.write_engine)
         assert schema(database) == schema(from_models)
     finally:
         from_models.close()
@@ -96,5 +96,16 @@ def test_a_migration_that_leaves_broken_links_is_refused(database, monkeypatch):
 def test_a_database_from_a_newer_mycodo_is_refused(database):
     with database.write() as session:
         session.execute(text("UPDATE alembic_version SET version_num = '9999'"))
-    with pytest.raises(MigrationError, match="newer version"):
+    with pytest.raises(MigrationError, match="newer version of Mycodo"):
         upgrade(database)
+
+
+def test_a_mycodo_8_database_is_refused_and_named(new_database):
+    # What a Mycodo 8 database has: its own revision and tables
+    with new_database.write() as session:
+        session.execute(text("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)"))
+        session.execute(text("INSERT INTO alembic_version VALUES ('1976043ed2e5')"))
+        session.execute(text("CREATE TABLE input (id INTEGER PRIMARY KEY, unique_id VARCHAR)"))
+    with pytest.raises(MigrationError, match="Mycodo 8 database"):
+        upgrade(new_database)
+    assert set(inspect(new_database.engine).get_table_names()) == {"alembic_version", "input"}

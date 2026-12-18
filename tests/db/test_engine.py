@@ -29,11 +29,29 @@ def test_write_saves_nothing_when_it_raises(database, add_input):
         assert session.scalars(select(Device)).all() == []
 
 
-def test_read_saves_nothing(database, add_input):
+def test_a_read_cant_change_anything(database, add_input):
+    with database.write() as session:
+        device_id = add_input(session).id
+    with pytest.raises(OperationalError, match="readonly"), database.read() as session:
+        add_input(session, name="Added while reading")
+    with pytest.raises(OperationalError, match="readonly"), database.read() as session:
+        session.get(Device, device_id).name = "Renamed while reading"
+        session.commit()
+    with pytest.raises(OperationalError, match="readonly"), database.read() as session:
+        session.execute(text("DELETE FROM device"))
     with database.read() as session:
-        add_input(session)
+        assert [device.name for device in session.scalars(select(Device))] == ["Chamber climate"]
+
+
+def test_a_write_works_on_a_connection_a_read_used(database, add_input):
+    # Connections are shared: the one a read just gave back is the one the next write gets
+    for name in ("first", "second"):
+        with database.read() as session:
+            session.scalars(select(Device)).all()
+        with database.write() as session:
+            add_input(session, name=name)
     with database.read() as session:
-        assert session.scalars(select(Device)).all() == []
+        assert len(session.scalars(select(Device)).all()) == 2
 
 
 def test_a_write_holds_the_write_lock_from_its_start_and_reading_goes_on(database, add_input):
