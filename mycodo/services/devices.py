@@ -354,9 +354,19 @@ class DeviceService:
         if errors:
             raise InvalidOptions(errors)
         device.options = stored
-        device.references = [
-            Reference(option=reference.option, **{f"to_{reference.target}_id": reference.id}) for reference in found
-        ]
+        # The rows are changed in place: replacing them all would add the new ones before the
+        # old ones are gone, and an option has one row
+        rows = {row.option: row for row in device.references}
+        wanted = {reference.option: reference for reference in found}
+        for option, old in rows.items():
+            if option not in wanted:
+                device.references.remove(old)
+        for option, reference in wanted.items():
+            if option not in rows:
+                rows[option] = Reference(option=option)
+                device.references.append(rows[option])
+            for target in ("device", "channel", "measurement", "method"):
+                setattr(rows[option], f"to_{target}_id", reference.id if target == reference.target else None)
 
     def _check_target(self, session: Session, target: str, target_id: str, option: Mapping[str, Any]) -> str | None:
         """What's wrong with something an option points at, or None."""

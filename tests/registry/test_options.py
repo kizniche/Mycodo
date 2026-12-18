@@ -1,0 +1,208 @@
+"""How options are declared and how the values users give are checked."""
+
+import datetime
+import uuid
+
+import pytest
+
+from mycodo.registry import InvalidOptions, Reference
+from mycodo.registry import options as tools
+
+M1, M2, M3, C1, D1 = (str(uuid.uuid4()) for _ in range(5))
+
+OPTIONS = [
+    {"id": "name", "type": "text", "label": "Name", "min_length": 2, "max_length": 10, "pattern": "^[a-z ]+$"},
+    {"id": "count", "type": "integer", "label": "Count", "default": 3, "min": 1, "max": 10},
+    {"id": "gain", "type": "number", "label": "Gain", "default": 1.5, "min": 0},
+    {"id": "on", "type": "boolean", "label": "On", "default": True},
+    {"id": "mode", "type": "select", "label": "Mode", "choices": ["fast", {"value": "slow", "label": "Slow"}]},
+    {"id": "days", "type": "multi_select", "label": "Days", "choices": ["mon", "tue", "wed"], "default": ["mon"]},
+    {"id": "wait", "type": "duration", "label": "Wait", "default": 60},
+    {"id": "at", "type": "time_of_day", "label": "At"},
+    {"id": "since", "type": "date", "label": "Since"},
+    {"id": "password", "type": "secret", "label": "Password"},
+    {"id": "sensor", "type": "measurement", "label": "Sensor", "required": True},
+    {"id": "level", "type": "measurement_value", "label": "Level", "of": "sensor"},
+    {"id": "sensors", "type": "measurements", "label": "Sensors", "min_items": 0, "max_items": 2},
+    {"id": "relay", "type": "channel", "label": "Relay"},
+    {"id": "other", "type": "device", "label": "Other"},
+    {"id": "pin", "type": "gpio_pin", "label": "Pin"},
+    {"id": "i2c", "type": "i2c", "addresses": ["0x76"]},
+    {"id": "uart", "type": "uart"},
+    {"id": "script", "type": "code", "label": "Script"},
+    {
+        "id": "rules",
+        "type": "group_list",
+        "label": "Rules",
+        "options": [
+            {"id": "sensor", "type": "measurement", "label": "Sensor", "required": True},
+            {"id": "above", "type": "number", "label": "Above", "default": 0},
+            {"id": "token", "type": "secret", "label": "Token"},
+        ],
+    },
+]
+
+
+def test_these_options_are_declared_correctly():
+    assert tools.check_options(OPTIONS, "options") == []
+
+
+@pytest.mark.parametrize(
+    ("options", "field", "message"),
+    [
+        ("not a list", "options", "list of options"),
+        (["text"], "options[0]", "dict with an id and a type"),
+        ([{"id": "Name", "type": "text", "label": "x"}], "options.Name", "lowercase"),
+        ([{"id": "model_name", "type": "text", "label": "x"}], "options.model_name", "not model_"),
+        ([{"id": "a", "type": "text", "label": "x"}, {"id": "a", "type": "text", "label": "y"}], "options.a", "Two"),
+        ([{"id": "a", "type": "slider", "label": "x"}], "options.a", "Unknown option type 'slider'"),
+        ([{"id": "a", "type": "text", "label": "x", "choices": []}], "options.a", "text option has no choices"),
+        ([{"id": "a", "type": "text"}], "options.a", "Add a label"),
+        ([{"id": "a", "type": "select", "label": "x"}], "options.a", "Add choices"),
+        ([{"id": "a", "type": "select", "label": "x", "choices": [{"label": "A"}]}], "options.a", "needs a 'value'"),
+        ([{"id": "a", "type": "number", "label": "x", "min": "1"}], "options.a", "min is a number"),
+        ([{"id": "a", "type": "text", "label": "x", "pattern": "("}], "options.a", "regular expression"),
+        ([{"id": "a", "type": "measurement", "label": "x", "kinds": "temperature"}], "options.a", "kinds is a list"),
+        ([{"id": "a", "type": "channel", "label": "x", "types": ["relay"]}], "options.a", "on_off, pwm and amount"),
+        ([{"id": "a", "type": "text", "label": "x", "show_if": {"option": "b"}}], "options[0].show_if", "another"),
+        ([{"id": "a", "type": "measurement_value", "label": "x", "of": "b"}], "options.a", "'of' names"),
+        (
+            [{"id": "a", "type": "group_list", "label": "x", "options": [
+                {"id": "b", "type": "group_list", "label": "y", "options": []}]}],
+            "options.a.options.b",
+            "inside another",
+        ),
+        ([{"id": "a", "type": "group_list", "label": "x"}], "options.a.options", "list of options"),
+    ],
+)  # fmt: skip
+def test_what_is_wrong_with_a_declaration_is_said_with_its_place(options, field, message):
+    problems = tools.check_options(options, "options")
+    assert any(problem.field == field and message in problem.message for problem in problems), problems
+
+
+@pytest.fixture(scope="module")
+def model():
+    return tools.build_model("test_options", OPTIONS)
+
+
+def test_options_not_given_get_their_defaults(model):
+    values = tools.validate(model, {})
+    assert (values.count, values.gain, values.on, values.days, values.wait) == (3, 1.5, True, ["mon"], 60)
+    assert (values.name, values.sensor, values.sensors, values.rules, values.i2c) == (None, None, [], [], None)
+    assert tools.to_stored(values)["days"] == ["mon"]
+
+
+def test_values_come_back_with_real_types_and_are_stored_as_json(model):
+    given = {
+        "name": "grow tent",
+        "count": 5,
+        "mode": "slow",
+        "at": "06:30",
+        "since": "2026-12-01",
+        "sensor": {"measurement": M1},
+        "level": 21.5,
+        "sensors": [{"measurement": M2}, {"measurement": M3}],
+        "relay": {"channel": C1},
+        "other": {"device": D1},
+        "pin": "GPIO17",
+        "i2c": {"address": "0x76"},
+        "uart": {"device": "/dev/ttyAMA0", "baud": 115200},
+        "rules": [{"sensor": {"measurement": M2}, "above": 30}, {"sensor": {"measurement": M3}}],
+    }
+    values = tools.validate(model, given)
+    assert values.at == datetime.time(6, 30) and values.since == datetime.date(2026, 12, 1)
+    assert (values.sensor.measurement, values.relay.channel, values.other.device) == (M1, C1, D1)
+    assert (values.i2c.bus, values.i2c.address, values.uart.baud) == (1, "0x76", 115200)
+    assert [(rule.sensor.measurement, rule.above) for rule in values.rules] == [(M2, 30), (M3, 0)]
+    stored = tools.to_stored(values)
+    assert (stored["at"], stored["since"], stored["i2c"]) == ("06:30:00", "2026-12-01", {"bus": 1, "address": "0x76"})
+    assert stored["rules"][1] == {"sensor": {"measurement": M3}, "above": 0.0, "token": None}
+    # What's stored is accepted again as it is
+    assert tools.to_stored(tools.validate(model, stored)) == stored
+    with pytest.raises(Exception, match="frozen"):
+        values.count = 9
+
+
+@pytest.mark.parametrize(
+    ("given", "option"),
+    [
+        ({"name": "x"}, "name"),
+        ({"name": "much too long a name"}, "name"),
+        ({"name": "UPPER"}, "name"),
+        ({"count": 0}, "count"),
+        ({"count": 11}, "count"),
+        ({"count": 2.5}, "count"),
+        ({"count": "many"}, "count"),
+        ({"gain": -1}, "gain"),
+        ({"gain": float("nan")}, "gain"),
+        ({"mode": "medium"}, "mode"),
+        ({"days": ["mon", "sun"]}, "days.1"),
+        ({"wait": -5}, "wait"),
+        ({"at": "25:00"}, "at"),
+        ({"since": "yesterday"}, "since"),
+        ({"sensor": {"measurement": "not-an-id"}}, "sensor.measurement"),
+        ({"sensor": {"channel": C1}}, "sensor.measurement"),
+        ({"sensor": M1}, "sensor"),
+        ({"sensors": [{"measurement": M1}] * 3}, "sensors"),
+        ({"i2c": {"address": "118"}}, "i2c.address"),
+        ({"i2c": {"address": "0x76", "speed": 1}}, "i2c.speed"),
+        ({"uart": {"device": "ttyAMA0"}}, "uart.device"),
+        ({"pin": ""}, "pin"),
+        ({"rules": [{"above": 1, "below": 2}]}, "rules.0.below"),
+        ({"unknown": 1}, "unknown"),
+    ],
+)
+def test_a_value_that_doesnt_fit_names_its_option(model, given, option):
+    with pytest.raises(InvalidOptions) as error:
+        tools.validate(model, given)
+    assert option in error.value.errors, error.value.errors
+
+
+def test_an_unknown_option_is_called_that(model):
+    with pytest.raises(InvalidOptions, match="unknown: No such option"):
+        tools.validate(model, {"unknown": 1})
+
+
+def test_everything_the_values_point_at_is_found_with_its_path(model):
+    stored = tools.to_stored(
+        tools.validate(
+            model,
+            {
+                "sensor": {"measurement": M1},
+                "sensors": [{"measurement": M2}, {"measurement": M3}],
+                "relay": {"channel": C1},
+                "other": {"device": D1},
+                "rules": [{"sensor": {"measurement": M2}}, {"sensor": {"measurement": M1}}],
+            },
+        )
+    )
+    assert tools.references(OPTIONS, stored) == [
+        Reference("sensor", "measurement", M1),
+        Reference("sensors.0", "measurement", M2),
+        Reference("sensors.1", "measurement", M3),
+        Reference("relay", "channel", C1),
+        Reference("other", "device", D1),
+        Reference("rules.0.sensor", "measurement", M2),
+        Reference("rules.1.sensor", "measurement", M1),
+    ]
+    assert tools.references(OPTIONS, tools.to_stored(tools.validate(model, {}))) == []
+
+
+def test_required_options_without_a_value_are_listed(model):
+    stored = tools.to_stored(tools.validate(model, {"rules": [{"above": 1}, {"sensor": {"measurement": M1}}]}))
+    assert tools.missing_required(OPTIONS, stored) == ["sensor", "rules.0.sensor"]
+    stored["sensor"] = {"measurement": M1}
+    stored["rules"][0]["sensor"] = {"measurement": M2}
+    assert tools.missing_required(OPTIONS, stored) == []
+
+
+def test_paths():
+    stored = {"rules": [{"sensor": {"measurement": M1}, "token": "a"}, {"sensor": None, "token": "b"}], "password": "c"}
+    assert tools.paths_of_type(OPTIONS, stored, "secret") == ["password", "rules.0.token", "rules.1.token"]
+    assert tools.get_path(stored, "rules.1.token") == "b"
+    tools.set_path(stored, "rules.1.token", None)
+    tools.set_path(stored, "password", None)
+    assert (stored["rules"][1]["token"], stored["password"], stored["rules"][0]["token"]) == (None, None, "a")
+    assert tools.option_at(OPTIONS, "rules.0.sensor")["type"] == "measurement"
+    assert tools.option_at(OPTIONS, "sensors.1")["id"] == "sensors"
+    assert tools.option_at(OPTIONS, "nothing.here") is None

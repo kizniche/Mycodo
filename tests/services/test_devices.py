@@ -1,0 +1,379 @@
+"""The device service: adding, changing and deleting devices, and what uses what."""
+
+from datetime import UTC
+
+import pytest
+from sqlalchemy import select
+
+from mycodo.db import Dashboard, Device, Method, MethodType, Reference, Widget
+from mycodo.registry import InvalidOptions
+from mycodo.services import DeviceService, Incomplete, InUse, NotAllowed, NotFound, ServiceError
+
+
+@pytest.fixture
+def devices(database, registry):
+    return DeviceService(database, registry)
+
+
+@pytest.fixture
+def chamber(devices):
+    """A sensor, relays, and a regulator that reads the sensor's temperature and raises with the relay."""
+    sensor = devices.add("input", "test_sensor", name="Chamber climate")
+    relays = devices.add("output", "test_relays", name="Humidifier")
+    regulator = devices.add(
+        "function",
+        "test_regulator",
+        name="Regulator",
+        options={
+            "measurement": {"measurement": sensor.measurements[0].id},
+            "raise_output": {"channel": relays.channels[0].id},
+            "also_watch": [{"measurement": sensor.measurements[1].id}, {"measurement": sensor.measurements[2].id}],
+            "target": {"device": relays.id},
+            "conditions": [{"measurement": {"measurement": sensor.measurements[1].id}, "above": 80}],
+        },
+    )
+    return sensor, relays, regulator
+
+
+def references(database):
+    with database.read() as session:
+        return sorted((row.from_device.name, row.option) for row in session.scalars(select(Reference)))
+
+
+def test_a_new_device_has_what_its_module_declares(devices):
+    sensor = devices.add("input", "test_sensor")
+    assert (sensor.kind, sensor.module, sensor.module_loaded) == ("input", "test_sensor", True)
+    assert (sensor.name, sensor.enabled, sensor.parent_id, sensor.position) == ("Test sensor", False, None, 0)
+    assert (sensor.period, sensor.log_level) == (15, "info")
+    assert sensor.options == {"i2c": {"bus": 1, "address": "0x76"}, "api_key": None, "offset": 0.0, "city": None}
+    assert [(channel.number, channel.name) for channel in sensor.channels] == [(0, ""), (1, ""), (2, "")]
+    assert [
+        (m.channel, m.kind, m.source_unit, m.storage_unit, m.name, m.enabled) for m in sensor.measurements
+    ] == [
+        (0, "temperature", "fahrenheit", "celsius", "", True),
+        (1, "humidity", "percent", "percent", "Air humidity", True),
+        (2, "dewpoint", "celsius", "celsius", "", False),
+    ]
+    assert sensor.created_at.tzinfo is UTC
+    assert devices.get(sensor.id) == sensor
+
+
+def test_an_output_gets_its_channels_with_their_options(devices):
+    relays = devices.add("output", "test_relays", name="Humidifier")
+    assert [(c.number, c.name, c.options) for c in relays.channels] == [
+        (0, "Relay", {"startup": "off"}),
+        (1, "", {"startup": "off"}),
+    ]
+    assert [(m.channel, m.kind, m.storage_unit) for m in relays.measurements] == [(0, "duration_time", "second")]
+    assert relays.period is None
+
+
+def test_devices_are_listed_in_the_order_they_were_added(devices):
+    first = devices.add("input", "test_sensor", name="First")
+    second = devices.add("input", "test_sensor", name="Second")
+    relays = devices.add("output", "test_relays")
+    assert (first.position, second.position, relays.position) == (0, 1, 0)
+    assert [device.name for device in devices.all("input")] == ["First", "Second"]
+    assert len(devices.all()) == 3
+    devices.update(first.id, position=5)
+    assert [device.name for device in devices.all("input")] == ["Second", "First"]
+
+
+def test_unknown_things_arent_found(devices):
+    with pytest.raises(NotFound, match="no input module with the id nothing"):
+        devices.add("input", "nothing")
+    for call in (devices.get, devices.used_by, devices.delete, lambda device_id: devices.update(device_id, name="x")):
+        with pytest.raises(NotFound, match="no such device"):
+            call("00000000-0000-4000-8000-000000000000")
+
+
+def test_options_are_checked_against_the_module(devices):
+    with pytest.raises(InvalidOptions) as error:
+        devices.add("input", "test_sensor", options={"offset": 50, "colour": "red"})
+    assert set(error.value.errors) == {"offset", "colour"}
+    assert devices.all() == []
+    sensor = devices.add("input", "test_sensor", options={"offset": 2, "city": "Austin"})
+    assert sensor.options["offset"] == 2
+    with pytest.raises(InvalidOptions, match="offset"):
+        devices.update(sensor.id, options={"offset": -11})
+    assert devices.get(sensor.id).options["offset"] == 2
+
+
+def test_the_modules_own_check_runs(devices, chamber):
+    sensor, _, regulator = chamber
+    with pytest.raises(InvalidOptions, match="A setpoint above 1000 can't be reached"):
+        devices.update(regulator.id, options=regulator.options | {"setpoint": 5000})
+
+
+def test_a_device_is_activated_once_its_required_options_are_set(devices):
+    sensor = devices.add("input", "test_sensor")
+    with pytest.raises(Incomplete) as error:
+        devices.update(sensor.id, enabled=True)
+    assert error.value.missing == ["city"]
+    assert devices.get(sensor.id).enabled is False
+    sensor = devices.update(sensor.id, enabled=True, options=sensor.options | {"city": "Austin"})
+    assert sensor.enabled is True
+    # And it can't lose one while it's active
+    with pytest.raises(Incomplete):
+        devices.update(sensor.id, options=sensor.options | {"city": ""})
+    assert devices.get(sensor.id).options["city"] == "Austin"
+    assert devices.update(sensor.id, enabled=False, options=sensor.options | {"city": ""}).enabled is False
+
+
+def test_passwords_arent_given_out_and_are_kept_when_not_sent_back(devices):
+    sensor = devices.add("input", "test_sensor", options={"api_key": "s3cret", "city": "Austin"})
+    assert sensor.options["api_key"] is None
+    assert devices.get(sensor.id).options["api_key"] is None
+    assert devices.all("input")[0].options["api_key"] is None
+    assert devices.get(sensor.id, secrets=True).options["api_key"] == "s3cret"
+    # The page sends back what it got, with a changed city
+    devices.update(sensor.id, options=sensor.options | {"city": "Dallas"})
+    saved = devices.get(sensor.id, secrets=True).options
+    assert (saved["api_key"], saved["city"]) == ("s3cret", "Dallas")
+    devices.update(sensor.id, options=sensor.options | {"api_key": "new"})
+    assert devices.get(sensor.id, secrets=True).options["api_key"] == "new"
+    devices.update(sensor.id, options=sensor.options | {"api_key": ""})
+    assert devices.get(sensor.id, secrets=True).options["api_key"] == ""
+
+
+def test_code_is_changed_only_with_the_permission(devices, chamber):
+    _, _, regulator = chamber
+    assert regulator.options["code"] == "x"
+    with pytest.raises(NotAllowed, match="permission to edit code"):
+        devices.update(regulator.id, options=regulator.options | {"code": "import os"})
+    with pytest.raises(NotAllowed):
+        devices.add("function", "test_regulator", options={"code": "import os"})
+    # Other options can be changed without it, and the code with it
+    devices.update(regulator.id, options=regulator.options | {"setpoint": 25})
+    changed = devices.update(regulator.id, options=regulator.options | {"code": "y = 1"}, edit_code=True)
+    assert changed.options["code"] == "y = 1"
+    assert devices.update(regulator.id, options=changed.options | {"setpoint": 26}).options["code"] == "y = 1"
+
+
+def test_other_settings_are_checked_too(devices):
+    sensor = devices.add("input", "test_sensor")
+    changed = devices.update(sensor.id, name="  Tent  ", period=30, start_offset=5, log_level="debug")
+    assert (changed.name, changed.period, changed.start_offset, changed.log_level) == ("Tent", 30, 5, "debug")
+    assert changed.updated_at >= sensor.updated_at
+    for bad in ({"name": " "}, {"period": 0}, {"start_offset": -1}, {"log_level": "verbose"}):
+        with pytest.raises(ServiceError):
+            devices.update(sensor.id, **bad)
+    assert devices.update(sensor.id, period=None).period is None
+
+
+def test_what_options_use_is_indexed(database, devices, chamber):
+    assert references(database) == [
+        ("Regulator", "also_watch.0"),
+        ("Regulator", "also_watch.1"),
+        ("Regulator", "conditions.0.measurement"),
+        ("Regulator", "measurement"),
+        ("Regulator", "raise_output"),
+        ("Regulator", "target"),
+    ]
+    sensor, _, regulator = chamber
+    devices.update(regulator.id, options={"measurement": {"measurement": sensor.measurements[1].id}})
+    assert references(database) == [("Regulator", "measurement")]
+
+
+def test_an_option_takes_only_what_it_asks_for(devices, chamber):
+    sensor, relays, regulator = chamber
+    temperature, dewpoint = sensor.measurements[0].id, sensor.measurements[2].id
+    setpoint = regulator.measurements[0].id
+    other_regulator = devices.add("function", "test_regulator", name="Other")
+    cases = {
+        "measurement": [
+            ({"measurement": dewpoint}, "takes a measurement of temperature or humidity"),
+            ({"measurement": setpoint}, "takes a measurement of temperature or humidity"),
+            ({"measurement": "00000000-0000-4000-8000-000000000000"}, "doesn't exist any more"),
+        ],
+        "raise_output": [
+            ({"channel": relays.channels[1].id}, "takes a channel of type on_off"),
+            ({"channel": sensor.channels[0].id}, "output channel doesn't exist"),
+        ],
+        "target": [
+            ({"device": sensor.id}, "takes a device of kind output"),
+            ({"device": "00000000-0000-4000-8000-000000000000"}, "doesn't exist any more"),
+        ],
+        "method": [({"method": "00000000-0000-4000-8000-000000000000"}, "method doesn't exist")],
+    }
+    for option, attempts in cases.items():
+        for value, message in attempts:
+            with pytest.raises(InvalidOptions) as error:
+                devices.update(other_regulator.id, options={"measurement": {"measurement": temperature}, option: value})
+            assert message in error.value.errors[option], (option, value)
+    with pytest.raises(InvalidOptions) as error:
+        devices.update(other_regulator.id, options={"also_watch": [{"measurement": temperature}] * 4})
+    assert "also_watch" in error.value.errors
+
+
+def test_an_action_is_added_under_a_function_that_runs_actions(devices, chamber):
+    sensor, relays, regulator = chamber
+    switch = devices.add(
+        "action", "test_switch", parent_id=regulator.id, options={"channel": {"channel": relays.channels[0].id}}
+    )
+    second = devices.add("action", "test_switch", parent_id=regulator.id)
+    assert (switch.parent_id, switch.position, second.position) == (regulator.id, 0, 1)
+    assert [action.id for action in devices.all(parent_id=regulator.id)] == [switch.id, second.id]
+    with pytest.raises(NotAllowed, match="An Action is added to a Function or an Input"):
+        devices.add("action", "test_switch")
+    with pytest.raises(NotAllowed):
+        devices.add("input", "test_sensor", parent_id=regulator.id)
+    # This Action applies to Functions only
+    with pytest.raises(NotAllowed, match="can't be added to Chamber climate"):
+        devices.add("action", "test_switch", parent_id=sensor.id)
+    with pytest.raises(NotAllowed):
+        devices.add("action", "test_switch", parent_id=relays.id)
+
+
+def test_used_by_lists_every_use_with_its_owner(database, devices, chamber):
+    sensor, relays, regulator = chamber
+    switch = devices.add(
+        "action", "test_switch", parent_id=regulator.id, options={"channel": {"channel": relays.channels[1].id}}
+    )
+    assert [(use.owner_name, use.option, use.target) for use in devices.used_by(sensor.id)] == [
+        ("Regulator", "measurement", "measurement"),
+        ("Regulator", "also_watch.0", "measurement"),
+        ("Regulator", "also_watch.1", "measurement"),
+        ("Regulator", "conditions.0.measurement", "measurement"),
+    ]
+    assert [(use.owner_name, use.option, use.target) for use in devices.used_by(relays.id)] == [
+        ("Regulator", "raise_output", "channel"),
+        ("Regulator", "target", "device"),
+        ("Test switch", "channel", "channel"),
+    ]
+    # What a device and its own Actions use of each other doesn't count
+    devices.update(switch.id, options={"channel": None})
+    assert devices.used_by(regulator.id) == []
+
+
+def test_a_device_in_use_isnt_deleted_and_says_what_uses_it(devices, chamber):
+    sensor, relays, regulator = chamber
+    with pytest.raises(InUse, match="Chamber climate is used by Regulator") as error:
+        devices.delete(sensor.id)
+    assert len(error.value.uses) == 4
+    assert devices.get(sensor.id).name == "Chamber climate"
+    # The one that uses it can go, with its Actions, and then so can the sensor
+    channel = {"channel": relays.channels[0].id}
+    devices.add("action", "test_switch", parent_id=regulator.id, options={"channel": channel})
+    devices.delete(regulator.id)
+    devices.delete(sensor.id)
+    devices.delete(relays.id)
+    assert devices.all() == []
+
+
+def test_deleting_with_its_uses_cleared_empties_those_options(database, devices, chamber):
+    sensor, relays, regulator = chamber
+    devices.update(regulator.id, enabled=True)
+    devices.delete(relays.id, clear_uses=True)
+    regulator = devices.get(regulator.id)
+    assert (regulator.options["raise_output"], regulator.options["target"]) == (None, None)
+    # It lost nothing it requires, so it stays active
+    assert regulator.enabled is True
+    devices.delete(sensor.id, clear_uses=True)
+    regulator = devices.get(regulator.id)
+    assert regulator.options["measurement"] is None
+    assert regulator.options["also_watch"] == []
+    assert regulator.options["conditions"] == [{"measurement": None, "above": 80.0}]
+    # Its required measurement is gone: it's deactivated, not left running on nothing
+    assert regulator.enabled is False
+    assert references(database) == []
+    assert [device.name for device in devices.all()] == ["Regulator"]
+
+
+def test_one_of_several_measurements_is_taken_out_and_the_rest_keep_their_order(database, devices, chamber):
+    sensor, _, regulator = chamber
+    other = devices.add("input", "test_sensor", name="Other sensor")
+    watched = [sensor.measurements[1].id, other.measurements[0].id, sensor.measurements[2].id]
+    devices.update(
+        regulator.id,
+        options={
+            "measurement": {"measurement": other.measurements[0].id},
+            "also_watch": [{"measurement": measurement_id} for measurement_id in watched],
+        },
+    )
+    devices.delete(sensor.id, clear_uses=True)
+    regulator = devices.get(regulator.id)
+    assert regulator.options["also_watch"] == [{"measurement": other.measurements[0].id}]
+    assert references(database) == [("Regulator", "also_watch.0"), ("Regulator", "measurement")]
+    with database.read() as session:
+        row = session.scalars(select(Reference).where(Reference.option == "also_watch.0")).one()
+        assert row.to_measurement_id == other.measurements[0].id
+
+
+def test_widgets_and_methods_count_as_uses_and_are_cleared_too(database, devices, chamber):
+    sensor, _, regulator = chamber
+    devices.delete(regulator.id)
+    measurement_id = sensor.measurements[0].id
+    with database.write() as session:
+        series = {"series": [{"measurement": measurement_id}]}
+        graph = Widget(module="graph", name="Climate", width=12, height=8, options=series)
+        session.add(Dashboard(name="Chamber", widgets=[graph]))
+        session.flush()
+        graph.references.append(Reference(option="series.0", to_measurement_id=measurement_id))
+    with pytest.raises(InUse, match="used by Climate") as error:
+        devices.delete(sensor.id)
+    uses = [(use.owner_kind, use.owner_name, use.option) for use in error.value.uses]
+    assert uses == [("widget", "Climate", "series.0")]
+    devices.delete(sensor.id, clear_uses=True)
+    with database.read() as session:
+        assert session.scalars(select(Widget)).one().options == {"series": []}
+        assert session.scalars(select(Reference)).all() == []
+
+
+def test_a_method_can_be_chosen(database, devices, chamber):
+    _, _, regulator = chamber
+    with database.write() as session:
+        method = Method(type=MethodType.DAILY, name="Day and night")
+        session.add(method)
+        session.flush()
+        method_id = method.id
+    devices.update(regulator.id, options=regulator.options | {"method": {"method": method_id}})
+    assert ("Regulator", "method") in references(database)
+
+
+def test_a_device_whose_module_is_gone_is_still_listed_and_can_be_deleted(database, registry, chamber):
+    from mycodo.registry import Registry
+
+    sensor, relays, regulator = chamber
+    devices = DeviceService(database, Registry())
+    listed = {device.name: device for device in devices.all()}
+    assert listed["Chamber climate"].module_loaded is False
+    # Without the module nobody knows which options are passwords, so none are given out
+    assert listed["Chamber climate"].options == {}
+    assert listed["Chamber climate"].measurements[0].storage_unit == "celsius"
+    with pytest.raises(ServiceError, match="isn't installed"):
+        devices.update(sensor.id, options={})
+    with pytest.raises(ServiceError, match="isn't installed"):
+        devices.update(sensor.id, enabled=True)
+    assert devices.update(sensor.id, name="Renamed").name == "Renamed"
+    devices.delete(regulator.id)
+    devices.delete(sensor.id)
+
+
+def test_options_saved_by_an_older_module_are_converted_at_start(database, devices, chamber):
+    sensor, _, regulator = chamber
+    with database.write() as session:
+        old = session.get(Device, regulator.id)
+        options = dict(old.options)
+        del options["setpoint"]
+        old.options = options | {"target_value": 31}
+        old.module_options_version = 1
+        broken = Device(
+            kind="function", module="test_regulator", name="Broken", module_options_version=1, enabled=True,
+            options={"target_value": "warm", "measurement": {"measurement": sensor.measurements[0].id}},
+        )  # fmt: skip
+        session.add(broken)
+        session.flush()
+        broken_id = broken.id
+    results = devices.upgrade_options()
+    assert results[regulator.id] is None
+    converted = devices.get(regulator.id)
+    assert (converted.options["setpoint"], converted.options_version) == (31, 2)
+    assert "target_value" not in converted.options
+    # One that can't be converted is left as it was, deactivated, with the reason
+    assert "setpoint" in results[broken_id]
+    assert devices.get(broken_id).enabled is False
+    with database.read() as session:
+        assert session.get(Device, broken_id).options["target_value"] == "warm"
+    # Nothing to do the second time, apart from the one that still can't be converted
+    assert set(devices.upgrade_options()) == {broken_id}
