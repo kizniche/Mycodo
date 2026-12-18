@@ -302,9 +302,10 @@ def upgrade() -> None:
         "role",
         sa.Column("id", ID, nullable=False),
         sa.Column("name", sa.String(), nullable=False),
-        sa.Column("built_in", sa.Boolean(), nullable=False),
+        sa.Column("key", sa.String(), nullable=True),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_role")),
         sa.UniqueConstraint("name", name=op.f("uq_role_name")),
+        sa.UniqueConstraint("key", name=op.f("uq_role_key")),
     )
 
     op.create_table(

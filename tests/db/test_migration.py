@@ -3,7 +3,7 @@
 import pytest
 from sqlalchemy import inspect, text
 
-from mycodo.db import Database, current_revision, head_revision, migrate, upgrade
+from mycodo.db import Database, Role, current_revision, head_revision, migrate, upgrade
 from mycodo.db.base import Base
 from mycodo.db.migrate import MigrationError
 
@@ -66,6 +66,23 @@ def test_a_migration_that_fails_changes_nothing(new_database, monkeypatch):
     monkeypatch.undo()
     upgrade(new_database)
     assert current_revision(new_database) == head_revision()
+
+
+def test_the_built_in_roles_are_saved_with_the_tables_or_not_at_all(new_database, monkeypatch):
+    def failing_defaults(session):
+        session.add(Role(name="Admin", key="admin"))
+        session.flush()
+        raise RuntimeError("adding the built-in roles failed")
+
+    monkeypatch.setattr(migrate, "ensure_defaults", failing_defaults)
+    with pytest.raises(RuntimeError):
+        upgrade(new_database)
+    assert inspect(new_database.engine).get_table_names() == []
+    monkeypatch.undo()
+    upgrade(new_database)
+    with new_database.read() as session:
+        assert session.execute(text("SELECT count(*) FROM role")).scalar() == 5
+        assert session.execute(text("PRAGMA foreign_keys")).scalar() == 1
 
 
 def test_a_database_in_a_folder_with_an_odd_name_opens(tmp_path):

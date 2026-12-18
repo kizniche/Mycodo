@@ -46,35 +46,60 @@ def admin(database):
 
 def test_a_new_database_has_the_built_in_roles(database):
     with database.read() as session:
-        roles = {role.name: role for role in session.scalars(select(Role))}
-        assert set(roles) == {"Admin", "Editor", "Monitor", "Guest", "Kiosk"}
+        roles = {role.key: role for role in session.scalars(select(Role))}
+        assert {key: role.name for key, role in roles.items()} == {
+            "admin": "Admin",
+            "editor": "Editor",
+            "monitor": "Monitor",
+            "guest": "Guest",
+            "kiosk": "Kiosk",
+        }
         assert all(role.built_in for role in roles.values())
-        for name, permissions in BUILT_IN_ROLES.items():
-            assert {row.permission for row in roles[name].permissions} == set(permissions)
-        assert {row.permission for row in roles["Admin"].permissions} == set(Permission)
+        for key, permissions in BUILT_IN_ROLES.items():
+            assert {row.permission for row in roles[key].permissions} == set(permissions)
+        assert {row.permission for row in roles["admin"].permissions} == set(Permission)
         # Only Admin edits users and code; Guest has nothing
-        for name in ("Editor", "Monitor", "Guest", "Kiosk"):
-            assert not {"edit_users", "edit_code"} & {row.permission for row in roles[name].permissions}
-        assert roles["Guest"].permissions == []
+        for key in ("editor", "monitor", "guest", "kiosk"):
+            assert not {"edit_users", "edit_code"} & {row.permission for row in roles[key].permissions}
+        assert roles["guest"].permissions == []
 
 
 def test_an_upgrade_restores_the_built_in_roles_and_leaves_the_users_own(database):
     with database.write() as session:
         editor = built_in(session, "Editor")
         editor.permissions = [RolePermission(permission="edit_users"), RolePermission(permission="view_logs")]
+        editor.name = "Staff"
         editor_id = editor.id
         session.delete(built_in(session, "Kiosk"))
         session.add(Role(name="Night shift", permissions=[RolePermission(permission="view_camera")]))
     upgrade(database)
     with database.read() as session:
         roles = {role.name: role for role in session.scalars(select(Role))}
-        assert set(roles) == {"Admin", "Editor", "Monitor", "Guest", "Kiosk", "Night shift"}
-        # The same Editor row, so its users keep their role
-        assert roles["Editor"].id == editor_id
-        assert {row.permission for row in roles["Editor"].permissions} == set(BUILT_IN_ROLES["Editor"])
-        assert {row.permission for row in roles["Kiosk"].permissions} == set(BUILT_IN_ROLES["Kiosk"])
+        # No second Editor: the renamed one is still the built-in role, so its users keep it
+        assert set(roles) == {"Admin", "Staff", "Monitor", "Guest", "Kiosk", "Night shift"}
+        assert (roles["Staff"].id, roles["Staff"].key) == (editor_id, "editor")
+        assert {row.permission for row in roles["Staff"].permissions} == set(BUILT_IN_ROLES["editor"])
+        assert {row.permission for row in roles["Kiosk"].permissions} == set(BUILT_IN_ROLES["kiosk"])
         assert [row.permission for row in roles["Night shift"].permissions] == ["view_camera"]
-        assert roles["Night shift"].built_in is False
+        assert (roles["Night shift"].built_in, roles["Night shift"].key) == (False, None)
+
+
+def test_a_missing_built_in_role_comes_back_beside_a_users_role_of_that_name(database):
+    with database.write() as session:
+        session.delete(built_in(session, "Kiosk"))
+        session.flush()
+        session.add(Role(name="Kiosk", permissions=[RolePermission(permission="view_logs")]))
+    upgrade(database)
+    with database.read() as session:
+        roles = {role.name: role for role in session.scalars(select(Role))}
+        assert roles["Kiosk"].key is None
+        assert [row.permission for row in roles["Kiosk"].permissions] == ["view_logs"]
+        assert roles["Kiosk (built-in)"].key == "kiosk"
+
+
+def test_a_built_in_key_is_used_once(database):
+    with pytest.raises(IntegrityError, match="UNIQUE"), database.write() as session:
+        session.add(Role(name="Second admin", key="admin"))
 
 
 def test_a_new_user_gets_defaults(database, admin):

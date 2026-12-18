@@ -456,13 +456,19 @@ class Role(Base):
 
     id: Mapped[str] = mapped_column(String(ID_LENGTH), primary_key=True, default=new_id)
     name: Mapped[str] = mapped_column(unique=True)
-    built_in: Mapped[bool] = mapped_column(default=False)
+    # Set for a built-in role (admin, editor, monitor, guest, kiosk). Mycodo finds the built-in
+    # roles by it, not by their name.
+    key: Mapped[str | None] = mapped_column(unique=True)
 
     permissions: Mapped[list["RolePermission"]] = relationship(
         back_populates="role", cascade="all, delete-orphan", passive_deletes=True
     )
     # Deleting a role leaves its users to the database, which refuses while there are any
     users: Mapped[list["User"]] = relationship(back_populates="role", passive_deletes="all")
+
+    @property
+    def built_in(self) -> bool:
+        return self.key is not None
 
 
 class RolePermission(Base):

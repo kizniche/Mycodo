@@ -23,31 +23,35 @@ class Permission(StrEnum):
 
 _VIEW = {Permission.VIEW_SETTINGS, Permission.VIEW_CAMERA, Permission.VIEW_STATS, Permission.VIEW_LOGS}
 
-# As in Mycodo 8, plus edit_code, which only Admin has
+# By key. As in Mycodo 8, plus edit_code, which only Admin has.
 BUILT_IN_ROLES: dict[str, frozenset[Permission]] = {
-    "Admin": frozenset(Permission),
-    "Editor": frozenset(
+    "admin": frozenset(Permission),
+    "editor": frozenset(
         {Permission.EDIT_SETTINGS, Permission.EDIT_CONTROLLERS, Permission.RESET_PASSWORD} | _VIEW
     ),
-    "Monitor": frozenset({Permission.RESET_PASSWORD} | _VIEW),
-    "Guest": frozenset(),
-    "Kiosk": frozenset({Permission.VIEW_CAMERA, Permission.VIEW_STATS}),
+    "monitor": frozenset({Permission.RESET_PASSWORD} | _VIEW),
+    "guest": frozenset(),
+    "kiosk": frozenset({Permission.VIEW_CAMERA, Permission.VIEW_STATS}),
 }
 
 
 def ensure_defaults(session: Session) -> None:
     """Add the built-in roles that are missing, and give each one the permissions listed here.
 
-    Run after every upgrade, so a permission added in a later version reaches the built-in
-    roles without a migration. Roles a user added aren't touched.
+    Run with every upgrade, so a permission added in a later version reaches the built-in
+    roles without a migration. A built-in role is found by its key, so it stays the same
+    role under another name. Roles a user added aren't touched.
     """
-    roles = {role.name: role for role in session.scalars(select(Role))}
-    for name, permissions in BUILT_IN_ROLES.items():
-        role = roles.get(name)
+    roles = list(session.scalars(select(Role)))
+    built_in = {role.key: role for role in roles if role.key is not None}
+    names = {role.name for role in roles}
+    for key, permissions in BUILT_IN_ROLES.items():
+        role = built_in.get(key)
         if role is None:
-            role = Role(name=name)
+            name = key.capitalize()
+            # A user's own role can have taken the name
+            role = Role(key=key, name=name if name not in names else f"{name} (built-in)")
             session.add(role)
-        role.built_in = True
         wanted = {str(permission) for permission in permissions}
         current = {row.permission for row in role.permissions}
         if current != wanted:
