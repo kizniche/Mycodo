@@ -1,0 +1,90 @@
+"""Creating the settings database and bringing it up to this version of Mycodo (Alembic).
+
+The migrations are in the migrations folder next to this file, a new chain that starts at
+Mycodo 9.0. There is no downgrade: Mycodo copies the database before an upgrade and a
+rollback restores the copy.
+"""
+
+import re
+from pathlib import Path
+
+from alembic import command
+from alembic.config import Config
+from alembic.runtime.migration import MigrationContext
+from alembic.script import ScriptDirectory
+from sqlalchemy import Connection
+
+from mycodo.db.engine import Database
+
+MIGRATIONS = Path(__file__).parent / "migrations"
+
+
+class MigrationError(Exception):
+    """The database couldn't be brought up to date. Nothing was changed."""
+
+
+def _config(connection: Connection | None = None) -> Config:
+    config = Config()
+    # Config reads % as the start of a placeholder
+    config.set_main_option("script_location", str(MIGRATIONS).replace("%", "%%"))
+    config.attributes["connection"] = connection
+    return config
+
+
+def head_revision() -> str:
+    """The revision this version of Mycodo needs."""
+    head = ScriptDirectory.from_config(_config()).get_current_head()
+    if head is None:
+        raise MigrationError("No migrations found")
+    return head
+
+
+def current_revision(database: Database) -> str | None:
+    """The database's revision, or None for a new, empty database."""
+    with database.engine.connect() as connection:
+        return MigrationContext.configure(connection).get_current_revision()
+
+
+def _unknown_revision(revision: str) -> str:
+    # Mycodo 8's revisions are 12 hexadecimal characters; Mycodo 9's are numbers (0001)
+    if re.fullmatch("[0-9a-f]{12}", revision):
+        return (
+            f"This is a Mycodo 8 database (revision {revision}). Mycodo 9 can't open it: "
+            "its settings database is new, not an upgrade of Mycodo 8's"
+        )
+    return f"The database is from a newer version of Mycodo (revision {revision}) than this one"
+
+
+def _set_foreign_keys(connection: Connection, on: bool) -> None:
+    # On the driver's connection: SQLite only accepts this outside a transaction, and any
+    # statement run through SQLAlchemy would begin one
+    dbapi_connection = connection.connection.dbapi_connection
+    assert dbapi_connection is not None
+    cursor = dbapi_connection.cursor()
+    cursor.execute(f"PRAGMA foreign_keys = {'ON' if on else 'OFF'}")
+    cursor.close()
+
+
+def upgrade(database: Database, revision: str = "head") -> None:
+    """Create the tables of a new database, or change an older one to this version's.
+
+    All of it happens in one transaction, with the write lock held, so it's all or nothing and
+    two processes can't do it at once. Foreign keys are off while it runs, as SQLite needs for
+    a migration that rebuilds a table (dropping the old table would otherwise delete or refuse
+    the rows that point to it), and checked before the changes are saved.
+    """
+    known = {script.revision for script in ScriptDirectory.from_config(_config()).walk_revisions()}
+    with database.write_engine.connect() as connection:
+        _set_foreign_keys(connection, False)
+        try:
+            with connection.begin():
+                current = MigrationContext.configure(connection).get_current_revision()
+                if current is not None and current not in known:
+                    raise MigrationError(_unknown_revision(current))
+                command.upgrade(_config(connection), revision)
+                broken = connection.exec_driver_sql("PRAGMA foreign_key_check").fetchall()
+                if broken:
+                    tables = ", ".join(sorted({row[0] for row in broken}))
+                    raise MigrationError(f"The migration left rows that point to missing rows in: {tables}")
+        finally:
+            _set_foreign_keys(connection, True)

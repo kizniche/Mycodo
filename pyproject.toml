@@ -17,7 +17,10 @@ classifiers = [
     "Programming Language :: Python :: 3",
 ]
 # Mycodo 9's dependencies are added with the code that uses them (plan milestone 1)
-dependencies = []
+dependencies = [
+    "alembic>=1.16",
+    "sqlalchemy>=2.1",
+]
 
 [project.urls]
 Homepage = "https://github.com/kizniche/Mycodo"
@@ -57,3 +60,5 @@ strict = true
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
+# A SQLAlchemy warning is a mistake in the models (two relationships writing one column, for example)
+filterwarnings = ["error::sqlalchemy.exc.SAWarning"]
