@@ -19,6 +19,7 @@ classifiers = [
 # Mycodo 9's dependencies are added with the code that uses them (plan milestone 1)
 dependencies = [
     "alembic>=1.16",
+    "httpx>=0.28",
     "sqlalchemy>=2.1",
 ]
 
