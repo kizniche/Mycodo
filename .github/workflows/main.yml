@@ -38,6 +38,13 @@ jobs:
         run: uv run ruff check .
       - name: Type check (mypy)
         run: uv run mypy
+
+  # The branch ruleset requires a check named "scripts" on master and 8.x
+  scripts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
       - name: Check the script that refuses upgrades from Mycodo 8.19 and older
         run: |
           bash -n mycodo/scripts/upgrade_install.sh
