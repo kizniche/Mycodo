@@ -14,7 +14,17 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
-from sqlalchemy import JSON, CheckConstraint, ForeignKey, ForeignKeyConstraint, Index, String, UniqueConstraint
+from sqlalchemy import (
+    JSON,
+    CheckConstraint,
+    Column,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Index,
+    String,
+    Table,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from mycodo.db.base import ID_LENGTH, Base, UTCDateTime, new_id, utcnow
@@ -144,12 +154,12 @@ class Measurement(Base):
     id: Mapped[str] = mapped_column(String(ID_LENGTH), primary_key=True, default=new_id)
     device_id: Mapped[str] = mapped_column(String(ID_LENGTH), ForeignKey("device.id", ondelete="CASCADE"))
     channel_id: Mapped[str | None] = mapped_column(String(ID_LENGTH))
-    # temperature, humidity, co2 or a custom kind
+    # The key of a built-in kind (temperature, humidity, co2) or of one the user added
     kind: Mapped[str]
-    # The unit the module reports (or the transform returns). Values are converted from it to the
-    # storage unit of the kind's dimension when they're written.
+    # The key of the unit the module reports (or the transform returns). Values are converted
+    # from it to the storage unit of the kind's dimension when they're written.
     source_unit: Mapped[str]
-    # Shown in this unit instead of the unit preference
+    # The key of the unit it's shown in, instead of the unit preference
     display_unit: Mapped[str | None]
     # Shown on graphs
     name: Mapped[str] = mapped_column(default="")
@@ -181,18 +191,164 @@ class DeviceState(Base):
     device: Mapped[Device] = relationship(back_populates="state")
 
 
+# A key is used in options and stored with measurements, so it's plain: a-z, 0-9 and _
+_PLAIN_KEY = "key != '' AND key NOT GLOB '*[^a-z0-9_]*'"
+
+
+class MeasurementKind(Base):
+    """A kind of measurement a user added. The built-in kinds (temperature, humidity) are in the code."""
+
+    __tablename__ = "measurement_kind"
+    __table_args__ = (CheckConstraint(_PLAIN_KEY, name="key_plain"),)
+
+    id: Mapped[str] = mapped_column(String(ID_LENGTH), primary_key=True, default=new_id)
+    # What a measurement's kind holds. It doesn't change once the kind is in use, the name can.
+    key: Mapped[str] = mapped_column(unique=True)
+    name: Mapped[str]
+    # The dimension its units belong to, which decides the unit its values are stored in
+    dimension: Mapped[str]
+
+
+class Unit(Base):
+    """A unit a user added. The built-in units are in the code."""
+
+    __tablename__ = "unit"
+    __table_args__ = (CheckConstraint(_PLAIN_KEY, name="key_plain"),)
+
+    id: Mapped[str] = mapped_column(String(ID_LENGTH), primary_key=True, default=new_id)
+    # What a measurement's units and a conversion hold
+    key: Mapped[str] = mapped_column(unique=True)
+    name: Mapped[str]
+    # Shown next to values
+    symbol: Mapped[str] = mapped_column(default="")
+    dimension: Mapped[str]
+
+
+class Conversion(Base):
+    """A conversion between two units that a user added, as an expression of x.
+
+    The units are keys of built-in units or of the user's own, so they aren't foreign keys.
+    """
+
+    __tablename__ = "conversion"
+    __table_args__ = (
+        CheckConstraint("from_unit != to_unit", name="between_two_units"),
+        UniqueConstraint("from_unit", "to_unit"),
+    )
+
+    id: Mapped[str] = mapped_column(String(ID_LENGTH), primary_key=True, default=new_id)
+    from_unit: Mapped[str]
+    to_unit: Mapped[str]
+    # Such as x * 1.8 + 32
+    expression: Mapped[str]
+
+
+class Dashboard(Base):
+    __tablename__ = "dashboard"
+
+    id: Mapped[str] = mapped_column(String(ID_LENGTH), primary_key=True, default=new_id)
+    name: Mapped[str]
+    position: Mapped[int] = mapped_column(default=0)
+    # A locked dashboard's widgets can't be moved or resized
+    locked: Mapped[bool] = mapped_column(default=False)
+    options: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+
+    widgets: Mapped[list["Widget"]] = relationship(
+        back_populates="dashboard", cascade="all, delete-orphan", passive_deletes=True
+    )
+
+
+class Widget(Base):
+    """A widget on a dashboard. A module like a device, but shown by the pages, not run by the daemon."""
+
+    __tablename__ = "widget"
+    __table_args__ = (
+        CheckConstraint("x >= 0 AND y >= 0", name="position_not_negative"),
+        CheckConstraint("width > 0 AND height > 0", name="size_above_zero"),
+        Index(None, "dashboard_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(ID_LENGTH), primary_key=True, default=new_id)
+    dashboard_id: Mapped[str] = mapped_column(String(ID_LENGTH), ForeignKey("dashboard.id", ondelete="CASCADE"))
+    module: Mapped[str]
+    module_options_version: Mapped[int] = mapped_column(default=1)
+    name: Mapped[str] = mapped_column(default="")
+    # Place and size on the dashboard's grid
+    x: Mapped[int] = mapped_column(default=0)
+    y: Mapped[int] = mapped_column(default=0)
+    width: Mapped[int]
+    height: Mapped[int]
+    options: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+
+    dashboard: Mapped[Dashboard] = relationship(back_populates="widgets")
+    references: Mapped[list["Reference"]] = relationship(
+        back_populates="from_widget", cascade="all, delete-orphan", passive_deletes=True
+    )
+
+
+class MethodType(StrEnum):
+    DATE = "date"
+    DURATION = "duration"
+    DAILY = "daily"
+    DAILY_SINE = "daily_sine"
+    DAILY_BEZIER = "daily_bezier"
+    CASCADE = "cascade"
+
+
+class Method(Base):
+    """A setpoint that changes over time, followed by a PID or another Function."""
+
+    __tablename__ = "method"
+    __table_args__ = (
+        CheckConstraint(
+            "type IN ('date', 'duration', 'daily', 'daily_sine', 'daily_bezier', 'cascade')", name="type"
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(ID_LENGTH), primary_key=True, default=new_id)
+    type: Mapped[str]
+    name: Mapped[str]
+    position: Mapped[int] = mapped_column(default=0)
+    options: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+
+    steps: Mapped[list["MethodStep"]] = relationship(
+        back_populates="method", cascade="all, delete-orphan", passive_deletes=True, order_by="MethodStep.position"
+    )
+    # What this method's steps refer to (a cascade's other methods)
+    references: Mapped[list["Reference"]] = relationship(
+        back_populates="from_method",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        foreign_keys="Reference.from_method_id",
+    )
+
+
+class MethodStep(Base):
+    """One step of a method: its times, setpoints or curve points, by the method's type."""
+
+    __tablename__ = "method_step"
+    __table_args__ = (Index(None, "method_id", "position"),)
+
+    id: Mapped[str] = mapped_column(String(ID_LENGTH), primary_key=True, default=new_id)
+    method_id: Mapped[str] = mapped_column(String(ID_LENGTH), ForeignKey("method.id", ondelete="CASCADE"))
+    position: Mapped[int] = mapped_column(default=0)
+    options: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+
+    method: Mapped[Method] = relationship(back_populates="steps")
+
+
 def _target(column: str) -> ForeignKey:
     """A foreign key to something a reference points at: see Reference for the rule."""
     return ForeignKey(column, ondelete="NO ACTION", deferrable=True, initially="DEFERRED")
 
 
 class Reference(Base):
-    """One use of a device, channel or measurement by a device's options.
+    """One use of a device, channel, measurement or method by the options of a device, widget or method.
 
     An option that selects something stores it in the options, as {"measurement": "<id>"},
-    {"channel": "<id>"} or {"device": "<id>"}. Each one is also a row here, rewritten whenever the
-    owner is saved. That gives "used by" in one query, and the database refuses to delete
-    anything another device still uses.
+    {"channel": "<id>"}, {"device": "<id>"} or {"method": "<id>"}. Each one is also a row here,
+    rewritten whenever the owner is saved. That gives "used by" in one query, and the database
+    refuses to delete anything that something else still uses.
 
     The targets have no delete rule, and are checked when the transaction is saved (deferred).
     So a device that uses its own measurements, or whose Actions do, can be deleted: its rows
@@ -203,24 +359,199 @@ class Reference(Base):
     __tablename__ = "reference"
     __table_args__ = (
         CheckConstraint(
-            "(to_device_id IS NOT NULL) + (to_channel_id IS NOT NULL) + (to_measurement_id IS NOT NULL) = 1",
+            "(from_device_id IS NOT NULL) + (from_widget_id IS NOT NULL) + (from_method_id IS NOT NULL) = 1",
+            name="one_owner",
+        ),
+        CheckConstraint(
+            "(to_device_id IS NOT NULL) + (to_channel_id IS NOT NULL) + (to_measurement_id IS NOT NULL)"
+            " + (to_method_id IS NOT NULL) = 1",
             name="one_target",
         ),
         UniqueConstraint("from_device_id", "option"),
+        UniqueConstraint("from_widget_id", "option"),
+        UniqueConstraint("from_method_id", "option"),
         Index(None, "to_device_id"),
         Index(None, "to_channel_id"),
         Index(None, "to_measurement_id"),
+        Index(None, "to_method_id"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    from_device_id: Mapped[str] = mapped_column(String(ID_LENGTH), ForeignKey("device.id", ondelete="CASCADE"))
+    # The owner: exactly one of these
+    from_device_id: Mapped[str | None] = mapped_column(String(ID_LENGTH), ForeignKey("device.id", ondelete="CASCADE"))
+    from_widget_id: Mapped[str | None] = mapped_column(String(ID_LENGTH), ForeignKey("widget.id", ondelete="CASCADE"))
+    from_method_id: Mapped[str | None] = mapped_column(String(ID_LENGTH), ForeignKey("method.id", ondelete="CASCADE"))
     # The option's path in the owner's options, such as measurement or conditions.2.measurement
     option: Mapped[str]
+    # What it uses: exactly one of these
     to_device_id: Mapped[str | None] = mapped_column(String(ID_LENGTH), _target("device.id"))
     to_channel_id: Mapped[str | None] = mapped_column(String(ID_LENGTH), _target("channel.id"))
     to_measurement_id: Mapped[str | None] = mapped_column(String(ID_LENGTH), _target("measurement.id"))
+    to_method_id: Mapped[str | None] = mapped_column(String(ID_LENGTH), _target("method.id"))
 
-    from_device: Mapped[Device] = relationship(back_populates="references", foreign_keys=[from_device_id])
+    from_device: Mapped[Device | None] = relationship(back_populates="references", foreign_keys=[from_device_id])
+    from_widget: Mapped[Widget | None] = relationship(back_populates="references")
+    from_method: Mapped[Method | None] = relationship(back_populates="references", foreign_keys=[from_method_id])
     to_device: Mapped[Device | None] = relationship(foreign_keys=[to_device_id])
     to_channel: Mapped[Channel | None] = relationship()
     to_measurement: Mapped[Measurement | None] = relationship()
+    to_method: Mapped[Method | None] = relationship(foreign_keys=[to_method_id])
+
+
+note_tag = Table(
+    "note_tag",
+    Base.metadata,
+    Column("note_id", String(ID_LENGTH), ForeignKey("note.id", ondelete="CASCADE"), primary_key=True),
+    Column("tag_id", String(ID_LENGTH), ForeignKey("tag.id", ondelete="CASCADE"), primary_key=True),
+    Index(None, "tag_id"),
+)
+
+
+class Note(Base):
+    """A note about something that happened, shown on graphs at its time."""
+
+    __tablename__ = "note"
+    __table_args__ = (Index(None, "time"),)
+
+    id: Mapped[str] = mapped_column(String(ID_LENGTH), primary_key=True, default=new_id)
+    # When it happened: now, unless the user gives another time
+    time: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    name: Mapped[str]
+    text: Mapped[str] = mapped_column(default="")
+
+    files: Mapped[list["NoteFile"]] = relationship(
+        back_populates="note", cascade="all, delete-orphan", passive_deletes=True
+    )
+    tags: Mapped[list["Tag"]] = relationship(secondary=note_tag, back_populates="notes", passive_deletes=True)
+
+
+class NoteFile(Base):
+    """A file attached to a note."""
+
+    __tablename__ = "note_file"
+    __table_args__ = (Index(None, "note_id"),)
+
+    id: Mapped[str] = mapped_column(String(ID_LENGTH), primary_key=True, default=new_id)
+    note_id: Mapped[str] = mapped_column(String(ID_LENGTH), ForeignKey("note.id", ondelete="CASCADE"))
+    # The name it was uploaded with, and the name it's stored under
+    file_name: Mapped[str]
+    stored_name: Mapped[str] = mapped_column(unique=True)
+
+    note: Mapped[Note] = relationship(back_populates="files")
+
+
+class Tag(Base):
+    __tablename__ = "tag"
+
+    id: Mapped[str] = mapped_column(String(ID_LENGTH), primary_key=True, default=new_id)
+    name: Mapped[str] = mapped_column(unique=True)
+
+    notes: Mapped[list[Note]] = relationship(secondary=note_tag, back_populates="tags", passive_deletes=True)
+
+
+class Role(Base):
+    """What a user may do. The built-in roles (Admin, Editor, Monitor, Guest, Kiosk) can't be deleted."""
+
+    __tablename__ = "role"
+
+    id: Mapped[str] = mapped_column(String(ID_LENGTH), primary_key=True, default=new_id)
+    name: Mapped[str] = mapped_column(unique=True)
+    # Set for a built-in role (admin, editor, monitor, guest, kiosk). Mycodo finds the built-in
+    # roles by it, not by their name.
+    key: Mapped[str | None] = mapped_column(unique=True)
+
+    permissions: Mapped[list["RolePermission"]] = relationship(
+        back_populates="role", cascade="all, delete-orphan", passive_deletes=True
+    )
+    # Deleting a role leaves its users to the database, which refuses while there are any
+    users: Mapped[list["User"]] = relationship(back_populates="role", passive_deletes="all")
+
+    @property
+    def built_in(self) -> bool:
+        return self.key is not None
+
+
+class RolePermission(Base):
+    """One permission of a role, such as edit_settings. A new permission needs no new column."""
+
+    __tablename__ = "role_permission"
+
+    role_id: Mapped[str] = mapped_column(String(ID_LENGTH), ForeignKey("role.id", ondelete="CASCADE"), primary_key=True)
+    permission: Mapped[str] = mapped_column(primary_key=True)
+
+    role: Mapped[Role] = relationship(back_populates="permissions")
+
+
+class User(Base):
+    __tablename__ = "user"
+    __table_args__ = (
+        # Stored in lowercase, so a name or an address is found however it's typed
+        CheckConstraint("name = lower(name)", name="name_lowercase"),
+        CheckConstraint("email = lower(email)", name="email_lowercase"),
+        Index(None, "role_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(ID_LENGTH), primary_key=True, default=new_id)
+    name: Mapped[str] = mapped_column(unique=True)
+    email: Mapped[str | None] = mapped_column(unique=True)
+    password_hash: Mapped[str]
+    # A role that a user has can't be deleted
+    role_id: Mapped[str] = mapped_column(String(ID_LENGTH), ForeignKey("role.id", ondelete="RESTRICT"))
+    # Each follows the site's setting when not set
+    language: Mapped[str | None]
+    theme: Mapped[str | None]
+    landing_page: Mapped[str | None]
+    # The user's display units where they differ from the site's, by dimension
+    unit_preferences: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+    role: Mapped[Role] = relationship(back_populates="users")
+    api_keys: Mapped[list["ApiKey"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan", passive_deletes=True
+    )
+    password_reset: Mapped["PasswordReset | None"] = relationship(
+        back_populates="user", cascade="all, delete-orphan", passive_deletes=True
+    )
+
+
+class ApiKey(Base):
+    """A key for the API. A user can have several, each named, so one can be removed alone.
+
+    Only the key's SHA-256 hash is stored: the key itself is shown once, when it's made.
+    """
+
+    __tablename__ = "api_key"
+    __table_args__ = (UniqueConstraint("user_id", "name"),)
+
+    id: Mapped[str] = mapped_column(String(ID_LENGTH), primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(String(ID_LENGTH), ForeignKey("user.id", ondelete="CASCADE"))
+    name: Mapped[str]
+    key_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    last_used_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
+    user: Mapped[User] = relationship(back_populates="api_keys")
+
+
+class PasswordReset(Base):
+    """A user's password reset code, until it's used or runs out. Only its hash is stored."""
+
+    __tablename__ = "password_reset"
+
+    user_id: Mapped[str] = mapped_column(String(ID_LENGTH), ForeignKey("user.id", ondelete="CASCADE"), primary_key=True)
+    code_hash: Mapped[str]
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
+
+    user: Mapped[User] = relationship(back_populates="password_reset")
+
+
+class Setting(Base):
+    """One of Mycodo's own settings, by its key (ui.force_https, smtp.host).
+
+    Defaults are in the code: a row exists only for a setting that was changed.
+    """
+
+    __tablename__ = "setting"
+
+    key: Mapped[str] = mapped_column(primary_key=True)
+    value: Mapped[Any] = mapped_column(JSON)

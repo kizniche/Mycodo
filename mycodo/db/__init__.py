@@ -1,19 +1,65 @@
-"""Mycodo's settings database: devices, their channels and measurements, and what uses what."""
+"""Mycodo's settings database: devices and what they use, dashboards, methods, notes, users and settings."""
 
+from mycodo.db.defaults import BUILT_IN_ROLES, Permission, ensure_defaults
 from mycodo.db.engine import Database
 from mycodo.db.migrate import current_revision, head_revision, upgrade
-from mycodo.db.models import Channel, Device, DeviceKind, DeviceState, LogLevel, Measurement, Reference
+from mycodo.db.models import (
+    ApiKey,
+    Channel,
+    Conversion,
+    Dashboard,
+    Device,
+    DeviceKind,
+    DeviceState,
+    LogLevel,
+    Measurement,
+    MeasurementKind,
+    Method,
+    MethodStep,
+    MethodType,
+    Note,
+    NoteFile,
+    PasswordReset,
+    Reference,
+    Role,
+    RolePermission,
+    Setting,
+    Tag,
+    Unit,
+    User,
+    Widget,
+)
 
 __all__ = [
+    "BUILT_IN_ROLES",
+    "ApiKey",
     "Channel",
+    "Conversion",
+    "Dashboard",
     "Database",
     "Device",
     "DeviceKind",
     "DeviceState",
     "LogLevel",
     "Measurement",
+    "MeasurementKind",
+    "Method",
+    "MethodStep",
+    "MethodType",
+    "Note",
+    "NoteFile",
+    "PasswordReset",
+    "Permission",
     "Reference",
+    "Role",
+    "RolePermission",
+    "Setting",
+    "Tag",
+    "Unit",
+    "User",
+    "Widget",
     "current_revision",
+    "ensure_defaults",
     "head_revision",
     "upgrade",
 ]

@@ -13,7 +13,9 @@ from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from sqlalchemy import Connection
+from sqlalchemy.orm import Session
 
+from mycodo.db.defaults import ensure_defaults
 from mycodo.db.engine import Database
 
 MIGRATIONS = Path(__file__).parent / "migrations"
@@ -72,6 +74,9 @@ def upgrade(database: Database, revision: str = "head") -> None:
     two processes can't do it at once. Foreign keys are off while it runs, as SQLite needs for
     a migration that rebuilds a table (dropping the old table would otherwise delete or refuse
     the rows that point to it), and checked before the changes are saved.
+
+    The rows every database needs (the built-in roles) are added or brought up to date in the
+    same transaction.
     """
     known = {script.revision for script in ScriptDirectory.from_config(_config()).walk_revisions()}
     with database.write_engine.connect() as connection:
@@ -82,6 +87,11 @@ def upgrade(database: Database, revision: str = "head") -> None:
                 if current is not None and current not in known:
                     raise MigrationError(_unknown_revision(current))
                 command.upgrade(_config(connection), revision)
+                if revision == "head":
+                    # The session works inside this transaction: its commit doesn't end it
+                    with Session(bind=connection) as session:
+                        ensure_defaults(session)
+                        session.commit()
                 broken = connection.exec_driver_sql("PRAGMA foreign_key_check").fetchall()
                 if broken:
                     tables = ", ".join(sorted({row[0] for row in broken}))
