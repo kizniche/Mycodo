@@ -14,7 +14,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
-from sqlalchemy import JSON, CheckConstraint, ForeignKey, Index, String, UniqueConstraint
+from sqlalchemy import JSON, CheckConstraint, ForeignKey, ForeignKeyConstraint, Index, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from mycodo.db.base import ID_LENGTH, Base, UTCDateTime, new_id, utcnow
@@ -102,7 +102,11 @@ class Channel(Base):
     """
 
     __tablename__ = "channel"
-    __table_args__ = (UniqueConstraint("device_id", "number"),)
+    __table_args__ = (
+        UniqueConstraint("device_id", "number"),
+        # What a measurement's foreign key points at, so its channel is one of its own device's
+        UniqueConstraint("id", "device_id"),
+    )
 
     id: Mapped[str] = mapped_column(String(ID_LENGTH), primary_key=True, default=new_id)
     device_id: Mapped[str] = mapped_column(String(ID_LENGTH), ForeignKey("device.id", ondelete="CASCADE"))
@@ -114,7 +118,12 @@ class Channel(Base):
 
     device: Mapped[Device] = relationship(back_populates="channels")
     measurements: Mapped[list["Measurement"]] = relationship(
-        back_populates="channel", cascade="all, delete-orphan", passive_deletes=True, order_by="Measurement.position"
+        back_populates="channel",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="Measurement.position",
+        primaryjoin="Measurement.channel_id == Channel.id",
+        foreign_keys="Measurement.channel_id",
     )
 
 
@@ -126,13 +135,15 @@ class Measurement(Base):
 
     __tablename__ = "measurement"
     __table_args__ = (
+        # The channel and the device together: a measurement's channel is one of its own device's
+        ForeignKeyConstraint(["channel_id", "device_id"], ["channel.id", "channel.device_id"], ondelete="CASCADE"),
         Index(None, "device_id", "position"),
         Index(None, "channel_id"),
     )
 
     id: Mapped[str] = mapped_column(String(ID_LENGTH), primary_key=True, default=new_id)
     device_id: Mapped[str] = mapped_column(String(ID_LENGTH), ForeignKey("device.id", ondelete="CASCADE"))
-    channel_id: Mapped[str | None] = mapped_column(String(ID_LENGTH), ForeignKey("channel.id", ondelete="CASCADE"))
+    channel_id: Mapped[str | None] = mapped_column(String(ID_LENGTH))
     # temperature, humidity, co2 or a custom kind
     kind: Mapped[str]
     # The unit the module reports (or the transform returns). Values are converted from it to the
@@ -150,7 +161,9 @@ class Measurement(Base):
     position: Mapped[int] = mapped_column(default=0)
 
     device: Mapped[Device] = relationship(back_populates="measurements")
-    channel: Mapped[Channel | None] = relationship(back_populates="measurements")
+    channel: Mapped[Channel | None] = relationship(
+        back_populates="measurements", primaryjoin=channel_id == Channel.id, foreign_keys=[channel_id]
+    )
 
 
 class DeviceState(Base):

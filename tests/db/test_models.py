@@ -147,6 +147,26 @@ def test_rows_must_belong_to_a_device_that_exists(database):
         session.add(Channel(device_id=str(uuid.uuid4()), number=0))
 
 
+def test_a_measurement_is_on_a_channel_of_its_own_device(database, add_input):
+    with database.write() as session:
+        first = add_input(session)
+        second = add_input(session, name="Another sensor")
+        first_id, other_channel_id = first.id, second.channels[0].id
+    with pytest.raises(IntegrityError, match="FOREIGN KEY"), database.write() as session:
+        session.add(
+            Measurement(device_id=first_id, channel_id=other_channel_id, kind="humidity", source_unit="percent")
+        )
+    with database.write() as session:
+        # Without a channel, and on its own device's channel
+        first = session.get(Device, first_id)
+        first.measurements.append(Measurement(kind="humidity", source_unit="percent"))
+        first.channels[0].measurements.append(Measurement(device=first, kind="pressure", source_unit="Pa"))
+    with database.read() as session:
+        first = session.get(Device, first_id)
+        assert [measurement.kind for measurement in first.channels[0].measurements] == ["temperature", "pressure"]
+        assert len(first.measurements) == 3
+
+
 @pytest.fixture
 def chamber(database, add_input, add_function):
     """An Input with state and a Function with an Action, where the Function and its Action use the Input."""

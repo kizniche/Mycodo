@@ -62,6 +62,8 @@ def upgrade() -> None:
         sa.Column("options", sa.JSON(), nullable=False),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_channel")),
         sa.UniqueConstraint("device_id", "number", name=op.f("uq_channel_device_id_number")),
+        # What measurement's foreign key points at
+        sa.UniqueConstraint("id", "device_id", name=op.f("uq_channel_id_device_id")),
         sa.ForeignKeyConstraint(
             ["device_id"], ["device.id"], name=op.f("fk_channel_device_id_device"), ondelete="CASCADE"
         ),
@@ -92,11 +94,15 @@ def upgrade() -> None:
         sa.Column("transform", sa.JSON(), nullable=True),
         sa.Column("position", sa.Integer(), nullable=False),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_measurement")),
+        # The channel and the device together: a measurement's channel is one of its own device's
         sa.ForeignKeyConstraint(
-            ["device_id"], ["device.id"], name=op.f("fk_measurement_device_id_device"), ondelete="CASCADE"
+            ["channel_id", "device_id"],
+            ["channel.id", "channel.device_id"],
+            name=op.f("fk_measurement_channel_id_channel"),
+            ondelete="CASCADE",
         ),
         sa.ForeignKeyConstraint(
-            ["channel_id"], ["channel.id"], name=op.f("fk_measurement_channel_id_channel"), ondelete="CASCADE"
+            ["device_id"], ["device.id"], name=op.f("fk_measurement_device_id_device"), ondelete="CASCADE"
         ),
     )
     op.create_index(op.f("ix_measurement_channel_id"), "measurement", ["channel_id"])

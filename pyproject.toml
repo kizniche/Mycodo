@@ -60,3 +60,5 @@ strict = true
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
+# A SQLAlchemy warning is a mistake in the models (two relationships writing one column, for example)
+filterwarnings = ["error::sqlalchemy.exc.SAWarning"]
