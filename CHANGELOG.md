@@ -1,3 +1,10 @@
+## 8.20.4 (Unreleased)
+
+### Bugfixes
+
+ - Fix three built-in unit conversions: hours to days gave wrong values, and Kelvin to Fahrenheit and GB to MB failed ([#1735](https://github.com/kizniche/Mycodo/pull/1735))
+
+
 ## 8.20.3 (2026.12.17)
 
 ### Bugfixes

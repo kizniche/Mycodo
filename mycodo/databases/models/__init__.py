@@ -153,12 +153,18 @@ def populate_db():
 
     # Populate conversion tables
     for (conv_from, conv_to, equation) in UNIT_CONVERSIONS:
-        if not Conversion.query.filter(
-                and_(Conversion.convert_unit_from == conv_from,
-                     Conversion.convert_unit_to == conv_to)).count():
+        conversion = Conversion.query.filter(
+            and_(Conversion.convert_unit_from == conv_from,
+                 Conversion.convert_unit_to == conv_to)).first()
+        if not conversion:
             new_conv = Conversion()
             new_conv.protected = True
             new_conv.convert_unit_from = conv_from
             new_conv.convert_unit_to = conv_to
             new_conv.equation = equation
             new_conv.save()
+        elif conversion.protected and conversion.equation != equation:
+            # A built-in conversion (users can't edit those) whose equation was
+            # corrected in UNIT_CONVERSIONS: bring the saved one up to date
+            conversion.equation = equation
+            conversion.save()
