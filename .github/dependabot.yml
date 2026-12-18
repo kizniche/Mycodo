@@ -50,7 +50,7 @@ updates:
           - "patch"
     ignore:
       # Patch releases only: a minor or major update could change what custom
-      # modules and user scripts rely on (this also keeps the version limits above)
+      # modules and user scripts rely on
       - dependency-name: "*"
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
   - package-ecosystem: "github-actions"
