@@ -1,0 +1,185 @@
+"""Checking a module's declaration: everything wrong with it, each with where and what to change."""
+
+import re
+from collections.abc import Mapping
+from typing import Any
+
+from mycodo.module.base import API_VERSION
+from mycodo.registry.options import InvalidOptions, Problem, build_model, check_options, validate
+from mycodo.units import UnitError, Units
+
+KINDS = ("input", "output", "function", "action")
+MODULE_ID = re.compile("[a-z0-9][a-z0-9_]*")
+METHOD_NAME = re.compile("[a-z][a-z0-9_]*")
+INTERFACES = {"i2c", "spi", "uart", "gpio", "1wire", "bluetooth", "network", "usb", "none"}
+CHANNEL_TYPES = {"on_off", "pwm", "amount"}
+ACTION_PARENTS = {"function", "input"}
+
+_COMMON = {
+    "kind", "id", "name", "manufacturer", "description", "links", "interfaces", "dependencies",
+    "options", "channel_options", "commands", "options_version", "requires_api", "period",
+}  # fmt: skip
+_BY_KIND = {
+    "input": {"measurements", "listens"},
+    "output": {"channels", "measurements"},
+    "function": {"measurements", "actions"},
+    "action": {"applies_to"},
+}
+
+
+def check_declaration(declaration: Any, units: Units) -> list[Problem]:
+    """Everything wrong with a module's MODULE dict. An empty list means it can be used."""
+    if not isinstance(declaration, Mapping):
+        return [Problem("MODULE", "MODULE is a dict: MODULE = {'kind': 'input', 'id': ..., 'name': ...}")]
+    kind = declaration.get("kind")
+    if kind not in KINDS:
+        return [Problem("kind", f"kind is one of {', '.join(KINDS)}, not {kind!r}")]
+    problems: list[Problem] = []
+
+    def problem(field: str, message: str) -> None:
+        problems.append(Problem(field, message))
+
+    for unknown in sorted(set(declaration) - _COMMON - _BY_KIND[kind]):
+        problem(unknown, f"A module of kind {kind} has no field with this name. Is it misspelled?")
+    module_id = declaration.get("id")
+    if not isinstance(module_id, str) or not MODULE_ID.fullmatch(module_id):
+        problem("id", "The module's id is lowercase letters, digits and _, such as bme280")
+    if not isinstance(declaration.get("name"), str) or not declaration["name"].strip():
+        problem("name", "Add a name: what the module is called in the list of modules")
+    for field in ("manufacturer", "description"):
+        if field in declaration and not isinstance(declaration[field], str):
+            problem(field, "This is text")
+    if not isinstance(declaration.get("links", {}), Mapping):
+        problem("links", "links is a dict, such as {'datasheet': 'https://...'}")
+    interfaces = declaration.get("interfaces", [])
+    if not isinstance(interfaces, list) or not set(interfaces) <= INTERFACES:
+        problem("interfaces", f"interfaces is a list that can hold: {', '.join(sorted(INTERFACES))}")
+    dependencies = declaration.get("dependencies", [])
+    if not isinstance(dependencies, list) or not all(
+        isinstance(dependency, Mapping) and ("pip" in dependency or "apt" in dependency) for dependency in dependencies
+    ):
+        problem("dependencies", "dependencies is a list of {'pip': name, 'imports': module} or {'apt': name}")
+    version = declaration.get("options_version", 1)
+    if isinstance(version, bool) or not isinstance(version, int) or version < 1:
+        problem("options_version", "options_version is a whole number, 1 or more")
+    requires = declaration.get("requires_api", [API_VERSION])
+    if not isinstance(requires, list) or not all(isinstance(number, int) for number in requires):
+        problem("requires_api", "requires_api is a list of API versions, such as [1]")
+    elif API_VERSION not in requires:
+        problem("requires_api", f"The module is for API version {requires}; this Mycodo has API version {API_VERSION}")
+    period = declaration.get("period")
+    if period is not None and (isinstance(period, bool) or not isinstance(period, int | float) or period <= 0):
+        problem("period", "period is a number of seconds above 0")
+
+    for field in ("options", "channel_options"):
+        if field in declaration:
+            found = check_options(declaration[field], field)
+            problems += found
+            if not found:
+                problems += _check_defaults(declaration[field], field)
+    problems += _check_commands(declaration.get("commands", []))
+
+    if kind == "input":
+        if not isinstance(declaration.get("listens", False), bool):
+            problem("listens", "listens is True or False")
+        problems += _check_measurements(declaration.get("measurements"), units, required=True)
+    elif kind == "output":
+        channels = _check_channels(declaration.get("channels"), problems)
+        problems += _check_measurements(declaration.get("measurements", []), units, channels=channels)
+    elif kind == "function":
+        if not isinstance(declaration.get("actions", False), bool):
+            problem("actions", "actions is True or False")
+        problems += _check_measurements(declaration.get("measurements", []), units)
+    else:
+        applies_to = declaration.get("applies_to")
+        if not isinstance(applies_to, list) or not applies_to or not set(applies_to) <= ACTION_PARENTS:
+            problem("applies_to", "applies_to lists what the Action can be added to: 'function', 'input' or both")
+    return problems
+
+
+def _check_defaults(options: list[Mapping[str, Any]], field: str) -> list[Problem]:
+    """The defaults have to be values the options themselves accept."""
+    try:
+        validate(build_model("defaults", options), {})
+    except InvalidOptions as error:
+        return [Problem(f"{field}.{path}", f"The default isn't a value this option accepts: {message}")
+                for path, message in error.errors.items()]  # fmt: skip
+    except Exception as error:  # a declaration pydantic can't make a model from
+        return [Problem(field, f"These options can't be used: {error}")]
+    return []
+
+
+def _check_commands(commands: Any) -> list[Problem]:
+    if not isinstance(commands, list):
+        return [Problem("commands", "commands is a list of {'id': ..., 'label': ...}")]
+    problems = []
+    seen = set()
+    for index, command in enumerate(commands):
+        where = f"commands[{index}]"
+        if not isinstance(command, Mapping) or not isinstance(command.get("id"), str):
+            problems.append(Problem(where, "A command is a dict with an id and a label"))
+            continue
+        where = f"commands.{command['id']}"
+        if not METHOD_NAME.fullmatch(command["id"]) or command["id"] in seen:
+            problems.append(Problem(where, "A command's id is the name of its method, and used once"))
+        seen.add(command["id"])
+        if not isinstance(command.get("label"), str):
+            problems.append(Problem(where, "Add a label: the text on the command's button"))
+        if set(command) - {"id", "label", "confirm", "fields"}:
+            problems.append(Problem(where, "A command has an id, a label, and optionally confirm and fields"))
+        if "fields" in command:
+            problems += check_options(command["fields"], f"{where}.fields")
+    return problems
+
+
+def _check_channels(channels: Any, problems: list[Problem]) -> set[int]:
+    if not isinstance(channels, list) or not channels:
+        problems.append(Problem("channels", "An Output lists its channels: [{'channel': 0, 'type': 'on_off'}]"))
+        return set()
+    numbers: set[int] = set()
+    for index, channel in enumerate(channels):
+        where = f"channels[{index}]"
+        if not isinstance(channel, Mapping):
+            problems.append(Problem(where, "A channel is a dict with a channel number and a type"))
+            continue
+        number = channel.get("channel")
+        if isinstance(number, bool) or not isinstance(number, int) or number < 0 or number in numbers:
+            problems.append(Problem(where, "channel is a whole number, 0 or more, used once"))
+        else:
+            numbers.add(number)
+        if channel.get("type") not in CHANNEL_TYPES:
+            problems.append(Problem(where, f"type is one of {', '.join(sorted(CHANNEL_TYPES))}"))
+        if set(channel) - {"channel", "type", "name"}:
+            problems.append(Problem(where, "A channel has a channel number, a type and optionally a name"))
+    return numbers
+
+
+def _check_measurements(
+    measurements: Any, units: Units, required: bool = False, channels: set[int] | None = None
+) -> list[Problem]:
+    if not isinstance(measurements, list) or (required and not measurements):
+        example = "[{'channel': 0, 'kind': 'temperature', 'unit': 'celsius'}]"
+        return [Problem("measurements", f"measurements lists what the module records: {example}")]
+    problems = []
+    numbers: set[int] = set()
+    for index, measurement in enumerate(measurements):
+        where = f"measurements[{index}]"
+        if not isinstance(measurement, Mapping):
+            problems.append(Problem(where, "A measurement is a dict with a channel, a kind and a unit"))
+            continue
+        number = measurement.get("channel")
+        if isinstance(number, bool) or not isinstance(number, int) or number < 0 or number in numbers:
+            problems.append(Problem(where, "channel is a whole number, 0 or more, used by one measurement"))
+        else:
+            numbers.add(number)
+            if channels is not None and number not in channels:
+                problems.append(Problem(where, f"There is no channel {number} in channels"))
+        for field, lookup, listing in (("kind", units.kind, "kinds"), ("unit", units.unit, "units")):
+            try:
+                lookup(measurement.get(field) or "")
+            except UnitError:
+                given = measurement.get(field)
+                problems.append(Problem(where, f"Unknown {field} {given!r}. The {listing} are listed in the manual"))
+        if set(measurement) - {"channel", "kind", "unit", "name", "enabled"}:
+            problems.append(Problem(where, "A measurement has a channel, a kind, a unit, and optionally name, enabled"))
+    return problems
