@@ -33,7 +33,7 @@ Each module is one Python file in `mycodo/inputs`, `mycodo/outputs`, `mycodo/fun
 Use a clone of the repository, not a live install in `/opt/Mycodo`. These are the same steps CI runs. Python 3.11 or newer is needed.
 
 ```bash
-git clone https://github.com/kizniche/Mycodo.git
+git clone -b 8.x https://github.com/kizniche/Mycodo.git
 cd Mycodo
 python3 -m venv env
 env/bin/pip install -r install/requirements.txt -r install/requirements-testing.txt
@@ -80,8 +80,8 @@ env/bin/ruff check --select E9,F63,F7,F82 .
 
 ## Branches
 
-- `master` is the next major version: Mycodo 9, once 8.20.0 is released. Until then, everything goes to master.
-- `8.x` gets fixes for the 8.20.x releases, until 12 months after Mycodo 9.0.0 is released. Send an 8.x fix as a pull request into 8.x. If the bug is also on master, open a second pull request there (`git cherry-pick -x <commit>`).
+- `8.x` is Mycodo 8: the 8.20.x fix releases, for at least 12 months after Mycodo 9.0.0 is released. Send fixes and new modules for Mycodo 8 as pull requests into 8.x.
+- `master` is Mycodo 9, in early development with a new layout, so Mycodo 8 fixes don't go there. Clone with `-b 8.x` to work on Mycodo 8, since a plain clone gets master.
 
 ## Pull requests
 

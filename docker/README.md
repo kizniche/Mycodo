@@ -102,7 +102,7 @@ Open a terminal in Raspbian and run the following commands.
 
 ```shell script
 sudo apt install git
-git clone https://github.com/kizniche/Mycodo
+git clone -b 8.x https://github.com/kizniche/Mycodo
 ```
 
 Then follow the instructions to [Install Prerequisites](#install-prerequisites) and [Build and Start](#build-and-start).
