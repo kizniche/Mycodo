@@ -30,10 +30,21 @@ uv run mypy        # type check
 
 These are the checks CI runs.
 
+The measurement store's tests also run against a real InfluxDB 2.x when one is given, as CI does with a throwaway one. Without it they're skipped, and the same tests still run on the in-memory store. To run them, point these at an InfluxDB you can write test data to:
+
+```bash
+export MYCODO_TEST_INFLUXDB_URL=http://localhost:8086
+export MYCODO_TEST_INFLUXDB_TOKEN=...
+export MYCODO_TEST_INFLUXDB_ORG=...
+export MYCODO_TEST_INFLUXDB_BUCKET=...
+```
+
 ### Layout
 
 - `mycodo/`: the Mycodo 9 package. `mycodo/admin/` is the `mycodo-admin` command.
 - `mycodo/db/`: the settings database (SQLite): the tables in `models.py`, opening it in `engine.py`, the built-in roles in `defaults.py`, and its migrations. Until Mycodo 9.0.0 is released there is one migration, changed together with the models; `tests/db/test_migration.py` checks they match.
+- `mycodo/units/`: the units and kinds of measurement that come with Mycodo, the unit each is stored in, and conversions. `mycodo/expressions.py` works out arithmetic a user types.
+- `mycodo/measurements/`: storing and reading measurement values (InfluxDB 2.x, or memory for tests), and the writer the daemon hands values to.
 - `mycodo/scripts/upgrade_install.sh`: refuses to upgrade Mycodo 8.19 and older to Mycodo 9. Those versions download master (and later the 9.x releases) and run this file from the download, so it must stay at this path, unchanged in what it does. `tests/test_refuse_upgrade.py` checks it.
 - `tests/`: the tests.
 - `tools/deploy_docs.py`: publishes the manual (the Deploy docs workflow).

@@ -58,6 +58,29 @@ jobs:
       fail-fast: false
       matrix:
         python: ['3.11', '3.13']
+    # An InfluxDB for the measurement store's tests, made for this run and thrown away after it
+    services:
+      influxdb:
+        image: influxdb:2.7
+        env:
+          DOCKER_INFLUXDB_INIT_MODE: setup
+          DOCKER_INFLUXDB_INIT_USERNAME: mycodo
+          DOCKER_INFLUXDB_INIT_PASSWORD: only-for-this-test-run
+          DOCKER_INFLUXDB_INIT_ORG: mycodo
+          DOCKER_INFLUXDB_INIT_BUCKET: mycodo
+          DOCKER_INFLUXDB_INIT_ADMIN_TOKEN: only-for-this-test-run
+        ports:
+          - 8086:8086
+        options: >-
+          --health-cmd "influx ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      MYCODO_TEST_INFLUXDB_URL: http://localhost:8086
+      MYCODO_TEST_INFLUXDB_TOKEN: only-for-this-test-run
+      MYCODO_TEST_INFLUXDB_ORG: mycodo
+      MYCODO_TEST_INFLUXDB_BUCKET: mycodo
     steps:
       - uses: actions/checkout@v7
       - name: Set up Python ${{ matrix.python }}

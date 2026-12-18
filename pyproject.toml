@@ -19,6 +19,7 @@ classifiers = [
 # Mycodo 9's dependencies are added with the code that uses them (plan milestone 1)
 dependencies = [
     "alembic>=1.16",
+    "httpx>=0.28",
     "sqlalchemy>=2.1",
 ]
 
@@ -34,6 +35,7 @@ mycodo-admin = "mycodo.admin.cli:main"
 dev = [
     "mypy>=1.13",
     "packaging>=24",
+    "pint>=0.25",
     "pytest>=8.3",
     "ruff>=0.8",
 ]
