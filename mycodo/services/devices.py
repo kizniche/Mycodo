@@ -259,6 +259,8 @@ class DeviceService:
                 if module is None:
                     raise ServiceError(f"The module {device.module} isn't installed, so its options can't be changed")
                 self._set_options(session, device, module, options, edit_code)
+            if not isinstance(enabled, _Unset | bool):
+                raise ServiceError("A device is active or not: enabled is true or false")
             activating = enabled is True and not device.enabled
             if not isinstance(enabled, _Unset):
                 device.enabled = enabled
@@ -268,7 +270,8 @@ class DeviceService:
                 if module is None:
                     raise ServiceError(f"The module {device.module} isn't installed, so the device can't be activated")
                 try:
-                    module.validate(device.options)
+                    # As they're given out: an option the module no longer has doesn't count
+                    module.validate(_declared(module, device.options))
                 except InvalidOptions as error:
                     raise InvalidOptions({"options": f"Save the device's options first: {error}"}) from None
                 missing = option_tools.missing_required(module.options, device.options)
@@ -510,10 +513,8 @@ class DeviceService:
             # Only what the module declares now is given out. An option it no longer has stays in
             # the database until the options are saved again, and is never shown: it could be a
             # password the module used to have.
-            declared = {option["id"] for option in module.options}
-            saved = {key: value for key, value in device.options.items() if key in declared}
             try:
-                options = option_tools.to_stored(module.validate(saved))
+                options = option_tools.to_stored(module.validate(_declared(module, device.options)))
                 options_valid = True
             except InvalidOptions:
                 # The saved options don't fit the module any more. The device is listed, without them.
@@ -567,6 +568,12 @@ class DeviceService:
         except UnitError:
             # A kind or unit the user removed: the values are as the module reports them
             return unit
+
+
+def _declared(module: LoadedModule, saved: Mapping[str, Any]) -> dict[str, Any]:
+    """The saved options the module still declares."""
+    declared = {option["id"] for option in module.options}
+    return {key: value for key, value in saved.items() if key in declared}
 
 
 def _owner(row: Reference) -> tuple[str, Device | Widget | Method]:

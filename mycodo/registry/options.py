@@ -223,6 +223,13 @@ def check_options(options: Any, field: str, top_level: bool = True) -> list[Prob
     return problems
 
 
+def _bad_step(step: Any, whole: bool) -> bool:
+    """A step that is a number, and one that can't be used. What isn't a number is reported elsewhere."""
+    if isinstance(step, bool) or not isinstance(step, int | float):
+        return False
+    return not step > 0 or (whole and step != int(step))
+
+
 def _check_type(option: Mapping[str, Any], option_type: str, where: str, top_level: bool) -> list[Problem]:
     problems = []
     if option_type in ("select", "multi_select"):
@@ -234,6 +241,10 @@ def _check_type(option: Mapping[str, Any], option_type: str, where: str, top_lev
     for name in ("min", "max", "step", "min_length", "max_length", "min_items", "max_items"):
         if name in option and (isinstance(option[name], bool) or not isinstance(option[name], int | float)):
             problems.append(Problem(where, f"{name} is a number"))
+    step = option.get("step")
+    if _bad_step(step, whole=option_type == "integer"):
+        whole = "a whole number " if option_type == "integer" else ""
+        problems.append(Problem(where, f"step is {whole}above 0"))
     if "pattern" in option:
         try:
             re.compile(option["pattern"])
@@ -267,7 +278,7 @@ def _field(option: Mapping[str, Any]) -> tuple[Any, Any]:
             strings["max_length"] = int(option["max_length"])
         if "pattern" in option:
             # The whole text has to match, not a part of it
-            strings["pattern"] = f"^(?:{option['pattern']})$"
+            strings["pattern"] = rf"^(?:{option['pattern']})\Z"
         if option_type == "gpio_pin":
             strings["min_length"] = 1
         annotation = Annotated[str, StringConstraints(**strings)]
@@ -340,13 +351,21 @@ def to_stored(values: BaseModel) -> dict[str, Any]:
     return values.model_dump(mode="json")
 
 
-def _shown(option: Mapping[str, Any], values: Mapping[str, Any]) -> bool:
-    """Whether an option is shown, by its show_if and the values next to it."""
-    show_if = option.get("show_if")
-    if not show_if:
-        return True
-    value = values.get(show_if["option"])
-    return value in show_if["in"] if "in" in show_if else value == show_if["equals"]
+def _shown(option: Mapping[str, Any], options: Sequence[Mapping[str, Any]], values: Mapping[str, Any]) -> bool:
+    """Whether an option is shown: its show_if holds, and the option that names is shown itself."""
+    seen: set[str] = set()
+    while True:
+        show_if = option.get("show_if")
+        if not show_if:
+            return True
+        value = values.get(show_if["option"])
+        holds = value in show_if["in"] if "in" in show_if else value == show_if["equals"]
+        other = next((found for found in options if found["id"] == show_if["option"]), None)
+        # Two options that each wait for the other are never shown
+        if not holds or other is None or option["id"] in seen:
+            return False
+        seen.add(option["id"])
+        option = other
 
 
 def _walk(
@@ -356,11 +375,12 @@ def _walk(
     for option in options:
         value = values.get(option["id"])
         path = prefix + option["id"]
-        yield path, option, value, shown and _shown(option, values)
+        option_shown = shown and _shown(option, options, values)
+        yield path, option, value, option_shown
         if option["type"] == "group_list" and isinstance(value, list):
             for index, item in enumerate(value):
                 if isinstance(item, Mapping):
-                    yield from _walk(option["options"], item, f"{path}.{index}.", shown and _shown(option, values))
+                    yield from _walk(option["options"], item, f"{path}.{index}.", option_shown)
 
 
 def references(options: Sequence[Mapping[str, Any]], values: Mapping[str, Any]) -> list[Reference]:

@@ -571,3 +571,21 @@ def test_a_widget_without_a_name_is_still_named_in_what_uses_a_device(database, 
         gauge.references.append(Reference(option="measurement", to_measurement_id=measurement_id))
     with pytest.raises(InUse, match="Chamber climate is used by a gauge widget"):
         devices.delete(sensor.id)
+
+
+@pytest.mark.parametrize("enabled", [1, "yes", "true", None, 0])
+def test_active_is_true_or_false_and_nothing_else(devices, listener, enabled):
+    with pytest.raises(ServiceError, match="true or false"):
+        devices.update(listener.id, enabled=enabled)
+    assert devices.get(listener.id).enabled is False
+
+
+def test_an_option_the_module_no_longer_has_doesnt_hold_up_activating(database, devices, listener):
+    options = listener.options | {"host": "broker.local", "topics": [{"topic": "tent/temperature"}]}
+    devices.update(listener.id, options=options)
+    with database.write() as session:
+        device = session.get(Device, listener.id)
+        device.options = device.options | {"old_password": "hunter2"}
+    # What's reported and what activating checks agree
+    assert devices.get(listener.id).options_valid is True
+    assert devices.update(listener.id, enabled=True).enabled is True

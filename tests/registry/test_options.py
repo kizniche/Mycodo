@@ -74,6 +74,9 @@ def test_these_options_are_declared_correctly():
         ),
         ([{"id": "a", "type": "group_list", "label": "x"}], "options.a.options", "list of options"),
         ([{"id": "copy", "type": "text", "label": "x"}], "options.copy", "can't have the id copy"),
+        ([{"id": "a", "type": "integer", "label": "x", "step": 0}], "options.a", "step is a whole number above 0"),
+        ([{"id": "a", "type": "integer", "label": "x", "step": 0.5}], "options.a", "step is a whole number above 0"),
+        ([{"id": "a", "type": "number", "label": "x", "step": -1}], "options.a", "step is above 0"),
         ([{"id": "json", "type": "text", "label": "x"}], "options.json", "can't have the id json"),
         ([{"id": "a", "type": ["text"], "label": "x"}], "options.a", "Unknown option type"),
         ([{"id": "a", "type": "channel", "label": "x", "types": "on_off"}], "options.a", "types is a list"),
@@ -254,7 +257,7 @@ def test_a_pattern_has_to_match_the_whole_text():
         {"id": "not_admin", "type": "text", "label": "Name", "pattern": "(?!admin)[a-z]+"},
     ])  # fmt: skip
     assert tools.validate(model, {"word": "abc", "not_admin": "kyle"}).word == "abc"
-    for given in ({"word": "ABC1abc"}, {"word": "abc1"}, {"not_admin": "admin"}):
+    for given in ({"word": "ABC1abc"}, {"word": "abc1"}, {"word": "abc\n"}, {"not_admin": "admin"}):
         with pytest.raises(InvalidOptions):
             tools.validate(model, given)
 
@@ -303,3 +306,34 @@ def test_a_list_can_be_empty_until_the_device_is_activated():
     assert tools.missing_required(SHOWN, stored) == ["sensors"]
     stored["sensors"] = [{"measurement": M1}, {"measurement": M2}]
     assert tools.missing_required(SHOWN, stored) == []
+
+
+def test_steps():
+    options = [
+        {"id": "even", "type": "integer", "label": "Even", "step": 2},
+        {"id": "fine", "type": "number", "label": "Fine", "step": 0.1},
+    ]
+    assert tools.check_options(options, "options") == []
+    model = tools.build_model("steps", options)
+    assert tools.validate(model, {"even": 4, "fine": 0.25}).even == 4
+    with pytest.raises(InvalidOptions, match="even"):
+        tools.validate(model, {"even": 3})
+
+
+def test_an_option_behind_a_hidden_option_is_hidden_too():
+    options = [
+        {"id": "mode", "type": "select", "label": "Mode", "choices": ["a", "b"], "default": "a"},
+        {"id": "only_b", "type": "text", "label": "Only b", "show_if": {"option": "mode", "equals": "b"}},
+        {"id": "deeper", "type": "text", "label": "Deeper", "required": True,
+         "show_if": {"option": "only_b", "equals": "x"}},
+        {"id": "first", "type": "text", "label": "First", "required": True,
+         "show_if": {"option": "second", "equals": "x"}},
+        {"id": "second", "type": "text", "label": "Second", "show_if": {"option": "first", "equals": "x"}},
+    ]  # fmt: skip
+    assert tools.check_options(options, "options") == []
+    # only_b still holds "x" from when the mode was b, but it's hidden now, and so is what hangs on it
+    assert tools.missing_required(options, {"mode": "a", "only_b": "x"}) == []
+    assert tools.missing_required(options, {"mode": "b", "only_b": "x"}) == ["deeper"]
+    assert tools.missing_required(options, {"mode": "b", "only_b": "y"}) == []
+    # Two options that each wait for the other are never shown, so never needed
+    assert tools.missing_required(options, {"mode": "a", "first": "x", "second": "x"}) == []
