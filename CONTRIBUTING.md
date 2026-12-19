@@ -39,9 +39,25 @@ export MYCODO_TEST_INFLUXDB_ORG=...
 export MYCODO_TEST_INFLUXDB_BUCKET=...
 ```
 
+### Installing it as a service
+
+To run Mycodo 9 the way it runs on a Raspberry Pi, install it from your checkout. This needs Debian 12 or 13 (or Raspberry Pi OS) with systemd, Python 3.11 or newer, uv, and InfluxDB 2 running:
+
+```bash
+sudo python3 -B -m mycodo.admin install --from-source .
+mycodo-admin status
+```
+
+- It builds a release in `/opt/mycodo/releases/` from `uv.lock`, creates the `mycodo` user, writes `/etc/mycodo/mycodo.toml`, and starts `mycodo-daemon.service` as that user. Settings and data are in `/var/lib/mycodo`.
+- An InfluxDB that was never set up is set up for Mycodo. For one that's in use already, give `--influxdb-token-file FILE` (a token that may create buckets and tokens) or `--influxdb-recover`, or leave it out with `--no-influxdb`. Mycodo gets its own bucket and a token for that bucket only.
+- Run the same command again after changing the code: it builds a new release beside the running one and switches to it, and puts the old one back if the daemon doesn't come up. `--new-database` starts with empty settings, which is needed when the tables changed.
+- It can be installed next to Mycodo 8, which it leaves alone.
+- `sudo mycodo-admin service restart`, `sudo journalctl -u mycodo-daemon` for its log, and `sudo mycodo-admin uninstall` (add `--purge` to remove the settings and data too).
+
 ### Layout
 
-- `mycodo/`: the Mycodo 9 package. `mycodo/admin/` is the `mycodo-admin` command.
+- `mycodo/`: the Mycodo 9 package.
+- `mycodo/admin/`: the `mycodo-admin` command. Installing (`install.py`), Mycodo's place in InfluxDB (`influxdb.py`), and `status` and `service` (`status.py`) use only Python's own library, because the first install runs them with the system's Python. Everything they do to the system goes through `system.py`, which the tests replace.
 - `mycodo/db/`: the settings database (SQLite): the tables in `models.py`, opening it in `engine.py`, the built-in roles in `defaults.py`, and its migrations. Until Mycodo 9.0.0 is released there is one migration, changed together with the models; `tests/db/test_migration.py` checks they match.
 - `mycodo/units/`: the units and kinds of measurement that come with Mycodo, the unit each is stored in, and conversions. `mycodo/expressions.py` works out arithmetic a user types.
 - `mycodo/measurements/`: storing and reading measurement values (InfluxDB 2.x, or memory for tests), and the writer the daemon hands values to.

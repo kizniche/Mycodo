@@ -1,0 +1,252 @@
+"""A stand-in system and a stand-in InfluxDB for the admin tool's tests."""
+
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+
+from mycodo.admin.system import Result, System
+
+OPERATOR_PERMISSIONS = "[read:authorizations write:authorizations read:buckets write:buckets read:orgs write:orgs]"
+
+
+class FakeSystem(System):
+    """A System that works in a folder and records the commands it's asked to run."""
+
+    def __init__(self, root: Path) -> None:
+        super().__init__(root)
+        self.commands: list[list[str]] = []
+        self.environments: list[dict[str, str]] = []
+        self.owned: dict[str, tuple[str, str, int]] = {}
+        self.root_user = True
+        self.users = {"root": {"root"}}
+        self.groups = {"gpio", "i2c", "spi", "dialout", "video"}
+        self.programs = {"systemctl", "influxd"}
+        self.active = False
+        # What a command answers, by the words it starts with
+        self.answers: dict[str, Result] = {}
+        # Called with the words and the environment of each command, for the ones that have to do something
+        self.effects = []
+
+    def is_root(self) -> bool:
+        return self.root_user
+
+    def which(self, program):
+        return f"/usr/bin/{program}" if program in self.programs else None
+
+    def run(self, command, *, user=None, env=None, check=True, secret=False):
+        from mycodo.admin.system import AdminError
+
+        words = [str(word) for word in command]
+        self.commands.append(([f"as:{user}"] if user else []) + words)
+        self.environments.append(dict(env or {}))
+        for effect in self.effects:
+            effect(words, dict(env or {}))
+        line = " ".join(words)
+        result = Result(0, "", "")
+        for start, answer in self.answers.items():
+            if line.startswith(start):
+                result = answer
+        if words[:2] == ["systemctl", "start"] and result.ok:
+            self.active = True
+        if words[:2] == ["systemctl", "stop"] or words[:3] == ["systemctl", "disable", "--now"]:
+            self.active = False
+        if words[:2] == ["systemctl", "is-active"]:
+            result = Result(0 if self.active else 3, "active" if self.active else "inactive", "")
+        if words[0] == "useradd":
+            self.users[words[-1]] = {words[-1]}
+        if words[0] == "usermod":
+            self.users[words[-1]] |= set(words[words.index("--groups") + 1].split(","))
+        if check and not result.ok:
+            shown = " ".join(words[:4]) + (f" (as {user})" if user else "")
+            raise AdminError(f"{shown} failed" + ("" if secret else f":\n{result.err}"))
+        return result
+
+    def ran(self, start: str) -> list[str]:
+        """The commands that were run and start with these words."""
+        return [" ".join(words) for words in self.commands if " ".join(words).startswith(start)]
+
+    def user_exists(self, name):
+        return name in self.users
+
+    def group_exists(self, name):
+        return name in self.groups
+
+    def groups_of(self, user):
+        return set(self.users[user])
+
+    def owner(self, path):
+        return "influxdb"
+
+    def own(self, path, user, group, mode):
+        self.owned[str(path.relative_to(self.root).as_posix())] = (user, group, mode)
+        path.chmod(mode | 0o600)
+
+    def free_space(self, path):
+        return 5 * 2**30
+
+
+@pytest.fixture
+def system(tmp_path):
+    return FakeSystem(tmp_path / "system")
+
+
+class FakeInfluxDB:
+    """Enough of InfluxDB 2's API to be set up, and to hand out buckets and tokens."""
+
+    def __init__(self) -> None:
+        self.orgs: dict[str, str] = {}
+        self.buckets: dict[str, dict[str, str]] = {}
+        # token -> what it is
+        self.tokens: dict[str, dict] = {}
+        self.requests: list[str] = []
+        self.up = True
+        # An InfluxDB 1 has no setup to ask about
+        self.version_1 = False
+        self.refuse_deleting = False
+        self._ids = 0
+        handler = self._handler()
+        self._server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        self.url = f"http://127.0.0.1:{self._server.server_address[1]}"
+        threading.Thread(target=self._server.serve_forever, daemon=True).start()
+
+    def close(self) -> None:
+        self._server.shutdown()
+        self._server.server_close()
+
+    def new_id(self) -> str:
+        self._ids += 1
+        return f"{self._ids:016x}"
+
+    def add_operator(self, description="someone's Token") -> tuple[str, str]:
+        """A token that can do everything, as its ID and the token."""
+        token_id, token = self.new_id(), f"operator{self._ids:02d}" + "A" * 76 + "=="
+        self.tokens[token] = {"id": token_id, "description": description, "operator": True}
+        return token_id, token
+
+    def set_up_by_someone_else(self, bucket="mycodo_db") -> str:
+        """As Mycodo 8 leaves it: the org mycodo and the bucket mycodo_db. Returns the operator token."""
+        self.orgs["mycodo"] = self.new_id()
+        self.buckets[bucket] = {"id": self.new_id(), "orgID": self.orgs["mycodo"]}
+        return self.add_operator()[1]
+
+    def _handler(self):
+        database = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *arguments):
+                pass
+
+            def answer(self, status, body=None):
+                data = json.dumps(body).encode() if body is not None else b""
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def handle_one(self, method):
+                url = urlsplit(self.path)
+                query = {key: values[0] for key, values in parse_qs(url.query).items()}
+                length = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(length)) if length else None
+                database.requests.append(f"{method} {url.path}")
+                if not database.up:
+                    return self.answer(503, {"message": "starting"})
+                if url.path == "/health":
+                    return self.answer(200, {"status": "pass"})
+                if url.path == "/api/v2/setup":
+                    if database.version_1:
+                        return self.answer(404, "404 page not found")
+                    if method == "GET":
+                        return self.answer(200, {"allowed": not database.orgs})
+                    if database.orgs:
+                        return self.answer(422, {"message": "onboarding has already been completed"})
+                    org_id, bucket_id = database.new_id(), database.new_id()
+                    database.orgs[body["org"]] = org_id
+                    database.buckets[body["bucket"]] = {"id": bucket_id, "orgID": org_id}
+                    _, token = database.add_operator(f"{body['username']}'s Token")
+                    return self.answer(
+                        201,
+                        {
+                            "auth": {"token": token},
+                            "org": {"id": org_id, "name": body["org"]},
+                            "bucket": {"id": bucket_id, "name": body["bucket"]},
+                        },
+                    )
+                token = (self.headers.get("Authorization") or "").removeprefix("Token ")
+                if not database.tokens.get(token, {}).get("operator"):
+                    return self.answer(401 if token not in database.tokens else 403, {"message": "unauthorized"})
+                if url.path == "/api/v2/orgs" and method == "GET":
+                    found = [{"id": i, "name": n} for n, i in database.orgs.items() if n == query.get("org", n)]
+                    return self.answer(200, {"orgs": found})
+                if url.path == "/api/v2/orgs" and method == "POST":
+                    database.orgs[body["name"]] = database.new_id()
+                    return self.answer(201, {"id": database.orgs[body["name"]], "name": body["name"]})
+                if url.path == "/api/v2/buckets" and method == "GET":
+                    found = [
+                        {"id": bucket["id"], "name": name}
+                        for name, bucket in database.buckets.items()
+                        if bucket["orgID"] == query["orgID"]
+                    ]
+                    return self.answer(200, {"buckets": found})
+                if url.path == "/api/v2/buckets" and method == "POST":
+                    database.buckets[body["name"]] = {"id": database.new_id(), "orgID": body["orgID"]}
+                    return self.answer(201, {"id": database.buckets[body["name"]]["id"], "name": body["name"]})
+                if url.path == "/api/v2/authorizations" and method == "POST":
+                    made = "bucket" + database.new_id() + "B" * 60 + "=="
+                    database.tokens[made] = {
+                        "id": database.new_id(),
+                        "description": body["description"],
+                        "permissions": body["permissions"],
+                    }
+                    return self.answer(201, {"id": database.tokens[made]["id"], "token": made})
+                if url.path.startswith("/api/v2/authorizations/") and method == "DELETE":
+                    if database.refuse_deleting:
+                        return self.answer(500, {"message": "internal error"})
+                    wanted = url.path.rsplit("/", 1)[1]
+                    for known, about in list(database.tokens.items()):
+                        if about["id"] == wanted:
+                            del database.tokens[known]
+                            return self.answer(204)
+                    return self.answer(404, {"message": "authorization not found"})
+                return self.answer(404, {"message": "not found"})
+
+            def do_GET(self):
+                self.handle_one("GET")
+
+            def do_POST(self):
+                self.handle_one("POST")
+
+            def do_DELETE(self):
+                self.handle_one("DELETE")
+
+        return Handler
+
+    def recovery_table(self, newest_first=False) -> str:
+        """What ``influxd recovery auth list`` and ``create-operator`` print: every operator token.
+
+        The newest is last, unless the system's clock once ran ahead: InfluxDB's IDs follow the clock.
+        """
+        lines = [
+            'ts=2026-12-19T16:08:34.6Z lvl=info msg="Resources opened" log_id=17 system=bolt-kvstore path=/x.bolt',
+            "ID\t\t\tUser Name\tUser ID\t\t\tDescription\t\t\tToken\t\t\t\t\tPermissions",
+        ]
+        for token, about in self.tokens.items():
+            if about.get("operator"):
+                lines.append(
+                    f"{about['id']}\tsomeone\t\t00000000000000aa\t{about['description']}\t{token}\t{OPERATOR_PERMISSIONS}"
+                )
+        if newest_first:
+            lines[2:] = reversed(lines[2:])
+        return "\n".join(lines) + "\n"
+
+
+@pytest.fixture
+def influx():
+    database = FakeInfluxDB()
+    yield database
+    database.close()
