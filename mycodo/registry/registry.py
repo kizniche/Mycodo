@@ -49,7 +49,10 @@ class Registry:
             return self._add(load_file(path, self.units, source), str(path))
         except ModuleLoadError as error:
             self.problems[error.where] = error.problems
-            return None
+        except Exception as error:
+            # Never expected, and never a reason for the other modules not to load
+            self.problems[str(path)] = [Problem("file", f"It can't be loaded: {type(error).__name__}: {error}")]
+        return None
 
     def add_entry_points(self) -> None:
         """Modules of installed Python packages, each registered as an entry point in the mycodo.modules group."""
@@ -60,7 +63,7 @@ class Registry:
                 self._add(from_namespace(namespace, self.units, "package", where), where)
             except ModuleLoadError as error:
                 self.problems[error.where] = error.problems
-            except Exception as error:
+            except (Exception, SystemExit) as error:
                 message = f"It fails when it's loaded: {type(error).__name__}: {error}"
                 self.problems[where] = [Problem("package", message)]
 

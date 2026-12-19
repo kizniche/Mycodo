@@ -102,7 +102,8 @@ def load_file(path: Path, units: Units, source: str = "custom") -> LoadedModule:
     except SyntaxError as error:
         sys.modules.pop(name, None)
         raise ModuleLoadError(where, [Problem("file", f"Line {error.lineno}: {error.msg}")]) from None
-    except Exception as error:
+    except (Exception, SystemExit) as error:
+        # SystemExit too: a file that calls sys.exit() must not end Mycodo
         sys.modules.pop(name, None)
         problem = Problem("file", f"The file fails when it's loaded: {type(error).__name__}: {error}")
         raise ModuleLoadError(where, [problem]) from None
@@ -117,7 +118,11 @@ def from_namespace(
         problem = Problem("MODULE", "The file has no MODULE = {...}, the module's declaration")
         raise ModuleLoadError(where, [problem])
     declaration = namespace.MODULE
-    problems = check_declaration(declaration, units)
+    try:
+        problems = check_declaration(declaration, units)
+    except Exception as error:
+        # A value the check didn't expect. Whatever it is, it's this file's problem and no other's.
+        problems = [Problem("MODULE", f"The declaration can't be checked: {type(error).__name__}: {error}")]
     if problems:
         raise ModuleLoadError(where, problems)
     kind = declaration["kind"]
@@ -127,6 +132,8 @@ def from_namespace(
         for value in vars(namespace).values()
         if inspect.isclass(value) and issubclass(value, base) and value.__module__ == namespace.__name__
     ]
+    # A class the file's other classes build on isn't the module: the one that builds on it is
+    classes = [cls for cls in classes if not any(other is not cls and issubclass(other, cls) for other in classes)]
     if len(classes) != 1:
         found = "none" if not classes else ", ".join(cls.__name__ for cls in classes)
         problem = Problem("class", f"The file needs one class that subclasses {base.__name__}. Found: {found}")
@@ -175,7 +182,9 @@ def _check_class(cls: type[Module], base: type[Module], declaration: Mapping[str
     elif not _has(cls, base, "run"):
         problems.append(Problem("class", f"{name} needs a run() method, which does what the Action is for"))
     for command in declaration.get("commands", []):
-        if not callable(getattr(cls, command["id"], None)):
+        own = getattr(cls, command["id"], None)
+        # Its own method: sleep and store are there for every module, and aren't commands
+        if not callable(own) or own is getattr(base, command["id"], None):
             problems.append(
                 Problem(f"commands.{command['id']}", f"{name} needs a method named {command['id']} for this command")
             )

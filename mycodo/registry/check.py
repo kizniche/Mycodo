@@ -39,6 +39,8 @@ def check_declaration(declaration: Any, units: Units) -> list[Problem]:
     def problem(field: str, message: str) -> None:
         problems.append(Problem(field, message))
 
+    if not all(isinstance(key, str) for key in declaration):
+        return [Problem("MODULE", "MODULE's field names are text")]
     for unknown in sorted(set(declaration) - _COMMON - _BY_KIND[kind]):
         problem(unknown, f"A module of kind {kind} has no field with this name. Is it misspelled?")
     module_id = declaration.get("id")
@@ -52,7 +54,7 @@ def check_declaration(declaration: Any, units: Units) -> list[Problem]:
     if not isinstance(declaration.get("links", {}), Mapping):
         problem("links", "links is a dict, such as {'datasheet': 'https://...'}")
     interfaces = declaration.get("interfaces", [])
-    if not isinstance(interfaces, list) or not set(interfaces) <= INTERFACES:
+    if not _texts(interfaces) or not set(interfaces) <= INTERFACES:
         problem("interfaces", f"interfaces is a list that can hold: {', '.join(sorted(INTERFACES))}")
     dependencies = declaration.get("dependencies", [])
     if not isinstance(dependencies, list) or not all(
@@ -92,21 +94,29 @@ def check_declaration(declaration: Any, units: Units) -> list[Problem]:
         problems += _check_measurements(declaration.get("measurements", []), units)
     else:
         applies_to = declaration.get("applies_to")
-        if not isinstance(applies_to, list) or not applies_to or not set(applies_to) <= ACTION_PARENTS:
+        if not _texts(applies_to) or not applies_to or not set(applies_to) <= ACTION_PARENTS:
             problem("applies_to", "applies_to lists what the Action can be added to: 'function', 'input' or both")
     return problems
 
 
+def _texts(value: Any) -> bool:
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
 def _check_defaults(options: list[Mapping[str, Any]], field: str) -> list[Problem]:
-    """The defaults have to be values the options themselves accept."""
+    """The defaults have to be values the options themselves accept, also inside the items of a group_list."""
+    problems = []
     try:
         validate(build_model("defaults", options), {})
     except InvalidOptions as error:
-        return [Problem(f"{field}.{path}", f"The default isn't a value this option accepts: {message}")
-                for path, message in error.errors.items()]  # fmt: skip
+        problems += [Problem(f"{field}.{path}", f"The default isn't a value this option accepts: {message}")
+                     for path, message in error.errors.items()]  # fmt: skip
     except Exception as error:  # a declaration pydantic can't make a model from
         return [Problem(field, f"These options can't be used: {error}")]
-    return []
+    for option in options:
+        if option["type"] == "group_list":
+            problems += _check_defaults(option["options"], f"{field}.{option['id']}.options")
+    return problems
 
 
 def _check_commands(commands: Any) -> list[Problem]:
@@ -174,12 +184,25 @@ def _check_measurements(
             numbers.add(number)
             if channels is not None and number not in channels:
                 problems.append(Problem(where, f"There is no channel {number} in channels"))
+        known = True
         for field, lookup, listing in (("kind", units.kind, "kinds"), ("unit", units.unit, "units")):
+            given = measurement.get(field)
             try:
-                lookup(measurement.get(field) or "")
+                if not isinstance(given, str):
+                    raise UnitError
+                lookup(given)
             except UnitError:
-                given = measurement.get(field)
+                known = False
                 problems.append(Problem(where, f"Unknown {field} {given!r}. The {listing} are listed in the manual"))
+        if known:
+            # Temperature in percent is a mistake. A kind without a dimension takes any unit.
+            kind = units.kind(measurement["kind"])
+            dimension = units.dimensions.get(kind.dimension or "")
+            if dimension is not None and not units.convertible(measurement["unit"], dimension.storage_unit):
+                problems.append(
+                    Problem(where, f"{measurement['kind']} isn't measured in {measurement['unit']}. Its units: "
+                                   f"{', '.join(dimension.units)}")  # fmt: skip
+                )
         if set(measurement) - {"channel", "kind", "unit", "name", "enabled"}:
             problems.append(Problem(where, "A measurement has a channel, a kind, a unit, and optionally name, enabled"))
     return problems

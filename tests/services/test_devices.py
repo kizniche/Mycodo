@@ -377,3 +377,197 @@ def test_options_saved_by_an_older_module_are_converted_at_start(database, devic
         assert session.get(Device, broken_id).options["target_value"] == "warm"
     # Nothing to do the second time, apart from the one that still can't be converted
     assert set(devices.upgrade_options()) == {broken_id}
+
+
+LISTENER = '''
+from mycodo.module import Input
+
+MODULE = {
+    "kind": "input",
+    "id": "test_listener",
+    "name": "Test listener",
+    "listens": True,
+    "measurements": [{"channel": 0, "kind": "temperature", "unit": "celsius"}],
+    "options": [
+        {"id": "interface", "type": "select", "label": "Interface", "choices": ["mqtt", "serial"], "default": "mqtt"},
+        {"id": "host", "type": "text", "label": "Host", "required": True,
+         "show_if": {"option": "interface", "equals": "mqtt"}},
+        {"id": "port", "type": "text", "label": "Port", "required": True,
+         "show_if": {"option": "interface", "equals": "serial"}},
+        {"id": "password", "type": "secret", "label": "Password"},
+        {"id": "low", "type": "number", "label": "Low"},
+        {"id": "high", "type": "number", "label": "High"},
+        {"id": "topics", "type": "group_list", "label": "Topics", "min_items": 1, "options": [
+            {"id": "topic", "type": "text", "label": "Topic", "required": True},
+        ]},
+    ],
+}
+
+
+class Listener(Input):
+    def listen(self):
+        pass
+'''
+
+# The same, with a check that forgets options can be unset
+CARELESS = LISTENER.replace("test_listener", "test_careless") + '''
+    @classmethod
+    def validate(cls, options):
+        if options.low >= options.high:
+            raise ValueError("low has to be below high")
+'''
+
+
+@pytest.fixture
+def listener(devices, registry, write_module):
+    registry.add_file(write_module(LISTENER, "listener.py"))
+    registry.add_file(write_module(CARELESS, "careless.py"))
+    assert registry.problems == {}
+    return devices.add("input", "test_listener")
+
+
+def test_a_listening_input_has_no_period(listener):
+    assert listener.period is None
+
+
+def test_a_required_option_that_isnt_shown_doesnt_hold_up_activating(devices, listener):
+    with pytest.raises(Incomplete) as error:
+        devices.update(listener.id, enabled=True)
+    # Not port: it's for the serial interface, and this device uses MQTT
+    assert error.value.missing == ["host", "topics"]
+    options = listener.options | {"host": "broker.local", "topics": [{"topic": "tent/temperature"}]}
+    assert devices.update(listener.id, enabled=True, options=options).enabled is True
+    with pytest.raises(Incomplete) as error:
+        devices.update(listener.id, options=options | {"interface": "serial"})
+    assert error.value.missing == ["port"]
+
+
+def test_a_list_can_be_empty_until_activating_and_its_items_are_checked_then(devices, listener):
+    assert listener.options["topics"] == []
+    options = listener.options | {"host": "broker.local", "topics": [{}]}
+    devices.update(listener.id, options=options)
+    with pytest.raises(Incomplete) as error:
+        devices.update(listener.id, enabled=True)
+    assert error.value.missing == ["topics.0.topic"]
+
+
+def test_a_page_can_tell_a_saved_password_from_none(devices, listener):
+    assert listener.saved_secrets == ()
+    saved = devices.update(listener.id, options=listener.options | {"password": "hunter2"})
+    assert (saved.options["password"], saved.saved_secrets) == (None, ("password",))
+    assert devices.get(listener.id, secrets=True).saved_secrets == ("password",)
+    cleared = devices.update(listener.id, options=listener.options | {"password": ""})
+    assert cleared.saved_secrets == ()
+
+
+@pytest.mark.parametrize("options", ["none", ["a"], {"topics": "tent/temperature"}, {"topics": ["tent/temperature"]}])
+def test_options_of_the_wrong_shape_are_invalid_options_not_a_crash(devices, listener, options):
+    with pytest.raises(InvalidOptions):
+        devices.update(listener.id, options=options)
+
+
+def test_a_mistake_in_a_modules_own_check_is_reported_as_the_modules(devices, listener):
+    with pytest.raises(InvalidOptions, match="The module's check of the options failed: TypeError"):
+        devices.add("input", "test_careless")
+    assert [device.module for device in devices.all()] == ["test_listener"]
+    with pytest.raises(InvalidOptions, match="ValueError: low has to be below high"):
+        devices.add("input", "test_careless", options={"low": 5, "high": 1})
+    assert devices.add("input", "test_careless", options={"low": 1, "high": 5}).options["high"] == 5
+
+
+def test_an_option_the_module_no_longer_has_isnt_given_out(database, devices, listener):
+    # The module's file was changed: its password used to be called old_password
+    with database.write() as session:
+        device = session.get(Device, listener.id)
+        device.options = device.options | {"old_password": "hunter2", "password": "new"}
+    for found in (devices.get(listener.id), devices.all()[0], devices.get(listener.id, secrets=True)):
+        assert "old_password" not in found.options
+        assert found.options_valid is True
+    assert devices.get(listener.id).options["password"] is None
+    # Saving the options again drops what the module doesn't have
+    devices.update(listener.id, options=devices.get(listener.id).options)
+    with database.read() as session:
+        assert "old_password" not in session.get(Device, listener.id).options
+        assert session.get(Device, listener.id).options["password"] == "new"
+
+
+def test_saved_options_that_dont_fit_the_module_dont_break_the_list(database, devices, listener):
+    other = devices.add("input", "test_sensor", name="Fine")
+    # The module's file was changed: topics used to be one text
+    with database.write() as session:
+        device = session.get(Device, listener.id)
+        device.options = device.options | {"topics": "tent/temperature", "password": "hunter2"}
+    listed = {device.name: device for device in devices.all()}
+    assert listed["Fine"].options_valid is True
+    broken = listed["Test listener"]
+    assert (broken.options, broken.options_valid, broken.saved_secrets) == ({}, False, ())
+    assert devices.get(listener.id) == broken
+    with pytest.raises(InvalidOptions, match="Save the device's options first"):
+        devices.update(listener.id, enabled=True)
+    assert devices.used_by(other.id) == []
+    # Saving options that fit puts it right, and keeps the password
+    fixed = devices.update(listener.id, options={"host": "broker.local", "topics": [{"topic": "tent/temperature"}]})
+    assert (fixed.options_valid, fixed.saved_secrets) == (True, ("password",))
+    assert devices.update(listener.id, enabled=True).enabled is True
+
+
+def test_an_active_device_whose_module_is_gone_can_still_be_renamed(database, registry, chamber):
+    from mycodo.registry import Registry
+
+    sensor = chamber[0]
+    DeviceService(database, registry).update(sensor.id, enabled=True, options=sensor.options | {"city": "Austin"})
+    without_modules = DeviceService(database, Registry())
+    renamed = without_modules.update(sensor.id, name="Old sensor", period=60)
+    assert (renamed.name, renamed.period, renamed.enabled, renamed.options_valid) == ("Old sensor", 60, True, False)
+    assert without_modules.update(sensor.id, enabled=False).enabled is False
+    with pytest.raises(ServiceError, match="isn't installed"):
+        without_modules.update(sensor.id, enabled=True)
+
+
+def test_names_and_periods_that_arent_ones(devices):
+    assert devices.add("input", "test_sensor", name="   ").name == "Test sensor"
+    sensor = devices.add("input", "test_sensor", name="  Tent ")
+    assert sensor.name == "Tent"
+    for bad in ({"period": float("nan")}, {"period": float("inf")}, {"start_offset": float("nan")}):
+        with pytest.raises(ServiceError):
+            devices.update(sensor.id, **bad)
+
+
+def test_options_saved_by_a_newer_module_are_reported(database, devices, chamber):
+    regulator = chamber[2]
+    with database.write() as session:
+        session.get(Device, regulator.id).module_options_version = 7
+    results = devices.upgrade_options()
+    assert "saved by version 7 of the module, which is newer than the installed version 2" in results[regulator.id]
+    assert devices.get(regulator.id).options_version == 7
+
+
+def test_one_device_that_cant_be_converted_doesnt_undo_the_others(database, devices, chamber):
+    sensor, _, regulator = chamber
+    with database.write() as session:
+        for name, target in (("First", 30), ("Broken", "warm"), ("Last", 40)):
+            session.add(Device(
+                kind="function", module="test_regulator", name=name, module_options_version=1,
+                options={"target_value": target, "measurement": {"measurement": sensor.measurements[0].id}},
+            ))  # fmt: skip
+    results = devices.upgrade_options()
+    by_name = {device.name: device for device in devices.all("function")}
+    assert results[by_name["First"].id] is None and results[by_name["Last"].id] is None
+    assert (by_name["First"].options["setpoint"], by_name["Last"].options["setpoint"]) == (30, 40)
+    assert (by_name["First"].options_version, by_name["Broken"].options_version) == (2, 1)
+    assert results[by_name["Broken"].id] is not None
+    # The converted ones kept the measurement they use
+    assert ("First", "measurement") in references(database) and ("Last", "measurement") in references(database)
+
+
+def test_a_widget_without_a_name_is_still_named_in_what_uses_a_device(database, devices, chamber):
+    sensor, _, regulator = chamber
+    devices.delete(regulator.id)
+    measurement_id = sensor.measurements[0].id
+    with database.write() as session:
+        gauge = Widget(module="gauge", width=4, height=4, options={"measurement": {"measurement": measurement_id}})
+        session.add(Dashboard(name="Chamber", widgets=[gauge]))
+        session.flush()
+        gauge.references.append(Reference(option="measurement", to_measurement_id=measurement_id))
+    with pytest.raises(InUse, match="Chamber climate is used by a gauge widget"):
+        devices.delete(sensor.id)

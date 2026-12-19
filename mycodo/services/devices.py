@@ -5,6 +5,7 @@ Every rule about devices is here once. Sessions stay inside: callers get plain o
 """
 
 import copy
+import math
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -16,7 +17,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from mycodo.db import Channel, Database, Device, DeviceKind, LogLevel, Measurement, Method, Reference, Widget
-from mycodo.module import ModuleError
+from mycodo.module import Function, ModuleError
 from mycodo.registry import InvalidOptions, LoadedModule, Registry, UnknownModule
 from mycodo.registry import options as option_tools
 from mycodo.units import UnitError
@@ -100,7 +101,14 @@ class DeviceInfo:
     period: float | None
     start_offset: float | None
     log_level: str
+    # What the module declares now, with its defaults for what was never saved. Passwords and
+    # keys are None unless they were asked for.
     options: dict[str, Any]
+    # False when the saved options don't fit the module any more (the module file was changed
+    # without converting them): the device needs its options saved again before it can run
+    options_valid: bool
+    # The paths of the passwords and keys that have a saved value, so a page can say "saved"
+    saved_secrets: tuple[str, ...]
     options_version: int
     channels: tuple[ChannelInfo, ...]
     measurements: tuple[MeasurementInfo, ...]
@@ -174,7 +182,7 @@ class DeviceService:
                 kind=kind,
                 module=module.id,
                 module_options_version=module.options_version,
-                name=name or module.name,
+                name=(name or "").strip() or module.name,
                 parent_id=parent_id,
                 position=position or 0,
                 period=_default_period(module),
@@ -233,11 +241,11 @@ class DeviceService:
                     raise ServiceError("A device needs a name")
                 device.name = name.strip()
             if not isinstance(period, _Unset):
-                if period is not None and period <= 0:
+                if period is not None and not (math.isfinite(period) and period > 0):
                     raise ServiceError("The period is a number of seconds above 0")
                 device.period = period
             if not isinstance(start_offset, _Unset):
-                if start_offset is not None and start_offset < 0:
+                if start_offset is not None and not (math.isfinite(start_offset) and start_offset >= 0):
                     raise ServiceError("The start offset can't be below 0")
                 device.start_offset = start_offset
             if not isinstance(log_level, _Unset):
@@ -251,11 +259,18 @@ class DeviceService:
                 if module is None:
                     raise ServiceError(f"The module {device.module} isn't installed, so its options can't be changed")
                 self._set_options(session, device, module, options, edit_code)
+            activating = enabled is True and not device.enabled
             if not isinstance(enabled, _Unset):
                 device.enabled = enabled
-            if device.enabled:
+            # Checked when it's activated and when an active device's options change. Renaming an
+            # active device whose module is gone is still possible.
+            if device.enabled and (activating or not isinstance(options, _Unset)):
                 if module is None:
                     raise ServiceError(f"The module {device.module} isn't installed, so the device can't be activated")
+                try:
+                    module.validate(device.options)
+                except InvalidOptions as error:
+                    raise InvalidOptions({"options": f"Save the device's options first: {error}"}) from None
                 missing = option_tools.missing_required(module.options, device.options)
                 if missing:
                     raise Incomplete(missing)
@@ -289,16 +304,27 @@ class DeviceService:
         """
         results: dict[str, str | None] = {}
         with self._database.write() as session:
-            for device in session.scalars(select(Device)):
+            for device in session.scalars(select(Device)).all():
                 module = self._registry.find(device.kind, device.module)
-                if module is None or device.module_options_version >= module.options_version:
+                saved_by = device.module_options_version
+                if module is None or saved_by == module.options_version:
+                    continue
+                if saved_by > module.options_version:
+                    results[device.id] = (
+                        f"Its options were saved by version {saved_by} of the module, which is newer than "
+                        f"the installed version {module.options_version}"
+                    )
                     continue
                 try:
-                    upgraded = module.cls.upgrade_options(device.module_options_version, copy.deepcopy(device.options))
-                    self._set_options(session, device, module, upgraded, edit_code=True, keep_secrets=False)
-                    device.module_options_version = module.options_version
+                    # On its own, so one device that can't be saved doesn't undo the others
+                    with session.begin_nested():
+                        upgraded = module.cls.upgrade_options(saved_by, copy.deepcopy(device.options))
+                        self._set_options(session, device, module, upgraded, edit_code=True, keep_secrets=False)
+                        device.module_options_version = module.options_version
+                        session.flush()
                     results[device.id] = None
                 except Exception as error:
+                    session.refresh(device)
                     device.enabled = False
                     results[device.id] = f"{type(error).__name__}: {error}"
         return results
@@ -326,23 +352,33 @@ class DeviceService:
         keep_secrets: bool = True,
     ) -> None:
         """Check options against the module and what they refer to, save them, and rewrite the index of their uses."""
-        values = copy.deepcopy(dict(values))
         before = device.options or {}
+        if not isinstance(values, Mapping):
+            raise InvalidOptions({"options": "The options are given by name"})
+        values = copy.deepcopy(dict(values))
         if keep_secrets:
-            for path in option_tools.paths_of_type(module.options, values, "secret"):
-                if option_tools.get_path(values, path) is None and _has_path(before, path):
-                    option_tools.set_path(values, path, option_tools.get_path(before, path))
+            # A password or key that wasn't sent back keeps its saved value. They are only at the
+            # top level: the declaration check refuses one inside a group_list.
+            for declared in module.options:
+                if declared["type"] == "secret" and values.get(declared["id"]) is None:
+                    values[declared["id"]] = before.get(declared["id"])
         validated = module.validate(values)
         try:
             module.cls.validate(validated)
         except ModuleError as error:
             raise InvalidOptions({"options": str(error)}) from None
+        except Exception as error:
+            # A mistake in the module's own check: the module's problem, said as one
+            message = f"The module's check of the options failed: {type(error).__name__}: {error}"
+            raise InvalidOptions({"options": message}) from None
         stored = option_tools.to_stored(validated)
         if not edit_code:
             defaults = option_tools.to_stored(module.validate({}))
-            for path in option_tools.paths_of_type(module.options, stored, "code"):
-                unchanged = _value(before, path, _value(defaults, path, None))
-                if option_tools.get_path(stored, path) != unchanged:
+            for declared in module.options:
+                if declared["type"] != "code":
+                    continue
+                unchanged = before.get(declared["id"], defaults[declared["id"]])
+                if stored[declared["id"]] != unchanged:
                     raise NotAllowed("Changing Python code needs the permission to edit code")
         found = option_tools.references(module.options, stored)
         errors = {}
@@ -427,7 +463,9 @@ class DeviceService:
                 )
                 if value is not None
             )
-            uses.append(Use(owner_kind, owner.id, owner.name, row.option, target, target_id))
+            # A widget can have no name of its own
+            name = owner.name or f"a {getattr(owner, 'module', owner_kind)} {owner_kind}"
+            uses.append(Use(owner_kind, owner.id, name, row.option, target, target_id))
         return uses
 
     def _clear(self, session: Session, uses: list[Use]) -> None:
@@ -465,14 +503,26 @@ class DeviceService:
 
     def _info(self, device: Device, secrets: bool) -> DeviceInfo:
         module = self._registry.find(device.kind, device.module)
-        options = copy.deepcopy(device.options)
-        if not secrets:
-            if module is None:
-                # Which options are passwords isn't known without the module
+        options: dict[str, Any] = {}
+        options_valid = False
+        saved_secrets: list[str] = []
+        if module is not None:
+            # Only what the module declares now is given out. An option it no longer has stays in
+            # the database until the options are saved again, and is never shown: it could be a
+            # password the module used to have.
+            declared = {option["id"] for option in module.options}
+            saved = {key: value for key, value in device.options.items() if key in declared}
+            try:
+                options = option_tools.to_stored(module.validate(saved))
+                options_valid = True
+            except InvalidOptions:
+                # The saved options don't fit the module any more. The device is listed, without them.
                 options = {}
-            else:
-                for path in option_tools.paths_of_type(module.options, options, "secret"):
-                    option_tools.set_path(options, path, None)
+            for option in module.options:
+                if option["type"] == "secret" and options.get(option["id"]):
+                    saved_secrets.append(option["id"])
+                    if not secrets:
+                        options[option["id"]] = None
         numbers = {channel.id: channel.number for channel in device.channels}
         return DeviceInfo(
             id=device.id,
@@ -487,6 +537,8 @@ class DeviceService:
             start_offset=device.start_offset,
             log_level=device.log_level,
             options=options,
+            options_valid=options_valid,
+            saved_secrets=tuple(saved_secrets),
             options_version=device.module_options_version,
             channels=tuple(
                 ChannelInfo(channel.id, channel.number, channel.name, copy.deepcopy(channel.options))
@@ -534,24 +586,9 @@ def _default_period(module: LoadedModule) -> float | None:
         return float(declared)
     if module.kind == DeviceKind.INPUT and not module.declaration.get("listens", False):
         return 15.0
-    if module.kind == DeviceKind.FUNCTION and "run" in vars(module.cls):
+    if module.kind == DeviceKind.FUNCTION and getattr(module.cls, "run", None) is not Function.run:
         return 60.0
     return None
-
-
-def _has_path(values: Mapping[str, Any], path: str) -> bool:
-    try:
-        return option_tools.get_path(values, path) is not None
-    except (KeyError, IndexError, AttributeError, TypeError):
-        return False
-
-
-def _value(values: Mapping[str, Any], path: str, default: Any) -> Any:
-    try:
-        found = option_tools.get_path(values, path)
-    except (KeyError, IndexError, AttributeError, TypeError):
-        return default
-    return default if found is None else found
 
 
 def _list_position(use: Use) -> tuple[str, int]:

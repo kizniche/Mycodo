@@ -37,7 +37,7 @@ OPTIONS = [
         "options": [
             {"id": "sensor", "type": "measurement", "label": "Sensor", "required": True},
             {"id": "above", "type": "number", "label": "Above", "default": 0},
-            {"id": "token", "type": "secret", "label": "Token"},
+            {"id": "note", "type": "text", "label": "Note"},
         ],
     },
 ]
@@ -73,6 +73,34 @@ def test_these_options_are_declared_correctly():
             "inside another",
         ),
         ([{"id": "a", "type": "group_list", "label": "x"}], "options.a.options", "list of options"),
+        ([{"id": "copy", "type": "text", "label": "x"}], "options.copy", "can't have the id copy"),
+        ([{"id": "json", "type": "text", "label": "x"}], "options.json", "can't have the id json"),
+        ([{"id": "a", "type": ["text"], "label": "x"}], "options.a", "Unknown option type"),
+        ([{"id": "a", "type": "channel", "label": "x", "types": "on_off"}], "options.a", "types is a list"),
+        ([{"id": "a", "type": "channel", "label": "x", "types": [["on_off"]]}], "options.a", "types is a list"),
+        ([{"id": ["a"], "type": "text", "label": "x", "show_if": {"option": "b"}}], "options[0]", "lowercase"),
+        (
+            [{"id": "a", "type": "text", "label": "x"},
+             {"id": "b", "type": "text", "label": "y", "show_if": {"option": "a", "is": "x"}}],
+            "options[1].show_if",
+            "'equals': value",
+        ),
+        (
+            [{"id": "a", "type": "text", "label": "x"},
+             {"id": "b", "type": "text", "label": "y", "show_if": {"option": "a", "in": "x"}}],
+            "options[1].show_if",
+            "'in': [values]",
+        ),
+        (
+            [{"id": "a", "type": "group_list", "label": "x", "options": [{"id": "b", "type": "secret", "label": "y"}]}],
+            "options.a.options.b",
+            "secret option can't be inside a group_list",
+        ),
+        (
+            [{"id": "a", "type": "group_list", "label": "x", "options": [{"id": "b", "type": "code", "label": "y"}]}],
+            "options.a.options.b",
+            "code option can't be inside a group_list",
+        ),
     ],
 )  # fmt: skip
 def test_what_is_wrong_with_a_declaration_is_said_with_its_place(options, field, message):
@@ -116,7 +144,7 @@ def test_values_come_back_with_real_types_and_are_stored_as_json(model):
     assert [(rule.sensor.measurement, rule.above) for rule in values.rules] == [(M2, 30), (M3, 0)]
     stored = tools.to_stored(values)
     assert (stored["at"], stored["since"], stored["i2c"]) == ("06:30:00", "2026-12-01", {"bus": 1, "address": "0x76"})
-    assert stored["rules"][1] == {"sensor": {"measurement": M3}, "above": 0.0, "token": None}
+    assert stored["rules"][1] == {"sensor": {"measurement": M3}, "above": 0.0, "note": None}
     # What's stored is accepted again as it is
     assert tools.to_stored(tools.validate(model, stored)) == stored
     with pytest.raises(Exception, match="frozen"):
@@ -133,6 +161,14 @@ def test_values_come_back_with_real_types_and_are_stored_as_json(model):
         ({"count": 11}, "count"),
         ({"count": 2.5}, "count"),
         ({"count": "many"}, "count"),
+        ({"count": True}, "count"),
+        ({"gain": False}, "gain"),
+        ({"wait": True}, "wait"),
+        ({"at": 3600}, "at"),
+        ({"since": 20261201}, "since"),
+        ({"name": "ab1"}, "name"),
+        ({"rules": "none"}, "rules"),
+        ({"rules": ["none"]}, "rules.0"),
         ({"gain": -1}, "gain"),
         ({"gain": float("nan")}, "gain"),
         ({"mode": "medium"}, "mode"),
@@ -197,12 +233,73 @@ def test_required_options_without_a_value_are_listed(model):
 
 
 def test_paths():
-    stored = {"rules": [{"sensor": {"measurement": M1}, "token": "a"}, {"sensor": None, "token": "b"}], "password": "c"}
-    assert tools.paths_of_type(OPTIONS, stored, "secret") == ["password", "rules.0.token", "rules.1.token"]
-    assert tools.get_path(stored, "rules.1.token") == "b"
-    tools.set_path(stored, "rules.1.token", None)
+    stored = {"rules": [{"sensor": {"measurement": M1}, "note": "a"}, {"sensor": None, "note": "b"}], "password": "c"}
+    assert tools.paths_of_type(OPTIONS, stored, "secret") == ["password"]
+    assert tools.paths_of_type(OPTIONS, stored, "text") == ["name", "rules.0.note", "rules.1.note"]
+    assert tools.get_path(stored, "rules.1.note") == "b"
+    tools.set_path(stored, "rules.1.note", None)
     tools.set_path(stored, "password", None)
-    assert (stored["rules"][1]["token"], stored["password"], stored["rules"][0]["token"]) == (None, None, "a")
+    assert (stored["rules"][1]["note"], stored["password"], stored["rules"][0]["note"]) == (None, None, "a")
     assert tools.option_at(OPTIONS, "rules.0.sensor")["type"] == "measurement"
     assert tools.option_at(OPTIONS, "sensors.1")["id"] == "sensors"
     assert tools.option_at(OPTIONS, "nothing.here") is None
+    # Values that aren't what the options expect are walked without failing
+    assert tools.paths_of_type(OPTIONS, {"rules": "none"}, "text") == ["name"]
+    assert tools.paths_of_type(OPTIONS, {"rules": ["none", 5]}, "text") == ["name"]
+
+
+def test_a_pattern_has_to_match_the_whole_text():
+    model = tools.build_model("patterns", [
+        {"id": "word", "type": "text", "label": "Word", "pattern": "[a-z]+"},
+        {"id": "not_admin", "type": "text", "label": "Name", "pattern": "(?!admin)[a-z]+"},
+    ])  # fmt: skip
+    assert tools.validate(model, {"word": "abc", "not_admin": "kyle"}).word == "abc"
+    for given in ({"word": "ABC1abc"}, {"word": "abc1"}, {"not_admin": "admin"}):
+        with pytest.raises(InvalidOptions):
+            tools.validate(model, given)
+
+
+SHOWN = [
+    {"id": "interface", "type": "select", "label": "Interface", "choices": ["i2c", "uart", "ftdi"], "default": "i2c"},
+    {"id": "address", "type": "text", "label": "Address", "required": True,
+     "show_if": {"option": "interface", "equals": "i2c"}},
+    {"id": "port", "type": "text", "label": "Port", "required": True,
+     "show_if": {"option": "interface", "in": ["uart", "ftdi"]}},
+    {"id": "sensors", "type": "measurements", "label": "Sensors", "min_items": 2,
+     "show_if": {"option": "interface", "equals": "ftdi"}},
+    {"id": "rules", "type": "group_list", "label": "Rules", "min_items": 1,
+     "show_if": {"option": "interface", "equals": "uart"}, "options": [
+         {"id": "mode", "type": "select", "label": "Mode", "choices": ["a", "b"], "default": "a"},
+         {"id": "only_b", "type": "text", "label": "Only for b", "required": True,
+          "show_if": {"option": "mode", "equals": "b"}},
+     ]},
+]  # fmt: skip
+
+
+def test_an_option_that_isnt_shown_isnt_needed():
+    assert tools.check_options(SHOWN, "options") == []
+    model = tools.build_model("shown", SHOWN)
+
+    def missing(**given):
+        return tools.missing_required(SHOWN, tools.to_stored(tools.validate(model, given)))
+
+    assert missing() == ["address"]
+    assert missing(address="0x76") == []
+    assert missing(interface="uart") == ["port", "rules"]
+    assert missing(interface="uart", port="/dev/ttyS0", rules=[{}]) == []
+    assert missing(interface="uart", port="/dev/ttyS0", rules=[{"mode": "b"}]) == ["rules.0.only_b"]
+    assert missing(interface="uart", port="/dev/ttyS0", rules=[{"mode": "b", "only_b": "x"}]) == []
+    # What's inside a list that isn't shown isn't needed either
+    assert missing(address="0x76", rules=[{"mode": "b"}]) == []
+
+
+def test_a_list_can_be_empty_until_the_device_is_activated():
+    model = tools.build_model("shown", SHOWN)
+    # A new device starts with empty lists, whatever min_items says
+    stored = tools.to_stored(tools.validate(model, {"interface": "ftdi", "port": "x"}))
+    assert stored["sensors"] == []
+    assert tools.missing_required(SHOWN, stored) == ["sensors"]
+    stored["sensors"] = [{"measurement": M1}]
+    assert tools.missing_required(SHOWN, stored) == ["sensors"]
+    stored["sensors"] = [{"measurement": M1}, {"measurement": M2}]
+    assert tools.missing_required(SHOWN, stored) == []

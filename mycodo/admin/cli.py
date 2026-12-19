@@ -24,7 +24,10 @@ def build_parser() -> argparse.ArgumentParser:
     module = commands.add_parser("module", help="work with module files")
     module_commands = module.add_subparsers(dest="module_command", metavar="command", required=True)
     check = module_commands.add_parser(
-        "check", help="check that module files can be used, and say what to change in the ones that can't"
+        "check",
+        help="check that module files can be used, and say what to change in the ones that can't",
+        description="Checks module files as Mycodo does when it loads them. This runs each file's code, "
+        "so only check files you would also install.",
     )
     check.add_argument("files", nargs="+", type=Path, metavar="file")
     return parser

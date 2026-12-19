@@ -208,3 +208,98 @@ def test_modules_of_installed_packages_are_found_by_their_entry_point(write_modu
     assert "ModuleNotFoundError" in registry.problems["missing = a_package_that_isnt_installed"][0].message
     for name in ("packaged_module", "broken_module"):
         sys.modules.pop(name, None)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"interfaces": [["i2c"]]},
+        {"interfaces": [{"bus": 1}]},
+        {"measurements": [{"channel": 0, "kind": ["temperature"], "unit": "celsius"}]},
+        {"measurements": [{"channel": 0, "kind": "temperature", "unit": {"c": 1}}]},
+        {"options": [{"id": "x", "type": ["text"], "label": "X"}]},
+        {"options": [{"id": "x", "type": "channel", "label": "X", "types": "on_off"}]},
+        {"options": [{"id": ["x"], "type": "text", "label": "X", "show_if": {"option": "y"}}]},
+        {"options": [{"id": "x", "type": "text", "label": "X", "show_if": "y"}]},
+        {5: "five", "measurments": []},
+        {"dependencies": [["pip", "x"]]},
+        {"commands": [{"id": ["tare"], "label": "Tare"}]},
+        {"channel_options": {"startup": "off"}},
+        {"period": "often"},
+    ],
+)
+def test_a_value_of_the_wrong_type_is_a_problem_not_a_crash(change):
+    assert check_declaration(copy.deepcopy(INPUT) | change, units) != []
+
+
+@pytest.mark.parametrize(
+    ("kind", "unit", "fits"),
+    [
+        ("temperature", "fahrenheit", True),
+        ("temperature", "percent", False),
+        ("humidity", "celsius", False),
+        ("co2", "percent", True),
+        # A kind without a dimension is stored as reported, in whatever unit
+        ("setpoint", "celsius", True),
+        ("light", "lux", True),
+    ],
+)
+def test_a_measurements_unit_fits_its_kind(kind, unit, fits):
+    declaration = copy.deepcopy(INPUT) | {"measurements": [{"channel": 0, "kind": kind, "unit": unit}]}
+    problems = check_declaration(declaration, units)
+    assert (problems == []) is fits
+    if not fits:
+        assert f"{kind} isn't measured in {unit}" in problems[0].message
+
+
+def test_defaults_inside_a_group_are_checked():
+    group = {"id": "rules", "type": "group_list", "label": "Rules", "options": [
+        {"id": "above", "type": "integer", "label": "Above", "min": 1, "default": 0}]}  # fmt: skip
+    problems = check_declaration(copy.deepcopy(INPUT) | {"options": [group]}, units)
+    assert [problem.field for problem in problems] == ["options.rules.options.above"]
+
+
+def test_a_file_can_have_a_class_the_modules_class_builds_on(write_module):
+    text = SENSOR.replace(
+        "class Sensor(Input):",
+        "class Base(Input):\n    def helper(self):\n        return 1\n\n\nclass Sensor(Base):",
+    )
+    assert load_file(write_module(text), units).cls.__name__ == "Sensor"
+
+
+def test_a_command_isnt_one_of_the_methods_every_module_has(write_module):
+    text = SENSOR.replace('"options": [', '"commands": [{"id": "sleep", "label": "Sleep"}],\n    "options": [')
+    assert problems_of(write_module(text))[0][1] == "Sensor needs a method named sleep for this command"
+
+
+BAD_FILES = {
+    "unhashable.py": SENSOR.replace('"name": "Test sensor",', '"name": "Test sensor", "interfaces": [["i2c"]],'),
+    "exits.py": "import sys\nsys.exit(3)\n",
+    "mixed_keys.py": "MODULE = {'kind': 'input', 5: 'five', 'measurments': []}\n",
+    "kind_as_list.py": "MODULE = {'kind': ['input']}\n",
+    "raises.py": "raise KeyError('boom')\n",
+}
+
+
+def test_one_bad_file_never_stops_the_others(write_module, tmp_path):
+    for name, text in BAD_FILES.items():
+        write_module(text, name)
+    write_module(RELAYS, "relays.py")
+    registry = Registry.with_builtin(custom=tmp_path / "custom", packages=False)
+    assert [module.id for module in registry.all()] == ["system_cpu_load", "test_relays"]
+    assert {where.replace("\\", "/").rsplit("/", 1)[-1] for where in registry.problems} == set(BAD_FILES)
+    for problems in registry.problems.values():
+        assert problems and all(problem.message for problem in problems)
+
+
+def test_an_error_nobody_expected_is_still_that_files_problem(write_module, monkeypatch):
+    from mycodo.registry import loader
+
+    def broken_check(declaration, units):
+        raise RuntimeError("a bug in the check")
+
+    monkeypatch.setattr(loader, "check_declaration", broken_check)
+    registry = Registry()
+    assert registry.add_file(write_module(SENSOR)) is None
+    ((problem,),) = registry.problems.values()
+    assert "can't be checked: RuntimeError: a bug in the check" in problem.message

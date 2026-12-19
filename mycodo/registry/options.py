@@ -11,7 +11,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, create_model
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints, ValidationError, create_model
 
 ID_PATTERN = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 # pydantic keeps names that start with model_ for itself
@@ -103,6 +103,25 @@ TYPES: dict[str, set[str]] = {
     "group_list": {"options", "min_items", "max_items"},
 }
 _LISTS = {"multi_select", "measurements", "group_list"}
+# Names every pydantic model has (copy, json, dict...): an option with one would hide it
+_TAKEN = frozenset(name for name in dir(BaseModel) if not name.startswith("_"))
+# Until each item of a group_list has an ID of its own, a saved password or code can't be matched
+# to its item once items are removed or reordered, so these aren't allowed in one
+_NOT_IN_GROUPS = {"secret", "code"}
+
+
+def _number(value: Any) -> Any:
+    """True and False aren't numbers a user means."""
+    if isinstance(value, bool):
+        raise ValueError("A number is needed, not true or false")
+    return value
+
+
+def _text_only(value: Any) -> Any:
+    """A time or a date is given as text: 3600 isn't one o'clock."""
+    if value is not None and not isinstance(value, str | datetime.time | datetime.date):
+        raise ValueError("Text is needed, such as 06:30 or 2026-12-01")
+    return value
 _SMALL_OBJECTS: dict[str, type[_Value]] = {"i2c": I2C, "spi": SPI, "uart": UART, "bluetooth": Bluetooth}
 
 
@@ -157,13 +176,18 @@ def check_options(options: Any, field: str, top_level: bool = True) -> list[Prob
                 Problem(where, "An option's id is lowercase letters, digits and _, starts with a letter, not model_")
             )
             continue
+        if option_id in _TAKEN:
+            problems.append(Problem(where, f"An option can't have the id {option_id}: choose another name"))
+            continue
         if option_id in seen:
             problems.append(Problem(where, "Two options have this id"))
         seen.add(option_id)
-        if option_type not in TYPES:
+        if not isinstance(option_type, str) or option_type not in TYPES:
             known = ", ".join(sorted(TYPES))
             problems.append(Problem(where, f"Unknown option type {option_type!r}. The types: {known}"))
             continue
+        if not top_level and option_type in _NOT_IN_GROUPS:
+            problems.append(Problem(where, f"A {option_type} option can't be inside a group_list"))
         unknown = set(option) - _COMMON - TYPES[option_type]
         if unknown:
             problems.append(Problem(where, f"A {option_type} option has no {', '.join(sorted(unknown))}"))
@@ -174,12 +198,22 @@ def check_options(options: Any, field: str, top_level: bool = True) -> list[Prob
         if not isinstance(option, Mapping):
             continue
         show_if = option.get("show_if")
-        if show_if is not None and not (
-            isinstance(show_if, Mapping) and show_if.get("option") in seen - {option.get("id")}
-        ):
-            problems.append(
-                Problem(f"{field}[{index}].show_if", "show_if names another option of this list in 'option'")
-            )
+        if show_if is not None:
+            others = {known for known in seen if known != option.get("id")}
+            named = show_if.get("option") if isinstance(show_if, Mapping) else None
+            if not isinstance(named, str) or named not in others:
+                problems.append(
+                    Problem(f"{field}[{index}].show_if", "show_if names another option of this list in 'option'")
+                )
+            elif set(show_if) not in ({"option", "equals"}, {"option", "in"}) or (
+                "in" in show_if and not isinstance(show_if["in"], list)
+            ):
+                problems.append(
+                    Problem(
+                        f"{field}[{index}].show_if",
+                        "show_if is {'option': id, 'equals': value} or {'option': id, 'in': [values]}",
+                    )
+                )
         if option.get("type") == "measurement_value":
             target = next((o for o in options if isinstance(o, Mapping) and o.get("id") == option.get("of")), None)
             if target is None or target.get("type") != "measurement":
@@ -208,7 +242,9 @@ def _check_type(option: Mapping[str, Any], option_type: str, where: str, top_lev
     for name in ("kinds", "device_kinds", "modules", "types", "addresses"):
         if name in option and not (isinstance(option[name], list) and all(isinstance(v, str) for v in option[name])):
             problems.append(Problem(where, f"{name} is a list of text values"))
-    if option_type == "channel" and not set(option.get("types", [])) <= {"on_off", "pwm", "amount"}:
+    types = option.get("types", [])
+    listed = isinstance(types, list) and all(isinstance(value, str) for value in types)
+    if option_type == "channel" and listed and not set(types) <= {"on_off", "pwm", "amount"}:
         problems.append(Problem(where, "types can hold on_off, pwm and amount"))
     if option_type == "group_list":
         if not top_level:
@@ -230,7 +266,8 @@ def _field(option: Mapping[str, Any]) -> tuple[Any, Any]:
         if "max_length" in option:
             strings["max_length"] = int(option["max_length"])
         if "pattern" in option:
-            strings["pattern"] = option["pattern"]
+            # The whole text has to match, not a part of it
+            strings["pattern"] = f"^(?:{option['pattern']})$"
         if option_type == "gpio_pin":
             strings["min_length"] = 1
         annotation = Annotated[str, StringConstraints(**strings)]
@@ -244,7 +281,8 @@ def _field(option: Mapping[str, Any]) -> tuple[Any, Any]:
         if option_type == "integer" and "step" in option:
             constraints["multiple_of"] = int(option["step"])
         constraints["allow_inf_nan"] = False
-        annotation = int if option_type == "integer" else float
+        number: type = int if option_type == "integer" else float
+        annotation = Annotated[number, BeforeValidator(_number)]
     elif option_type == "boolean":
         annotation = bool
     elif option_type == "select":
@@ -252,9 +290,9 @@ def _field(option: Mapping[str, Any]) -> tuple[Any, Any]:
     elif option_type == "multi_select":
         annotation = list[Literal[tuple(_choice_values(option["choices"]))]]  # type: ignore[misc]
     elif option_type == "time_of_day":
-        annotation = datetime.time
+        annotation = Annotated[datetime.time, BeforeValidator(_text_only)]
     elif option_type == "date":
-        annotation = datetime.date
+        annotation = Annotated[datetime.date, BeforeValidator(_text_only)]
     elif option_type == "measurements":
         annotation = list[MeasurementRef]
     elif option_type in REFERENCES:
@@ -265,8 +303,8 @@ def _field(option: Mapping[str, Any]) -> tuple[Any, Any]:
         assert option_type == "group_list"
         annotation = list[build_model(f"{option['id']}_item", option["options"])]  # type: ignore[misc]
     if option_type in _LISTS:
-        if "min_items" in option:
-            constraints["min_length"] = int(option["min_items"])
+        # min_items is checked when the device is activated (missing_required), not here: a new
+        # device starts with an empty list
         if "max_items" in option:
             constraints["max_length"] = int(option["max_items"])
         default = option.get("default", [])
@@ -278,7 +316,8 @@ def _field(option: Mapping[str, Any]) -> tuple[Any, Any]:
 def build_model(name: str, options: Sequence[Mapping[str, Any]]) -> type[BaseModel]:
     """The model that checks values for these options. Unknown options are refused."""
     fields: dict[str, Any] = {option["id"]: _field(option) for option in options}
-    config = ConfigDict(extra="forbid", frozen=True, validate_default=True)
+    # Python's own regular expressions, so a pattern means here what it means in the module's code
+    config = ConfigDict(extra="forbid", frozen=True, validate_default=True, regex_engine="python-re")
     model: type[BaseModel] = create_model(name, __config__=config, **fields)
     return model
 
@@ -301,23 +340,33 @@ def to_stored(values: BaseModel) -> dict[str, Any]:
     return values.model_dump(mode="json")
 
 
+def _shown(option: Mapping[str, Any], values: Mapping[str, Any]) -> bool:
+    """Whether an option is shown, by its show_if and the values next to it."""
+    show_if = option.get("show_if")
+    if not show_if:
+        return True
+    value = values.get(show_if["option"])
+    return value in show_if["in"] if "in" in show_if else value == show_if["equals"]
+
+
 def _walk(
-    options: Sequence[Mapping[str, Any]], values: Mapping[str, Any], prefix: str = ""
-) -> Iterator[tuple[str, Mapping[str, Any], Any]]:
-    """Every option with its path and value, including the options inside each item of a group_list."""
+    options: Sequence[Mapping[str, Any]], values: Mapping[str, Any], prefix: str = "", shown: bool = True
+) -> Iterator[tuple[str, Mapping[str, Any], Any, bool]]:
+    """Every option with its path, its value and whether it's shown, including those in each item of a group_list."""
     for option in options:
         value = values.get(option["id"])
         path = prefix + option["id"]
-        yield path, option, value
-        if option["type"] == "group_list":
-            for index, item in enumerate(value or []):
-                yield from _walk(option["options"], item, f"{path}.{index}.")
+        yield path, option, value, shown and _shown(option, values)
+        if option["type"] == "group_list" and isinstance(value, list):
+            for index, item in enumerate(value):
+                if isinstance(item, Mapping):
+                    yield from _walk(option["options"], item, f"{path}.{index}.", shown and _shown(option, values))
 
 
 def references(options: Sequence[Mapping[str, Any]], values: Mapping[str, Any]) -> list[Reference]:
     """Everything the saved values point at, each with the path of its option."""
     found = []
-    for path, option, value in _walk(options, values):
+    for path, option, value, _ in _walk(options, values):
         if option["type"] not in REFERENCES or not value:
             continue
         target = REFERENCES[option["type"]][0]
@@ -329,12 +378,17 @@ def references(options: Sequence[Mapping[str, Any]], values: Mapping[str, Any]) 
 
 
 def missing_required(options: Sequence[Mapping[str, Any]], values: Mapping[str, Any]) -> list[str]:
-    """The paths of required options that have no value yet."""
-    return [
-        path
-        for path, option, value in _walk(options, values)
-        if option.get("required") and (value is None or value == "" or value == [])
-    ]
+    """The paths of options a device can't be activated without: required ones with no value, and
+    lists with fewer items than their min_items. An option hidden by its show_if isn't needed."""
+    missing = []
+    for path, option, value, shown in _walk(options, values):
+        if not shown:
+            continue
+        empty = option.get("required") and (value is None or value == "" or value == [])
+        too_few = "min_items" in option and len(value or []) < option["min_items"]
+        if empty or too_few:
+            missing.append(path)
+    return missing
 
 
 def option_at(options: Sequence[Mapping[str, Any]], path: str) -> Mapping[str, Any] | None:
@@ -350,7 +404,7 @@ def option_at(options: Sequence[Mapping[str, Any]], path: str) -> Mapping[str, A
 
 
 def paths_of_type(options: Sequence[Mapping[str, Any]], values: Mapping[str, Any], option_type: str) -> list[str]:
-    return [path for path, option, _ in _walk(options, values) if option["type"] == option_type]
+    return [path for path, option, _, _ in _walk(options, values) if option["type"] == option_type]
 
 
 def get_path(values: Mapping[str, Any], path: str) -> Any:

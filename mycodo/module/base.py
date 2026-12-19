@@ -162,7 +162,11 @@ class Module:
 
     @classmethod
     def validate(cls, options: Any) -> None:
-        """Check options against each other. Raise ModuleError with what to change."""
+        """Check options against each other. Raise ModuleError with what to change.
+
+        An option that has no value yet is None, also a required one: this runs when a device
+        is added with the defaults, before the user has set anything.
+        """
 
     @classmethod
     def upgrade_options(cls, version: int, options: dict[str, Any]) -> dict[str, Any]:
