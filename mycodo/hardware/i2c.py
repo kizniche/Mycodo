@@ -30,10 +30,8 @@ _NO_ANSWER = {errno.ENXIO, getattr(errno, "EREMOTEIO", 121)}
 # Parts of a device's path that count up as devices are found, so they differ from one start
 # to the next: the number at the end of a USB HID device (0003:04D8:00DD.0001), and of a
 # device the kernel numbers itself (dln2-i2c.1.auto)
-_COUNTERS = (
-    (re.compile(r"^([0-9A-Fa-f]{4}:[0-9A-Fa-f]{4}:[0-9A-Fa-f]{4})\.[0-9A-Fa-f]{4}$"), r"\1"),
-    (re.compile(r"^(.+)\.\d+\.auto$"), r"\1"),
-)
+_HID = re.compile(r"^([0-9A-Fa-f]{4}:[0-9A-Fa-f]{4}:[0-9A-Fa-f]{4})\.[0-9A-Fa-f]{4}$")
+_AUTO = re.compile(r"^(.+)\.(\d+)\.auto$")
 
 
 def buses(sys: Path = SYS) -> list[int]:
@@ -52,6 +50,10 @@ def identity(bus: int, sys: Path = SYS) -> str | None:
 
     ``platform/soc/fe804000.i2c`` for a bus on the board and the USB port's path for an adapter.
     A multiplexer's channel is its parent bus, the multiplexer chip's address and the channel.
+
+    What this returns is saved with a device's options. Changing how a bus is written here
+    makes every saved one of that kind stop matching, and those devices are refused until their
+    options are saved again.
     """
     entry = sys / "bus/i2c/devices" / f"i2c-{bus}"
     try:
@@ -78,9 +80,26 @@ def identity(bus: int, sys: Path = SYS) -> str | None:
             chip = os.readlink(entry / "mux_device").rsplit("/", 1)[-1].rsplit("-", 1)[-1]
         which = f"channel {channel.group(1) if channel else name}"
         return f"{parent}/multiplexer {chip} {which}" if chip else f"{parent}/{which}"
-    for pattern, kept in _COUNTERS:
-        parts = [pattern.sub(kept, part) for part in parts]
-    return "/".join(parts)
+    stable = []
+    folder = sys / "devices"
+    for part in parts:
+        numbered = _AUTO.fullmatch(part)
+        if numbered:
+            # Not its number, which counts up over the whole system, but which one it is among
+            # the ones like it beside it: two of them stay two
+            alike = []
+            with contextlib.suppress(OSError):
+                alike = sorted(
+                    int(found.group(2))
+                    for found in map(_AUTO.fullmatch, (entry.name for entry in folder.iterdir()))
+                    if found and found.group(1) == numbered.group(1)
+                )
+            number = int(numbered.group(2))
+            stable.append(f"{numbered.group(1)}.auto{alike.index(number) if number in alike else 0}")
+        else:
+            stable.append(_HID.sub(r"\1", part))
+        folder = folder / part
+    return "/".join(stable)
 
 
 class Transport(Protocol):
@@ -150,20 +169,64 @@ class Buses:
         found = buses(self.sys)
         return f"Its buses: {', '.join(str(bus) for bus in found)}" if found else "It has no I2C bus switched on"
 
+    def link(self, bus: int) -> str | None:
+        """Where a bus's entry points, or None when there's no such bus: one quick look that
+        says whether the number still means the same bus."""
+        try:
+            return os.readlink(self.sys / "bus/i2c/devices" / f"i2c-{bus}")
+        except OSError:
+            return None
+
+    def locate(self, bus: int, path: str | None) -> int:
+        """The number a bus has now: the one it was saved with, or another when it has moved.
+
+        ``path`` is what the bus is, as the option holds it. Without one, the number is all
+        there is to go by. A number that has come to mean another bus isn't used: that would
+        read some other sensor without saying so.
+        """
+        now = identity(bus, self.sys)
+        if path is None or path == now:
+            return bus
+        for other in buses(self.sys):
+            if identity(other, self.sys) == path:
+                return other
+        if now is None:
+            raise I2CError(
+                f"The I2C bus this device was set up on isn't there: it was bus {bus} ({path}). {self.describe()}"
+            )
+        raise I2CError(
+            f"I2C bus {bus} isn't the bus this device was set up on any more: that was {path}, "
+            f"and bus {bus} is {now} now. If the device is on this bus, save its options again"
+        )
+
 
 class Device:
     """One device on a bus: what ``self.bus.i2c()`` gives a module."""
 
     def __init__(
-        self, system: Buses, bus: int, address: int, on_the_loop: Callable[[], bool] | None = None
+        self,
+        system: Buses,
+        bus: int,
+        address: int,
+        path: str | None = None,
+        on_the_loop: Callable[[], bool] | None = None,
+        moved: Callable[[int, int, str], None] | None = None,
     ) -> None:
         """
+        :param bus: the bus's number, as the option has it
+        :param path: what the bus is, as the option has it: the bus is found by this when its number changes
         :param on_the_loop: says whether the caller is on the daemon's loop, where waiting for a bus isn't allowed
+        :param moved: told the number in the option, the number the bus has now, and what the bus is,
+            each time the bus is found under another number
         """
+        # The number the bus has now, which is the option's until the bus is found elsewhere
         self.bus, self.address = bus, address
+        self._asked, self._path = bus, path
         self._system = system
-        self._lock = system.lock(bus)
         self._on_the_loop = on_the_loop
+        self._moved = moved
+        # Where the bus's entry pointed when it was last found
+        self._link: str | None = None
         # The open bus, while a transfer or a held() is under way. Only touched with the lock held.
         self._open: Transport | None = None
         self._closed = False
@@ -192,7 +255,7 @@ class Device:
                 "An I2C device is for a plain def method: talking to it waits for the bus, "
                 "which holds up every other device from an async def one"
             )
-        with self._lock:
+        with self._system.lock(self.find()):
             if self._open is not None:
                 # Already held by this thread, further out
                 yield
@@ -208,6 +271,23 @@ class Device:
     def close(self) -> None:
         """The device has stopped: nothing more goes over its bus."""
         self._closed = True
+
+    def find(self) -> int:
+        """The number the bus has now. Raises I2CError when the bus is gone or the number means another bus.
+
+        Looked at before every transfer: nothing holds a bus between two of them, so an
+        adapter can go and another can take its number while the device runs.
+        """
+        if self._path is None:
+            return self.bus
+        link = self._system.link(self.bus)
+        if link is not None and link == self._link:
+            return self.bus
+        number = self._system.locate(self._asked, self._path)
+        if number != self.bus and self._moved is not None:
+            self._moved(self._asked, number, self._path)
+        self.bus, self._link = number, self._system.link(number)
+        return number
 
     def _transfer(self, write: bytes, read: int) -> bytes:
         where = f"0x{self.address:02x} on I2C bus {self.bus}"

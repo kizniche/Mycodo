@@ -118,7 +118,7 @@ def test_a_sequence_keeps_the_bus_open_and_a_stopped_device_has_none():
 def test_a_bus_isnt_waited_for_on_the_daemons_loop():
     on_the_loop = [False]
     system = a_system()
-    device = Device(system, 3, 0x40, lambda: on_the_loop[0])
+    device = Device(system, 3, 0x40, on_the_loop=lambda: on_the_loop[0])
     device.read(1)
     # A handle taken in a plain setup() and used from an async method would stop every device
     on_the_loop[0] = True
@@ -222,9 +222,48 @@ def test_a_counter_in_a_usb_adapters_path_isnt_part_of_what_it_is(tmp_path):
     add_bus(tmp_path, 12, f"{port}/0003:04D8:00DD.0007", "MCP2221 usb-i2c bridge")
     sys_folder = tmp_path / "sys"
     assert identity(11, sys_folder) == identity(12, sys_folder) == f"{port}/0003:04D8:00DD"
-    # And a device the kernel numbers itself
-    add_bus(tmp_path, 13, "platform/scb/usb1/1-1/1-1.4/1-1.4:1.0/dln2-i2c.3.auto", "dln2-i2c")
-    assert identity(13, sys_folder) == "platform/scb/usb1/1-1/1-1.4/1-1.4:1.0/dln2-i2c"
+    # And a device the kernel numbers itself, with a number that counts up over the whole
+    # system: what's kept is which one it is among the ones like it, so two of them stay two
+    adapter = "platform/scb/usb1/1-1/1-1.4/1-1.4:1.0"
+    add_bus(tmp_path, 13, f"{adapter}/dln2-i2c.3.auto", "dln2-i2c")
+    assert identity(13, sys_folder) == f"{adapter}/dln2-i2c.auto0"
+    add_bus(tmp_path, 14, f"{adapter}/dln2-i2c.5.auto", "dln2-i2c")
+    assert identity(13, sys_folder) == f"{adapter}/dln2-i2c.auto0"
+    assert identity(14, sys_folder) == f"{adapter}/dln2-i2c.auto1"
+
+
+@linux
+def test_a_device_finds_its_bus_again_before_every_transfer(tmp_path):
+    system = make_system(tmp_path)
+    adapter = "platform/scb/usb1/1-1/1-1.3/1-1.3:1.0"
+    moves = []
+    device = Device(system, 11, 0x48, path=adapter, moved=lambda *move: moves.append(move))
+    device.read(1)
+    assert (device.bus, system.opened[-1].number, moves) == (11, 11, [])
+    # Nothing holds a bus between two transfers, so it can go and come back as another number
+    # while the device runs. The next transfer goes to where the bus is now, and says so once.
+    links = system.sys / "bus/i2c/devices"
+    folder = (links / "i2c-11").resolve()
+    (links / "i2c-11").unlink()
+    (links / "i2c-15").symlink_to(folder.rename(folder.with_name("i2c-15")))
+    device.read(1)
+    device.read(1)
+    assert (device.bus, system.opened[-1].number) == (15, 15)
+    assert moves == [(11, 15, adapter)]
+    # Another adapter that takes the old number isn't read in its place
+    (links / "i2c-15").unlink()
+    (links / "i2c-11").symlink_to((links / "i2c-12").resolve())
+    opened = len(system.opened)
+    with pytest.raises(I2CError, match="I2C bus 11 isn't the bus this device was set up on any more"):
+        device.read(1)
+    (links / "i2c-11").unlink()
+    with pytest.raises(I2CError, match="The I2C bus this device was set up on isn't there: it was bus 11"):
+        device.read(1)
+    assert len(system.opened) == opened
+    # A device whose option doesn't say what its bus is goes by the number alone
+    plain = Device(system, 12, 0x48)
+    plain.read(1)
+    assert system.opened[-1].number == 12
 
 
 @linux

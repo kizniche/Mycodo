@@ -19,9 +19,9 @@ from sqlalchemy import delete, select
 
 from mycodo.db import Database, DeviceState
 from mycodo.expressions import Expression, ExpressionError
-from mycodo.hardware.i2c import Buses, Device, buses, identity
+from mycodo.hardware.i2c import Buses, Device
 from mycodo.measurements import Function, MeasurementStore, MeasurementWriter, Point, StoreError
-from mycodo.module import I2CError, ModuleError
+from mycodo.module import ModuleError
 from mycodo.registry import InvalidOptions, LoadedModule
 from mycodo.registry import options as option_tools
 from mycodo.services import DeviceInfo, MeasurementInfo
@@ -99,7 +99,7 @@ class DeviceBus:
         self._options = options
         self._system, self._log = system, log
         self._on_the_loop = on_the_loop
-        self._devices: dict[tuple[int, int], Device] = {}
+        self._devices: dict[tuple[int, int, str | None], Device] = {}
 
     def i2c(self, option: Any = None) -> Device:
         if self._on_the_loop():
@@ -113,10 +113,12 @@ class DeviceBus:
             raise ModuleError(
                 "self.bus.i2c() needs an option of type i2c: one with the id i2c, or the one that's given to it"
             )
-        bus = self._where(int(number), getattr(value, "path", None))
-        key = (bus, int(str(address), 16))
+        path = getattr(value, "path", None)
+        key = (int(number), int(str(address), 16), path)
         if key not in self._devices:
-            self._devices[key] = Device(self._system, bus, key[1], self._on_the_loop)
+            self._devices[key] = Device(self._system, key[0], key[1], path, self._on_the_loop, self._moved)
+        # Said at once, in setup(), when the bus isn't there
+        self._devices[key].find()
         return self._devices[key]
 
     def close(self) -> None:
@@ -125,31 +127,8 @@ class DeviceBus:
             device.close()
         self._devices = {}
 
-    def _where(self, bus: int, path: str | None) -> int:
-        """The number the device's bus has now.
-
-        Most buses keep their number. A USB adapter or a multiplexer's channel can come back
-        with another one after a restart. The option holds what the bus is beside its number
-        (the service puts it there when the option is saved), so the bus is found again by
-        that. A number that has come to mean another bus isn't used: that would read some
-        other sensor without saying so.
-        """
-        now = identity(bus, self._system.sys)
-        if path is None or path == now:
-            return bus
-        for other in buses(self._system.sys):
-            if identity(other, self._system.sys) == path:
-                self._log.warning("I2C bus %s has the number %s now (%s): using it", bus, other, path)
-                return other
-        if now is None:
-            raise I2CError(
-                f"The I2C bus this device was set up on isn't there: it was bus {bus} ({path}). "
-                f"{self._system.describe()}"
-            )
-        raise I2CError(
-            f"I2C bus {bus} isn't the bus this device was set up on any more: that was {path}, "
-            f"and bus {bus} is {now} now. If the device is on this bus, save its options again"
-        )
+    def _moved(self, asked: int, now: int, path: str) -> None:
+        self._log.warning("I2C bus %s has the number %s now (%s): using it", asked, now, path)
 
 
 class NoOutputs:

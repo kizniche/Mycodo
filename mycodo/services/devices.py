@@ -433,9 +433,14 @@ class DeviceService:
                 old = before.get(option["id"])
                 value["path"] = self._bus_path(value, old if isinstance(old, Mapping) else {})
             elif option["type"] == "group_list" and isinstance(value, list):
-                for item in value:
+                # An item is compared with the one that was at its place. Items put in another
+                # order count as new ones: their numbers mean what they mean now.
+                saved = before.get(option["id"])
+                saved = saved if isinstance(saved, list) else []
+                for place, item in enumerate(value):
+                    old = saved[place] if place < len(saved) and isinstance(saved[place], Mapping) else {}
                     if isinstance(item, dict):
-                        self._name_buses(option.get("options", []), item, {})
+                        self._name_buses(option.get("options", []), item, old)
 
     def _bus_path(self, value: Mapping[str, Any], old: Mapping[str, Any]) -> str | None:
         now = bus_identity(value["bus"], self._sys)

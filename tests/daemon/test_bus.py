@@ -24,6 +24,28 @@ ADAPTER_B = "platform/scb/usb1/1-1/1-1.4/1-1.4:1.0"
 # sensor on each is the usual reason to have two.
 SAYS = {ADAPTER_A: b"\x1f\x00", ADAPTER_B: b"\x20\x00"}
 
+# A module with an I2C option in a list, as one for several sensors behind a multiplexer would have
+MANY_THERMOMETERS = """
+from mycodo.module import Input
+
+MODULE = {
+    "kind": "input",
+    "id": "thermometers",
+    "name": "Thermometers",
+    "measurements": [{"channel": 0, "kind": "temperature", "unit": "celsius"}],
+    "options": [
+        {"id": "sensors", "type": "group_list", "label": "Sensors", "options": [
+            {"id": "i2c", "type": "i2c", "addresses": ["0x48"], "required": True},
+        ]},
+    ],
+}
+
+
+class Thermometers(Input):
+    def measure(self):
+        return {}
+"""
+
 
 @pytest.fixture
 def start(database, registry, store, tmp_path):
@@ -148,6 +170,44 @@ async def test_a_bus_that_comes_back_with_another_number_is_followed_also_after_
     by_number = service.update(runner.device.id, options={"i2c": {"bus": 12, "address": "0x48"}})
     assert by_number.options["i2c"]["path"] == ADAPTER_A
     assert await start(by_number).measure_now() == {0: 31.0}
+
+
+@linux
+async def test_adapters_that_swap_while_the_device_runs_dont_swap_its_sensor(start, caplog):
+    runner = start(bus=11)
+    assert await runner.measure_now() == {0: 31.0}
+    # Both adapters go and come back the other way round, with the device running
+    swap(runner.system, 11, 12)
+    with caplog.at_level(logging.WARNING, logger="mycodo.device"):
+        assert await runner.measure_now() == {0: 31.0}
+        assert await runner.measure_now() == {0: 31.0}
+    assert caplog.text.count(f"I2C bus 11 has the number 12 now ({ADAPTER_A}): using it") == 1
+    assert runner.status.state == "running" and runner.status.errors == 0
+    # Only the other adapter is left, under the device's old number: that's an error, not a value
+    links = runner.system.sys / "bus/i2c/devices"
+    (links / "i2c-12").unlink()
+    with pytest.raises(I2CError, match="I2C bus 11 isn't the bus this device was set up on any more"):
+        await runner.measure_now()
+    assert runner.status.state == "error"
+    await runner.stop()
+
+
+@linux
+async def test_an_i2c_option_in_a_list_keeps_its_bus_too(start, registry, write_module):
+    registry.add_file(write_module(MANY_THERMOMETERS, "thermometers.py"))
+    runner = start(bus=3)
+    service, system = runner.service, runner.system
+    sensors = [{"i2c": {"bus": 11, "address": "0x48"}}, {"i2c": {"bus": 12, "address": "0x48"}}]
+    device = service.add("input", "thermometers", options={"sensors": sensors})
+    assert [item["i2c"]["path"] for item in device.options["sensors"]] == [ADAPTER_A, ADAPTER_B]
+    swap(system, 11, 12)
+    # The options sent back as they were, with and without what each bus is: each item keeps its adapter
+    for sent in (device.options["sensors"], sensors):
+        saved = service.update(device.id, options={"sensors": sent})
+        assert [item["i2c"]["path"] for item in saved.options["sensors"]] == [ADAPTER_A, ADAPTER_B]
+    # An item that names another number means that number as it is now
+    changed = service.update(device.id, options={"sensors": [sensors[0], {"i2c": {"bus": 3, "address": "0x48"}}]})
+    assert [item["i2c"]["path"] for item in changed.options["sensors"]] == [ADAPTER_A, "platform/300000002.i2c"]
 
 
 @linux
