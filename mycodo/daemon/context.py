@@ -21,7 +21,8 @@ from mycodo.db import Database, DeviceState
 from mycodo.expressions import Expression, ExpressionError
 from mycodo.measurements import Function, MeasurementStore, MeasurementWriter, Point, StoreError
 from mycodo.module import ModuleError
-from mycodo.registry import LoadedModule
+from mycodo.registry import InvalidOptions, LoadedModule
+from mycodo.registry import options as option_tools
 from mycodo.services import DeviceInfo, MeasurementInfo
 from mycodo.units import UnitError, Units
 
@@ -137,7 +138,7 @@ class DeviceContext:
         self.options = module.validate(device.options)
         self.channels: Mapping[int, Any] = {
             channel.number: SimpleNamespace(
-                id=channel.id, number=channel.number, name=channel.name, options=channel.options
+                id=channel.id, number=channel.number, name=channel.name, options=_channel_options(module, channel)
             )
             for channel in device.channels
         }
@@ -215,7 +216,11 @@ class DeviceContext:
 
     def store(self, values: Mapping[int, float], time: datetime | None = None) -> None:
         """Record values by channel: skipped when the measurement isn't recorded or the value isn't a number."""
-        time = time or datetime.now(UTC)
+        if time is None:
+            time = datetime.now(UTC)
+        elif not isinstance(time, datetime) or time.utcoffset() is None:
+            # Said here, to the module: the writer would refuse it later, where nobody is told
+            raise ModuleError("The time given to store() needs a time zone: datetime.now(UTC), not datetime.now()")
         points = []
         for number, value in values.items():
             measurement = self.measurements.get(number)
@@ -238,7 +243,7 @@ class DeviceContext:
             self._deliver(points)
         else:
             # From a module's thread: the writer belongs to the daemon's loop
-            self._loop.call_soon_threadsafe(self._deliver, points)
+            self._loop.call_soon_threadsafe(self._deliver_later, points)
 
     def _deliver(self, points: list[Point]) -> None:
         for point in points:
@@ -246,8 +251,27 @@ class DeviceContext:
         if self._on_stored is not None:
             self._on_stored(points)
 
+    def _deliver_later(self, points: list[Point]) -> None:
+        """For values from a module's thread: its store() has returned, so a failure is the device's log line."""
+        try:
+            self._deliver(points)
+        except Exception as error:
+            self.log.error("Values weren't stored: %s: %s", type(error).__name__, error)
+
     def run_actions(self, values: Mapping[str, Any]) -> list[str]:
         return []
+
+
+def _channel_options(module: LoadedModule, channel: Any) -> Any:
+    """A channel's options as the module declares them now, checked, like the device's own."""
+    declared = {option["id"] for option in module.declaration.get("channel_options", [])}
+    saved = {key: value for key, value in channel.options.items() if key in declared}
+    try:
+        return option_tools.validate(module.channel_options_model, saved)
+    except InvalidOptions as error:
+        raise ModuleError(
+            f"The saved options of channel {channel.number} don't fit the module any more: {error}"
+        ) from None
 
 
 def _measurement_id(measurement: Any) -> str:

@@ -78,7 +78,12 @@ THREADS_TIMEOUT = 1.0
 async def run(config: Config) -> None:
     config.run_dir.mkdir(parents=True, exist_ok=True)
     listener = listen(config.daemon_socket)
-    daemon = Daemon.from_config(config)
+    try:
+        daemon = Daemon.from_config(config)
+    except BaseException:
+        # Nothing answers on the socket, so it isn't left behind
+        _close(listener, config.daemon_socket)
+        raise
     server = _Server(
         uvicorn.Config(
             create_app(daemon), log_config=None, access_log=False, timeout_graceful_shutdown=SHUTDOWN_TIMEOUT
@@ -106,9 +111,13 @@ async def run(config: Config) -> None:
         notify("STOPPING=1")
         watchdog.cancel()
         await daemon.stop()
-        listener.close()
-        with contextlib.suppress(OSError):
-            config.daemon_socket.unlink(missing_ok=True)
+        _close(listener, config.daemon_socket)
+
+
+def _close(listener: socket.socket, path: Path) -> None:
+    listener.close()
+    with contextlib.suppress(OSError):
+        path.unlink(missing_ok=True)
 
 
 def _leave(code: int) -> int:

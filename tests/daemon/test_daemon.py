@@ -185,7 +185,8 @@ async def test_the_control_api(daemon, devices):
         assert refused.status_code == 502 and "can't be asked to measure" in refused.json()["error"]
         daemon.registry.get("input", "probe").cls.fail_measure = OSError("I2C bus error")
         failed = await api.post(f"/devices/{probe.id}/measure")
-        assert (failed.status_code, failed.json()) == (502, {"error": "I2C bus error"})
+        # With the error's name: a KeyError alone would say only 'address'
+        assert (failed.status_code, failed.json()) == (502, {"error": "OSError: I2C bus error"})
         daemon.registry.get("input", "probe").cls.fail_measure = None
 
         temperature = probe.measurements[0].id
@@ -462,6 +463,8 @@ def test_the_command_says_what_is_wrong_and_fails(tmp_path, capsys, caplog):
     if sys.platform != "win32":
         assert main(["--config", str(file)]) == 1
         assert f"The data folder {data} doesn't exist" in caplog.text
+        # A daemon that didn't start doesn't leave its socket behind
+        assert not (tmp_path / "run" / "daemon.sock").exists()
     with pytest.raises(DaemonError, match="data folder"):
         Daemon.from_config(Config(data_dir=tmp_path / "no-data", run_dir=tmp_path / "run"))
     with pytest.raises(SystemExit):

@@ -96,7 +96,7 @@ class Module:
 
     @property
     def channels(self) -> Mapping[int, Any]:
-        """The device's channels by number, each with its ``name`` and ``options``."""
+        """The device's channels by number, each with its ``name`` and ``options`` (checked like the device's own)."""
         return self._context.channels
 
     @property
@@ -153,7 +153,10 @@ class Module:
         return self._context.history(measurement, since, until, every)
 
     def store(self, values: Mapping[int, float], time: datetime | None = None) -> None:
-        """Record values by channel, in the units the declaration states, now or at ``time``."""
+        """Record values by channel, in the units the declaration states, now or at ``time``.
+
+        A time needs its time zone: ``datetime.now(UTC)``, not ``datetime.now()``.
+        """
         self._context.store(values, time)
 
     def sleep(self, seconds: float) -> None:

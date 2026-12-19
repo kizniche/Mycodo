@@ -23,6 +23,7 @@ MODULE = {
         {"channel": 2, "kind": "dewpoint", "unit": "celsius", "enabled": False},
     ],
     "options": [{"id": "offset", "type": "number", "label": "Offset", "default": 0}],
+    "channel_options": [{"id": "gain", "type": "integer", "label": "Gain", "default": 1}],
 }
 
 
@@ -33,6 +34,7 @@ class Probe(Input):
     block = None
     returns = None
     setup_takes = 0
+    teardown_takes = 0
 
     def setup(self):
         Probe.calls.append("setup")
@@ -53,6 +55,7 @@ class Probe(Input):
 
     def teardown(self):
         Probe.calls.append("teardown")
+        time.sleep(Probe.teardown_takes)
 '''
 
 ASYNC_PROBE = '''

@@ -16,7 +16,7 @@ from typing import Any
 from mycodo import __version__
 from mycodo.config import Config
 from mycodo.daemon.context import DeviceContext
-from mycodo.daemon.runner import ERROR, STOP_TIMEOUT, STOPPED, InputRunner, Status
+from mycodo.daemon.runner import ERROR, STOP_TIMEOUT, STOPPED, InputRunner, Status, reason
 from mycodo.db import Database, DeviceKind, current_revision, head_revision, upgrade
 from mycodo.measurements import InfluxDBStore, MeasurementStore, MeasurementWriter, Point
 from mycodo.registry import Registry
@@ -283,7 +283,7 @@ class Daemon:
                 on_stored=lambda points, device_id=device.id: self._publish_points(device_id, points),  # type: ignore[misc]
             )
         except Exception as error:
-            self._cant_run(device, f"{type(error).__name__}: {error}")
+            self._cant_run(device, reason(error))
             return
         runner = InputRunner(
             module, context, self._executor, on_change=self._publish_status, stop_timeout=self._stop_timeout

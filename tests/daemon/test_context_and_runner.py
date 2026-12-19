@@ -109,6 +109,61 @@ async def test_a_measurements_own_scaling_or_equation_comes_before_the_unit(make
     assert await values_of(store, writer, runner.device, 1) == pytest.approx([0.0, 100.0])
 
 
+async def test_a_time_without_a_time_zone_is_the_modules_error_to_fix(make, writer, monkeypatch, caplog):
+    context = make().context
+    for wrong in (datetime(2026, 12, 1), 1796083200.0):
+        # Said to the module where it calls store(), on the loop and in a thread
+        with pytest.raises(ModuleError, match=r"needs a time zone: datetime.now\(UTC\)"):
+            context.store({0: 70.0}, wrong)
+        with pytest.raises(ModuleError, match="needs a time zone"):
+            await asyncio.to_thread(context.store, {0: 70.0}, wrong)
+    await asyncio.sleep(0.05)
+    assert writer.pending == 0 and "Exception in callback" not in caplog.text
+    context.store({0: 70.0}, datetime(2026, 12, 1, tzinfo=UTC))
+    assert writer.pending == 1
+
+    # Whatever else goes wrong after a thread's store() has returned is a line in the device's log
+    def refuse(point):
+        raise RuntimeError("the writer is closed")
+
+    monkeypatch.setattr(writer, "add", refuse)
+    await asyncio.to_thread(context.store, {0: 70.0})
+    await eventually(lambda: "Probe: Values weren't stored: RuntimeError: the writer is closed" in caplog.text)
+
+
+async def test_a_channels_options_are_checked_like_the_devices_own(make):
+    from mycodo.db import Channel
+
+    def saved(options):
+        def change(session, device):
+            first = select(Channel).where(Channel.device_id == device.id, Channel.number == 0)
+            session.scalars(first).one().options = options
+
+        return change
+
+    assert make().context.channels[0].options.gain == 1
+    # What the module no longer declares isn't handed to it
+    options = make(changes=saved({"gain": 4, "range": "wide"})).context.channels[0].options
+    assert options.gain == 4 and not hasattr(options, "range")
+    with pytest.raises(ModuleError, match="The saved options of channel 0 don't fit the module any more"):
+        make(changes=saved({"gain": "high"}))
+
+
+async def test_a_teardown_that_takes_too_long_isnt_started_over(make, monkeypatch, caplog):
+    from mycodo.daemon import runner as runner_module
+
+    monkeypatch.setattr(runner_module, "TEARDOWN_TIMEOUT", 0.1)
+    runner = make()
+    runner.cls.teardown_takes = 0.5
+    assert await runner.measure_now()
+    # Not stopped as far as starting it again goes: that would be a second one on the same hardware
+    assert await runner.stop() is False
+    assert runner.stuck and "teardown() failed: teardown() didn't finish in 0.1 seconds" in caplog.text
+    await eventually(lambda: not runner.stuck)
+    assert await runner.finish() is True
+    assert runner.cls.calls.count("teardown") == 1
+
+
 async def test_storing_from_a_modules_thread_reaches_the_writer_on_the_loop(make, store, writer):
     runner = make()
     await asyncio.to_thread(runner.context.store, {1: 42.0})

@@ -17,6 +17,7 @@ from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
 from mycodo.daemon.daemon import Daemon
+from mycodo.daemon.runner import reason
 from mycodo.measurements.types import check_id
 
 # Seconds between comment lines on an idle event stream, which keep the connection open
@@ -46,7 +47,7 @@ def create_app(daemon: Daemon) -> Starlette:
         except LookupError as error:
             return _error(404, str(error))
         except Exception as error:
-            return _error(502, str(error) or type(error).__name__)
+            return _error(502, reason(error))
         return JSONResponse({"values": {str(channel): value for channel, value in values.items()}})
 
     async def latest(request: Request) -> Response:

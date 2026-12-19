@@ -20,7 +20,7 @@ from collections.abc import Mapping
 from datetime import datetime, timedelta
 from typing import Any
 
-from mycodo.module.base import Module
+from mycodo.module.base import Module, ModuleError
 from mycodo.units import Units
 
 
@@ -90,6 +90,9 @@ class FakeContext:
         ]
 
     def store(self, values: Mapping[int, float], time: datetime | None = None) -> None:
+        if time is not None and (not isinstance(time, datetime) or time.utcoffset() is None):
+            # As the daemon does
+            raise ModuleError("The time given to store() needs a time zone: datetime.now(UTC), not datetime.now()")
         self.stored.append((dict(values), time))
 
     def sleep(self, seconds: float) -> None:

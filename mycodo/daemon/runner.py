@@ -145,7 +145,8 @@ class InputRunner:
             )
             return False
         await self._tear_down()
-        return True
+        # False when it's teardown() that hasn't returned: the device isn't started again under it
+        return not self.stuck
 
     async def finish(self) -> bool:
         """For a device that was stuck when it was stopped: run its teardown() if its call has returned by now."""
@@ -262,7 +263,7 @@ class InputRunner:
         if error is None:
             self._ready = True
         else:
-            self._context.log.error("setup() failed after its time was over: %s", _reason(error))
+            self._context.log.error("setup() failed after its time was over: %s", reason(error))
 
     async def _tear_down(self) -> None:
         """Let the module release what its setup() opened, if it got that far."""
@@ -271,7 +272,7 @@ class InputRunner:
             try:
                 await self._call(self._instance.teardown, TEARDOWN_TIMEOUT)
             except Exception as error:
-                self._context.log.warning("teardown() failed: %s", _reason(error))
+                self._context.log.warning("teardown() failed: %s", reason(error))
         self._ready = False
 
     async def _call(self, method: Callable[..., Any], timeout: float | None) -> Any:
@@ -304,9 +305,9 @@ class InputRunner:
         if isinstance(error, ModuleError):
             self._context.log.error("%s", error)
         else:
-            self._context.log.error("%s", _reason(error), exc_info=error)
+            self._context.log.error("%s", reason(error), exc_info=error)
         if not self._stopped:
-            self._set(ERROR, _reason(error))
+            self._set(ERROR, reason(error))
 
     def _set(self, state: str, message: str = "") -> None:
         changed = (self.status.state, self.status.message) != (state, message)
@@ -329,6 +330,6 @@ def _number(value: Any) -> float | None:
     return number if math.isfinite(number) else None
 
 
-def _reason(error: BaseException) -> str:
+def reason(error: BaseException) -> str:
     """An error as the device page shows it: the module's own words, or the error's name with them."""
     return str(error) if isinstance(error, ModuleError) else f"{type(error).__name__}: {error}"
