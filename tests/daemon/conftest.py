@@ -8,6 +8,7 @@ from mycodo.services import DeviceService
 # An Input the tests steer through its class: what it returns, when it fails, when it blocks
 PROBE = '''
 import threading
+import time
 
 from mycodo.module import Input, SetupError
 
@@ -31,9 +32,11 @@ class Probe(Input):
     fail_measure = None
     block = None
     returns = None
+    setup_takes = 0
 
     def setup(self):
         Probe.calls.append("setup")
+        time.sleep(Probe.setup_takes)
         if Probe.fail_setup:
             raise SetupError("No probe at 0x76")
 
@@ -97,9 +100,15 @@ MODULE = {
 class Listener(Input):
     calls = []
     give_up = False
+    fail = None
+
+    def setup(self):
+        Listener.calls.append("setup")
 
     def listen(self):
         Listener.calls.append("listen")
+        if Listener.fail is not None:
+            raise Listener.fail
         if Listener.give_up:
             return
         while not self.stopping:
@@ -129,6 +138,7 @@ def anyio_backend():
 
 @pytest.fixture
 def registry(write_module):
+    """The test modules, each loaded fresh, so what a test sets on a module's class doesn't reach the next test."""
     registry = Registry()
     for name, text in (("probe", PROBE), ("async_probe", ASYNC_PROBE), ("listener", LISTENER), ("relay", RELAY)):
         registry.add_file(write_module(text, f"{name}.py"))

@@ -6,6 +6,7 @@ module's saved state in the database, and answers for other devices' latest valu
 """
 
 import asyncio
+import concurrent.futures
 import logging
 import math
 import threading
@@ -18,7 +19,7 @@ from sqlalchemy import delete, select
 
 from mycodo.db import Database, DeviceState
 from mycodo.expressions import Expression, ExpressionError
-from mycodo.measurements import Function, MeasurementStore, MeasurementWriter, Point
+from mycodo.measurements import Function, MeasurementStore, MeasurementWriter, Point, StoreError
 from mycodo.module import ModuleError
 from mycodo.registry import LoadedModule
 from mycodo.services import DeviceInfo, MeasurementInfo
@@ -28,8 +29,19 @@ from mycodo.units import UnitError, Units
 HISTORY_TIMEOUT = 30.0
 
 
+class _Named(logging.LoggerAdapter[logging.Logger]):
+    """A device's logger: every line starts with the device's name."""
+
+    def process(self, msg: Any, kwargs: Any) -> tuple[Any, Any]:
+        return f"{(self.extra or {}).get('device')}: {msg}", kwargs
+
+
 class SavedState(MutableMapping[str, Any]):
-    """A device's saved state: read once when the device starts, and written to the database on every change."""
+    """A device's saved state: read once when the device starts, and written to the database on every change.
+
+    A value is saved when it's assigned (``state["total"] = total``). Changing a list or dict that
+    is in it doesn't save anything.
+    """
 
     def __init__(self, database: Database, device_id: str) -> None:
         self._database = database
@@ -128,7 +140,9 @@ class DeviceContext:
             for measurement in device.measurements
             if measurement.enabled and measurement.channel is not None
         }
-        self.log: logging.Logger = logging.getLogger(f"mycodo.device.{device.id}")
+        logger = logging.getLogger(f"mycodo.device.{device.id}")
+        logger.setLevel(logging.DEBUG if device.log_level == "debug" else logging.INFO)
+        self.log: logging.Logger | logging.LoggerAdapter[logging.Logger] = _Named(logger, {"device": device.name})
         self.state: MutableMapping[str, Any] = SavedState(database, device.id)
         self.outputs = NoOutputs()
         self.units = units
@@ -157,7 +171,16 @@ class DeviceContext:
         self._stop.set()
 
     def sleep(self, seconds: float) -> None:
+        if self._on_the_loop():
+            raise ModuleError("sleep() is for a plain def method. In an async def one: await asyncio.sleep(seconds)")
         self._stop.wait(seconds)
+
+    def _on_the_loop(self) -> bool:
+        """Whether this is called from the daemon's loop (an async def method), where waiting stops every device."""
+        try:
+            return asyncio.get_running_loop() is self._loop
+        except RuntimeError:
+            return False
 
     def latest(self, measurement: Any, max_age: timedelta | float | None = None) -> float | None:
         age = timedelta(seconds=max_age) if isinstance(max_age, int | float) else max_age
@@ -167,18 +190,21 @@ class DeviceContext:
     def history(
         self, measurement: Any, since: datetime, until: datetime | None = None, every: timedelta | None = None
     ) -> list[tuple[datetime, float]]:
-        try:
-            asyncio.get_running_loop()
-        except RuntimeError:
-            pass
-        else:
+        if self._on_the_loop():
             raise ModuleError("history() waits for the store, so it's for a plain def method, not an async def one")
         measurement_id, end = _measurement_id(measurement), until or datetime.now(UTC)
         if every is None:
             request = self._store.range(measurement_id, since, end)
         else:
             request = self._store.aggregate(measurement_id, since, end, every, Function.MEAN)
-        points = asyncio.run_coroutine_threadsafe(request, self._loop).result(HISTORY_TIMEOUT)
+        asked = asyncio.run_coroutine_threadsafe(request, self._loop)
+        try:
+            points = asked.result(HISTORY_TIMEOUT)
+        except concurrent.futures.TimeoutError:
+            asked.cancel()
+            raise ModuleError(f"The store didn't answer in {HISTORY_TIMEOUT:g} seconds") from None
+        except StoreError as error:
+            raise ModuleError(f"Past values couldn't be read: {error}") from None
         return [(point.time, point.value) for point in points]
 
     def store(self, values: Mapping[int, float], time: datetime | None = None) -> None:
@@ -202,11 +228,7 @@ class DeviceContext:
             points.append(Point(measurement.id, time, converted))
         if not points:
             return
-        try:
-            on_the_loop = asyncio.get_running_loop() is self._loop
-        except RuntimeError:
-            on_the_loop = False
-        if on_the_loop:
+        if self._on_the_loop():
             self._deliver(points)
         else:
             # From a module's thread: the writer belongs to the daemon's loop

@@ -91,10 +91,13 @@ async def _events(daemon: Daemon) -> AsyncIterator[str]:
         yield ": connected\n\n"
         while True:
             try:
-                event: dict[str, Any] = await asyncio.wait_for(queue.get(), KEEPALIVE)
+                event: dict[str, Any] | None = await asyncio.wait_for(queue.get(), KEEPALIVE)
             except TimeoutError:
                 yield ": still here\n\n"
                 continue
+            if event is None:
+                # The daemon is stopping: the stream ends, so the server can
+                return
             yield f"event: {event['type']}\ndata: {json.dumps(event)}\n\n"
     finally:
         daemon.unsubscribe(queue)

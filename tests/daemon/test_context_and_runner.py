@@ -285,7 +285,7 @@ async def test_a_listening_input_records_until_its_stopped(make, store, writer):
     with pytest.raises(ModuleError, match="can't be asked to measure"):
         await runner.measure_now()
     await runner.stop()
-    assert runner.cls.calls == ["listen", "teardown"]
+    assert runner.cls.calls == ["setup", "listen", "teardown"]
     stored = len(runner.stored)
     await asyncio.sleep(0.1)
     assert len(runner.stored) == stored
@@ -302,3 +302,155 @@ async def test_a_listening_input_that_gives_up_is_started_again(make):
     runner.cls.give_up = False
     await eventually(lambda: runner.status.state == RUNNING and len(runner.stored) >= 1)
     await runner.stop()
+
+
+async def test_a_value_that_isnt_a_number_isnt_shown_as_the_newest_either(make):
+    import json
+
+    runner = make()
+    runner.cls.returns = {0: float("nan"), 1: 55, 2: float("inf"), 3: True, 4: "warm", 5: None}
+    assert await runner.measure_now() == {1: 55.0}
+    # What the status pages and the event stream send has to be valid JSON
+    assert json.loads(json.dumps(runner.status.as_dict(), allow_nan=False))["last_values"] == {"1": 55.0}
+    runner.cls.returns = None
+
+
+async def test_stopping_an_async_module_returns_every_time(make):
+    # On Python 3.11, asyncio.wait_for could swallow the cancellation when the call finished at
+    # the same moment: the device went on measuring and stop() never returned
+    for _ in range(25):
+        runner = make("async_probe")
+        runner.start()
+        await eventually(lambda runner=runner: runner.cls.calls.count("measure") >= 1)
+        await asyncio.wait_for(runner.stop(), 5)
+        measured = runner.cls.calls.count("measure")
+        await asyncio.sleep(0)
+        assert runner.status.state == STOPPED and runner.cls.calls.count("measure") == measured
+
+
+async def test_a_setup_that_takes_too_long_isnt_run_again_once_it_has_finished(make):
+    runner = make(setup_timeout=0.1)
+    runner.cls.setup_takes = 0.4
+    messages = []
+    runner._on_change = lambda device_id, status: messages.append(status.message)
+    runner.start()
+    await eventually(lambda: runner.status.state == RUNNING)
+    runner.cls.setup_takes = 0
+    assert messages[0] == "setup() didn't finish in 0.1 seconds"
+    # It was the same setup that got ready, not a second one on the same hardware
+    assert runner.cls.calls.count("setup") == 1
+    await runner.stop()
+    assert runner.cls.calls.count("teardown") == 1
+
+
+async def test_a_setup_that_took_too_long_and_then_failed_is_tried_again(make):
+    runner = make(setup_timeout=0.05)
+    runner.cls.setup_takes, runner.cls.fail_setup = 0.2, True
+    runner.start()
+    await eventually(lambda: runner.status.message == "No probe at 0x76" or runner.cls.calls.count("setup") >= 2)
+    runner.cls.setup_takes, runner.cls.fail_setup = 0, False
+    await eventually(lambda: runner.status.state == RUNNING)
+    await runner.stop()
+
+
+async def test_measure_now_that_waited_through_a_stop_doesnt_start_the_device_again(make):
+    runner = make()
+    assert await runner.measure_now()
+    await runner._lock.acquire()  # as a measurement in progress holds it
+    waiting = asyncio.create_task(runner.measure_now())
+    await asyncio.sleep(0.05)
+    stopping = asyncio.create_task(runner.stop())
+    await asyncio.sleep(0.05)
+    runner._lock.release()
+    await stopping
+    with pytest.raises(ModuleError, match="Probe was stopped"):
+        await waiting
+    assert runner.cls.calls == ["setup", "measure", "teardown"]
+    assert runner.status.state == STOPPED
+    runner.start()
+    await asyncio.sleep(0.1)
+    assert runner.cls.calls == ["setup", "measure", "teardown"]
+
+
+async def test_a_call_that_never_returns_is_said_so_and_torn_down_when_it_does(make, caplog):
+    runner = make(stop_timeout=0.1)
+    runner.cls.block = threading.Event()
+    runner.start()
+    await eventually(lambda: "measure" in runner.cls.calls)
+    assert await runner.stop() is False
+    assert runner.stuck and "teardown" not in runner.cls.calls
+    assert "still hasn't returned 0.1 seconds after the device was stopped" in caplog.text
+    assert "teardown() failed" not in caplog.text
+    assert await runner.finish() is False
+    runner.cls.block.set()
+    await eventually(lambda: not runner.stuck)
+    assert await runner.finish() is True
+    assert runner.cls.calls.count("teardown") == 1
+
+
+async def test_a_listening_input_that_fails_is_set_up_again(make):
+    runner = make("listener", retry_interval=0.02)
+    runner.cls.calls.clear()
+    runner.cls.fail = ConnectionError("not connected")
+    runner.start()
+    await eventually(lambda: runner.cls.calls.count("teardown") >= 2)
+    assert runner.status.message == "ConnectionError: not connected"
+    # What setup() opened is closed and opened again, since it may be what broke
+    assert runner.cls.calls[:6] == ["setup", "listen", "teardown", "setup", "listen", "teardown"]
+    runner.cls.fail = None
+    await eventually(lambda: runner.status.state == RUNNING and len(runner.stored) >= 1)
+    await runner.stop()
+
+
+async def test_waiting_in_an_async_method_is_done_with_asyncio(make):
+    context = make().context
+    with pytest.raises(ModuleError, match="await asyncio.sleep"):
+        context.sleep(1.5)
+    # From a module's thread it waits as before
+    await asyncio.to_thread(context.sleep, 0.01)
+
+
+async def test_past_values_that_cant_be_read_are_the_modules_error_to_report(make, monkeypatch):
+    from mycodo.daemon import context as context_module
+    from mycodo.measurements import StoreError
+
+    runner = make()
+    measurement_id = runner.device.measurements[0].id
+    asked = []
+
+    async def unreachable(*arguments):
+        raise StoreError("InfluxDB can't be reached")
+
+    async def never(*arguments):
+        asked.append("started")
+        try:
+            await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            asked.append("cancelled")
+            raise
+
+    monkeypatch.setattr(runner.context._store, "range", unreachable)
+    with pytest.raises(ModuleError, match="Past values couldn't be read: InfluxDB can't be reached"):
+        await asyncio.to_thread(runner.context.history, measurement_id, LONG_AGO)
+    monkeypatch.setattr(runner.context._store, "range", never)
+    monkeypatch.setattr(context_module, "HISTORY_TIMEOUT", 0.05)
+    with pytest.raises(ModuleError, match="The store didn't answer in 0.05 seconds"):
+        await asyncio.to_thread(runner.context.history, measurement_id, LONG_AGO)
+    # The request isn't left running
+    await eventually(lambda: asked == ["started", "cancelled"])
+
+
+async def test_a_devices_log_lines_name_it_and_follow_its_log_level(make, database, caplog):
+    import logging
+
+    def debug(session, device):
+        device.name, device.log_level = "Tent probe", "debug"
+
+    quiet, chatty = make(), make(changes=debug)
+    with caplog.at_level(logging.DEBUG, logger="mycodo.device"):
+        quiet.context.log.debug("raw bytes 0x1f")
+        quiet.context.log.info("measured")
+        chatty.context.log.debug("raw bytes 0x2a")
+    assert "Probe: measured" in caplog.text
+    assert "Tent probe: raw bytes 0x2a" in caplog.text
+    assert "0x1f" not in caplog.text

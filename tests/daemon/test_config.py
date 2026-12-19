@@ -40,7 +40,7 @@ def test_a_file_sets_what_it_names_and_leaves_the_rest(tmp_path, monkeypatch):
         ('[paths]\ndatabase = "/srv"\n', "unknown setting database in [paths]"),
         ("[influxdb]\ntoken = 5\n", "token in [influxdb] is text"),
         ('[influxdb]\nurl = ""\n', "url in [influxdb] is text"),
-        ('paths = "/srv"\n', "unknown section [paths]"),
+        ('paths = "/srv"\n', "paths is a section: write [paths] on a line"),
     ],
 )
 def test_a_file_that_cant_be_used_says_what_to_change(tmp_path, text, message):

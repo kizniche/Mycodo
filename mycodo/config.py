@@ -78,8 +78,10 @@ def load(path: Path | None = None) -> Config:
     except (OSError, tomllib.TOMLDecodeError) as error:
         raise ConfigError(f"{file} can't be read: {error}") from None
     for section, values in data.items():
-        if section not in _KEYS or not isinstance(values, dict):
+        if section not in _KEYS:
             raise ConfigError(f"{file}: unknown section [{section}]. The sections: {', '.join(sorted(_KEYS))}")
+        if not isinstance(values, dict):
+            raise ConfigError(f"{file}: {section} is a section: write [{section}] on a line, and its settings under it")
         for key, value in values.items():
             if key not in _KEYS[section]:
                 known = ", ".join(sorted(_KEYS[section]))

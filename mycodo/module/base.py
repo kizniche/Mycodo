@@ -53,7 +53,7 @@ class Context(Protocol):
     def measurements(self) -> Mapping[int, Any]: ...
 
     @property
-    def log(self) -> logging.Logger: ...
+    def log(self) -> logging.Logger | logging.LoggerAdapter[logging.Logger]: ...
 
     @property
     def state(self) -> MutableMapping[str, Any]: ...
@@ -105,13 +105,19 @@ class Module:
         return self._context.measurements
 
     @property
-    def log(self) -> logging.Logger:
-        """The device's logger: every line names the device."""
+    def log(self) -> logging.Logger | logging.LoggerAdapter[logging.Logger]:
+        """The device's logger: every line names the device. ``self.log.debug()`` shows when the
+        device's log level is set to debug."""
         return self._context.log
 
     @property
     def state(self) -> MutableMapping[str, Any]:
-        """What the module saves for itself (calibration points, counters, totals), kept between restarts."""
+        """What the module saves for itself (calibration points, counters, totals), kept between restarts.
+
+        A value is saved when it's assigned: ``self.state["points"] = points``. Changing a list
+        or dict that's in it (``self.state["points"].append(x)``) saves nothing. Saving writes to
+        the database, which takes a moment: in an ``async def`` method, do it sparingly.
+        """
         return self._context.state
 
     @property
@@ -151,7 +157,10 @@ class Module:
         self._context.store(values, time)
 
     def sleep(self, seconds: float) -> None:
-        """Wait, but return at once when the device is asked to stop."""
+        """Wait, but return at once when the device is asked to stop.
+
+        For a plain ``def`` method. In an ``async def`` one, use ``await asyncio.sleep(seconds)``.
+        """
         self._context.sleep(seconds)
 
     def setup(self) -> None:

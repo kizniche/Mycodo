@@ -8,10 +8,12 @@ import os
 import signal
 import socket
 import sys
+import threading
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 import uvicorn
+from sqlalchemy.exc import SQLAlchemyError
 
 from mycodo import __version__
 from mycodo.config import Config, ConfigError, load
@@ -66,25 +68,58 @@ def listen(path: Path) -> socket.socket:
     return listener
 
 
+# Seconds the server gives open requests to finish when the daemon is stopping
+SHUTDOWN_TIMEOUT = 5
+
+
 async def run(config: Config) -> None:
     config.run_dir.mkdir(parents=True, exist_ok=True)
     listener = listen(config.daemon_socket)
     daemon = Daemon.from_config(config)
-    await daemon.start()
-    server = _Server(uvicorn.Config(create_app(daemon), log_config=None, access_log=False))
+    server = _Server(
+        uvicorn.Config(
+            create_app(daemon), log_config=None, access_log=False, timeout_graceful_shutdown=SHUTDOWN_TIMEOUT
+        )
+    )
+    stop_asked = asyncio.Event()
+
+    def stop() -> None:
+        stop_asked.set()
+        server.should_exit = True
+        # An open event stream would keep the server, and so the daemon, from ever stopping
+        daemon.end_streams()
+
+    # Before the devices start: a stop that's asked for while they do is a clean one too
     loop = asyncio.get_running_loop()
     for number in (signal.SIGTERM, signal.SIGINT):
-        loop.add_signal_handler(number, lambda: setattr(server, "should_exit", True))
+        loop.add_signal_handler(number, stop)
     watchdog = asyncio.create_task(_watchdog())
-    notify("READY=1")
     try:
-        await server.serve(sockets=[listener])
+        await daemon.start()
+        notify("READY=1")
+        if not stop_asked.is_set():
+            await server.serve(sockets=[listener])
     finally:
         notify("STOPPING=1")
         watchdog.cancel()
         await daemon.stop()
+        listener.close()
         with contextlib.suppress(OSError):
             config.daemon_socket.unlink(missing_ok=True)
+
+
+def _leave(code: int) -> int:
+    """End the process, also when a module's call in a thread never returned.
+
+    Python waits for such a thread before it exits. Everything is stopped and saved by now, so
+    the process ends here, and systemd doesn't have to kill it after its stop timeout.
+    """
+    stuck = [thread.name for thread in threading.enumerate() if thread.name.startswith("module") and thread.is_alive()]
+    if stuck:
+        logger.warning("Leaving with %s module calls that never returned", len(stuck))
+        logging.shutdown()
+        os._exit(code)
+    return code
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -99,8 +134,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         asyncio.run(run(load(args.config)))
     except (ConfigError, DaemonError) as error:
         logger.error("%s", error)
-        return 1
-    return 0
+        return _leave(1)
+    except (OSError, SQLAlchemyError) as error:
+        # A folder the daemon may not use, a database that can't be opened: said in a line, not a traceback
+        logger.error("The daemon couldn't start: %s", error)
+        return _leave(1)
+    return _leave(0)
 
 
 if __name__ == "__main__":

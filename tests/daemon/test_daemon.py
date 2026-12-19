@@ -115,8 +115,9 @@ async def test_a_change_is_taken_up_when_the_daemon_is_told(daemon, devices):
 async def test_a_database_of_another_version_isnt_touched(daemon, database):
     with database.write() as session:
         session.execute(text("UPDATE alembic_version SET version_num = '9999'"))
-    with pytest.raises(DaemonError, match="revision 9999 and this version of Mycodo needs"):
+    with pytest.raises(DaemonError, match="revision 9999 and this version of Mycodo needs") as error:
         await daemon.start()
+    assert "has to be upgraded before the daemon can start" in str(error.value)
     assert daemon.started_at is None
 
 
@@ -140,6 +141,9 @@ async def test_listeners_hear_what_happens(daemon, devices):
     devices.update(probe.id, enabled=False)
     await daemon.reload(probe.id)
     assert (await next_of("status"))["state"] == "stopped"
+    # Said once
+    await asyncio.sleep(0.05)
+    assert [event for event in _drain(events) if event["type"] == "status"] == []
     daemon.unsubscribe(events)
     # A listener that doesn't keep up loses the oldest events, and the daemon goes on
     slow = daemon.subscribe()
@@ -196,6 +200,142 @@ async def test_the_control_api(daemon, devices):
         assert (await api.post(f"/devices/{idle.id}/reload")).json() == {"active": False, "status": None}
 
 
+def _drain(queue):
+    events = []
+    while not queue.empty():
+        events.append(queue.get_nowait())
+    return events
+
+
+async def test_stopping_ends_the_event_streams(daemon):
+    stream = _events(daemon)
+    assert await anext(stream) == ": connected\n\n"
+    daemon.end_streams()
+    with pytest.raises(StopAsyncIteration):
+        await asyncio.wait_for(anext(stream), 5)
+    # And one that's asked for afterwards ends at once
+    late = _events(daemon)
+    assert await anext(late) == ": connected\n\n"
+    with pytest.raises(StopAsyncIteration):
+        await asyncio.wait_for(anext(late), 5)
+    assert daemon._listeners == set()
+
+
+async def test_the_server_stops_while_a_page_is_following_the_events(daemon, devices):
+    """As the daemon's command does it, on a TCP socket so it runs everywhere."""
+    import socket
+
+    import uvicorn
+
+    from mycodo.daemon.cli import SHUTDOWN_TIMEOUT, _Server
+
+    active(devices)
+    await daemon.start()
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen()
+    port = listener.getsockname()[1]
+    config = uvicorn.Config(create_app(daemon), log_config=None, timeout_graceful_shutdown=SHUTDOWN_TIMEOUT)
+    server = _Server(config)
+    serving = asyncio.create_task(server.serve(sockets=[listener]))
+    seen = []
+
+    async def follow():
+        async with httpx.AsyncClient(timeout=None) as client, client.stream(
+            "GET", f"http://127.0.0.1:{port}/events"
+        ) as events:
+            async for line in events.aiter_lines():
+                seen.append(line)
+
+    following = asyncio.create_task(follow())
+    await eventually(lambda: any(line.startswith("event: measurements") for line in seen))
+    # What the command's signal handler does
+    server.should_exit = True
+    daemon.end_streams()
+    await asyncio.wait_for(serving, 4)
+    await asyncio.wait_for(following, 4)
+    listener.close()
+
+
+async def test_a_change_that_is_being_taken_up_doesnt_outlive_the_stop(daemon, devices):
+    probe = devices.add("input", "probe")
+    await daemon.start()
+    devices.update(probe.id, enabled=True)
+    reloading = asyncio.create_task(daemon.reload(probe.id))
+    await daemon.stop()
+    daemon.started_at = None
+    await reloading
+    assert daemon._runners == {}
+    # Nothing is started after the stop
+    assert await daemon.reload(probe.id) is None
+    assert daemon._runners == {}
+
+
+async def test_one_device_that_fails_to_stop_doesnt_cost_the_waiting_values(daemon, devices, store, caplog):
+    probe, other = active(devices), active(devices)
+    await daemon.start()
+    await eventually(lambda: daemon.status_of(probe.id).last_values and daemon.status_of(other.id).last_values)
+
+    async def broken_stop():
+        raise RuntimeError("a bug in stopping")
+
+    daemon._runners[probe.id].stop = broken_stop
+    await daemon.stop()
+    daemon.started_at = None
+    assert "Probe didn't stop cleanly: a bug in stopping" in caplog.text
+    assert daemon.writer.pending == 0
+    assert len(await store.range(other.measurements[0].id, LONG_AGO, FAR_AHEAD)) >= 1
+
+
+async def test_changes_the_daemon_wasnt_told_about_are_found(daemon, devices):
+    probe, doomed = active(devices), active(devices)
+    idle = devices.add("input", "probe")
+    await daemon.start()
+    await eventually(lambda: daemon.status_of(probe.id).last_values.get(0) == 212.0)
+    await daemon.check_for_changes()
+    assert daemon.registry.get("input", "probe").cls.calls.count("teardown") == 0
+    # Changed, deleted and activated, and none of the three messages arrived
+    devices.update(probe.id, options={"offset": 10})
+    devices.delete(doomed.id)
+    devices.update(idle.id, enabled=True)
+    await daemon.check_for_changes()
+    assert set(daemon.statuses()) == {probe.id, idle.id}
+    await eventually(lambda: daemon.status_of(probe.id).last_values.get(0) == 222.0)
+    await eventually(lambda: daemon.status_of(idle.id).last_values)
+    assert daemon.latest([doomed.measurements[0].id]) == {}
+    # And nothing is restarted when nothing changed
+    teardowns = daemon.registry.get("input", "probe").cls.calls.count("teardown")
+    await daemon.check_for_changes()
+    assert daemon.registry.get("input", "probe").cls.calls.count("teardown") == teardowns
+    devices.update(idle.id, enabled=False)
+    await daemon.check_for_changes()
+    assert set(daemon.statuses()) == {probe.id}
+
+
+async def test_a_device_stuck_in_a_call_isnt_started_a_second_time(daemon, devices):
+    import threading
+
+    daemon._stop_timeout = 0.1
+    probe = active(devices)
+    cls = daemon.registry.get("input", "probe").cls
+    cls.block = threading.Event()
+    await daemon.start()
+    await eventually(lambda: "measure" in cls.calls)
+    devices.update(probe.id, options={"offset": 1})
+    status = await daemon.reload(probe.id)
+    assert status.state == "error"
+    assert status.message == "A call of its module from before it was restarted still hasn't returned"
+    assert cls.calls.count("setup") == 1
+    # Once the call returns, the next look starts it again, after the old one's teardown
+    block, cls.block = cls.block, None
+    block.set()
+    await eventually(lambda: not daemon._stuck[probe.id].stuck)
+    await daemon.check_for_changes()
+    await eventually(lambda: daemon.status_of(probe.id).last_values.get(0) == 213.0)
+    assert cls.calls.count("teardown") == 1 and cls.calls.count("setup") == 2
+    assert daemon._stuck == {}
+
+
 def write_config(tmp_path, url="http://127.0.0.1:9"):
     file = tmp_path / "mycodo.toml"
     data, run = (tmp_path / "data").as_posix(), (tmp_path / "run").as_posix()
@@ -231,6 +371,15 @@ async def test_an_installations_daemon_is_made_from_its_settings(tmp_path, write
 def test_the_command_says_what_is_wrong_and_fails(tmp_path, capsys, caplog):
     assert main(["--config", str(tmp_path / "missing.toml")]) == 1
     assert "doesn't exist" in caplog.text
+    # A data folder that isn't there is a line in the log, not a traceback
+    file = tmp_path / "mycodo.toml"
+    data, run = (tmp_path / "no-data").as_posix(), (tmp_path / "run").as_posix()
+    file.write_text(f'[paths]\ndata = "{data}"\nrun = "{run}"\n', encoding="utf-8")
+    if sys.platform != "win32":
+        assert main(["--config", str(file)]) == 1
+        assert f"The data folder {data} doesn't exist" in caplog.text
+    with pytest.raises(DaemonError, match="data folder"):
+        Daemon.from_config(Config(data_dir=tmp_path / "no-data", run_dir=tmp_path / "run"))
     with pytest.raises(SystemExit):
         main(["--version"])
     assert capsys.readouterr().out.startswith("Mycodo 9.")
@@ -269,17 +418,20 @@ async def test_the_real_daemon_measures_answers_on_its_socket_and_stops_cleanly(
             assert status["devices"] == {"running": 1}
             latest = (await api.get("/measurements/latest", params={"id": cpu.measurements[0].id})).json()
             assert latest[cpu.measurements[0].id]["value"] >= 0
+            # Only the mycodo user reaches the socket
+            assert config.daemon_socket.stat().st_mode & 0o007 == 0
+            # A page that's following the events doesn't keep the daemon from stopping
             async with api.stream("GET", "/events") as events:
                 lines = events.aiter_lines()
                 assert await anext(lines) == ": connected"
                 async for line in lines:
                     if line.startswith("event: measurements"):
                         break
-        # Only the mycodo user reaches the socket
-        assert config.daemon_socket.stat().st_mode & 0o007 == 0
+                process.send_signal(signal.SIGTERM)
+                code = await asyncio.to_thread(process.wait, 30)
     finally:
-        process.send_signal(signal.SIGTERM)
-        code = process.wait(timeout=60)
+        if process.poll() is None:
+            process.kill()
         errors = process.stderr.read()
     assert code == 0, errors
     assert not config.daemon_socket.exists()
