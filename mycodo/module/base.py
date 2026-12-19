@@ -65,6 +65,9 @@ class Context(Protocol):
     def units(self) -> Any: ...
 
     @property
+    def bus(self) -> Any: ...
+
+    @property
     def stopping(self) -> bool: ...
 
     def latest(self, measurement: Any, max_age: timedelta | float | None = None) -> float | None: ...
@@ -128,6 +131,11 @@ class Module:
     def units(self) -> Any:
         """Converting between units: ``self.units.convert(value, "fahrenheit", "celsius")``."""
         return self._context.units
+
+    @property
+    def bus(self) -> Any:
+        """The device's hardware: ``self.bus.i2c()`` is the I2C device its options name (mycodo.module.hardware)."""
+        return self._context.bus
 
     @property
     def calc(self) -> Any:

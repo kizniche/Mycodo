@@ -130,6 +130,34 @@ class Listener(Input):
         Listener.calls.append("teardown")
 '''
 
+THERMOMETER = '''
+from mycodo.module import Input
+
+MODULE = {
+    "kind": "input",
+    "id": "thermometer",
+    "name": "Thermometer",
+    "interfaces": ["i2c"],
+    "period": 0.05,
+    "measurements": [{"channel": 0, "kind": "temperature", "unit": "celsius"}],
+    "options": [
+        {"id": "i2c", "type": "i2c", "addresses": ["0x48", "0x49"], "default": {"address": "0x48"}, "required": True},
+    ],
+}
+
+
+class Thermometer(Input):
+    calls = []
+
+    def setup(self):
+        self.sensor = self.bus.i2c()
+        Thermometer.calls.append(f"setup on bus {self.sensor.bus}")
+
+    def measure(self):
+        raw = int.from_bytes(self.sensor.read_register(0x00, 2), "big", signed=True)
+        return {0: raw / 256}
+'''
+
 RELAY = '''
 from mycodo.module import Output
 
@@ -166,7 +194,14 @@ def no_device_threads_left():
 def registry(write_module):
     """The test modules, each loaded fresh, so what a test sets on a module's class doesn't reach the next test."""
     registry = Registry()
-    for name, text in (("probe", PROBE), ("async_probe", ASYNC_PROBE), ("listener", LISTENER), ("relay", RELAY)):
+    sources = (
+        ("probe", PROBE),
+        ("async_probe", ASYNC_PROBE),
+        ("listener", LISTENER),
+        ("thermometer", THERMOMETER),
+        ("relay", RELAY),
+    )
+    for name, text in sources:
         registry.add_file(write_module(text, f"{name}.py"))
     assert registry.problems == {}
     return registry

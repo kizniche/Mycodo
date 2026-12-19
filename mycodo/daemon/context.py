@@ -7,6 +7,7 @@ module's saved state in the database, and answers for other devices' latest valu
 
 import asyncio
 import concurrent.futures
+import contextlib
 import logging
 import math
 import threading
@@ -19,8 +20,9 @@ from sqlalchemy import delete, select
 
 from mycodo.db import Database, DeviceState
 from mycodo.expressions import Expression, ExpressionError
+from mycodo.hardware.i2c import Buses, Device, buses, identity
 from mycodo.measurements import Function, MeasurementStore, MeasurementWriter, Point, StoreError
-from mycodo.module import ModuleError
+from mycodo.module import I2CError, ModuleError
 from mycodo.registry import InvalidOptions, LoadedModule
 from mycodo.registry import options as option_tools
 from mycodo.services import DeviceInfo, MeasurementInfo
@@ -28,6 +30,8 @@ from mycodo.units import UnitError, Units
 
 # Seconds a module waits for past values before it's told the store didn't answer
 HISTORY_TIMEOUT = 30.0
+# Keys in a device's saved state that are Mycodo's own, not its module's
+RESERVED = "_mycodo."
 
 
 class _Named(logging.LoggerAdapter[logging.Logger]):
@@ -55,12 +59,14 @@ class SavedState(MutableMapping[str, Any]):
         self._device_id = device_id
         with database.read() as session:
             rows = session.scalars(select(DeviceState).where(DeviceState.device_id == device_id))
-            self._values: dict[str, Any] = {row.key: row.value for row in rows}
+            self._values: dict[str, Any] = {row.key: row.value for row in rows if not row.key.startswith(RESERVED)}
 
     def __getitem__(self, key: str) -> Any:
         return self._values[key]
 
     def __setitem__(self, key: str, value: Any) -> None:
+        if str(key).startswith(RESERVED):
+            raise ModuleError(f"Names that start with {RESERVED} are Mycodo's own: use another name")
         with self._database.write() as session:
             row = session.get(DeviceState, (self._device_id, key))
             if row is None:
@@ -83,6 +89,99 @@ class SavedState(MutableMapping[str, Any]):
 
     def __len__(self) -> int:
         return len(self._values)
+
+
+class _Kept:
+    """What Mycodo itself remembers about a device, beside what its module saves."""
+
+    def __init__(self, database: Database, device_id: str) -> None:
+        self._database, self._device_id = database, device_id
+
+    def get(self, name: str) -> Any:
+        with self._database.read() as session:
+            row = session.get(DeviceState, (self._device_id, RESERVED + name))
+            return None if row is None else row.value
+
+    def set(self, name: str, value: Any) -> None:
+        with self._database.write() as session:
+            row = session.get(DeviceState, (self._device_id, RESERVED + name))
+            if row is None:
+                session.add(DeviceState(device_id=self._device_id, key=RESERVED + name, value=value))
+            else:
+                row.value = value
+
+
+class DeviceBus:
+    """The buses of one device: opened from its options, and closed when the device has stopped."""
+
+    def __init__(
+        self,
+        device: DeviceInfo,
+        options: Any,
+        system: Buses,
+        kept: _Kept,
+        log: logging.Logger | logging.LoggerAdapter[logging.Logger],
+        on_the_loop: Callable[[], bool],
+    ) -> None:
+        self._device, self._options = device, options
+        self._system, self._kept, self._log = system, kept, log
+        self._on_the_loop = on_the_loop
+        self._open: dict[tuple[int, int], Device] = {}
+
+    def i2c(self, option: Any = None) -> Device:
+        if self._on_the_loop():
+            raise ModuleError(
+                "self.bus.i2c() is for a plain def method: talking to a bus waits for the device, "
+                "which holds up every other device from an async def one"
+            )
+        value = option if option is not None else getattr(self._options, "i2c", None)
+        address, number = getattr(value, "address", None), getattr(value, "bus", None)
+        if address is None or number is None:
+            raise ModuleError(
+                "self.bus.i2c() needs an option of type i2c: one with the id i2c, or the one that's given to it"
+            )
+        bus = self._where(int(number))
+        key = (bus, int(str(address), 16))
+        if key not in self._open:
+            self._open[key] = Device(self._system.open(bus), self._system.lock(bus), bus, key[1], self._system)
+        return self._open[key]
+
+    def close(self) -> None:
+        opened, self._open = self._open, {}
+        for device in opened.values():
+            with contextlib.suppress(OSError):
+                device.close()
+
+    def _where(self, bus: int) -> int:
+        """The number the device's bus has now.
+
+        Most buses keep their number. A USB adapter or a multiplexer's channel can come back
+        with another one after a restart, so what the bus is gets remembered the first time
+        it's used. When the number later points somewhere else, the bus is looked for by what
+        it is. Saving the device's settings again makes the number mean what it means then.
+        """
+        now = identity(bus, self._system.sys)
+        saved = self._device.updated_at.isoformat()
+        known = self._kept.get(f"i2c-{bus}")
+        if not isinstance(known, dict) or known.get("saved") != saved or known.get("identity") == now:
+            if now is not None and known != {"identity": now, "saved": saved}:
+                self._kept.set(f"i2c-{bus}", {"identity": now, "saved": saved})
+            return bus
+        for other in buses(self._system.sys):
+            if identity(other, self._system.sys) == known.get("identity"):
+                self._log.warning(
+                    "I2C bus %s has the number %s now (%s): using it", bus, other, known.get("identity")
+                )
+                return other
+        if now is None:
+            raise I2CError(
+                f"The I2C bus this device was set up on isn't there: it was bus {bus} "
+                f"({known.get('identity')}). {self._system.describe()}"
+            )
+        raise I2CError(
+            f"I2C bus {bus} isn't the bus this device was set up on any more: that was {known.get('identity')}, "
+            f"and bus {bus} is {now} now. If the device is on this bus, save its options again"
+        )
 
 
 class NoOutputs:
@@ -129,10 +228,12 @@ class DeviceContext:
         units: Units,
         loop: asyncio.AbstractEventLoop,
         on_stored: Callable[[list[Point]], None] | None = None,
+        buses: Buses | None = None,
     ) -> None:
         """
         :param device: the device with its passwords and keys, as the service gives it with ``secrets=True``
         :param on_stored: told the points of every store(), on the daemon's loop, for its event stream
+        :param buses: the system's buses, shared by every device, so two on one bus take turns
         """
         self.device = device
         self.options = module.validate(device.options)
@@ -153,9 +254,12 @@ class DeviceContext:
         self.state: MutableMapping[str, Any] = SavedState(database, device.id)
         self.outputs = NoOutputs()
         self.units = units
+        self._loop = loop
+        self.bus = DeviceBus(
+            device, self.options, buses or Buses(), _Kept(database, device.id), self.log, self._on_the_loop
+        )
         self._writer = writer
         self._store = store
-        self._loop = loop
         self._stop = threading.Event()
         self._on_stored = on_stored
         # Each recorded measurement's way from the value the module reports to the value that's stored
@@ -176,6 +280,10 @@ class DeviceContext:
     def stop(self) -> None:
         """Ask the module to stop: its sleep() returns and ``stopping`` is true from now on."""
         self._stop.set()
+
+    def close(self) -> None:
+        """Close what the device opened. After its module has stopped."""
+        self.bus.close()
 
     def sleep(self, seconds: float) -> None:
         if self._on_the_loop():
