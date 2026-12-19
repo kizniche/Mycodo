@@ -187,6 +187,8 @@ def test_going_back_also_puts_the_settings_back(system, ready, monkeypatch):
     database = system.path("/var/lib/mycodo/mycodo.db")
     database.parent.mkdir(parents=True)
     database.write_text("the user's settings", encoding="utf-8")
+    # After a daemon that was killed, its last changes are in this second file
+    database.with_name("mycodo.db-wal").write_text("the last changes", encoding="utf-8")
 
     def new_daemon_makes_its_database(words, env):
         if " ".join(words) == START and current(system) != first:
@@ -203,7 +205,8 @@ def test_going_back_also_puts_the_settings_back(system, ready, monkeypatch):
     # The release before runs again with the database it had, not the one the new release made
     assert current(system) == first and system.active
     assert database.read_text(encoding="utf-8") == "the user's settings"
-    assert [file.name for file in database.parent.iterdir()] == ["mycodo.db"]
+    assert database.with_name("mycodo.db-wal").read_text(encoding="utf-8") == "the last changes"
+    assert sorted(file.name for file in database.parent.iterdir()) == ["mycodo.db", "mycodo.db-wal"]
 
 
 @linux
@@ -266,6 +269,60 @@ def test_whatever_goes_wrong_after_the_daemon_is_stopped_it_runs_again(system, r
 
 
 @linux
+def test_a_terminal_that_has_gone_away_doesnt_stop_the_way_back(system, ready, monkeypatch):
+    from mycodo.admin import system as system_module
+
+    options = install.Options(source=ready.source, uv=ready.uv, no_influxdb=True)
+    install.install(system, options, quiet)
+    (first,) = releases(system)
+    monkeypatch.setattr(install, "daemon_status", lambda socket: None)
+    monkeypatch.setattr(install, "HEALTH_TIMEOUT", 0.2)
+
+    def no_terminal(*arguments, **more):
+        raise OSError(5, "Input/output error")
+
+    # As after a dropped SSH session: there's nobody to print to any more
+    monkeypatch.setattr(system_module, "print", no_terminal, raising=False)
+    with pytest.raises(AdminError, match="didn't answer"):
+        install.install(system, options)
+    assert current(system) == first and releases(system) == [first] and system.active
+
+
+@linux
+def test_ctrl_c_while_the_daemon_is_being_stopped_doesnt_leave_it_stopped(system, ready):
+    options = install.Options(source=ready.source, uv=ready.uv, no_influxdb=True)
+    install.install(system, options, quiet)
+    (first,) = releases(system)
+    seen = []
+
+    def interrupt_the_first_stop(words, env):
+        if " ".join(words) == STOP and not seen:
+            seen.append(words)
+            # systemd carries on stopping it
+            system.active = False
+            raise KeyboardInterrupt
+
+    system.effects.append(interrupt_the_first_stop)
+    with pytest.raises(KeyboardInterrupt):
+        install.install(system, options, quiet)
+    assert current(system) == first and releases(system) == [first]
+    assert system.ran("systemctl")[-1] == START and system.active
+
+
+@linux
+def test_tidying_up_that_fails_doesnt_undo_an_install_that_worked(system, ready, monkeypatch):
+    def read_only(*arguments):
+        raise OSError(30, "Read-only file system")
+
+    monkeypatch.setattr(install, "_admin_command", read_only)
+    said = []
+    install.install(system, install.Options(source=ready.source, uv=ready.uv, no_influxdb=True), said.append)
+    assert system.active and len(releases(system)) == 1
+    assert said[-2] == "Not everything could be tidied up after the install: [Errno 30] Read-only file system"
+    assert said[-1].endswith("is installed and its daemon is running. See: mycodo-admin status")
+
+
+@linux
 def test_a_first_install_that_doesnt_start_is_left_stopped_with_the_reason(system, ready, monkeypatch):
     system.answers[START] = Result(1, "", "Job for mycodo-daemon.service failed because the control process exited")
     system.answers["journalctl -u mycodo-daemon.service"] = Result(
@@ -276,7 +333,8 @@ def test_a_first_install_that_doesnt_start_is_left_stopped_with_the_reason(syste
         install.install(system, install.Options(source=ready.source, uv=ready.uv, no_influxdb=True), said.append)
     assert "The settings database is at revision 0000" in str(error.value)
     # Not started again every few seconds: stopped, with the release there to look at
-    assert system.ran("systemctl")[-1] == STOP and said[-1] == "The daemon is left stopped"
+    assert system.ran("systemctl")[-2:] == [STOP, "systemctl disable --quiet mycodo-daemon.service"]
+    assert said[-1] == "The daemon is left stopped"
     assert len(releases(system)) == 1
 
 

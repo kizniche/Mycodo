@@ -11,6 +11,7 @@ from typing import Any
 from mycodo import config
 from mycodo.admin import influxdb
 from mycodo.admin.system import CONFIG, CURRENT, DAEMON_UNIT, ETC, RELEASES, AdminError, System
+from mycodo.admin.system import say as say_aloud
 
 Say = Callable[[str], None]
 
@@ -43,7 +44,7 @@ def daemon_status(path: Path, timeout: float = 5.0) -> dict[str, Any] | None:
     return answer if response.status == 200 and isinstance(answer, dict) else None
 
 
-def status(system: System, say: Say = print) -> int:
+def status(system: System, say: Say = say_aloud) -> int:
     """Say how the installation is doing. Returns 1 when something needs looking at."""
     problems = 0
     link = system.path(CURRENT)
@@ -97,7 +98,7 @@ def status(system: System, say: Say = print) -> int:
     return 1 if problems else 0
 
 
-def service(system: System, action: str, say: Say = print) -> None:
+def service(system: System, action: str, say: Say = say_aloud) -> None:
     """Start, stop or restart the daemon."""
     if not system.is_root():
         raise AdminError(f"To {action} the daemon, run this with sudo")

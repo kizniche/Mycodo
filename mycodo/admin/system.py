@@ -6,6 +6,7 @@ the admin tool's install, status and service commands: the first install runs th
 system's Python, before Mycodo's own environment exists.
 """
 
+import contextlib
 import os
 import shutil
 import subprocess
@@ -34,6 +35,16 @@ LOCK = "/run/mycodo-admin.lock"
 
 class AdminError(Exception):
     """A step can't be done, with the reason and what to do about it."""
+
+
+def say(line: str) -> None:
+    """Print a line, and carry on when there's nobody to print it to.
+
+    A terminal that has gone away (a dropped SSH session) makes print() fail. What the admin
+    tool is in the middle of matters more than the line.
+    """
+    with contextlib.suppress(OSError, ValueError):
+        print(line, flush=True)
 
 
 class Result:

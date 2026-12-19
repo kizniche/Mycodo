@@ -7,6 +7,7 @@ and what install, uninstall, status and service use import only Python's own lib
 from __future__ import annotations
 
 import argparse
+import contextlib
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -147,12 +148,18 @@ def _system_command(args: argparse.Namespace) -> int:
         else:
             status.service(system, args.action)
     except AdminError as error:
-        print(f"mycodo-admin: {error}", file=sys.stderr)
+        _complain(f"mycodo-admin: {error}")
         return 1
     except KeyboardInterrupt:
-        print("mycodo-admin: interrupted", file=sys.stderr)
+        _complain("mycodo-admin: interrupted")
         return 130
     return 0
+
+
+def _complain(line: str) -> None:
+    """The last line of a command that failed. With the terminal gone, there's nobody to tell."""
+    with contextlib.suppress(OSError, ValueError):
+        print(line, file=sys.stderr, flush=True)
 
 
 if __name__ == "__main__":

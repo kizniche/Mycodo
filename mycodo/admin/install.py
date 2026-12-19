@@ -17,6 +17,7 @@ import contextlib
 import json
 import os
 import shutil
+import signal
 import time
 import tomllib
 import urllib.parse
@@ -46,6 +47,7 @@ from mycodo.admin.system import (
     AdminError,
     System,
 )
+from mycodo.admin.system import say as say_aloud
 
 # The groups that reach hardware on Raspberry Pi OS and Debian. The user joins the ones that exist.
 HARDWARE_GROUPS = ("gpio", "i2c", "spi", "dialout", "video", "bluetooth", "plugdev")
@@ -118,7 +120,7 @@ class Options:
 Say = Callable[[str], None]
 
 
-def install(system: System, options: Options, say: Say = print) -> None:
+def install(system: System, options: Options, say: Say = say_aloud) -> None:
     """Install Mycodo from a checkout of its source, or install it again over a running one."""
     os.umask(0o022)
     uv = _check(system, options)
@@ -134,13 +136,14 @@ def _install(system: System, options: Options, uv: str, say: Say) -> None:
     release = _build_release(system, options.source, uv, say)
     _unit(system, say)
     was_running = system.run(["systemctl", "is-active", "--quiet", DAEMON_UNIT], check=False).ok
-    if was_running:
-        say("Stopping the daemon")
-    # Stopped either way: one that's between two restarts isn't active, and would start in the middle of this
-    system.run(["systemctl", "stop", DAEMON_UNIT], check=False)
     moved = None
     problem = None
     try:
+        if was_running:
+            say("Stopping the daemon")
+        # Stopped either way: one that's between two restarts isn't active, and would start in the
+        # middle of this. Inside the try: Ctrl-C while it stops mustn't leave it stopped.
+        system.run(["systemctl", "stop", DAEMON_UNIT], check=False)
         if options.new_database:
             moved = _move_database_aside(system, settings, release.name, say)
         _switch(system, release)
@@ -155,8 +158,12 @@ def _install(system: System, options: Options, uv: str, say: Say) -> None:
         log = _daemon_log(system)
         _put_back(system, release, previous, moved, was_running, say)
         raise AdminError(f"{problem}\n{log}")
-    _admin_command(system, say)
-    _remove_old_releases(system, release, previous, say)
+    try:
+        _admin_command(system, say)
+        _remove_old_releases(system, release, previous, say)
+    except OSError as error:
+        # The new release runs: tidying up around it doesn't undo that
+        say(f"Not everything could be tidied up after the install: {error}")
     if options.no_start:
         say(f"Mycodo {release.name} is installed. The daemon is stopped: mycodo-admin service start")
     else:
@@ -449,13 +456,23 @@ def _move_database_aside(system: System, settings: config.Config, release: str, 
         return None
     aside = database.with_name(f"{database.name}.before-{release}")
     say(f"Moving the settings database aside, to {aside.name}")
-    database.rename(aside)
-    _remove_database(database)
+    _move_database(database, aside)
     return database, aside
 
 
+# A database is up to three files: after a daemon that was killed, its last changes are in the second
+_DATABASE_FILES = ("", "-wal", "-shm")
+
+
+def _move_database(database: Path, to: Path) -> None:
+    for extra in _DATABASE_FILES:
+        file = database.with_name(database.name + extra)
+        if file.exists():
+            file.rename(to.with_name(to.name + extra))
+
+
 def _remove_database(database: Path) -> None:
-    for extra in ("", "-wal", "-shm"):
+    for extra in _DATABASE_FILES:
         database.with_name(database.name + extra).unlink(missing_ok=True)
 
 
@@ -493,23 +510,42 @@ def _put_back(
     say: Say,
 ) -> None:
     """Undo a switch that didn't work: the release before runs again, with the settings it had."""
-    system.run(["systemctl", "stop", DAEMON_UNIT], check=False)
-    if moved is not None:
-        database, aside = moved
-        # What the new release made of it is no use to the one before
-        _remove_database(database)
-        if aside.exists():
-            aside.rename(database)
-    if previous is None:
-        # A first install: there's nothing to go back to. The daemon is left stopped, not
-        # started again every few seconds, and the release stays to be looked at.
-        say("The daemon is left stopped")
-        return
-    say(f"Putting the release before back: {previous.name}")
-    _switch(system, previous)
-    shutil.rmtree(release, ignore_errors=True)
-    if was_running and not system.run(["systemctl", "start", DAEMON_UNIT], check=False).ok:
-        say(f"It didn't start either. Its log: journalctl -u {DAEMON_UNIT} -n 50")
+    # A second Ctrl-C would stop this halfway, which is the worst place to stop
+    with _uninterrupted():
+        system.run(["systemctl", "stop", DAEMON_UNIT], check=False)
+        if moved is not None:
+            database, aside = moved
+            # What the new release made of it is no use to the one before
+            _remove_database(database)
+            _move_database(aside, database)
+        if previous is None:
+            # A first install: there's nothing to go back to. The daemon is left stopped and isn't
+            # started at the next boot either, and the release stays to be looked at.
+            system.run(["systemctl", "disable", "--quiet", DAEMON_UNIT], check=False)
+            say("The daemon is left stopped")
+            return
+        say(f"Putting the release before back: {previous.name}")
+        _switch(system, previous)
+        shutil.rmtree(release, ignore_errors=True)
+        if was_running and not system.run(["systemctl", "start", DAEMON_UNIT], check=False).ok:
+            say(f"It didn't start either. Its log: journalctl -u {DAEMON_UNIT} -n 50")
+
+
+@contextlib.contextmanager
+def _uninterrupted() -> Iterator[None]:
+    """Ctrl-C, a hangup and a kill wait until this is done."""
+    held = {}
+    for name in ("SIGINT", "SIGHUP", "SIGTERM"):
+        number = getattr(signal, name, None)
+        if number is not None:
+            with contextlib.suppress(ValueError, OSError):
+                # ValueError: not the main thread, where signals don't arrive anyway
+                held[number] = signal.signal(number, signal.SIG_IGN)
+    try:
+        yield
+    finally:
+        for number, before in held.items():
+            signal.signal(number, before)
 
 
 def _remove_old_releases(system: System, current: Path, previous: Path | None, say: Say) -> None:
@@ -521,7 +557,7 @@ def _remove_old_releases(system: System, current: Path, previous: Path | None, s
             shutil.rmtree(folder, ignore_errors=True)
 
 
-def uninstall(system: System, purge: bool = False, say: Say = print) -> None:
+def uninstall(system: System, purge: bool = False, say: Say = say_aloud) -> None:
     """Remove Mycodo. The user's data and settings stay unless ``purge`` is given."""
     if not system.is_root():
         raise AdminError("Uninstalling needs root: run it with sudo")
