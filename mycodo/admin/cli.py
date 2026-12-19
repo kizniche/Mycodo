@@ -1,6 +1,7 @@
 """The mycodo-admin command line.
 
-Commands are added as the admin tool is built (plan milestone 1).
+Installing runs with the system's Python before Mycodo's own environment exists, so this file
+and what install, uninstall, status and service use import only Python's own library.
 """
 
 from __future__ import annotations
@@ -30,6 +31,44 @@ def build_parser() -> argparse.ArgumentParser:
         "so only check files you would also install.",
     )
     check.add_argument("files", nargs="+", type=Path, metavar="file")
+
+    install = commands.add_parser(
+        "install",
+        help="install Mycodo on this system, or install it again over the one that runs",
+        description="Installs Mycodo from a checkout of its source: a release in /opt/mycodo, the mycodo "
+        "user, the settings in /etc/mycodo, its place in InfluxDB, and the mycodo-daemon service. "
+        "Run again, it builds a new release beside the running one and switches to it.",
+    )
+    install.add_argument(
+        "--from-source", type=Path, required=True, metavar="FOLDER", help="the checkout of Mycodo's source to install"
+    )
+    install.add_argument("--uv", metavar="FILE", help="the uv program to build with, when it isn't found by itself")
+    install.add_argument("--influxdb-url", metavar="URL", help="where InfluxDB is (default: http://127.0.0.1:8086)")
+    way_in = install.add_mutually_exclusive_group()
+    way_in.add_argument(
+        "--influxdb-token-file",
+        type=Path,
+        metavar="FILE",
+        help="for an InfluxDB that's set up already: a file with a token that may create buckets and tokens",
+    )
+    way_in.add_argument(
+        "--influxdb-recover",
+        action="store_true",
+        help="for an InfluxDB on this system that's set up already: make that token with InfluxDB's recovery "
+        "command, which stops InfluxDB for a moment",
+    )
+    way_in.add_argument("--no-influxdb", action="store_true", help="leave InfluxDB for later")
+    install.add_argument(
+        "--new-database", action="store_true", help="start with empty settings: the settings database is moved aside"
+    )
+    install.add_argument("--no-start", action="store_true", help="don't start the daemon")
+
+    uninstall = commands.add_parser("uninstall", help="remove Mycodo from this system")
+    uninstall.add_argument("--purge", action="store_true", help="also remove the settings, the data and the logs")
+
+    commands.add_parser("status", help="say how the installation is doing")
+    service = commands.add_parser("service", help="start, stop or restart the daemon")
+    service.add_argument("action", choices=["start", "stop", "restart"])
     return parser
 
 
@@ -62,8 +101,42 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     if args.command == "module":
         return check_modules(args.files)
+    if args.command in ("install", "uninstall", "status", "service"):
+        return _system_command(args)
     parser.print_help()
     return 2
+
+
+def _system_command(args: argparse.Namespace) -> int:
+    from mycodo.admin import install, status
+    from mycodo.admin.system import AdminError, System
+
+    system = System()
+    try:
+        if args.command == "install":
+            install.install(
+                system,
+                install.Options(
+                    source=args.from_source.resolve(),
+                    uv=args.uv,
+                    influxdb_recover=args.influxdb_recover,
+                    influxdb_token_file=args.influxdb_token_file,
+                    influxdb_url=args.influxdb_url,
+                    no_influxdb=args.no_influxdb,
+                    new_database=args.new_database,
+                    no_start=args.no_start,
+                ),
+            )
+        elif args.command == "uninstall":
+            install.uninstall(system, purge=args.purge)
+        elif args.command == "status":
+            return status.status(system)
+        else:
+            status.service(system, args.action)
+    except AdminError as error:
+        print(f"mycodo-admin: {error}", file=sys.stderr)
+        return 1
+    return 0
 
 
 if __name__ == "__main__":

@@ -147,6 +147,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s", stream=sys.stderr)
     # One line for every write to InfluxDB would bury everything else
     logging.getLogger("httpx").setLevel(logging.WARNING)
+    # And several for every look at the database's version
+    logging.getLogger("alembic").setLevel(logging.WARNING)
     try:
         asyncio.run(run(load(args.config)))
     except (ConfigError, DaemonError) as error:

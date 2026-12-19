@@ -12,6 +12,7 @@ import httpx
 import pytest
 from sqlalchemy import text
 
+from mycodo.admin.status import daemon_status
 from mycodo.config import Config
 from mycodo.daemon import Daemon, DaemonError
 from mycodo.daemon.api import _events, create_app
@@ -534,6 +535,9 @@ async def test_the_real_daemon_measures_answers_on_its_socket_and_stops_cleanly(
             assert latest[cpu.measurements[0].id]["value"] >= 0
             # Only the mycodo user reaches the socket
             assert config.daemon_socket.stat().st_mode & 0o007 == 0
+            # mycodo-admin status asks the same, with Python's own library
+            asked = await asyncio.to_thread(daemon_status, config.daemon_socket)
+            assert asked["devices"] == {"running": 1} and asked["version"] == status["version"]
             # A page that's following the events doesn't keep the daemon from stopping
             async with api.stream("GET", "/events") as events:
                 lines = events.aiter_lines()

@@ -1,0 +1,128 @@
+"""The machine mycodo-admin works on: its files, its commands and its users.
+
+Everything the admin tool does to the system goes through here, so the tests can give it a
+folder to work in and see which commands it would run. Only Python's own library is used in
+the admin tool's install, status and service commands: the first install runs them with the
+system's Python, before Mycodo's own environment exists.
+"""
+
+import os
+import shutil
+import subprocess
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+
+USER = "mycodo"
+
+OPT = "/opt/mycodo"
+RELEASES = "/opt/mycodo/releases"
+CURRENT = "/opt/mycodo/current"
+ETC = "/etc/mycodo"
+CONFIG = "/etc/mycodo/mycodo.toml"
+OPERATOR_TOKEN = "/etc/mycodo/influxdb-operator-token"
+DATA = "/var/lib/mycodo"
+CACHE = "/var/cache/mycodo"
+# What the admin tool downloads to build releases from. Root's own: the service can't change
+# what's installed from it.
+ADMIN_CACHE = "/var/cache/mycodo-admin"
+LOGS = "/var/log/mycodo"
+UNITS = "/etc/systemd/system"
+DAEMON_UNIT = "mycodo-daemon.service"
+ADMIN_LINK = "/usr/local/bin/mycodo-admin"
+
+
+class AdminError(Exception):
+    """A step can't be done, with the reason and what to do about it."""
+
+
+class Result:
+    def __init__(self, code: int, out: str, err: str) -> None:
+        self.code, self.out, self.err = code, out, err
+
+    @property
+    def ok(self) -> bool:
+        return self.code == 0
+
+
+class System:
+    def __init__(self, root: Path = Path("/")) -> None:
+        self.root = root
+
+    def path(self, absolute: str | Path) -> Path:
+        """A path of the system, inside the folder this System works in."""
+        return self.root / str(absolute).lstrip("/")
+
+    def is_root(self) -> bool:
+        # Only Linux has it; anywhere else nobody is root
+        return getattr(os, "geteuid", lambda: -1)() == 0
+
+    def which(self, program: str) -> str | None:
+        return shutil.which(program)
+
+    def run(
+        self,
+        command: Sequence[str | Path],
+        *,
+        user: str | None = None,
+        env: Mapping[str, str] | None = None,
+        check: bool = True,
+        secret: bool = False,
+    ) -> Result:
+        """Run a command and wait for it.
+
+        :param user: run it as this user, not as root
+        :param check: raise AdminError when it fails
+        :param secret: its output holds a password or token, so it's left out of the error
+        """
+        words = [str(word) for word in command]
+        if user is not None:
+            words = ["runuser", "-u", user, "--", *words]
+        try:
+            done = subprocess.run(  # noqa: S603
+                words, capture_output=True, text=True, env={**os.environ, **env} if env else None, check=False
+            )
+        except OSError as error:
+            raise AdminError(f"{words[0]} couldn't be run: {error}") from None
+        result = Result(done.returncode, done.stdout, done.stderr)
+        if check and not result.ok:
+            said = "" if secret else (result.err.strip() or result.out.strip())[-2000:]
+            raise AdminError(f"{' '.join(words[:4])} failed" + (f":\n{said}" if said else ""))
+        return result
+
+    def user_exists(self, name: str) -> bool:
+        import pwd
+
+        try:
+            pwd.getpwnam(name)
+        except KeyError:
+            return False
+        return True
+
+    def group_exists(self, name: str) -> bool:
+        import grp
+
+        try:
+            grp.getgrnam(name)
+        except KeyError:
+            return False
+        return True
+
+    def groups_of(self, user: str) -> set[str]:
+        import grp
+        import pwd
+
+        primary = grp.getgrgid(pwd.getpwnam(user).pw_gid).gr_name
+        return {primary} | {group.gr_name for group in grp.getgrall() if user in group.gr_mem}
+
+    def owner(self, path: Path) -> str:
+        return path.owner()
+
+    def own(self, path: Path, user: str, group: str, mode: int) -> None:
+        shutil.chown(path, user, group)
+        path.chmod(mode)
+
+    def free_space(self, path: Path) -> int:
+        """Bytes free where ``path`` is, or its nearest folder that exists."""
+        while not path.exists():
+            path = path.parent
+        return shutil.disk_usage(path).free

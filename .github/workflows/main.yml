@@ -93,3 +93,50 @@ jobs:
         run: uv sync --locked --python "$(which python)"
       - name: Test with pytest
         run: uv run pytest
+
+  # Installs Mycodo as a service on the runner, the way it's installed on a Raspberry Pi
+  install:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # An InfluxDB nobody has set up yet: the installer does that
+    services:
+      influxdb:
+        image: influxdb:2.7
+        ports:
+          - 8086:8086
+        options: >-
+          --health-cmd "influx ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - name: Install uv
+        run: pip install "uv==${UV_VERSION}"
+      - name: Install Mycodo with the system's Python
+        run: sudo /usr/bin/python3 -m mycodo.admin install --from-source . --uv "$(which uv)"
+      - name: Check that the daemon runs as the mycodo user and is healthy
+        run: |
+          sudo mycodo-admin status
+          test "$(ps -o user= -p "$(systemctl show mycodo-daemon -p MainPID --value)")" = mycodo
+          test "$(sudo stat -c '%U:%G %a' /etc/mycodo/mycodo.toml)" = "root:mycodo 640"
+      - name: Install again over the running one
+        run: |
+          sudo mycodo-admin install --from-source . --uv "$(which uv)"
+          sudo mycodo-admin status
+          test "$(ls /opt/mycodo/releases | wc -l)" = 2
+      - name: Stop, start and uninstall
+        run: |
+          sudo mycodo-admin service stop
+          ! sudo mycodo-admin status
+          sudo mycodo-admin service start
+          sudo mycodo-admin uninstall --purge
+          ! test -e /opt/mycodo
+          ! test -e /var/lib/mycodo
+      - name: The daemon's log, when something failed
+        if: failure()
+        run: sudo journalctl -u mycodo-daemon --no-pager -n 100
