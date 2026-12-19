@@ -49,6 +49,7 @@ export MYCODO_TEST_INFLUXDB_BUCKET=...
 - `mycodo/builtin/`: the modules that come with Mycodo, one file each.
 - `mycodo/registry/`: loads and checks module files and checks the options users give them. `mycodo-admin module check <file>` runs the same check on a file.
 - `mycodo/services/`: what Mycodo does with its settings (adding, changing and deleting devices), used by the pages, the API and the daemon alike.
+- `mycodo/daemon/`: the daemon (`mycodo-daemon`), which runs the active devices and stores what they measure, and its control API on a Unix socket for the web server. `mycodo/config.py` reads an installation's settings file.
 - `mycodo/scripts/upgrade_install.sh`: refuses to upgrade Mycodo 8.19 and older to Mycodo 9. Those versions download master (and later the 9.x releases) and run this file from the download, so it must stay at this path, unchanged in what it does. `tests/test_refuse_upgrade.py` checks it.
 - `tests/`: the tests.
 - `tools/deploy_docs.py`: publishes the manual (the Deploy docs workflow).
