@@ -171,11 +171,19 @@ class Buses:
 
     def link(self, bus: int) -> str | None:
         """Where a bus's entry points, or None when there's no such bus: one quick look that
-        says whether the number still means the same bus."""
+        says whether the number still means the same bus.
+
+        For a multiplexer's channel, also where its chip is: two chips on one bus have
+        channels whose entries read the same once their numbers have swapped.
+        """
+        entry = self.sys / "bus/i2c/devices" / f"i2c-{bus}"
         try:
-            return os.readlink(self.sys / "bus/i2c/devices" / f"i2c-{bus}")
+            link = os.readlink(entry)
         except OSError:
             return None
+        with contextlib.suppress(OSError):
+            link += " on " + os.readlink(entry / "mux_device")
+        return link
 
     def locate(self, bus: int, path: str | None) -> int:
         """The number a bus has now: the one it was saved with, or another when it has moved.
@@ -255,18 +263,46 @@ class Device:
                 "An I2C device is for a plain def method: talking to it waits for the bus, "
                 "which holds up every other device from an async def one"
             )
-        with self._system.lock(self.find()):
-            if self._open is not None:
+        lock, opened = self._take()
+        try:
+            if opened is None:
                 # Already held by this thread, further out
                 yield
                 return
-            self._open = self._system.open(self.bus)
+            self._open = opened
             try:
                 yield
             finally:
-                opened, self._open = self._open, None
+                self._open = None
                 with contextlib.suppress(OSError):
                     opened.close()
+        finally:
+            lock.release()
+
+    def _take(self) -> tuple[threading.RLock, Transport | None]:
+        """The bus's lock, taken, and the bus opened (None when this thread has it open already).
+
+        The bus is found, opened, and then looked at once more. An open bus can't be given
+        away, so if it's still the one that was found, it stays that for as long as it's open.
+        """
+        for _ in range(3):
+            number = self.find()
+            lock = self._system.lock(number)
+            lock.acquire()
+            try:
+                if self._open is not None:
+                    return lock, None
+                opened = self._system.open(number)
+                if self._path is None or self._system.link(number) == self._link:
+                    return lock, opened
+                # It changed in the moment between finding and opening it
+                with contextlib.suppress(OSError):
+                    opened.close()
+            except BaseException:
+                lock.release()
+                raise
+            lock.release()
+        raise I2CError(f"I2C bus {self.bus} kept changing while it was being opened")
 
     def close(self) -> None:
         """The device has stopped: nothing more goes over its bus."""
@@ -284,7 +320,7 @@ class Device:
         if link is not None and link == self._link:
             return self.bus
         number = self._system.locate(self._asked, self._path)
-        if number != self.bus and self._moved is not None:
+        if number not in (self.bus, self._asked) and self._moved is not None:
             self._moved(self._asked, number, self._path)
         self.bus, self._link = number, self._system.link(number)
         return number

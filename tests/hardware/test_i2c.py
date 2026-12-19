@@ -250,6 +250,15 @@ def test_a_device_finds_its_bus_again_before_every_transfer(tmp_path):
     device.read(1)
     assert (device.bus, system.opened[-1].number) == (15, 15)
     assert moves == [(11, 15, adapter)]
+    # Back at its own number: used again, with nothing to say about it
+    (links / "i2c-15").unlink()
+    (links / "i2c-11").symlink_to(folder.with_name("i2c-15").rename(folder))
+    device.read(1)
+    assert (device.bus, system.opened[-1].number) == (11, 11) and len(moves) == 1
+    (links / "i2c-11").unlink()
+    (links / "i2c-15").symlink_to(folder.rename(folder.with_name("i2c-15")))
+    device.read(1)
+    assert len(moves) == 2
     # Another adapter that takes the old number isn't read in its place
     (links / "i2c-15").unlink()
     (links / "i2c-11").symlink_to((links / "i2c-12").resolve())
@@ -264,6 +273,67 @@ def test_a_device_finds_its_bus_again_before_every_transfer(tmp_path):
     plain = Device(system, 12, 0x48)
     plain.read(1)
     assert system.opened[-1].number == 12
+
+
+def remove_bus(tmp_path, number):
+    link = tmp_path / "sys/bus/i2c/devices" / f"i2c-{number}"
+    folder = link.resolve()
+    link.unlink()
+    for file in folder.iterdir():
+        file.unlink()
+    folder.rmdir()
+
+
+@linux
+def test_two_multiplexer_chips_that_swap_under_a_running_device(tmp_path):
+    add_bus(tmp_path, 1, "platform/soc/fe804000.i2c", "bcm2835 (i2c@7e804000)")
+    parent = "platform/soc/fe804000.i2c/i2c-1"
+    add_bus(tmp_path, 23, parent, "i2c-1-mux (chan_id 0)", multiplexer="1-0070")
+    add_bus(tmp_path, 24, parent, "i2c-1-mux (chan_id 0)", multiplexer="1-0071")
+    (tmp_path / "dev").mkdir()
+    system = a_system(tmp_path)
+    second_chip = identity(24, system.sys)
+    assert second_chip == "platform/soc/fe804000.i2c/multiplexer 0071 channel 0"
+    device = Device(system, 24, 0x48, path=second_chip)
+    device.read(1)
+    assert system.opened[-1].number == 24
+    entry = os.readlink(system.sys / "bus/i2c/devices/i2c-24")
+    # Both chips are taken away and found again in the other order. Bus 24's entry reads
+    # exactly as before: only the chip behind it says that it's the other chip's channel now.
+    remove_bus(tmp_path, 23)
+    remove_bus(tmp_path, 24)
+    add_bus(tmp_path, 23, parent, "i2c-1-mux (chan_id 0)", multiplexer="1-0071")
+    add_bus(tmp_path, 24, parent, "i2c-1-mux (chan_id 0)", multiplexer="1-0070")
+    assert os.readlink(system.sys / "bus/i2c/devices/i2c-24") == entry
+    device.read(1)
+    assert (device.bus, system.opened[-1].number) == (23, 23)
+
+
+@linux
+def test_a_bus_that_changes_in_the_moment_its_opened_isnt_used(tmp_path):
+    system = make_system(tmp_path)
+    adapter = "platform/scb/usb1/1-1/1-1.3/1-1.3:1.0"
+    device = Device(system, 11, 0x48, path=adapter)
+    device.read(1)
+    links = system.sys / "bus/i2c/devices"
+    plain_open, moved = system.open, []
+
+    def open_as_it_moves(number):
+        # Between the look at the bus and the open: the adapter goes, and another takes its number
+        if not moved:
+            moved.append(number)
+            folder = (links / "i2c-11").resolve()
+            (links / "i2c-11").unlink()
+            (links / "i2c-15").symlink_to(folder.rename(folder.with_name("i2c-15")))
+            (links / "i2c-11").symlink_to((links / "i2c-12").resolve())
+        return plain_open(number)
+
+    system.open = open_as_it_moves
+    device.read(1)
+    # What was opened in that moment was closed unused, and the transfer went to where the bus is
+    wrong, right = system.opened[-2:]
+    assert (wrong.number, wrong.transfers, wrong.closed) == (11, [], True)
+    assert (right.number, right.transfers) == (15, [(0x48, b"", 1)])
 
 
 @linux

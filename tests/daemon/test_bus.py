@@ -198,16 +198,36 @@ async def test_an_i2c_option_in_a_list_keeps_its_bus_too(start, registry, write_
     runner = start(bus=3)
     service, system = runner.service, runner.system
     sensors = [{"i2c": {"bus": 11, "address": "0x48"}}, {"i2c": {"bus": 12, "address": "0x48"}}]
-    device = service.add("input", "thermometers", options={"sensors": sensors})
-    assert [item["i2c"]["path"] for item in device.options["sensors"]] == [ADAPTER_A, ADAPTER_B]
+
+    def paths(device):
+        return [item["i2c"]["path"] for item in device.options["sensors"]]
+
+    # One device for each thing that's done to it below, all set up before the adapters swap
+    devices = [service.add("input", "thermometers", options={"sensors": sensors}) for _ in range(6)]
+    assert all(paths(device) == [ADAPTER_A, ADAPTER_B] for device in devices)
+    with_paths = devices[0].options["sensors"]
     swap(system, 11, 12)
+
+    def saved(device, items):
+        return paths(service.update(device.id, options={"sensors": items}))
+
     # The options sent back as they were, with and without what each bus is: each item keeps its adapter
-    for sent in (device.options["sensors"], sensors):
-        saved = service.update(device.id, options={"sensors": sent})
-        assert [item["i2c"]["path"] for item in saved.options["sensors"]] == [ADAPTER_A, ADAPTER_B]
+    assert saved(devices[0], with_paths) == [ADAPTER_A, ADAPTER_B]
+    assert saved(devices[1], sensors) == [ADAPTER_A, ADAPTER_B]
+    # The first item taken out: the one that moves up is still the same sensor on the same adapter
+    assert saved(devices[2], [with_paths[1]]) == [ADAPTER_B]
+    assert saved(devices[3], [sensors[1]]) == [ADAPTER_B]
+    # And put in the other order
+    assert saved(devices[4], list(reversed(with_paths))) == [ADAPTER_B, ADAPTER_A]
     # An item that names another number means that number as it is now
-    changed = service.update(device.id, options={"sensors": [sensors[0], {"i2c": {"bus": 3, "address": "0x48"}}]})
-    assert [item["i2c"]["path"] for item in changed.options["sensors"]] == [ADAPTER_A, "platform/300000002.i2c"]
+    other = [sensors[0], {"i2c": {"bus": 3, "address": "0x48"}}]
+    assert saved(devices[5], other) == [ADAPTER_A, "platform/300000002.i2c"]
+    # An item with no saved one to match is a new one, whatever it says its bus is: bus 11 is
+    # the other adapter now, and that's what it gets
+    assert saved(devices[3], [sensors[1], {"i2c": {"bus": 11, "address": "0x48", "path": ADAPTER_A}}]) == [
+        ADAPTER_B,
+        ADAPTER_B,
+    ]
 
 
 @linux

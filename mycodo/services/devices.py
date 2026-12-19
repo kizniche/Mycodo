@@ -385,7 +385,7 @@ class DeviceService:
             message = f"The module's check of the options failed: {type(error).__name__}: {error}"
             raise InvalidOptions({"options": message}) from None
         stored = option_tools.to_stored(validated)
-        self._name_buses(module.options, stored, before)
+        self._name_buses(module.options, stored, [before])
         if not edit_code:
             defaults = option_tools.to_stored(module.validate({}))
             for declared in module.options:
@@ -418,7 +418,7 @@ class DeviceService:
             for target in ("device", "channel", "measurement", "method"):
                 setattr(rows[option], f"to_{target}_id", reference.id if target == reference.target else None)
 
-    def _name_buses(self, declared: Any, stored: dict[str, Any], before: Mapping[str, Any]) -> None:
+    def _name_buses(self, declared: Any, stored: dict[str, Any], before: list[Mapping[str, Any]]) -> None:
         """Put what each I2C bus is beside its number, so the daemon finds the bus when its number changes.
 
         - **A bus that was chosen before and is still followed** (the same number as saved, and
@@ -426,31 +426,41 @@ class DeviceService:
           Saving a new name for the device doesn't change which bus it reads.
         - **Anything else** means the number as it is now: a new device, another number, or the
           bus that was meant being gone.
+
+        :param before: what was saved, to compare with. For an item of a list: the items that were
+            saved, the one from the same place first. An item is matched by what it says, so it
+            keeps its bus when the items before it are removed or put in another order.
         """
         for option in declared:
             value = stored.get(option["id"])
+            saved = [old.get(option["id"]) for old in before]
             if option["type"] == "i2c" and isinstance(value, dict):
-                old = before.get(option["id"])
-                value["path"] = self._bus_path(value, old if isinstance(old, Mapping) else {})
+                value["path"] = self._bus_path(value, [old for old in saved if isinstance(old, Mapping)])
             elif option["type"] == "group_list" and isinstance(value, list):
-                # An item is compared with the one that was at its place. Items put in another
-                # order count as new ones: their numbers mean what they mean now.
-                saved = before.get(option["id"])
-                saved = saved if isinstance(saved, list) else []
+                lists = [old for old in saved if isinstance(old, list)]
                 for place, item in enumerate(value):
-                    old = saved[place] if place < len(saved) and isinstance(saved[place], Mapping) else {}
-                    if isinstance(item, dict):
-                        self._name_buses(option.get("options", []), item, old)
+                    if not isinstance(item, dict):
+                        continue
+                    same_place = [items[place] for items in lists if place < len(items)]
+                    others = [old for items in lists for index, old in enumerate(items) if index != place]
+                    items_before = [old for old in same_place + others if isinstance(old, Mapping)]
+                    self._name_buses(option.get("options", []), item, items_before)
 
-    def _bus_path(self, value: Mapping[str, Any], old: Mapping[str, Any]) -> str | None:
+    def _bus_path(self, value: Mapping[str, Any], saved: list[Mapping[str, Any]]) -> str | None:
         now = bus_identity(value["bus"], self._sys)
         stated = value.get("path")
         if stated and stated == now:
             return str(stated)
-        known = old.get("path")
-        followed = known and old.get("bus") == value["bus"] and known != now
-        if followed and any(bus_identity(other, self._sys) == known for other in i2c_buses(self._sys)):
-            return str(known)
+        present = None
+        for old in saved:
+            known = old.get("path")
+            if not known or old.get("bus") != value["bus"] or (stated and stated != known):
+                continue
+            if present is None:
+                present = {bus_identity(other, self._sys) for other in i2c_buses(self._sys)}
+            if known in present:
+                # The bus that was meant is still here, under this number or another: it's kept
+                return str(known)
         return now
 
     def _check_target(self, session: Session, target: str, target_id: str, option: Mapping[str, Any]) -> str | None:
