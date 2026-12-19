@@ -22,6 +22,8 @@ dependencies = [
     "httpx>=0.28",
     "pydantic>=2.12",
     "sqlalchemy>=2.1",
+    "starlette>=1.0",
+    "uvicorn>=0.40",
 ]
 
 [project.urls]
@@ -31,6 +33,7 @@ Issues = "https://github.com/kizniche/Mycodo/issues"
 
 [project.scripts]
 mycodo-admin = "mycodo.admin.cli:main"
+mycodo-daemon = "mycodo.daemon.cli:main"
 
 [dependency-groups]
 dev = [

@@ -1,0 +1,368 @@
+"""The daemon: runs the devices that are active and stores what they measure.
+
+It starts each active Input, restarts one when its settings change (the web server says so
+through the control API, and the daemon also looks for itself now and then), and tells whoever
+listens what's happening: new values, and devices starting, failing and stopping.
+"""
+
+import asyncio
+import contextlib
+import logging
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from mycodo import __version__
+from mycodo.config import Config
+from mycodo.daemon.context import DeviceContext
+from mycodo.daemon.runner import ERROR, STOP_TIMEOUT, STOPPED, InputRunner, Status
+from mycodo.db import Database, DeviceKind, current_revision, head_revision, upgrade
+from mycodo.measurements import InfluxDBStore, MeasurementStore, MeasurementWriter, Point
+from mycodo.registry import Registry
+from mycodo.services import DeviceInfo, DeviceService, NotFound
+from mycodo.units import load_units
+
+logger = logging.getLogger(__name__)
+
+# Events a listener that doesn't keep up can fall behind before the oldest are dropped
+EVENT_BACKLOG = 1000
+# Module methods that are plain functions run in these threads
+THREADS = 32
+# Seconds between the daemon's own looks at the database for changes it wasn't told about
+CHECK_INTERVAL = 60.0
+_LAG_INTERVAL = 1.0
+
+Event = dict[str, Any]
+
+
+class DaemonError(Exception):
+    """The daemon can't start, with the reason."""
+
+
+class Daemon:
+    def __init__(
+        self,
+        database: Database,
+        registry: Registry,
+        store: MeasurementStore,
+        pending_file: Path | None = None,
+        write_interval: float = 5.0,
+        check_interval: float = CHECK_INTERVAL,
+        stop_timeout: float = STOP_TIMEOUT,
+    ) -> None:
+        """
+        :param write_interval: seconds between writes to the store
+        :param check_interval: seconds between looks at the database for changes the daemon wasn't told about
+        :param stop_timeout: seconds a device being stopped is waited for
+        """
+        self.database = database
+        self.registry = registry
+        self.store = store
+        self.devices = DeviceService(database, registry)
+        self.writer = MeasurementWriter(store, pending_file, interval=write_interval)
+        self.started_at: datetime | None = None
+        # How late the loop last ran a timer, in seconds: near zero when the daemon keeps up
+        self.loop_delay = 0.0
+        self._check_interval = check_interval
+        self._stop_timeout = stop_timeout
+        self._runners: dict[str, InputRunner] = {}
+        # Devices that are active but couldn't be started, with the reason
+        self._not_running: dict[str, Status] = {}
+        # Devices that were stopped while a call of their module hadn't returned
+        self._stuck: dict[str, InputRunner] = {}
+        self._measurements: dict[str, tuple[str, ...]] = {}
+        # When each device the daemon knows was last changed, to notice a change it wasn't told about
+        self._changed_at: dict[str, datetime] = {}
+        # None on a listener's queue ends its stream
+        self._listeners: set[asyncio.Queue[Event | None]] = set()
+        self._executor = ThreadPoolExecutor(max_workers=THREADS, thread_name_prefix="module")
+        self._tasks: list[asyncio.Task[None]] = []
+        self._lock = asyncio.Lock()
+        self._stopped = False
+        self._streams_ended = False
+
+    @classmethod
+    def from_config(cls, config: Config) -> "Daemon":
+        """The daemon of an installation: its database, its modules and its InfluxDB."""
+        if not config.data_dir.is_dir():
+            raise DaemonError(f"The data folder {config.data_dir} doesn't exist")
+        database = Database(config.database)
+        if current_revision(database) is None:
+            upgrade(database)
+        with database.read() as session:
+            units = load_units(session)
+        registry = Registry.with_builtin(units, custom=config.custom_modules)
+        for where, problems in registry.problems.items():
+            logger.warning("A module can't be used: %s: %s", where, "; ".join(str(problem) for problem in problems))
+        store = InfluxDBStore(config.influxdb_url, config.influxdb_token, config.influxdb_org, config.influxdb_bucket)
+        return cls(database, registry, store, pending_file=config.pending_measurements)
+
+    async def start(self) -> None:
+        """Start every active device. Raises DaemonError when the database isn't this version's."""
+        current, needed = current_revision(self.database), head_revision()
+        if current != needed:
+            raise DaemonError(
+                f"The settings database is at revision {current} and this version of Mycodo needs {needed}. "
+                "It has to be upgraded before the daemon can start"
+            )
+        for device_id, problem in self.devices.upgrade_options().items():
+            if problem is not None:
+                logger.warning("The options of device %s couldn't be converted: %s", device_id, problem)
+        self.started_at = datetime.now(UTC)
+        self.writer.start()
+        self._tasks = [
+            asyncio.create_task(self._watch_the_loop(), name="loop-delay"),
+            asyncio.create_task(self._check_every_interval(), name="check-for-changes"),
+        ]
+        for device in self.devices.all(secrets=True):
+            # An Action is run by its Function or Input, not on its own
+            if device.enabled and device.kind != DeviceKind.ACTION:
+                self._start(device)
+        logger.info("Mycodo %s is running %s devices", __version__, len(self._runners))
+
+    async def stop(self) -> None:
+        """Stop every device, write what's waiting, and close the store.
+
+        Waits for a change that's being taken up, and nothing is started after this. Every
+        step is tried whatever the ones before it did, so one device that fails to stop doesn't
+        cost the values that are waiting to be written.
+        """
+        self.end_streams()
+        async with self._lock:
+            self._stopped = True
+            for task in self._tasks:
+                task.cancel()
+            await asyncio.gather(*self._tasks, return_exceptions=True)
+            self._tasks = []
+            runners, self._runners = self._runners, {}
+            results = await asyncio.gather(*(runner.stop() for runner in runners.values()), return_exceptions=True)
+            owed = list(self._stuck.values())
+            self._stuck = {}
+            for runner, result in zip(runners.values(), results, strict=True):
+                if isinstance(result, BaseException):
+                    logger.error("%s didn't stop cleanly: %s", runner.device.name, result)
+                elif result is False:
+                    owed.append(runner)
+            # Devices whose module was in the middle of a call when they were stopped: once more,
+            # for the ones whose call has returned by now
+            results = await asyncio.gather(*(runner.finish() for runner in owed), return_exceptions=True)
+            for runner, result in zip(owed, results, strict=True):
+                if isinstance(result, BaseException):
+                    logger.error("%s didn't stop cleanly: %s", runner.device.name, result)
+            for step in (self.writer.stop, self.store.close):
+                try:
+                    await step()
+                except Exception:
+                    logger.exception("The daemon couldn't finish %s", step.__qualname__)
+            self._executor.shutdown(wait=False, cancel_futures=True)
+            self.database.close()
+
+    def end_streams(self) -> None:
+        """End every event stream, now and for anyone who asks later: the first step of stopping.
+
+        A stream that stays open would keep the server waiting for it, and the daemon from stopping.
+        """
+        self._streams_ended = True
+        for queue in self._listeners:
+            _put(queue, None)
+
+    async def reload(self, device_id: str) -> Status | None:
+        """Take up a device's settings as they are now: called after it's added, changed or deleted.
+
+        Stops it if it's running and starts it again if it's active. Returns its status, or None
+        when it isn't active or doesn't exist any more.
+        """
+        async with self._lock:
+            if self._stopped:
+                return None
+            runner = self._runners.pop(device_id, None)
+            if runner is not None:
+                try:
+                    stopped = await runner.stop()
+                except BaseException:
+                    # Cut off, as when the daemon is stopping: its teardown() is still owed
+                    self._stuck[device_id] = runner
+                    raise
+                if not stopped:
+                    self._stuck[device_id] = runner
+            # A device that was stuck in a call: once the call has returned, its module releases
+            # its hardware, whether or not the device is started again
+            stuck = self._stuck.get(device_id)
+            if stuck is not None and await stuck.finish():
+                del self._stuck[device_id]
+                stuck = None
+            self._not_running.pop(device_id, None)
+            self._changed_at.pop(device_id, None)
+            try:
+                device = self.devices.get(device_id, secrets=True)
+            except NotFound:
+                for measurement_id in self._measurements.pop(device_id, ()):
+                    self.writer.forget(measurement_id)
+                return None
+            self._changed_at[device_id] = device.updated_at
+            if not device.enabled or device.kind == DeviceKind.ACTION:
+                return None
+            if stuck is not None:
+                # Starting it again would put two of them on the same hardware
+                self._cant_run(device, "A call of its module from before it was restarted still hasn't returned")
+                return self._not_running[device_id]
+            self._start(device)
+            return self.status_of(device_id)
+
+    async def measure(self, device_id: str) -> dict[int, float]:
+        """Have a running Input measure now. Raises LookupError when it isn't running."""
+        runner = self._runners.get(device_id)
+        if runner is None:
+            raise LookupError("The device isn't running")
+        return await runner.measure_now()
+
+    def status_of(self, device_id: str) -> Status | None:
+        """How an active device is doing, or None for one that isn't active."""
+        runner = self._runners.get(device_id)
+        return runner.status if runner is not None else self._not_running.get(device_id)
+
+    def statuses(self) -> dict[str, Status]:
+        return {device_id: runner.status for device_id, runner in self._runners.items()} | self._not_running
+
+    def status(self) -> dict[str, Any]:
+        """How the daemon is doing, for the System page."""
+        states = [status.state for status in self.statuses().values()]
+        return {
+            "version": __version__,
+            "started_at": self.started_at.isoformat() if self.started_at else None,
+            "devices": {state: states.count(state) for state in sorted(set(states))},
+            "loop_delay": round(self.loop_delay, 4),
+            "measurements": {
+                "waiting": self.writer.pending,
+                "store_reachable": self.writer.store_reachable,
+                "dropped": self.writer.dropped,
+                "refused": self.writer.refused,
+            },
+        }
+
+    def latest(self, measurement_ids: list[str]) -> dict[str, Point]:
+        """The newest value of each measurement that has reported since the daemon started."""
+        found = {measurement_id: self.writer.latest(measurement_id) for measurement_id in measurement_ids}
+        return {measurement_id: point for measurement_id, point in found.items() if point is not None}
+
+    def subscribe(self) -> "asyncio.Queue[Event | None]":
+        """A queue that gets every event from now on, and None when the stream ends. Give it back to unsubscribe()."""
+        queue: asyncio.Queue[Event | None] = asyncio.Queue(maxsize=EVENT_BACKLOG)
+        if self._streams_ended:
+            queue.put_nowait(None)
+        else:
+            self._listeners.add(queue)
+        return queue
+
+    def unsubscribe(self, queue: "asyncio.Queue[Event | None]") -> None:
+        self._listeners.discard(queue)
+
+    def _start(self, device: DeviceInfo) -> None:
+        self._measurements[device.id] = tuple(measurement.id for measurement in device.measurements)
+        self._changed_at[device.id] = device.updated_at
+        module = self.registry.find(device.kind, device.module)
+        if module is None:
+            self._cant_run(device, f"The module {device.module} isn't installed")
+            return
+        if not device.options_valid:
+            self._cant_run(device, "Its saved options don't fit the module any more: save the device's options again")
+            return
+        if device.kind != DeviceKind.INPUT:
+            self._cant_run(device, f"Devices of kind {device.kind} aren't run by this version of Mycodo yet")
+            return
+        try:
+            context = DeviceContext(
+                device,
+                module,
+                self.database,
+                self.writer,
+                self.store,
+                self.registry.units,
+                asyncio.get_running_loop(),
+                on_stored=lambda points, device_id=device.id: self._publish_points(device_id, points),  # type: ignore[misc]
+            )
+        except Exception as error:
+            self._cant_run(device, f"{type(error).__name__}: {error}")
+            return
+        runner = InputRunner(
+            module, context, self._executor, on_change=self._publish_status, stop_timeout=self._stop_timeout
+        )
+        self._runners[device.id] = runner
+        runner.start()
+        self._publish_status(device.id, runner.status)
+
+    def _cant_run(self, device: DeviceInfo, problem: str) -> None:
+        self._not_running[device.id] = Status(state=ERROR, message=problem, errors=1)
+        logger.warning("%s isn't running: %s", device.name, problem)
+        self._publish_status(device.id, self._not_running[device.id])
+
+    async def check_for_changes(self) -> None:
+        """Take up what changed in the database without the daemon being told.
+
+        The web server tells the daemon after each change. This catches a message that was lost,
+        so a deleted device doesn't keep running until the next restart.
+        """
+        listed = await asyncio.to_thread(self.devices.all)
+        wanted = {
+            device.id: device.updated_at
+            for device in listed
+            if device.enabled and device.kind != DeviceKind.ACTION
+        }
+        known = set(self._runners) | set(self._not_running)
+        changed = [device_id for device_id in known if device_id not in wanted]
+        changed += [device_id for device_id, at in wanted.items() if self._changed_at.get(device_id) != at]
+        # A device that was stuck in a call when it was stopped, and whose call has returned since:
+        # its module can release its hardware now, and the device can start again if it's still active
+        returned = [
+            device_id for device_id, runner in self._stuck.items() if not runner.stuck and device_id not in changed
+        ]
+        for device_id in changed:
+            logger.info("Device %s changed without the daemon being told: taking it up now", device_id)
+            await self.reload(device_id)
+        for device_id in returned:
+            await self.reload(device_id)
+
+    async def _check_every_interval(self) -> None:
+        while True:
+            await asyncio.sleep(self._check_interval)
+            try:
+                await self.check_for_changes()
+            except Exception:
+                logger.exception("Checking the database for changes failed, trying again later")
+
+    def _publish_status(self, device_id: str, status: Status) -> None:
+        if status.state == STOPPED and device_id in self._runners:
+            return
+        self._publish({"type": "status", "device": device_id} | status.as_dict())
+
+    def _publish_points(self, device_id: str, points: list[Point]) -> None:
+        self._publish(
+            {
+                "type": "measurements",
+                "device": device_id,
+                "points": [
+                    {"measurement": point.measurement_id, "time": point.time.isoformat(), "value": point.value}
+                    for point in points
+                ],
+            }
+        )
+
+    def _publish(self, event: Event) -> None:
+        for queue in self._listeners:
+            _put(queue, event)
+
+    async def _watch_the_loop(self) -> None:
+        loop = asyncio.get_running_loop()
+        while True:
+            due = loop.time() + _LAG_INTERVAL
+            await asyncio.sleep(_LAG_INTERVAL)
+            self.loop_delay = max(0.0, loop.time() - due)
+
+
+def _put(queue: "asyncio.Queue[Event | None]", event: Event | None) -> None:
+    if queue.full():
+        # A listener that fell behind loses the oldest, and the daemon doesn't wait for it
+        with contextlib.suppress(asyncio.QueueEmpty):
+            queue.get_nowait()
+    queue.put_nowait(event)

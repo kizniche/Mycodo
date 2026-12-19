@@ -85,6 +85,8 @@ class MeasurementInfo:
     display_unit: str | None
     name: str
     enabled: bool
+    # A change applied to each value before it's stored: {"type": "linear", ...} or {"type": "equation", ...}
+    transform: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -555,6 +557,7 @@ class DeviceService:
                     display_unit=measurement.display_unit,
                     name=measurement.name,
                     enabled=measurement.enabled,
+                    transform=copy.deepcopy(measurement.transform),
                 )
                 for measurement in device.measurements
             ),
