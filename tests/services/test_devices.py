@@ -11,8 +11,9 @@ from mycodo.services import DeviceService, Incomplete, InUse, NotAllowed, NotFou
 
 
 @pytest.fixture
-def devices(database, registry):
-    return DeviceService(database, registry)
+def devices(database, registry, tmp_path):
+    # Not the buses of the machine the tests run on
+    return DeviceService(database, registry, sys=tmp_path / "sys")
 
 
 @pytest.fixture
@@ -45,7 +46,13 @@ def test_a_new_device_has_what_its_module_declares(devices):
     assert (sensor.kind, sensor.module, sensor.module_loaded) == ("input", "test_sensor", True)
     assert (sensor.name, sensor.enabled, sensor.parent_id, sensor.position) == ("Test sensor", False, None, 0)
     assert (sensor.period, sensor.log_level) == (15, "info")
-    assert sensor.options == {"i2c": {"bus": 1, "address": "0x76"}, "api_key": None, "offset": 0.0, "city": None}
+    assert sensor.options == {
+        # On a system with no I2C bus 1, as the tests' own: there's nothing to say about what the bus is
+        "i2c": {"bus": 1, "address": "0x76", "path": None},
+        "api_key": None,
+        "offset": 0.0,
+        "city": None,
+    }
     assert [(channel.number, channel.name) for channel in sensor.channels] == [(0, ""), (1, ""), (2, "")]
     assert [
         (m.channel, m.kind, m.source_unit, m.storage_unit, m.name, m.enabled) for m in sensor.measurements

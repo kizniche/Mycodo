@@ -8,7 +8,7 @@ import threading
 import pytest
 
 from mycodo.hardware.i2c import Buses, Device, buses, identity
-from mycodo.module import I2CError, NoAnswer
+from mycodo.module import I2CError, ModuleError, NoAnswer
 
 linux = pytest.mark.skipif(sys.platform == "win32", reason="The system's buses are links in /sys")
 
@@ -29,11 +29,37 @@ class Transport:
         self.closed = True
 
 
-def make_system(tmp_path):
-    """A /sys with four kinds of bus: on the board, software, a multiplexer's two channels, and a USB adapter."""
+def a_system(tmp_path=None, error=None):
+    """Buses that open stand-ins. ``opened`` is every bus that was opened, in order."""
+    system = Buses(sys=tmp_path / "sys", dev=tmp_path / "dev") if tmp_path else Buses()
+    system.opened = []
+
+    def open_bus(number):
+        system.opened.append(Transport(error))
+        system.opened[-1].number = number
+        return system.opened[-1]
+
+    system.open = open_bus
+    return system
+
+
+def add_bus(tmp_path, number, where, name, multiplexer=None):
     devices = tmp_path / "sys/devices"
     links = tmp_path / "sys/bus/i2c/devices"
-    links.mkdir(parents=True)
+    links.mkdir(parents=True, exist_ok=True)
+    folder = devices / where / f"i2c-{number}"
+    folder.mkdir(parents=True)
+    (folder / "name").write_text(name + "\n", encoding="utf-8")
+    if multiplexer:
+        # As the kernel does: a link from the channel to the multiplexer chip on the parent bus
+        chip = devices / where / multiplexer
+        chip.mkdir(exist_ok=True)
+        (folder / "mux_device").symlink_to(chip)
+    (links / f"i2c-{number}").symlink_to(folder)
+
+
+def make_system(tmp_path):
+    """A /sys with the kinds of bus there are: on the board, software, a multiplexer's channels, and USB adapters."""
     for number, where, name in (
         (1, "platform/soc/fe804000.i2c", "bcm2835 (i2c@7e804000)"),
         (3, "platform/300000002.i2c", "300000002.i2c"),
@@ -41,64 +67,92 @@ def make_system(tmp_path):
         (0, "platform/soc/fe205000.i2c/i2c-22", "i2c-22-mux (chan_id 0)"),
         (10, "platform/soc/fe205000.i2c/i2c-22", "i2c-22-mux (chan_id 1)"),
         (11, "platform/scb/usb1/1-1/1-1.3/1-1.3:1.0", "i2c-tiny-usb at bus 001 device 004"),
+        (12, "platform/scb/usb1/1-1/1-1.4/1-1.4:1.0", "i2c-tiny-usb at bus 001 device 005"),
     ):
-        folder = devices / where / f"i2c-{number}"
-        folder.mkdir(parents=True)
-        (folder / "name").write_text(name + "\n", encoding="utf-8")
-        (links / f"i2c-{number}").symlink_to(folder)
-    (tmp_path / "dev").mkdir()
-    return Buses(sys=tmp_path / "sys", dev=tmp_path / "dev")
+        add_bus(tmp_path, number, where, name)
+    (tmp_path / "dev").mkdir(exist_ok=True)
+    return a_system(tmp_path)
 
 
 def test_what_a_module_asks_becomes_transfers():
-    transport = Transport()
-    device = Device(transport, threading.RLock(), 3, 0x40, Buses())
+    system = a_system()
+    device = Device(system, 3, 0x40)
     device.write([0xFE])
     assert device.read(3) == b"\x00\x00\x00"
     device.write_read(b"\xe7", 1)
     assert device.read_register(0xFE, 2) == b"\x00\x00"
     device.write_register(0x02, (0x7800).to_bytes(2, "big"))
-    assert transport.transfers == [
+    # Only the address, to ask whether the device is there
+    device.write([])
+    assert [bus.transfers[0] for bus in system.opened] == [
         (0x40, b"\xfe", 0),
         (0x40, b"", 3),
         (0x40, b"\xe7", 1),
         (0x40, b"\xfe", 2),
         (0x40, b"\x02\x78\x00", 0),
+        (0x40, b"", 0),
     ]
     assert (device.bus, device.address) == (3, 0x40)
+    # The bus is opened for each transfer and closed again: nothing holds it in between, so
+    # an adapter can be unplugged without the system waiting for Mycodo
+    assert all(bus.number == 3 and bus.closed for bus in system.opened)
+
+
+def test_a_sequence_keeps_the_bus_open_and_a_stopped_device_has_none():
+    system = a_system()
+    device = Device(system, 3, 0x40)
+    with device.held():
+        device.write([1])
+        with device.held():
+            device.read(2)
+        assert not system.opened[0].closed
+    (bus,) = system.opened
+    assert bus.transfers == [(0x40, b"\x01", 0), (0x40, b"", 2)] and bus.closed
+    # After the device has stopped, a handle someone kept says so
     device.close()
-    assert transport.closed
+    with pytest.raises(I2CError, match="The device has stopped, and its bus with it"):
+        device.read(1)
+    assert len(system.opened) == 1
+
+
+def test_a_bus_isnt_waited_for_on_the_daemons_loop():
+    on_the_loop = [False]
+    system = a_system()
+    device = Device(system, 3, 0x40, lambda: on_the_loop[0])
+    device.read(1)
+    # A handle taken in a plain setup() and used from an async method would stop every device
+    on_the_loop[0] = True
+    with pytest.raises(ModuleError, match="An I2C device is for a plain def method"):
+        device.read(1)
+    assert len(system.opened) == 1
 
 
 @pytest.mark.parametrize("number", [errno.ENXIO, 121])
 def test_a_device_that_doesnt_answer_is_said_with_what_to_check(number, tmp_path):
-    device = Device(Transport(OSError(number, "no ack")), threading.RLock(), 3, 0x40, Buses(sys=tmp_path))
+    system = a_system(tmp_path, OSError(number, "no ack"))
     with pytest.raises(NoAnswer) as error:
-        device.read_register(0x01, 2)
+        Device(system, 3, 0x40).read_register(0x01, 2)
     assert str(error.value) == (
         "Nothing answers at 0x40 on I2C bus 3. Check the device's power and wiring, its address, "
         "and that it's on this bus. It has no I2C bus switched on"
     )
+    assert system.opened[0].closed
 
 
 def test_a_bus_that_is_stuck_isnt_a_missing_device(tmp_path):
-    system = Buses(sys=tmp_path)
-    stuck = Device(Transport(OSError(errno.ETIMEDOUT, "timed out")), threading.RLock(), 3, 0x40, system)
+    stuck = Device(a_system(tmp_path, OSError(errno.ETIMEDOUT, "timed out")), 3, 0x40)
     with pytest.raises(I2CError, match="I2C bus 3 didn't respond in time") as error:
         stuck.read(1)
     assert not isinstance(error.value, NoAnswer)
-    broken = Device(Transport(OSError(errno.EIO, "Input/output error")), threading.RLock(), 3, 0x40, system)
+    broken = Device(a_system(tmp_path, OSError(errno.EIO, "Input/output error")), 3, 0x40)
     with pytest.raises(I2CError, match=r"Talking to 0x40 on I2C bus 3 failed \(.+\)\. Check the device's power"):
         broken.write([1])
 
 
 def test_two_devices_on_a_bus_take_turns():
-    system = Buses()
+    system = a_system()
     assert system.lock(3) is system.lock(3) and system.lock(3) is not system.lock(1)
-    first = Device(Transport(), system.lock(3), 3, 0x40, system)
-    second_transport = Transport()
-    second = Device(second_transport, system.lock(3), 3, 0x48, system)
-    other_bus = Device(Transport(), system.lock(1), 1, 0x48, system)
+    first, second, other_bus = Device(system, 3, 0x40), Device(system, 3, 0x48), Device(system, 1, 0x48)
     holding, done = threading.Event(), threading.Event()
 
     def sequence():
@@ -109,29 +163,30 @@ def test_two_devices_on_a_bus_take_turns():
             done.wait(5)
             first.read(1)
 
-    def read():
-        second.read(1)
-
     thread = threading.Thread(target=sequence)
     thread.start()
     assert holding.wait(5)
-    waiting = threading.Thread(target=read)
+    waiting = threading.Thread(target=second.read, args=(1,))
     waiting.start()
     waiting.join(0.2)
     # The other device on the bus waits. One on another bus doesn't.
-    assert waiting.is_alive() and second_transport.transfers == []
+    assert waiting.is_alive() and len(system.opened) == 1
     other_bus.read(1)
     done.set()
     thread.join(5)
     waiting.join(5)
-    assert second_transport.transfers == [(0x48, b"", 1)]
+    assert [bus.transfers for bus in system.opened] == [
+        [(0x40, b"\x01", 0), (0x40, b"", 1)],
+        [(0x48, b"", 1)],
+        [(0x48, b"", 1)],
+    ]
 
 
 @linux
 def test_the_systems_buses_and_what_each_one_is(tmp_path):
     system = make_system(tmp_path)
-    assert buses(system.sys) == [0, 1, 3, 10, 11, 22]
-    assert system.describe() == "Its buses: 0, 1, 3, 10, 11, 22"
+    assert buses(system.sys) == [0, 1, 3, 10, 11, 12, 22]
+    assert system.describe() == "Its buses: 0, 1, 3, 10, 11, 12, 22"
     # A bus on the board, and a software bus
     assert identity(1, system.sys) == "platform/soc/fe804000.i2c"
     assert identity(3, system.sys) == "platform/300000002.i2c"
@@ -144,11 +199,41 @@ def test_the_systems_buses_and_what_each_one_is(tmp_path):
 
 
 @linux
+def test_two_multiplexer_chips_on_one_bus_are_told_apart(tmp_path):
+    # Two PCA9548 on bus 1, for sixteen sensors with one address. The kernel names a channel by
+    # its parent's number and the channel only, so channel 0 of each would look the same.
+    add_bus(tmp_path, 1, "platform/soc/fe804000.i2c", "bcm2835 (i2c@7e804000)")
+    parent = "platform/soc/fe804000.i2c/i2c-1"
+    add_bus(tmp_path, 4, parent, "i2c-1-mux (chan_id 0)", multiplexer="1-0070")
+    add_bus(tmp_path, 5, parent, "i2c-1-mux (chan_id 1)", multiplexer="1-0070")
+    add_bus(tmp_path, 6, parent, "i2c-1-mux (chan_id 0)", multiplexer="1-0071")
+    sys_folder = tmp_path / "sys"
+    assert identity(4, sys_folder) == "platform/soc/fe804000.i2c/multiplexer 0070 channel 0"
+    assert identity(5, sys_folder) == "platform/soc/fe804000.i2c/multiplexer 0070 channel 1"
+    assert identity(6, sys_folder) == "platform/soc/fe804000.i2c/multiplexer 0071 channel 0"
+
+
+@linux
+def test_a_counter_in_a_usb_adapters_path_isnt_part_of_what_it_is(tmp_path):
+    # An MCP2221 or CP2112 is a HID device, whose name ends in a number that goes up with every
+    # HID device found since the system started: the same adapter in the same port, after a keyboard
+    port = "platform/scb/usb1/1-1/1-1.2/1-1.2:1.2"
+    add_bus(tmp_path, 11, f"{port}/0003:04D8:00DD.0001", "MCP2221 usb-i2c bridge")
+    add_bus(tmp_path, 12, f"{port}/0003:04D8:00DD.0007", "MCP2221 usb-i2c bridge")
+    sys_folder = tmp_path / "sys"
+    assert identity(11, sys_folder) == identity(12, sys_folder) == f"{port}/0003:04D8:00DD"
+    # And a device the kernel numbers itself
+    add_bus(tmp_path, 13, "platform/scb/usb1/1-1/1-1.4/1-1.4:1.0/dln2-i2c.3.auto", "dln2-i2c")
+    assert identity(13, sys_folder) == "platform/scb/usb1/1-1/1-1.4/1-1.4:1.0/dln2-i2c"
+
+
+@linux
 def test_a_bus_that_cant_be_opened_is_said_with_the_reason(tmp_path):
-    system = make_system(tmp_path)
+    make_system(tmp_path)
+    system = Buses(sys=tmp_path / "sys", dev=tmp_path / "dev")
     with pytest.raises(I2CError) as error:
         system.open(7)
-    assert str(error.value) == "There's no I2C bus 7 on this system. Its buses: 0, 1, 3, 10, 11, 22"
+    assert str(error.value) == "There's no I2C bus 7 on this system. Its buses: 0, 1, 3, 10, 11, 12, 22"
     # A file the user running the tests may not open (root may open anything)
     if os.geteuid() != 0:
         (tmp_path / "dev/i2c-3").write_text("", encoding="utf-8")

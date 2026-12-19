@@ -146,7 +146,12 @@ def test_values_come_back_with_real_types_and_are_stored_as_json(model):
     assert (values.i2c.bus, values.i2c.address, values.uart.baud) == (1, "0x76", 115200)
     assert [(rule.sensor.measurement, rule.above) for rule in values.rules] == [(M2, 30), (M3, 0)]
     stored = tools.to_stored(values)
-    assert (stored["at"], stored["since"], stored["i2c"]) == ("06:30:00", "2026-12-01", {"bus": 1, "address": "0x76"})
+    assert (stored["at"], stored["since"], stored["i2c"]) == (
+        "06:30:00",
+        "2026-12-01",
+        # What the bus is goes in when a device's options are saved
+        {"bus": 1, "address": "0x76", "path": None},
+    )
     assert stored["rules"][1] == {"sensor": {"measurement": M3}, "above": 0.0, "note": None}
     # What's stored is accepted again as it is
     assert tools.to_stored(tools.validate(model, stored)) == stored

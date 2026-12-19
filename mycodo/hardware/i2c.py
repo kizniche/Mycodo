@@ -4,6 +4,9 @@ A bus has a number, and for most buses the number is fixed: the system's device 
 buses on the board theirs, and a software bus can be given one. A USB adapter or a multiplexer's
 channel gets the next free number when it appears, which can be another one after a restart. So
 a bus is also known by where it is in the system (``identity()``), which doesn't change.
+
+A bus is opened for each transfer and closed again. That costs next to nothing, and a bus that
+isn't held open can be unplugged or switched off without the system waiting for Mycodo.
 """
 
 import contextlib
@@ -11,10 +14,11 @@ import errno
 import os
 import re
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Protocol
 
+from mycodo.module.base import ModuleError
 from mycodo.module.hardware import Bytes, I2CError, NoAnswer
 
 SYS = Path("/sys")
@@ -23,6 +27,13 @@ _BUS = re.compile(r"i2c-(\d+)")
 # What the kernel's bus drivers say when no device acknowledges its address. The second is
 # "remote I/O error", which only Linux has a name for.
 _NO_ANSWER = {errno.ENXIO, getattr(errno, "EREMOTEIO", 121)}
+# Parts of a device's path that count up as devices are found, so they differ from one start
+# to the next: the number at the end of a USB HID device (0003:04D8:00DD.0001), and of a
+# device the kernel numbers itself (dln2-i2c.1.auto)
+_COUNTERS = (
+    (re.compile(r"^([0-9A-Fa-f]{4}:[0-9A-Fa-f]{4}:[0-9A-Fa-f]{4})\.[0-9A-Fa-f]{4}$"), r"\1"),
+    (re.compile(r"^(.+)\.\d+\.auto$"), r"\1"),
+)
 
 
 def buses(sys: Path = SYS) -> list[int]:
@@ -39,8 +50,8 @@ def buses(sys: Path = SYS) -> list[int]:
 def identity(bus: int, sys: Path = SYS) -> str | None:
     """Where a bus is in the system, which stays the same when its number doesn't. None when there's no such bus.
 
-    ``platform/soc/fe804000.i2c`` for a bus on the board, the USB port's path for an adapter,
-    and the parent bus with the channel for a multiplexer's channel.
+    ``platform/soc/fe804000.i2c`` for a bus on the board and the USB port's path for an adapter.
+    A multiplexer's channel is its parent bus, the multiplexer chip's address and the channel.
     """
     entry = sys / "bus/i2c/devices" / f"i2c-{bus}"
     try:
@@ -53,14 +64,22 @@ def identity(bus: int, sys: Path = SYS) -> str | None:
         parts = list(real.parts)
     parts.pop()
     if parts and _BUS.fullmatch(parts[-1]):
-        # A channel of a multiplexer: its parent bus has a number too, so it's named by what
-        # the parent is, and the channel by what the kernel calls it
+        # A channel of a multiplexer. Its parent bus has a number too, so it's named by what
+        # the parent is. Two chips on one bus have channels with the same numbers, so the chip
+        # is named as well, by its address on the parent bus.
         parent = identity(int(parts[-1][4:]), sys)
         name = ""
         with contextlib.suppress(OSError):
             name = (entry / "name").read_text(encoding="utf-8").strip()
         channel = re.search(r"chan_id (\d+)", name)
-        return f"{parent}/channel {channel.group(1) if channel else name}"
+        chip = ""
+        with contextlib.suppress(OSError):
+            # A link to the chip, named <parent's number>-<address>: 1-0070
+            chip = os.readlink(entry / "mux_device").rsplit("/", 1)[-1].rsplit("-", 1)[-1]
+        which = f"channel {channel.group(1) if channel else name}"
+        return f"{parent}/multiplexer {chip} {which}" if chip else f"{parent}/{which}"
+    for pattern, kept in _COUNTERS:
+        parts = [pattern.sub(kept, part) for part in parts]
     return "/".join(parts)
 
 
@@ -86,7 +105,9 @@ class LinuxBus:
         from smbus2 import i2c_msg
 
         messages = []
-        if write:
+        if write or not read:
+            # With nothing to write and nothing to read, only the address is sent: the usual
+            # way to ask whether a device is there
             messages.append(i2c_msg.write(address, write))
         answer = None
         if read:
@@ -133,11 +154,19 @@ class Buses:
 class Device:
     """One device on a bus: what ``self.bus.i2c()`` gives a module."""
 
-    def __init__(self, transport: Transport, lock: threading.RLock, bus: int, address: int, system: Buses) -> None:
+    def __init__(
+        self, system: Buses, bus: int, address: int, on_the_loop: Callable[[], bool] | None = None
+    ) -> None:
+        """
+        :param on_the_loop: says whether the caller is on the daemon's loop, where waiting for a bus isn't allowed
+        """
         self.bus, self.address = bus, address
-        self._transport = transport
-        self._lock = lock
         self._system = system
+        self._lock = system.lock(bus)
+        self._on_the_loop = on_the_loop
+        # The open bus, while a transfer or a held() is under way. Only touched with the lock held.
+        self._open: Transport | None = None
+        self._closed = False
 
     def write(self, data: Bytes) -> None:
         self._transfer(bytes(data), 0)
@@ -156,17 +185,36 @@ class Device:
 
     @contextlib.contextmanager
     def held(self) -> Iterator[None]:
+        if self._closed:
+            raise I2CError("The device has stopped, and its bus with it")
+        if self._on_the_loop is not None and self._on_the_loop():
+            raise ModuleError(
+                "An I2C device is for a plain def method: talking to it waits for the bus, "
+                "which holds up every other device from an async def one"
+            )
         with self._lock:
-            yield
+            if self._open is not None:
+                # Already held by this thread, further out
+                yield
+                return
+            self._open = self._system.open(self.bus)
+            try:
+                yield
+            finally:
+                opened, self._open = self._open, None
+                with contextlib.suppress(OSError):
+                    opened.close()
 
     def close(self) -> None:
-        self._transport.close()
+        """The device has stopped: nothing more goes over its bus."""
+        self._closed = True
 
     def _transfer(self, write: bytes, read: int) -> bytes:
         where = f"0x{self.address:02x} on I2C bus {self.bus}"
-        with self._lock:
+        with self.held():
+            assert self._open is not None
             try:
-                return self._transport.transfer(self.address, write, read)
+                return self._open.transfer(self.address, write, read)
             except OSError as error:
                 if error.errno in _NO_ANSWER:
                     raise NoAnswer(

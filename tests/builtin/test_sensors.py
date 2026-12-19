@@ -63,6 +63,10 @@ def test_the_tmp006_is_waited_for_until_it_has_a_value():
     with pytest.raises(ModuleError, match="The TMP006 had no value ready after 1.25 seconds"):
         module.measure()
     assert sum(context.slept) == pytest.approx(1.3)
+    context.stopping = True
+    with pytest.raises(ModuleError, match="The device was stopped while the TMP006 was measuring"):
+        module.measure()
+    context.stopping = False
     sensor.registers[0x02] = b"\x78\x80"
     assert set(module.measure()) == {0, 1}
 
@@ -101,7 +105,11 @@ def test_a_damaged_answer_from_the_htu21d_isnt_a_value():
     module = create(htu21d.HTU21D, {}, context)
     module.setup()
     sensor.replies = [b"\x68\x3a\x00"]
-    with pytest.raises(ModuleError, match="arrived damaged"):
+    with pytest.raises(ModuleError, match="isn't a value .* and that the device there is an HTU21D"):
+        module.measure()
+    # Three zeros pass the checksum, and are what a line that's stuck low reads as
+    sensor.replies = [b"\x00\x00\x00"]
+    with pytest.raises(ModuleError, match="isn't a value"):
         module.measure()
     # One that never finishes
     sensor.replies = [NoAnswer("busy")] * 10

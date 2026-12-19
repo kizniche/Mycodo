@@ -47,6 +47,9 @@ class MethodRef(_Value):
 class I2C(_Value):
     bus: int = Field(default=1, ge=0)
     address: Annotated[str, StringConstraints(pattern="^0x[0-9a-f]{2}$")]
+    # What the bus is, beside its number, which a USB adapter or a multiplexer's channel doesn't
+    # always keep. Filled in when the option is saved.
+    path: str | None = None
 
 
 class SPI(_Value):

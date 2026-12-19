@@ -86,7 +86,9 @@ class TMP006(Input):
         """A value takes as long as its samples: right after the sensor is started there isn't one yet."""
         waited, longest = 0.0, self.options.samples * SAMPLE_TIME + 1.0
         while not self._register(CONFIGURATION) & READY:
-            if waited >= longest or self.stopping:
+            if self.stopping:
+                raise ModuleError("The device was stopped while the TMP006 was measuring")
+            if waited >= longest:
                 raise ModuleError(f"The TMP006 had no value ready after {longest:g} seconds")
             self.sleep(0.1)
             waited += 0.1

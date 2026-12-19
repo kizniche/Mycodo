@@ -61,8 +61,12 @@ class HTU21D(Input):
         self.sensor.write([command])
         self.sleep(takes)
         answer = self._read_when_ready()
-        if crc8(answer[:2]) != answer[2]:
-            raise ModuleError("What the HTU21D sent arrived damaged (its checksum doesn't fit): check the wiring")
+        # Three zeros pass the checksum, and are what a line stuck low reads as
+        if crc8(answer[:2]) != answer[2] or not any(answer):
+            raise ModuleError(
+                "What came from the HTU21D's address isn't a value (its checksum doesn't fit): "
+                "check the wiring, and that the device there is an HTU21D"
+            )
         return int.from_bytes(answer[:2], "big") & ~STATUS
 
     def _read_when_ready(self) -> bytes:

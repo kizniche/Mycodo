@@ -208,8 +208,9 @@ def registry(write_module):
 
 
 @pytest.fixture
-def devices(database, registry):
-    return DeviceService(database, registry)
+def devices(database, registry, tmp_path):
+    # Not the buses of the machine the tests run on
+    return DeviceService(database, registry, sys=tmp_path / "sys")
 
 
 @pytest.fixture
