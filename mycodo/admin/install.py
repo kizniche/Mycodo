@@ -9,15 +9,18 @@ An installation is laid out so that nothing of the user's is ever inside Mycodo'
 - ``mycodo-daemon.service``: the daemon, as the mycodo user.
 
 Installing again builds a new release beside the running one and switches to it. If the daemon
-doesn't come up healthy on the new one, the one before is put back.
+doesn't come up healthy on the new one, or anything else goes wrong once the daemon is stopped,
+the release before is put back as it was.
 """
 
+import contextlib
 import json
 import os
 import shutil
 import time
 import tomllib
-from collections.abc import Callable
+import urllib.parse
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -34,7 +37,7 @@ from mycodo.admin.system import (
     DAEMON_UNIT,
     DATA,
     ETC,
-    LOGS,
+    LOCK,
     OPERATOR_TOKEN,
     OPT,
     RELEASES,
@@ -46,11 +49,11 @@ from mycodo.admin.system import (
 
 # The groups that reach hardware on Raspberry Pi OS and Debian. The user joins the ones that exist.
 HARDWARE_GROUPS = ("gpio", "i2c", "spi", "dialout", "video", "bluetooth", "plugdev")
+# Groups Mycodo 8 put its mycodo user in, which let a module read more of the system than it needs
+BROAD_GROUPS = ("root", "adm", "kmem", "sudo")
 PYTHON = "/usr/bin/python3"
 # Bytes a release needs free, with room to spare
 SPACE_NEEDED = 300 * 1024 * 1024
-# Releases kept: the one that runs and the one before it
-RELEASES_KEPT = 2
 # Seconds the daemon gets to answer after it's started
 HEALTH_TIMEOUT = 90.0
 MYCODO_8 = "/opt/Mycodo"
@@ -79,7 +82,6 @@ RuntimeDirectory=mycodo
 RuntimeDirectoryMode=0750
 # Kept when the daemon stops: the web server's socket is in it too
 RuntimeDirectoryPreserve=yes
-LogsDirectory=mycodo
 CacheDirectory=mycodo
 # What the daemon writes is for the mycodo user and group only
 UMask=0027
@@ -88,6 +90,11 @@ NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
 
 [Install]
 WantedBy=multi-user.target
@@ -115,36 +122,62 @@ def install(system: System, options: Options, say: Say = print) -> None:
     """Install Mycodo from a checkout of its source, or install it again over a running one."""
     os.umask(0o022)
     uv = _check(system, options)
+    with _one_at_a_time(system):
+        _install(system, options, uv, say)
+
+
+def _install(system: System, options: Options, uv: str, say: Say) -> None:
     _user(system, say)
     # Before the release is built: what can be wrong here is quick to find and to put right
     settings = _settings(system, options, say)
+    previous = _current(system)
     release = _build_release(system, options.source, uv, say)
     _unit(system, say)
-    previous = _current(system)
-    active = system.run(["systemctl", "is-active", "--quiet", DAEMON_UNIT], check=False).ok
-    if active:
+    was_running = system.run(["systemctl", "is-active", "--quiet", DAEMON_UNIT], check=False).ok
+    if was_running:
         say("Stopping the daemon")
-        system.run(["systemctl", "stop", DAEMON_UNIT])
-    if options.new_database:
-        _move_database_aside(system, settings, release.name, say)
-    _switch(system, release)
-    if options.no_start:
-        say(f"Mycodo {release.name} is installed. The daemon isn't started: mycodo-admin service start")
-        return
-    say("Starting the daemon")
-    problem = _start(system, settings)
+    # Stopped either way: one that's between two restarts isn't active, and would start in the middle of this
+    system.run(["systemctl", "stop", DAEMON_UNIT], check=False)
+    moved = None
+    problem = None
+    try:
+        if options.new_database:
+            moved = _move_database_aside(system, settings, release.name, say)
+        _switch(system, release)
+        if not options.no_start:
+            say("Starting the daemon")
+            problem = _start(system, settings)
+    except BaseException:
+        # Whatever it was, also Ctrl-C: the system isn't left with its daemon stopped
+        _put_back(system, release, previous, moved, was_running, say)
+        raise
     if problem is not None:
-        if previous is not None and previous != release:
-            say(f"The daemon didn't come up on {release.name}: putting {previous.name} back")
-            system.run(["systemctl", "stop", DAEMON_UNIT], check=False)
-            _switch(system, previous)
-            system.run(["systemctl", "start", DAEMON_UNIT], check=False)
-            shutil.rmtree(release, ignore_errors=True)
-        raise AdminError(f"{problem}\nIts log: journalctl -u {DAEMON_UNIT} -n 50")
-    _remove_old_releases(system, release, say)
-    say(f"Mycodo {release.name} is installed and its daemon is running. See: mycodo-admin status")
+        log = _daemon_log(system)
+        _put_back(system, release, previous, moved, was_running, say)
+        raise AdminError(f"{problem}\n{log}")
+    _admin_command(system, say)
+    _remove_old_releases(system, release, previous, say)
+    if options.no_start:
+        say(f"Mycodo {release.name} is installed. The daemon is stopped: mycodo-admin service start")
+    else:
+        say(f"Mycodo {release.name} is installed and its daemon is running. See: mycodo-admin status")
     if system.path(MYCODO_8).exists():
         say("Mycodo 8 is installed here too (/opt/Mycodo) and is left as it is.")
+
+
+@contextlib.contextmanager
+def _one_at_a_time(system: System) -> Iterator[None]:
+    """Two installs at once would switch and remove each other's releases."""
+    import fcntl
+
+    file = system.path(LOCK)
+    file.parent.mkdir(parents=True, exist_ok=True)
+    with file.open("w") as opened:
+        try:
+            fcntl.flock(opened, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise AdminError("Another mycodo-admin install or uninstall is running") from None
+        yield
 
 
 def _check(system: System, options: Options) -> str:
@@ -203,6 +236,13 @@ def _user(system: System, say: Say) -> None:
     if wanted:
         say(f"Adding the {USER} user to the groups that reach hardware: {', '.join(wanted)}")
         system.run(["usermod", "--append", "--groups", ",".join(wanted), USER])
+    broad = [group for group in BROAD_GROUPS if group in has]
+    if broad:
+        # Mycodo 8 made the user this way. It's left as it is, since Mycodo 8 may count on it.
+        say(
+            f"Note: the {USER} user is also in the groups {', '.join(broad)}, as Mycodo 8 set it up. "
+            "Modules can read more of the system through them than they need."
+        )
 
 
 def _build_release(system: System, source: Path, uv: str, say: Say) -> Path:
@@ -216,6 +256,9 @@ def _build_release(system: System, source: Path, uv: str, say: Say) -> Path:
     try:
         system.run(
             [uv, "sync", "--locked", "--no-dev", "--no-editable", "--compile-bytecode", "--python", PYTHON,
+             # Mycodo itself is built again every time: uv would take the build it kept from the
+             # last install, which is the code from before unless pyproject.toml changed
+             "--reinstall-package", "mycodo",
              "--project", source],
             env={
                 "UV_PROJECT_ENVIRONMENT": str(release / "venv"),
@@ -227,10 +270,21 @@ def _build_release(system: System, source: Path, uv: str, say: Say) -> Path:
             },
         )  # fmt: skip
         system.run([release / "venv/bin/mycodo-daemon", "--version"])
-    except AdminError:
+        _read_only(release)
+    except BaseException:
+        # Also when it's interrupted: half a release isn't left to be taken for a whole one
         shutil.rmtree(release, ignore_errors=True)
         raise
     return release
+
+
+def _read_only(release: Path) -> None:
+    """Nothing in a release can be written by anyone but root (uv leaves a lock file that can)."""
+    for folder, _, files in os.walk(release):
+        for name in files:
+            file = Path(folder) / name
+            if not file.is_symlink() and file.stat().st_mode & 0o022:
+                file.chmod(file.stat().st_mode & ~0o022)
 
 
 def _release_name(system: System, source: Path) -> str:
@@ -258,8 +312,12 @@ def _settings(system: System, options: Options, say: Say) -> config.Config:
     saved: dict[str, dict[str, str]] = {}
     if file.exists():
         try:
+            # Checked as the daemon checks it, so a mistake in it is said the same way
+            config.load(file)
             with file.open("rb") as opened:
                 saved = tomllib.load(opened)
+        except config.ConfigError as error:
+            raise AdminError(str(error).replace(str(file), CONFIG)) from None
         except (OSError, tomllib.TOMLDecodeError) as error:
             raise AdminError(f"{CONFIG} can't be read: {error}") from None
     database = dict(saved.get("influxdb", {}))
@@ -304,13 +362,21 @@ def _influxdb_access(system: System, options: Options, url: str, say: Say) -> in
             raise AdminError(f"{options.influxdb_token_file} can't be read: {error}") from None
         return influxdb.access_with(url, operator)
     if options.influxdb_recover:
+        if urllib.parse.urlsplit(url).hostname not in ("127.0.0.1", "localhost", "::1"):
+            raise AdminError(
+                f"--influxdb-recover works on the InfluxDB of this system, and {url} is another one. "
+                "Give a token with --influxdb-token-file"
+            )
         say("InfluxDB is set up already: stopping it for a moment to make a token for Mycodo")
         token_id, operator = influxdb.recover(system, url)
         try:
             return influxdb.access_with(url, operator)
         finally:
-            # It was only for this
-            influxdb.delete_token(url, operator, token_id)
+            # It was only for this. If it can't be deleted, the access that was made isn't lost with it.
+            try:
+                influxdb.delete_token(url, operator, token_id)
+            except AdminError as error:
+                say(f"The token made for the setup is still in InfluxDB (its ID there: {token_id}): {error}")
     raise AdminError(
         f"InfluxDB at {url} is set up already, so Mycodo needs a way in. One of:\n"
         "  --influxdb-token-file FILE  a file with a token that may create buckets and tokens\n"
@@ -362,20 +428,35 @@ def _switch(system: System, release: Path) -> None:
     new.unlink(missing_ok=True)
     new.symlink_to(Path("releases") / release.name)
     new.replace(link)
-    command = system.path(ADMIN_LINK)
-    if not command.is_symlink():
-        command.parent.mkdir(parents=True, exist_ok=True)
-        command.symlink_to(f"{CURRENT}/venv/bin/mycodo-admin")
 
 
-def _move_database_aside(system: System, settings: config.Config, release: str, say: Say) -> None:
+def _admin_command(system: System, say: Say) -> None:
+    """mycodo-admin on everyone's path, as a link to the release that runs."""
+    command, target = system.path(ADMIN_LINK), f"{CURRENT}/venv/bin/mycodo-admin"
+    if command.is_symlink() and os.readlink(command) == target:
+        return
+    if command.exists() or command.is_symlink():
+        say(f"{ADMIN_LINK} is something else and is left as it is. Mycodo's own is {target}")
+        return
+    command.parent.mkdir(parents=True, exist_ok=True)
+    command.symlink_to(target)
+
+
+def _move_database_aside(system: System, settings: config.Config, release: str, say: Say) -> tuple[Path, Path] | None:
+    """Returns the database and where it went, when there was one."""
     database = system.path(settings.database)
-    if database.exists():
-        aside = database.with_name(f"{database.name}.before-{release}")
-        say(f"Moving the settings database aside, to {aside.name}")
-        database.rename(aside)
-        for extra in ("-wal", "-shm"):
-            database.with_name(database.name + extra).unlink(missing_ok=True)
+    if not database.exists():
+        return None
+    aside = database.with_name(f"{database.name}.before-{release}")
+    say(f"Moving the settings database aside, to {aside.name}")
+    database.rename(aside)
+    _remove_database(database)
+    return database, aside
+
+
+def _remove_database(database: Path) -> None:
+    for extra in ("", "-wal", "-shm"):
+        database.with_name(database.name + extra).unlink(missing_ok=True)
 
 
 def _start(system: System, settings: config.Config) -> str | None:
@@ -394,15 +475,48 @@ def _start(system: System, settings: config.Config) -> str | None:
     return f"The daemon didn't answer on {settings.daemon_socket} within {HEALTH_TIMEOUT:g} seconds"
 
 
-def _remove_old_releases(system: System, current: Path, say: Say) -> None:
-    releases = sorted(
-        (folder for folder in system.path(RELEASES).iterdir() if folder.is_dir()),
-        key=lambda folder: folder.stat().st_mtime,
-        reverse=True,
-    )
-    kept = [current, *[folder for folder in releases if folder != current]][:RELEASES_KEPT]
-    for folder in releases:
-        if folder not in kept:
+def _daemon_log(system: System) -> str:
+    """The daemon's last lines, which say why it didn't start."""
+    asked = system.run(["journalctl", "-u", DAEMON_UNIT, "-n", "12", "--no-pager", "-o", "cat"], check=False)
+    lines = asked.out.strip()
+    if not asked.ok or not lines:
+        return f"Its log: journalctl -u {DAEMON_UNIT} -n 50"
+    return f"The last lines of its log (journalctl -u {DAEMON_UNIT}):\n{lines}"
+
+
+def _put_back(
+    system: System,
+    release: Path,
+    previous: Path | None,
+    moved: tuple[Path, Path] | None,
+    was_running: bool,
+    say: Say,
+) -> None:
+    """Undo a switch that didn't work: the release before runs again, with the settings it had."""
+    system.run(["systemctl", "stop", DAEMON_UNIT], check=False)
+    if moved is not None:
+        database, aside = moved
+        # What the new release made of it is no use to the one before
+        _remove_database(database)
+        if aside.exists():
+            aside.rename(database)
+    if previous is None:
+        # A first install: there's nothing to go back to. The daemon is left stopped, not
+        # started again every few seconds, and the release stays to be looked at.
+        say("The daemon is left stopped")
+        return
+    say(f"Putting the release before back: {previous.name}")
+    _switch(system, previous)
+    shutil.rmtree(release, ignore_errors=True)
+    if was_running and not system.run(["systemctl", "start", DAEMON_UNIT], check=False).ok:
+        say(f"It didn't start either. Its log: journalctl -u {DAEMON_UNIT} -n 50")
+
+
+def _remove_old_releases(system: System, current: Path, previous: Path | None, say: Say) -> None:
+    """Kept: the release that runs and the one that ran before it. By name, not by which folder is newest."""
+    kept = {current.name} | ({previous.name} if previous is not None else set())
+    for folder in sorted(system.path(RELEASES).iterdir()):
+        if folder.is_dir() and folder.name not in kept:
             say(f"Removing the old release {folder.name}")
             shutil.rmtree(folder, ignore_errors=True)
 
@@ -411,29 +525,32 @@ def uninstall(system: System, purge: bool = False, say: Say = print) -> None:
     """Remove Mycodo. The user's data and settings stay unless ``purge`` is given."""
     if not system.is_root():
         raise AdminError("Uninstalling needs root: run it with sudo")
-    unit = system.path(UNITS) / DAEMON_UNIT
-    if unit.exists():
-        say("Stopping and removing the daemon's service")
-        system.run(["systemctl", "disable", "--now", "--quiet", DAEMON_UNIT], check=False)
-        unit.unlink()
-        system.run(["systemctl", "daemon-reload"])
-    command = system.path(ADMIN_LINK)
-    if command.is_symlink():
-        command.unlink()
-    say("Removing /opt/mycodo")
-    shutil.rmtree(system.path(OPT), ignore_errors=True)
-    for folder in ("/run/mycodo", ADMIN_CACHE):
-        shutil.rmtree(system.path(folder), ignore_errors=True)
-    if purge:
+    with _one_at_a_time(system):
+        unit = system.path(UNITS) / DAEMON_UNIT
+        if unit.exists():
+            say("Stopping and removing the daemon's service")
+            system.run(["systemctl", "disable", "--now", "--quiet", DAEMON_UNIT], check=False)
+            unit.unlink()
+            system.run(["systemctl", "daemon-reload"])
+        command = system.path(ADMIN_LINK)
+        if command.is_symlink() and os.readlink(command) == f"{CURRENT}/venv/bin/mycodo-admin":
+            command.unlink()
+        say("Removing /opt/mycodo")
+        shutil.rmtree(system.path(OPT), ignore_errors=True)
+        for folder in ("/run/mycodo", ADMIN_CACHE):
+            shutil.rmtree(system.path(folder), ignore_errors=True)
+        if not purge:
+            say(f"Kept: {DATA} and {ETC}. To remove them too: mycodo-admin uninstall --purge")
+            return
+        had_operator_token = system.path(OPERATOR_TOKEN).exists()
         say("Removing the settings and the data")
         for folder in (ETC, DATA):
             shutil.rmtree(system.path(folder), ignore_errors=True)
-        if system.path(MYCODO_8).exists():
-            # Mycodo 8 keeps its logs in the same folder
-            say(f"Left as they are, because Mycodo 8 is installed here and uses them too: {LOGS} and {CACHE}")
-        else:
-            for folder in (LOGS, CACHE):
-                shutil.rmtree(system.path(folder), ignore_errors=True)
-        say(f"Left as they are: the {USER} user, and the measurements in InfluxDB")
-    else:
-        say(f"Kept: {DATA} and {ETC}. To remove them too: mycodo-admin uninstall --purge")
+        if not system.path(MYCODO_8).exists():
+            shutil.rmtree(system.path(CACHE), ignore_errors=True)
+        say(f"Left as they are: the {USER} user, and Mycodo's bucket and measurements in InfluxDB")
+        if had_operator_token:
+            say(
+                "The token that could do everything in InfluxDB went with the settings. Installing again "
+                "needs a way in: --influxdb-recover or --influxdb-token-file"
+            )

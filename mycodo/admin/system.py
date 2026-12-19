@@ -25,10 +25,11 @@ CACHE = "/var/cache/mycodo"
 # What the admin tool downloads to build releases from. Root's own: the service can't change
 # what's installed from it.
 ADMIN_CACHE = "/var/cache/mycodo-admin"
-LOGS = "/var/log/mycodo"
 UNITS = "/etc/systemd/system"
 DAEMON_UNIT = "mycodo-daemon.service"
 ADMIN_LINK = "/usr/local/bin/mycodo-admin"
+# Held by an install or uninstall while it runs
+LOCK = "/run/mycodo-admin.lock"
 
 
 class AdminError(Exception):
@@ -75,6 +76,7 @@ class System:
         :param secret: its output holds a password or token, so it's left out of the error
         """
         words = [str(word) for word in command]
+        shown = " ".join(words[:4]) + (f" (as {user})" if user is not None else "")
         if user is not None:
             words = ["runuser", "-u", user, "--", *words]
         try:
@@ -86,7 +88,7 @@ class System:
         result = Result(done.returncode, done.stdout, done.stderr)
         if check and not result.ok:
             said = "" if secret else (result.err.strip() or result.out.strip())[-2000:]
-            raise AdminError(f"{' '.join(words[:4])} failed" + (f":\n{said}" if said else ""))
+            raise AdminError(f"{shown} failed" + (f":\n{said}" if said else ""))
         return result
 
     def user_exists(self, name: str) -> bool:

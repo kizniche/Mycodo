@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import contextlib
+import faulthandler
 import logging
 import os
 import signal
@@ -145,6 +146,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--config", type=Path, help="the settings file (default: /etc/mycodo/mycodo.toml)")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s", stream=sys.stderr)
+    # When systemd's watchdog ends a daemon that hangs, every thread's place is in the log: it names the module
+    # (Not where the error output isn't a file, as under a test)
+    with contextlib.suppress(OSError, ValueError):
+        faulthandler.enable()
     # One line for every write to InfluxDB would bury everything else
     logging.getLogger("httpx").setLevel(logging.WARNING)
     # And several for every look at the database's version

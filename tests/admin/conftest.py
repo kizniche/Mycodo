@@ -61,7 +61,8 @@ class FakeSystem(System):
         if words[0] == "usermod":
             self.users[words[-1]] |= set(words[words.index("--groups") + 1].split(","))
         if check and not result.ok:
-            raise AdminError(f"{' '.join(words[:4])} failed" + ("" if secret else f":\n{result.err}"))
+            shown = " ".join(words[:4]) + (f" (as {user})" if user else "")
+            raise AdminError(f"{shown} failed" + ("" if secret else f":\n{result.err}"))
         return result
 
     def ran(self, start: str) -> list[str]:
@@ -103,6 +104,9 @@ class FakeInfluxDB:
         self.tokens: dict[str, dict] = {}
         self.requests: list[str] = []
         self.up = True
+        # An InfluxDB 1 has no setup to ask about
+        self.version_1 = False
+        self.refuse_deleting = False
         self._ids = 0
         handler = self._handler()
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
@@ -123,8 +127,8 @@ class FakeInfluxDB:
         self.tokens[token] = {"id": token_id, "description": description, "operator": True}
         return token_id, token
 
-    def set_up_by_someone_else(self, bucket="mycodo") -> str:
-        """As Mycodo 8 leaves it: an org and a bucket called mycodo. Returns the operator token."""
+    def set_up_by_someone_else(self, bucket="mycodo_db") -> str:
+        """As Mycodo 8 leaves it: the org mycodo and the bucket mycodo_db. Returns the operator token."""
         self.orgs["mycodo"] = self.new_id()
         self.buckets[bucket] = {"id": self.new_id(), "orgID": self.orgs["mycodo"]}
         return self.add_operator()[1]
@@ -155,6 +159,8 @@ class FakeInfluxDB:
                 if url.path == "/health":
                     return self.answer(200, {"status": "pass"})
                 if url.path == "/api/v2/setup":
+                    if database.version_1:
+                        return self.answer(404, "404 page not found")
                     if method == "GET":
                         return self.answer(200, {"allowed": not database.orgs})
                     if database.orgs:
@@ -199,6 +205,8 @@ class FakeInfluxDB:
                     }
                     return self.answer(201, {"id": database.tokens[made]["id"], "token": made})
                 if url.path.startswith("/api/v2/authorizations/") and method == "DELETE":
+                    if database.refuse_deleting:
+                        return self.answer(500, {"message": "internal error"})
                     wanted = url.path.rsplit("/", 1)[1]
                     for known, about in list(database.tokens.items()):
                         if about["id"] == wanted:
@@ -218,8 +226,11 @@ class FakeInfluxDB:
 
         return Handler
 
-    def recovery_table(self) -> str:
-        """What ``influxd recovery auth create-operator`` prints: every operator token, the newest last."""
+    def recovery_table(self, newest_first=False) -> str:
+        """What ``influxd recovery auth list`` and ``create-operator`` print: every operator token.
+
+        The newest is last, unless the system's clock once ran ahead: InfluxDB's IDs follow the clock.
+        """
         lines = [
             'ts=2026-12-19T16:08:34.6Z lvl=info msg="Resources opened" log_id=17 system=bolt-kvstore path=/x.bolt',
             "ID\t\t\tUser Name\tUser ID\t\t\tDescription\t\t\tToken\t\t\t\t\tPermissions",
@@ -229,6 +240,8 @@ class FakeInfluxDB:
                 lines.append(
                     f"{about['id']}\tsomeone\t\t00000000000000aa\t{about['description']}\t{token}\t{OPERATOR_PERMISSIONS}"
                 )
+        if newest_first:
+            lines[2:] = reversed(lines[2:])
         return "\n".join(lines) + "\n"
 
 

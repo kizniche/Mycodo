@@ -26,9 +26,8 @@ from typing import Any
 from mycodo.admin.system import AdminError, System
 
 ORG = "mycodo"
+# Mycodo 8's bucket is called mycodo_db, so the two don't meet in an InfluxDB they share
 BUCKET = "mycodo"
-# The bucket's name where another one is called mycodo already, as Mycodo 8's is
-OTHER_BUCKET = "mycodo9"
 SERVICE = "influxdb"
 SETTINGS = "/etc/influxdb/config.toml"
 DEFAULT_BOLT = "/var/lib/influxdb/influxd.bolt"
@@ -103,7 +102,12 @@ def wait_until_reachable(url: str, seconds: float = 90.0) -> None:
 
 
 def never_set_up(url: str) -> bool:
-    return bool(_ask("GET", f"{url}/api/v2/setup", None, None, "saying whether it's set up").get("allowed"))
+    status, answer = call("GET", f"{url}/api/v2/setup")
+    if status == 404:
+        raise AdminError(f"What answers at {url} isn't InfluxDB 2, which Mycodo 9 needs (InfluxDB 1 answers like this)")
+    if status >= 400 or not isinstance(answer, dict):
+        raise AdminError(f"InfluxDB at {url} didn't say whether it's set up (it answered {status})")
+    return bool(answer.get("allowed"))
 
 
 def first_setup(url: str) -> Access:
@@ -134,20 +138,19 @@ def access_with(url: str, operator: str, org: str = ORG) -> Access:
         "listing its buckets",
     )
     buckets = {str(one["name"]): str(one["id"]) for one in (listed or {}).get("buckets", [])}
-    # A bucket called mycodo that was there before is someone else's: Mycodo 8's, when it's installed too
-    name = BUCKET if BUCKET not in buckets else OTHER_BUCKET
-    if name in buckets:
-        bucket_id = buckets[name]
+    # The bucket called mycodo is Mycodo's, also one from an install before this one
+    if BUCKET in buckets:
+        bucket_id = buckets[BUCKET]
     else:
         made = _ask(
             "POST",
             f"{url}/api/v2/buckets",
             operator,
-            {"orgID": org_id, "name": name, "description": "Mycodo 9 measurements", "retentionRules": []},
-            f"making the bucket {name}",
+            {"orgID": org_id, "name": BUCKET, "description": "Mycodo 9 measurements", "retentionRules": []},
+            f"making the bucket {BUCKET}",
         )
         bucket_id = str(made["id"])
-    return Access(url, org, name, _bucket_token(url, operator, org_id, bucket_id))
+    return Access(url, org, BUCKET, _bucket_token(url, operator, org_id, bucket_id))
 
 
 def _bucket_token(url: str, operator: str, org_id: str, bucket_id: str) -> str:
@@ -195,6 +198,8 @@ def recover(system: System, url: str) -> tuple[str, str]:
             raise AdminError("InfluxDB has no user or no org to make a token for")
         names = [row[-1] for row in orgs]
         org = ORG if ORG in names else names[0]
+        listed = system.run([influxd, "recovery", "auth", "list", "--bolt-path", bolt], user=owner, secret=True)
+        before = {row[0] for row in _rows(listed.out)}
         made = system.run(
             [influxd, "recovery", "auth", "create-operator", "--bolt-path", bolt, "--org", org, "--username",
              users[0][-1]],
@@ -204,12 +209,13 @@ def recover(system: System, url: str) -> tuple[str, str]:
     finally:
         system.run(["systemctl", "start", SERVICE])
         wait_until_reachable(url)
-    # The command lists every token, the new one last
-    for row in reversed(_rows(made.out)):
-        tokens = [field for field in row if _TOKEN.match(field)]
-        if tokens:
-            return row[0], tokens[0]
-    raise AdminError("InfluxDB's recovery command didn't give a token")
+    # The command lists every token. The new one is the one that wasn't there before: taking
+    # the last would be someone's own token, on a system whose clock once ran ahead.
+    new = [row for row in _rows(made.out) if row[0] not in before]
+    tokens = [field for row in new for field in row if _TOKEN.match(field)]
+    if len(new) != 1 or len(tokens) != 1:
+        raise AdminError("InfluxDB's recovery command didn't give a new token")
+    return new[0][0], tokens[0]
 
 
 def _bolt_file(system: System) -> Path:

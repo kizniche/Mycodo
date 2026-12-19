@@ -108,9 +108,22 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 def _system_command(args: argparse.Namespace) -> int:
+    # The first install runs with whatever Python the system has: an older one is told so in a line
+    if sys.version_info < (3, 11):  # noqa: UP036
+        print("mycodo-admin: Mycodo needs Python 3.11 or newer", file=sys.stderr)
+        return 1
+    import signal
+
     from mycodo.admin import install, status
     from mycodo.admin.system import AdminError, System
 
+    def interrupted(number: int, frame: object) -> None:
+        raise KeyboardInterrupt
+
+    # A dropped SSH session or a kill is handled like Ctrl-C: what was stopped for a step is started again
+    for name in ("SIGHUP", "SIGTERM"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), interrupted)
     system = System()
     try:
         if args.command == "install":
@@ -136,6 +149,9 @@ def _system_command(args: argparse.Namespace) -> int:
     except AdminError as error:
         print(f"mycodo-admin: {error}", file=sys.stderr)
         return 1
+    except KeyboardInterrupt:
+        print("mycodo-admin: interrupted", file=sys.stderr)
+        return 130
     return 0
 
 

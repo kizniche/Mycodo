@@ -44,7 +44,7 @@ export MYCODO_TEST_INFLUXDB_BUCKET=...
 To run Mycodo 9 the way it runs on a Raspberry Pi, install it from your checkout. This needs Debian 12 or 13 (or Raspberry Pi OS) with systemd, Python 3.11 or newer, uv, and InfluxDB 2 running:
 
 ```bash
-sudo python3 -m mycodo.admin install --from-source .
+sudo python3 -B -m mycodo.admin install --from-source .
 mycodo-admin status
 ```
 

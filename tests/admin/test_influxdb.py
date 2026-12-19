@@ -19,14 +19,14 @@ def test_an_influxdb_that_was_never_set_up_is_set_up(influx):
 
 
 def test_a_bucket_and_token_in_an_influxdb_that_is_set_up(influx):
-    operator = influx.set_up_by_someone_else(bucket="theirs")
-    # No bucket called mycodo yet: that's the name
+    # As beside Mycodo 8, whose bucket is mycodo_db
+    operator = influx.set_up_by_someone_else()
     first = influxdb.access_with(influx.url, operator)
     assert first.bucket == "mycodo" and first.operator_token is None
-    # Now there is one, and it could be anyone's: the other name, made once and used again
-    second, third = influxdb.access_with(influx.url, operator), influxdb.access_with(influx.url, operator)
-    assert second.bucket == third.bucket == "mycodo9" and second.token != third.token
-    assert sorted(influx.buckets) == ["mycodo", "mycodo9", "theirs"]
+    # Asked again, as after an uninstall: the same bucket with the measurements in it, and a token of its own
+    second = influxdb.access_with(influx.url, operator)
+    assert second.bucket == "mycodo" and second.token != first.token
+    assert sorted(influx.buckets) == ["mycodo", "mycodo_db"]
     # An org that isn't there is made
     assert influxdb.access_with(influx.url, operator, org="greenhouse").org == "greenhouse"
     assert "greenhouse" in influx.orgs
@@ -42,6 +42,10 @@ def test_what_goes_wrong_is_said_without_the_token(influx):
     assert not influxdb.reachable("http://127.0.0.1:9")
     with pytest.raises(AdminError, match="InfluxDB doesn't answer at http://127.0.0.1:9"):
         influxdb.never_set_up("http://127.0.0.1:9")
+    # An InfluxDB 1 answers, but has no setup to ask about
+    influx.version_1 = True
+    with pytest.raises(AdminError, match="isn't InfluxDB 2, which Mycodo 9 needs"):
+        influxdb.never_set_up(influx.url)
 
 
 def test_the_recovery_commands_tables_are_read(influx):
@@ -52,6 +56,7 @@ def test_the_recovery_commands_tables_are_read(influx):
     assert rows[-1][0] == token_id and [field for field in rows[-1] if influxdb._TOKEN.match(field)] == [token]
     # Log lines and the heading aren't rows
     assert len(rows) == 2
+    assert influxdb._rows(influx.recovery_table(newest_first=True))[0][0] == token_id
 
 
 @pytest.mark.skipif(not os.environ.get("MYCODO_TEST_INFLUXDB_URL"), reason="No InfluxDB to test against was given")
@@ -61,7 +66,7 @@ def test_against_a_real_influxdb():
     url, operator = os.environ["MYCODO_TEST_INFLUXDB_URL"], os.environ["MYCODO_TEST_INFLUXDB_TOKEN"]
     assert influxdb.reachable(url) and not influxdb.never_set_up(url)
     access = influxdb.access_with(url, operator, org=os.environ["MYCODO_TEST_INFLUXDB_ORG"])
-    assert access.bucket in ("mycodo", "mycodo9")
+    assert access.bucket == "mycodo"
     headers = {"Authorization": f"Token {access.token}"}
     where = {"org": access.org, "bucket": access.bucket, "precision": "s"}
     # The token writes to Mycodo's bucket
