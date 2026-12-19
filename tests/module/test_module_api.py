@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 import pytest
 
 from mycodo.builtin.inputs import system_cpu_load
-from mycodo.module import calc
+from mycodo.module import ModuleError, calc
 from mycodo.module.testing import FakeContext, create
 from mycodo.registry import InvalidOptions, load_file
 from mycodo.units import Units
@@ -71,6 +71,9 @@ def test_what_a_module_stores_saves_and_sleeps_is_recorded(write_module):
     sensor.log.info("measured")
     assert context.state == {"total": 6}
     assert context.stored == [({0: 70.0}, datetime(2026, 12, 1, tzinfo=UTC))]
+    # A time without its time zone is refused in a test as it is by the daemon
+    with pytest.raises(ModuleError, match="needs a time zone"):
+        sensor.store({0: 70.0}, datetime(2026, 12, 1))
     assert context.slept == [30]
     assert sensor.stopping is False
     since, until = datetime(2026, 12, 1, 2, tzinfo=UTC), datetime(2026, 12, 1, 4, tzinfo=UTC)

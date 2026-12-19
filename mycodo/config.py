@@ -1,0 +1,100 @@
+"""Where a Mycodo installation keeps things: read from /etc/mycodo/mycodo.toml.
+
+::
+
+    [paths]
+    data = "/var/lib/mycodo"
+    run = "/run/mycodo"
+
+    [influxdb]
+    url = "http://127.0.0.1:8086"
+    org = "mycodo"
+    bucket = "mycodo"
+    token = "..."
+
+Anything left out has the value shown here. The file holds the InfluxDB token, so only root and
+the mycodo user can read it.
+"""
+
+import os
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+
+DEFAULT_FILE = Path("/etc/mycodo/mycodo.toml")
+# Set to use another file, as the tests and a development setup do
+ENVIRONMENT_VARIABLE = "MYCODO_CONFIG"
+
+_KEYS = {"paths": {"data", "run"}, "influxdb": {"url", "org", "bucket", "token"}}
+
+
+class ConfigError(Exception):
+    """The settings file can't be used, with what to change."""
+
+
+@dataclass(frozen=True)
+class Config:
+    data_dir: Path = Path("/var/lib/mycodo")
+    run_dir: Path = Path("/run/mycodo")
+    influxdb_url: str = "http://127.0.0.1:8086"
+    influxdb_org: str = "mycodo"
+    influxdb_bucket: str = "mycodo"
+    influxdb_token: str = ""
+
+    @property
+    def database(self) -> Path:
+        return self.data_dir / "mycodo.db"
+
+    @property
+    def custom_modules(self) -> Path:
+        return self.data_dir / "custom"
+
+    @property
+    def pending_measurements(self) -> Path:
+        """Measurements not written to InfluxDB yet, kept through a restart."""
+        return self.data_dir / "pending-measurements.jsonl"
+
+    @property
+    def daemon_socket(self) -> Path:
+        return self.run_dir / "daemon.sock"
+
+
+def load(path: Path | None = None) -> Config:
+    """The settings from ``path``, the file named by MYCODO_CONFIG, or /etc/mycodo/mycodo.toml.
+
+    Without a file, every setting has its default. A file that's given and missing is an error,
+    and so is a setting the file has that Mycodo doesn't know: a misspelled one would be ignored
+    otherwise.
+    """
+    given = path or (Path(os.environ[ENVIRONMENT_VARIABLE]) if os.environ.get(ENVIRONMENT_VARIABLE) else None)
+    file = given or DEFAULT_FILE
+    if not file.exists():
+        if given is not None:
+            raise ConfigError(f"{file} doesn't exist")
+        return Config()
+    try:
+        with file.open("rb") as opened:
+            data = tomllib.load(opened)
+    except (OSError, tomllib.TOMLDecodeError) as error:
+        raise ConfigError(f"{file} can't be read: {error}") from None
+    for section, values in data.items():
+        if section not in _KEYS:
+            raise ConfigError(f"{file}: unknown section [{section}]. The sections: {', '.join(sorted(_KEYS))}")
+        if not isinstance(values, dict):
+            raise ConfigError(f"{file}: {section} is a section: write [{section}] on a line, and its settings under it")
+        for key, value in values.items():
+            if key not in _KEYS[section]:
+                known = ", ".join(sorted(_KEYS[section]))
+                raise ConfigError(f"{file}: unknown setting {key} in [{section}]. Its settings: {known}")
+            if not isinstance(value, str) or not value:
+                raise ConfigError(f"{file}: {key} in [{section}] is text, such as {key} = \"...\"")
+    paths, influxdb = data.get("paths", {}), data.get("influxdb", {})
+    default = Config()
+    return Config(
+        data_dir=Path(paths.get("data", default.data_dir)),
+        run_dir=Path(paths.get("run", default.run_dir)),
+        influxdb_url=influxdb.get("url", default.influxdb_url),
+        influxdb_org=influxdb.get("org", default.influxdb_org),
+        influxdb_bucket=influxdb.get("bucket", default.influxdb_bucket),
+        influxdb_token=influxdb.get("token", default.influxdb_token),
+    )

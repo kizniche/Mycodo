@@ -1,0 +1,163 @@
+"""The mycodo-daemon command: what the mycodo-daemon service runs."""
+
+import argparse
+import asyncio
+import contextlib
+import logging
+import os
+import signal
+import socket
+import sys
+import threading
+import time
+from collections.abc import Iterator, Sequence
+from pathlib import Path
+
+import uvicorn
+from sqlalchemy.exc import SQLAlchemyError
+
+from mycodo import __version__
+from mycodo.config import Config, ConfigError, load
+from mycodo.daemon.api import create_app
+from mycodo.daemon.daemon import Daemon, DaemonError
+
+logger = logging.getLogger("mycodo.daemon")
+
+
+def notify(state: str) -> None:
+    """Tell systemd how the service is doing (READY=1, WATCHDOG=1, STOPPING=1). Does nothing outside systemd."""
+    address = os.environ.get("NOTIFY_SOCKET")
+    if not address or not hasattr(socket, "AF_UNIX"):
+        return
+    if address.startswith("@"):
+        address = "\0" + address[1:]
+    with contextlib.suppress(OSError), socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as connection:
+        connection.sendto(state.encode(), address)
+
+
+class _Server(uvicorn.Server):
+    """uvicorn without its own signal handling: the daemon stops its devices before it exits."""
+
+    @contextlib.contextmanager
+    def capture_signals(self) -> Iterator[None]:
+        yield
+
+
+async def _watchdog() -> None:
+    """Ping systemd at half the interval it expects, so a daemon that hangs is restarted."""
+    interval = int(os.environ.get("WATCHDOG_USEC", "0")) / 2_000_000
+    while interval > 0:
+        notify("WATCHDOG=1")
+        await asyncio.sleep(interval)
+
+
+def listen(path: Path) -> socket.socket:
+    """The daemon's socket, open to the mycodo user and group only from the moment it exists."""
+    with contextlib.suppress(OSError), socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
+        probe.connect(str(path))
+        raise DaemonError(f"A Mycodo daemon is already running (it answers on {path})")
+    # Left behind by a daemon that didn't stop cleanly
+    path.unlink(missing_ok=True)
+    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    previous = os.umask(0o117)
+    try:
+        listener.bind(str(path))
+    finally:
+        os.umask(previous)
+    # Listening from now on: a request that comes while the devices are starting waits, and isn't refused
+    listener.listen(128)
+    return listener
+
+
+# Seconds the server gives open requests to finish when the daemon is stopping
+SHUTDOWN_TIMEOUT = 5
+# Seconds the threads that ran module calls get to end, before one counts as never having returned
+THREADS_TIMEOUT = 1.0
+
+
+async def run(config: Config) -> None:
+    config.run_dir.mkdir(parents=True, exist_ok=True)
+    listener = listen(config.daemon_socket)
+    try:
+        daemon = Daemon.from_config(config)
+    except BaseException:
+        # Nothing answers on the socket, so it isn't left behind
+        _close(listener, config.daemon_socket)
+        raise
+    server = _Server(
+        uvicorn.Config(
+            create_app(daemon), log_config=None, access_log=False, timeout_graceful_shutdown=SHUTDOWN_TIMEOUT
+        )
+    )
+    stop_asked = asyncio.Event()
+
+    def stop() -> None:
+        stop_asked.set()
+        server.should_exit = True
+        # An open event stream would keep the server, and so the daemon, from ever stopping
+        daemon.end_streams()
+
+    # Before the devices start: a stop that's asked for while they do is a clean one too
+    loop = asyncio.get_running_loop()
+    for number in (signal.SIGTERM, signal.SIGINT):
+        loop.add_signal_handler(number, stop)
+    watchdog = asyncio.create_task(_watchdog())
+    try:
+        await daemon.start()
+        notify("READY=1")
+        if not stop_asked.is_set():
+            await server.serve(sockets=[listener])
+    finally:
+        notify("STOPPING=1")
+        watchdog.cancel()
+        await daemon.stop()
+        _close(listener, config.daemon_socket)
+
+
+def _close(listener: socket.socket, path: Path) -> None:
+    listener.close()
+    with contextlib.suppress(OSError):
+        path.unlink(missing_ok=True)
+
+
+def _leave(code: int) -> int:
+    """End the process, also when a module's call in a thread never returned.
+
+    Python waits for such a thread before it exits. Everything is stopped and saved by now, so
+    the process ends here, and systemd doesn't have to kill it after its stop timeout.
+    """
+    threads = [thread for thread in threading.enumerate() if thread.name.startswith("module")]
+    # Threads with nothing to do were only just asked to end: they get a moment for it
+    until = time.monotonic() + THREADS_TIMEOUT
+    for thread in threads:
+        thread.join(max(0.0, until - time.monotonic()))
+    stuck = [thread.name for thread in threads if thread.is_alive()]
+    if stuck:
+        logger.warning("Leaving with %s module calls that never returned", len(stuck))
+        logging.shutdown()
+        os._exit(code)
+    return code
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="mycodo-daemon", description="Runs Mycodo's devices.")
+    parser.add_argument("--version", action="version", version=f"Mycodo {__version__}")
+    parser.add_argument("--config", type=Path, help="the settings file (default: /etc/mycodo/mycodo.toml)")
+    args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s", stream=sys.stderr)
+    # One line for every write to InfluxDB would bury everything else
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    try:
+        asyncio.run(run(load(args.config)))
+    except (ConfigError, DaemonError) as error:
+        logger.error("%s", error)
+        return _leave(1)
+    except (OSError, SQLAlchemyError) as error:
+        # A folder the daemon may not use, a database that can't be opened: said in a line, not a traceback
+        logger.error("The daemon couldn't start: %s", error)
+        return _leave(1)
+    return _leave(0)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

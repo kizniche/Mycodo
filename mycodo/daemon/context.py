@@ -1,0 +1,279 @@
+"""What the daemon gives a running module: the real thing behind ``self`` in a module.
+
+One per running device. It turns the values a module reports into stored measurements (the
+measurement's own equation or scaling, then the unit its values are stored in), keeps the
+module's saved state in the database, and answers for other devices' latest values from memory.
+"""
+
+import asyncio
+import concurrent.futures
+import logging
+import math
+import threading
+from collections.abc import Callable, Iterator, Mapping, MutableMapping
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from typing import Any
+
+from sqlalchemy import delete, select
+
+from mycodo.db import Database, DeviceState
+from mycodo.expressions import Expression, ExpressionError
+from mycodo.measurements import Function, MeasurementStore, MeasurementWriter, Point, StoreError
+from mycodo.module import ModuleError
+from mycodo.registry import InvalidOptions, LoadedModule
+from mycodo.registry import options as option_tools
+from mycodo.services import DeviceInfo, MeasurementInfo
+from mycodo.units import UnitError, Units
+
+# Seconds a module waits for past values before it's told the store didn't answer
+HISTORY_TIMEOUT = 30.0
+
+
+class _Named(logging.LoggerAdapter[logging.Logger]):
+    """A device's logger: every line starts with the device's name."""
+
+    def log(self, level: int, msg: object, *args: Any, **kwargs: Any) -> None:
+        if not self.isEnabledFor(level):
+            return
+        name = str((self.extra or {}).get("device"))
+        if args:
+            # The line is filled in with its arguments: a % in the name is not a place for one
+            name = name.replace("%", "%%")
+        self.logger.log(level, f"{name}: {msg}", *args, **kwargs)
+
+
+class SavedState(MutableMapping[str, Any]):
+    """A device's saved state: read once when the device starts, and written to the database on every change.
+
+    A value is saved when it's assigned (``state["total"] = total``). Changing a list or dict that
+    is in it doesn't save anything.
+    """
+
+    def __init__(self, database: Database, device_id: str) -> None:
+        self._database = database
+        self._device_id = device_id
+        with database.read() as session:
+            rows = session.scalars(select(DeviceState).where(DeviceState.device_id == device_id))
+            self._values: dict[str, Any] = {row.key: row.value for row in rows}
+
+    def __getitem__(self, key: str) -> Any:
+        return self._values[key]
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        with self._database.write() as session:
+            row = session.get(DeviceState, (self._device_id, key))
+            if row is None:
+                session.add(DeviceState(device_id=self._device_id, key=key, value=value))
+            else:
+                row.value = value
+        self._values[key] = value
+
+    def __delitem__(self, key: str) -> None:
+        if key not in self._values:
+            raise KeyError(key)
+        with self._database.write() as session:
+            session.execute(
+                delete(DeviceState).where(DeviceState.device_id == self._device_id, DeviceState.key == key)
+            )
+        del self._values[key]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(dict(self._values))
+
+    def __len__(self) -> int:
+        return len(self._values)
+
+
+class NoOutputs:
+    """Outputs aren't run by the daemon yet."""
+
+    def set(
+        self, channel: Any, state: str | None = None, amount: float | None = None, duration: float | None = None
+    ) -> None:
+        raise ModuleError("Switching outputs isn't available in this version of Mycodo yet")
+
+    def off(self, channel: Any) -> None:
+        raise ModuleError("Switching outputs isn't available in this version of Mycodo yet")
+
+    def state(self, channel: Any) -> str | float | None:
+        return None
+
+
+def _transform(measurement: MeasurementInfo) -> Callable[[float], float] | None:
+    """The change a measurement applies to each value before it's stored, if it has one."""
+    transform = measurement.transform
+    if not transform:
+        return None
+    if transform.get("type") == "linear":
+        (from_low, from_high), (to_low, to_high) = transform["from"], transform["to"]
+        if transform.get("invert"):
+            to_low, to_high = to_high, to_low
+        scale = (to_high - to_low) / (from_high - from_low)
+        return lambda value: to_low + (value - from_low) * scale
+    if transform.get("type") == "equation":
+        return Expression(transform["expression"])
+    raise ValueError(f"The measurement {measurement.name or measurement.kind} has a transform of an unknown type")
+
+
+class DeviceContext:
+    """The surroundings of one running device."""
+
+    def __init__(
+        self,
+        device: DeviceInfo,
+        module: LoadedModule,
+        database: Database,
+        writer: MeasurementWriter,
+        store: MeasurementStore,
+        units: Units,
+        loop: asyncio.AbstractEventLoop,
+        on_stored: Callable[[list[Point]], None] | None = None,
+    ) -> None:
+        """
+        :param device: the device with its passwords and keys, as the service gives it with ``secrets=True``
+        :param on_stored: told the points of every store(), on the daemon's loop, for its event stream
+        """
+        self.device = device
+        self.options = module.validate(device.options)
+        self.channels: Mapping[int, Any] = {
+            channel.number: SimpleNamespace(
+                id=channel.id, number=channel.number, name=channel.name, options=_channel_options(module, channel)
+            )
+            for channel in device.channels
+        }
+        self.measurements: Mapping[int, MeasurementInfo] = {
+            measurement.channel: measurement
+            for measurement in device.measurements
+            if measurement.enabled and measurement.channel is not None
+        }
+        logger = logging.getLogger(f"mycodo.device.{device.id}")
+        logger.setLevel(logging.DEBUG if device.log_level == "debug" else logging.INFO)
+        self.log: logging.Logger | logging.LoggerAdapter[logging.Logger] = _Named(logger, {"device": device.name})
+        self.state: MutableMapping[str, Any] = SavedState(database, device.id)
+        self.outputs = NoOutputs()
+        self.units = units
+        self._writer = writer
+        self._store = store
+        self._loop = loop
+        self._stop = threading.Event()
+        self._on_stored = on_stored
+        # Each recorded measurement's way from the value the module reports to the value that's stored
+        self._steps: dict[int, list[Callable[[float], float]]] = {}
+        for number, measurement in self.measurements.items():
+            steps: list[Callable[[float], float]] = []
+            changed = _transform(measurement)
+            if changed is not None:
+                steps.append(changed)
+            if measurement.storage_unit != measurement.source_unit:
+                steps.append(units.conversion(measurement.source_unit, measurement.storage_unit))
+            self._steps[number] = steps
+
+    @property
+    def stopping(self) -> bool:
+        return self._stop.is_set()
+
+    def stop(self) -> None:
+        """Ask the module to stop: its sleep() returns and ``stopping`` is true from now on."""
+        self._stop.set()
+
+    def sleep(self, seconds: float) -> None:
+        if self._on_the_loop():
+            raise ModuleError("sleep() is for a plain def method. In an async def one: await asyncio.sleep(seconds)")
+        self._stop.wait(seconds)
+
+    def _on_the_loop(self) -> bool:
+        """Whether this is called from the daemon's loop (an async def method), where waiting stops every device."""
+        try:
+            return asyncio.get_running_loop() is self._loop
+        except RuntimeError:
+            return False
+
+    def latest(self, measurement: Any, max_age: timedelta | float | None = None) -> float | None:
+        age = timedelta(seconds=max_age) if isinstance(max_age, int | float) else max_age
+        point = self._writer.latest(_measurement_id(measurement), age)
+        return None if point is None else point.value
+
+    def history(
+        self, measurement: Any, since: datetime, until: datetime | None = None, every: timedelta | None = None
+    ) -> list[tuple[datetime, float]]:
+        if self._on_the_loop():
+            raise ModuleError("history() waits for the store, so it's for a plain def method, not an async def one")
+        measurement_id, end = _measurement_id(measurement), until or datetime.now(UTC)
+        if every is None:
+            request = self._store.range(measurement_id, since, end)
+        else:
+            request = self._store.aggregate(measurement_id, since, end, every, Function.MEAN)
+        asked = asyncio.run_coroutine_threadsafe(request, self._loop)
+        try:
+            points = asked.result(HISTORY_TIMEOUT)
+        except concurrent.futures.TimeoutError:
+            asked.cancel()
+            raise ModuleError(f"The store didn't answer in {HISTORY_TIMEOUT:g} seconds") from None
+        except StoreError as error:
+            raise ModuleError(f"Past values couldn't be read: {error}") from None
+        return [(point.time, point.value) for point in points]
+
+    def store(self, values: Mapping[int, float], time: datetime | None = None) -> None:
+        """Record values by channel: skipped when the measurement isn't recorded or the value isn't a number."""
+        if time is None:
+            time = datetime.now(UTC)
+        elif not isinstance(time, datetime) or time.utcoffset() is None:
+            # Said here, to the module: the writer would refuse it later, where nobody is told
+            raise ModuleError("The time given to store() needs a time zone: datetime.now(UTC), not datetime.now()")
+        points = []
+        for number, value in values.items():
+            measurement = self.measurements.get(number)
+            if measurement is None or value is None:
+                # Not recorded (the user turned it off), or the module had no value this time
+                continue
+            try:
+                converted = float(value)
+                for step in self._steps[number]:
+                    converted = step(converted)
+                if not math.isfinite(converted):
+                    raise ValueError(f"{value!r} isn't a number")
+            except (ValueError, TypeError, ArithmeticError, ExpressionError, UnitError) as error:
+                self.log.warning("Channel %s: the value %r wasn't stored: %s", number, value, error)
+                continue
+            points.append(Point(measurement.id, time, converted))
+        if not points:
+            return
+        if self._on_the_loop():
+            self._deliver(points)
+        else:
+            # From a module's thread: the writer belongs to the daemon's loop
+            self._loop.call_soon_threadsafe(self._deliver_later, points)
+
+    def _deliver(self, points: list[Point]) -> None:
+        for point in points:
+            self._writer.add(point)
+        if self._on_stored is not None:
+            self._on_stored(points)
+
+    def _deliver_later(self, points: list[Point]) -> None:
+        """For values from a module's thread: its store() has returned, so a failure is the device's log line."""
+        try:
+            self._deliver(points)
+        except Exception as error:
+            self.log.error("Values weren't stored: %s: %s", type(error).__name__, error)
+
+    def run_actions(self, values: Mapping[str, Any]) -> list[str]:
+        return []
+
+
+def _channel_options(module: LoadedModule, channel: Any) -> Any:
+    """A channel's options as the module declares them now, checked, like the device's own."""
+    declared = {option["id"] for option in module.declaration.get("channel_options", [])}
+    saved = {key: value for key, value in channel.options.items() if key in declared}
+    try:
+        return option_tools.validate(module.channel_options_model, saved)
+    except InvalidOptions as error:
+        raise ModuleError(
+            f"The saved options of channel {channel.number} don't fit the module any more: {error}"
+        ) from None
+
+
+def _measurement_id(measurement: Any) -> str:
+    """The ID in an option of type measurement, or the ID itself."""
+    return str(getattr(measurement, "measurement", measurement))
