@@ -336,6 +336,90 @@ async def test_a_device_stuck_in_a_call_isnt_started_a_second_time(daemon, devic
     assert daemon._stuck == {}
 
 
+async def test_a_stuck_device_that_isnt_wanted_any_more_still_releases_its_hardware(daemon, devices):
+    import threading
+
+    daemon._stop_timeout = 0.1
+    off, gone, kept = active(devices), active(devices), active(devices)
+    cls = daemon.registry.get("input", "probe").cls
+    cls.block = threading.Event()
+    await daemon.start()
+    await eventually(lambda: cls.calls.count("measure") == 3)
+    # One deactivated, one deleted, and one that is still stuck when the daemon stops
+    devices.update(off.id, enabled=False)
+    devices.delete(gone.id)
+    await daemon.check_for_changes()
+    assert set(daemon._stuck) == {off.id, gone.id} and cls.calls.count("teardown") == 0
+    block, cls.block = cls.block, None
+    block.set()
+    await eventually(lambda: not any(runner.stuck for runner in daemon._stuck.values()))
+    await eventually(lambda: daemon.status_of(kept.id).last_values)
+    await daemon.check_for_changes()
+    assert daemon._stuck == {} and cls.calls.count("teardown") == 2
+    assert set(daemon.statuses()) == {kept.id}
+    # And at the stop: a device whose call returns while the daemon is stopping
+    cls.block = threading.Event()
+    measures = cls.calls.count("measure")
+    await eventually(lambda: cls.calls.count("measure") > measures)
+    devices.update(kept.id, enabled=False)
+    await daemon.reload(kept.id)
+    assert set(daemon._stuck) == {kept.id}
+    cls.block.set()
+    await eventually(lambda: not daemon._stuck[kept.id].stuck)
+    await daemon.stop()
+    daemon.started_at = None
+    assert daemon._stuck == {} and cls.calls.count("teardown") == 3
+
+
+async def test_a_restart_that_is_cut_off_still_lets_the_module_release_its_hardware(daemon, devices):
+    import threading
+
+    probe = active(devices)
+    cls = daemon.registry.get("input", "probe").cls
+    cls.block = threading.Event()
+    await daemon.start()
+    await eventually(lambda: "measure" in cls.calls)
+    # As the server does with a request that is still open when its time to stop is over
+    reloading = asyncio.create_task(daemon.reload(probe.id))
+    await asyncio.sleep(0.05)
+    reloading.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await reloading
+    assert daemon._runners == {} and set(daemon._stuck) == {probe.id}
+    cls.block.set()
+    await eventually(lambda: not daemon._stuck[probe.id].stuck)
+    await daemon.stop()
+    daemon.started_at = None
+    assert cls.calls.count("teardown") == 1
+
+
+def test_leaving_gives_the_module_threads_a_moment_to_end(monkeypatch, caplog):
+    import threading
+
+    from mycodo.daemon import cli
+
+    left = []
+    monkeypatch.setattr(cli.os, "_exit", left.append)
+    # A thread with nothing to do that was only just asked to end isn't a call that never returned
+    ending = threading.Event()
+    thread = threading.Thread(target=ending.wait, args=(10,), name="module_0")
+    thread.start()
+    threading.Timer(0.1, ending.set).start()
+    assert cli._leave(0) == 0
+    assert left == [] and "never returned" not in caplog.text
+    # One that really doesn't return ends the process, so systemd doesn't have to
+    monkeypatch.setattr(cli, "THREADS_TIMEOUT", 0.05)
+    blocked = threading.Event()
+    thread = threading.Thread(target=blocked.wait, args=(10,), name="module_1")
+    thread.start()
+    try:
+        cli._leave(3)
+    finally:
+        blocked.set()
+        thread.join()
+    assert left == [3] and "Leaving with 1 module calls that never returned" in caplog.text
+
+
 def write_config(tmp_path, url="http://127.0.0.1:9"):
     file = tmp_path / "mycodo.toml"
     data, run = (tmp_path / "data").as_posix(), (tmp_path / "run").as_posix()

@@ -306,12 +306,18 @@ async def test_a_listening_input_that_gives_up_is_started_again(make):
 
 async def test_a_value_that_isnt_a_number_isnt_shown_as_the_newest_either(make):
     import json
+    from decimal import Decimal
 
     runner = make()
-    runner.cls.returns = {0: float("nan"), 1: 55, 2: float("inf"), 3: True, 4: "warm", 5: None}
+    runner.cls.returns = {0: float("nan"), 1: 55, 2: float("inf"), 3: "warm", 4: None, 5: [21.5]}
     assert await runner.measure_now() == {1: 55.0}
     # What the status pages and the event stream send has to be valid JSON
     assert json.loads(json.dumps(runner.status.as_dict(), allow_nan=False))["last_values"] == {"1": 55.0}
+    # What is stored is shown: a number in another form counts as one, as it does when it's stored
+    runner.cls.returns = {0: Decimal("70.5"), 1: "55.5"}
+    assert await runner.measure_now() == {0: 70.5, 1: 55.5}
+    await runner.context._writer.flush()
+    assert runner.context._writer.latest(runner.device.measurements[1].id).value == 55.5
     runner.cls.returns = None
 
 
@@ -343,14 +349,65 @@ async def test_a_setup_that_takes_too_long_isnt_run_again_once_it_has_finished(m
     assert runner.cls.calls.count("teardown") == 1
 
 
-async def test_a_setup_that_took_too_long_and_then_failed_is_tried_again(make):
+async def test_a_setup_that_took_too_long_and_then_failed_is_tried_again(make, caplog):
     runner = make(setup_timeout=0.05)
     runner.cls.setup_takes, runner.cls.fail_setup = 0.2, True
     runner.start()
     await eventually(lambda: runner.status.message == "No probe at 0x76" or runner.cls.calls.count("setup") >= 2)
     runner.cls.setup_takes, runner.cls.fail_setup = 0, False
     await eventually(lambda: runner.status.state == RUNNING)
+    # Why it failed isn't lost, though nobody was waiting for it any more
+    assert "Probe: setup() failed after its time was over: No probe at 0x76" in caplog.text
     await runner.stop()
+
+
+async def test_a_listening_input_whose_setup_takes_too_long_isnt_set_up_again(make):
+    runner = make("listener", setup_timeout=0.1, retry_interval=0.05)
+    runner.cls.calls.clear()
+    runner.cls.setup_takes = 0.4
+    runner.start()
+    await eventually(lambda: runner.status.state == ERROR)
+    assert runner.status.message == "setup() didn't finish in 0.1 seconds"
+    await eventually(lambda: runner.status.state == RUNNING and len(runner.stored) >= 1)
+    # The same setup got ready: not a second one on the same hardware, and nothing torn down under it
+    assert runner.cls.calls == ["setup", "listen"]
+    await runner.stop()
+    assert runner.cls.calls == ["setup", "listen", "teardown"]
+
+
+async def test_a_measurement_that_was_asked_for_ends_when_the_device_is_stopped(make):
+    runner = make("async_probe")
+    runner.cls.calls.clear()
+    runner.cls.delay = 0.5
+    asked = asyncio.create_task(runner.measure_now())
+    await eventually(lambda: "measure" in runner.cls.calls)
+    assert await runner.stop() is True
+    with pytest.raises(ModuleError, match="Async probe was stopped"):
+        await asked
+    # teardown() didn't run while measure() was still going
+    assert runner.cls.calls == ["setup", "measure", "teardown"]
+    assert runner.status.state == STOPPED and runner.status.errors == 0
+
+
+async def test_a_device_stopped_during_its_setup_measures_nothing_and_is_torn_down(make):
+    runner = make(stop_timeout=5)
+    runner.cls.setup_takes = 0.3
+    asked = asyncio.create_task(runner.measure_now())
+    await eventually(lambda: "setup" in runner.cls.calls)
+    # The stop waits for the setup() that is running, and nothing of the module is called after it
+    assert await runner.stop() is True
+    with pytest.raises(ModuleError, match="Probe was stopped"):
+        await asked
+    await asyncio.sleep(0.1)
+    # What setup() opened is released, though the stop came before it was done
+    assert runner.cls.calls == ["setup", "teardown"]
+    # The same when it's the device's own start that is in setup()
+    runner = make(stop_timeout=5)
+    runner.cls.calls.clear()
+    runner.start()
+    await eventually(lambda: "setup" in runner.cls.calls)
+    assert await runner.stop() is True
+    assert runner.cls.calls == ["setup", "teardown"]
 
 
 async def test_measure_now_that_waited_through_a_stop_doesnt_start_the_device_again(make):
@@ -446,11 +503,19 @@ async def test_a_devices_log_lines_name_it_and_follow_its_log_level(make, databa
     def debug(session, device):
         device.name, device.log_level = "Tent probe", "debug"
 
-    quiet, chatty = make(), make(changes=debug)
+    def percent(session, device):
+        device.name = "Humidity %"
+
+    quiet, chatty, humidity = make(), make(changes=debug), make(changes=percent)
     with caplog.at_level(logging.DEBUG, logger="mycodo.device"):
         quiet.context.log.debug("raw bytes 0x1f")
         quiet.context.log.info("measured")
         chatty.context.log.debug("raw bytes 0x2a")
+        # A % in the name isn't taken for a place where a value goes
+        humidity.context.log.warning("Channel %s: the value %r wasn't stored", 0, "wet")
+        humidity.context.log.info("at 100 %")
     assert "Probe: measured" in caplog.text
     assert "Tent probe: raw bytes 0x2a" in caplog.text
     assert "0x1f" not in caplog.text
+    assert "Humidity %: Channel 0: the value 'wet' wasn't stored" in caplog.text
+    assert "Humidity %: at 100 %" in caplog.text

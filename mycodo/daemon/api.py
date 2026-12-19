@@ -91,7 +91,8 @@ async def _events(daemon: Daemon) -> AsyncIterator[str]:
         yield ": connected\n\n"
         while True:
             try:
-                event: dict[str, Any] | None = await asyncio.wait_for(queue.get(), KEEPALIVE)
+                async with asyncio.timeout(KEEPALIVE):
+                    event: dict[str, Any] | None = await queue.get()
             except TimeoutError:
                 yield ": still here\n\n"
                 continue

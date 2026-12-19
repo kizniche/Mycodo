@@ -32,8 +32,14 @@ HISTORY_TIMEOUT = 30.0
 class _Named(logging.LoggerAdapter[logging.Logger]):
     """A device's logger: every line starts with the device's name."""
 
-    def process(self, msg: Any, kwargs: Any) -> tuple[Any, Any]:
-        return f"{(self.extra or {}).get('device')}: {msg}", kwargs
+    def log(self, level: int, msg: object, *args: Any, **kwargs: Any) -> None:
+        if not self.isEnabledFor(level):
+            return
+        name = str((self.extra or {}).get("device"))
+        if args:
+            # The line is filled in with its arguments: a % in the name is not a place for one
+            name = name.replace("%", "%%")
+        self.logger.log(level, f"{name}: {msg}", *args, **kwargs)
 
 
 class SavedState(MutableMapping[str, Any]):

@@ -86,6 +86,8 @@ class AsyncProbe(Input):
 '''
 
 LISTENER = '''
+import time
+
 from mycodo.module import Input
 
 MODULE = {
@@ -101,9 +103,11 @@ class Listener(Input):
     calls = []
     give_up = False
     fail = None
+    setup_takes = 0
 
     def setup(self):
         Listener.calls.append("setup")
+        time.sleep(Listener.setup_takes)
 
     def listen(self):
         Listener.calls.append("listen")

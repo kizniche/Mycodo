@@ -9,6 +9,7 @@ import signal
 import socket
 import sys
 import threading
+import time
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 
@@ -70,6 +71,8 @@ def listen(path: Path) -> socket.socket:
 
 # Seconds the server gives open requests to finish when the daemon is stopping
 SHUTDOWN_TIMEOUT = 5
+# Seconds the threads that ran module calls get to end, before one counts as never having returned
+THREADS_TIMEOUT = 1.0
 
 
 async def run(config: Config) -> None:
@@ -114,7 +117,12 @@ def _leave(code: int) -> int:
     Python waits for such a thread before it exits. Everything is stopped and saved by now, so
     the process ends here, and systemd doesn't have to kill it after its stop timeout.
     """
-    stuck = [thread.name for thread in threading.enumerate() if thread.name.startswith("module") and thread.is_alive()]
+    threads = [thread for thread in threading.enumerate() if thread.name.startswith("module")]
+    # Threads with nothing to do were only just asked to end: they get a moment for it
+    until = time.monotonic() + THREADS_TIMEOUT
+    for thread in threads:
+        thread.join(max(0.0, until - time.monotonic()))
+    stuck = [thread.name for thread in threads if thread.is_alive()]
     if stuck:
         logger.warning("Leaving with %s module calls that never returned", len(stuck))
         logging.shutdown()

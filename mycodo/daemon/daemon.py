@@ -137,7 +137,17 @@ class Daemon:
             self._tasks = []
             runners, self._runners = self._runners, {}
             results = await asyncio.gather(*(runner.stop() for runner in runners.values()), return_exceptions=True)
+            owed = list(self._stuck.values())
+            self._stuck = {}
             for runner, result in zip(runners.values(), results, strict=True):
+                if isinstance(result, BaseException):
+                    logger.error("%s didn't stop cleanly: %s", runner.device.name, result)
+                elif result is False:
+                    owed.append(runner)
+            # Devices whose module was in the middle of a call when they were stopped: once more,
+            # for the ones whose call has returned by now
+            results = await asyncio.gather(*(runner.finish() for runner in owed), return_exceptions=True)
+            for runner, result in zip(owed, results, strict=True):
                 if isinstance(result, BaseException):
                     logger.error("%s didn't stop cleanly: %s", runner.device.name, result)
             for step in (self.writer.stop, self.store.close):
@@ -167,8 +177,21 @@ class Daemon:
             if self._stopped:
                 return None
             runner = self._runners.pop(device_id, None)
-            if runner is not None and not await runner.stop():
-                self._stuck[device_id] = runner
+            if runner is not None:
+                try:
+                    stopped = await runner.stop()
+                except BaseException:
+                    # Cut off, as when the daemon is stopping: its teardown() is still owed
+                    self._stuck[device_id] = runner
+                    raise
+                if not stopped:
+                    self._stuck[device_id] = runner
+            # A device that was stuck in a call: once the call has returned, its module releases
+            # its hardware, whether or not the device is started again
+            stuck = self._stuck.get(device_id)
+            if stuck is not None and await stuck.finish():
+                del self._stuck[device_id]
+                stuck = None
             self._not_running.pop(device_id, None)
             self._changed_at.pop(device_id, None)
             try:
@@ -180,15 +203,10 @@ class Daemon:
             self._changed_at[device_id] = device.updated_at
             if not device.enabled or device.kind == DeviceKind.ACTION:
                 return None
-            stuck = self._stuck.get(device_id)
             if stuck is not None:
-                if not await stuck.finish():
-                    # Starting it again would put two of them on the same hardware
-                    self._cant_run(
-                        device, "A call of its module from before it was restarted still hasn't returned"
-                    )
-                    return self._not_running[device_id]
-                del self._stuck[device_id]
+                # Starting it again would put two of them on the same hardware
+                self._cant_run(device, "A call of its module from before it was restarted still hasn't returned")
+                return self._not_running[device_id]
             self._start(device)
             return self.status_of(device_id)
 
@@ -294,14 +312,15 @@ class Daemon:
         known = set(self._runners) | set(self._not_running)
         changed = [device_id for device_id in known if device_id not in wanted]
         changed += [device_id for device_id, at in wanted.items() if self._changed_at.get(device_id) != at]
-        # A device that was stuck when it was restarted, and whose call has returned since, can start again
-        changed += [
-            device_id
-            for device_id, runner in self._stuck.items()
-            if device_id in wanted and not runner.stuck and device_id not in changed
+        # A device that was stuck in a call when it was stopped, and whose call has returned since:
+        # its module can release its hardware now, and the device can start again if it's still active
+        returned = [
+            device_id for device_id, runner in self._stuck.items() if not runner.stuck and device_id not in changed
         ]
         for device_id in changed:
             logger.info("Device %s changed without the daemon being told: taking it up now", device_id)
+            await self.reload(device_id)
+        for device_id in returned:
             await self.reload(device_id)
 
     async def _check_every_interval(self) -> None:

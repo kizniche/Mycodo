@@ -44,8 +44,8 @@ class Status:
     # Failures since the device was started
     errors: int = 0
     last_measured_at: datetime | None = None
-    # The newest values by channel, as the module reported them. Only numbers: a value that
-    # wasn't one isn't stored either.
+    # The newest values by channel, as the module reported them. Only what is a number: a value
+    # that isn't one isn't stored either.
     last_values: dict[int, float] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, Any]:
@@ -96,6 +96,8 @@ class InputRunner:
         self._stopped = False
         self._lock = asyncio.Lock()
         self._task: asyncio.Task[None] | None = None
+        # A measurement that was asked for and is running now
+        self._asked: asyncio.Task[dict[int, float]] | None = None
         # The module's call that is running in a thread, or the last one that did
         self._thread: asyncio.Future[Any] | None = None
         # A setup() that ran past its limit: when it has finished, the device is ready after all
@@ -121,12 +123,15 @@ class InputRunner:
         """
         self._stopped = True
         self._context.stop()
-        task, self._task = self._task, None
-        if task is not None:
-            task.cancel()
+        # The device's own task, and a measurement that was asked for and is in the middle of a call
+        tasks = {task for task in (self._task, self._asked) if task is not None}
+        self._task = None
+        if tasks:
+            for task in tasks:
+                task.cancel()
             # With a limit: a module that swallows the cancellation doesn't hold up the daemon
-            await asyncio.wait({task}, timeout=self._stop_timeout)
-            if not task.done():
+            _, running = await asyncio.wait(tasks, timeout=self._stop_timeout)
+            if running:
                 self._context.log.warning("The device's task didn't end when it was stopped")
         if self.stuck:
             assert self._thread is not None
@@ -157,11 +162,20 @@ class InputRunner:
             # Checked with the lock held: the device may have been stopped while this waited for it
             if self._stopped:
                 raise ModuleError(f"{self.device.name} was stopped")
+            # A task of its own, so stop() can end it like the device's own task
+            asked = self._asked = asyncio.create_task(self._measure())
             try:
-                return await self._measure()
+                return await asked
+            except asyncio.CancelledError:
+                me = asyncio.current_task()
+                if self._stopped and not (me is not None and me.cancelling()):
+                    raise ModuleError(f"{self.device.name} was stopped") from None
+                raise
             except Exception as error:
                 self._failed(error)
                 raise
+            finally:
+                self._asked = None
 
     async def _measure_every_period(self) -> None:
         loop = asyncio.get_running_loop()
@@ -183,12 +197,16 @@ class InputRunner:
 
     async def _measure(self) -> dict[int, float]:
         instance = await self._set_up()
+        if self._stopped:
+            # Stopped while setup() ran: nothing more of the module is called
+            raise ModuleError(f"{self.device.name} was stopped")
         values = await self._call(instance.measure, self._measure_timeout)
         if not isinstance(values, Mapping):
             raise ModuleError(f"measure() returns values by channel, such as {{0: 21.5}}, not {type(values).__name__}")
         self._context.store(values)
         self.status.last_measured_at = datetime.now(UTC)
-        self.status.last_values = {channel: float(value) for channel, value in values.items() if _is_number(value)}
+        numbers = {channel: _number(value) for channel, value in values.items()}
+        self.status.last_values = {channel: number for channel, number in numbers.items() if number is not None}
         self._set(RUNNING)
         return self.status.last_values
 
@@ -212,26 +230,43 @@ class InputRunner:
             instance = self._module.cls(self._context)
             assert isinstance(instance, Input)
             self._instance = instance
-        late = self._late_setup
-        if late is not None and late.done():
-            # The setup() that took too long has finished. If it worked, the device is ready,
-            # and calling it again would open the hardware a second time.
-            self._late_setup = None
-            self._ready = not late.cancelled() and late.exception() is None
+        self._take_late_setup()
         if not self._ready:
             try:
                 await self._call(self._instance.setup, self._setup_timeout)
             except _TookTooLong as error:
                 self._late_setup = error.call
                 raise
+            except asyncio.CancelledError:
+                # Stopped in the middle of it. In a thread it goes on, and what it opens is
+                # released once it has finished.
+                if self.stuck:
+                    self._late_setup = self._thread
+                raise
             self._ready = True
         return self._instance
 
+    def _take_late_setup(self) -> None:
+        """Take note of a setup() that ran past its limit, once it has finished.
+
+        If it worked, the device is ready: calling it again would open the hardware a second
+        time, and its teardown() is owed. While it's still running it's kept, so that isn't lost.
+        """
+        late = self._late_setup
+        if late is None or not late.done():
+            return
+        self._late_setup = None
+        if late.cancelled():
+            return
+        error = late.exception()
+        if error is None:
+            self._ready = True
+        else:
+            self._context.log.error("setup() failed after its time was over: %s", _reason(error))
+
     async def _tear_down(self) -> None:
         """Let the module release what its setup() opened, if it got that far."""
-        late, self._late_setup = self._late_setup, None
-        if late is not None and late.done() and not late.cancelled() and late.exception() is None:
-            self._ready = True
+        self._take_late_setup()
         if self._ready and self._instance is not None:
             try:
                 await self._call(self._instance.teardown, TEARDOWN_TIMEOUT)
@@ -285,11 +320,15 @@ def _seen(call: "asyncio.Future[Any]") -> None:
         call.exception()
 
 
-def _is_number(value: Any) -> bool:
-    """A value that can be shown and sent: not true or false, not NaN, not infinity."""
-    return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
+def _number(value: Any) -> float | None:
+    """A value as it's shown and sent, or None for one that isn't a number: what isn't stored isn't shown."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError, ArithmeticError):
+        return None
+    return number if math.isfinite(number) else None
 
 
-def _reason(error: Exception) -> str:
+def _reason(error: BaseException) -> str:
     """An error as the device page shows it: the module's own words, or the error's name with them."""
     return str(error) if isinstance(error, ModuleError) else f"{type(error).__name__}: {error}"
