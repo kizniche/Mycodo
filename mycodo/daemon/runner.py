@@ -1,19 +1,21 @@
 """Running one Input: calling its module on time, and keeping track of how it's doing.
 
-A module's method that is a plain ``def`` runs in a thread, an ``async def`` one on the daemon's
-loop. One call at a time per device. A call that fails or takes too long marks the device as
-in error with the reason, and the next period tries again: a sensor that drops off for a minute
-comes back on its own.
+A module's method that is a plain ``def`` runs in the device's own thread, an ``async def`` one on
+the daemon's loop. One call at a time per device. A call that fails or takes too long marks the
+device as in error with the reason, and the next period tries again: a sensor that drops off for
+a minute comes back on its own.
 
 A thread can't be stopped from outside. A call in a thread that takes longer than its limit goes
 on, the device says it's still busy, and nothing else of the module is called until it returns.
+Each device has its own thread, so a call that doesn't return (a listen() doesn't while its
+device runs) never keeps another device waiting.
 """
 
 import asyncio
 import inspect
 import math
 from collections.abc import Callable, Mapping
-from concurrent.futures import Executor
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -71,7 +73,6 @@ class InputRunner:
         self,
         module: LoadedModule,
         context: DeviceContext,
-        executor: Executor,
         on_change: Callable[[str, Status], None] | None = None,
         measure_timeout: float | None = None,
         setup_timeout: float = SETUP_TIMEOUT,
@@ -82,7 +83,8 @@ class InputRunner:
         self.status = Status()
         self._module = module
         self._context = context
-        self._executor = executor
+        # The device's own thread for its module's plain def calls, started with the first one
+        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix=f"module-{self.device.id}")
         self._on_change = on_change
         self._listens = bool(module.declaration.get("listens", False))
         self._period = self.device.period or 15.0
@@ -145,14 +147,21 @@ class InputRunner:
             )
             return False
         await self._tear_down()
-        # False when it's teardown() that hasn't returned: the device isn't started again under it
-        return not self.stuck
+        return self._done()
 
     async def finish(self) -> bool:
         """For a device that was stuck when it was stopped: run its teardown() if its call has returned by now."""
         if self.stuck:
             return False
         await self._tear_down()
+        return self._done()
+
+    def _done(self) -> bool:
+        """Whether nothing of the module is running any more. Its thread ends then."""
+        if self.stuck:
+            # It's teardown() that hasn't returned: the device isn't started again under it
+            return False
+        self._executor.shutdown(wait=False)
         return True
 
     async def measure_now(self) -> dict[int, float]:
@@ -215,6 +224,8 @@ class InputRunner:
         while not self._stopped:
             try:
                 instance = await self._set_up()
+                if self._stopped:
+                    return
                 self._set(RUNNING)
                 await self._call(instance.listen, None)
                 if self._stopped or self._context.stopping:

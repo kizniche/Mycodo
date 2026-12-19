@@ -8,7 +8,6 @@ listens what's happening: new values, and devices starting, failing and stopping
 import asyncio
 import contextlib
 import logging
-from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -27,8 +26,6 @@ logger = logging.getLogger(__name__)
 
 # Events a listener that doesn't keep up can fall behind before the oldest are dropped
 EVENT_BACKLOG = 1000
-# Module methods that are plain functions run in these threads
-THREADS = 32
 # Seconds between the daemon's own looks at the database for changes it wasn't told about
 CHECK_INTERVAL = 60.0
 _LAG_INTERVAL = 1.0
@@ -76,7 +73,6 @@ class Daemon:
         self._changed_at: dict[str, datetime] = {}
         # None on a listener's queue ends its stream
         self._listeners: set[asyncio.Queue[Event | None]] = set()
-        self._executor = ThreadPoolExecutor(max_workers=THREADS, thread_name_prefix="module")
         self._tasks: list[asyncio.Task[None]] = []
         self._lock = asyncio.Lock()
         self._stopped = False
@@ -142,10 +138,10 @@ class Daemon:
             for runner, result in zip(runners.values(), results, strict=True):
                 if isinstance(result, BaseException):
                     logger.error("%s didn't stop cleanly: %s", runner.device.name, result)
-                elif result is False:
+                if result is not True:
                     owed.append(runner)
-            # Devices whose module was in the middle of a call when they were stopped: once more,
-            # for the ones whose call has returned by now
+            # Devices whose module was in the middle of a call when they were stopped, or whose
+            # stop failed: once more, so the module releases its hardware and its thread ends
             results = await asyncio.gather(*(runner.finish() for runner in owed), return_exceptions=True)
             for runner, result in zip(owed, results, strict=True):
                 if isinstance(result, BaseException):
@@ -155,7 +151,6 @@ class Daemon:
                     await step()
                 except Exception:
                     logger.exception("The daemon couldn't finish %s", step.__qualname__)
-            self._executor.shutdown(wait=False, cancel_futures=True)
             self.database.close()
 
     def end_streams(self) -> None:
@@ -285,9 +280,7 @@ class Daemon:
         except Exception as error:
             self._cant_run(device, reason(error))
             return
-        runner = InputRunner(
-            module, context, self._executor, on_change=self._publish_status, stop_timeout=self._stop_timeout
-        )
+        runner = InputRunner(module, context, on_change=self._publish_status, stop_timeout=self._stop_timeout)
         self._runners[device.id] = runner
         runner.start()
         self._publish_status(device.id, runner.status)

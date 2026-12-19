@@ -2,7 +2,6 @@
 
 import asyncio
 import threading
-from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -30,7 +29,6 @@ def writer(store):
 @pytest.fixture
 def make(database, registry, devices, store, writer):
     """Makes a device of a module and the runner that runs it. Every runner is stopped after the test."""
-    executor = ThreadPoolExecutor(max_workers=4)
     runners = []
 
     def make(module_id="probe", options=None, changes=(), **arguments):
@@ -50,7 +48,7 @@ def make(database, registry, devices, store, writer):
             asyncio.get_running_loop(),
             on_stored=stored.extend,
         )
-        runner = InputRunner(module, context, executor, **arguments)
+        runner = InputRunner(module, context, **arguments)
         runner.context, runner.cls, runner.stored = context, module.cls, stored
         runners.append(runner)
         return runner
@@ -59,7 +57,7 @@ def make(database, registry, devices, store, writer):
     for runner in runners:
         runner.cls.block = None
         runner.context.stop()
-    executor.shutdown(wait=False)
+        runner._executor.shutdown(wait=False)
 
 
 async def values_of(store, writer, device, channel):

@@ -277,15 +277,21 @@ async def test_one_device_that_fails_to_stop_doesnt_cost_the_waiting_values(daem
     await daemon.start()
     await eventually(lambda: daemon.status_of(probe.id).last_values and daemon.status_of(other.id).last_values)
 
-    async def broken_stop():
+    runner = daemon._runners[probe.id]
+    tear_down = runner._tear_down
+
+    async def broken():
+        runner._tear_down = tear_down
         raise RuntimeError("a bug in stopping")
 
-    daemon._runners[probe.id].stop = broken_stop
+    runner._tear_down = broken
     await daemon.stop()
     daemon.started_at = None
     assert "Probe didn't stop cleanly: a bug in stopping" in caplog.text
     assert daemon.writer.pending == 0
     assert len(await store.range(other.measurements[0].id, LONG_AGO, FAR_AHEAD)) >= 1
+    # It's tried once more: both modules released their hardware, and no thread is left (checked after each test)
+    assert daemon.registry.get("input", "probe").cls.calls.count("teardown") == 2
 
 
 async def test_changes_the_daemon_wasnt_told_about_are_found(daemon, devices):
@@ -335,6 +341,27 @@ async def test_a_device_stuck_in_a_call_isnt_started_a_second_time(daemon, devic
     await eventually(lambda: daemon.status_of(probe.id).last_values.get(0) == 213.0)
     assert cls.calls.count("teardown") == 1 and cls.calls.count("setup") == 2
     assert daemon._stuck == {}
+
+
+async def test_devices_that_listen_dont_keep_the_others_waiting(daemon, devices):
+    import threading
+
+    # listen() doesn't return while its device runs. More of them than a shared pool of threads
+    # would have had: the Input that measures still gets its turn, at once.
+    daemon.registry.get("input", "listener").cls.pause = 0.5
+    listeners = [active(devices, "listener") for _ in range(40)]
+    probe = active(devices)
+    await daemon.start()
+    await eventually(lambda: daemon.status_of(probe.id).last_values)
+    await eventually(lambda: all(daemon.status_of(listener.id).state == "running" for listener in listeners))
+    # Each device's calls run in its own thread, named for it
+    names = {thread.name for thread in threading.enumerate()}
+    assert f"module-{probe.id}_0" in names and f"module-{listeners[0].id}_0" in names
+    await daemon.stop()
+    daemon.started_at = None
+    # And every one of them ends with its device
+    mine = {f"module-{device.id}_0" for device in [probe, *listeners]}
+    await eventually(lambda: not any(thread.name in mine for thread in threading.enumerate()))
 
 
 async def test_a_stuck_device_that_isnt_wanted_any_more_still_releases_its_hardware(daemon, devices):

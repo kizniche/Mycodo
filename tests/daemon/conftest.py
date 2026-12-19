@@ -1,3 +1,6 @@
+import threading
+import time
+
 import pytest
 
 from mycodo.daemon import Daemon
@@ -107,6 +110,7 @@ class Listener(Input):
     give_up = False
     fail = None
     setup_takes = 0
+    pause = 0.02
 
     def setup(self):
         Listener.calls.append("setup")
@@ -120,7 +124,7 @@ class Listener(Input):
             return
         while not self.stopping:
             self.store({0: 20.0})
-            self.sleep(0.02)
+            self.sleep(Listener.pause)
 
     def teardown(self):
         Listener.calls.append("teardown")
@@ -141,6 +145,21 @@ class Relay(Output):
 @pytest.fixture
 def anyio_backend():
     return "asyncio"
+
+
+@pytest.fixture(autouse=True)
+def no_device_threads_left():
+    """Every test stops what it started: a device's thread that outlives its test would be taken
+    for a call that never returned by the tests of leaving the daemon."""
+    before = set(threading.enumerate())
+    yield
+    until = time.monotonic() + 5
+    while time.monotonic() < until:
+        left = [thread.name for thread in set(threading.enumerate()) - before if thread.name.startswith("module-")]
+        if not left:
+            return
+        time.sleep(0.01)
+    pytest.fail(f"Device threads were left running: {', '.join(left)}")
 
 
 @pytest.fixture
