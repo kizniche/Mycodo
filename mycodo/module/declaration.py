@@ -1,0 +1,123 @@
+"""The shape of a module's declaration: the ``MODULE`` dict in a module file.
+
+These are for editors and type checkers (``MODULE: InputModule = {...}``). Mycodo checks a
+declaration when it loads the module, whatever type the file gives it.
+"""
+
+from typing import Any, Literal, Required, TypedDict
+
+
+class Measurement(TypedDict, total=False):
+    """What a device records on one channel."""
+
+    channel: Required[int]
+    # A kind of measurement and the unit the module reports it in: keys from mycodo.units
+    kind: Required[str]
+    unit: Required[str]
+    name: str
+    # False for a measurement that isn't recorded unless the user turns it on
+    enabled: bool
+
+
+class Channel(TypedDict, total=False):
+    """Something an Output switches: one relay, one PWM line, one pump."""
+
+    channel: Required[int]
+    type: Required[Literal["on_off", "pwm", "amount"]]
+    name: str
+
+
+class Option(TypedDict, total=False):
+    """A setting of the module. Which of the last fields apply depends on the type."""
+
+    id: Required[str]
+    type: Required[str]
+    label: str
+    # One sentence, shown under the field
+    help: str
+    default: Any
+    # A device can't be activated without a value
+    required: bool
+    # Groups fields on the page
+    section: str
+    # Folded away on the page
+    advanced: bool
+    # Shown only when another option has a value: {"option": id, "equals": value} or {"option": id, "in": [values]}
+    show_if: dict[str, Any]
+    min: float
+    max: float
+    step: float
+    unit: str
+    min_length: int
+    max_length: int
+    pattern: str
+    choices: list[Any]
+    kinds: list[str]
+    device_kinds: list[str]
+    modules: list[str]
+    types: list[str]
+    of: str
+    addresses: list[str]
+    options: list["Option"]
+    min_items: int
+    max_items: int
+
+
+class Command(TypedDict, total=False):
+    """Something a user can run on the device, such as a calibration. Calls the method named by ``id``."""
+
+    id: Required[str]
+    label: Required[str]
+    # Asked before it runs
+    confirm: str
+    fields: list[Option]
+
+
+class Dependency(TypedDict, total=False):
+    pip: str
+    version: str
+    imports: str
+    apt: str
+
+
+class _Module(TypedDict, total=False):
+    kind: Required[str]
+    # The module's unique name: lowercase letters, digits and _
+    id: Required[str]
+    name: Required[str]
+    manufacturer: str
+    description: str
+    links: dict[str, str | list[str]]
+    interfaces: list[str]
+    dependencies: list[Dependency]
+    options: list[Option]
+    channel_options: list[Option]
+    commands: list[Command]
+    # Raise it when the options change, with upgrade_options() to convert saved ones
+    options_version: int
+    # The versions of this API the module works with
+    requires_api: list[int]
+    # Seconds between runs of a new device, for modules that run periodically
+    period: float
+
+
+class InputModule(_Module, total=False):
+    measurements: Required[list[Measurement]]
+    # True for an Input that waits for events in listen() and isn't asked to measure()
+    listens: bool
+
+
+class OutputModule(_Module, total=False):
+    channels: Required[list[Channel]]
+    measurements: list[Measurement]
+
+
+class FunctionModule(_Module, total=False):
+    measurements: list[Measurement]
+    # True for a Function that runs Actions
+    actions: bool
+
+
+class ActionModule(_Module, total=False):
+    # The kinds of device it can be added to: function, input
+    applies_to: Required[list[str]]

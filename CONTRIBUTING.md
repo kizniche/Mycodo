@@ -45,6 +45,10 @@ export MYCODO_TEST_INFLUXDB_BUCKET=...
 - `mycodo/db/`: the settings database (SQLite): the tables in `models.py`, opening it in `engine.py`, the built-in roles in `defaults.py`, and its migrations. Until Mycodo 9.0.0 is released there is one migration, changed together with the models; `tests/db/test_migration.py` checks they match.
 - `mycodo/units/`: the units and kinds of measurement that come with Mycodo, the unit each is stored in, and conversions. `mycodo/expressions.py` works out arithmetic a user types.
 - `mycodo/measurements/`: storing and reading measurement values (InfluxDB 2.x, or memory for tests), and the writer the daemon hands values to.
+- `mycodo/module/`: the module API, everything a module file imports from Mycodo: the classes to subclass (Input, Output, Function, Action), what a running module can use, and helpers for testing a module without hardware (`mycodo.module.testing`).
+- `mycodo/builtin/`: the modules that come with Mycodo, one file each.
+- `mycodo/registry/`: loads and checks module files and checks the options users give them. `mycodo-admin module check <file>` runs the same check on a file.
+- `mycodo/services/`: what Mycodo does with its settings (adding, changing and deleting devices), used by the pages, the API and the daemon alike.
 - `mycodo/scripts/upgrade_install.sh`: refuses to upgrade Mycodo 8.19 and older to Mycodo 9. Those versions download master (and later the 9.x releases) and run this file from the download, so it must stay at this path, unchanged in what it does. `tests/test_refuse_upgrade.py` checks it.
 - `tests/`: the tests.
 - `tools/deploy_docs.py`: publishes the manual (the Deploy docs workflow).
