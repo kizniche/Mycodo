@@ -59,6 +59,9 @@ class Board:
     # The device tree property that lists the pins the hardware PWM comes out of now, from the
     # system's root: which of a channel's two pins has it is the firmware's settings' choice
     pwm_routed: str | None = None
+    # The hardware PWM's address, as its device tree node's reg begins: a system can have a second
+    # controller of the same kind
+    pwm_reg: int | None = None
     # False for a board file written from documentation, that nobody has run Mycodo on
     tested: bool = True
 
@@ -133,6 +136,7 @@ def _load(file: Path) -> Board:
             pins=tuple(pins),
             pwm_compatible=pwm.get("compatible"),
             pwm_routed=pwm.get("routed"),
+            pwm_reg=pwm.get("reg"),
             tested=data.get("tested", True),
         )
     except (KeyError, TypeError) as error:

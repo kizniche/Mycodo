@@ -1,6 +1,8 @@
 """Pins: who has which, switching and reading them, and PWM through /sys/class/pwm."""
 
 import struct
+import threading
+import time
 
 import pytest
 
@@ -15,7 +17,8 @@ HEATER, FAN = ("id-heater", "the output Heater"), ("id-fan", "the output Fan")
 
 class PlayedLine:
     def __init__(self, how):
-        self.how, self.on, self.closed = how, how.get("on", False), False
+        # A pin that's left as it is, is off unless a test says what it was
+        self.how, self.on, self.closed = how, bool(how.get("on")), False
         self.switched, self.played = [], []
 
     def set(self, on):
@@ -60,7 +63,7 @@ def words(*numbers):
     return struct.pack(f">{len(numbers)}I", *numbers)
 
 
-def pwm_chip(root, number, compatible, gpios=None, channels=(0,), exported=True):
+def pwm_chip(root, number, compatible, gpios=None, channels=(0,), exported=True, reg=0x7E20C000):
     """A PWM chip in a played /sys, as the kernel lays one out."""
     chip = root / "sys/class/pwm" / f"pwmchip{number}"
     node = chip / "device/of_node"
@@ -68,6 +71,8 @@ def pwm_chip(root, number, compatible, gpios=None, channels=(0,), exported=True)
     (node / "compatible").write_bytes(compatible.encode() + b"\0")
     if gpios is not None:
         (node / "gpios").write_bytes(words(*gpios))
+    else:
+        (node / "reg").write_bytes(words(reg, 0x28))
     (chip / "export").write_text("")
     for channel in channels if exported else ():
         folder = chip / f"pwm{channel}"
@@ -98,7 +103,8 @@ def test_a_pin_is_switched_on_its_chip_by_the_chips_label(pins, chips):
     relay = pins.output("gpio17", HEATER)
     chip, offset, how, line = chips.requests[0]
     assert (chip, offset) == ("pinctrl-bcm2711", 17)
-    assert how == {"output": True, "active_low": False, "on": False}
+    # Unless it's said what it starts as, a pin that's an output already is left as it is
+    assert how == {"output": True, "active_low": False, "on": None}
     assert relay.name == "GPIO17" and relay.value is False
     relay.on()
     assert line.switched == [True] and relay.value is True
@@ -156,15 +162,16 @@ def test_what_the_system_refuses_is_said_so_it_can_be_acted_on(tmp_path, error, 
 
 
 def test_a_pin_is_read_and_its_edges_come_with_the_kernels_time(pins, chips):
-    button = pins.input("GPIO5", HEATER, pull="up", debounce=0.005, active_low=True)
+    button = pins.input("GPIO5", HEATER, pull="up", debounce=0.005, active_low=True, edges=True)
     chip, offset, how, line = chips.requests[0]
     assert how == {"output": False, "active_low": True, "pull": "up", "debounce": 0.005, "edges": True}
     line.on = True
     assert button.read() is True
-    assert button.edges(timeout=0.5) == [] and line.waited == 0.5
-    line.played = [(True, 5_000_000_000), (False, 5_000_250_000)]
+    # Waited for in pieces, none longer than the time that's left
+    assert button.edges(timeout=0.1) == [] and 0 <= line.waited <= 0.1
+    line.played = [(True, 5_000_000_000, 1), (False, 5_000_250_000, 2)]
     first, second = button.edges()
-    assert (first, second) == (Edge(True, 5.0), Edge(False, 5.00025))
+    assert (first, second) == (Edge(True, 5.0, 1), Edge(False, 5.00025, 2))
     assert second.seconds - first.seconds == pytest.approx(0.00025)
     with pytest.raises(PinError, match='A pull is "up", "down" or "none", not \'high\''):
         pins.input("GPIO6", HEATER, pull="high")
@@ -300,8 +307,8 @@ def test_pwm_that_isnt_set_up_says_what_to_run(pins, tmp_path):
     # A pin of the hardware PWM gets that
     with pytest.raises(PwmNotSetUp) as hardware:
         pins.pwm("GPIO12", FAN)
-    assert hardware.value.line == "dtoverlay=pwm,pin=12,func=4" == pwm_line(CM4.pin("GPIO12"))
-    assert pwm_line(CM4.pin("GPIO18")) == "dtoverlay=pwm,pin=18,func=2"
+    assert hardware.value.line == "dtoverlay=pwm,pin=12,func=4" == pwm_line(CM4.pin("GPIO12"), CM4)
+    assert pwm_line(CM4.pin("GPIO18"), CM4) == "dtoverlay=pwm,pin=18,func=2"
     # Neither is left taken
     pins.output("GPIO5", HEATER)
     pins.output("GPIO12", HEATER)
@@ -314,3 +321,163 @@ def test_a_pwm_channel_whose_files_never_come(pins, tmp_path, monkeypatch):
         pins.pwm("GPIO26", FAN)
     # It was asked for, as the kernel wants it
     assert (chip / "export").read_text() == "0"
+
+
+def test_a_pin_the_hardware_pwm_comes_out_of_is_only_used_with_pwm(pins, chips, tmp_path):
+    pwm_chip(tmp_path, 2, "brcm,bcm2835-pwm", channels=(0, 1), reg=0x7E20C000)
+    routed(tmp_path, 18)
+    # As a plain pin its function would be switched away from the PWM until a restart, with PWM
+    # still looking ready: it's refused, and nothing is asked of the kernel
+    for take in (pins.output, pins.input):
+        with pytest.raises(PinInUse) as refused:
+            take("GPIO18", HEATER)
+        assert str(refused.value) == (
+            "GPIO18 is set up for hardware PWM (the line dtoverlay=pwm,pin=18,func=2 in the firmware's config.txt) "
+            "and is only used with PWM: take that line out and restart the system to use it otherwise"
+        )
+    assert chips.requests == []
+    # With PWM it's taken, and a pin the PWM isn't routed to is a plain pin
+    pins.pwm("GPIO18", HEATER)
+    pins.output("GPIO12", FAN)
+
+
+def test_a_software_pwms_pin_is_only_used_with_pwm(tmp_path):
+    listed = [LineInfo("pinctrl-bcm2711", 26, "GPIO26", True, "pwm_gpio@1a")]
+    pins = Pins(CM4, PlayedChips(listed, OSError(16, "Device or resource busy")), sys=tmp_path / "sys", root=tmp_path)
+    with pytest.raises(PinInUse, match="GPIO26 is set up for software PWM and is only used with PWM"):
+        pins.output("GPIO26", HEATER)
+
+
+def test_a_wait_for_edges_ends_when_the_device_is_stopping(pins, chips, monkeypatch):
+    monkeypatch.setattr(gpio, "EDGE_WAIT", 0.01)
+    stopping = threading.Event()
+    switch = pins.input("GPIO6", HEATER, edges=True, stopping=stopping.is_set)
+    line = chips.requests[0][3]
+    waits = []
+
+    def nothing_happens(timeout):
+        waits.append(timeout)
+        if len(waits) == 5:
+            stopping.set()
+        return []
+
+    line.edges = nothing_happens
+    # Without a time it waits in pieces, and returns nothing once the device is stopping
+    assert switch.edges() == [] and waits == [0.01] * 5
+    # With a time it waits that long at most, also in pieces
+    stopping.clear()
+    waits.clear()
+    line.edges = lambda timeout: waits.append(timeout) or time.sleep(timeout) or []
+    started = time.monotonic()
+    assert switch.edges(timeout=0.03) == [] and 0.02 <= time.monotonic() - started < 1
+    assert max(waits) <= 0.01
+    # And a wait ends when the pin is let go of from somewhere else
+    waits.clear()
+    line.edges = lambda timeout: switch.close() or []
+    assert switch.edges() == []
+
+
+def test_edges_come_with_the_kernels_count_and_only_when_asked_for(pins, chips):
+    counted = pins.input("GPIO5", HEATER, edges=True)
+    chips.requests[0][3].played = [(True, 1_000_000_000, 1), (False, 1_100_000_000, 2), (True, 9_000_000_000, 40)]
+    first, second, third = counted.edges(0)
+    # A number missing between two edges was lost: the kernel keeps only so many between two reads
+    assert (first.count, second.count, third.count) == (1, 2, 40)
+    plain = pins.input("GPIO6", HEATER)
+    assert chips.requests[1][2]["edges"] is False and plain.read() is False
+    with pytest.raises(PinError, match="GPIO6 wasn't asked for with edges=True"):
+        plain.edges(0)
+
+
+def test_a_handle_does_nothing_once_its_let_go_of(pins, chips, tmp_path):
+    chip = pwm_chip(tmp_path, 1, "pwm-gpio", gpios=(7, 26, 0))
+    relay, button, fan = (
+        pins.output("GPIO17", HEATER),
+        pins.input("GPIO5", HEATER, edges=True),
+        pins.pwm("GPIO26", HEATER),
+    )
+    fan.set(20, frequency=1000)
+    for handle in (relay, button, fan):
+        handle.close()
+        handle.close()
+    said = "was let go of, and can't be used through this any more"
+    for use in (relay.on, lambda: relay.value, button.read, lambda: button.edges(0), lambda: fan.set(75), fan.off):
+        with pytest.raises(PinError, match=said):
+            use()
+    # Another device has the pin now, and the old handle can't set it
+    theirs = pins.pwm("GPIO26", FAN)
+    theirs.set(10, frequency=1000)
+    with pytest.raises(PinError, match=said):
+        fan.set(90)
+    assert (chip / "pwm0/duty_cycle").read_text() == "100000"
+
+
+def test_only_the_handle_that_has_a_pin_frees_it(pins, chips):
+    first = pins.output("GPIO17", HEATER)
+    # A device that stopped has its handles closed for it: the kernel's line goes with Mycodo's note of it
+    pins.release("id-heater")
+    assert chips.requests[0][3].closed
+    with pytest.raises(PinError, match="was let go of"):
+        first.on()
+    second = pins.output("GPIO17", HEATER)
+    # A handle from before, closed late, doesn't free what the device has now
+    first.close()
+    with pytest.raises(PinInUse, match="GPIO17 is used by the output Heater"):
+        pins.output("GPIO17", FAN)
+    second.close()
+    pins.output("GPIO17", FAN)
+
+
+def test_values_that_cant_be_right_are_refused(pins, tmp_path):
+    for debounce in (-1, float("nan"), "soon", True):
+        with pytest.raises(PinError, match="A debounce is a number of seconds, 0 or more"):
+            pins.input("GPIO5", HEATER, debounce=debounce)
+    pins.input("GPIO5", HEATER, debounce=0)
+    pwm_chip(tmp_path, 1, "pwm-gpio", gpios=(7, 26, 0))
+    fan = pins.pwm("GPIO26", FAN)
+    # A cycle of a nanosecond has no room for half of it
+    with pytest.raises(PinError, match="GPIO26 can't do 50 % at 1e\\+09 Hz: a cycle is only 1 ns"):
+        fan.set(50, frequency=1e9)
+    for frequency in (float("inf"), float("nan"), 0, -5):
+        with pytest.raises(PinError, match="PWM needs a frequency above 0"):
+            fan.set(50, frequency=frequency)
+    for duty in (float("nan"), True, "half"):
+        with pytest.raises(PinError, match="A duty cycle is from 0 to 100"):
+            fan.set(duty, frequency=1000)
+    # All off and all on fit any cycle
+    fan.set(0, frequency=1e9)
+    fan.set(100, frequency=1e9)
+
+
+def test_which_pwm_chip_is_a_pins_in_the_corners(pins, tmp_path):
+    # A second controller of the same kind, which the board's pins aren't on, numbered first
+    pwm_chip(tmp_path, 1, "brcm,bcm2835-pwm", channels=(0, 1), reg=0x7E20C800)
+    right = pwm_chip(tmp_path, 3, "brcm,bcm2835-pwm", channels=(0, 1), reg=0x7E20C000)
+    routed(tmp_path, 12, 18)
+    assert find_pwm(CM4.pin("GPIO18"), CM4, tmp_path / "sys", tmp_path) == (right, 0, "hardware")
+    # Both pins of one channel routed: it's one channel, and one device's
+    pins.pwm("GPIO18", HEATER)
+    with pytest.raises(PinInUse) as same:
+        pins.pwm("GPIO12", FAN)
+    assert str(same.value) == (
+        "GPIO12 and GPIO18 are one PWM channel, which the output Heater has: what's set on one is on both"
+    )
+    pins.output("GPIO5", FAN)
+
+
+def test_pwm_on_a_system_no_board_file_describes(tmp_path):
+    one = [LineInfo("gpio-a", offset, f"PIN_{offset}") for offset in range(8)]
+    pwm_chip(tmp_path, 0, "pwm-gpio", gpios=(3, 5, 0))
+    pins = Pins(None, PlayedChips(one), sys=tmp_path / "sys", root=tmp_path)
+    # With one GPIO chip, a line's number says which pin a software PWM is on
+    assert pins.pwm("PIN_5", FAN).kind == "software"
+    # What's missing is said without a file of the Raspberry Pi's firmware, and without a command
+    with pytest.raises(PwmNotSetUp) as missing:
+        pins.pwm("PIN_6", FAN)
+    assert missing.value.line is None and "mycodo-admin" not in str(missing.value)
+    assert "Mycodo has no description of this board" in str(missing.value)
+    # With two chips a number doesn't say which
+    two = one + [LineInfo("gpio-b", 5, "OTHER_5")]
+    pins = Pins(None, PlayedChips(two), sys=tmp_path / "sys", root=tmp_path)
+    with pytest.raises(PwmNotSetUp):
+        pins.pwm("PIN_5", FAN)

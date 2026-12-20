@@ -47,11 +47,21 @@ class PinInUse(PinError):
 class PwmNotSetUp(PinError):
     """The kernel has no PWM for the pin: the firmware's config.txt needs a line, and a restart."""
 
-    def __init__(self, pin: str, line: str) -> None:
-        super().__init__(
-            f"PWM isn't set up for {pin}. Run: sudo mycodo-admin hardware pwm {pin} (it adds the line "
-            f"{line} to the firmware's config.txt), then restart the system"
-        )
+    def __init__(self, pin: str, line: str | None) -> None:
+        """
+        :param line: the line config.txt needs, or None on a system whose firmware Mycodo doesn't know
+        """
+        if line is None:
+            said = (
+                f"PWM isn't set up for {pin}. Mycodo has no description of this board, so it can't say how: "
+                "the system needs a PWM device for that line (the kernel's pwm-gpio does it on any pin)"
+            )
+        else:
+            said = (
+                f"PWM isn't set up for {pin}. Run: sudo mycodo-admin hardware pwm {pin} (it adds the line "
+                f"{line} to the firmware's config.txt), then restart the system"
+            )
+        super().__init__(said)
         self.pin, self.line = pin, line
 
 
@@ -109,8 +119,12 @@ class InputPin(Protocol):
 
     def edges(self, timeout: float | None = None) -> Sequence[Any]:
         """The changes of level since the last call, the oldest first, waiting up to ``timeout``
-        seconds for a first one. Each has ``rising`` (off to on) and ``seconds``, the kernel's own
-        time of it, for the time between two."""
+        seconds for a first one: without a time, until there is one. For a pin asked for with
+        ``edges=True``. Returns nothing when the device is stopping, so a loop over it ends.
+
+        Each has ``rising`` (off to on), ``seconds`` (the kernel's own time of it, for the time
+        between two) and ``count`` (the kernel's count of the pin's edges: a number missing
+        between two of them is an edge that was lost)."""
 
 
 class Pwm(Protocol):
@@ -132,16 +146,24 @@ class Bus(Protocol):
         every other device from an ``async def`` one.
         """
 
-    def output_pin(self, option: Any = None, active_low: bool = False, on: bool = False) -> OutputPin:
+    def output_pin(self, option: Any = None, active_low: bool = False, on: bool | None = None) -> OutputPin:
         """The pin an option of type ``gpio_pin`` names, to switch: the option with the id ``pin`` when
-        none is given. ``active_low`` is for something that's on while the pin is low. One device
-        has a pin at a time."""
+        none is given. ``active_low`` is for something that's on while the pin is low. ``on`` is
+        what it starts as: left out, a pin that's an output already stays as it is, so what's
+        connected isn't switched when Mycodo starts. One device has a pin at a time, and a pin
+        that's set up for PWM is only used with PWM."""
 
     def input_pin(
-        self, option: Any = None, pull: str | None = None, debounce: float | None = None, active_low: bool = False
+        self,
+        option: Any = None,
+        pull: str | None = None,
+        debounce: float | None = None,
+        active_low: bool = False,
+        edges: bool = False,
     ) -> InputPin:
         """The pin an option names, to read. ``pull`` is "up", "down" or "none" for the pin's own
-        resistor; ``debounce`` is the seconds a level has to last to count."""
+        resistor; ``debounce`` is the seconds a level has to last to count; ``edges`` has the
+        kernel keep the pin's changes of level, for ``edges()``."""
 
     def pwm(self, option: Any = None) -> Pwm:
         """The pin an option names, with PWM. Raises PwmNotSetUp, which says what to run, when the

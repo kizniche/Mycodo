@@ -231,8 +231,9 @@ def test_a_pin_is_chosen_from_the_boards_with_who_has_each():
     assert [(choice.value, choice.label, choice.selected) for choice in pin.choices] == [
         ("GPIO2", "GPIO2 · pin 3 · I2C1 SDA · used by the system (i2c-gpio)", False),
         ("GPIO17", "GPIO17 · pin 11 · used by Heater", False),
-        ("GPIO18", "GPIO18 · pin 12 · I2S clock", False),
-        ("GPIO26", "GPIO26 · pin 37", False),
+        # Set up for PWM, a pin is used with PWM only
+        ("GPIO18", "GPIO18 · pin 12 · I2S clock · set up for hardware PWM", False),
+        ("GPIO26", "GPIO26 · pin 37 · set up for software PWM", False),
         ("GPIO27", "GPIO27 · pin 13", True),
     ]
     assert pin.note == ""
@@ -257,6 +258,17 @@ def test_a_pin_is_chosen_from_the_boards_with_who_has_each():
     (typed,) = forms.fields(options[:1], {"pin": "GPIO17"})
     assert typed.choices == [] and typed.value == "GPIO17"
     assert forms.fields(options[:1], {}, pins={"board": {}, "pins": []})[0].choices == []
+    # An answer that isn't the list it should be is a typed pin too, not an error page
+    for odd in (
+        {"board": None, "pins": [{"name": "GPIO17"}]},
+        {"board": {}, "pins": "GPIO17"},
+        {"board": {}, "pins": [{"header": 11}]},
+        {"board": {}, "pins": [17]},
+        {"pins": None},
+    ):
+        (field,) = forms.fields(options[:1], {"pin": "GPIO17"}, pins=odd)
+        assert field.value == "GPIO17" and field.note == "", odd
+        assert field.choices == [] or field.choices[0].value == "GPIO17", odd
 
 
 def test_a_board_mycodo_wasnt_run_on_or_doesnt_know_says_so():

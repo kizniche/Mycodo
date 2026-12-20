@@ -98,9 +98,10 @@ class FakeI2C:
 class FakeOutputPin:
     """A pin a module switches, played by a test: ``on`` is what it is now, ``switched`` everything it was set to."""
 
-    def __init__(self, name: str, active_low: bool = False, on: bool = False) -> None:
+    def __init__(self, name: str, active_low: bool = False, on: bool | None = None) -> None:
         self.name, self.active_low = name, active_low
-        self.is_on = on
+        # Left as it is when nothing is said: off, on a pin that was never switched
+        self.is_on = bool(on)
         self.switched: list[bool] = []
         self.closed = False
 
@@ -131,12 +132,15 @@ class FakeInputPin:
         self.pull: str | None = None
         self.debounce: float | None = None
         self.active_low = False
+        self.watched = False
         self.closed = False
         self._edges: list[Edge] = []
+        self._count = 0
 
     def play(self, rising: bool, seconds: float) -> None:
         """An edge the module gets from its next ``edges()``: ``seconds`` is the kernel's time of it."""
-        self._edges.append(Edge(rising, seconds))
+        self._count += 1
+        self._edges.append(Edge(rising, seconds, self._count))
         self.level = rising
 
     def read(self) -> bool:
@@ -144,6 +148,8 @@ class FakeInputPin:
 
     def edges(self, timeout: float | None = None) -> list[Edge]:
         """Doesn't wait: a test runs at once."""
+        if not self.watched:
+            raise PinError(f"{self.name} wasn't asked for with edges=True, so its edges aren't kept")
         played, self._edges = self._edges, []
         return played
 
@@ -199,18 +205,25 @@ class FakeBus:
         """The input pin of that name, to give it a level or edges before the module asks for it."""
         return self.inputs.setdefault(name, FakeInputPin(name))
 
-    def output_pin(self, option: Any = None, active_low: bool = False, on: bool = False) -> FakeOutputPin:
+    def output_pin(self, option: Any = None, active_low: bool = False, on: bool | None = None) -> FakeOutputPin:
         name = self._take(option)
         self.outputs[name] = FakeOutputPin(name, active_low, on)
         return self.outputs[name]
 
     def input_pin(
-        self, option: Any = None, pull: str | None = None, debounce: float | None = None, active_low: bool = False
+        self,
+        option: Any = None,
+        pull: str | None = None,
+        debounce: float | None = None,
+        active_low: bool = False,
+        edges: bool = False,
     ) -> FakeInputPin:
         if pull not in (None, "up", "down", "none"):
             raise PinError(f'A pull is "up", "down" or "none", not {pull!r}')
+        if debounce is not None and debounce < 0:
+            raise PinError(f"A debounce is a number of seconds, 0 or more, not {debounce!r}")
         pin = self.input(self._take(option))
-        pin.pull, pin.debounce, pin.active_low = pull, debounce, active_low
+        pin.pull, pin.debounce, pin.active_low, pin.watched = pull, debounce, active_low, edges
         return pin
 
     def pwm(self, option: Any = None) -> FakePwm:

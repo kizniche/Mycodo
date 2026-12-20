@@ -97,16 +97,18 @@ class DeviceBus:
         on_the_loop: Callable[[], bool],
         pins: Pins | None = None,
         owner: tuple[str, str] = ("", "a device"),
+        stopping: Callable[[], bool] | None = None,
     ) -> None:
         """
         :param pins: the system's pins, shared by every device
         :param owner: the device's ID and what it's called: whoever asks for one of its pins is told
+        :param stopping: says whether the device is being stopped: a wait for a pin's edges ends then
         """
         self._options = options
         self._system, self._log = system, log
         self._on_the_loop = on_the_loop
         self._devices: dict[tuple[int, int, str | None], Device] = {}
-        self._pins, self._owner = pins, owner
+        self._pins, self._owner, self._stopping = pins, owner, stopping
         self._held: list[InputPin | OutputPin | PwmPin] = []
 
     def i2c(self, option: Any = None) -> Device:
@@ -129,16 +131,27 @@ class DeviceBus:
         self._devices[key].find()
         return self._devices[key]
 
-    def output_pin(self, option: Any = None, active_low: bool = False, on: bool = False) -> OutputPin:
+    def output_pin(self, option: Any = None, active_low: bool = False, on: bool | None = None) -> OutputPin:
         pin = self._system_pins().output(self._pin_name(option), self._owner, active_low=active_low, on=on)
         self._held.append(pin)
         return pin
 
     def input_pin(
-        self, option: Any = None, pull: str | None = None, debounce: float | None = None, active_low: bool = False
+        self,
+        option: Any = None,
+        pull: str | None = None,
+        debounce: float | None = None,
+        active_low: bool = False,
+        edges: bool = False,
     ) -> InputPin:
         pin = self._system_pins().input(
-            self._pin_name(option), self._owner, pull=pull, debounce=debounce, active_low=active_low
+            self._pin_name(option),
+            self._owner,
+            pull=pull,
+            debounce=debounce,
+            active_low=active_low,
+            edges=edges,
+            stopping=self._stopping,
         )
         self._held.append(pin)
         return pin
@@ -253,7 +266,14 @@ class DeviceContext:
         self.units = units
         self._loop = loop
         self.bus = DeviceBus(
-            self.options, buses or Buses(), self.log, self._on_the_loop, pins, (device.id, device.name)
+            self.options,
+            buses or Buses(),
+            self.log,
+            self._on_the_loop,
+            pins,
+            (device.id, device.name),
+            # Looked up when it's asked: the device's stop is made further down
+            lambda: self._stop.is_set(),
         )
         self._writer = writer
         self._store = store

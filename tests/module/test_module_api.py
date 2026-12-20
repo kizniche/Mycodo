@@ -125,7 +125,7 @@ class Dimmer(Output):
         except PwmNotSetUp as error:
             raise SetupError(str(error)) from None
         self.relay = self.bus.output_pin(self.options.relay, active_low=True)
-        self.button = self.bus.input_pin(self.options.button, pull="up", debounce=0.02)
+        self.button = self.bus.input_pin(self.options.button, pull="up", debounce=0.02, edges=True)
 
     def set(self, channel, state=None, amount=None, duration=None):
         if channel == 0:
@@ -157,6 +157,7 @@ def test_a_modules_pins_are_played_without_hardware(write_module):
     button.play(rising=False, seconds=10.0)
     button.play(rising=True, seconds=10.2)
     assert module.presses() == 1 and module.presses() == 0 and button.read() is True
+    assert button.watched
     # A pin a device takes twice, and PWM the system doesn't have for a pin, are said as the daemon says them
     with pytest.raises(PinInUse, match="GPIO17 is taken twice"):
         context.bus.output_pin("GPIO17")

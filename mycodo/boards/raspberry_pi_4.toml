@@ -5,10 +5,13 @@ gpio_chip = "pinctrl-bcm2711"
 pins = "raspberry_pi_40pin"
 tested = false
 
-# The hardware PWM: two channels, each of which can come out of one of two pins. "function" is the
+# The hardware PWM: two channels, each of which can come out of one of two pins. On a board with
+# the analogue audio jack, that output uses both channels: PWM and analogue audio don't mix. "function" is the
 # pin function that selects it, as the firmware's pwm overlay takes it (4 is Alt0, 2 is Alt5).
 [pwm]
 compatible = "brcm,bcm2835-pwm"
+# Its address, as its device tree node's reg begins: there can be a second controller of this kind
+reg = 0x7e20c000
 # Where the device tree lists the pins the PWM comes out of now
 routed = "proc/device-tree/soc/gpio@7e200000/pwm_pins/brcm,pins"
 

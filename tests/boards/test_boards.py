@@ -62,6 +62,8 @@ def test_which_pins_the_hardware_pwm_comes_out_of():
     assert routed == {"GPIO12": (0, 4), "GPIO13": (1, 4), "GPIO18": (0, 2), "GPIO19": (1, 2)}
     assert board.pwm_compatible == "brcm,bcm2835-pwm"
     assert board.pwm_routed == "proc/device-tree/soc/gpio@7e200000/pwm_pins/brcm,pins"
+    # The controller's address: the Pi 4 and the CM4 have a second one of the same kind
+    assert board.pwm_reg == 0x7E20C000
     # Not described for the Pi 5 until someone has checked it there
     five = boards.boards()["raspberry_pi_5"]
     assert five.pwm_compatible is None and not any(pin.pwm_channel is not None for pin in five.pins)

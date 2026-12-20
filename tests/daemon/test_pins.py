@@ -37,7 +37,7 @@ MODULE = {
 
 class Switch(Input):
     def setup(self):
-        self.pin = self.bus.input_pin(pull="up", debounce=0.01)
+        self.pin = self.bus.input_pin(pull="up", debounce=0.01, edges=True)
 
     def measure(self):
         return {0: float(sum(1 for edge in self.pin.edges(0) if edge.rising))}
@@ -113,7 +113,7 @@ async def test_the_daemon_runs_a_module_on_its_pin_and_says_who_has_which(
         assert states[refused.id].state == "error"
         assert states[refused.id].message == f"GPIO17 is used by {running.name}: one device has a pin at a time"
         line = chips.requests[0][3]
-        line.played = [(True, 1_000_000_000), (False, 1_500_000_000), (True, 2_000_000_000)]
+        line.played = [(True, 1_000_000_000, 1), (False, 1_500_000_000, 2), (True, 2_000_000_000, 3)]
         await eventually(lambda: daemon.status_of(running.id).last_values == {0: 2.0})
 
         # What the pages ask for: the board, and each pin with who has it

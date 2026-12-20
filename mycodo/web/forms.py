@@ -123,9 +123,13 @@ def fields(
             one.choices = [
                 Choice(address, address, address == current.get("address")) for address in option.get("addresses", [])
             ]
-        elif kind == "gpio_pin" and pins and pins.get("pins"):
-            one.choices = _pins(option, value, pins, device_id)
-            board = pins.get("board", {})
+        elif kind == "gpio_pin" and pins:
+            try:
+                one.choices = _pins(option, value, pins, device_id)
+                board = pins.get("board") or {}
+            except (AttributeError, KeyError, TypeError, ValueError):
+                # Not the list it should be: the pin is typed, as when the daemon isn't running
+                one.choices, board = [], {}
             if board.get("id") == "generic":
                 one.note = "Mycodo has no description of this board: these are the lines as the system names them."
             elif not board.get("tested", True):
@@ -152,6 +156,9 @@ def _pins(option: Mapping[str, Any], value: Any, pins: Mapping[str, Any], device
         if wants_pwm:
             ready = pin.get("pwm")
             parts.append(f"{ready} PWM" if ready else "PWM not set up")
+        elif pin.get("pwm"):
+            # Set up for PWM, it's used with PWM only
+            parts.append(f"set up for {pin['pwm']} PWM")
         if pin.get("holder") and (pin.get("device_id") is None or pin.get("device_id") != device_id):
             parts.append(f"used by {pin['holder']}")
         selected = str(pin["name"]).upper() == chosen
