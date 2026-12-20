@@ -2,5 +2,7 @@
 name = "Raspberry Pi 5"
 compatible = ["raspberrypi,5-model-b"]
 gpio_chip = "pinctrl-rp1"
+# The model filters of the firmware's config.txt it reads, from Raspberry Pi's table
+filters = ["pi5"]
 pins = "raspberry_pi_40pin"
 tested = false

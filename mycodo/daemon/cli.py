@@ -120,7 +120,24 @@ async def stop_outputs(config: Config) -> bool:
     if not (config.data_dir / "running").exists():
         # It stopped as it should. Nothing is loaded for that.
         return True
+    if _answers(config.daemon_socket):
+        # Run by hand while the daemon runs: the outputs are the daemon's
+        logger.error("The daemon is running: its outputs are its own. This is for after it has ended")
+        return False
     return await Daemon.from_config(config).stop_outputs()
+
+
+def _answers(path: Path) -> bool:
+    """Whether a daemon listens on its socket: one left by a daemon that ended doesn't answer."""
+    probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    probe.settimeout(1.0)
+    try:
+        probe.connect(str(path))
+    except OSError:
+        return False
+    finally:
+        probe.close()
+    return True
 
 
 def _close(listener: socket.socket, path: Path) -> None:

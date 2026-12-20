@@ -4,6 +4,8 @@ compatible = ["raspberrypi,model-zero-2-w"]
 gpio_chip = "pinctrl-bcm2835"
 # The chip's node in the device tree, by which a software PWM says whose line it is on
 gpio_node = "proc/device-tree/soc/gpio@7e200000"
+# The model filters of the firmware's config.txt it reads, from Raspberry Pi's table
+filters = ["pi0", "pi0w", "pi02"]
 pins = "raspberry_pi_40pin"
 tested = false
 

@@ -65,6 +65,10 @@ class Board:
     # The GPIO chip's device tree node, from the system's root: a software PWM that names another
     # chip's line isn't one of this board's pins
     gpio_node: str | None = None
+    # The model filters of the firmware's config.txt this board reads ([pi4], [cm4]), and the ones only
+    # some boards of the file read ([pi400] is read on a Pi 400, not on a Pi 4 B)
+    filters: tuple[str, ...] = ()
+    maybe_filters: tuple[str, ...] = ()
     # False for a board file written from documentation, that nobody has run Mycodo on
     tested: bool = True
 
@@ -141,6 +145,8 @@ def _load(file: Path) -> Board:
             pwm_routed=pwm.get("routed"),
             pwm_reg=pwm.get("reg"),
             gpio_node=data.get("gpio_node"),
+            filters=tuple(data.get("filters", ())),
+            maybe_filters=tuple(data.get("maybe_filters", ())),
             tested=data.get("tested", True),
         )
     except (KeyError, TypeError) as error:
