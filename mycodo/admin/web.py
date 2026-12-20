@@ -284,14 +284,14 @@ def certificate(system: System, say: Say) -> None:
         raise
 
 
-def set_up_site(system: System, http: int, https: int, check: bool, say: Say) -> None:
+def set_up_site(system: System, http: int, https: int, check: bool, say: Say, default_off: bool = False) -> None:
     """Put Mycodo's site into nginx and have nginx take it up.
 
     A site nginx refuses, or that doesn't answer afterwards, is taken out again: nginx is left
     serving what it served before.
 
-    On port 80, the site nginx was installed with is turned off when it's still as Debian installed it:
-    it would answer there in place of Mycodo's. One that someone changed is theirs, and is left.
+    On port 80, the site nginx was installed with would answer in place of Mycodo's. With ``default_off``
+    it's turned off, when it's still as Debian installed it. One that someone changed is theirs, and is left.
 
     :param check: ask the web interface through nginx afterwards. Not when it isn't started.
     """
@@ -302,8 +302,13 @@ def set_up_site(system: System, http: int, https: int, check: bool, say: Say) ->
     linked = link is None or link.is_symlink()
     active = system.run(["systemctl", "is-active", "--quiet", "nginx"], check=False).ok
     at_boot = system.run(["systemctl", "is-enabled", "--quiet", "nginx"], check=False).ok
-    stock = _stock_default_site(system) if http == 80 else None
-    if before == text and linked and active and stock is None:
+    unchanged = stock_default_site(system) if http == 80 else None
+    stock = unchanged if default_off else None
+    # Mycodo isn't on port 80 (any more): the site that was turned off for it there is on again
+    back = http != 80 and _default_site_on_again(system)
+    if back:
+        say("Turning the site nginx was installed with on again: Mycodo isn't on port 80")
+    if before == text and linked and active and stock is None and not back:
         if check:
             _answers(system, https, say)
         return
@@ -320,7 +325,7 @@ def set_up_site(system: System, http: int, https: int, check: bool, say: Say) ->
         )
         stock.unlink()
         system.path(NGINX_DEFAULT_OFF).write_text("Turned off by mycodo-admin install.\n", encoding="utf-8")
-    elif http == 80 and _has_default_site(system):
+    elif http == 80 and unchanged is None and _has_default_site(system):
         say(
             "nginx has a default site of its own on port 80, which isn't the one it was installed with, so it's "
             "left as it is: it may answer there in place of Mycodo. Mycodo is on https."
@@ -380,7 +385,7 @@ def _has_default_site(system: System) -> bool:
     return link.is_symlink() or link.exists()
 
 
-def _stock_default_site(system: System) -> Path | None:
+def stock_default_site(system: System) -> Path | None:
     """The link that turns on the site nginx was installed with, when that site is still exactly the
     file its package installed. None for one that was changed, or that isn't Debian's."""
     link = system.path(NGINX) / "sites-enabled" / "default"

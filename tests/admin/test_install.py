@@ -870,19 +870,24 @@ def nginx_as_installed(system, text=STOCK):
 
 
 @linux
-def test_the_site_nginx_was_installed_with_is_turned_off_for_mycodos(system, ready):
+def test_the_site_nginx_was_installed_with_is_turned_off_when_the_user_says_so(system, ready):
     file, link = nginx_as_installed(system)
+    # Asked from a terminal: just Enter is yes
+    system.typed = [""]
     said = []
     install.install(system, options(ready), said.append)
+    (question,) = system.asked
+    assert question.startswith("nginx has the site it was installed with") and question.endswith("[Y/n]")
     # It would answer on port 80 in place of Mycodo. Its file stays, and nginx is told.
     assert not link.is_symlink() and file.read_text(encoding="utf-8") == STOCK
     assert any(line.startswith("Turning off the site nginx was installed with") for line in said)
     assert web_settings(system) == {"http_port": 80, "https_port": 443}
     assert system.ran("systemctl reload") == ["systemctl reload nginx"]
-    # The next install has nothing to do there
+    # The next install has nothing to ask or to do there
     said.clear()
     install.install(system, options(ready), said.append)
-    assert not any("nginx" in line for line in said) and system.ran("systemctl reload") == ["systemctl reload nginx"]
+    assert len(system.asked) == 1 and not any("nginx" in line for line in said)
+    assert system.ran("systemctl reload") == ["systemctl reload nginx"]
     # Uninstalling leaves nginx as it was before Mycodo
     install.uninstall(system, say=said.append)
     assert os.readlink(link) == "/etc/nginx/sites-available/default"
@@ -892,13 +897,70 @@ def test_the_site_nginx_was_installed_with_is_turned_off_for_mycodos(system, rea
 
 
 @linux
-def test_a_default_site_that_isnt_nginxs_own_is_left(system, ready):
-    # Changed since it was installed: it's someone's own now
-    file, link = nginx_as_installed(system, text=STOCK + "# my own site\n")
+def test_the_user_can_keep_the_site_nginx_was_installed_with(system, ready):
+    file, link = nginx_as_installed(system)
+    # An answer that isn't one is asked for again; no is remembered, so the next install doesn't ask
+    system.typed = ["maybe", "N"]
     said = []
     install.install(system, options(ready), said.append)
-    assert link.is_symlink() and any("isn't the one it was installed with" in line for line in said)
+    assert len(system.asked) == 2 and system.asked[1] == "Answer y or n. Turn it off? [Y/n]"
+    assert link.is_symlink() and not any(line.startswith("Turning off") for line in said)
+    assert web_settings(system) == {"http_port": 80, "https_port": 443, "keep_nginx_default": True}
+    system.typed = ["y"]
+    install.install(system, options(ready), quiet)
+    assert len(system.asked) == 2 and link.is_symlink()
+    # Asked for with the install, it's turned off after all, and the earlier answer is forgotten
+    install.install(system, options(ready, nginx_default_off=True), quiet)
+    assert not link.is_symlink() and web_settings(system) == {"http_port": 80, "https_port": 443}
+    assert len(system.asked) == 2
+
+
+@linux
+def test_with_nobody_to_ask_the_site_nginx_was_installed_with_is_left_and_said(system, ready):
+    file, link = nginx_as_installed(system)
+    # Run by a script: there's no terminal to ask at
+    said = []
+    install.install(system, options(ready), said.append)
+    assert link.is_symlink() and system.asked == []
+    assert any(line.endswith("To turn it off, install again with --disable-nginx-default") for line in said)
+    # Not remembered as a choice: the next install from a terminal asks
+    assert web_settings(system) == {"http_port": 80, "https_port": 443}
+    system.typed = ["yes"]
+    install.install(system, options(ready), quiet)
+    assert len(system.asked) == 1 and not link.is_symlink()
+    install.uninstall(system, purge=True, say=quiet)
+    # Kept without a question, by the install saying so
+    system.typed = ["y"]
+    system.asked.clear()
+    install.install(system, options(ready, nginx_default_off=False), quiet)
+    assert link.is_symlink() and system.asked == [] and web_settings(system)["keep_nginx_default"] is True
+
+
+@linux
+def test_the_site_nginx_was_installed_with_is_on_again_when_mycodo_leaves_port_80(system, ready):
+    file, link = nginx_as_installed(system)
+    install.install(system, options(ready, nginx_default_off=True), quiet)
+    assert not link.is_symlink()
+    # Mycodo's http site moves to another port: nothing of Mycodo is on 80, so nginx's own site is back there
+    said = []
+    install.install(system, options(ready, http_port=8080), said.append)
+    assert os.readlink(link) == "/etc/nginx/sites-available/default"
+    assert "Turning the site nginx was installed with on again: Mycodo isn't on port 80" in said
     assert not system.path("/etc/mycodo/nginx-default-site-off").exists()
+    assert "    listen 8080;\n" in site(system).read_text(encoding="utf-8")
+    # And nginx is told, with the site as it is now
+    assert system.ran("systemctl reload") == ["systemctl reload nginx"] * 2
+
+
+@linux
+def test_a_default_site_that_isnt_nginxs_own_is_left(system, ready):
+    # Changed since it was installed: it's someone's own now. Nothing is asked, whatever the install says.
+    file, link = nginx_as_installed(system, text=STOCK + "# my own site\n")
+    system.typed = ["y"]
+    said = []
+    install.install(system, options(ready, nginx_default_off=True), said.append)
+    assert link.is_symlink() and any("isn't the one it was installed with" in line for line in said)
+    assert system.asked == [] and not system.path("/etc/mycodo/nginx-default-site-off").exists()
     install.uninstall(system, purge=True, say=quiet)
     assert link.is_symlink()
     # A link to another file, as Mycodo 8 makes it, and a system that can't say what was installed
@@ -917,7 +979,7 @@ def test_a_default_site_that_isnt_nginxs_own_is_left(system, ready):
     # On other ports it isn't in Mycodo's way
     system.programs.add("dpkg-query")
     install.install(system, options(ready, http_port=8080, https_port=8443), quiet)
-    assert link.is_symlink()
+    assert link.is_symlink() and system.asked == []
 
 
 @linux
@@ -925,7 +987,7 @@ def test_the_site_nginx_was_installed_with_is_on_again_when_mycodos_is_refused(s
     file, link = nginx_as_installed(system)
     system.answers["nginx -t"] = Result(1, "", "nginx: [emerg] something else is wrong\n")
     with pytest.raises(AdminError, match="nginx refuses its settings"):
-        install.install(system, options(ready), quiet)
+        install.install(system, options(ready, nginx_default_off=True), quiet)
     assert os.readlink(link) == "/etc/nginx/sites-available/default"
     assert not system.path("/etc/mycodo/nginx-default-site-off").exists() and not site(system).exists()
 

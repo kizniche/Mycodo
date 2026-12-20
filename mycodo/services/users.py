@@ -363,8 +363,10 @@ class UserService:
         # Hashed with settings from an older version: brought up to date while the password is at hand
         newer = self._hashed(password, check=False) if self._hasher.check_needs_rehash(hashed) else None
         token = secrets.token_urlsafe(32)
-        # The browser is known from now on: by the token it sent, or by a new one
-        browser = browser or secrets.token_urlsafe(32)
+        # The browser is known from now on. By the token it sent when that is this user's already, and
+        # by a new one otherwise: a token someone else put into the browser, or has a copy of, isn't
+        # made the user's by the user logging in with it.
+        browser = browser if known and browser else secrets.token_urlsafe(32)
         now = utcnow()
         with self._database.write() as session:
             user = self._user(session, user.id)

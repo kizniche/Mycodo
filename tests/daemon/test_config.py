@@ -111,3 +111,12 @@ def test_the_web_command_takes_the_socket_systemd_made_for_it(monkeypatch):
     assert cli._socket_from_systemd() is None
     monkeypatch.setenv("LISTEN_PID", str(os.getpid()))
     assert cli._socket_from_systemd() == 3
+
+
+def test_a_default_site_of_nginx_that_the_user_keeps_is_remembered(tmp_path):
+    from mycodo.config import Config
+
+    assert not Config().web_keep_nginx_default
+    file = tmp_path / "mycodo.toml"
+    file.write_text("[web]\nkeep_nginx_default = true\n", encoding="utf-8")
+    assert load(file).web_keep_nginx_default

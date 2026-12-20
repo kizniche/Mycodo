@@ -127,6 +127,9 @@ class Options:
     https_port: int | None = None
     # Whether Mycodo puts its site into nginx. None: as before, which is yes on a first install.
     nginx_site: bool | None = None
+    # The site nginx was installed with, which has port 80: True turns it off, False keeps it,
+    # None asks whoever runs the install (and leaves it where there's nobody to ask)
+    nginx_default_off: bool | None = None
 
 
 Say = Callable[[str], None]
@@ -143,16 +146,18 @@ def install(system: System, options: Options, say: Say = say_aloud) -> None:
 def _install(system: System, options: Options, uv: str, say: Say) -> None:
     _user(system, say)
     # Before the release is built: what can be wrong here is quick to find and to put right
-    settings, web_before = _settings(system, options, say)
+    settings, web_before, default_off = _settings(system, options, say)
     try:
-        _install_release(system, options, uv, settings, say)
+        _install_release(system, options, uv, settings, default_off, say)
     except BaseException:
         # nginx has the site it had: the settings that say where the web interface is go back with it
         _web_settings_back(system, web_before)
         raise
 
 
-def _install_release(system: System, options: Options, uv: str, settings: config.Config, say: Say) -> None:
+def _install_release(
+    system: System, options: Options, uv: str, settings: config.Config, default_off: bool, say: Say
+) -> None:
     previous = _current(system)
     release = _build_release(system, options.source, uv, say)
     _units(system, say)
@@ -195,7 +200,12 @@ def _install_release(system: System, options: Options, uv: str, settings: config
     if settings.web_nginx_site:
         try:
             web.set_up_site(
-                system, settings.web_http_port, settings.web_https_port, check=not options.no_start, say=say
+                system,
+                settings.web_http_port,
+                settings.web_https_port,
+                check=not options.no_start,
+                say=say,
+                default_off=default_off,
             )
         except (AdminError, OSError) as error:
             # The release runs: what's wrong is between nginx and it, and going back wouldn't help
@@ -379,10 +389,11 @@ def _release_name(system: System, source: Path) -> str:
     return unique
 
 
-def _settings(system: System, options: Options, say: Say) -> tuple[config.Config, dict[str, Any] | None]:
+def _settings(system: System, options: Options, say: Say) -> tuple[config.Config, dict[str, Any] | None, bool]:
     """The installation's settings file, written once. What's in it already is kept.
 
-    Returns the settings, and the [web] section as it was before (None when there was none).
+    Returns the settings, the [web] section as it was before (None when there was none), and whether
+    the site nginx was installed with is to be turned off.
     """
     folder, file = system.path(ETC), system.path(CONFIG)
     folder.mkdir(parents=True, exist_ok=True)
@@ -421,8 +432,10 @@ def _settings(system: System, options: Options, say: Say) -> tuple[config.Config
         )
         served.update(http_port=http, https_port=https)
         served.pop("nginx_site", None)
+        default_off = _default_site_off(system, options, http, served, say)
     else:
         served["nginx_site"] = False
+        default_off = False
     saved["web"] = served
     text = _toml(saved)
     if not file.exists() or file.read_text(encoding="utf-8") != text:
@@ -435,9 +448,56 @@ def _settings(system: System, options: Options, say: Say) -> tuple[config.Config
     if options.no_influxdb and not database.get("token"):
         say(f"InfluxDB isn't set up: measurements aren't stored until [influxdb] in {CONFIG} has a token")
     try:
-        return config.load(file), web_before
+        return config.load(file), web_before, default_off
     except config.ConfigError as error:
         raise AdminError(str(error)) from None
+
+
+def _default_site_off(system: System, options: Options, http: int, served: dict[str, Any], say: Say) -> bool:
+    """Whether the site nginx was installed with is turned off for Mycodo's.
+
+    It has port 80 for every name, so it would answer there in place of Mycodo. It's the user's nginx,
+    so it's their choice: given with the install, remembered from an earlier one, or asked for now.
+    Where there's nobody to ask it's left on, and said.
+    """
+    if http != 80 or web.stock_default_site(system) is None:
+        return False
+    choice = options.nginx_default_off
+    if choice is None and served.get("keep_nginx_default"):
+        choice = False
+    if choice is None:
+        choice = _ask_about_default_site(system)
+    if choice is None:
+        say(
+            'The site nginx was installed with (its "Welcome to nginx" page) is on port 80, and answers there '
+            "in place of Mycodo, which is on https. To turn it off, install again with --disable-nginx-default"
+        )
+        return False
+    if choice:
+        served.pop("keep_nginx_default", None)
+    else:
+        # Not asked again at the next install
+        served["keep_nginx_default"] = True
+    return choice
+
+
+def _ask_about_default_site(system: System) -> bool | None:
+    """Ask whoever runs the install. None when there's nobody to ask, or no answer that can be read."""
+    question = (
+        'nginx has the site it was installed with (its "Welcome to nginx" page) on port 80, where it would '
+        "answer in place of Mycodo.\n"
+        "Turn it off? Its file stays, and uninstalling Mycodo turns it on again. [Y/n]"
+    )
+    for _ in range(3):
+        answer = system.ask(question)
+        if answer is None:
+            return None
+        if answer.lower() in ("", "y", "yes"):
+            return True
+        if answer.lower() in ("n", "no"):
+            return False
+        question = "Answer y or n. Turn it off? [Y/n]"
+    return None
 
 
 def _web_settings_back(system: System, before: dict[str, Any] | None) -> None:

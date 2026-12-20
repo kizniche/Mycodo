@@ -37,6 +37,9 @@ class FakeSystem(System):
         # Whether it's Mycodo that answers on its https port, once its web server runs
         self.served = True
         self.became: str | None = None
+        # What whoever runs the command types when asked. None: nobody is there (not a terminal).
+        self.typed: list[str] | None = None
+        self.asked: list[str] = []
         # What a command answers, by the words it starts with
         self.answers: dict[str, Result] = {}
         # Called with the words and the environment of each command, for the ones that have to do something
@@ -58,6 +61,12 @@ class FakeSystem(System):
 
     def is_root(self) -> bool:
         return self.root_user
+
+    def ask(self, question):
+        if self.typed is None:
+            return None
+        self.asked.append(question)
+        return self.typed.pop(0) if self.typed else None
 
     def hostname(self):
         return self.host

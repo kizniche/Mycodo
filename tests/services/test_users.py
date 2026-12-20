@@ -483,3 +483,22 @@ def test_only_the_newest_browsers_of_a_user_are_remembered(users, admin, databas
     users.delete(other.id)
     with database.read() as session:
         assert all(kept.user_id == admin.id for kept in session.scalars(select(KnownBrowser)))
+
+
+def test_a_token_someone_else_put_into_the_browser_isnt_made_the_users(users, admin):
+    # The browser sends a token the server never gave this user: one somebody chose, or another user's
+    planted = "p" * 43
+    _, login = users.log_in("kyle", "correct horse", address="192.0.2.10", browser=planted)
+    assert login.browser_token != planted and len(login.browser_token) >= 32
+    other = users.add("sam", "another password", role(users, "admin").id)
+    _, sams = users.log_in("sam", "another password", address="192.0.2.20")
+    _, again = users.log_in("kyle", "correct horse", address="192.0.2.10", browser=sams.browser_token)
+    assert again.browser_token not in (planted, sams.browser_token) and other.name == "sam"
+    # Whoever has the planted token is a stranger with it: five guesses in all, and the user isn't kept
+    # out of the browser that has the token the server gave it
+    assert [guess(users, "kyle", "203.0.113.66", browser=planted) for _ in range(6)] == ["wrong"] * 5 + ["refused"]
+    assert guess(users, "kyle", "203.0.113.66") == "refused"
+    assert guess(users, "kyle", "192.0.2.10", "correct horse", again.browser_token) == "in"
+    # A token that is this user's already is kept as it is
+    _, same = users.log_in("kyle", "correct horse", address="192.0.2.10", browser=again.browser_token)
+    assert same.browser_token == again.browser_token

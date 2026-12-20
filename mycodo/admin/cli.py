@@ -77,6 +77,23 @@ def build_parser() -> argparse.ArgumentParser:
         help="put the web interface into nginx as a site of its own (the default). With --no-nginx-site "
         "nginx is left alone, and what to put into a site of your own is printed",
     )
+    default_site = install.add_mutually_exclusive_group()
+    default_site.add_argument(
+        "--disable-nginx-default",
+        dest="nginx_default_off",
+        action="store_const",
+        const=True,
+        default=None,
+        help='turn off the site nginx was installed with (its "Welcome to nginx" page), which has port 80. '
+        "Asked for when the install is run from a terminal, and left on otherwise",
+    )
+    default_site.add_argument(
+        "--keep-nginx-default",
+        dest="nginx_default_off",
+        action="store_const",
+        const=False,
+        help="keep that site, and don't ask",
+    )
 
     uninstall = commands.add_parser("uninstall", help="remove Mycodo from this system")
     uninstall.add_argument("--purge", action="store_true", help="also remove the settings, the data and the logs")
@@ -167,6 +184,7 @@ def _system_command(args: argparse.Namespace) -> int:
                     http_port=args.http_port,
                     https_port=args.https_port,
                     nginx_site=args.nginx_site,
+                    nginx_default_off=args.nginx_default_off,
                 ),
             )
         elif args.command == "uninstall":

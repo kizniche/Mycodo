@@ -14,6 +14,7 @@ import shutil
 import socket
 import ssl
 import subprocess
+import sys
 import urllib.error
 import urllib.request
 from collections.abc import Mapping, Sequence
@@ -152,6 +153,16 @@ class System:
     def own(self, path: Path, user: str, group: str, mode: int) -> None:
         shutil.chown(path, user, group)
         path.chmod(mode)
+
+    def ask(self, question: str) -> str | None:
+        """Ask whoever runs the command, and give back what they type. None when there's nobody to
+        ask: the command isn't run from a terminal (a script runs it), or the terminal is gone."""
+        try:
+            if not (sys.stdin.isatty() and sys.stdout.isatty()):
+                return None
+            return input(question + " ").strip()
+        except (EOFError, OSError, ValueError):
+            return None
 
     def hostname(self) -> str:
         return socket.gethostname()

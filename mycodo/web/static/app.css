@@ -156,3 +156,9 @@ table.list tr.group-row th { background: var(--bg); color: var(--text); font-siz
 td.handle-cell { width: 1%; padding-right: 0; }
 .dragging { opacity: .55; outline: 2px dashed var(--accent); outline-offset: -2px; }
 tbody[data-sort-list] tr.empty:not(:only-child) { display: none; }
+/* Where what's dragged will land */
+tr.drop-above > td { box-shadow: inset 0 3px 0 var(--accent); }
+tr.drop-below > td { box-shadow: inset 0 -3px 0 var(--accent); }
+section.drop-above { box-shadow: 0 -3px 0 var(--accent); }
+section.drop-below { box-shadow: 0 3px 0 var(--accent); }
+.drop-into { outline: 2px dashed var(--accent); outline-offset: -2px; }

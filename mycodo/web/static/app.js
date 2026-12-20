@@ -33,12 +33,19 @@
   // Dragging something to its place in a list (the order of devices, and their groups). Markup says
   // what can go where: an item (data-sort-item, with data-move: where to send its new place) is
   // dragged by its handle (data-sort-handle) within and between the lists of its kind
-  // (data-sort-list). The arrows beside each do the same without a mouse.
+  // (data-sort-list). While it's dragged nothing moves: a line shows where it will land, so what's
+  // under the pointer stays what it was. The arrows beside each do the same without a mouse.
   var dragged = null;
+  var landing = null;
   function itemsOf(list, kind) {
     return Array.prototype.filter.call(list.children, function (child) {
       return child.getAttribute("data-sort-item") === kind;
     });
+  }
+  function land(next) {
+    if (landing) { landing.shown.classList.remove("drop-above", "drop-below", "drop-into"); }
+    landing = next;
+    if (landing) { landing.shown.classList.add(landing.how); }
   }
   document.addEventListener("pointerdown", function (event) {
     var handle = event.target.closest && event.target.closest("[data-sort-handle]");
@@ -54,29 +61,39 @@
   document.addEventListener("pointermove", function (event) {
     if (!dragged) { return; }
     var under = document.elementFromPoint(event.clientX, event.clientY);
-    if (!under || dragged.item.contains(under)) { return; }
+    if (!under || dragged.item.contains(under)) { land(null); return; }
     var over = under.closest("[data-sort-item=\"" + dragged.kind + "\"]");
     if (over) {
       var box = over.getBoundingClientRect();
-      var after = event.clientY > box.top + box.height / 2;
-      over.parentNode.insertBefore(dragged.item, after ? over.nextSibling : over);
+      var below = event.clientY > box.top + box.height / 2;
+      land({ shown: over, how: below ? "drop-below" : "drop-above", beside: over });
       return;
     }
-    // Over a list with nothing of its kind under the pointer: an empty group, or the head of one
+    // Nothing of its kind under the pointer: the list itself, or what holds one (a group's head)
     var list = under.closest("[data-sort-list=\"" + dragged.kind + "\"]");
-    if (!list) {
-      var holder = under.closest("[data-sort-item], [data-sort-fixed]");
-      list = holder && holder.querySelector("[data-sort-list=\"" + dragged.kind + "\"]");
-    }
-    if (list && !list.contains(dragged.item) && !list.contains(under.closest("[data-sort-item]"))) {
-      list.insertBefore(dragged.item, list.firstChild);
+    var holder = under.closest("[data-sort-item], [data-sort-fixed]");
+    if (!list && holder) { list = holder.querySelector("[data-sort-list=\"" + dragged.kind + "\"]"); }
+    if (!list || list.contains(dragged.item) && itemsOf(list, dragged.kind).length === 1) { land(null); return; }
+    var first = itemsOf(list, dragged.kind)[0];
+    if (first && first !== dragged.item) {
+      land({ shown: first, how: "drop-above", beside: first });
+    } else {
+      land({ shown: holder || list, how: "drop-into", into: list });
     }
   });
   function dropped() {
     if (!dragged) { return; }
     var moved = dragged;
+    var where = landing;
     dragged = null;
+    land(null);
     moved.item.classList.remove("dragging");
+    if (!where) { return; }
+    if (where.into) {
+      where.into.insertBefore(moved.item, where.into.firstChild);
+    } else {
+      where.beside.parentNode.insertBefore(moved.item, where.how === "drop-below" ? where.beside.nextSibling : where.beside);
+    }
     var list = moved.item.parentNode;
     var to = itemsOf(list, moved.kind).indexOf(moved.item);
     if (list === moved.list && to === moved.at) { return; }
@@ -106,7 +123,11 @@
     }).catch(function () { window.location.reload(); });
   }
   document.addEventListener("pointerup", dropped);
-  document.addEventListener("pointercancel", dropped);
+  document.addEventListener("pointercancel", function () {
+    if (dragged) { dragged.item.classList.remove("dragging"); }
+    dragged = null;
+    land(null);
+  });
 
   // Times are sent in UTC, and shown in the time of whoever is looking.
   function localTimes(within) {

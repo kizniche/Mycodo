@@ -33,11 +33,11 @@ ENVIRONMENT_VARIABLE = "MYCODO_CONFIG"
 _KEYS = {
     "paths": {"data", "run"},
     "influxdb": {"url", "org", "bucket", "token"},
-    "web": {"http_port", "https_port", "nginx_site"},
+    "web": {"http_port", "https_port", "nginx_site", "keep_nginx_default"},
 }
 # The settings that are numbers, and the ones that are true or false. Every other one is text.
 _PORTS = {"http_port", "https_port"}
-_SWITCHES = {"nginx_site"}
+_SWITCHES = {"nginx_site", "keep_nginx_default"}
 
 
 class ConfigError(Exception):
@@ -57,6 +57,9 @@ class Config:
     web_https_port: int = 443
     # False where the web interface is in a site of the user's own: Mycodo leaves nginx alone
     web_nginx_site: bool = True
+    # True where the user chose to keep the site nginx was installed with on port 80: the installer
+    # doesn't ask again
+    web_keep_nginx_default: bool = False
 
     @property
     def database(self) -> Path:
@@ -129,4 +132,5 @@ def load(path: Path | None = None) -> Config:
         web_http_port=web.get("http_port", default.web_http_port),
         web_https_port=web.get("https_port", default.web_https_port),
         web_nginx_site=web.get("nginx_site", default.web_nginx_site),
+        web_keep_nginx_default=web.get("keep_nginx_default", default.web_keep_nginx_default),
     )
