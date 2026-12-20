@@ -153,6 +153,10 @@ def test_every_page_tells_the_browser_what_it_may_do(client):
     # Pages aren't kept by the browser; the stylesheet and the script may be
     assert client.get("/system").headers["cache-control"] == "no-store"
     assert client.get("/static/app.js").headers.get("cache-control") != "no-store"
+    # htmx is Mycodo's own copy, served like the rest, and told not to add styles of its own to the page
+    page = client.get("/system").text
+    assert '<script src="/static/vendor/htmx.min.js?v=' in page and "includeIndicatorCSS:false" in page
+    assert client.get("/static/vendor/htmx.min.js").status_code == 200
     # Nothing on a page runs or is styled from inside the page itself
     page = client.get("/system").text
     assert "<script>" not in page and "style=" not in page and "onclick" not in page
@@ -177,10 +181,15 @@ def test_the_system_page_and_the_daemons_state_at_the_top(client, daemon):
     assert "Daemon isn't running" in client.get("/live/daemon").text
     down = client.get("/system")
     assert down.status_code == 200 and "sudo mycodo-admin service start" in down.text
+    # The top of every page asks for it again every few seconds, with the token its forms carry
+    assert 'hx-get="/live/daemon" hx-trigger="load, every 5s"' in down.text
+    assert f"""hx-headers:inherited='{{"X-CSRF-Token": "{token(down)}"}}'""" in down.text
     # A part of a page asked for without a login sends the whole page to the login
     client.cookies.clear()
     part = client.get("/live/daemon", headers={"HX-Request": "true"})
     assert (part.status_code, part.headers["hx-redirect"]) == (401, "/login")
+    # Before a login there's no token to send
+    assert "hx-headers" not in client.get("/login").text
 
 
 def test_a_users_own_look_is_kept_with_the_user(client):
