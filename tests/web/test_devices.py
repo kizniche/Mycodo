@@ -728,3 +728,30 @@ def test_a_part_for_a_deleted_device_takes_the_place_of_the_part_that_asked(clie
         gone = client.get(f"/inputs/{device.id}/{part}", headers={"HX-Request": "true"})
         # In place of the part with its address and its timer, so nothing asks again
         assert gone.status_code == 200 and gone.headers["hx-reswap"] == "outerHTML"
+
+
+def test_dropping_a_device_or_a_group_somewhere_puts_it_there(client):
+    first, second, third = add(client), add(client, "system_cpu_load"), add(client, "htu21d")
+    sent = {"csrf": client.csrf}
+    for name in ("Tent", "Drying room"):
+        client.post("/inputs/groups/new", data=sent | {"name": name})
+    tent, room = client.devices.groups("input")
+    # What the page's script sends when something is dropped: the group it's in now, and its place there
+    assert client.post(f"/inputs/{third.id}/move", data=sent | {"group": "", "to": "0"}).status_code == 303
+    assert names(listed(client)) == ["HTU21D", "Gauge", "CPU load", "# Tent", "# Drying room"]
+    client.post(f"/inputs/{first.id}/move", data=sent | {"group": tent.id, "to": "0"})
+    client.post(f"/inputs/{third.id}/move", data=sent | {"group": tent.id, "to": "0"})
+    client.post(f"/inputs/{second.id}/move", data=sent | {"group": tent.id, "to": "1"})
+    assert names(listed(client)) == ["# Tent", "HTU21D", "CPU load", "Gauge", "# Drying room"]
+    # A group dropped above another
+    client.post(f"/inputs/groups/{room.id}/move", data=sent | {"by": "-1"})
+    assert names(listed(client)) == ["# Drying room", "# Tent", "HTU21D", "CPU load", "Gauge"]
+    # The page says what can be dragged, and where its new place is sent
+    page = client.get("/inputs/arrange").text
+    assert f'<tr data-sort-item="device" data-move="/inputs/{third.id}/move">' in page
+    assert f'data-sort-item="group" data-move="/inputs/groups/{tent.id}/move"' in page
+    assert f'<tbody data-sort-list="device" data-group="{tent.id}">' in page
+    assert '<tbody data-sort-list="device" data-group="">' in page and page.count("data-sort-handle") == 5
+    # A place that isn't a number is no place: nothing moves
+    client.post(f"/inputs/{third.id}/move", data=sent | {"to": "first"})
+    assert names(listed(client)) == ["# Drying room", "# Tent", "HTU21D", "CPU load", "Gauge"]

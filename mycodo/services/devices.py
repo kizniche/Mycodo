@@ -421,7 +421,8 @@ class DeviceService:
             return _group_info(group)
 
     def move_group(self, group_id: str, by: int) -> None:
-        """Move a group up (below 0) or down among the groups of its kind, by that many places."""
+        """Move a group up (below 0) or down among the groups of its kind, by that many places, stopping at
+        either end."""
         with self._database.write() as session:
             group = self._group(session, group_id)
             groups = self._groups(session, group.kind)
@@ -440,9 +441,12 @@ class DeviceService:
             for position, one in enumerate(self._groups(session, kind)):
                 one.position = position
 
-    def move(self, device_id: str, *, by: int = 0, group_id: str | None | _Unset = UNSET) -> DeviceInfo:
+    def move(
+        self, device_id: str, *, by: int = 0, to: int | None = None, group_id: str | None | _Unset = UNSET
+    ) -> DeviceInfo:
         """Move a device on its list: up (below 0) or down by that many places among the devices of its
-        group, or to the end of another group (None: out of every group).
+        group, to a place among them (``to``, 0 the first), or to another group (None: out of every
+        group), at its end unless ``to`` says where.
 
         Where a device is listed is nothing the daemon uses: the device doesn't count as changed.
         """
@@ -456,10 +460,11 @@ class DeviceService:
                 before = [one for one in self._listed(session, device.kind, device.group_id) if one.id != device.id]
                 self._place(session, before, device.group_id)
                 self._place(session, [*self._listed(session, device.kind, group_id), device], group_id)
-            if by:
+            if by or to is not None:
                 session.expire(device)
                 listed = self._listed(session, device.kind, device.group_id)
-                self._place(session, _moved(listed, device, by), device.group_id)
+                at = next(index for index, one in enumerate(listed) if one.id == device.id)
+                self._place(session, _moved(listed, device, by if to is None else to - at), device.group_id)
             session.expire(device)
             return self._info(device, secrets=False)
 

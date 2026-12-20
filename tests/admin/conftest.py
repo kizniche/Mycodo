@@ -25,7 +25,7 @@ class FakeSystem(System):
         self.root_user = True
         self.users = {"root": {"root"}}
         self.groups = {"gpio", "i2c", "spi", "dialout", "video", "www-data"}
-        self.programs = {"systemctl", "influxd", "nginx", "openssl"}
+        self.programs = {"systemctl", "influxd", "nginx", "openssl", "dpkg-query"}
         # The services that run. nginx is installed as Debian installs it: running, with its two folders of sites.
         self.running = {"nginx"}
         for folder in ("sites-available", "sites-enabled"):
@@ -104,6 +104,8 @@ class FakeSystem(System):
             Path(words[words.index("-out") + 1]).write_text("a certificate", encoding="utf-8")
         if words[0] == "useradd":
             self.users[words[-1]] = {words[-1]}
+        if words[:2] == ["gpasswd", "--delete"]:
+            self.users[words[2]].discard(words[3])
         if words[0] == "usermod":
             self.users[words[-1]] |= set(words[words.index("--groups") + 1].split(","))
         if check and not result.ok:

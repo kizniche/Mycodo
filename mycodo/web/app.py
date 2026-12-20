@@ -46,6 +46,10 @@ LOGIN_COOKIE = "mycodo_login"
 # For the two forms a browser sees before it's logged in
 FORM_COOKIE = "mycodo_form"
 COOKIE_DAYS = 30
+# Kept by a browser a user has logged in from, also after logging out, so wrong passwords from
+# elsewhere can't keep the user out of it (see UserService.log_in). Only sent with a login.
+BROWSER_COOKIE = "mycodo_browser"
+BROWSER_COOKIE_DAYS = 400
 
 # What a browser may load and do on Mycodo's pages: its own files only, and no page of another
 # site may show Mycodo's inside it
@@ -231,9 +235,20 @@ def create_app(
             path="/",
         )
 
-    def _start_login(request: Request, response: Response, token: str) -> None:
+    def _start_login(request: Request, response: Response, token: str, login: LoginInfo) -> None:
         _login_cookie(request, response, token)
         response.delete_cookie(FORM_COOKIE, path="/")
+        if login.browser_token:
+            response.set_cookie(
+                BROWSER_COOKIE,
+                login.browser_token,
+                max_age=BROWSER_COOKIE_DAYS * 86400,
+                httponly=True,
+                samesite="strict",
+                secure=request.url.scheme == "https",
+                # Only the login reads it
+                path="/login",
+            )
 
     def _address(request: Request) -> str | None:
         return request.client.host if request.client else None
@@ -283,12 +298,13 @@ def create_app(
             return _form_page(request, "setup.html", 400, values=values, error=str(error))
         try:
             token, made = users.log_in(name, password, request.headers.get("User-Agent"), _address(request))
+            # A new installation: this browser is the first the Admin is known in
         except ServiceError:
             # The Admin is made. Logging in right away was refused (wrong tries from this address
             # before there was a user): the login page says why.
             return RedirectResponse("/login", 303)
         response = RedirectResponse(_landing(made.user), 303)
-        _start_login(request, response, token)
+        _start_login(request, response, token, made)
         return response
 
     @app.get("/login", response_class=HTMLResponse)
@@ -310,7 +326,13 @@ def create_app(
     ) -> Response:
         _checked_before_login(request, csrf)
         try:
-            token, login = users.log_in(name, password, request.headers.get("User-Agent"), _address(request))
+            token, login = users.log_in(
+                name,
+                password,
+                request.headers.get("User-Agent"),
+                _address(request),
+                browser=request.cookies.get(BROWSER_COOKIE),
+            )
         except ServiceError as error:
             # In the web server's log, where guessing shows. A name that isn't a user's isn't written
             # there: it may be a password typed into the wrong field.
@@ -320,7 +342,7 @@ def create_app(
             kept = _safe(next, None, "")
             return _form_page(request, "login.html", 401, next=kept, name=name[:NAME_MAX], error=str(error))
         response = RedirectResponse(_safe(next, login.user), 303)
-        _start_login(request, response, token)
+        _start_login(request, response, token, login)
         return response
 
     @app.post("/logout")

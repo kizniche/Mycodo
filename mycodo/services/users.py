@@ -24,7 +24,7 @@ from argon2.exceptions import InvalidHashError, VerificationError
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from mycodo.db import Database, Login, LoginPlace, Role, User
+from mycodo.db import Database, KnownBrowser, Login, Role, User
 from mycodo.db.base import utcnow
 from mycodo.services.devices import NotAllowed, NotFound, ServiceError
 
@@ -32,11 +32,12 @@ from mycodo.services.devices import NotAllowed, NotFound, ServiceError
 LOGIN_LIFETIME = timedelta(days=30)
 # A login's "last used" is written at most this often, not with every page
 SEEN_EVERY = timedelta(minutes=1)
-# Wrong passwords allowed within the time below: from one place, whatever the names, and for one name
-# from all the places its user isn't known at taken together (see UserService.log_in)
+# Wrong passwords allowed within the time below: from one browser the user is known in, and otherwise
+# from one place whatever the names, and for one name from everywhere taken together (see UserService.log_in)
 TRIES, TRIES_WITHIN = 5, 300.0
-# The places a user has logged in from that are remembered, the newest first
-PLACES_KEPT = 20
+# The browsers a user has logged in from that are remembered, the newest first
+BROWSERS_KEPT = 20
+_BROWSER_TOKEN = re.compile(r"[A-Za-z0-9_-]{32,128}")
 PASSWORD_MIN, PASSWORD_MAX = 8, 1024
 # A user's name is at most this long: a longer one isn't looked for, or kept by the count of tries
 NAME_MAX = 64
@@ -114,6 +115,8 @@ class LoginInfo:
     address: str | None
     # Its time was moved forward by this request: the browser's cookie has to last as long
     renewed: bool = False
+    # After a right password: the token the browser keeps to be known by the next time it logs in
+    browser_token: str | None = None
 
 
 class _Unset(Enum):
@@ -286,9 +289,9 @@ class UserService:
         with self._database.write() as session:
             user = self._user(session, user_id)
             user.password_hash = hashed
-            # Whoever had the old password may have logged in from somewhere: no place counts as the user's
-            # own until the new password was typed there
-            session.execute(delete(LoginPlace).where(LoginPlace.user_id == user.id))
+            # Whoever had the old password may have logged in from a browser of their own: none counts as
+            # the user's until the new password was typed in it
+            session.execute(delete(KnownBrowser).where(KnownBrowser.user_id == user.id))
             self._end_logins(session, user.id, keep_login)
 
     def delete(self, user_id: str) -> None:
@@ -301,21 +304,31 @@ class UserService:
     # Logins
 
     def log_in(
-        self, name: str, password: str, user_agent: str | None = None, address: str | None = None
+        self,
+        name: str,
+        password: str,
+        user_agent: str | None = None,
+        address: str | None = None,
+        browser: str | None = None,
     ) -> tuple[str, LoginInfo]:
         """Check a name and password. Returns the token for the browser's cookie, and the login.
 
         Raises WrongLogin, TooManyTries, or TooBusy when more passwords are being checked than Mycodo
         checks at once.
 
-        Wrong passwords are counted two ways, and either count refuses more tries for a while:
+        :param browser: the token the browser kept from an earlier login, if it sent one. The login
+            that's returned has the one to keep from now on.
+
+        A browser the user has logged in from with the right password is known: its tries are counted
+        for itself alone. Every other try is a stranger's, and wrong passwords are counted two ways,
+        either of which refuses more tries for a while:
 
         - **By place:** the address a try comes from (for IPv6, its network), whatever the names tried.
-        - **By name, for strangers:** all tries for one name from places where its user has never logged
-          in, taken together. So a name can't be guessed at faster by coming from many addresses.
+        - **By name:** all strangers' tries for one name taken together, wherever they come from. So a
+          name can't be guessed at faster by coming from many addresses.
 
-        A place the user has logged in from with the right password is theirs: tries from there are
-        only counted by place. Nobody else can keep a user out there by guessing at their name.
+        Strangers can so stop each other, and never a browser the user is known in: nobody else can
+        keep a user out there, and nobody gets more guesses at a name than its strangers' count.
         """
         name = name.strip().lower()
         place = _place(address)
@@ -326,30 +339,38 @@ class UserService:
             if wait > 0:
                 raise TooManyTries(wait)
             raise WrongLogin
+        if browser is not None and not _BROWSER_TOKEN.fullmatch(browser):
+            browser = None
         with self._database.read() as session:
             user = session.scalars(select(User).where(User.name == name)).one_or_none()
             hashed = user.password_hash if user is not None else self._no_user
-            known = user is not None and place is not None and session.get(LoginPlace, (user.id, place)) is not None
-        by_name = [] if known else [f"strangers:{name}"]
+            known = (
+                user is not None
+                and browser is not None
+                and session.get(KnownBrowser, (user.id, _hash(browser))) is not None
+            )
+        counted = [f"browser:{_hash(browser or '')[:24]}|{name}"] if known else [*by_place, f"strangers:{name}"]
         # Counted before the password is checked: many tries at the same moment count like many in a row
-        wait = self._tries.start(by_place + by_name)
+        wait = self._tries.start(counted)
         if wait > 0:
             raise TooManyTries(wait)
         # A password longer than any that can be set isn't hashed: it can't be right, and hashing costs
         right = len(password) <= PASSWORD_MAX and self._right(hashed, password)
         if user is None or not right:
             raise WrongLogin(known_name=user is not None)
-        self._tries.right(cleared=by_name, forgiven=by_place)
+        # The count for the name, or for the browser, starts again; a place isn't held to a right password
+        self._tries.right(cleared=[key for key in counted if key not in by_place], forgiven=by_place)
         # Hashed with settings from an older version: brought up to date while the password is at hand
         newer = self._hashed(password, check=False) if self._hasher.check_needs_rehash(hashed) else None
         token = secrets.token_urlsafe(32)
+        # The browser is known from now on: by the token it sent, or by a new one
+        browser = browser or secrets.token_urlsafe(32)
         now = utcnow()
         with self._database.write() as session:
             user = self._user(session, user.id)
             if newer is not None and user.password_hash == hashed:
                 user.password_hash = newer
-            if place is not None:
-                self._remember_place(session, user.id, place, now)
+            self._remember_browser(session, user.id, browser, now)
             session.execute(delete(Login).where(Login.expires_at <= now))
             login = Login(
                 user=user,
@@ -363,7 +384,7 @@ class UserService:
             )
             session.add(login)
             session.flush()
-            return token, _login_info(login)
+            return token, replace(_login_info(login), browser_token=browser)
 
     def login(self, token: str | None) -> LoginInfo | None:
         """The login a cookie's token belongs to, or None when there is none or it has run out."""
@@ -415,16 +436,16 @@ class UserService:
         return _user_info(user)
 
     @staticmethod
-    def _remember_place(session: Session, user_id: str, place: str, now: datetime) -> None:
-        """The user logged in from here with the right password: it's one of their places, the newest."""
-        known = session.get(LoginPlace, (user_id, place))
+    def _remember_browser(session: Session, user_id: str, token: str, now: datetime) -> None:
+        """The user logged in from this browser with the right password: it's one of theirs, the newest."""
+        known = session.get(KnownBrowser, (user_id, _hash(token)))
         if known is None:
-            session.add(LoginPlace(user_id=user_id, address=place, last_login_at=now))
+            session.add(KnownBrowser(user_id=user_id, token_hash=_hash(token), last_login_at=now))
         else:
             known.last_login_at = now
         session.flush()
-        older = select(LoginPlace).where(LoginPlace.user_id == user_id).order_by(LoginPlace.last_login_at.desc())
-        for forgotten in session.scalars(older.offset(PLACES_KEPT)).all():
+        kept = select(KnownBrowser).where(KnownBrowser.user_id == user_id).order_by(KnownBrowser.last_login_at.desc())
+        for forgotten in session.scalars(kept.offset(BROWSERS_KEPT)).all():
             session.delete(forgotten)
 
     @staticmethod
@@ -505,7 +526,7 @@ class UserService:
 
 
 def _place(address: str | None) -> str | None:
-    """Where a login comes from, for counting tries and for knowing a user's own places.
+    """Where a try comes from, for counting strangers' tries.
 
     An IPv4 address is one place. An IPv6 address is its network of 2^64 addresses: that many
     belong to one household, or one machine, which could otherwise come from a new one every try.

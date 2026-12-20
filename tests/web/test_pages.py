@@ -397,3 +397,29 @@ def test_the_newest_values_are_asked_for_in_parts(tmp_path, caplog):
     assert asked == [line_module.LATEST_AT_ONCE, line_module.LATEST_AT_ONCE, 50]
     assert len(found) == 250 and "m0" in found and "m200" not in found and "m449" in found
     assert caplog.messages == ["The daemon didn't give the newest values: The daemon answered 400"]
+
+
+def test_a_browser_keeps_a_token_of_its_own_to_be_known_by(client):
+    set_up(client)
+    # Set with the first login, the one the first page does: kept for more than a year, never read by a
+    # script, and only sent to the login
+    cookies = {cookie.name: cookie for cookie in client.cookies.jar}
+    kept = cookies["mycodo_browser"]
+    assert kept.path == "/login" and len(kept.value) >= 32
+    client.post("/logout", data={"csrf": token(client.get("/system"))})
+    # Logging out doesn't take it away
+    assert "mycodo_browser" in {cookie.name for cookie in client.cookies.jar}
+    # Someone else uses up the tries strangers have at the name
+    stranger = Browser(client.app)
+    page = stranger.get("/login")
+    form = {"name": "kyle", "password": "a guess", "csrf": token(page)}
+    assert [stranger.post("/login", data=form).status_code for _ in range(6)] == [401] * 6
+    assert "Too many wrong passwords" in stranger.post("/login", data=form | {"password": "correct horse"}).text
+    stranger.close()
+    # The browser the user is known in still gets in
+    page = client.get("/login")
+    done = client.post("/login", data={"name": "kyle", "password": "correct horse", "csrf": token(page)})
+    assert done.status_code == 303
+    cookie = [line for line in done.headers.get_list("set-cookie") if line.startswith("mycodo_browser=")][0].lower()
+    assert "httponly" in cookie and "samesite=strict" in cookie and "path=/login" in cookie
+    assert "max-age=34560000" in cookie and kept.value.lower() in cookie

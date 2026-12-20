@@ -10,6 +10,8 @@ whatever else nginx serves.
 """
 
 import contextlib
+import hashlib
+import os
 import re
 import time
 from collections.abc import Callable
@@ -24,6 +26,7 @@ from mycodo.admin.system import (
     DATA,
     MYCODO_8,
     NGINX,
+    NGINX_DEFAULT_OFF,
     USER,
     WEB_SOCKET,
     WEB_SOCKET_UNIT,
@@ -37,6 +40,9 @@ Say = Callable[[str], None]
 # Tried in this order when nothing says which ports to use: a pair is taken when both are free
 PORTS = ((80, 443), (8080, 8443))
 SITE = "mycodo"
+# The site nginx is installed with on Debian: a page that says "Welcome to nginx", and the one that
+# answers on port 80 for every name until it's turned off
+DEFAULT_SITE = "/etc/nginx/sites-available/default"
 # The group nginx runs in where its own settings don't say
 NGINX_GROUP = "www-data"
 # Seconds nginx gets to serve the site after it's told to
@@ -284,6 +290,9 @@ def set_up_site(system: System, http: int, https: int, check: bool, say: Say) ->
     A site nginx refuses, or that doesn't answer afterwards, is taken out again: nginx is left
     serving what it served before.
 
+    On port 80, the site nginx was installed with is turned off when it's still as Debian installed it:
+    it would answer there in place of Mycodo's. One that someone changed is theirs, and is left.
+
     :param check: ask the web interface through nginx afterwards. Not when it isn't started.
     """
     certificate(system, say)
@@ -293,7 +302,8 @@ def set_up_site(system: System, http: int, https: int, check: bool, say: Say) ->
     linked = link is None or link.is_symlink()
     active = system.run(["systemctl", "is-active", "--quiet", "nginx"], check=False).ok
     at_boot = system.run(["systemctl", "is-enabled", "--quiet", "nginx"], check=False).ok
-    if before == text and linked and active:
+    stock = _stock_default_site(system) if http == 80 else None
+    if before == text and linked and active and stock is None:
         if check:
             _answers(system, https, say)
         return
@@ -303,6 +313,18 @@ def set_up_site(system: System, http: int, https: int, check: bool, say: Say) ->
     if link is not None and not link.is_symlink():
         link.unlink(missing_ok=True)
         link.symlink_to(f"/{file.relative_to(system.root).as_posix()}")
+    if stock is not None:
+        say(
+            'Turning off the site nginx was installed with (its "Welcome to nginx" page), so port 80 goes to '
+            f"Mycodo. Its file stays: {DEFAULT_SITE}"
+        )
+        stock.unlink()
+        system.path(NGINX_DEFAULT_OFF).write_text("Turned off by mycodo-admin install.\n", encoding="utf-8")
+    elif http == 80 and _has_default_site(system):
+        say(
+            "nginx has a default site of its own on port 80, which isn't the one it was installed with, so it's "
+            "left as it is: it may answer there in place of Mycodo. Mycodo is on https."
+        )
     told = False
     try:
         tested = system.run(["nginx", "-t"], check=False)
@@ -318,6 +340,8 @@ def set_up_site(system: System, http: int, https: int, check: bool, say: Say) ->
             _answers(system, https, say)
     except BaseException:
         _take_out(system, file, link, before, linked)
+        if stock is not None:
+            _default_site_on_again(system)
         if told and active:
             # It has the site that's gone again: back to what it served before
             system.run(["systemctl", "reload", "nginx"], check=False)
@@ -351,6 +375,50 @@ def _take_out(system: System, file: Path, link: Path | None, before: str | None,
             link.unlink(missing_ok=True)
 
 
+def _has_default_site(system: System) -> bool:
+    link = system.path(NGINX) / "sites-enabled" / "default"
+    return link.is_symlink() or link.exists()
+
+
+def _stock_default_site(system: System) -> Path | None:
+    """The link that turns on the site nginx was installed with, when that site is still exactly the
+    file its package installed. None for one that was changed, or that isn't Debian's."""
+    link = system.path(NGINX) / "sites-enabled" / "default"
+    file = system.path(DEFAULT_SITE)
+    if not link.is_symlink() or not file.is_file():
+        return None
+    if os.readlink(link) not in (DEFAULT_SITE, "../sites-available/default"):
+        # A link to something else (Mycodo 8 puts its own site there)
+        return None
+    if system.which("dpkg-query") is None:
+        return None
+    # The package knows what it installed: each of its settings files with its checksum
+    listed = system.run(["dpkg-query", "-W", "-f=${Conffiles}\\n", "nginx-common", "nginx"], check=False).out
+    installed = re.search(rf"^\s*{re.escape(DEFAULT_SITE)}\s+([0-9a-f]{{32}})\b", listed, re.MULTILINE)
+    if installed is None:
+        return None
+    try:
+        # Not for security: it's the checksum the package keeps
+        now = hashlib.md5(file.read_bytes(), usedforsecurity=False).hexdigest()
+    except OSError:
+        return None
+    return link if now == installed.group(1) else None
+
+
+def _default_site_on_again(system: System) -> bool:
+    """Turn the site nginx was installed with on again, when it was Mycodo that turned it off."""
+    marker = system.path(NGINX_DEFAULT_OFF)
+    if not marker.exists():
+        return False
+    link = system.path(NGINX) / "sites-enabled" / "default"
+    with contextlib.suppress(OSError):
+        if not link.is_symlink() and not link.exists() and system.path(DEFAULT_SITE).is_file():
+            link.symlink_to(DEFAULT_SITE)
+        marker.unlink()
+        return True
+    return False
+
+
 def remove_site(system: System, say: Say) -> None:
     """Take Mycodo's site out of nginx, when it's there."""
     nginx = system.path(NGINX)
@@ -359,6 +427,9 @@ def remove_site(system: System, say: Say) -> None:
         if file.is_symlink() or file.exists():
             file.unlink()
             found = True
+    if _default_site_on_again(system):
+        say("Turning the site nginx was installed with on again")
+        found = True
     if found:
         say("Removing nginx's site for the web interface")
         if system.run(["systemctl", "is-active", "--quiet", "nginx"], check=False).ok:

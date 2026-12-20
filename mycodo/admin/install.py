@@ -306,12 +306,18 @@ def _user(system: System, say: Say) -> None:
         say(f"Adding the {USER} user to the groups that reach hardware: {', '.join(wanted)}")
         system.run(["usermod", "--append", "--groups", ",".join(wanted), USER])
     broad = [group for group in BROAD_GROUPS if group in has]
-    if broad:
-        # Mycodo 8 made the user this way. It's left as it is, since Mycodo 8 may count on it.
+    if broad and system.path(MYCODO_8).exists():
+        # Mycodo 8 made the user this way and runs as it: left as it is while Mycodo 8 is here
         say(
-            f"Note: the {USER} user is also in the groups {', '.join(broad)}, as Mycodo 8 set it up. "
-            "Modules can read more of the system through them than they need."
+            f"Note: the {USER} user is also in the groups {', '.join(broad)}, as Mycodo 8 set it up and may need. "
+            "Modules can read more of the system through them than they need. They're taken away when Mycodo "
+            "is installed where Mycodo 8 isn't."
         )
+    elif broad:
+        # Left from a Mycodo 8 that's gone: the user has what it needs to reach hardware, and no more
+        say(f"Taking the {USER} user out of groups it doesn't need: {', '.join(broad)}")
+        for group in broad:
+            system.run(["gpasswd", "--delete", USER, group])
 
 
 def _build_release(system: System, source: Path, uv: str, say: Say) -> Path:

@@ -43,6 +43,8 @@ WEB_SOCKET = "/run/mycodo-web/web.sock"
 CERTIFICATE = "/etc/mycodo/ssl/cert.pem"
 CERTIFICATE_KEY = "/etc/mycodo/ssl/key.pem"
 NGINX = "/etc/nginx"
+# There while nginx's own first site is turned off for Mycodo's, so uninstalling turns it on again
+NGINX_DEFAULT_OFF = "/etc/mycodo/nginx-default-site-off"
 ADMIN_LINK = "/usr/local/bin/mycodo-admin"
 # Where Mycodo 8 is, on a system that has it
 MYCODO_8 = "/opt/Mycodo"

@@ -746,3 +746,23 @@ def test_a_modules_own_period_is_held_to_the_shortest_there_is(devices, registry
     quick = SENSOR.replace('"id": "test_sensor"', '"id": "quick_sensor", "period": 0.01')
     assert registry.add_file(write_module(quick, "quick.py")) is not None, registry.problems
     assert devices.add("input", "quick_sensor").period == 0.1
+
+
+def test_a_device_is_put_at_a_place_as_when_its_dropped_there(devices):
+    a, b, c, d = (devices.add("input", "test_sensor", name=name) for name in "ABCD")
+    tent = devices.add_group("input", "Tent")
+    devices.move(d.id, to=0)
+    assert order(devices) == [["D", "A", "B", "C"], ["Tent"]]
+    devices.move(d.id, to=2)
+    assert order(devices) == [["A", "B", "D", "C"], ["Tent"]]
+    # Past the end is the end
+    devices.move(a.id, to=99)
+    assert order(devices) == [["B", "D", "C", "A"], ["Tent"]]
+    # Into a group at a place there, and from it at a place among the ones in no group
+    devices.move(b.id, group_id=tent.id)
+    devices.move(c.id, group_id=tent.id, to=0)
+    devices.move(a.id, group_id=tent.id, to=1)
+    assert order(devices) == [["D"], ["Tent", "C", "A", "B"]]
+    devices.move(a.id, group_id=None, to=0)
+    assert order(devices) == [["A", "D"], ["Tent", "C", "B"]]
+    assert devices.get(a.id).updated_at == a.updated_at

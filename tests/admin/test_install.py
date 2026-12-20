@@ -574,15 +574,28 @@ def test_a_mistake_in_the_settings_file_is_said_in_a_line(system, ready):
 
 
 @linux
-def test_a_user_mycodo_8_made_is_used_and_what_it_can_reach_is_said(system, ready):
+def test_a_user_mycodo_8_made_is_used_and_has_only_the_groups_it_needs(system, ready):
     system.users["mycodo"] = {"mycodo", "root", "adm", "kmem", "dialout", "video", "i2c", "gpio"}
+    # Beside Mycodo 8, which runs as this user and may need them: left, and said
+    system.path("/opt/Mycodo").mkdir(parents=True)
     said = []
     install.install(system, install.Options(source=ready.source, uv=ready.uv, no_influxdb=True), said.append)
     assert not system.ran("useradd") and system.ran("usermod") == ["usermod --append --groups spi mycodo"]
-    assert (
-        "Note: the mycodo user is also in the groups root, adm, kmem, as Mycodo 8 set it up. "
-        "Modules can read more of the system through them than they need." in said
+    assert any(
+        line.startswith("Note: the mycodo user is also in the groups root, adm, kmem, as Mycodo 8 set it up")
+        for line in said
     )
+    assert {"root", "adm", "kmem"} <= system.users["mycodo"] and not system.ran("gpasswd")
+    # Mycodo 8 is gone: the user keeps what reaches hardware, and loses the rest
+    system.path("/opt/Mycodo").rmdir()
+    said.clear()
+    install.install(system, install.Options(source=ready.source, uv=ready.uv, no_influxdb=True), said.append)
+    assert "Taking the mycodo user out of groups it doesn't need: root, adm, kmem" in said
+    assert system.ran("gpasswd") == [f"gpasswd --delete mycodo {group}" for group in ("root", "adm", "kmem")]
+    assert system.users["mycodo"] == {"mycodo", "dialout", "video", "i2c", "gpio", "spi"}
+    # And the next install has nothing to take away
+    install.install(system, install.Options(source=ready.source, uv=ready.uv, no_influxdb=True), said.append)
+    assert len(system.ran("gpasswd")) == 3
 
 
 @linux
@@ -832,6 +845,89 @@ def test_the_web_interface_gets_the_webs_own_ports_unless_another_program_has_th
         "Port 80 is taken by apache2 and port 443 is taken by apache2: the web interface gets 8080 (http) and "
         "8443 (https). Others: --http-port and --https-port" in said
     )
+
+
+STOCK = "server {\n\tlisten 80 default_server;\n\troot /var/www/html;\n\tserver_name _;\n}\n"
+
+
+def nginx_as_installed(system, text=STOCK):
+    """nginx as Debian installs it: its own first site, turned on, and the package's record of that file."""
+    import hashlib
+
+    file = system.path("/etc/nginx/sites-available/default")
+    file.write_text(STOCK, encoding="utf-8")
+    link = system.path("/etc/nginx/sites-enabled/default")
+    link.symlink_to("/etc/nginx/sites-available/default")
+    recorded = hashlib.md5(STOCK.encode(), usedforsecurity=False).hexdigest()
+    system.answers["dpkg-query -W"] = Result(
+        1,
+        f" /etc/nginx/nginx.conf e5398edc0b51497dba606859fb13a86e\n /etc/nginx/sites-available/default {recorded}\n",
+        "dpkg-query: no packages found matching nginx\n",
+    )
+    file.write_text(text, encoding="utf-8")
+    system.taken_ports, system.port_holders = {80}, {80: "nginx"}
+    return file, link
+
+
+@linux
+def test_the_site_nginx_was_installed_with_is_turned_off_for_mycodos(system, ready):
+    file, link = nginx_as_installed(system)
+    said = []
+    install.install(system, options(ready), said.append)
+    # It would answer on port 80 in place of Mycodo. Its file stays, and nginx is told.
+    assert not link.is_symlink() and file.read_text(encoding="utf-8") == STOCK
+    assert any(line.startswith("Turning off the site nginx was installed with") for line in said)
+    assert web_settings(system) == {"http_port": 80, "https_port": 443}
+    assert system.ran("systemctl reload") == ["systemctl reload nginx"]
+    # The next install has nothing to do there
+    said.clear()
+    install.install(system, options(ready), said.append)
+    assert not any("nginx" in line for line in said) and system.ran("systemctl reload") == ["systemctl reload nginx"]
+    # Uninstalling leaves nginx as it was before Mycodo
+    install.uninstall(system, say=said.append)
+    assert os.readlink(link) == "/etc/nginx/sites-available/default"
+    assert "Turning the site nginx was installed with on again" in said
+    assert not system.path("/etc/nginx/sites-enabled/mycodo").is_symlink()
+    assert not system.path("/etc/mycodo/nginx-default-site-off").exists()
+
+
+@linux
+def test_a_default_site_that_isnt_nginxs_own_is_left(system, ready):
+    # Changed since it was installed: it's someone's own now
+    file, link = nginx_as_installed(system, text=STOCK + "# my own site\n")
+    said = []
+    install.install(system, options(ready), said.append)
+    assert link.is_symlink() and any("isn't the one it was installed with" in line for line in said)
+    assert not system.path("/etc/mycodo/nginx-default-site-off").exists()
+    install.uninstall(system, purge=True, say=quiet)
+    assert link.is_symlink()
+    # A link to another file, as Mycodo 8 makes it, and a system that can't say what was installed
+    file.write_text(STOCK, encoding="utf-8")
+    link.unlink()
+    link.symlink_to("/opt/Mycodo/install/mycodoflask_nginx.conf")
+    install.install(system, options(ready), quiet)
+    assert os.readlink(link) == "/opt/Mycodo/install/mycodoflask_nginx.conf"
+    install.uninstall(system, purge=True, say=quiet)
+    link.unlink()
+    link.symlink_to("/etc/nginx/sites-available/default")
+    system.programs.discard("dpkg-query")
+    install.install(system, options(ready), quiet)
+    assert link.is_symlink()
+    install.uninstall(system, purge=True, say=quiet)
+    # On other ports it isn't in Mycodo's way
+    system.programs.add("dpkg-query")
+    install.install(system, options(ready, http_port=8080, https_port=8443), quiet)
+    assert link.is_symlink()
+
+
+@linux
+def test_the_site_nginx_was_installed_with_is_on_again_when_mycodos_is_refused(system, ready):
+    file, link = nginx_as_installed(system)
+    system.answers["nginx -t"] = Result(1, "", "nginx: [emerg] something else is wrong\n")
+    with pytest.raises(AdminError, match="nginx refuses its settings"):
+        install.install(system, options(ready), quiet)
+    assert os.readlink(link) == "/etc/nginx/sites-available/default"
+    assert not system.path("/etc/mycodo/nginx-default-site-off").exists() and not site(system).exists()
 
 
 @linux

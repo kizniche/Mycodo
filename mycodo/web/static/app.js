@@ -30,6 +30,84 @@
     if (chosen.matches && chosen.matches("[data-submit-on-change]") && chosen.form) { chosen.form.requestSubmit(); }
   });
 
+  // Dragging something to its place in a list (the order of devices, and their groups). Markup says
+  // what can go where: an item (data-sort-item, with data-move: where to send its new place) is
+  // dragged by its handle (data-sort-handle) within and between the lists of its kind
+  // (data-sort-list). The arrows beside each do the same without a mouse.
+  var dragged = null;
+  function itemsOf(list, kind) {
+    return Array.prototype.filter.call(list.children, function (child) {
+      return child.getAttribute("data-sort-item") === kind;
+    });
+  }
+  document.addEventListener("pointerdown", function (event) {
+    var handle = event.target.closest && event.target.closest("[data-sort-handle]");
+    if (!handle || event.button > 0) { return; }
+    var item = handle.closest("[data-sort-item]");
+    if (!item) { return; }
+    var kind = item.getAttribute("data-sort-item");
+    dragged = { item: item, kind: kind, list: item.parentNode, at: itemsOf(item.parentNode, kind).indexOf(item) };
+    item.classList.add("dragging");
+    handle.setPointerCapture(event.pointerId);
+    event.preventDefault();
+  });
+  document.addEventListener("pointermove", function (event) {
+    if (!dragged) { return; }
+    var under = document.elementFromPoint(event.clientX, event.clientY);
+    if (!under || dragged.item.contains(under)) { return; }
+    var over = under.closest("[data-sort-item=\"" + dragged.kind + "\"]");
+    if (over) {
+      var box = over.getBoundingClientRect();
+      var after = event.clientY > box.top + box.height / 2;
+      over.parentNode.insertBefore(dragged.item, after ? over.nextSibling : over);
+      return;
+    }
+    // Over a list with nothing of its kind under the pointer: an empty group, or the head of one
+    var list = under.closest("[data-sort-list=\"" + dragged.kind + "\"]");
+    if (!list) {
+      var holder = under.closest("[data-sort-item], [data-sort-fixed]");
+      list = holder && holder.querySelector("[data-sort-list=\"" + dragged.kind + "\"]");
+    }
+    if (list && !list.contains(dragged.item) && !list.contains(under.closest("[data-sort-item]"))) {
+      list.insertBefore(dragged.item, list.firstChild);
+    }
+  });
+  function dropped() {
+    if (!dragged) { return; }
+    var moved = dragged;
+    dragged = null;
+    moved.item.classList.remove("dragging");
+    var list = moved.item.parentNode;
+    var to = itemsOf(list, moved.kind).indexOf(moved.item);
+    if (list === moved.list && to === moved.at) { return; }
+    var token = document.querySelector("input[name=csrf]");
+    var sent = new URLSearchParams();
+    sent.set("csrf", token ? token.value : "");
+    if (list.hasAttribute("data-group")) {
+      // A device: the group it was dropped in, and its place there
+      sent.set("group", list.getAttribute("data-group"));
+      sent.set("to", String(to));
+    } else {
+      sent.set("by", String(to - moved.at));
+    }
+    fetch(moved.item.getAttribute("data-move"), {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: sent.toString(),
+      credentials: "same-origin"
+    }).then(function (answer) {
+      if (!answer.ok) { throw new Error("refused"); }
+      return answer.text();
+    }).then(function (page) {
+      // The page as the server has it now: the arrows and the group choices fit the new order
+      var fresh = new DOMParser().parseFromString(page, "text/html").querySelector("main");
+      var shown = document.querySelector("main");
+      if (fresh && shown) { shown.innerHTML = fresh.innerHTML; }
+    }).catch(function () { window.location.reload(); });
+  }
+  document.addEventListener("pointerup", dropped);
+  document.addEventListener("pointercancel", dropped);
+
   // Times are sent in UTC, and shown in the time of whoever is looking.
   function localTimes(within) {
     within.querySelectorAll("time[datetime]").forEach(function (time) {

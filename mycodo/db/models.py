@@ -543,7 +543,7 @@ class User(Base):
     logins: Mapped[list["Login"]] = relationship(
         back_populates="user", cascade="all, delete-orphan", passive_deletes=True
     )
-    login_places: Mapped[list["LoginPlace"]] = relationship(
+    known_browsers: Mapped[list["KnownBrowser"]] = relationship(
         back_populates="user", cascade="all, delete-orphan", passive_deletes=True
     )
 
@@ -573,20 +573,22 @@ class Login(Base):
     user: Mapped[User] = relationship(back_populates="logins")
 
 
-class LoginPlace(Base):
-    """An address a user has logged in from with the right password.
+class KnownBrowser(Base):
+    """A browser a user has logged in from with the right password.
 
-    Wrong passwords for a user's name from other addresses stop more tries from other addresses.
-    They don't keep the user out where the user is known, so nobody else can lock a user out.
+    The browser keeps a random token in a cookie of its own, which stays when the user logs out.
+    Only the token's SHA-256 hash is stored. Wrong passwords from a browser that isn't known stop
+    more tries from browsers that aren't known. They don't keep a user out of a browser that is,
+    so nobody else can lock a user out.
     """
 
-    __tablename__ = "login_place"
+    __tablename__ = "known_browser"
 
     user_id: Mapped[str] = mapped_column(String(ID_LENGTH), ForeignKey("user.id", ondelete="CASCADE"), primary_key=True)
-    address: Mapped[str] = mapped_column(String(64), primary_key=True)
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
     last_login_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
-    user: Mapped[User] = relationship(back_populates="login_places")
+    user: Mapped[User] = relationship(back_populates="known_browsers")
 
 
 class ApiKey(Base):

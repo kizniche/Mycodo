@@ -342,10 +342,14 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
 
     def move_device(device_id: str, form: FormData) -> None:
         device = find(device_id)
+        # Dropped somewhere: the place it has there, counted from 0
+        to = _place_from(form)
         if "group" in form:
             # No group is a choice too: out of every group
             chosen = _text(form, "group")
-            devices.move(device.id, group_id=own_group(chosen) if chosen else None)
+            devices.move(device.id, group_id=own_group(chosen) if chosen else None, to=to)
+        elif to is not None:
+            devices.move(device.id, to=to)
         else:
             devices.move(device.id, by=_steps(form))
 
@@ -643,6 +647,13 @@ def _steps(form: FormData) -> int:
         return max(-1000, min(1000, int(_text(form, "by"))))
     except ValueError:
         return 0
+
+
+def _place_from(form: FormData) -> int | None:
+    try:
+        return max(0, min(100000, int(_text(form, "to")))) if "to" in form else None
+    except ValueError:
+        return None
 
 
 def _text(form: FormData, name: str) -> str:

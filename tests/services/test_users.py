@@ -8,7 +8,7 @@ import pytest
 from argon2 import PasswordHasher
 from sqlalchemy import select
 
-from mycodo.db import Login, LoginPlace, Permission, User
+from mycodo.db import KnownBrowser, Login, Permission, User
 from mycodo.services import NotAllowed, NotFound, ServiceError
 from mycodo.services import users as users_module
 from mycodo.services.users import TooBusy, TooManyTries, UserService, WrongLogin
@@ -364,10 +364,10 @@ def test_a_password_that_is_a_users_is_rehashed_whatever_the_rules_are_now(datab
     newer.log_in("kyle", "correct horse")
 
 
-def guess(users, name, address, password="a guess"):
+def guess(users, name, address, password="a guess", browser=None):
     """One try. Returns how it ended."""
     try:
-        users.log_in(name, password, address=address)
+        users.log_in(name, password, address=address, browser=browser)
     except WrongLogin:
         return "wrong"
     except TooManyTries:
@@ -375,62 +375,87 @@ def guess(users, name, address, password="a guess"):
     return "in"
 
 
-def test_nobody_else_can_lock_a_user_out_where_the_user_is_known(users, admin):
-    # Kyle has logged in at home: that place is his
-    users.log_in("kyle", "correct horse", address="192.0.2.10")
-    # Someone elsewhere guesses at his name until they're refused
+def test_nobody_else_can_lock_a_user_out_of_a_browser_the_user_is_known_in(users, admin):
+    # Kyle logs in: his browser keeps a token of its own from then on
+    _, login = users.log_in("kyle", "correct horse", address="192.0.2.10")
+    browser = login.browser_token
+    assert browser and len(browser) >= 32
+    # Someone else guesses at his name until they're refused: from elsewhere, and from his own address
     assert [guess(users, "kyle", "203.0.113.66") for _ in range(6)] == ["wrong"] * 5 + ["refused"]
-    # Kyle still gets in at home, and a typing mistake of his own there is only that
-    assert guess(users, "kyle", "192.0.2.10", "correct horse") == "in"
-    assert guess(users, "kyle", "192.0.2.10") == "wrong"
-    assert guess(users, "kyle", "192.0.2.10", "correct horse") == "in"
+    assert guess(users, "kyle", "192.0.2.10", "correct horse") == "refused"
+    # Kyle's browser still gets in, and a typing mistake of his own there is only that
+    assert guess(users, "kyle", "192.0.2.10", "correct horse", browser) == "in"
+    assert guess(users, "kyle", "192.0.2.10", browser=browser) == "wrong"
+    assert guess(users, "kyle", "192.0.2.10", "correct horse", browser) == "in"
+    # The same token is kept, so the browser's cookie stays the one it has
+    _, again = users.log_in("kyle", "correct horse", address="192.0.2.10", browser=browser)
+    assert again.browser_token == browser
 
 
 def test_coming_from_many_places_doesnt_buy_more_guesses_at_a_name(users, admin):
-    users.log_in("kyle", "correct horse", address="192.0.2.10")
-    # Five guesses in all for one name from places where its user isn't known, however many places
+    _, login = users.log_in("kyle", "correct horse", address="192.0.2.10")
+    # Five guesses in all at one name for everyone its user isn't known to, however many places they come from
     outcomes = [guess(users, "kyle", f"203.0.113.{number}") for number in range(1, 9)]
     assert outcomes == ["wrong"] * 5 + ["refused"] * 3
     # Also with the right password: knowing it isn't what's being checked while guessing is refused
     assert guess(users, "kyle", "203.0.113.200", "correct horse") == "refused"
-    # Kyle at a place that's new to him waits like any stranger while that goes on, and is in at home
-    assert guess(users, "kyle", "192.0.2.10", "correct horse") == "in"
+    # Being on the user's own network, or at the user's own address, makes nobody known
+    assert guess(users, "kyle", "192.0.2.10") == "refused"
+    # Neither does a token that's made up, or another user's
+    assert guess(users, "kyle", "192.0.2.10", browser="x" * 43) == "refused"
+    other = users.add("sam", "another password", role(users, "admin").id)
+    _, sams = users.log_in("sam", "another password", address="192.0.2.20")
+    assert guess(users, "kyle", "192.0.2.20", browser=sams.browser_token) == "refused"
+    assert other.name == "sam"
+    # Kyle's own browser is in all the while
+    assert guess(users, "kyle", "192.0.2.10", "correct horse", login.browser_token) == "in"
     # A name that isn't anyone's is counted the same way, so the answer doesn't say which names there are
     outcomes = [guess(users, "nobody", f"203.0.113.{number}") for number in range(11, 19)]
     assert outcomes == ["wrong"] * 5 + ["refused"] * 3
 
 
-def test_a_place_becomes_the_users_own_by_the_right_password_there(users, admin, database, monkeypatch):
+def test_a_known_browser_has_tries_of_its_own_and_no_more(users, admin, database, monkeypatch):
     now = [1000.0]
     monkeypatch.setattr(users_module.time, "monotonic", lambda: now[0])
-    # Four wrong tries at a new place, then the right password: in, and the place is Kyle's from now on
+    # Four wrong tries in a new browser, then the right password: in, and known from now on
     assert [guess(users, "kyle", "198.51.100.5") for _ in range(4)] == ["wrong"] * 4
-    assert guess(users, "kyle", "198.51.100.5", "correct horse") == "in"
+    _, login = users.log_in("kyle", "correct horse", address="198.51.100.5")
+    browser = login.browser_token
     with database.read() as session:
-        assert [place.address for place in session.scalars(select(LoginPlace))] == ["198.51.100.5"]
+        (kept,) = session.scalars(select(KnownBrowser)).all()
+        # Only the token's hash is stored
+        assert kept.token_hash != browser and len(kept.token_hash) == 64
     now[0] += 301
-    assert [guess(users, "kyle", "203.0.113.66") for _ in range(6)][-1] == "refused"
-    assert guess(users, "kyle", "198.51.100.5", "correct horse") == "in"
-    # A place is still limited in itself: whoever sits there has five tries, for any names
+    # Whoever sits at that browser has five tries, and then it waits too
+    tries = [guess(users, "kyle", "198.51.100.5", browser=browser) for _ in range(6)]
+    assert tries == ["wrong"] * 5 + ["refused"]
+    assert guess(users, "kyle", "198.51.100.5", "correct horse", browser) == "refused"
+    # That used up none of the strangers' tries, and they none of its
+    assert [guess(users, "kyle", "203.0.113.66") for _ in range(6)] == ["wrong"] * 5 + ["refused"]
     now[0] += 301
-    assert [guess(users, "kyle", "198.51.100.5") for _ in range(6)] == ["wrong"] * 5 + ["refused"]
-    assert guess(users, "kyle", "198.51.100.5", "correct horse") == "refused"
-    # A new password, and no place is the user's own until it was typed there: whoever had the old
-    # password may have logged in from somewhere
+    assert guess(users, "kyle", "198.51.100.5", "correct horse", browser) == "in"
+    # A new password, and no browser is the user's own until it was typed there: whoever had the old
+    # password may have logged in from a browser of theirs
     users.set_password(admin.id, "battery staple")
     with database.read() as session:
-        assert session.scalars(select(LoginPlace)).all() == []
+        assert session.scalars(select(KnownBrowser)).all() == []
+    assert [guess(users, "kyle", "203.0.113.66") for _ in range(5)] == ["wrong"] * 5
+    assert guess(users, "kyle", "198.51.100.5", "battery staple", browser) == "refused"
 
 
-def test_an_ipv6_network_is_one_place(users, admin):
+def test_an_ipv6_network_is_one_place_for_strangers(users, admin):
     # One machine has as many IPv6 addresses as it likes: five tries for the lot, whatever the names
     outcomes = [guess(users, f"name{number}", f"2001:db8:0:1::{number}") for number in range(1, 8)]
     assert outcomes == ["wrong"] * 5 + ["refused"] * 2
     assert guess(users, "name9", "2001:db8:0:2::1") == "wrong"
-    # And a user is known on their network, whichever of its addresses their computer has today
-    users.log_in("kyle", "correct horse", address="2001:db8:7:7::10")
-    assert [guess(users, "kyle", f"203.0.113.{number}") for number in range(1, 7)][-1] == "refused"
-    assert guess(users, "kyle", "2001:db8:7:7:aaaa:bbbb:cccc:dddd", "correct horse") == "in"
+    # A neighbour on the user's own network is a stranger like any other: they can't use up the tries
+    # of the user's browser, and get no more guesses than strangers have
+    _, login = users.log_in("kyle", "correct horse", address="2001:db8:7:7::10")
+    assert [guess(users, "kyle", f"2001:db8:7:7::{number}") for number in range(20, 27)] == ["wrong"] * 5 + [
+        "refused"
+    ] * 2
+    assert guess(users, "kyle", "192.0.2.77") == "refused"
+    assert guess(users, "kyle", "2001:db8:7:7::10", "correct horse", login.browser_token) == "in"
     # An IPv4 address written the IPv6 way is that IPv4 address
     assert users_module._place("::ffff:192.0.2.7") == users_module._place("192.0.2.7") == "192.0.2.7"
     assert users_module._place("2001:db8:7:7::10") == "2001:db8:7:7::/64"
@@ -439,16 +464,22 @@ def test_an_ipv6_network_is_one_place(users, admin):
     assert users_module._place("not-an-address") == "not-an-address"
 
 
-def test_only_the_newest_places_of_a_user_are_remembered(users, admin, database):
-    for number in range(users_module.PLACES_KEPT + 5):
-        users.log_in("kyle", "correct horse", address=f"198.51.100.{number}")
+def test_only_the_newest_browsers_of_a_user_are_remembered(users, admin, database):
+    tokens = []
+    for number in range(users_module.BROWSERS_KEPT + 5):
+        _, login = users.log_in("kyle", "correct horse", address=f"198.51.100.{number}")
+        tokens.append(login.browser_token)
     with database.read() as session:
-        places = {place.address for place in session.scalars(select(LoginPlace))}
-    assert len(places) == users_module.PLACES_KEPT
-    assert "198.51.100.0" not in places and f"198.51.100.{users_module.PLACES_KEPT + 4}" in places
+        assert len(session.scalars(select(KnownBrowser)).all()) == users_module.BROWSERS_KEPT
+    assert len(set(tokens)) == len(tokens)
+    # The oldest one is a stranger's browser again, the newest is known
+    for _ in range(5):
+        guess(users, "kyle", "203.0.113.66")
+    assert guess(users, "kyle", "198.51.100.0", "correct horse", tokens[0]) == "refused"
+    assert guess(users, "kyle", "198.51.100.1", "correct horse", tokens[-1]) == "in"
     # They go with the user
     other = users.add("sam", "another password", role(users, "admin").id)
     users.log_in("sam", "another password", address="192.0.2.1")
     users.delete(other.id)
     with database.read() as session:
-        assert all(place.user_id == admin.id for place in session.scalars(select(LoginPlace)))
+        assert all(kept.user_id == admin.id for kept in session.scalars(select(KnownBrowser)))

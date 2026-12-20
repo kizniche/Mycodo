@@ -374,13 +374,13 @@ def upgrade() -> None:
     op.create_index(op.f("ix_login_user_id"), "login", ["user_id"])
 
     op.create_table(
-        "login_place",
+        "known_browser",
         sa.Column("user_id", ID, nullable=False),
-        sa.Column("address", sa.String(64), nullable=False),
+        sa.Column("token_hash", sa.String(64), nullable=False),
         sa.Column("last_login_at", sa.DateTime(), nullable=False),
-        sa.PrimaryKeyConstraint("user_id", "address", name=op.f("pk_login_place")),
+        sa.PrimaryKeyConstraint("user_id", "token_hash", name=op.f("pk_known_browser")),
         sa.ForeignKeyConstraint(
-            ["user_id"], ["user.id"], name=op.f("fk_login_place_user_id_user"), ondelete="CASCADE"
+            ["user_id"], ["user.id"], name=op.f("fk_known_browser_user_id_user"), ondelete="CASCADE"
         ),
     )
 
