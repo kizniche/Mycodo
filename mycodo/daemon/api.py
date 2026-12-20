@@ -18,8 +18,10 @@ from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
 from mycodo.daemon.daemon import Daemon
+from mycodo.daemon.outputs import Refused
 from mycodo.daemon.runner import reason
 from mycodo.measurements.types import check_id
+from mycodo.module import ModuleError
 
 # Seconds between comment lines on an idle event stream, which keep the connection open
 KEEPALIVE = 15.0
@@ -68,6 +70,54 @@ def create_app(daemon: Daemon) -> Starlette:
             }
         )
 
+    async def channels(request: Request) -> Response:
+        """Every running Output's channels: what each is set to, since when, by what."""
+        return JSONResponse({"channels": [channel.as_dict() for channel in daemon.channel_states()]})
+
+    async def _asked(request: Request) -> dict[str, Any] | Response:
+        try:
+            asked = await request.json()
+        except ValueError:
+            return _error(400, "What was sent isn't JSON")
+        return asked if isinstance(asked, dict) else _error(400, "What was sent isn't an object")
+
+    async def _done(doing: Any) -> Response:
+        """A channel that was asked to change: what it is now, or why it isn't what was asked."""
+        try:
+            channel = await doing
+        except LookupError as error:
+            return _error(404, str(error))
+        except Refused as error:
+            # Not done, and nothing is wrong: it's held, or a limit isn't over
+            return _error(409, str(error))
+        except ModuleError as error:
+            return _error(400, str(error))
+        except Exception as error:
+            return _error(502, reason(error))
+        return JSONResponse(channel.as_dict())
+
+    async def switch(request: Request) -> Response:
+        asked = await _asked(request)
+        if isinstance(asked, Response):
+            return asked
+        return await _done(
+            daemon.switch(
+                request.path_params["channel_id"],
+                state=asked.get("state"),
+                amount=asked.get("amount"),
+                duration=asked.get("duration"),
+                by=str(asked.get("by", ""))[:200],
+            )
+        )
+
+    async def hold(request: Request) -> Response:
+        asked = await _asked(request)
+        if isinstance(asked, Response):
+            return asked
+        return await _done(
+            daemon.hold(request.path_params["channel_id"], asked.get("hold"), by=str(asked.get("by", ""))[:200])
+        )
+
     async def pins(request: Request) -> Response:
         """The system's pins, each with who has it now."""
         return JSONResponse(await run_in_threadpool(daemon.pin_states))
@@ -85,6 +135,9 @@ def create_app(daemon: Daemon) -> Starlette:
             Route("/devices/{device_id}/measure", measure, methods=["POST"]),
             Route("/measurements/latest", latest),
             Route("/pins", pins),
+            Route("/channels", channels),
+            Route("/channels/{channel_id}/set", switch, methods=["POST"]),
+            Route("/channels/{channel_id}/hold", hold, methods=["POST"]),
             Route("/events", events),
         ]
     )

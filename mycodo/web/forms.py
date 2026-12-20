@@ -127,6 +127,7 @@ def fields(
             try:
                 one.choices = _pins(option, value, pins, device_id)
                 board = pins.get("board") or {}
+                board.get("id")
             except (AttributeError, KeyError, TypeError, ValueError):
                 # Not the list it should be: the pin is typed, as when the daemon isn't running
                 one.choices, board = [], {}

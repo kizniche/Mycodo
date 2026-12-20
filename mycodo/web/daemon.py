@@ -17,6 +17,8 @@ import httpx
 logger = logging.getLogger("mycodo.web")
 # Measurements asked about in one request for their newest values
 LATEST_AT_ONCE = 200
+# Seconds a channel is given to be switched: a module's own limit, and a little more
+SWITCH_TIMEOUT = 20.0
 
 
 class DaemonDown(Exception):
@@ -27,7 +29,14 @@ class DaemonDown(Exception):
 
 
 class DaemonRefused(Exception):
-    """The daemon answered that it can't do what was asked, with the reason."""
+    """The daemon answered that it can't do what was asked, with the reason.
+
+    ``kept`` is true when nothing is wrong: a channel that's held, or whose limit isn't over yet.
+    """
+
+    def __init__(self, message: str, kept: bool = False) -> None:
+        super().__init__(message)
+        self.kept = kept
 
 
 class DaemonClient:
@@ -112,6 +121,37 @@ class DaemonClient:
         values: dict[str, float] = answer["values"]
         return values
 
+    async def channels(self) -> dict[str, dict[str, Any]]:
+        """What every running Output's channels are set to, by channel ID. Empty when the daemon isn't running."""
+        try:
+            found: dict[str, Any] = await self._get("/channels")
+        except (DaemonDown, DaemonRefused):
+            return {}
+        return {str(one["channel"]): one for one in found.get("channels", [])}
+
+    async def switch(
+        self,
+        channel_id: str,
+        state: str | None = None,
+        amount: float | None = None,
+        duration: float | None = None,
+        by: str = "",
+    ) -> dict[str, Any]:
+        """Set an Output's channel. Returns what it is now. Raises DaemonDown, or DaemonRefused with why
+        it wasn't switched: its ``kept`` is true when nothing is wrong (a hold, a limit)."""
+        asked = {"state": state, "amount": amount, "duration": duration, "by": by}
+        answer: dict[str, Any] = await self._send(
+            "POST", f"/channels/{channel_id}/set", json=asked, timeout=SWITCH_TIMEOUT
+        )
+        return answer
+
+    async def hold(self, channel_id: str, hold: str | None, by: str = "") -> dict[str, Any]:
+        """Keep a channel off or on until it's released (None). Raises as switch() does."""
+        answer: dict[str, Any] = await self._send(
+            "POST", f"/channels/{channel_id}/hold", json={"hold": hold, "by": by}, timeout=SWITCH_TIMEOUT
+        )
+        return answer
+
     async def events(self) -> AsyncIterator[dict[str, Any]]:
         """What happens in the daemon, as it happens: new values, and devices starting, failing and stopping.
 
@@ -138,5 +178,8 @@ class DaemonClient:
         except ValueError:
             answer = {}
         if response.status_code >= 400:
-            raise DaemonRefused(str(answer.get("error") or f"The daemon answered {response.status_code}"))
+            raise DaemonRefused(
+                str(answer.get("error") or f"The daemon answered {response.status_code}"),
+                kept=response.status_code == 409,
+            )
         return answer

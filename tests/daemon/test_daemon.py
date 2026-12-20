@@ -80,10 +80,10 @@ async def test_what_cant_be_run_says_why_without_stopping_the_rest(daemon, devic
         session.get(Device, gone.id).module = "removed_module"
     await daemon.start()
     await eventually(lambda: daemon.status_of(probe.id).state == "running")
-    assert daemon.status_of(relay.id).message == "Devices of kind output aren't run by this version of Mycodo yet"
+    await eventually(lambda: daemon.status_of(relay.id).state == "running")
     assert "saved options don't fit the module" in daemon.status_of(stale.id).message
     assert daemon.status_of(gone.id).message == "The module removed_module isn't installed"
-    assert daemon.status()["devices"] == {"error": 3, "running": 1}
+    assert daemon.status()["devices"] == {"error": 2, "running": 2}
 
 
 async def test_a_change_is_taken_up_when_the_daemon_is_told(daemon, devices):

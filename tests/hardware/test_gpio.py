@@ -481,3 +481,56 @@ def test_pwm_on_a_system_no_board_file_describes(tmp_path):
     pins = Pins(None, PlayedChips(two), sys=tmp_path / "sys", root=tmp_path)
     with pytest.raises(PwmNotSetUp):
         pins.pwm("PIN_5", FAN)
+
+
+def test_a_pin_let_go_of_under_a_wait_ends_the_wait_with_nothing(pins, chips, monkeypatch):
+    monkeypatch.setattr(gpio, "EDGE_WAIT", 0.01)
+    switch = pins.input("GPIO6", HEATER, edges=True)
+    line = chips.requests[0][3]
+
+    class RequestReleasedError(Exception):
+        """What libgpiod raises for a line that was released under a call."""
+
+    def released(timeout):
+        switch.close()
+        raise RequestReleasedError("GPIO lines have been released")
+
+    line.edges = released
+    assert switch.edges() == []
+    # Not let go of by the module, it's said in the handle's own words, as an error a module can catch
+    other = pins.input("GPIO5", HEATER, edges=True)
+    chips.requests[1][3].edges = lambda timeout: (_ for _ in ()).throw(RequestReleasedError("released"))
+    with pytest.raises(PinError, match="GPIO5 was let go of"):
+        other.edges(0)
+    chips.requests[1][3].get = lambda: (_ for _ in ()).throw(RequestReleasedError("released"))
+    with pytest.raises(PinError, match="GPIO5 was let go of"):
+        other.read()
+
+
+def test_a_wait_for_edges_isnt_for_the_daemons_loop(pins, chips):
+    on_the_loop = [True]
+    switch = pins.input("GPIO6", HEATER, edges=True, on_the_loop=lambda: on_the_loop[0])
+    for timeout in (None, 0.5):
+        with pytest.raises(PinError, match="edges\\(\\) with a wait is for a plain def method"):
+            switch.edges(timeout)
+    # What's there already is given without a wait
+    chips.requests[0][3].played = [(True, 1_000_000_000, 1)]
+    assert [edge.count for edge in switch.edges(0)] == [1]
+    on_the_loop[0] = False
+    assert switch.edges(0.01) == []
+
+
+def test_a_software_pwm_on_another_chips_line_isnt_this_boards(tmp_path):
+    pins = Pins(CM4, PlayedChips(), sys=tmp_path / "sys", root=tmp_path)
+    node = tmp_path / CM4.gpio_node
+    node.mkdir(parents=True)
+    (node / "phandle").write_bytes(words(7))
+    # Line 26 of an expander, and line 5 of the board's own chip
+    pwm_chip(tmp_path, 1, "pwm-gpio", gpios=(11, 26, 0))
+    mine = pwm_chip(tmp_path, 2, "pwm-gpio", gpios=(7, 5, 0))
+    assert find_pwm(CM4.pin("GPIO26"), CM4, tmp_path / "sys", tmp_path) is None
+    assert find_pwm(CM4.pin("GPIO5"), CM4, tmp_path / "sys", tmp_path) == (mine, 0, "software")
+    fan = pins.pwm("GPIO5", FAN)
+    for frequency in ("100", True):
+        with pytest.raises(PinError, match="A frequency is a number of cycles per second"):
+            fan.set(50, frequency)

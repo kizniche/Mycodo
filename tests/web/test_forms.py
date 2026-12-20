@@ -265,6 +265,8 @@ def test_a_pin_is_chosen_from_the_boards_with_who_has_each():
         {"board": {}, "pins": [{"header": 11}]},
         {"board": {}, "pins": [17]},
         {"pins": None},
+        {"board": "cm4", "pins": [{"name": "GPIO17"}]},
+        {"board": ["cm4"], "pins": [{"name": "GPIO17"}]},
     ):
         (field,) = forms.fields(options[:1], {"pin": "GPIO17"}, pins=odd)
         assert field.value == "GPIO17" and field.note == "", odd

@@ -164,7 +164,8 @@ def test_the_registry_has_the_modules_that_come_with_mycodo():
     assert registry.problems == {}
     cpu_load = registry.get("input", "system_cpu_load")
     assert (cpu_load.source, cpu_load.name) == ("builtin", "CPU load")
-    assert cpu_load in registry.all("input") and registry.all("output") == []
+    assert cpu_load in registry.all("input")
+    assert [module.id for module in registry.all("output")] == ["gpio_on_off", "gpio_pwm"]
 
 
 def test_the_registry_loads_a_folder_and_keeps_what_is_wrong_with_the_rest(write_module, tmp_path):

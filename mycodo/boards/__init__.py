@@ -62,6 +62,9 @@ class Board:
     # The hardware PWM's address, as its device tree node's reg begins: a system can have a second
     # controller of the same kind
     pwm_reg: int | None = None
+    # The GPIO chip's device tree node, from the system's root: a software PWM that names another
+    # chip's line isn't one of this board's pins
+    gpio_node: str | None = None
     # False for a board file written from documentation, that nobody has run Mycodo on
     tested: bool = True
 
@@ -137,6 +140,7 @@ def _load(file: Path) -> Board:
             pwm_compatible=pwm.get("compatible"),
             pwm_routed=pwm.get("routed"),
             pwm_reg=pwm.get("reg"),
+            gpio_node=data.get("gpio_node"),
             tested=data.get("tested", True),
         )
     except (KeyError, TypeError) as error:

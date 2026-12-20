@@ -2,6 +2,8 @@
 name = "Raspberry Pi Compute Module 4"
 compatible = ["raspberrypi,4-compute-module"]
 gpio_chip = "pinctrl-bcm2711"
+# The chip's node in the device tree, by which a software PWM says whose line it is on
+gpio_node = "proc/device-tree/soc/gpio@7e200000"
 pins = "raspberry_pi_40pin"
 tested = true
 

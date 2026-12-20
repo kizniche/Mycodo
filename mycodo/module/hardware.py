@@ -53,8 +53,9 @@ class PwmNotSetUp(PinError):
         """
         if line is None:
             said = (
-                f"PWM isn't set up for {pin}. Mycodo has no description of this board, so it can't say how: "
-                "the system needs a PWM device for that line (the kernel's pwm-gpio does it on any pin)"
+                f"No PWM was found for {pin}. Mycodo has no description of this board, so it can't say how to "
+                "set it up: the system needs a PWM device for that line (the kernel's pwm-gpio does it on any "
+                "pin). Where the system has several GPIO chips, Mycodo can't tell which one such a device is on"
             )
         else:
             said = (

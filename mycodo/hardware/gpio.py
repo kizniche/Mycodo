@@ -171,14 +171,16 @@ class LinuxChips:
         import gpiod
         from gpiod.line import Direction, Value
 
-        with gpiod.Chip(str(path)) as chip:
-            if chip.get_line_info(offset).direction != Direction.OUTPUT:
-                return False
         # Looked at as it is: its direction and level aren't changed by this
         looked = gpiod.request_lines(
             str(path), consumer=CONSUMER, config={offset: gpiod.LineSettings(active_low=active_low)}
         )
         try:
+            # Its direction is read while it's held: before that the kernel's list says what the line
+            # was when it was last asked for, and a pin changed by another program isn't that
+            with gpiod.Chip(str(path)) as chip:
+                if chip.get_line_info(offset).direction != Direction.OUTPUT:
+                    return False
             return bool(looked.get_value(offset) == Value.ACTIVE)
         finally:
             looked.release()
@@ -297,9 +299,10 @@ class InputPin(_Handle):
         close: Callable[[], None],
         watched: bool = False,
         stopping: Callable[[], bool] | None = None,
+        on_the_loop: Callable[[], bool] | None = None,
     ) -> None:
         super().__init__(name, close)
-        self._line, self._watched, self._stopping = line, watched, stopping
+        self._line, self._watched, self._stopping, self._on_the_loop = line, watched, stopping, on_the_loop
 
     def read(self) -> bool:
         self._open()
@@ -314,12 +317,23 @@ class InputPin(_Handle):
         self._open()
         if not self._watched:
             raise PinError(f"{self.name} wasn't asked for with edges=True, so its edges aren't kept")
+        if (timeout is None or timeout > 0) and self._on_the_loop is not None and self._on_the_loop():
+            raise PinError(
+                "edges() with a wait is for a plain def method: it would hold up every other device from an "
+                "async def one. There: edges(0), and await asyncio.sleep() between"
+            )
         until = None if timeout is None else time.monotonic() + max(0.0, timeout)
         while True:
             # In pieces, so a wait for a switch nobody presses ends when the device is stopped
             piece = EDGE_WAIT if until is None else min(EDGE_WAIT, max(0.0, until - time.monotonic()))
-            with _said(self.name):
-                found = self._line.edges(piece)
+            try:
+                with _said(self.name):
+                    found = self._line.edges(piece)
+            except PinError:
+                if self._closed:
+                    # Let go of while it waited: there's nothing more to wait for
+                    return []
+                raise
             if found:
                 return [Edge(rising, nanoseconds / 1e9, count) for rising, nanoseconds, count in found]
             if self._closed or (self._stopping is not None and self._stopping()):
@@ -349,6 +363,8 @@ class PwmPin(_Handle):
         if isinstance(duty, bool) or not isinstance(duty, int | float) or not 0 <= duty <= 100:
             raise PinError(f"A duty cycle is from 0 to 100, not {duty}")
         frequency = frequency if frequency is not None else self.frequency
+        if isinstance(frequency, bool) or not isinstance(frequency, int | float):
+            raise PinError(f"A frequency is a number of cycles per second, not {frequency!r}")
         if not frequency or not math.isfinite(frequency) or frequency <= 0:
             raise PinError("PWM needs a frequency above 0")
         period = max(1, round(1e9 / frequency))
@@ -475,6 +491,7 @@ class Pins:
         active_low: bool = False,
         edges: bool = False,
         stopping: Callable[[], bool] | None = None,
+        on_the_loop: Callable[[], bool] | None = None,
     ) -> InputPin:
         """A pin to read, for one device.
 
@@ -482,6 +499,7 @@ class Pins:
         :param debounce: seconds a level has to last to count, for a switch that bounces
         :param edges: True to have the kernel keep the pin's changes of level, for ``edges()``
         :param stopping: says whether the device is being stopped: a wait for edges ends then
+        :param on_the_loop: says whether it's asked from the daemon's loop, where a wait isn't allowed
         """
         if pull not in (None, "up", "down", "none"):
             raise PinError(f'A pull is "up", "down" or "none", not {pull!r}')
@@ -499,7 +517,7 @@ class Pins:
         except BaseException:
             self._let_go(pin.name, hold)
             raise
-        handle = InputPin(pin.name, line, lambda: self._closed(pin.name, hold, line), edges, stopping)
+        handle = InputPin(pin.name, line, lambda: self._closed(pin.name, hold, line), edges, stopping, on_the_loop)
         hold.handle = handle
         return handle
 
@@ -640,6 +658,10 @@ def find_pwm(pin: Pin, board: Board, sys: Path = SYS, root: Path = ROOT) -> tupl
         if SOFTWARE_PWM in said:
             # gpios = <the GPIO chip, the line, flags>
             wired = _words(node / "gpios")
+            mine = _words(root / board.gpio_node / "phandle") if board.gpio_node else []
+            if mine and wired[:1] != mine:
+                # On another GPIO chip's line of the same number: an expander's
+                continue
             if len(wired) >= 2 and wired[1] == pin.line and one_chip:
                 return chip, 0, "software"
         elif pin.pwm_channel is not None and board.pwm_compatible in said:
@@ -721,3 +743,8 @@ def _said(name: str) -> Iterator[None]:
         raise
     except OSError as error:
         raise PinError(f"{name} couldn't be used: {error.strerror or error}") from None
+    except Exception as error:
+        # libgpiod's own word for a line that was let go of under whoever was using it
+        if type(error).__name__ in ("RequestReleasedError", "ChipClosedError"):
+            raise PinError(f"{name} was let go of, and can't be used through this any more") from None
+        raise
