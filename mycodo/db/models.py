@@ -500,6 +500,8 @@ class User(Base):
     # Each follows the site's setting when not set
     language: Mapped[str | None]
     theme: Mapped[str | None]
+    # compact or comfortable: how much room the pages give each thing
+    density: Mapped[str | None]
     landing_page: Mapped[str | None]
     # The user's display units where they differ from the site's, by dimension
     unit_preferences: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
@@ -512,6 +514,34 @@ class User(Base):
     password_reset: Mapped["PasswordReset | None"] = relationship(
         back_populates="user", cascade="all, delete-orphan", passive_deletes=True
     )
+    logins: Mapped[list["Login"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan", passive_deletes=True
+    )
+
+
+class Login(Base):
+    """A browser that is logged in, from the login until it logs out or the login runs out.
+
+    The browser's cookie holds a random token. Only the token's SHA-256 hash is stored, so
+    reading the database doesn't give anyone a login. Deleting the row ends the login.
+    """
+
+    __tablename__ = "login"
+    __table_args__ = (Index(None, "user_id"),)
+
+    id: Mapped[str] = mapped_column(String(ID_LENGTH), primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(String(ID_LENGTH), ForeignKey("user.id", ondelete="CASCADE"))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    # Sent with every form of this login, so another site can't submit one in the user's name
+    csrf_token: Mapped[str]
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    last_seen_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    # For the list of a user's logins: which browser, from where
+    user_agent: Mapped[str | None]
+    address: Mapped[str | None]
+
+    user: Mapped[User] = relationship(back_populates="logins")
 
 
 class ApiKey(Base):

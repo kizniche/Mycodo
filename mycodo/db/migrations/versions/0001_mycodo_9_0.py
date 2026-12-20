@@ -327,6 +327,7 @@ def upgrade() -> None:
         sa.Column("role_id", ID, nullable=False),
         sa.Column("language", sa.String(), nullable=True),
         sa.Column("theme", sa.String(), nullable=True),
+        sa.Column("density", sa.String(), nullable=True),
         sa.Column("landing_page", sa.String(), nullable=True),
         sa.Column("unit_preferences", sa.JSON(), nullable=False),
         sa.Column("created_at", sa.DateTime(), nullable=False),
@@ -338,6 +339,23 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(["role_id"], ["role.id"], name=op.f("fk_user_role_id_role"), ondelete="RESTRICT"),
     )
     op.create_index(op.f("ix_user_role_id"), "user", ["role_id"])
+
+    op.create_table(
+        "login",
+        sa.Column("id", ID, nullable=False),
+        sa.Column("user_id", ID, nullable=False),
+        sa.Column("token_hash", sa.String(64), nullable=False),
+        sa.Column("csrf_token", sa.String(), nullable=False),
+        sa.Column("created_at", sa.DateTime(), nullable=False),
+        sa.Column("last_seen_at", sa.DateTime(), nullable=False),
+        sa.Column("expires_at", sa.DateTime(), nullable=False),
+        sa.Column("user_agent", sa.String(), nullable=True),
+        sa.Column("address", sa.String(), nullable=True),
+        sa.PrimaryKeyConstraint("id", name=op.f("pk_login")),
+        sa.ForeignKeyConstraint(["user_id"], ["user.id"], name=op.f("fk_login_user_id_user"), ondelete="CASCADE"),
+        sa.UniqueConstraint("token_hash", name=op.f("uq_login_token_hash")),
+    )
+    op.create_index(op.f("ix_login_user_id"), "login", ["user_id"])
 
     op.create_table(
         "api_key",

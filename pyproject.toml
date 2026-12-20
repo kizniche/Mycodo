@@ -20,6 +20,7 @@ classifiers = [
 dependencies = [
     "alembic>=1.16",
     "httpx>=0.28",
+    "argon2-cffi>=23.1",
     "pydantic>=2.12",
     "smbus2>=0.5",
     "sqlalchemy>=2.1",

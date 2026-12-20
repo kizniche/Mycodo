@@ -12,8 +12,15 @@ from mycodo.services.devices import (
     ServiceError,
     Use,
 )
+from mycodo.services.users import LoginInfo, RoleInfo, TooManyTries, UserInfo, UserService, WrongLogin
 
 __all__ = [
+    "LoginInfo",
+    "RoleInfo",
+    "TooManyTries",
+    "UserInfo",
+    "UserService",
+    "WrongLogin",
     "ChannelInfo",
     "DeviceInfo",
     "DeviceService",

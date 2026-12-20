@@ -1,0 +1,409 @@
+"""Users: who may use Mycodo, their passwords and their logins.
+
+Every rule about accounts is here once. A password is stored only as an Argon2 hash. A login is a
+random token in the browser's cookie, stored only as its hash, so it can be ended from the
+server: logging out, "log out everywhere", and changing a password all do.
+"""
+
+import hashlib
+import re
+import secrets
+import time
+from collections import deque
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from enum import Enum
+from typing import Final
+
+from argon2 import PasswordHasher
+from argon2.exceptions import InvalidHashError, VerificationError
+from sqlalchemy import delete, func, select
+from sqlalchemy.orm import Session
+
+from mycodo.db import Database, Login, Role, User
+from mycodo.db.base import utcnow
+from mycodo.services.devices import NotAllowed, NotFound, ServiceError
+
+# How long a login lasts after it was last used
+LOGIN_LIFETIME = timedelta(days=30)
+# A login's "last used" is written at most this often, not with every page
+SEEN_EVERY = timedelta(minutes=1)
+# Wrong passwords allowed for one name, or from one address, within the time below
+TRIES, TRIES_WITHIN = 5, 300.0
+PASSWORD_MIN, PASSWORD_MAX = 8, 1024
+THEMES = ("light", "dark")
+DENSITIES = ("compact", "comfortable")
+_NAME = re.compile(r"[a-z0-9][a-z0-9._-]{1,63}")
+_EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
+
+
+class WrongLogin(ServiceError):
+    """The name or the password isn't right. Which of the two isn't said."""
+
+    def __init__(self) -> None:
+        super().__init__("The name or the password isn't right")
+
+
+class TooManyTries(ServiceError):
+    """Too many wrong passwords: try again after ``seconds``."""
+
+    def __init__(self, seconds: float) -> None:
+        minutes = max(1, round(seconds / 60))
+        super().__init__(f"Too many wrong passwords. Try again in {minutes} minute{'' if minutes == 1 else 's'}")
+        self.seconds = seconds
+
+
+@dataclass(frozen=True)
+class RoleInfo:
+    id: str
+    name: str
+    # Set for a built-in role: admin, editor, monitor, guest, kiosk
+    key: str | None
+    permissions: frozenset[str]
+
+
+@dataclass(frozen=True)
+class UserInfo:
+    id: str
+    name: str
+    email: str | None
+    role: RoleInfo
+    language: str | None
+    theme: str | None
+    density: str | None
+    created_at: datetime
+
+    def may(self, permission: str) -> bool:
+        return str(permission) in self.role.permissions
+
+
+@dataclass(frozen=True)
+class LoginInfo:
+    id: str
+    user: UserInfo
+    csrf_token: str
+    created_at: datetime
+    last_seen_at: datetime
+    expires_at: datetime
+    user_agent: str | None
+    address: str | None
+
+
+class _Unset(Enum):
+    UNSET = "unset"
+
+
+UNSET: Final = _Unset.UNSET
+
+
+class _Tries:
+    """Wrong passwords, by name and by address, kept in memory: enough to slow guessing down."""
+
+    def __init__(self, allowed: int, within: float) -> None:
+        self._allowed, self._within = allowed, within
+        self._failed: dict[str, deque[float]] = {}
+
+    def wait(self, key: str) -> float:
+        """Seconds until this key may try again, or 0."""
+        failed = self._recent(key)
+        return failed[0] + self._within - time.monotonic() if len(failed) >= self._allowed else 0.0
+
+    def failed(self, key: str) -> None:
+        self._recent(key).append(time.monotonic())
+
+    def forget(self, key: str) -> None:
+        self._failed.pop(key, None)
+
+    def _recent(self, key: str) -> deque[float]:
+        failed = self._failed.setdefault(key, deque())
+        while failed and failed[0] + self._within <= time.monotonic():
+            failed.popleft()
+        return failed
+
+
+class UserService:
+    def __init__(
+        self,
+        database: Database,
+        hasher: PasswordHasher | None = None,
+        login_lifetime: timedelta = LOGIN_LIFETIME,
+    ) -> None:
+        """
+        :param hasher: how passwords are hashed. The tests give a quick one.
+        """
+        self._database = database
+        self._hasher = hasher or PasswordHasher()
+        self._lifetime = login_lifetime
+        self._tries = _Tries(TRIES, TRIES_WITHIN)
+        # Checked against when a name isn't known, so a wrong name takes as long as a wrong password
+        self._no_user = self._hasher.hash(secrets.token_urlsafe(16))
+
+    # Users
+
+    def has_users(self) -> bool:
+        with self._database.read() as session:
+            return bool(session.scalar(select(func.count()).select_from(User)))
+
+    def create_first_admin(self, name: str, password: str, email: str | None = None) -> UserInfo:
+        """The first user of a new installation, who gets the Admin role. Refused once there is a user."""
+        with self._database.write() as session:
+            # Counted inside the write: two browsers on the first page don't both get an Admin
+            if session.scalar(select(func.count()).select_from(User)):
+                raise NotAllowed("There is a user already: log in, and add more users in the settings")
+            admin = session.scalars(select(Role).where(Role.key == "admin")).one()
+            return self._add(session, name, password, admin, email)
+
+    def add(self, name: str, password: str, role_id: str, email: str | None = None) -> UserInfo:
+        with self._database.write() as session:
+            role = session.get(Role, role_id)
+            if role is None:
+                raise NotFound("There's no such role")
+            return self._add(session, name, password, role, email)
+
+    def get(self, user_id: str) -> UserInfo:
+        with self._database.read() as session:
+            return _user_info(self._user(session, user_id))
+
+    def all(self) -> list[UserInfo]:
+        with self._database.read() as session:
+            return [_user_info(user) for user in session.scalars(select(User).order_by(User.name))]
+
+    def roles(self) -> list[RoleInfo]:
+        with self._database.read() as session:
+            return [_role_info(role) for role in session.scalars(select(Role).order_by(Role.name))]
+
+    def update(
+        self,
+        user_id: str,
+        *,
+        name: str | _Unset = UNSET,
+        email: str | None | _Unset = UNSET,
+        role_id: str | _Unset = UNSET,
+        language: str | None | _Unset = UNSET,
+        theme: str | None | _Unset = UNSET,
+        density: str | None | _Unset = UNSET,
+    ) -> UserInfo:
+        """Change what's given and leave the rest."""
+        with self._database.write() as session:
+            user = self._user(session, user_id)
+            if not isinstance(name, _Unset):
+                user.name = self._free_name(session, name, user)
+            if not isinstance(email, _Unset):
+                user.email = self._free_email(session, email, user)
+            if not isinstance(role_id, _Unset) and role_id != user.role_id:
+                role = session.get(Role, role_id)
+                if role is None:
+                    raise NotFound("There's no such role")
+                if user.role.key == "admin" and self._admins(session) == 1:
+                    raise NotAllowed("This is the only Admin: give another user the Admin role first")
+                user.role = role
+            if not isinstance(language, _Unset):
+                user.language = language or None
+            if not isinstance(theme, _Unset):
+                if theme is not None and theme not in THEMES:
+                    raise ServiceError(f"The theme is one of {', '.join(THEMES)}")
+                user.theme = theme
+            if not isinstance(density, _Unset):
+                if density is not None and density not in DENSITIES:
+                    raise ServiceError(f"The density is one of {', '.join(DENSITIES)}")
+                user.density = density
+            session.flush()
+            return _user_info(user)
+
+    def set_password(self, user_id: str, password: str, keep_login: str | None = None) -> None:
+        """Give a user a new password. Every login of theirs ends, except the one whose token is given."""
+        _check_password(password)
+        hashed = self._hasher.hash(password)
+        with self._database.write() as session:
+            user = self._user(session, user_id)
+            user.password_hash = hashed
+            self._end_logins(session, user.id, keep_login)
+
+    def delete(self, user_id: str) -> None:
+        with self._database.write() as session:
+            user = self._user(session, user_id)
+            if user.role.key == "admin" and self._admins(session) == 1:
+                raise NotAllowed("This is the only Admin, and Mycodo needs one")
+            session.delete(user)
+
+    # Logins
+
+    def log_in(
+        self, name: str, password: str, user_agent: str | None = None, address: str | None = None
+    ) -> tuple[str, LoginInfo]:
+        """Check a name and password. Returns the token for the browser's cookie, and the login.
+
+        Raises WrongLogin, or TooManyTries after several wrong passwords for the name or from the address.
+        """
+        name = name.strip().lower()
+        keys = [f"name:{name}"] + ([f"address:{address}"] if address else [])
+        wait = max(self._tries.wait(key) for key in keys)
+        if wait > 0:
+            raise TooManyTries(wait)
+        with self._database.read() as session:
+            user = session.scalars(select(User).where(User.name == name)).one_or_none()
+            hashed = user.password_hash if user is not None else self._no_user
+        # A password longer than any that can be set isn't hashed: it can't be right, and hashing costs
+        right = len(password) <= PASSWORD_MAX and self._right(hashed, password)
+        if user is None or not right:
+            for key in keys:
+                self._tries.failed(key)
+            raise WrongLogin
+        self._tries.forget(keys[0])
+        token = secrets.token_urlsafe(32)
+        now = utcnow()
+        with self._database.write() as session:
+            user = self._user(session, user.id)
+            if self._hasher.check_needs_rehash(user.password_hash):
+                # Hashed with settings from an older version: brought up to date while the password is at hand
+                user.password_hash = self._hasher.hash(password)
+            session.execute(delete(Login).where(Login.expires_at <= now))
+            login = Login(
+                user=user,
+                token_hash=_hash(token),
+                csrf_token=secrets.token_urlsafe(32),
+                created_at=now,
+                last_seen_at=now,
+                expires_at=now + self._lifetime,
+                user_agent=(user_agent or "")[:300] or None,
+                address=address,
+            )
+            session.add(login)
+            session.flush()
+            return token, _login_info(login)
+
+    def login(self, token: str | None) -> LoginInfo | None:
+        """The login a cookie's token belongs to, or None when there is none or it has run out."""
+        if not token:
+            return None
+        now = utcnow()
+        with self._database.read() as session:
+            login = session.scalars(select(Login).where(Login.token_hash == _hash(token))).one_or_none()
+            if login is None or login.expires_at <= now:
+                return None
+            info = _login_info(login)
+        if now - info.last_seen_at >= SEEN_EVERY:
+            with self._database.write() as session:
+                found = session.get(Login, info.id)
+                if found is not None:
+                    # Used again: it lasts its full time from now
+                    found.last_seen_at, found.expires_at = now, now + self._lifetime
+        return info
+
+    def log_out(self, token: str | None) -> None:
+        if token:
+            with self._database.write() as session:
+                session.execute(delete(Login).where(Login.token_hash == _hash(token)))
+
+    def log_out_everywhere(self, user_id: str, keep_login: str | None = None) -> None:
+        """End every login of a user, except the one whose token is given."""
+        with self._database.write() as session:
+            self._end_logins(session, user_id, keep_login)
+
+    def logins(self, user_id: str) -> list[LoginInfo]:
+        now = utcnow()
+        with self._database.read() as session:
+            current = select(Login).where(Login.user_id == user_id, Login.expires_at > now)
+            found = session.scalars(current.order_by(Login.last_seen_at.desc()))
+            return [_login_info(login) for login in found]
+
+    # Inside
+
+    def _add(self, session: Session, name: str, password: str, role: Role, email: str | None) -> UserInfo:
+        _check_password(password)
+        user = User(
+            name=self._free_name(session, name, None),
+            email=self._free_email(session, email, None),
+            password_hash=self._hasher.hash(password),
+            role=role,
+        )
+        session.add(user)
+        session.flush()
+        return _user_info(user)
+
+    @staticmethod
+    def _user(session: Session, user_id: str) -> User:
+        user = session.get(User, user_id)
+        if user is None:
+            raise NotFound("There's no such user")
+        return user
+
+    @staticmethod
+    def _admins(session: Session) -> int:
+        return session.scalar(select(func.count()).select_from(User).join(Role).where(Role.key == "admin")) or 0
+
+    @staticmethod
+    def _free_name(session: Session, name: str, user: User | None) -> str:
+        name = name.strip().lower()
+        if not _NAME.fullmatch(name):
+            raise ServiceError("A user's name is 2 to 64 letters, digits, dots, hyphens or underscores")
+        taken = session.scalars(select(User).where(User.name == name)).one_or_none()
+        if taken is not None and taken is not user:
+            raise ServiceError(f"There is a user called {name} already")
+        return name
+
+    @staticmethod
+    def _free_email(session: Session, email: str | None, user: User | None) -> str | None:
+        email = (email or "").strip().lower() or None
+        if email is None:
+            return None
+        if not _EMAIL.fullmatch(email) or len(email) > 254:
+            raise ServiceError("That isn't an email address")
+        taken = session.scalars(select(User).where(User.email == email)).one_or_none()
+        if taken is not None and taken is not user:
+            raise ServiceError("Another user has that email address")
+        return email
+
+    @staticmethod
+    def _end_logins(session: Session, user_id: str, keep_login: str | None) -> None:
+        ended = delete(Login).where(Login.user_id == user_id)
+        if keep_login:
+            ended = ended.where(Login.token_hash != _hash(keep_login))
+        session.execute(ended)
+
+    def _right(self, hashed: str, password: str) -> bool:
+        try:
+            return self._hasher.verify(hashed, password)
+        except (VerificationError, InvalidHashError):
+            return False
+
+
+def _check_password(password: str) -> None:
+    if len(password) < PASSWORD_MIN:
+        raise ServiceError(f"A password has at least {PASSWORD_MIN} characters")
+    if len(password) > PASSWORD_MAX:
+        raise ServiceError(f"A password has at most {PASSWORD_MAX} characters")
+
+
+def _hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _role_info(role: Role) -> RoleInfo:
+    return RoleInfo(role.id, role.name, role.key, frozenset(row.permission for row in role.permissions))
+
+
+def _user_info(user: User) -> UserInfo:
+    return UserInfo(
+        id=user.id,
+        name=user.name,
+        email=user.email,
+        role=_role_info(user.role),
+        language=user.language,
+        theme=user.theme,
+        density=user.density,
+        created_at=user.created_at,
+    )
+
+
+def _login_info(login: Login) -> LoginInfo:
+    return LoginInfo(
+        id=login.id,
+        user=_user_info(login.user),
+        csrf_token=login.csrf_token,
+        created_at=login.created_at,
+        last_seen_at=login.last_seen_at,
+        expires_at=login.expires_at,
+        user_agent=login.user_agent,
+        address=login.address,
+    )
