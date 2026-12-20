@@ -653,3 +653,96 @@ def test_a_devices_name_and_period_have_limits(devices, chamber):
         with pytest.raises(ServiceError, match="The period is at least 0.1 seconds"):
             devices.update(sensor.id, period=period)
     assert devices.update(sensor.id, period=0.1).period == 0.1
+
+
+def order(devices, kind="input"):
+    """A kind's list as it's shown: the names in no group, then each group's name with its devices' names."""
+    listed = devices.all(kind)
+    found = [[device.name for device in listed if device.group_id is None]]
+    for group in devices.groups(kind):
+        found.append([group.name, *(device.name for device in listed if device.group_id == group.id)])
+    return found
+
+
+def test_a_list_is_put_in_order_and_in_named_groups(devices):
+    a, b, c, d = (devices.add("input", "test_sensor", name=name) for name in "ABCD")
+    assert order(devices) == [["A", "B", "C", "D"]]
+    # Up and down among the devices it's listed with, stopping at either end
+    devices.move(c.id, by=-1)
+    assert order(devices) == [["A", "C", "B", "D"]]
+    devices.move(a.id, by=2)
+    assert order(devices) == [["C", "B", "A", "D"]]
+    devices.move(d.id, by=5)
+    devices.move(c.id, by=-5)
+    assert order(devices) == [["C", "B", "A", "D"]]
+    # Groups are named, and listed in their own order after what's in none
+    tent = devices.add_group("input", " Tent ")
+    room = devices.add_group("input", "Drying room")
+    assert (tent.name, tent.position, room.position) == ("Tent", 0, 1)
+    assert devices.move(b.id, group_id=tent.id).group_id == tent.id
+    devices.move(d.id, group_id=tent.id)
+    devices.move(a.id, group_id=room.id)
+    assert order(devices) == [["C"], ["Tent", "B", "D"], ["Drying room", "A"]]
+    # Within a group, and from one group to another: to the end of it
+    devices.move(d.id, by=-1)
+    devices.move(a.id, group_id=tent.id)
+    assert order(devices) == [["C"], ["Tent", "D", "B", "A"], ["Drying room"]]
+    devices.move_group(room.id, by=-1)
+    assert devices.rename_group(tent.id, "Tent 1").name == "Tent 1"
+    assert order(devices) == [["C"], ["Drying room"], ["Tent 1", "D", "B", "A"]]
+    # Out of every group again
+    devices.move(b.id, group_id=None)
+    assert order(devices) == [["C", "B"], ["Drying room"], ["Tent 1", "D", "A"]]
+    # A group that's deleted leaves its devices, in no group, after the ones that were there
+    devices.delete_group(tent.id)
+    assert order(devices) == [["C", "B", "D", "A"], ["Drying room"]]
+    assert [group.position for group in devices.groups("input")] == [0]
+    # A new device is listed last among the ones in no group
+    devices.add("input", "test_sensor", name="E")
+    assert order(devices)[0] == ["C", "B", "D", "A", "E"]
+
+
+def test_where_a_device_is_listed_is_nothing_the_daemon_takes_it_up_again_for(devices):
+    a, b = (devices.add("input", "test_sensor", name=name) for name in "AB")
+    group = devices.add_group("input", "Tent")
+    devices.move(b.id, by=-1)
+    devices.move(a.id, group_id=group.id)
+    devices.delete_group(group.id)
+    # The daemon notices a device by when it was changed
+    assert devices.get(a.id).updated_at == a.updated_at and devices.get(b.id).updated_at == b.updated_at
+
+
+def test_what_a_group_is_and_isnt(devices, chamber):
+    sensor, relays, regulator = chamber
+    inputs = devices.add_group("input", "Tent")
+    outputs = devices.add_group("output", "Tent")
+    # Each kind of device has groups of its own, and they can be called the same
+    assert [group.id for group in devices.groups("input")] == [inputs.id]
+    assert [group.id for group in devices.groups("output")] == [outputs.id]
+    with pytest.raises(NotAllowed, match="That group isn't one of input devices"):
+        devices.move(sensor.id, group_id=outputs.id)
+    with pytest.raises(ServiceError, match="A group needs a name"):
+        devices.add_group("input", "  ")
+    with pytest.raises(ServiceError, match="A group's name has at most 100 characters"):
+        devices.rename_group(inputs.id, "x" * 101)
+    with pytest.raises(ServiceError, match="There are no groups of action devices"):
+        devices.add_group("action", "Tent")
+    with pytest.raises(NotFound, match="There's no such group"):
+        devices.rename_group("no-such-group", "x")
+    with pytest.raises(NotFound, match="There's no such group"):
+        devices.delete_group("no-such-group")
+    with pytest.raises(NotFound):
+        devices.move(sensor.id, group_id="no-such-group")
+    assert devices.get(sensor.id).group_id is None
+    # A device that's deleted leaves its group as it was, and a group goes without its devices going
+    devices.move(sensor.id, group_id=inputs.id)
+    devices.delete(sensor.id, clear_uses=True)
+    assert [group.name for group in devices.groups("input")] == ["Tent"]
+
+
+def test_a_modules_own_period_is_held_to_the_shortest_there_is(devices, registry, write_module):
+    from ..conftest import SENSOR
+
+    quick = SENSOR.replace('"id": "test_sensor"', '"id": "quick_sensor", "period": 0.01')
+    assert registry.add_file(write_module(quick, "quick.py")) is not None, registry.problems
+    assert devices.add("input", "quick_sensor").period == 0.1

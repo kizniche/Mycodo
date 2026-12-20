@@ -9,6 +9,7 @@ system's Python, before Mycodo's own environment exists.
 import contextlib
 import json
 import os
+import re
 import shutil
 import socket
 import ssl
@@ -43,6 +44,8 @@ CERTIFICATE = "/etc/mycodo/ssl/cert.pem"
 CERTIFICATE_KEY = "/etc/mycodo/ssl/key.pem"
 NGINX = "/etc/nginx"
 ADMIN_LINK = "/usr/local/bin/mycodo-admin"
+# Where Mycodo 8 is, on a system that has it
+MYCODO_8 = "/opt/Mycodo"
 # Held by an install or uninstall while it runs
 LOCK = "/run/mycodo-admin.lock"
 
@@ -161,6 +164,14 @@ class System:
             except OSError:
                 return False
         return True
+
+    def port_holder(self, port: int) -> str | None:
+        """The program that listens on a TCP port, None when nothing does, "another program" when it isn't known."""
+        if self.port_free(port):
+            return None
+        listed = self.run(["ss", "-H", "-ltnp", f"sport = :{port}"], check=False) if self.which("ss") else None
+        named = re.search(r'users:\(\("([^"]+)"', listed.out) if listed is not None and listed.ok else None
+        return named.group(1) if named else "another program"
 
     def web_answers(self, port: int, timeout: float = 5.0) -> bool:
         """Whether Mycodo's web interface answers on this system's https port, through nginx."""

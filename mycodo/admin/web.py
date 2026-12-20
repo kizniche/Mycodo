@@ -22,6 +22,7 @@ from mycodo.admin.system import (
     CURRENT,
     DAEMON_UNIT,
     DATA,
+    MYCODO_8,
     NGINX,
     USER,
     WEB_SOCKET,
@@ -139,42 +140,46 @@ def nginx_group(system: System) -> str:
 def choose_ports(
     system: System, given: tuple[int | None, int | None], saved: tuple[int | None, int | None], say: Say
 ) -> tuple[int, int]:
-    """The ports for http and https: what's asked for, else what was used before, else a pair that's free."""
-    http, https = (given[0] or saved[0]), (given[1] or saved[1])
-    for port in (given[0], given[1]):
+    """The ports for http and https: what's asked for, else what was used before, else the web's own.
+
+    80 and 443, unless Mycodo 8 is installed here, which has them: then 8080 and 8443. The same
+    when another program holds one of them. A port nginx itself holds is one Mycodo's site can
+    be on too: nginx serves several sites from one port.
+    """
+    for port in given:
         if port is not None and not 0 < port < 65536:
             raise AdminError(f"{port} isn't a port: ports are 1 to 65535")
-    if http is None and https is None:
-        for pair in PORTS:
-            if system.port_free(pair[0]) and system.port_free(pair[1]):
-                http, https = pair
-                break
-        else:
-            taken = " and ".join(f"{a}/{b}" for a, b in PORTS)
-            raise AdminError(
-                f"The ports {taken} are taken on this system. Say which the web interface gets with "
-                "--http-port and --https-port"
-            )
-        if (http, https) != PORTS[0]:
-            say(
-                f"Ports {PORTS[0][0]} and {PORTS[0][1]} are taken on this system: the web interface gets "
-                f"{http} (http) and {https} (https). Others: --http-port and --https-port"
-            )
-    # One was given, and the other is the first of its kind that's free
-    if http is None:
-        http = _first_free(system, [pair[0] for pair in PORTS], "--http-port", https)
-    if https is None:
-        https = _first_free(system, [pair[1] for pair in PORTS], "--https-port", http)
+    chosen = [given[0] or saved[0], given[1] or saved[1]]
+    needed = [index for index, port in enumerate(chosen) if port is None]
+    usual, others = PORTS
+    pair, why = usual, ""
+    if needed and system.path(MYCODO_8).exists():
+        pair, why = others, f"Mycodo 8 is installed here and has ports {usual[0]} and {usual[1]}"
+    elif needed:
+        held = [(usual[index], _held_by_another(system, usual[index])) for index in needed]
+        busy = [f"port {port} is taken by {who}" for port, who in held if who]
+        if busy:
+            pair, why = others, " and ".join(busy).capitalize()
+    if pair is others and any(_held_by_another(system, others[index]) for index in needed):
+        raise AdminError(
+            f"The ports {usual[0]}/{usual[1]} and {others[0]}/{others[1]} are taken on this system. "
+            "Say which the web interface gets with --http-port and --https-port"
+        )
+    for index in needed:
+        chosen[index] = pair[index]
+    http, https = chosen
+    assert http is not None and https is not None
+    if why:
+        say(f"{why}: the web interface gets {http} (http) and {https} (https). Others: --http-port and --https-port")
     if http == https:
         raise AdminError(f"http and https can't both be on port {http}")
     return http, https
 
 
-def _first_free(system: System, candidates: list[int], option: str, other: int | None) -> int:
-    for port in candidates:
-        if port != other and system.port_free(port):
-            return port
-    raise AdminError(f"The ports {' and '.join(map(str, candidates))} are taken on this system. Give one with {option}")
+def _held_by_another(system: System, port: int) -> str | None:
+    """The program that holds a port, when it isn't nginx: that one Mycodo's site can't share it with."""
+    who = system.port_holder(port)
+    return None if who in (None, "nginx") else who
 
 
 def site_text(system: System, http: int, https: int) -> str:

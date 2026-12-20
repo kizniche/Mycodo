@@ -185,6 +185,27 @@ def test_the_bus_that_is_marked_is_the_one_the_device_follows(tmp_path):
     # The same number as saved: nothing to say
     (found,) = forms.fields(option, {"i2c": saved | {"bus": 11}}, sys=tmp_path / "sys")
     assert [one.label for one in found.buses if one.selected] == ["Bus 11: a USB adapter"]
-    # The bus that was meant is gone: the number that was saved is what's left to go by
+    # The bus that was meant is gone: an entry of its own is marked, not whatever has its number now
     (found,) = forms.fields(option, {"i2c": saved | {"path": "platform/scb/usb9/gone"}}, sys=tmp_path / "sys")
-    assert [one.value for one in found.buses if one.selected] == ["12"]
+    assert [one.value for one in found.buses if one.selected] == ["kept"]
+
+
+@linux
+def test_a_bus_that_is_gone_isnt_taken_for_whatever_has_its_number_now(tmp_path):
+    from ..hardware.test_i2c import make_system
+
+    make_system(tmp_path)
+    option = [{"id": "i2c", "type": "i2c"}]
+    # Set up on an adapter that has been unplugged since. Another adapter has its number, 12, now.
+    saved = {"bus": 12, "address": "0x40", "path": "platform/scb/usb1/1-1/1-1.9/1-1.9:1.0"}
+    (found,) = forms.fields(option, {"i2c": saved}, sys=tmp_path / "sys")
+    (marked,) = [one for one in found.buses if one.selected]
+    # An entry of its own is marked, not the other adapter: choosing that one is the user's own doing
+    assert (marked.value, marked.label) == ("kept", "Bus 12: the bus this was set up on isn't on this system now")
+    assert [one.label for one in found.buses if one.value == "12"] == ["Bus 12: a USB adapter"]
+    # Saved as shown, the device still follows the adapter it was set up on
+    sent = FormData([("shown.i2c", "1"), ("option.i2c.bus", "kept"), ("option.i2c.address", "0x41")])
+    assert forms.read(option, sent, {"i2c": saved}) == {"i2c": saved | {"address": "0x41"}}
+    # Choosing bus 12 is asking for what has that number now
+    sent = FormData([("shown.i2c", "1"), ("option.i2c.bus", "12"), ("option.i2c.address", "0x40")])
+    assert forms.read(option, sent, {"i2c": saved}) == {"i2c": {"bus": 12, "address": "0x40"}}

@@ -93,6 +93,7 @@
       <input name="{{ f.name }}" value="{{ text_value(f.value) }}" autocomplete="off"{% if d.get("max_length") %} maxlength="{{ d.get('max_length') }}"{% endif %}{% if f.type == "gpio_pin" %} placeholder="GPIO17" autocapitalize="none"{% endif %}{{ redraw(f) }}>
     </label>
   {% endif %}
+  {% if f.retype %}<span class="help needed">{{ _("Type it again: what's typed here isn't sent back to the page.") }}</span>{% endif %}
   {% if f.help and f.editable %}<span class="help">{{ f.help }}</span>{% endif %}
   {% if f.error %}<span class="error" role="alert">{{ f.error }}</span>{% endif %}
 </div>

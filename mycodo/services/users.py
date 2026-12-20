@@ -7,6 +7,7 @@ server: logging out, "log out everywhere", and changing a password all do.
 
 import contextlib
 import hashlib
+import ipaddress
 import re
 import secrets
 import threading
@@ -23,7 +24,7 @@ from argon2.exceptions import InvalidHashError, VerificationError
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from mycodo.db import Database, Login, Role, User
+from mycodo.db import Database, Login, LoginPlace, Role, User
 from mycodo.db.base import utcnow
 from mycodo.services.devices import NotAllowed, NotFound, ServiceError
 
@@ -31,8 +32,11 @@ from mycodo.services.devices import NotAllowed, NotFound, ServiceError
 LOGIN_LIFETIME = timedelta(days=30)
 # A login's "last used" is written at most this often, not with every page
 SEEN_EVERY = timedelta(minutes=1)
-# Wrong passwords allowed for one name, or from one address, within the time below
+# Wrong passwords allowed within the time below: from one place, whatever the names, and for one name
+# from all the places its user isn't known at taken together (see UserService.log_in)
 TRIES, TRIES_WITHIN = 5, 300.0
+# The places a user has logged in from that are remembered, the newest first
+PLACES_KEPT = 20
 PASSWORD_MIN, PASSWORD_MAX = 8, 1024
 # A user's name is at most this long: a longer one isn't looked for, or kept by the count of tries
 NAME_MAX = 64
@@ -50,10 +54,10 @@ _EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 
 
 class WrongLogin(ServiceError):
-    """The name or the password isn't right. Which of the two isn't said to whoever tried."""
+    """The username or the password isn't right. Which of the two isn't said to whoever tried."""
 
     def __init__(self, known_name: bool = False) -> None:
-        super().__init__("The name or the password isn't right")
+        super().__init__("The username or the password isn't right")
         # For the log only: a name that isn't a user's may be a password typed into the wrong field
         self.known_name = known_name
 
@@ -153,11 +157,13 @@ class _Tries:
                     self._recent(key, now)
             return 0.0
 
-    def right(self, name_key: str, other_keys: list[str]) -> None:
-        """The password was right: the name's count starts again, and this try isn't held against the others."""
+    def right(self, cleared: list[str], forgiven: list[str]) -> None:
+        """The password was right: the count of ``cleared`` starts again, and this try isn't held
+        against ``forgiven``."""
         with self._lock:
-            self._tries.pop(name_key, None)
-            for key in other_keys:
+            for key in cleared:
+                self._tries.pop(key, None)
+            for key in forgiven:
                 tries = self._tries.get(key)
                 if tries:
                     tries.pop()
@@ -280,6 +286,9 @@ class UserService:
         with self._database.write() as session:
             user = self._user(session, user_id)
             user.password_hash = hashed
+            # Whoever had the old password may have logged in from somewhere: no place counts as the user's
+            # own until the new password was typed there
+            session.execute(delete(LoginPlace).where(LoginPlace.user_id == user.id))
             self._end_logins(session, user.id, keep_login)
 
     def delete(self, user_id: str) -> None:
@@ -296,28 +305,41 @@ class UserService:
     ) -> tuple[str, LoginInfo]:
         """Check a name and password. Returns the token for the browser's cookie, and the login.
 
-        Raises WrongLogin, TooManyTries after several wrong passwords for the name or from the address,
-        or TooBusy when more passwords are being checked than Mycodo checks at once.
+        Raises WrongLogin, TooManyTries, or TooBusy when more passwords are being checked than Mycodo
+        checks at once.
+
+        Wrong passwords are counted two ways, and either count refuses more tries for a while:
+
+        - **By place:** the address a try comes from (for IPv6, its network), whatever the names tried.
+        - **By name, for strangers:** all tries for one name from places where its user has never logged
+          in, taken together. So a name can't be guessed at faster by coming from many addresses.
+
+        A place the user has logged in from with the right password is theirs: tries from there are
+        only counted by place. Nobody else can keep a user out there by guessing at their name.
         """
         name = name.strip().lower()
-        others = [f"address:{address}"] if address else []
-        # A name longer than a name can be is nobody's: it's a try from its address, and isn't kept
-        known_length = len(name) <= NAME_MAX
-        name_key = f"name:{name}" if known_length else None
-        # Counted before the password is checked: many tries at the same moment count like many in a row
-        wait = self._tries.start(([name_key] if name_key else []) + others)
-        if wait > 0:
-            raise TooManyTries(wait)
-        if name_key is None:
+        place = _place(address)
+        by_place = [f"place:{place}"] if place is not None else []
+        if len(name) > NAME_MAX:
+            # A name longer than a name can be is nobody's: a try from its place, and the name isn't kept
+            wait = self._tries.start(by_place)
+            if wait > 0:
+                raise TooManyTries(wait)
             raise WrongLogin
         with self._database.read() as session:
             user = session.scalars(select(User).where(User.name == name)).one_or_none()
             hashed = user.password_hash if user is not None else self._no_user
+            known = user is not None and place is not None and session.get(LoginPlace, (user.id, place)) is not None
+        by_name = [] if known else [f"strangers:{name}"]
+        # Counted before the password is checked: many tries at the same moment count like many in a row
+        wait = self._tries.start(by_place + by_name)
+        if wait > 0:
+            raise TooManyTries(wait)
         # A password longer than any that can be set isn't hashed: it can't be right, and hashing costs
         right = len(password) <= PASSWORD_MAX and self._right(hashed, password)
         if user is None or not right:
             raise WrongLogin(known_name=user is not None)
-        self._tries.right(name_key, others)
+        self._tries.right(cleared=by_name, forgiven=by_place)
         # Hashed with settings from an older version: brought up to date while the password is at hand
         newer = self._hashed(password, check=False) if self._hasher.check_needs_rehash(hashed) else None
         token = secrets.token_urlsafe(32)
@@ -326,6 +348,8 @@ class UserService:
             user = self._user(session, user.id)
             if newer is not None and user.password_hash == hashed:
                 user.password_hash = newer
+            if place is not None:
+                self._remember_place(session, user.id, place, now)
             session.execute(delete(Login).where(Login.expires_at <= now))
             login = Login(
                 user=user,
@@ -391,6 +415,19 @@ class UserService:
         return _user_info(user)
 
     @staticmethod
+    def _remember_place(session: Session, user_id: str, place: str, now: datetime) -> None:
+        """The user logged in from here with the right password: it's one of their places, the newest."""
+        known = session.get(LoginPlace, (user_id, place))
+        if known is None:
+            session.add(LoginPlace(user_id=user_id, address=place, last_login_at=now))
+        else:
+            known.last_login_at = now
+        session.flush()
+        older = select(LoginPlace).where(LoginPlace.user_id == user_id).order_by(LoginPlace.last_login_at.desc())
+        for forgotten in session.scalars(older.offset(PLACES_KEPT)).all():
+            session.delete(forgotten)
+
+    @staticmethod
     def _user(session: Session, user_id: str) -> User:
         user = session.get(User, user_id)
         if user is None:
@@ -405,7 +442,7 @@ class UserService:
     def _free_name(session: Session, name: str, user: User | None) -> str:
         name = name.strip().lower()
         if not _NAME.fullmatch(name):
-            raise ServiceError("A user's name is 2 to 64 letters, digits, dots, hyphens or underscores")
+            raise ServiceError("A username is 2 to 64 letters, digits, dots, hyphens or underscores")
         taken = session.scalars(select(User).where(User.name == name)).one_or_none()
         if taken is not None and taken is not user:
             raise ServiceError(f"There is a user called {name} already")
@@ -465,6 +502,26 @@ class UserService:
             yield
         finally:
             self._hashing.release()
+
+
+def _place(address: str | None) -> str | None:
+    """Where a login comes from, for counting tries and for knowing a user's own places.
+
+    An IPv4 address is one place. An IPv6 address is its network of 2^64 addresses: that many
+    belong to one household, or one machine, which could otherwise come from a new one every try.
+    """
+    if not address:
+        return None
+    try:
+        parsed = ipaddress.ip_address(address.split("%", 1)[0])
+    except ValueError:
+        # Not an address (a name a proxy passed on, say): taken as it is
+        return address[:64]
+    if isinstance(parsed, ipaddress.IPv6Address):
+        if parsed.ipv4_mapped is not None:
+            return str(parsed.ipv4_mapped)
+        return str(ipaddress.ip_network((int(parsed) >> 64 << 64, 64)))
+    return str(parsed)
 
 
 def _check_password(password: str) -> None:

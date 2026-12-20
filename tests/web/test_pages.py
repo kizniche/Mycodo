@@ -101,7 +101,7 @@ def test_logging_in_and_out(client):
     page = client.get(asked.headers["location"])
     form = {"name": "kyle", "password": "wrong password", "next": "/system", "csrf": token(page)}
     wrong = client.post("/login", data=form)
-    assert wrong.status_code == 401 and "The name or the password isn&#39;t right" in wrong.text
+    assert wrong.status_code == 401 and "The username or the password isn&#39;t right" in wrong.text
     assert 'value="kyle"' in wrong.text and "wrong password" not in wrong.text
     right = client.post("/login", data=form | {"password": "correct horse"})
     assert (right.status_code, right.headers["location"]) == (303, "/system")
@@ -275,7 +275,8 @@ def test_the_first_page_after_refused_logins(client, caplog):
             assert client.post("/login", data=form).status_code == 401
     # Guessing shows in the web server's log, with where from. A name that isn't a user's isn't written
     # there: it may be a password that was typed into the wrong field.
-    assert caplog.messages[0] == "A login as someone from 127.0.0.1 was refused: The name or the password isn't right"
+    said = "A login as someone from 127.0.0.1 was refused: The username or the password isn't right"
+    assert caplog.messages[0] == said
     assert "kyle" not in caplog.text
     # The Admin is made all the same. Logging in right away is refused, so the browser goes to the login page.
     made = client.post("/setup", data=form | {"password": "correct horse", "password_again": "correct horse"})
@@ -361,8 +362,8 @@ def test_a_refused_login_is_logged_with_the_name_when_it_is_a_users(client, capl
         client.post("/login", data={"name": " Kyle ", "password": "a guess", "csrf": token(page)})
         client.post("/login", data={"name": "My-Password-1", "password": "kyle", "csrf": token(page)})
     assert caplog.messages == [
-        "A login as 'kyle' from 127.0.0.1 was refused: The name or the password isn't right",
-        "A login as someone from 127.0.0.1 was refused: The name or the password isn't right",
+        "A login as 'kyle' from 127.0.0.1 was refused: The username or the password isn't right",
+        "A login as someone from 127.0.0.1 was refused: The username or the password isn't right",
     ]
 
 

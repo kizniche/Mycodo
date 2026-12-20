@@ -25,7 +25,16 @@ from starlette.datastructures import FormData
 
 from mycodo.db import Permission
 from mycodo.registry import InvalidOptions, LoadedModule, Registry
-from mycodo.services import DeviceInfo, DeviceService, Incomplete, InUse, LoginInfo, MeasurementInfo, ServiceError
+from mycodo.services import (
+    DeviceInfo,
+    DeviceService,
+    GroupInfo,
+    Incomplete,
+    InUse,
+    LoginInfo,
+    MeasurementInfo,
+    ServiceError,
+)
 from mycodo.units import UnitError, Units
 from mycodo.web import forms
 from mycodo.web.daemon import DaemonClient, DaemonDown, DaemonRefused
@@ -91,6 +100,21 @@ class Row:
     message: str = ""
     errors: int = 0
     values: list[Value] = field(default_factory=list)
+
+
+@dataclass
+class Section:
+    """A part of a list: the devices of a group, or the ones in none (``group`` None)."""
+
+    group: GroupInfo | None
+    rows: list[Any]
+
+
+def sections(groups: list[GroupInfo], items: list[Any], group_of: Callable[[Any], str | None]) -> list[Section]:
+    """A list in its parts: what's in no group first, then each group in its place, each in its own order."""
+    found = [Section(None, [item for item in items if group_of(item) is None])]
+    found += [Section(group, [item for item in items if group_of(item) == group.id]) for group in groups]
+    return found
 
 
 def number(value: float) -> str:
@@ -263,9 +287,71 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
     async def device_list(request: Request) -> Response:
         login = await run_in_threadpool(may_see, request)
         listed = await run_in_threadpool(devices.all, kind.key)
+        groups = await run_in_threadpool(devices.groups, kind.key)
         running = await daemon.status() is not None
-        found = await rows(listed)
-        return site.page(request, "devices.html", login, **context(login, rows=found, daemon_running=running))
+        found = sections(groups, await rows(listed), lambda row: row.device.group_id)
+        more = context(login, sections=found, any_rows=bool(listed), daemon_running=running)
+        return site.page(request, "devices.html", login, **more)
+
+    # Putting the list in order, and in named groups
+
+    async def arrange_page(request: Request, login: LoginInfo, status: int = 200, problem: str = "") -> Response:
+        listed = await run_in_threadpool(devices.all, kind.key)
+        groups = await run_in_threadpool(devices.groups, kind.key)
+        found = sections(groups, listed, lambda device: device.group_id)
+        more = context(login, sections=found, groups=groups, problem=problem)
+        return site.page(request, "devices_arrange.html", login, status=status, **more)
+
+    async def arranged(request: Request, change: Callable[[FormData], Any]) -> Response:
+        """One change to the order or the groups, then the page again. What can't be done is said on it."""
+        login = await run_in_threadpool(site.logged_in, request, Permission.EDIT_SETTINGS)
+        form = await request.form()
+        site.checked(request, login, _text(form, "csrf"))
+        try:
+            await run_in_threadpool(change, form)
+        except ServiceError as error:
+            return await arrange_page(request, login, 400, str(error))
+        return RedirectResponse(f"{base}/arrange", 303)
+
+    @app.get(base + "/arrange", response_class=HTMLResponse)
+    async def arrange(request: Request) -> Response:
+        login = await run_in_threadpool(site.logged_in, request, Permission.EDIT_SETTINGS)
+        return await arrange_page(request, login)
+
+    @app.post(base + "/groups/new")
+    async def add_group(request: Request) -> Response:
+        return await arranged(request, lambda form: devices.add_group(kind.key, _text(form, "name")))
+
+    @app.post(base + "/groups/{group_id}/rename")
+    async def rename_group(request: Request, group_id: str) -> Response:
+        return await arranged(request, lambda form: devices.rename_group(own_group(group_id), _text(form, "name")))
+
+    @app.post(base + "/groups/{group_id}/move")
+    async def move_group(request: Request, group_id: str) -> Response:
+        return await arranged(request, lambda form: devices.move_group(own_group(group_id), _steps(form)))
+
+    @app.post(base + "/groups/{group_id}/delete")
+    async def delete_group(request: Request, group_id: str) -> Response:
+        return await arranged(request, lambda form: devices.delete_group(own_group(group_id)))
+
+    def own_group(group_id: str) -> str:
+        """A group of this kind of device, or a refusal that reads as a missing page."""
+        if not any(group.id == group_id for group in devices.groups(kind.key)):
+            raise site.refused("There's no such group", 404)
+        return group_id
+
+    def move_device(device_id: str, form: FormData) -> None:
+        device = find(device_id)
+        if "group" in form:
+            # No group is a choice too: out of every group
+            chosen = _text(form, "group")
+            devices.move(device.id, group_id=own_group(chosen) if chosen else None)
+        else:
+            devices.move(device.id, by=_steps(form))
+
+    @app.post(base + "/{device_id}/move")
+    async def move(request: Request, device_id: str) -> Response:
+        return await arranged(request, lambda form: move_device(device_id, form))
 
     @app.get(base + "/add", response_class=HTMLResponse)
     async def add_page(request: Request, q: str = "") -> Response:
@@ -307,7 +393,14 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
         module = found.module
         values = dict(device.options) | dict((typed or {}).get("options", {}))
         option_fields = (
-            forms.fields(module.options, values, errors, device.saved_secrets, login.user.may(Permission.EDIT_CODE))
+            forms.fields(
+                module.options,
+                values,
+                errors,
+                device.saved_secrets,
+                login.user.may(Permission.EDIT_CODE),
+                typed_again=typed is not None,
+            )
             if module is not None
             else []
         )
@@ -389,7 +482,11 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
             except Incomplete as error:
                 errors = dict.fromkeys(error.missing, "The device is active and can't run without this")
             except ServiceError as error:
-                return await device_page(request, login, device, 400, typed, problem=str(error))
+                said = str(error)
+                at = "period" if "period" in said else "name" if "name" in said else ""
+                if not at:
+                    return await device_page(request, login, device, 400, typed, problem=said)
+                errors = {at: said}
         if errors:
             return await device_page(
                 request, login, device, 400, typed, errors, problem="Not saved: see what's marked below."
@@ -507,6 +604,13 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
         except site.refused:
             return None
 
+    def gone(request: Request, login: LoginInfo) -> Response:
+        """The part for a device that was deleted since the page was shown. It takes the place of the
+        part that asked, so nothing asks again."""
+        response = site.page(request, "partials/gone.html", login, as_row=False)
+        response.headers["HX-Reswap"] = "outerHTML"
+        return response
+
     @app.get(base + "/{device_id}/row", response_class=HTMLResponse)
     async def row_part(request: Request, device_id: str) -> Response:
         login = await run_in_threadpool(may_see, request)
@@ -520,7 +624,7 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
         login = await run_in_threadpool(may_see, request)
         device = await run_in_threadpool(find_for_part, device_id)
         if device is None:
-            return site.page(request, "partials/gone.html", login, as_row=False)
+            return gone(request, login)
         return site.page(request, "partials/device_state.html", login, **context(login, row=await row(device)))
 
     @app.get(base + "/{device_id}/log", response_class=HTMLResponse)
@@ -528,9 +632,17 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
         login = await run_in_threadpool(site.logged_in, request, Permission.VIEW_LOGS)
         device = await run_in_threadpool(find_for_part, device_id)
         if device is None:
-            return site.page(request, "partials/gone.html", login, as_row=False)
+            return gone(request, login)
         lines = await daemon.log(device.id)
         return site.page(request, "partials/device_log.html", login, **context(login, lines=lines, device=device))
+
+
+def _steps(form: FormData) -> int:
+    """How many places to move something: up (below 0) or down."""
+    try:
+        return max(-1000, min(1000, int(_text(form, "by"))))
+    except ValueError:
+        return 0
 
 
 def _text(form: FormData, name: str) -> str:

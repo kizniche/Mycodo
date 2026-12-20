@@ -32,6 +32,8 @@ class FakeSystem(System):
             (root / "etc/nginx" / folder).mkdir(parents=True)
         self.host = "growbox"
         self.taken_ports: set[int] = set()
+        # Who holds a taken port, when it's known
+        self.port_holders: dict[int, str] = {}
         # Whether it's Mycodo that answers on its https port, once its web server runs
         self.served = True
         self.became: str | None = None
@@ -62,6 +64,9 @@ class FakeSystem(System):
 
     def port_free(self, port):
         return port not in self.taken_ports
+
+    def port_holder(self, port):
+        return self.port_holders.get(port, "another program") if port in self.taken_ports else None
 
     def web_answers(self, port, timeout=5.0):
         return self.served and {WEB, "nginx"} <= self.running

@@ -27,6 +27,8 @@ PREFIX = "option."
 SHOWN = "shown."
 _LABELS = {"i2c": "I2C bus and address", "spi": "SPI bus", "uart": "Serial port", "bluetooth": "Bluetooth address"}
 _HEX = re.compile(r"(?:0x)?([0-9a-f]{1,2})")
+# What the bus picker sends for "the bus this was set up on", when that bus isn't on the system
+KEPT = "kept"
 
 
 @dataclass
@@ -57,6 +59,8 @@ class Field:
     controls: bool = False
     # For an I2C option: the system's buses, each with what it is
     buses: list[Choice] = field(default_factory=list)
+    # A password or key was typed and the page is shown again without it: it has to be typed again
+    retype: bool = False
 
     @property
     def name(self) -> str:
@@ -70,8 +74,13 @@ def fields(
     saved_secrets: Sequence[str] = (),
     may_edit_code: bool = False,
     sys: Path = SYS,
+    typed_again: bool = False,
 ) -> list[Field]:
-    """A field for each option that's shown for these values."""
+    """A field for each option that's shown for these values.
+
+    :param typed_again: the whole page is shown again after a save that was refused. What was typed
+        into a password or key field isn't sent back, so such a field says to type it again.
+    """
     errors = errors or {}
     shown = option_tools.shown_options(options, values)
     controlling = {option["show_if"]["option"] for option in options if option.get("show_if")}
@@ -94,6 +103,7 @@ def fields(
             declared=option,
             saved=option["id"] in saved_secrets,
             controls=option["id"] in controlling,
+            retype=typed_again and kind == "secret" and bool(value),
         )
         if kind in ("select", "multi_select"):
             chosen = value if isinstance(value, list) else [value]
@@ -150,6 +160,11 @@ def read(
             if match:
                 address = f"0x{int(match.group(1), 16):02x}"
             value = {"bus": _number(bus, int), "address": address} if bus or address else None
+            saved = current.get(option["id"])
+            if bus == KEPT and isinstance(saved, Mapping):
+                # The bus the device was set up on, which isn't on the system now: sent back as it was
+                # saved, so it stays the one that's meant
+                value = {"bus": saved.get("bus"), "address": address, "path": saved.get("path")}
         elif kind == "spi":
             bus, device = _part(form, name, "bus"), _part(form, name, "device")
             value = {"bus": _number(bus, int), "device": _number(device, int)} if bus or device else None
@@ -212,13 +227,18 @@ def _buses(chosen: Any, path: Any, sys: Path) -> list[Choice]:
     found = []
     numbers = buses(sys)
     followed = next((number for number in numbers if path and identity(number, sys) == path), None)
-    marked = followed if followed is not None else chosen
+    # The bus that was meant is gone (an adapter that's unplugged). Whatever has its number now isn't
+    # offered as the device's: it gets an entry of its own, and choosing another bus is the user's doing.
+    gone = bool(path) and followed is None
+    marked = followed if followed is not None else (None if gone else chosen)
     for number in numbers:
         words = what(number, sys)
         label = f"Bus {number}: {words}" if words else f"Bus {number}"
         if number == followed and number != chosen:
             label += f" (was bus {chosen} when this was saved)"
         found.append(Choice(str(number), label, number == marked))
-    if isinstance(marked, int) and marked not in numbers and numbers:
+    if gone and numbers:
+        found.append(Choice(KEPT, f"Bus {chosen}: the bus this was set up on isn't on this system now", True))
+    elif isinstance(marked, int) and marked not in numbers and numbers:
         found.append(Choice(str(marked), f"Bus {marked}: not on this system now", True))
     return found

@@ -41,6 +41,7 @@ from mycodo.admin.system import (
     DATA,
     ETC,
     LOCK,
+    MYCODO_8,
     OPERATOR_TOKEN,
     OPT,
     RELEASES,
@@ -63,7 +64,6 @@ PYTHON = "/usr/bin/python3"
 SPACE_NEEDED = 300 * 1024 * 1024
 # Seconds the daemon gets to answer after it's started
 HEALTH_TIMEOUT = 90.0
-MYCODO_8 = "/opt/Mycodo"
 # In the order they're started: the web server asks the daemon
 SERVICES = (DAEMON_UNIT, WEB_UNIT)
 # Every unit of Mycodo's. The web server's socket is one of its own (see mycodo.admin.web).

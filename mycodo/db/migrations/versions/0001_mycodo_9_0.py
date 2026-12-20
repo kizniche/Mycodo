@@ -20,6 +20,18 @@ ID = sa.String(36)
 
 def upgrade() -> None:
     op.create_table(
+        "device_group",
+        sa.Column("id", ID, nullable=False),
+        sa.Column("kind", sa.String(), nullable=False),
+        sa.Column("name", sa.String(), nullable=False),
+        sa.Column("position", sa.Integer(), nullable=False),
+        sa.Column("created_at", sa.DateTime(), nullable=False),
+        sa.PrimaryKeyConstraint("id", name=op.f("pk_device_group")),
+        sa.CheckConstraint("kind IN ('input', 'output', 'function')", name=op.f("ck_device_group_kind")),
+    )
+    op.create_index(op.f("ix_device_group_kind_position"), "device_group", ["kind", "position"])
+
+    op.create_table(
         "device",
         sa.Column("id", ID, nullable=False),
         sa.Column("kind", sa.String(), nullable=False),
@@ -28,6 +40,7 @@ def upgrade() -> None:
         sa.Column("name", sa.String(), nullable=False),
         sa.Column("enabled", sa.Boolean(), nullable=False),
         sa.Column("parent_id", ID, nullable=True),
+        sa.Column("group_id", ID, nullable=True),
         sa.Column("position", sa.Integer(), nullable=False),
         sa.Column("period", sa.Double(), nullable=True),
         sa.Column("start_offset", sa.Double(), nullable=True),
@@ -47,6 +60,9 @@ def upgrade() -> None:
         ),
         sa.ForeignKeyConstraint(
             ["parent_id"], ["device.id"], name=op.f("fk_device_parent_id_device"), ondelete="CASCADE"
+        ),
+        sa.ForeignKeyConstraint(
+            ["group_id"], ["device_group.id"], name=op.f("fk_device_group_id_device_group"), ondelete="SET NULL"
         ),
     )
     op.create_index(op.f("ix_device_kind_position"), "device", ["kind", "position"])
@@ -356,6 +372,17 @@ def upgrade() -> None:
         sa.UniqueConstraint("token_hash", name=op.f("uq_login_token_hash")),
     )
     op.create_index(op.f("ix_login_user_id"), "login", ["user_id"])
+
+    op.create_table(
+        "login_place",
+        sa.Column("user_id", ID, nullable=False),
+        sa.Column("address", sa.String(64), nullable=False),
+        sa.Column("last_login_at", sa.DateTime(), nullable=False),
+        sa.PrimaryKeyConstraint("user_id", "address", name=op.f("pk_login_place")),
+        sa.ForeignKeyConstraint(
+            ["user_id"], ["user.id"], name=op.f("fk_login_place_user_id_user"), ondelete="CASCADE"
+        ),
+    )
 
     op.create_table(
         "api_key",

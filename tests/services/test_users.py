@@ -8,7 +8,7 @@ import pytest
 from argon2 import PasswordHasher
 from sqlalchemy import select
 
-from mycodo.db import Login, Permission, User
+from mycodo.db import Login, LoginPlace, Permission, User
 from mycodo.services import NotAllowed, NotFound, ServiceError
 from mycodo.services import users as users_module
 from mycodo.services.users import TooBusy, TooManyTries, UserService, WrongLogin
@@ -50,8 +50,8 @@ def test_the_first_user_is_the_admin_and_there_is_only_one_first(users, database
 @pytest.mark.parametrize(
     "name, password, email, problem",
     [
-        ("k", "correct horse", None, "A user's name is 2 to 64 letters"),
-        ("kyle gabriel", "correct horse", None, "A user's name is 2 to 64 letters"),
+        ("k", "correct horse", None, "A username is 2 to 64 letters"),
+        ("kyle gabriel", "correct horse", None, "A username is 2 to 64 letters"),
         ("kyle", "short", None, "A password has at least 8 characters"),
         ("kyle", "x" * 1025, None, "A password has at most 1024 characters"),
         ("kyle", "correct horse", "not-an-address", "That isn't an email address"),
@@ -84,7 +84,7 @@ def test_a_wrong_name_and_a_wrong_password_look_the_same(users, admin):
     for name, password in (("kyle", "wrong password"), ("nobody", "correct horse"), ("kyle", "x" * 5000)):
         with pytest.raises(WrongLogin) as error:
             users.log_in(name, password)
-        assert str(error.value) == "The name or the password isn't right"
+        assert str(error.value) == "The username or the password isn't right"
 
 
 def test_too_many_wrong_passwords_have_to_wait(users, admin, monkeypatch):
@@ -272,7 +272,7 @@ def test_the_count_of_tries_keeps_only_what_still_counts(users, admin, monkeypat
     # A name longer than a name can be is a try from its address, and the name isn't kept
     with pytest.raises(WrongLogin):
         users.log_in("x" * 100_000, "a guess", address="192.0.2.7")
-    assert list(kept) == ["address:192.0.2.7"]
+    assert list(kept) == ["place:192.0.2.7"]
     for number in range(4):
         with pytest.raises(WrongLogin):
             users.log_in(f"nobody{number}", "a guess", address="192.0.2.7")
@@ -280,11 +280,11 @@ def test_the_count_of_tries_keeps_only_what_still_counts(users, admin, monkeypat
     # A try that's refused isn't kept either: asking makes no entry
     with pytest.raises(TooManyTries):
         users.log_in("someone-new", "a guess", address="192.0.2.7")
-    assert len(kept) == 5 and "name:someone-new" not in kept
+    assert len(kept) == 5 and "strangers:someone-new" not in kept
     # Tries that have run out go when their key is next asked about
     now[0] += 301
     users.log_in("kyle", "correct horse", address="192.0.2.7")
-    assert "address:192.0.2.7" not in kept and len(kept) == 4
+    assert "place:192.0.2.7" not in kept and len(kept) == 4
     # And the rest are cleared away once there are many
     for number in range(150):
         with pytest.raises(WrongLogin):
@@ -293,7 +293,7 @@ def test_the_count_of_tries_keeps_only_what_still_counts(users, admin, monkeypat
     now[0] += 301
     with pytest.raises(WrongLogin):
         users.log_in("nobody", "a guess", address="192.0.2.9")
-    assert sorted(kept) == ["address:192.0.2.9", "name:nobody"]
+    assert sorted(kept) == ["place:192.0.2.9", "strangers:nobody"]
 
 
 def test_a_right_password_isnt_held_against_its_address(users, admin):
@@ -362,3 +362,93 @@ def test_a_password_that_is_a_users_is_rehashed_whatever_the_rules_are_now(datab
     newer = UserService(database, hasher=PasswordHasher(time_cost=2, memory_cost=16, parallelism=1))
     newer.log_in("kyle", "correct horse")
     newer.log_in("kyle", "correct horse")
+
+
+def guess(users, name, address, password="a guess"):
+    """One try. Returns how it ended."""
+    try:
+        users.log_in(name, password, address=address)
+    except WrongLogin:
+        return "wrong"
+    except TooManyTries:
+        return "refused"
+    return "in"
+
+
+def test_nobody_else_can_lock_a_user_out_where_the_user_is_known(users, admin):
+    # Kyle has logged in at home: that place is his
+    users.log_in("kyle", "correct horse", address="192.0.2.10")
+    # Someone elsewhere guesses at his name until they're refused
+    assert [guess(users, "kyle", "203.0.113.66") for _ in range(6)] == ["wrong"] * 5 + ["refused"]
+    # Kyle still gets in at home, and a typing mistake of his own there is only that
+    assert guess(users, "kyle", "192.0.2.10", "correct horse") == "in"
+    assert guess(users, "kyle", "192.0.2.10") == "wrong"
+    assert guess(users, "kyle", "192.0.2.10", "correct horse") == "in"
+
+
+def test_coming_from_many_places_doesnt_buy_more_guesses_at_a_name(users, admin):
+    users.log_in("kyle", "correct horse", address="192.0.2.10")
+    # Five guesses in all for one name from places where its user isn't known, however many places
+    outcomes = [guess(users, "kyle", f"203.0.113.{number}") for number in range(1, 9)]
+    assert outcomes == ["wrong"] * 5 + ["refused"] * 3
+    # Also with the right password: knowing it isn't what's being checked while guessing is refused
+    assert guess(users, "kyle", "203.0.113.200", "correct horse") == "refused"
+    # Kyle at a place that's new to him waits like any stranger while that goes on, and is in at home
+    assert guess(users, "kyle", "192.0.2.10", "correct horse") == "in"
+    # A name that isn't anyone's is counted the same way, so the answer doesn't say which names there are
+    outcomes = [guess(users, "nobody", f"203.0.113.{number}") for number in range(11, 19)]
+    assert outcomes == ["wrong"] * 5 + ["refused"] * 3
+
+
+def test_a_place_becomes_the_users_own_by_the_right_password_there(users, admin, database, monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(users_module.time, "monotonic", lambda: now[0])
+    # Four wrong tries at a new place, then the right password: in, and the place is Kyle's from now on
+    assert [guess(users, "kyle", "198.51.100.5") for _ in range(4)] == ["wrong"] * 4
+    assert guess(users, "kyle", "198.51.100.5", "correct horse") == "in"
+    with database.read() as session:
+        assert [place.address for place in session.scalars(select(LoginPlace))] == ["198.51.100.5"]
+    now[0] += 301
+    assert [guess(users, "kyle", "203.0.113.66") for _ in range(6)][-1] == "refused"
+    assert guess(users, "kyle", "198.51.100.5", "correct horse") == "in"
+    # A place is still limited in itself: whoever sits there has five tries, for any names
+    now[0] += 301
+    assert [guess(users, "kyle", "198.51.100.5") for _ in range(6)] == ["wrong"] * 5 + ["refused"]
+    assert guess(users, "kyle", "198.51.100.5", "correct horse") == "refused"
+    # A new password, and no place is the user's own until it was typed there: whoever had the old
+    # password may have logged in from somewhere
+    users.set_password(admin.id, "battery staple")
+    with database.read() as session:
+        assert session.scalars(select(LoginPlace)).all() == []
+
+
+def test_an_ipv6_network_is_one_place(users, admin):
+    # One machine has as many IPv6 addresses as it likes: five tries for the lot, whatever the names
+    outcomes = [guess(users, f"name{number}", f"2001:db8:0:1::{number}") for number in range(1, 8)]
+    assert outcomes == ["wrong"] * 5 + ["refused"] * 2
+    assert guess(users, "name9", "2001:db8:0:2::1") == "wrong"
+    # And a user is known on their network, whichever of its addresses their computer has today
+    users.log_in("kyle", "correct horse", address="2001:db8:7:7::10")
+    assert [guess(users, "kyle", f"203.0.113.{number}") for number in range(1, 7)][-1] == "refused"
+    assert guess(users, "kyle", "2001:db8:7:7:aaaa:bbbb:cccc:dddd", "correct horse") == "in"
+    # An IPv4 address written the IPv6 way is that IPv4 address
+    assert users_module._place("::ffff:192.0.2.7") == users_module._place("192.0.2.7") == "192.0.2.7"
+    assert users_module._place("2001:db8:7:7::10") == "2001:db8:7:7::/64"
+    assert users_module._place("fe80::1%eth0") == "fe80::/64"
+    assert users_module._place(None) is None and users_module._place("") is None
+    assert users_module._place("not-an-address") == "not-an-address"
+
+
+def test_only_the_newest_places_of_a_user_are_remembered(users, admin, database):
+    for number in range(users_module.PLACES_KEPT + 5):
+        users.log_in("kyle", "correct horse", address=f"198.51.100.{number}")
+    with database.read() as session:
+        places = {place.address for place in session.scalars(select(LoginPlace))}
+    assert len(places) == users_module.PLACES_KEPT
+    assert "198.51.100.0" not in places and f"198.51.100.{users_module.PLACES_KEPT + 4}" in places
+    # They go with the user
+    other = users.add("sam", "another password", role(users, "admin").id)
+    users.log_in("sam", "another password", address="192.0.2.1")
+    users.delete(other.id)
+    with database.read() as session:
+        assert all(place.user_id == admin.id for place in session.scalars(select(LoginPlace)))

@@ -24,6 +24,12 @@
     try { localStorage.setItem("mycodo.menu", rail ? "wide" : "rail"); } catch (error) { /* as above */ }
   });
 
+  // A choice that is the whole of its form (which group a device is in) sends the form when it's made.
+  document.addEventListener("change", function (event) {
+    var chosen = event.target;
+    if (chosen.matches && chosen.matches("[data-submit-on-change]") && chosen.form) { chosen.form.requestSubmit(); }
+  });
+
   // Times are sent in UTC, and shown in the time of whoever is looking.
   function localTimes(within) {
     within.querySelectorAll("time[datetime]").forEach(function (time) {

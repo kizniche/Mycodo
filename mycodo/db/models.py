@@ -42,6 +42,31 @@ class LogLevel(StrEnum):
     DEBUG = "debug"
 
 
+class DeviceGroup(Base):
+    """A named group on a list of devices, so a user can keep together what belongs together.
+
+    Each kind of device has groups of its own: the Inputs' groups aren't the Outputs'.
+    """
+
+    __tablename__ = "device_group"
+    __table_args__ = (
+        CheckConstraint("kind IN ('input', 'output', 'function')", name="kind"),
+        Index(None, "kind", "position"),
+    )
+
+    id: Mapped[str] = mapped_column(String(ID_LENGTH), primary_key=True, default=new_id)
+    # The kind of device it groups
+    kind: Mapped[str]
+    name: Mapped[str]
+    # Order of the groups on the list
+    position: Mapped[int] = mapped_column(default=0)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+    devices: Mapped[list["Device"]] = relationship(
+        back_populates="group", passive_deletes=True, order_by="Device.position"
+    )
+
+
 class Device(Base):
     """Everything that is a module and is run or controlled by the daemon.
 
@@ -71,7 +96,9 @@ class Device(Base):
     # The user's activate switch
     enabled: Mapped[bool] = mapped_column(default=False)
     parent_id: Mapped[str | None] = mapped_column(String(ID_LENGTH), ForeignKey("device.id", ondelete="CASCADE"))
-    # Order in lists, and of Actions under their parent
+    # The group it's listed under, if any. A group that's deleted leaves its devices ungrouped.
+    group_id: Mapped[str | None] = mapped_column(String(ID_LENGTH), ForeignKey("device_group.id", ondelete="SET NULL"))
+    # Order in lists (among the devices of its group), and of Actions under their parent
     position: Mapped[int] = mapped_column(default=0)
     # Seconds between runs and before the first one, for devices that run periodically
     period: Mapped[float | None]
@@ -83,6 +110,7 @@ class Device(Base):
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
 
     parent: Mapped["Device | None"] = relationship(back_populates="actions", remote_side=[id])
+    group: Mapped["DeviceGroup | None"] = relationship(back_populates="devices")
     actions: Mapped[list["Device"]] = relationship(
         back_populates="parent", cascade="all, delete-orphan", passive_deletes=True, order_by="Device.position"
     )
@@ -300,9 +328,7 @@ class Method(Base):
 
     __tablename__ = "method"
     __table_args__ = (
-        CheckConstraint(
-            "type IN ('date', 'duration', 'daily', 'daily_sine', 'daily_bezier', 'cascade')", name="type"
-        ),
+        CheckConstraint("type IN ('date', 'duration', 'daily', 'daily_sine', 'daily_bezier', 'cascade')", name="type"),
     )
 
     id: Mapped[str] = mapped_column(String(ID_LENGTH), primary_key=True, default=new_id)
@@ -517,6 +543,9 @@ class User(Base):
     logins: Mapped[list["Login"]] = relationship(
         back_populates="user", cascade="all, delete-orphan", passive_deletes=True
     )
+    login_places: Mapped[list["LoginPlace"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan", passive_deletes=True
+    )
 
 
 class Login(Base):
@@ -542,6 +571,22 @@ class Login(Base):
     address: Mapped[str | None]
 
     user: Mapped[User] = relationship(back_populates="logins")
+
+
+class LoginPlace(Base):
+    """An address a user has logged in from with the right password.
+
+    Wrong passwords for a user's name from other addresses stop more tries from other addresses.
+    They don't keep the user out where the user is known, so nobody else can lock a user out.
+    """
+
+    __tablename__ = "login_place"
+
+    user_id: Mapped[str] = mapped_column(String(ID_LENGTH), ForeignKey("user.id", ondelete="CASCADE"), primary_key=True)
+    address: Mapped[str] = mapped_column(String(64), primary_key=True)
+    last_login_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+    user: Mapped[User] = relationship(back_populates="login_places")
 
 
 class ApiKey(Base):

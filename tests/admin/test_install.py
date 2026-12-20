@@ -777,20 +777,25 @@ def test_the_web_interface_is_a_service_and_a_site_of_its_own_in_nginx(system, r
 
 
 @linux
-def test_the_web_interface_gets_other_ports_where_80_and_443_are_taken(system, ready):
-    # As on a system where Mycodo 8 runs
+def test_the_web_interface_gets_other_ports_where_mycodo_8_is_installed(system, ready):
+    # Mycodo 8 has 80 and 443, through nginx
+    system.path("/opt/Mycodo").mkdir(parents=True)
     system.taken_ports = {80, 443}
+    system.port_holders = {80: "nginx", 443: "nginx"}
     said = []
     install.install(system, options(ready), said.append)
     assert (
-        "Ports 80 and 443 are taken on this system: the web interface gets 8080 (http) and 8443 (https). "
+        "Mycodo 8 is installed here and has ports 80 and 443: the web interface gets 8080 (http) and 8443 (https). "
         "Others: --http-port and --https-port" in said
     )
     assert web_settings(system) == {"http_port": 8080, "https_port": 8443}
     text = site(system).read_text(encoding="utf-8")
     assert "    listen 8080;\n" in text and "    listen 8443 ssl;\n" in text
     assert "return 301 https://$host:8443$request_uri;" in text
-    assert said[-1] == "The web interface: https://growbox:8443/"
+    assert said[-2:] == [
+        "The web interface: https://growbox:8443/",
+        "Mycodo 8 is installed here too (/opt/Mycodo) and is left as it is.",
+    ]
     # The next install keeps them: they're taken by Mycodo itself now
     system.taken_ports = {80, 443, 8080, 8443}
     said.clear()
@@ -807,16 +812,45 @@ def test_the_web_interface_gets_other_ports_where_80_and_443_are_taken(system, r
 
 
 @linux
+def test_the_web_interface_gets_the_webs_own_ports_unless_another_program_has_them(system, ready):
+    # A new system with nginx as it's installed: its own first site is on port 80. nginx serves several
+    # sites from one port, so Mycodo's is on 80 and 443 all the same.
+    system.taken_ports = {80}
+    system.port_holders = {80: "nginx"}
+    said = []
+    install.install(system, options(ready), said.append)
+    assert web_settings(system) == {"http_port": 80, "https_port": 443}
+    assert said[-1] == "The web interface: https://growbox/" and not any("taken" in line for line in said)
+    install.uninstall(system, purge=True, say=quiet)
+    # Another web server has them: the other ports, and it's said who
+    system.taken_ports = {80, 443}
+    system.port_holders = {80: "apache2", 443: "apache2"}
+    said.clear()
+    install.install(system, options(ready), said.append)
+    assert web_settings(system) == {"http_port": 8080, "https_port": 8443}
+    assert (
+        "Port 80 is taken by apache2 and port 443 is taken by apache2: the web interface gets 8080 (http) and "
+        "8443 (https). Others: --http-port and --https-port" in said
+    )
+
+
+@linux
 def test_ports_that_cant_be_used_are_said_before_anything_is_built(system, ready):
     system.taken_ports = {80, 443, 8080}
     with pytest.raises(AdminError, match="The ports 80/443 and 8080/8443 are taken on this system. Say which"):
         install.install(system, options(ready), quiet)
+    # The same where Mycodo 8 is and something has the other ports too
+    system.path("/opt/Mycodo").mkdir(parents=True)
+    system.taken_ports = {8443}
+    with pytest.raises(AdminError, match="The ports 80/443 and 8080/8443 are taken on this system. Say which"):
+        install.install(system, options(ready), quiet)
+    system.path("/opt/Mycodo").rmdir()
     with pytest.raises(AdminError, match="70000 isn't a port"):
         install.install(system, options(ready, https_port=70000), quiet)
     with pytest.raises(AdminError, match="http and https can't both be on port 8000"):
         install.install(system, options(ready, http_port=8000, https_port=8000), quiet)
     assert not system.path("/opt/mycodo/releases").exists() and not system.ran("systemctl")
-    # With one given, the other is the first of its kind that's free
+    # With one given, the other is the usual one, or the other one when another program has that
     system.taken_ports = {80}
     install.install(system, options(ready, https_port=9443), quiet)
     assert web_settings(system) == {"http_port": 8080, "https_port": 9443}
