@@ -5,12 +5,15 @@ random token in the browser's cookie, stored only as its hash, so it can be ende
 server: logging out, "log out everywhere", and changing a password all do.
 """
 
+import contextlib
 import hashlib
 import re
 import secrets
+import threading
 import time
 from collections import deque
-from dataclasses import dataclass
+from collections.abc import Iterator
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from enum import Enum
 from typing import Final
@@ -31,6 +34,13 @@ SEEN_EVERY = timedelta(minutes=1)
 # Wrong passwords allowed for one name, or from one address, within the time below
 TRIES, TRIES_WITHIN = 5, 300.0
 PASSWORD_MIN, PASSWORD_MAX = 8, 1024
+# A user's name is at most this long: a longer one isn't looked for, or kept by the count of tries
+NAME_MAX = 64
+# Passwords hashed at the same time. Each takes tens of megabytes for a moment, which is what makes
+# guessing costly: without a limit, many logins at once would take all the memory a Raspberry Pi has.
+HASHES_AT_ONCE = 2
+# Seconds a login waits for its turn before it's told to come back
+HASH_WAIT = 10.0
 THEMES = ("light", "dark")
 DENSITIES = ("compact", "comfortable")
 _NAME = re.compile(r"[a-z0-9][a-z0-9._-]{1,63}")
@@ -42,6 +52,13 @@ class WrongLogin(ServiceError):
 
     def __init__(self) -> None:
         super().__init__("The name or the password isn't right")
+
+
+class TooBusy(ServiceError):
+    """More passwords are being checked than Mycodo checks at once, and this one waited long enough."""
+
+    def __init__(self) -> None:
+        super().__init__("Mycodo is busy checking other logins. Try again in a moment")
 
 
 class TooManyTries(ServiceError):
@@ -87,6 +104,8 @@ class LoginInfo:
     expires_at: datetime
     user_agent: str | None
     address: str | None
+    # Its time was moved forward by this request: the browser's cookie has to last as long
+    renewed: bool = False
 
 
 class _Unset(Enum):
@@ -97,28 +116,61 @@ UNSET: Final = _Unset.UNSET
 
 
 class _Tries:
-    """Wrong passwords, by name and by address, kept in memory: enough to slow guessing down."""
+    """Tries at a password, by name and by address, kept in memory: enough to slow guessing down.
+
+    A try is counted when it starts, before the password is checked, so many at the same moment
+    count like many in a row. A key is only kept while it has tries that still count.
+    """
+
+    # With more keys than this, the ones whose tries have all run out are cleared away
+    _SWEEP_ABOVE = 256
 
     def __init__(self, allowed: int, within: float) -> None:
         self._allowed, self._within = allowed, within
-        self._failed: dict[str, deque[float]] = {}
+        self._tries: dict[str, deque[float]] = {}
+        self._lock = threading.Lock()
 
-    def wait(self, key: str) -> float:
-        """Seconds until this key may try again, or 0."""
-        failed = self._recent(key)
-        return failed[0] + self._within - time.monotonic() if len(failed) >= self._allowed else 0.0
+    def start(self, keys: list[str]) -> float:
+        """Count a try for these keys. Returns 0, or the seconds to wait when one of them has had
+        its tries: then nothing is counted."""
+        with self._lock:
+            now = time.monotonic()
+            wait = 0.0
+            for key in keys:
+                tries = self._recent(key, now)
+                if tries is not None and len(tries) >= self._allowed:
+                    wait = max(wait, tries[0] + self._within - now)
+            if wait > 0:
+                return wait
+            for key in keys:
+                self._tries.setdefault(key, deque()).append(now)
+            if len(self._tries) > self._SWEEP_ABOVE:
+                for key in list(self._tries):
+                    self._recent(key, now)
+            return 0.0
 
-    def failed(self, key: str) -> None:
-        self._recent(key).append(time.monotonic())
+    def right(self, name_key: str, other_keys: list[str]) -> None:
+        """The password was right: the name's count starts again, and this try isn't held against the others."""
+        with self._lock:
+            self._tries.pop(name_key, None)
+            for key in other_keys:
+                tries = self._tries.get(key)
+                if tries:
+                    tries.pop()
+                    if not tries:
+                        del self._tries[key]
 
-    def forget(self, key: str) -> None:
-        self._failed.pop(key, None)
-
-    def _recent(self, key: str) -> deque[float]:
-        failed = self._failed.setdefault(key, deque())
-        while failed and failed[0] + self._within <= time.monotonic():
-            failed.popleft()
-        return failed
+    def _recent(self, key: str, now: float) -> deque[float] | None:
+        """The tries of a key that still count, or None when it has none: then it isn't kept."""
+        tries = self._tries.get(key)
+        if tries is None:
+            return None
+        while tries and tries[0] + self._within <= now:
+            tries.popleft()
+        if not tries:
+            del self._tries[key]
+            return None
+        return tries
 
 
 class UserService:
@@ -135,6 +187,7 @@ class UserService:
         self._hasher = hasher or PasswordHasher()
         self._lifetime = login_lifetime
         self._tries = _Tries(TRIES, TRIES_WITHIN)
+        self._hashing = threading.BoundedSemaphore(HASHES_AT_ONCE)
         # Checked against when a name isn't known, so a wrong name takes as long as a wrong password
         self._no_user = self._hasher.hash(secrets.token_urlsafe(16))
 
@@ -146,19 +199,25 @@ class UserService:
 
     def create_first_admin(self, name: str, password: str, email: str | None = None) -> UserInfo:
         """The first user of a new installation, who gets the Admin role. Refused once there is a user."""
+        taken = NotAllowed("There is a user already: log in, and add more users in the settings")
+        if self.has_users():
+            # Said before the password is hashed, which costs
+            raise taken
+        hashed = self._hashed(password)
         with self._database.write() as session:
             # Counted inside the write: two browsers on the first page don't both get an Admin
             if session.scalar(select(func.count()).select_from(User)):
-                raise NotAllowed("There is a user already: log in, and add more users in the settings")
+                raise taken
             admin = session.scalars(select(Role).where(Role.key == "admin")).one()
-            return self._add(session, name, password, admin, email)
+            return self._add(session, name, hashed, admin, email)
 
     def add(self, name: str, password: str, role_id: str, email: str | None = None) -> UserInfo:
+        hashed = self._hashed(password)
         with self._database.write() as session:
             role = session.get(Role, role_id)
             if role is None:
                 raise NotFound("There's no such role")
-            return self._add(session, name, password, role, email)
+            return self._add(session, name, hashed, role, email)
 
     def get(self, user_id: str) -> UserInfo:
         with self._database.read() as session:
@@ -212,8 +271,7 @@ class UserService:
 
     def set_password(self, user_id: str, password: str, keep_login: str | None = None) -> None:
         """Give a user a new password. Every login of theirs ends, except the one whose token is given."""
-        _check_password(password)
-        hashed = self._hasher.hash(password)
+        hashed = self._hashed(password)
         with self._database.write() as session:
             user = self._user(session, user_id)
             user.password_hash = hashed
@@ -233,30 +291,36 @@ class UserService:
     ) -> tuple[str, LoginInfo]:
         """Check a name and password. Returns the token for the browser's cookie, and the login.
 
-        Raises WrongLogin, or TooManyTries after several wrong passwords for the name or from the address.
+        Raises WrongLogin, TooManyTries after several wrong passwords for the name or from the address,
+        or TooBusy when more passwords are being checked than Mycodo checks at once.
         """
         name = name.strip().lower()
-        keys = [f"name:{name}"] + ([f"address:{address}"] if address else [])
-        wait = max(self._tries.wait(key) for key in keys)
+        others = [f"address:{address}"] if address else []
+        # A name longer than a name can be is nobody's: it's a try from its address, and isn't kept
+        known_length = len(name) <= NAME_MAX
+        name_key = f"name:{name}" if known_length else None
+        # Counted before the password is checked: many tries at the same moment count like many in a row
+        wait = self._tries.start(([name_key] if name_key else []) + others)
         if wait > 0:
             raise TooManyTries(wait)
+        if name_key is None:
+            raise WrongLogin
         with self._database.read() as session:
             user = session.scalars(select(User).where(User.name == name)).one_or_none()
             hashed = user.password_hash if user is not None else self._no_user
         # A password longer than any that can be set isn't hashed: it can't be right, and hashing costs
         right = len(password) <= PASSWORD_MAX and self._right(hashed, password)
         if user is None or not right:
-            for key in keys:
-                self._tries.failed(key)
             raise WrongLogin
-        self._tries.forget(keys[0])
+        self._tries.right(name_key, others)
+        # Hashed with settings from an older version: brought up to date while the password is at hand
+        newer = self._hashed(password) if self._hasher.check_needs_rehash(hashed) else None
         token = secrets.token_urlsafe(32)
         now = utcnow()
         with self._database.write() as session:
             user = self._user(session, user.id)
-            if self._hasher.check_needs_rehash(user.password_hash):
-                # Hashed with settings from an older version: brought up to date while the password is at hand
-                user.password_hash = self._hasher.hash(password)
+            if newer is not None and user.password_hash == hashed:
+                user.password_hash = newer
             session.execute(delete(Login).where(Login.expires_at <= now))
             login = Login(
                 user=user,
@@ -288,6 +352,7 @@ class UserService:
                 if found is not None:
                     # Used again: it lasts its full time from now
                     found.last_seen_at, found.expires_at = now, now + self._lifetime
+                    info = replace(info, last_seen_at=now, expires_at=now + self._lifetime, renewed=True)
         return info
 
     def log_out(self, token: str | None) -> None:
@@ -309,12 +374,11 @@ class UserService:
 
     # Inside
 
-    def _add(self, session: Session, name: str, password: str, role: Role, email: str | None) -> UserInfo:
-        _check_password(password)
+    def _add(self, session: Session, name: str, hashed: str, role: Role, email: str | None) -> UserInfo:
         user = User(
             name=self._free_name(session, name, None),
             email=self._free_email(session, email, None),
-            password_hash=self._hasher.hash(password),
+            password_hash=hashed,
             role=role,
         )
         session.add(user)
@@ -362,10 +426,26 @@ class UserService:
         session.execute(ended)
 
     def _right(self, hashed: str, password: str) -> bool:
+        with self._a_few_at_once():
+            try:
+                return self._hasher.verify(hashed, password)
+            except (VerificationError, InvalidHashError):
+                return False
+
+    def _hashed(self, password: str) -> str:
+        """A password's hash, to store. Made before the database is written to, not while it's held."""
+        _check_password(password)
+        with self._a_few_at_once():
+            return self._hasher.hash(password)
+
+    @contextlib.contextmanager
+    def _a_few_at_once(self) -> Iterator[None]:
+        if not self._hashing.acquire(timeout=HASH_WAIT):
+            raise TooBusy
         try:
-            return self._hasher.verify(hashed, password)
-        except (VerificationError, InvalidHashError):
-            return False
+            yield
+        finally:
+            self._hashing.release()
 
 
 def _check_password(password: str) -> None:

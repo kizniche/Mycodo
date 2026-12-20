@@ -26,9 +26,13 @@ class Daemon:
 
     def __init__(self):
         self.answer = RUNNING
+        self.closed = False
 
     async def status(self):
         return self.answer
+
+    async def close(self):
+        self.closed = True
 
 
 @pytest.fixture
@@ -41,6 +45,7 @@ def client(database, daemon, tmp_path):
     config = Config(data_dir=tmp_path, run_dir=tmp_path / "run")
     app = create_app(config, database=database, daemon=daemon, hasher=QUICK)
     client = Browser(app)
+    client.app = app
     client.users = UserService(database, hasher=QUICK)
     yield client
     client.close()
@@ -212,7 +217,14 @@ def test_a_role_only_sees_what_it_may(client):
     client.users.add("visitor", "another password", guest.id)
     client.cookies.clear()
     page = client.get("/login")
-    client.post("/login", data={"name": "visitor", "password": "another password", "csrf": token(page)})
+    form = {"name": "visitor", "password": "another password", "csrf": token(page)}
+    # The login goes to a page the role may open: with none of its own yet, one that says so
+    assert client.post("/login", data=form).headers["location"] == "/"
+    start = client.get("/")
+    assert start.status_code == 200 and "no page yet that your role may open" in start.text
+    assert "logged in as visitor, with the role Guest" in start.text
+    # The daemon's state at the top is shown, and isn't a link to a page that would refuse
+    assert '<span class="daemon" hx-get="/live/daemon"' in start.text and 'href="/system"' not in start.text
     refused = client.get("/system")
     assert refused.status_code == 403 and "Your role doesn&#39;t allow this page" in refused.text
     # The page it does get has no link to what it may not open
@@ -235,3 +247,102 @@ def test_every_file_of_the_pages_is_in_the_repository():
         check=True,
     ).stdout.split("\n")
     assert [path for path in found if path and "__pycache__" not in path] == []
+
+
+def test_the_browsers_cookie_lasts_as_long_as_the_login(client, monkeypatch):
+    from datetime import timedelta
+
+    from mycodo.services import users as users_module
+
+    set_up(client)
+    assert "set-cookie" not in client.get("/system").headers
+    real = users_module.utcnow
+    monkeypatch.setattr(users_module, "utcnow", lambda: real() + timedelta(days=20))
+    # Used after 20 days: the login runs 30 days from now, and the cookie is sent again to last as long
+    cookie = client.get("/system").headers["set-cookie"].lower()
+    assert "mycodo_login=" in cookie and "max-age=2592000" in cookie and "httponly" in cookie
+    assert "set-cookie" not in client.get("/system").headers
+
+
+def test_the_first_page_after_refused_logins(client, caplog):
+    page = client.get("/setup")
+    form = {"name": "kyle", "password": "a guess", "csrf": token(page)}
+    with caplog.at_level("WARNING", logger="mycodo.web"):
+        for _ in range(5):
+            assert client.post("/login", data=form).status_code == 401
+    # Guessing shows in the web server's log, with the name as it was typed and where from
+    assert caplog.messages[0] == "A login as 'kyle' from 127.0.0.1 was refused: The name or the password isn't right"
+    # The Admin is made all the same. Logging in right away is refused, so the browser goes to the login page.
+    made = client.post("/setup", data=form | {"password": "correct horse", "password_again": "correct horse"})
+    assert (made.status_code, made.headers["location"]) == (303, "/login")
+    assert [user.name for user in client.users.all()] == ["kyle"]
+    waiting = client.post("/login", data=form | {"password": "correct horse"})
+    assert waiting.status_code == 401 and "Too many wrong passwords" in waiting.text
+
+
+def test_a_name_that_is_too_long_isnt_sent_back_whole(client):
+    set_up(client)
+    client.cookies.clear()
+    page = client.get("/login")
+    form = {"name": "x" * 5000, "password": "a guess", "csrf": token(page)}
+    wrong = client.post("/login", data=form)
+    assert wrong.status_code == 401 and "x" * 65 not in wrong.text and "x" * 64 in wrong.text
+
+
+def test_an_address_that_isnt_a_page_says_so_as_a_page(client):
+    # Without a login, and with one
+    missing = client.get("/no-such-page")
+    assert (
+        missing.status_code == 404 and "<html" in missing.text and "There&#39;s no page at this address" in missing.text
+    )
+    set_up(client)
+    missing = client.get("/no-such-page")
+    assert missing.status_code == 404 and ">kyle<" in missing.text
+    assert client.get("/static/no-such-file.css").status_code == 404
+    # An address that only takes a form
+    opened = client.get("/logout")
+    assert opened.status_code == 405 and "This address isn&#39;t a page to open" in opened.text
+    assert opened.headers["allow"] == "POST"
+
+
+def test_a_form_sent_without_a_login_goes_to_the_login_page_and_not_back(client):
+    set_up(client)
+    client.cookies.clear()
+    # A page is come back to after the login. What a form was sent to isn't one.
+    assert client.get("/system?x=1").headers["location"] == "/login?next=%2Fsystem%3Fx%3D1"
+    for path in ("/logout", "/preferences"):
+        sent = client.post(path, data={})
+        assert (sent.status_code, sent.headers["location"]) == (303, "/login")
+
+
+def test_the_line_to_the_daemon_is_closed_when_the_web_server_stops(client, daemon):
+    import asyncio
+
+    async def run_and_stop():
+        async with client.app.router.lifespan_context(client.app):
+            assert not daemon.closed
+
+    asyncio.run(run_and_stop())
+    assert daemon.closed
+
+
+def test_a_daemon_that_answers_with_an_error_counts_as_not_running(tmp_path, caplog):
+    import asyncio
+
+    from mycodo.web.daemon import DaemonClient, DaemonRefused
+
+    async def ask():
+        line = DaemonClient(tmp_path / "daemon.sock")
+
+        async def refuses(path, **more):
+            raise DaemonRefused("The daemon answered 500")
+
+        line._get = refuses
+        try:
+            return await line.status()
+        finally:
+            await line.close()
+
+    with caplog.at_level("WARNING", logger="mycodo.web"):
+        assert asyncio.run(ask()) is None
+    assert caplog.messages == ["The daemon couldn't say how it's doing: The daemon answered 500"]

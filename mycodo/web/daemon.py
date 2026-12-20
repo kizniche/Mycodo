@@ -7,11 +7,14 @@ error page.
 """
 
 import json
+import logging
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
 import httpx
+
+logger = logging.getLogger("mycodo.web")
 
 
 class DaemonDown(Exception):
@@ -36,10 +39,14 @@ class DaemonClient:
         await self._client.aclose()
 
     async def status(self) -> dict[str, Any] | None:
-        """How the daemon is doing, or None when it isn't running."""
+        """How the daemon is doing, or None when it isn't running or can't say."""
         try:
             found: dict[str, Any] = await self._get("/status")
         except DaemonDown:
+            return None
+        except DaemonRefused as error:
+            # It answers, and not with how it's doing: for the pages that's a daemon that isn't running
+            logger.warning("The daemon couldn't say how it's doing: %s", error)
             return None
         return found
 

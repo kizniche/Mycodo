@@ -37,6 +37,9 @@ def reset_password(system: System, name: str, say: Say = say_aloud, ask: Callabl
 
     :param ask: where the new password comes from, when not the terminal or the input
     """
+    if not system.is_root():
+        # Someone in the mycodo group can read the settings database, and can't write it
+        raise AdminError("To give a user a new password, run this with sudo")
     users = _users(system)
     wanted = name.strip().lower()
     with _readable():

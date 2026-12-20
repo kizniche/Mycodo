@@ -87,7 +87,8 @@ class FakeSystem(System):
                 result = answer
         units = {word for word in words[2:] if not word.startswith("-")} if words[0] == "systemctl" else set()
         if (words[:2] == ["systemctl", "start"] or words[:3] == ["systemctl", "enable", "--now"]) and result.ok:
-            self.running |= units
+            # The web server needs its socket, so systemd starts that with it
+            self.running |= units | ({"mycodo-web.socket"} if WEB in units else set())
         if words[:2] == ["systemctl", "stop"] or words[:3] == ["systemctl", "disable", "--now"]:
             self.running -= units
         if words[:2] == ["systemctl", "is-active"]:

@@ -143,11 +143,22 @@ def install(system: System, options: Options, say: Say = say_aloud) -> None:
 def _install(system: System, options: Options, uv: str, say: Say) -> None:
     _user(system, say)
     # Before the release is built: what can be wrong here is quick to find and to put right
-    settings = _settings(system, options, say)
+    settings, web_before = _settings(system, options, say)
+    try:
+        _install_release(system, options, uv, settings, say)
+    except BaseException:
+        # nginx has the site it had: the settings that say where the web interface is go back with it
+        _web_settings_back(system, web_before)
+        raise
+
+
+def _install_release(system: System, options: Options, uv: str, settings: config.Config, say: Say) -> None:
     previous = _current(system)
     release = _build_release(system, options.source, uv, say)
     _units(system, say)
-    was_running = [unit for unit in SERVICES if system.run(["systemctl", "is-active", "--quiet", unit], check=False).ok]
+    was_running = [
+        unit for unit in ALL_UNITS if system.run(["systemctl", "is-active", "--quiet", unit], check=False).ok
+    ]
     moved = None
     problem, starting = None, DAEMON_UNIT
     try:
@@ -362,8 +373,11 @@ def _release_name(system: System, source: Path) -> str:
     return unique
 
 
-def _settings(system: System, options: Options, say: Say) -> config.Config:
-    """The installation's settings file, written once. What's in it already is kept."""
+def _settings(system: System, options: Options, say: Say) -> tuple[config.Config, dict[str, Any] | None]:
+    """The installation's settings file, written once. What's in it already is kept.
+
+    Returns the settings, and the [web] section as it was before (None when there was none).
+    """
     folder, file = system.path(ETC), system.path(CONFIG)
     folder.mkdir(parents=True, exist_ok=True)
     system.own(folder, "root", USER, 0o750)
@@ -390,6 +404,7 @@ def _settings(system: System, options: Options, say: Say) -> config.Config:
             system.own(kept, "root", "root", 0o600)
     if database:
         saved["influxdb"] = database
+    web_before = dict(saved["web"]) if "web" in saved else None
     served = dict(saved.get("web", {}))
     if _wants_site(system, options):
         http, https = web.choose_ports(
@@ -414,9 +429,26 @@ def _settings(system: System, options: Options, say: Say) -> config.Config:
     if options.no_influxdb and not database.get("token"):
         say(f"InfluxDB isn't set up: measurements aren't stored until [influxdb] in {CONFIG} has a token")
     try:
-        return config.load(file)
+        return config.load(file), web_before
     except config.ConfigError as error:
         raise AdminError(str(error)) from None
+
+
+def _web_settings_back(system: System, before: dict[str, Any] | None) -> None:
+    """Put the [web] section of the settings back as it was. The rest stays: an InfluxDB token
+    that was made by this install is still the way in."""
+    file = system.path(CONFIG)
+    with contextlib.suppress(OSError, tomllib.TOMLDecodeError), _uninterrupted():
+        with file.open("rb") as opened:
+            saved = tomllib.load(opened)
+        if saved.get("web") == before:
+            return
+        if before is None:
+            saved.pop("web", None)
+        else:
+            saved["web"] = before
+        _write_private(file, _toml(saved))
+        system.own(file, "root", USER, 0o640)
 
 
 def _influxdb_access(system: System, options: Options, url: str, say: Say) -> influxdb.Access:
@@ -624,9 +656,13 @@ def _put_back(
         if not (previous / "venv/bin/mycodo-web").exists():
             # A release from before the web interface: its service has nothing to run
             system.run(["systemctl", "disable", "--quiet", WEB_SOCKET_UNIT, WEB_UNIT], check=False)
-        for unit in SERVICES:
-            if unit in was_running and not system.run(["systemctl", "start", unit], check=False).ok:
-                say(f"{unit} didn't start either. Its log: journalctl -u {unit} -n 50")
+            was_running = [unit for unit in was_running if unit == DAEMON_UNIT]
+        # The daemon, then the web server with its socket: each as it was. A socket that listened
+        # while the web server was stopped listens again.
+        web_units = [unit for unit in (WEB_SOCKET_UNIT, WEB_UNIT) if unit in was_running]
+        for units in ([DAEMON_UNIT] if DAEMON_UNIT in was_running else [], web_units):
+            if units and not system.run(["systemctl", "start", *units], check=False).ok:
+                say(f"{units[-1]} didn't start either. Its log: journalctl -u {units[-1]} -n 50")
 
 
 @contextlib.contextmanager

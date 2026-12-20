@@ -23,6 +23,8 @@ DAEMON = {
 STOP, START = "systemctl stop mycodo-daemon.service", "systemctl start mycodo-daemon.service"
 # The web server is stopped with its socket: a request on that would start it again
 STOP_WEB, START_WEB = "systemctl stop mycodo-web.socket mycodo-web.service", "systemctl start mycodo-web.service"
+# On the way back, the web server and its socket are started as they were
+WEB_BACK = "systemctl start mycodo-web.socket mycodo-web.service"
 
 
 @pytest.fixture
@@ -131,10 +133,11 @@ def test_a_first_install_lays_out_the_installation(system, ready, influx):
     assert "Type=notify\n" in unit and "WatchdogSec=30\n" in unit and "StateDirectory=mycodo\n" in unit
     # /var/log/mycodo is Mycodo 8's: the service isn't given it
     assert "LogsDirectory" not in unit
-    assert system.ran("systemctl")[-10:] == [
+    assert system.ran("systemctl")[-12:] == [
         "systemctl daemon-reload",
         "systemctl enable --quiet mycodo-daemon.service mycodo-web.socket mycodo-web.service",
         "systemctl is-active --quiet mycodo-daemon.service",
+        "systemctl is-active --quiet mycodo-web.socket",
         "systemctl is-active --quiet mycodo-web.service",
         # The web server asks the daemon: it's stopped first and started last
         STOP_WEB,
@@ -142,6 +145,7 @@ def test_a_first_install_lays_out_the_installation(system, ready, influx):
         START,
         START_WEB,
         "systemctl is-active --quiet nginx",
+        "systemctl is-enabled --quiet nginx",
         "systemctl reload nginx",
     ]
     assert said[-2:] == [
@@ -190,7 +194,7 @@ def test_a_daemon_that_doesnt_come_up_puts_the_release_before_back(system, ready
     assert log in str(error.value)
     assert current(system) == first and releases(system) == [first]
     assert said[-1] == f"Putting the release before back: {first}"
-    assert system.ran("systemctl")[-2:] == [START, START_WEB] and system.runs
+    assert system.ran("systemctl")[-2:] == [START, WEB_BACK] and system.runs
 
 
 @linux
@@ -266,7 +270,7 @@ def test_whatever_goes_wrong_after_the_daemon_is_stopped_it_runs_again(system, r
     with pytest.raises(OSError, match="No space left"):
         install.install(system, options, quiet)
     assert current(system) == first and releases(system) == [first]
-    assert system.ran("systemctl")[-2:] == [START, START_WEB] and system.runs
+    assert system.ran("systemctl")[-2:] == [START, WEB_BACK] and system.runs
     monkeypatch.setattr(install, "_switch", switch)
 
     # Something else where mycodo-admin's link goes doesn't stop an install
@@ -320,7 +324,7 @@ def test_ctrl_c_while_the_daemon_is_being_stopped_doesnt_leave_it_stopped(system
     with pytest.raises(KeyboardInterrupt):
         install.install(system, options, quiet)
     assert current(system) == first and releases(system) == [first]
-    assert system.ran("systemctl")[-2:] == [START, START_WEB] and system.runs
+    assert system.ran("systemctl")[-2:] == [START, WEB_BACK] and system.runs
 
 
 @linux
@@ -730,6 +734,8 @@ def test_the_web_interface_is_a_service_and_a_site_of_its_own_in_nginx(system, r
     assert "ListenStream=/run/mycodo-web/web.sock\n" in socket
     assert "SocketUser=mycodo\nSocketGroup=www-data\nSocketMode=0660\n" in socket
     assert "NoNewPrivileges=yes\n" in unit and "ProtectSystem=strict\n" in unit
+    # Should it ever take too much memory, it's the web server that's stopped, not the daemon or InfluxDB
+    assert "MemoryMax=512M\n" in unit
     # The daemon's folder isn't one nginx gets into
     daemon = system.path("/etc/systemd/system/mycodo-daemon.service").read_text(encoding="utf-8")
     assert "www-data" not in daemon and "RuntimeDirectory=mycodo\n" in daemon
@@ -749,6 +755,8 @@ def test_the_web_interface_is_a_service_and_a_site_of_its_own_in_nginx(system, r
     assert "ssl_certificate_key /etc/mycodo/ssl/key.pem;" in text
     # The address Mycodo sees is the one nginx saw, not one the browser claims
     assert "proxy_set_header X-Forwarded-For $remote_addr;" in text
+    # What a browser may send is nginx's own limit (1 MB): no page takes more yet
+    assert "client_max_body_size" not in text
     link = system.path("/etc/nginx/sites-enabled/mycodo")
     assert os.readlink(link) == "/etc/nginx/sites-available/mycodo"
     assert default.read_text(encoding="utf-8") == "someone's own site"
@@ -842,13 +850,26 @@ def test_a_site_nginx_refuses_is_taken_out_again(system, ready, monkeypatch):
 
 
 @linux
-def test_nginx_that_isnt_running_is_started(system, ready):
+def test_nginx_that_isnt_running_is_started(system, ready, monkeypatch):
     system.running.discard("nginx")
     said = []
     install.install(system, options(ready), said.append)
     assert "nginx wasn't running: starting it, now and at every boot" in said
     assert system.ran("systemctl enable --now") == ["systemctl enable --now --quiet nginx"]
     assert not system.ran("systemctl reload") and "nginx" in system.running
+    # Started for a site that then isn't answered by Mycodo: stopped again, and at boot as it was
+    install.uninstall(system, say=quiet)
+    system.running.discard("nginx")
+    system.answers["systemctl is-enabled --quiet nginx"] = Result(1, "disabled\n", "")
+    system.served = False
+    monkeypatch.setattr(install.web, "SITE_TIMEOUT", 0.2)
+    with pytest.raises(AdminError, match="isn't answered by Mycodo"):
+        install.install(system, options(ready), quiet)
+    assert system.ran("systemctl")[-2:] == ["systemctl stop nginx", "systemctl disable --quiet nginx"]
+    assert "nginx" not in system.running and not site(system).exists()
+    system.served = True
+    del system.answers["systemctl is-enabled --quiet nginx"]
+    system.running.add("nginx")
     # An nginx without Debian's two folders of sites has one for every site
     install.uninstall(system, say=quiet)
     for folder in ("sites-available", "sites-enabled"):
@@ -932,7 +953,7 @@ def test_a_web_server_that_doesnt_come_up_puts_the_release_before_back(system, r
         install.install(system, options(ready), said.append)
     assert "(journalctl -u mycodo-web.service):\nERROR mycodo.web: The web server couldn't start" in str(error.value)
     assert current(system) == first and releases(system) == [first]
-    assert system.ran("systemctl")[-2:] == [START, START_WEB] and system.runs
+    assert system.ran("systemctl")[-2:] == [START, WEB_BACK] and system.runs
 
 
 @linux
@@ -949,6 +970,59 @@ def test_going_back_to_a_release_from_before_the_web_interface(system, ready, mo
     # The daemon runs again. The web service has nothing to run there, so it isn't started at boot either.
     assert system.ran("systemctl")[-2:] == ["systemctl disable --quiet mycodo-web.socket mycodo-web.service", START]
     assert system.active and not system.runs and current(system) == first
+
+
+@linux
+def test_an_install_that_doesnt_finish_leaves_the_web_settings_as_they_were(system, ready):
+    install.install(system, options(ready), quiet)
+    before = site(system).read_text(encoding="utf-8")
+
+    def fails(words, env):
+        if words[1:2] == ["sync"]:
+            raise AdminError("uv sync failed")
+
+    # Other ports, and the build fails: nginx still has the site on 443, and the settings still say 443
+    system.effects.insert(0, fails)
+    with pytest.raises(AdminError, match="uv sync failed"):
+        install.install(system, options(ready, http_port=8000, https_port=9443), quiet)
+    assert web_settings(system) == {"http_port": 80, "https_port": 443}
+    assert site(system).read_text(encoding="utf-8") == before
+    said = []
+    status.status(system, said.append)
+    assert "Web interface: https://growbox/" in said
+    # The same for leaving nginx alone: the site is still there, and the settings still say so
+    with pytest.raises(AdminError, match="uv sync failed"):
+        install.install(system, options(ready, nginx_site=False), quiet)
+    assert web_settings(system) == {"http_port": 80, "https_port": 443} and site(system).exists()
+    # And for a site that Mycodo doesn't answer on, which is taken out again
+    system.effects.remove(fails)
+    system.served = False
+    with pytest.raises(AdminError, match="isn't answered by Mycodo"):
+        install.install(system, options(ready, https_port=9443), quiet)
+    assert web_settings(system) == {"http_port": 80, "https_port": 443}
+    assert site(system).read_text(encoding="utf-8") == before
+    # The rest of the file is kept: the settings a first install made stay when its build fails
+    system.served = True
+    install.uninstall(system, purge=True, say=quiet)
+    system.effects.insert(0, fails)
+    with pytest.raises(AdminError, match="uv sync failed"):
+        install.install(system, options(ready), quiet)
+    assert "web" not in settings(system) and system.path("/etc/mycodo/mycodo.toml").exists()
+
+
+@linux
+def test_a_socket_that_listened_while_the_web_server_was_stopped_listens_again(system, ready, monkeypatch):
+    install.install(system, options(ready), quiet)
+    # The web server isn't running at this moment (stopped by hand, or between two restarts): a
+    # request on its socket would start it
+    system.running.discard("mycodo-web.service")
+    monkeypatch.setattr(install, "daemon_status", lambda socket: None)
+    monkeypatch.setattr(install, "HEALTH_TIMEOUT", 0.2)
+    with pytest.raises(AdminError, match="didn't answer"):
+        install.install(system, options(ready), quiet)
+    assert system.ran("systemctl")[-2:] == [START, "systemctl start mycodo-web.socket"]
+    assert {"mycodo-daemon.service", "mycodo-web.socket"} <= system.running
+    assert "mycodo-web.service" not in system.running
 
 
 @linux

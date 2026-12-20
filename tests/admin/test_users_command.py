@@ -57,6 +57,13 @@ def test_a_user_who_cant_log_in_gets_a_new_password(system, installed):
     with pytest.raises(AdminError, match="A password has at least 8 characters"):
         command.reset_password(system, "kyle", said.append, ask=lambda: "short")
     installed.log_in("kyle", "battery staple")
+    # Someone in the mycodo group can list the users without sudo. A new password needs it, and that's said.
+    system.root_user = False
+    command.list_users(system, said.append)
+    assert said[-2:] == ["kyle  Admin  kyle@example.com", "sam   Guest"]
+    with pytest.raises(AdminError, match="^To give a user a new password, run this with sudo$"):
+        command.reset_password(system, "kyle", said.append, ask=lambda: "another one here")
+    installed.log_in("kyle", "battery staple")
 
 
 @linux

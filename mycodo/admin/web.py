@@ -62,6 +62,9 @@ StateDirectory=mycodo
 StateDirectoryMode=0750
 CacheDirectory=mycodo
 UMask=0027
+# More than it needs by a wide margin. Past it, the web server is the one that's stopped and
+# started again, not the daemon or InfluxDB.
+MemoryMax=512M
 # The web server can't become root, and can't write outside its own folders
 NoNewPrivileges=yes
 ProtectSystem=strict
@@ -195,7 +198,6 @@ server {{
     ssl_certificate {CERTIFICATE};
     ssl_certificate_key {CERTIFICATE_KEY};
     ssl_protocols TLSv1.2 TLSv1.3;
-    client_max_body_size 50m;
 
 {LOCATION}}}
 """
@@ -260,6 +262,7 @@ def set_up_site(system: System, http: int, https: int, check: bool, say: Say) ->
     before = file.read_text(encoding="utf-8") if file.exists() else None
     linked = link is None or link.is_symlink()
     active = system.run(["systemctl", "is-active", "--quiet", "nginx"], check=False).ok
+    at_boot = system.run(["systemctl", "is-enabled", "--quiet", "nginx"], check=False).ok
     if before == text and linked and active:
         if check:
             _answers(system, https, say)
@@ -285,9 +288,14 @@ def set_up_site(system: System, http: int, https: int, check: bool, say: Say) ->
             _answers(system, https, say)
     except BaseException:
         _take_out(system, file, link, before, linked)
-        if told:
+        if told and active:
             # It has the site that's gone again: back to what it served before
             system.run(["systemctl", "reload", "nginx"], check=False)
+        elif told:
+            # It was started for this site only: stopped again, and at boot as it was
+            system.run(["systemctl", "stop", "nginx"], check=False)
+            if not at_boot:
+                system.run(["systemctl", "disable", "--quiet", "nginx"], check=False)
         raise
 
 

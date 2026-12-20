@@ -1,5 +1,7 @@
 """Users, passwords and logins."""
 
+import threading
+import time
 from datetime import timedelta
 
 import pytest
@@ -9,7 +11,7 @@ from sqlalchemy import select
 from mycodo.db import Login, Permission, User
 from mycodo.services import NotAllowed, NotFound, ServiceError
 from mycodo.services import users as users_module
-from mycodo.services.users import TooManyTries, UserService, WrongLogin
+from mycodo.services.users import TooBusy, TooManyTries, UserService, WrongLogin
 
 # Hashing that takes no time: the real settings make every test wait
 QUICK = PasswordHasher(time_cost=1, memory_cost=8, parallelism=1)
@@ -185,3 +187,146 @@ def test_a_password_hashed_with_older_settings_is_brought_up_to_date(database):
         stored = session.get(User, admin.id).password_hash
     assert "m=16,t=2" in stored
     newer.log_in("kyle", "correct horse")
+
+
+class Watched:
+    """A hasher that counts what it's asked to do, and how many passwords it checks at the same time."""
+
+    def __init__(self, slow=0.0):
+        self.slow, self.hashes, self.checks, self.at_once, self.most = slow, 0, 0, 0, 0
+        self._lock = threading.Lock()
+
+    def hash(self, password):
+        self.hashes += 1
+        return QUICK.hash(password)
+
+    def verify(self, hashed, password):
+        with self._lock:
+            self.checks += 1
+            self.at_once += 1
+            self.most = max(self.most, self.at_once)
+        try:
+            time.sleep(self.slow)
+            return QUICK.verify(hashed, password)
+        finally:
+            with self._lock:
+                self.at_once -= 1
+
+    def check_needs_rehash(self, hashed):
+        return False
+
+
+def at_once(count, log_in):
+    """Run ``log_in(number)`` in this many threads at the same moment. Returns how each ended."""
+    outcomes = []
+
+    def one(number):
+        try:
+            log_in(number)
+            outcomes.append("in")
+        except WrongLogin:
+            outcomes.append("wrong")
+        except TooManyTries:
+            outcomes.append("refused")
+        except TooBusy:
+            outcomes.append("busy")
+
+    threads = [threading.Thread(target=one, args=(number,)) for number in range(count)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    return sorted(outcomes)
+
+
+def test_many_logins_at_the_same_moment_count_like_many_in_a_row(database):
+    hasher = Watched(slow=0.05)
+    users = UserService(database, hasher=hasher)
+    users.create_first_admin("kyle", "correct horse")
+    # 40 guesses at once: 5 are checked, the rest are refused without a password being hashed
+    outcomes = at_once(40, lambda number: users.log_in("kyle", "a guess", address="192.0.2.7"))
+    assert outcomes == ["refused"] * 35 + ["wrong"] * 5
+    # And no more than two passwords are ever hashed at the same time: each takes memory
+    assert hasher.checks == 5 and hasher.most <= 2
+
+
+def test_a_login_that_waits_too_long_for_its_turn_is_told_to_come_back(database, monkeypatch):
+    hasher = Watched(slow=0.5)
+    users = UserService(database, hasher=hasher)
+    users.create_first_admin("kyle", "correct horse")
+    monkeypatch.setattr(users_module, "HASH_WAIT", 0.05)
+    # Three from three places, for three names: nothing is over its tries, and two are checked at once
+    outcomes = at_once(3, lambda number: users.log_in(f"nobody{number}", "a guess", address=f"192.0.2.{number}"))
+    assert outcomes == ["busy", "wrong", "wrong"] and hasher.most == 2
+    with pytest.raises(TooBusy, match="Mycodo is busy checking other logins. Try again in a moment"):
+        raise TooBusy
+
+
+def test_the_count_of_tries_keeps_only_what_still_counts(users, admin, monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(users_module.time, "monotonic", lambda: now[0])
+    kept = users._tries._tries
+    # A right password leaves nothing behind
+    users.log_in("kyle", "correct horse", address="192.0.2.7")
+    assert kept == {}
+    # A name longer than a name can be is a try from its address, and the name isn't kept
+    with pytest.raises(WrongLogin):
+        users.log_in("x" * 100_000, "a guess", address="192.0.2.7")
+    assert list(kept) == ["address:192.0.2.7"]
+    for number in range(4):
+        with pytest.raises(WrongLogin):
+            users.log_in(f"nobody{number}", "a guess", address="192.0.2.7")
+    assert len(kept) == 5
+    # A try that's refused isn't kept either: asking makes no entry
+    with pytest.raises(TooManyTries):
+        users.log_in("someone-new", "a guess", address="192.0.2.7")
+    assert len(kept) == 5 and "name:someone-new" not in kept
+    # Tries that have run out go when their key is next asked about
+    now[0] += 301
+    users.log_in("kyle", "correct horse", address="192.0.2.7")
+    assert "address:192.0.2.7" not in kept and len(kept) == 4
+    # And the rest are cleared away once there are many
+    for number in range(150):
+        with pytest.raises(WrongLogin):
+            users.log_in(f"guess{number}", "a guess", address=f"198.51.100.{number}")
+    assert len(kept) > 256
+    now[0] += 301
+    with pytest.raises(WrongLogin):
+        users.log_in("nobody", "a guess", address="192.0.2.9")
+    assert sorted(kept) == ["address:192.0.2.9", "name:nobody"]
+
+
+def test_a_right_password_isnt_held_against_its_address(users, admin):
+    for _ in range(4):
+        with pytest.raises(WrongLogin):
+            users.log_in("nobody", "a guess", address="192.0.2.7")
+    # Ten right logins from the address that had four wrong ones: none of them counts as a try
+    for _ in range(10):
+        users.log_in("kyle", "correct horse", address="192.0.2.7")
+    with pytest.raises(WrongLogin):
+        users.log_in("kyle", "a guess", address="192.0.2.7")
+    with pytest.raises(TooManyTries):
+        users.log_in("kyle", "correct horse", address="192.0.2.7")
+
+
+def test_a_login_that_is_extended_says_so(database, monkeypatch):
+    users = UserService(database, hasher=QUICK)
+    users.create_first_admin("kyle", "correct horse")
+    token, login = users.log_in("kyle", "correct horse")
+    assert not login.renewed and not users.login(token).renewed
+    real = users_module.utcnow
+    monkeypatch.setattr(users_module, "utcnow", lambda: real() + timedelta(minutes=2))
+    # Used after more than a minute: it runs from now, and the caller is told, for the browser's cookie
+    used = users.login(token)
+    assert used.renewed and used.expires_at > login.expires_at
+    assert not users.login(token).renewed
+
+
+def test_a_password_isnt_hashed_for_a_first_admin_there_cant_be(database):
+    hasher = Watched()
+    users = UserService(database, hasher=hasher)
+    users.create_first_admin("kyle", "correct horse")
+    hashed = hasher.hashes
+    with pytest.raises(NotAllowed, match="There is a user already"):
+        users.create_first_admin("mallory", "another password")
+    assert hasher.hashes == hashed

@@ -10,11 +10,13 @@ form carries a second token that only the page it came from knows, so another si
 submit one in the user's name.
 """
 
+import contextlib
+import logging
 import platform
 import secrets
 import shutil
 import sys
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -25,14 +27,16 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
+from starlette.exceptions import HTTPException
 
 from mycodo import __version__
 from mycodo.config import Config
 from mycodo.db import Database, Permission, current_revision, upgrade
-from mycodo.services import LoginInfo, ServiceError, UserService
-from mycodo.services.users import DENSITIES, THEMES
+from mycodo.services import LoginInfo, ServiceError, UserInfo, UserService
+from mycodo.services.users import DENSITIES, NAME_MAX, THEMES
 from mycodo.web.daemon import DaemonClient
 
+logger = logging.getLogger("mycodo.web")
 HERE = Path(__file__).parent
 # The browser's login: a random token, of which the server keeps only the hash
 LOGIN_COOKIE = "mycodo_login"
@@ -95,8 +99,18 @@ def create_app(
     # English only for now: the texts are marked, so translations can be added without touching the pages
     templates.env.install_null_translations(newstyle=True)  # type: ignore[attr-defined]
 
+    @contextlib.asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        yield
+        # The web server stops: so does its line to the daemon
+        close = getattr(daemon, "close", None)
+        if close is not None:
+            await close()
+
     # The API's own documentation comes with the API
-    app = FastAPI(title="Mycodo", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(
+        title="Mycodo", version=__version__, docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan
+    )
     app.state.users, app.state.daemon, app.state.database = users, daemon, database
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 
@@ -116,12 +130,29 @@ def create_app(
             # A part of a page was asked for: the whole page goes to the login
             return Response(status_code=401, headers={"HX-Redirect": "/login"})
         wanted = request.url.path + (f"?{request.url.query}" if request.url.query else "")
-        return RedirectResponse(f"/login?next={quote(wanted, safe='')}" if wanted != "/" else "/login", 303)
+        if request.method not in ("GET", "HEAD") or wanted == "/":
+            # What a form was sent to isn't a page to come back to
+            return RedirectResponse("/login", 303)
+        return RedirectResponse(f"/login?next={quote(wanted, safe='')}", 303)
 
     @app.exception_handler(Refused)
     async def refused(request: Request, error: Refused) -> Response:
         login = await run_in_threadpool(_login, request)
         return _page(request, "refused.html", login, status=error.status, message=str(error))
+
+    @app.exception_handler(HTTPException)
+    async def no_such_page(request: Request, error: HTTPException) -> Response:
+        """An address that isn't a page, or isn't asked the way it answers: said as a page, not as JSON."""
+        if error.status_code == 404:
+            message = "There's no page at this address"
+        elif error.status_code == 405:
+            message = "This address isn't a page to open"
+        else:
+            message = str(error.detail)
+        login = await run_in_threadpool(_login, request)
+        response = _page(request, "refused.html", login, status=error.status_code, message=message)
+        response.headers.update(error.headers or {})
+        return response
 
     def _login(request: Request) -> LoginInfo | None:
         return users.login(request.cookies.get(LOGIN_COOKIE))
@@ -157,7 +188,11 @@ def create_app(
             "themes": THEMES,
             "densities": DENSITIES,
         }
-        return templates.TemplateResponse(request, template, context, status_code=status)
+        response = templates.TemplateResponse(request, template, context, status_code=status)
+        if login is not None and login.renewed and request.cookies.get(LOGIN_COOKIE):
+            # The login lasts longer now, and the browser's cookie has to last as long
+            _login_cookie(request, response, request.cookies[LOGIN_COOKIE])
+        return response
 
     def _form_page(request: Request, template: str, status: int = 200, **context: Any) -> Response:
         """A page with a form for a browser that isn't logged in, and the token its form has to carry."""
@@ -168,7 +203,7 @@ def create_app(
         )
         return response
 
-    def _start_login(request: Request, response: Response, token: str) -> None:
+    def _login_cookie(request: Request, response: Response, token: str) -> None:
         response.set_cookie(
             LOGIN_COOKIE,
             token,
@@ -178,6 +213,9 @@ def create_app(
             secure=request.url.scheme == "https",
             path="/",
         )
+
+    def _start_login(request: Request, response: Response, token: str) -> None:
+        _login_cookie(request, response, token)
         response.delete_cookie(FORM_COOKIE, path="/")
 
     def _address(request: Request) -> str | None:
@@ -190,12 +228,16 @@ def create_app(
 
     # Getting in
 
-    @app.get("/")
+    @app.get("/", response_class=HTMLResponse)
     def home(request: Request) -> Response:
         if not users.has_users():
             return RedirectResponse("/setup", 303)
-        _logged_in(request)
-        return RedirectResponse(_landing(), 303)
+        login = _logged_in(request)
+        landing = _landing(login.user)
+        if landing != "/":
+            return RedirectResponse(landing, 303)
+        # A role with no page of its own yet: told so, in place of a refusal
+        return _page(request, "home.html", login)
 
     @app.get("/setup", response_class=HTMLResponse)
     def setup_page(request: Request) -> Response:
@@ -222,8 +264,13 @@ def create_app(
             users.create_first_admin(name, password, email or None)
         except ServiceError as error:
             return _form_page(request, "setup.html", 400, values=values, error=str(error))
-        token, _ = users.log_in(name, password, request.headers.get("User-Agent"), _address(request))
-        response = RedirectResponse(_landing(), 303)
+        try:
+            token, made = users.log_in(name, password, request.headers.get("User-Agent"), _address(request))
+        except ServiceError:
+            # The Admin is made. Logging in right away was refused (wrong tries from this address
+            # before there was a user): the login page says why.
+            return RedirectResponse("/login", 303)
+        response = RedirectResponse(_landing(made.user), 303)
         _start_login(request, response, token)
         return response
 
@@ -231,9 +278,10 @@ def create_app(
     def login_page(request: Request, next: str = "") -> Response:
         if not users.has_users():
             return RedirectResponse("/setup", 303)
-        if _login(request) is not None:
-            return RedirectResponse(_safe(next), 303)
-        return _form_page(request, "login.html", next=_safe(next), name="")
+        login = _login(request)
+        if login is not None:
+            return RedirectResponse(_safe(next, login.user), 303)
+        return _form_page(request, "login.html", next=_safe(next, None, ""), name="")
 
     @app.post("/login", response_class=HTMLResponse)
     def log_in(
@@ -245,11 +293,14 @@ def create_app(
     ) -> Response:
         _checked_before_login(request, csrf)
         try:
-            token, _ = users.log_in(name, password, request.headers.get("User-Agent"), _address(request))
+            token, login = users.log_in(name, password, request.headers.get("User-Agent"), _address(request))
         except ServiceError as error:
+            # In the web server's log, where guessing shows. The name is whatever was typed: cut, and quoted.
+            logger.warning("A login as %r from %s was refused: %s", name[:NAME_MAX], _address(request), error)
             # Wrong, or too many tries: said on the form, with the name kept and the password not
-            return _form_page(request, "login.html", 401, next=_safe(next), name=name, error=str(error))
-        response = RedirectResponse(_safe(next), 303)
+            kept = _safe(next, None, "")
+            return _form_page(request, "login.html", 401, next=kept, name=name[:NAME_MAX], error=str(error))
+        response = RedirectResponse(_safe(next, login.user), 303)
         _start_login(request, response, token)
         return response
 
@@ -283,7 +334,7 @@ def create_app(
             users.update(login.user.id, **changes)
         except ServiceError as error:
             raise Refused(str(error), 400) from None
-        return RedirectResponse(_safe(back), 303)
+        return RedirectResponse(_safe(back, login.user), 303)
 
     # Pages
 
@@ -312,12 +363,19 @@ def create_app(
     return app
 
 
-def _landing() -> str:
-    return "/system"
+def _landing(user: UserInfo | None) -> str:
+    """The first page after a login: one the user's role may open."""
+    if user is None or user.may(Permission.VIEW_SETTINGS):
+        return "/system"
+    # No page of its own yet: the start says so
+    return "/"
 
 
-def _safe(target: str) -> str:
-    """Where to go after a login: a page of this site, never another site's address."""
+def _safe(target: str, user: UserInfo | None, otherwise: str | None = None) -> str:
+    """Where to go after a login: a page of this site, never another site's address.
+
+    :param otherwise: what to give for a target that isn't one, when not the user's first page
+    """
     if target.startswith("/") and not target.startswith("//") and "\\" not in target and "\n" not in target:
         return target
-    return _landing()
+    return _landing(user) if otherwise is None else otherwise

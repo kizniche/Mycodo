@@ -28,7 +28,9 @@
       <button class="icon-button" type="button" data-menu-toggle aria-label="{{ _('Show or hide the menu') }}">{{ icon("menu") }}</button>
       <h1>{% block heading %}{% endblock %}</h1>
       <div class="top-right">
-        <a class="daemon" href="/system" hx-get="/live/daemon" hx-trigger="load, every 5s" hx-swap="innerHTML">{% include "partials/daemon.html" %}</a>
+        {# A link to the System page for those whose role may open it #}
+        {% set daemon_tag = "a" if user.may("view_settings") else "span" %}
+        <{{ daemon_tag }} class="daemon"{% if daemon_tag == "a" %} href="/system"{% endif %} hx-get="/live/daemon" hx-trigger="load, every 5s" hx-swap="innerHTML">{% include "partials/daemon.html" %}</{{ daemon_tag }}>
         <details class="user-menu">
           <summary>{{ icon("user") }}<span>{{ user.name }}</span></summary>
           <div class="user-panel">
