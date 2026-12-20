@@ -139,10 +139,9 @@ def test_the_page_that_documents_the_api_is_drawn_without_a_script(client):
     assert "Authorization: Bearer mycodo_..." in page.text and "http://mycodo.test/api/v1" in page.text
     assert "<code>clear_uses</code>" in page.text and "The ID of a module, from /modules" in page.text
     # Only Mycodo's own two scripts, and nothing in the page itself
-    assert re.findall(r"<script[^>]*>", page.text) == [
-        f'<script src="/static/vendor/htmx.min.js?v={client.app.version}" defer>',
-        f'<script src="/static/app.js?v={client.app.version}" defer>',
-    ]
+    for own in ("/static/vendor/htmx.min.js", "/static/app.js"):
+        assert f'<script src="{own}?v={client.app.version}" defer></script>' in page.text
+    assert page.text.lower().count("<script") == 2
     client.cookies.clear()
     assert client.get("/account/api").status_code == 303
 

@@ -19,7 +19,7 @@ import sys
 from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 from argon2 import PasswordHasher
 from fastapi import FastAPI, Form, Request
@@ -454,6 +454,19 @@ def _safe(target: str, user: UserInfo | None, otherwise: str | None = None) -> s
 
     :param otherwise: what to give for a target that isn't one, when not the user's first page
     """
-    if target.startswith("/") and not target.startswith("//") and "\\" not in target and "\n" not in target:
-        return target
+    # A browser reads a backslash as a slash, and drops tabs and line ends before it reads the address:
+    # so the first is made what the browser makes of it, and nothing with the others is a target
+    wanted = target.replace("\\", "/")
+    try:
+        if (
+            not urlparse(wanted).netloc
+            and not urlparse(wanted).scheme
+            and wanted.startswith("/")
+            and not wanted.startswith("//")
+            and not any(ord(one) < 0x20 or ord(one) == 0x7F for one in wanted)
+        ):
+            return wanted
+    except ValueError:
+        # Not an address at all
+        pass
     return _landing(user) if otherwise is None else otherwise

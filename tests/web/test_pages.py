@@ -120,13 +120,41 @@ def test_logging_in_and_out(client):
     assert len(client.users.logins(client.users.all()[0].id)) == 1
 
 
-@pytest.mark.parametrize("target", ["//evil.example/", "https://evil.example/", "/\\evil.example", "evil"])
+@pytest.mark.parametrize(
+    "target",
+    [
+        "//evil.example/",
+        "https://evil.example/",
+        "/\\evil.example",
+        "\\\\evil.example",
+        "/\t/evil.example",
+        "/\n/evil.example",
+        "/\r/evil.example",
+        "/inputs\x00",
+        "//[evil",
+        "javascript:alert(1)",
+        "evil",
+    ],
+)
 def test_after_a_login_the_browser_only_goes_to_a_page_of_mycodo(client, target):
     set_up(client)
     client.cookies.clear()
     page = client.get("/login", params={"next": target})
     form = {"name": "kyle", "password": "correct horse", "next": target, "csrf": token(page)}
     assert client.post("/login", data=form).headers["location"] == "/inputs"
+    # Nor after the look is changed, which also goes back to where it was asked from
+    page = client.get("/system")
+    changed = client.post("/preferences", data={"theme": "dark", "back": target, "csrf": token(page)})
+    assert changed.headers["location"] == "/inputs"
+
+
+@pytest.mark.parametrize("target", ["/system", "/inputs?x=1&y=%2F", "/inputs/abc#log"])
+def test_after_a_login_the_browser_goes_to_the_page_it_asked_for(client, target):
+    set_up(client)
+    client.cookies.clear()
+    page = client.get("/login", params={"next": target})
+    form = {"name": "kyle", "password": "correct horse", "next": target, "csrf": token(page)}
+    assert client.post("/login", data=form).headers["location"] == target
 
 
 def test_a_form_from_somewhere_else_is_refused(client):
