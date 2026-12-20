@@ -15,6 +15,7 @@
     [web]
     http_port = 80
     https_port = 443
+    nginx_site = true
 
 Anything left out has the value shown here. The file holds the InfluxDB token, so only root and
 the mycodo user can read it.
@@ -29,9 +30,14 @@ DEFAULT_FILE = Path("/etc/mycodo/mycodo.toml")
 # Set to use another file, as the tests and a development setup do
 ENVIRONMENT_VARIABLE = "MYCODO_CONFIG"
 
-_KEYS = {"paths": {"data", "run"}, "influxdb": {"url", "org", "bucket", "token"}, "web": {"http_port", "https_port"}}
-# The settings that are numbers. Every other one is text.
+_KEYS = {
+    "paths": {"data", "run"},
+    "influxdb": {"url", "org", "bucket", "token"},
+    "web": {"http_port", "https_port", "nginx_site"},
+}
+# The settings that are numbers, and the ones that are true or false. Every other one is text.
 _PORTS = {"http_port", "https_port"}
+_SWITCHES = {"nginx_site"}
 
 
 class ConfigError(Exception):
@@ -49,6 +55,8 @@ class Config:
     # The ports nginx serves the web interface on
     web_http_port: int = 80
     web_https_port: int = 443
+    # False where the web interface is in a site of the user's own: Mycodo leaves nginx alone
+    web_nginx_site: bool = True
 
     @property
     def database(self) -> Path:
@@ -104,8 +112,11 @@ def load(path: Path | None = None) -> Config:
             if key in _PORTS:
                 if isinstance(value, bool) or not isinstance(value, int) or not 0 < value < 65536:
                     raise ConfigError(f"{file}: {key} in [{section}] is a port number, such as {key} = 8443")
+            elif key in _SWITCHES:
+                if not isinstance(value, bool):
+                    raise ConfigError(f"{file}: {key} in [{section}] is true or false, such as {key} = false")
             elif not isinstance(value, str) or not value:
-                raise ConfigError(f"{file}: {key} in [{section}] is text, such as {key} = \"...\"")
+                raise ConfigError(f'{file}: {key} in [{section}] is text, such as {key} = "..."')
     paths, influxdb, web = data.get("paths", {}), data.get("influxdb", {}), data.get("web", {})
     default = Config()
     return Config(
@@ -117,4 +128,5 @@ def load(path: Path | None = None) -> Config:
         influxdb_token=influxdb.get("token", default.influxdb_token),
         web_http_port=web.get("http_port", default.web_http_port),
         web_https_port=web.get("https_port", default.web_https_port),
+        web_nginx_site=web.get("nginx_site", default.web_nginx_site),
     )

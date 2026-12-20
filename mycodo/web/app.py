@@ -145,9 +145,7 @@ def create_app(
         if not sent or not expected or not secrets.compare_digest(sent, expected):
             raise Refused("The form was sent from a page that is out of date. Reload the page and try again")
 
-    def _page(
-        request: Request, template: str, login: LoginInfo | None, status: int = 200, **context: Any
-    ) -> Response:
+    def _page(request: Request, template: str, login: LoginInfo | None, status: int = 200, **context: Any) -> Response:
         user = login.user if login else None
         context |= {
             "user": user,
@@ -184,6 +182,11 @@ def create_app(
 
     def _address(request: Request) -> str | None:
         return request.client.host if request.client else None
+
+    @app.get("/ready")
+    def ready() -> dict[str, bool]:
+        """Asked by mycodo-admin, on the socket and through nginx: whether it's Mycodo that answers."""
+        return {"mycodo": True}
 
     # Getting in
 
@@ -304,7 +307,7 @@ def create_app(
     async def live_daemon(request: Request) -> Response:
         """The daemon's state for the top bar, asked for again every few seconds by every page."""
         login = await run_in_threadpool(_logged_in, request)
-        return _page(request, "parts/daemon.html", login, daemon=await daemon.status())
+        return _page(request, "partials/daemon.html", login, daemon=await daemon.status())
 
     return app
 

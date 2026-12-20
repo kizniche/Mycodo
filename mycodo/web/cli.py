@@ -2,9 +2,11 @@
 
 import argparse
 import logging
+import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 import uvicorn
 from sqlalchemy.exc import SQLAlchemyError
@@ -27,8 +29,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         config = load(args.config)
         app = create_app(config)
+        listening = _socket_from_systemd()
         socket = config.web_socket
-        socket.parent.mkdir(parents=True, exist_ok=True)
+        if listening is None:
+            socket.parent.mkdir(parents=True, exist_ok=True)
     except ConfigError as error:
         logger.error("%s", error)
         return 1
@@ -37,10 +41,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     # nginx is in front and is the only one that connects: the address and scheme it passes on
     # are the browser's
-    uvicorn.run(
-        app, uds=str(socket), log_config=None, access_log=False, proxy_headers=True, forwarded_allow_ips="*"
-    )
+    where: dict[str, Any] = {"fd": listening} if listening is not None else {"uds": str(socket)}
+    uvicorn.run(app, log_config=None, access_log=False, proxy_headers=True, forwarded_allow_ips="*", **where)
     return 0
+
+
+def _socket_from_systemd() -> int | None:
+    """The socket systemd listens on for this service (mycodo-web.socket), when it was started with one.
+
+    systemd makes it for the mycodo user and nginx's group, which the web server couldn't do itself.
+    Started by hand, the web server makes its own.
+    """
+    if os.environ.get("LISTEN_PID") == str(os.getpid()) and os.environ.get("LISTEN_FDS") == "1":
+        # The first one systemd passes on is always number 3
+        return 3
+    return None
 
 
 if __name__ == "__main__":

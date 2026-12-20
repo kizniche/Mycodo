@@ -117,13 +117,41 @@ jobs:
           python-version: '3.11'
       - name: Install uv
         run: pip install "uv==${UV_VERSION}"
+      - name: Install nginx, which serves the web interface
+        run: command -v nginx || (sudo apt-get update && sudo apt-get install -y nginx)
       - name: Install Mycodo with the system's Python
-        run: sudo /usr/bin/python3 -B -m mycodo.admin install --from-source . --uv "$(which uv)"
+        # Ports of its own: whatever the runner has on 80 doesn't decide where the checks below look
+        run: >-
+          sudo /usr/bin/python3 -B -m mycodo.admin install --from-source . --uv "$(which uv)"
+          --http-port 8080 --https-port 8443
       - name: Check that the daemon runs as the mycodo user and is healthy
         run: |
           sudo mycodo-admin status
           test "$(ps -o user= -p "$(systemctl show mycodo-daemon -p MainPID --value)")" = mycodo
           test "$(sudo stat -c '%U:%G %a' /etc/mycodo/mycodo.toml)" = "root:mycodo 640"
+      - name: Check that the web interface is served through nginx, and only through it
+        run: |
+          test "$(ps -o user= -p "$(systemctl show mycodo-web -p MainPID --value)")" = mycodo
+          test "$(sudo stat -c '%U:%G %a' /run/mycodo-web/web.sock)" = "mycodo:www-data 660"
+          test "$(curl -sk https://127.0.0.1:8443/ready)" = '{"mycodo":true}'
+          test "$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://127.0.0.1:8080/x)" = "301 https://127.0.0.1:8443/x"
+          test "$(curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1:8443/system)" = 303
+      - name: Create the Admin on the first page, then reset the password from the command line
+        run: |
+          curl -sk -c cookies.txt -o setup.html https://127.0.0.1:8443/setup
+          token="$(grep -o 'name="csrf" value="[^"]*"' setup.html | head -1 | cut -d'"' -f4)"
+          first="first-$(openssl rand -hex 8)"
+          second="second-$(openssl rand -hex 8)"
+          test "$(curl -sk -b cookies.txt -c cookies.txt -o /dev/null -w '%{http_code}' https://127.0.0.1:8443/setup \
+            --data-urlencode "name=ci" --data-urlencode "password=$first" --data-urlencode "password_again=$first" \
+            --data-urlencode "csrf=$token")" = 303
+          test "$(curl -sk -b cookies.txt -o /dev/null -w '%{http_code}' https://127.0.0.1:8443/system)" = 200
+          sudo mycodo-admin user list | grep -q "^ci  *Admin"
+          echo "$second" | sudo mycodo-admin user reset-password ci
+          # The browser that was logged in is logged out, and what the command wrote is the mycodo user's
+          test "$(curl -sk -b cookies.txt -o /dev/null -w '%{http_code}' https://127.0.0.1:8443/system)" = 303
+          test -z "$(sudo find /var/lib/mycodo ! -user mycodo)"
+          sudo mycodo-admin status
       - name: Install again over the running one, with changed code
         # Only a .py file changes: the new release has to have the new code, not a build kept from before
         run: |
@@ -131,14 +159,21 @@ jobs:
           sudo mycodo-admin install --from-source . --uv "$(which uv)"
           sudo mycodo-admin status | tee status.txt
           grep -q "Daemon: Mycodo 9.0.0.dev999" status.txt
+          # The ports from the first install are kept
+          grep -q "Web interface: https://.*:8443/" status.txt
           test "$(ls /opt/mycodo/releases | wc -l)" = 2
       - name: Stop, start and uninstall
         run: |
           sudo mycodo-admin service stop
           if sudo mycodo-admin status; then echo "status didn't fail with the daemon stopped"; exit 1; fi
           sudo mycodo-admin service start
+          sudo mycodo-admin status
           sudo mycodo-admin uninstall --purge
           if test -e /opt/mycodo || test -e /var/lib/mycodo; then echo "uninstall left folders"; exit 1; fi
-      - name: The daemon's log, when something failed
+          if test -e /etc/nginx/sites-enabled/mycodo; then echo "uninstall left its site in nginx"; exit 1; fi
+          sudo nginx -t
+      - name: The logs, when something failed
         if: failure()
-        run: sudo journalctl -u mycodo-daemon --no-pager -n 100
+        run: |
+          sudo journalctl -u mycodo-daemon -u mycodo-web --no-pager -n 150
+          sudo tail -n 30 /var/log/nginx/error.log || true

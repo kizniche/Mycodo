@@ -4,16 +4,29 @@ import http.client
 import json
 import os
 import socket
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from mycodo import config
-from mycodo.admin import influxdb
-from mycodo.admin.system import CONFIG, CURRENT, DAEMON_UNIT, ETC, RELEASES, AdminError, System
+from mycodo.admin import influxdb, web
+from mycodo.admin.system import (
+    CONFIG,
+    CURRENT,
+    DAEMON_UNIT,
+    ETC,
+    RELEASES,
+    WEB_SOCKET_UNIT,
+    WEB_UNIT,
+    AdminError,
+    System,
+)
 from mycodo.admin.system import say as say_aloud
 
 Say = Callable[[str], None]
+# Seconds the daemon and the web server get to answer after they're started
+START_TIMEOUT = 90.0
 
 
 class _SocketConnection(http.client.HTTPConnection):
@@ -31,9 +44,19 @@ class _SocketConnection(http.client.HTTPConnection):
 
 def daemon_status(path: Path, timeout: float = 5.0) -> dict[str, Any] | None:
     """What the daemon says about itself on its socket, or None when it doesn't answer."""
+    return _ask(path, "/status", timeout)
+
+
+def web_ready(path: Path, timeout: float = 5.0) -> bool:
+    """Whether the web server answers on its socket."""
+    answer = _ask(path, "/ready", timeout)
+    return answer is not None and bool(answer.get("mycodo"))
+
+
+def _ask(path: Path, what: str, timeout: float) -> dict[str, Any] | None:
     connection = _SocketConnection(path, timeout)
     try:
-        connection.request("GET", "/status")
+        connection.request("GET", what)
         response = connection.getresponse()
         answer = json.loads(response.read())
     except (OSError, http.client.HTTPException, ValueError, AttributeError):
@@ -59,6 +82,10 @@ def status(system: System, say: Say = say_aloud) -> int:
     enabled = system.run(["systemctl", "is-enabled", DAEMON_UNIT], check=False).out.strip() or "unknown"
     say(f"Daemon service: {active}, {enabled} at boot")
     problems += active != "active"
+    web_active = system.run(["systemctl", "is-active", WEB_UNIT], check=False).out.strip() or "unknown"
+    web_enabled = system.run(["systemctl", "is-enabled", WEB_UNIT], check=False).out.strip() or "unknown"
+    say(f"Web service: {web_active}, {web_enabled} at boot")
+    problems += web_active != "active"
 
     if not os.access(system.path(ETC), os.R_OK | os.X_OK) or not os.access(system.path(CONFIG), os.R_OK):
         # Without them the rest would be said about settings this installation doesn't have
@@ -93,14 +120,45 @@ def status(system: System, say: Say = say_aloud) -> int:
     if not settings.influxdb_token:
         say(f"InfluxDB: no token in {CONFIG}, so measurements aren't stored")
         problems += 1
+    if not settings.web_nginx_site:
+        say("Web interface: not put into nginx by Mycodo (nginx_site = false)")
+    elif system.web_answers(settings.web_https_port):
+        say(f"Web interface: {web.address(system, settings.web_https_port)}")
+    else:
+        say(f"Web interface: doesn't answer through nginx at https://127.0.0.1:{settings.web_https_port}/")
+        problems += 1
     free = system.free_space(system.path(settings.data_dir))
     say(f"Free space for data: {free / 2**30:.1f} GB")
     return 1 if problems else 0
 
 
 def service(system: System, action: str, say: Say = say_aloud) -> None:
-    """Start, stop or restart the daemon."""
+    """Start, stop or restart Mycodo: the daemon and the web server."""
     if not system.is_root():
-        raise AdminError(f"To {action} the daemon, run this with sudo")
-    system.run(["systemctl", action, DAEMON_UNIT])
-    say(f"The daemon is {action}ed" if action != "stop" else "The daemon is stopped")
+        raise AdminError(f"To {action} Mycodo, run this with sudo")
+    if action == "stop":
+        # With its socket: a request that arrives on that would start the web server again
+        system.run(["systemctl", "stop", WEB_SOCKET_UNIT, WEB_UNIT, DAEMON_UNIT])
+        say("Mycodo is stopped")
+        return
+    system.run(["systemctl", action, DAEMON_UNIT, WEB_UNIT])
+    try:
+        settings = config.load(system.path(CONFIG))
+    except config.ConfigError as error:
+        raise AdminError(str(error)) from None
+    # Started isn't answering yet: the web server takes a few seconds on a Raspberry Pi
+    until = time.monotonic() + START_TIMEOUT
+    while True:
+        silent = None
+        if daemon_status(system.path(settings.daemon_socket)) is None:
+            silent = ("daemon", DAEMON_UNIT)
+        elif not web_ready(system.path(settings.web_socket)):
+            silent = ("web server", WEB_UNIT)
+        if silent is None:
+            break
+        if time.monotonic() >= until:
+            raise AdminError(
+                f"Mycodo is {action}ed, but its {silent[0]} doesn't answer. Its log: journalctl -u {silent[1]} -n 50"
+            )
+        time.sleep(0.5)
+    say(f"Mycodo is {action}ed")

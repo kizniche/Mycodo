@@ -6,10 +6,11 @@ An installation is laid out so that nothing of the user's is ever inside Mycodo'
   by root and read-only to the service. ``/opt/mycodo/current`` links to the one that runs.
 - ``/var/lib/mycodo``: the settings database and everything else the user makes.
 - ``/etc/mycodo/mycodo.toml``: this installation's settings, with the InfluxDB token.
-- ``mycodo-daemon.service``: the daemon, as the mycodo user.
+- ``mycodo-daemon.service`` and ``mycodo-web.service``: the daemon and the web server, as the
+  mycodo user. nginx is in front of the web server, on ``mycodo-web.socket`` (see mycodo.admin.web).
 
 Installing again builds a new release beside the running one and switches to it. If the daemon
-doesn't come up healthy on the new one, or anything else goes wrong once the daemon is stopped,
+or the web server doesn't come up healthy on the new one, or anything else goes wrong once they're stopped,
 the release before is put back as it was.
 """
 
@@ -25,10 +26,11 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from mycodo import config
-from mycodo.admin import influxdb
-from mycodo.admin.status import daemon_status
+from mycodo.admin import influxdb, web
+from mycodo.admin.status import daemon_status, web_ready
 from mycodo.admin.system import (
     ADMIN_CACHE,
     ADMIN_LINK,
@@ -44,6 +46,9 @@ from mycodo.admin.system import (
     RELEASES,
     UNITS,
     USER,
+    WEB_RUN,
+    WEB_SOCKET_UNIT,
+    WEB_UNIT,
     AdminError,
     System,
 )
@@ -59,6 +64,10 @@ SPACE_NEEDED = 300 * 1024 * 1024
 # Seconds the daemon gets to answer after it's started
 HEALTH_TIMEOUT = 90.0
 MYCODO_8 = "/opt/Mycodo"
+# In the order they're started: the web server asks the daemon
+SERVICES = (DAEMON_UNIT, WEB_UNIT)
+# Every unit of Mycodo's. The web server's socket is one of its own (see mycodo.admin.web).
+ALL_UNITS = (DAEMON_UNIT, WEB_SOCKET_UNIT, WEB_UNIT)
 
 DAEMON_SERVICE = f"""\
 [Unit]
@@ -82,8 +91,6 @@ StateDirectory=mycodo
 StateDirectoryMode=0750
 RuntimeDirectory=mycodo
 RuntimeDirectoryMode=0750
-# Kept when the daemon stops: the web server's socket is in it too
-RuntimeDirectoryPreserve=yes
 CacheDirectory=mycodo
 # What the daemon writes is for the mycodo user and group only
 UMask=0027
@@ -115,6 +122,11 @@ class Options:
     # Start with an empty settings database: the one that's there is moved aside
     new_database: bool = False
     no_start: bool = False
+    # The web interface's ports. None: the ones from before, or the first pair that's free.
+    http_port: int | None = None
+    https_port: int | None = None
+    # Whether Mycodo puts its site into nginx. None: as before, which is yes on a first install.
+    nginx_site: bool | None = None
 
 
 Say = Callable[[str], None]
@@ -134,28 +146,32 @@ def _install(system: System, options: Options, uv: str, say: Say) -> None:
     settings = _settings(system, options, say)
     previous = _current(system)
     release = _build_release(system, options.source, uv, say)
-    _unit(system, say)
-    was_running = system.run(["systemctl", "is-active", "--quiet", DAEMON_UNIT], check=False).ok
+    _units(system, say)
+    was_running = [unit for unit in SERVICES if system.run(["systemctl", "is-active", "--quiet", unit], check=False).ok]
     moved = None
-    problem = None
+    problem, starting = None, DAEMON_UNIT
     try:
         if was_running:
-            say("Stopping the daemon")
+            say("Stopping the daemon" + (" and the web server" if WEB_UNIT in was_running else ""))
         # Stopped either way: one that's between two restarts isn't active, and would start in the
-        # middle of this. Inside the try: Ctrl-C while it stops mustn't leave it stopped.
-        system.run(["systemctl", "stop", DAEMON_UNIT], check=False)
+        # middle of this. Inside the try: Ctrl-C while they stop mustn't leave them stopped.
+        _stop(system)
         if options.new_database:
             moved = _move_database_aside(system, settings, release.name, say)
         _switch(system, release)
         if not options.no_start:
             say("Starting the daemon")
             problem = _start(system, settings)
+            if problem is None:
+                say("Starting the web server")
+                starting = WEB_UNIT
+                problem = _start_web(system, settings)
     except BaseException:
         # Whatever it was, also Ctrl-C: the system isn't left with its daemon stopped
         _put_back(system, release, previous, moved, was_running, say)
         raise
     if problem is not None:
-        log = _daemon_log(system)
+        log = _log(system, starting)
         _put_back(system, release, previous, moved, was_running, say)
         raise AdminError(f"{problem}\n{log}")
     try:
@@ -164,10 +180,28 @@ def _install(system: System, options: Options, uv: str, say: Say) -> None:
     except OSError as error:
         # The new release runs: tidying up around it doesn't undo that
         say(f"Not everything could be tidied up after the install: {error}")
-    if options.no_start:
-        say(f"Mycodo {release.name} is installed. The daemon is stopped: mycodo-admin service start")
+    unserved = None
+    if settings.web_nginx_site:
+        try:
+            web.set_up_site(
+                system, settings.web_http_port, settings.web_https_port, check=not options.no_start, say=say
+            )
+        except (AdminError, OSError) as error:
+            # The release runs: what's wrong is between nginx and it, and going back wouldn't help
+            unserved = error
     else:
-        say(f"Mycodo {release.name} is installed and its daemon is running. See: mycodo-admin status")
+        # A site Mycodo put there on an earlier install isn't left behind
+        web.remove_site(system, say)
+    if options.no_start:
+        say(f"Mycodo {release.name} is installed. It isn't started: mycodo-admin service start")
+    else:
+        say(f"Mycodo {release.name} is installed and running. See: mycodo-admin status")
+    if unserved is not None:
+        raise AdminError(f"Its web interface isn't served, though: {unserved}")
+    if settings.web_nginx_site:
+        say(f"The web interface: {web.address(system, settings.web_https_port)}")
+    else:
+        say(web.own_proxy_help())
     if system.path(MYCODO_8).exists():
         say("Mycodo 8 is installed here too (/opt/Mycodo) and is left as it is.")
 
@@ -204,10 +238,27 @@ def _check(system: System, options: Options) -> str:
         raise AdminError(f"{options.influxdb_token_file} doesn't exist")
     free = system.free_space(system.path(OPT))
     if free < SPACE_NEEDED:
-        raise AdminError(
-            f"A release needs about {SPACE_NEEDED // 2**20} MB in /opt, and {free // 2**20} MB are free"
-        )
+        raise AdminError(f"A release needs about {SPACE_NEEDED // 2**20} MB in /opt, and {free // 2**20} MB are free")
+    if _wants_site(system, options):
+        if system.which("nginx") is None:
+            raise AdminError(
+                "nginx serves the web interface, and it isn't installed. Install it (sudo apt install nginx), "
+                "or put the web interface behind a web server of your own with --no-nginx-site"
+            )
+        web.site_files(system)
     return _find_uv(system, options.uv)
+
+
+def _wants_site(system: System, options: Options) -> bool:
+    """Whether this install puts Mycodo's site into nginx: as asked, else as the settings have it."""
+    if options.nginx_site is not None:
+        return options.nginx_site
+    try:
+        with system.path(CONFIG).open("rb") as opened:
+            return tomllib.load(opened).get("web", {}).get("nginx_site") is not False
+    except (OSError, tomllib.TOMLDecodeError, AttributeError):
+        # No settings yet. A file with a mistake in it is said by the step that reads it.
+        return True
 
 
 def _find_uv(system: System, given: str | None) -> str:
@@ -316,7 +367,7 @@ def _settings(system: System, options: Options, say: Say) -> config.Config:
     folder, file = system.path(ETC), system.path(CONFIG)
     folder.mkdir(parents=True, exist_ok=True)
     system.own(folder, "root", USER, 0o750)
-    saved: dict[str, dict[str, str]] = {}
+    saved: dict[str, dict[str, Any]] = {}
     if file.exists():
         try:
             # Checked as the daemon checks it, so a mistake in it is said the same way
@@ -339,11 +390,27 @@ def _settings(system: System, options: Options, say: Say) -> config.Config:
             system.own(kept, "root", "root", 0o600)
     if database:
         saved["influxdb"] = database
+    served = dict(saved.get("web", {}))
+    if _wants_site(system, options):
+        http, https = web.choose_ports(
+            system,
+            (options.http_port, options.https_port),
+            (served.get("http_port"), served.get("https_port")),
+            say,
+        )
+        served.update(http_port=http, https_port=https)
+        served.pop("nginx_site", None)
+    else:
+        served["nginx_site"] = False
+    saved["web"] = served
     text = _toml(saved)
     if not file.exists() or file.read_text(encoding="utf-8") != text:
         say(f"Writing {CONFIG}")
         _write_private(file, text)
     system.own(file, "root", USER, 0o640)
+    if "nginx_site" not in served:
+        # Before the release is built: a system without openssl is told now
+        web.certificate(system, say)
     if options.no_influxdb and not database.get("token"):
         say(f"InfluxDB isn't set up: measurements aren't stored until [influxdb] in {CONFIG} has a token")
     try:
@@ -392,11 +459,11 @@ def _influxdb_access(system: System, options: Options, url: str, say: Say) -> in
     )
 
 
-def _toml(values: dict[str, dict[str, str]]) -> str:
-    lines = ["# Mycodo's settings for this installation. The mycodo-daemon service reads it when it starts.", ""]
+def _toml(values: dict[str, dict[str, Any]]) -> str:
+    lines = ["# Mycodo's settings for this installation. Its services read it when they start.", ""]
     for section, settings in values.items():
         lines.append(f"[{section}]")
-        # A JSON string is a TOML string
+        # A JSON string, number or true/false is a TOML one
         lines += [f"{key} = {json.dumps(value)}" for key, value in settings.items()]
         lines.append("")
     return "\n".join(lines)
@@ -409,14 +476,25 @@ def _write_private(file: Path, text: str) -> None:
         opened.write(text)
 
 
-def _unit(system: System, say: Say) -> None:
-    unit = system.path(UNITS) / DAEMON_UNIT
-    if not unit.exists() or unit.read_text(encoding="utf-8") != DAEMON_SERVICE:
-        say(f"Writing {UNITS}/{DAEMON_UNIT}")
-        unit.parent.mkdir(parents=True, exist_ok=True)
-        unit.write_text(DAEMON_SERVICE, encoding="utf-8")
+def _units(system: System, say: Say) -> None:
+    changed = False
+    for name, text in ((DAEMON_UNIT, DAEMON_SERVICE), *web.units(system).items()):
+        unit = system.path(UNITS) / name
+        if not unit.exists() or unit.read_text(encoding="utf-8") != text:
+            say(f"Writing {UNITS}/{name}")
+            unit.parent.mkdir(parents=True, exist_ok=True)
+            unit.write_text(text, encoding="utf-8")
+            changed = True
+    if changed:
         system.run(["systemctl", "daemon-reload"])
-    system.run(["systemctl", "enable", "--quiet", DAEMON_UNIT])
+    system.run(["systemctl", "enable", "--quiet", *ALL_UNITS])
+
+
+def _stop(system: System) -> None:
+    """Stop Mycodo: the web server, which asks the daemon, first. With its socket: a request that
+    arrives on that would start the web server again."""
+    system.run(["systemctl", "stop", WEB_SOCKET_UNIT, WEB_UNIT], check=False)
+    system.run(["systemctl", "stop", DAEMON_UNIT], check=False)
 
 
 def _current(system: System) -> Path | None:
@@ -492,13 +570,29 @@ def _start(system: System, settings: config.Config) -> str | None:
     return f"The daemon didn't answer on {settings.daemon_socket} within {HEALTH_TIMEOUT:g} seconds"
 
 
-def _daemon_log(system: System) -> str:
-    """The daemon's last lines, which say why it didn't start."""
-    asked = system.run(["journalctl", "-u", DAEMON_UNIT, "-n", "12", "--no-pager", "-o", "cat"], check=False)
+def _start_web(system: System, settings: config.Config) -> str | None:
+    """Start the web server and wait until it answers on its socket. Returns what's wrong when it doesn't."""
+    started = system.run(["systemctl", "start", WEB_UNIT], check=False)
+    if not started.ok:
+        return f"The web server didn't start: {started.err.strip() or started.out.strip()}"
+    socket = system.path(settings.web_socket)
+    until = time.monotonic() + HEALTH_TIMEOUT
+    while time.monotonic() < until:
+        if web_ready(socket):
+            return None
+        if not system.run(["systemctl", "is-active", "--quiet", WEB_UNIT], check=False).ok:
+            return "The web server stopped right after it was started"
+        time.sleep(0.5)
+    return f"The web server didn't answer on {settings.web_socket} within {HEALTH_TIMEOUT:g} seconds"
+
+
+def _log(system: System, unit: str) -> str:
+    """A service's last lines, which say why it didn't start."""
+    asked = system.run(["journalctl", "-u", unit, "-n", "12", "--no-pager", "-o", "cat"], check=False)
     lines = asked.out.strip()
     if not asked.ok or not lines:
-        return f"Its log: journalctl -u {DAEMON_UNIT} -n 50"
-    return f"The last lines of its log (journalctl -u {DAEMON_UNIT}):\n{lines}"
+        return f"Its log: journalctl -u {unit} -n 50"
+    return f"The last lines of its log (journalctl -u {unit}):\n{lines}"
 
 
 def _put_back(
@@ -506,29 +600,33 @@ def _put_back(
     release: Path,
     previous: Path | None,
     moved: tuple[Path, Path] | None,
-    was_running: bool,
+    was_running: list[str],
     say: Say,
 ) -> None:
     """Undo a switch that didn't work: the release before runs again, with the settings it had."""
     # A second Ctrl-C would stop this halfway, which is the worst place to stop
     with _uninterrupted():
-        system.run(["systemctl", "stop", DAEMON_UNIT], check=False)
+        _stop(system)
         if moved is not None:
             database, aside = moved
             # What the new release made of it is no use to the one before
             _remove_database(database)
             _move_database(aside, database)
         if previous is None:
-            # A first install: there's nothing to go back to. The daemon is left stopped and isn't
+            # A first install: there's nothing to go back to. Mycodo is left stopped and isn't
             # started at the next boot either, and the release stays to be looked at.
-            system.run(["systemctl", "disable", "--quiet", DAEMON_UNIT], check=False)
-            say("The daemon is left stopped")
+            system.run(["systemctl", "disable", "--quiet", *ALL_UNITS], check=False)
+            say("Mycodo is left stopped")
             return
         say(f"Putting the release before back: {previous.name}")
         _switch(system, previous)
         shutil.rmtree(release, ignore_errors=True)
-        if was_running and not system.run(["systemctl", "start", DAEMON_UNIT], check=False).ok:
-            say(f"It didn't start either. Its log: journalctl -u {DAEMON_UNIT} -n 50")
+        if not (previous / "venv/bin/mycodo-web").exists():
+            # A release from before the web interface: its service has nothing to run
+            system.run(["systemctl", "disable", "--quiet", WEB_SOCKET_UNIT, WEB_UNIT], check=False)
+        for unit in SERVICES:
+            if unit in was_running and not system.run(["systemctl", "start", unit], check=False).ok:
+                say(f"{unit} didn't start either. Its log: journalctl -u {unit} -n 50")
 
 
 @contextlib.contextmanager
@@ -562,18 +660,20 @@ def uninstall(system: System, purge: bool = False, say: Say = say_aloud) -> None
     if not system.is_root():
         raise AdminError("Uninstalling needs root: run it with sudo")
     with _one_at_a_time(system):
-        unit = system.path(UNITS) / DAEMON_UNIT
-        if unit.exists():
-            say("Stopping and removing the daemon's service")
-            system.run(["systemctl", "disable", "--now", "--quiet", DAEMON_UNIT], check=False)
-            unit.unlink()
+        units = [unit for unit in reversed(ALL_UNITS) if (system.path(UNITS) / unit).exists()]
+        if units:
+            say("Stopping and removing Mycodo's services")
+            system.run(["systemctl", "disable", "--now", "--quiet", *units], check=False)
+            for unit in units:
+                (system.path(UNITS) / unit).unlink()
             system.run(["systemctl", "daemon-reload"])
+        web.remove_site(system, say)
         command = system.path(ADMIN_LINK)
         if command.is_symlink() and os.readlink(command) == f"{CURRENT}/venv/bin/mycodo-admin":
             command.unlink()
         say("Removing /opt/mycodo")
         shutil.rmtree(system.path(OPT), ignore_errors=True)
-        for folder in ("/run/mycodo", ADMIN_CACHE):
+        for folder in ("/run/mycodo", WEB_RUN, ADMIN_CACHE):
             shutil.rmtree(system.path(folder), ignore_errors=True)
         if not purge:
             say(f"Kept: {DATA} and {ETC}. To remove them too: mycodo-admin uninstall --purge")

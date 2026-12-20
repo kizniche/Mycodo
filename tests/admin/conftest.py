@@ -10,6 +10,7 @@ import pytest
 
 from mycodo.admin.system import Result, System
 
+DAEMON, WEB = "mycodo-daemon.service", "mycodo-web.service"
 OPERATOR_PERMISSIONS = "[read:authorizations write:authorizations read:buckets write:buckets read:orgs write:orgs]"
 
 
@@ -23,16 +24,50 @@ class FakeSystem(System):
         self.owned: dict[str, tuple[str, str, int]] = {}
         self.root_user = True
         self.users = {"root": {"root"}}
-        self.groups = {"gpio", "i2c", "spi", "dialout", "video"}
-        self.programs = {"systemctl", "influxd"}
-        self.active = False
+        self.groups = {"gpio", "i2c", "spi", "dialout", "video", "www-data"}
+        self.programs = {"systemctl", "influxd", "nginx", "openssl"}
+        # The services that run. nginx is installed as Debian installs it: running, with its two folders of sites.
+        self.running = {"nginx"}
+        for folder in ("sites-available", "sites-enabled"):
+            (root / "etc/nginx" / folder).mkdir(parents=True)
+        self.host = "growbox"
+        self.taken_ports: set[int] = set()
+        # Whether it's Mycodo that answers on its https port, once its web server runs
+        self.served = True
+        self.became: str | None = None
         # What a command answers, by the words it starts with
         self.answers: dict[str, Result] = {}
         # Called with the words and the environment of each command, for the ones that have to do something
         self.effects = []
 
+    @property
+    def active(self) -> bool:
+        """Whether the daemon runs."""
+        return DAEMON in self.running
+
+    @active.setter
+    def active(self, runs: bool) -> None:
+        (self.running.add if runs else self.running.discard)(DAEMON)
+
+    @property
+    def runs(self) -> bool:
+        """Whether Mycodo runs: its daemon and its web server."""
+        return {DAEMON, WEB} <= self.running
+
     def is_root(self) -> bool:
         return self.root_user
+
+    def hostname(self):
+        return self.host
+
+    def port_free(self, port):
+        return port not in self.taken_ports
+
+    def web_answers(self, port, timeout=5.0):
+        return self.served and {WEB, "nginx"} <= self.running
+
+    def become(self, user):
+        self.became = user
 
     def which(self, program):
         return f"/usr/bin/{program}" if program in self.programs else None
@@ -50,12 +85,17 @@ class FakeSystem(System):
         for start, answer in self.answers.items():
             if line.startswith(start):
                 result = answer
-        if words[:2] == ["systemctl", "start"] and result.ok:
-            self.active = True
+        units = {word for word in words[2:] if not word.startswith("-")} if words[0] == "systemctl" else set()
+        if (words[:2] == ["systemctl", "start"] or words[:3] == ["systemctl", "enable", "--now"]) and result.ok:
+            self.running |= units
         if words[:2] == ["systemctl", "stop"] or words[:3] == ["systemctl", "disable", "--now"]:
-            self.active = False
+            self.running -= units
         if words[:2] == ["systemctl", "is-active"]:
-            result = Result(0 if self.active else 3, "active" if self.active else "inactive", "")
+            runs = units <= self.running
+            result = Result(0 if runs else 3, "active" if runs else "inactive", "")
+        if words[:2] == ["openssl", "req"] and result.ok:
+            Path(words[words.index("-keyout") + 1]).write_text("a key", encoding="utf-8")
+            Path(words[words.index("-out") + 1]).write_text("a certificate", encoding="utf-8")
         if words[0] == "useradd":
             self.users[words[-1]] = {words[-1]}
         if words[0] == "usermod":

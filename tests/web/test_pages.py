@@ -81,6 +81,12 @@ def test_a_new_installation_starts_with_creating_the_admin(client):
     assert again.status_code in (303, 403) and [user.name for user in client.users.all()] == ["kyle"]
 
 
+def test_mycodo_admin_can_ask_whether_it_is_mycodo_that_answers(client):
+    # Before there's a user, and without a login: the installer asks right after the web server starts
+    answer = client.get("/ready")
+    assert answer.status_code == 200 and answer.json() == {"mycodo": True}
+
+
 def test_logging_in_and_out(client):
     set_up(client)
     client.cookies.clear()
@@ -202,3 +208,21 @@ def test_a_role_only_sees_what_it_may(client):
     assert refused.status_code == 403 and "Your role doesn&#39;t allow this page" in refused.text
     # The page it does get has no link to what it may not open
     assert 'href="/system" title=' not in refused.text
+
+
+def test_every_file_of_the_pages_is_in_the_repository():
+    """A template in a folder .gitignore happens to match works here and is missing everywhere else."""
+    import subprocess
+    from pathlib import Path
+
+    root = Path(__file__).parents[2]
+    if not (root / ".git").exists():
+        pytest.skip("Not a checkout")
+    found = subprocess.run(
+        ["git", "ls-files", "--others", "--ignored", "--exclude-standard", "mycodo/web"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split("\n")
+    assert [path for path in found if path and "__pycache__" not in path] == []

@@ -21,6 +21,8 @@ DAEMON = {
     "measurements": {"waiting": 0, "store_reachable": True},
 }
 STOP, START = "systemctl stop mycodo-daemon.service", "systemctl start mycodo-daemon.service"
+# The web server is stopped with its socket: a request on that would start it again
+STOP_WEB, START_WEB = "systemctl stop mycodo-web.socket mycodo-web.service", "systemctl start mycodo-web.service"
 
 
 @pytest.fixture
@@ -35,7 +37,7 @@ def source(tmp_path):
 
 @pytest.fixture
 def ready(system, source, tmp_path, monkeypatch):
-    """A system an install works on: uv builds a release, Python is new enough, and the daemon answers."""
+    """A system an install works on: uv builds a release, Python is new enough, and Mycodo answers once it runs."""
     uv = tmp_path / "uv"
     uv.write_text("", encoding="utf-8")
 
@@ -44,6 +46,7 @@ def ready(system, source, tmp_path, monkeypatch):
             venv = Path(env["UV_PROJECT_ENVIRONMENT"])
             (venv / "bin").mkdir(parents=True)
             (venv / "bin/mycodo-daemon").write_text("", encoding="utf-8")
+            (venv / "bin/mycodo-web").write_text("", encoding="utf-8")
             # uv leaves a lock file anyone can write
             (venv / ".lock").write_text("", encoding="utf-8")
             (venv / ".lock").chmod(0o666)
@@ -53,6 +56,8 @@ def ready(system, source, tmp_path, monkeypatch):
     system.answers["git -C"] = Result(0, "616174814\n", "")
     monkeypatch.setattr(install, "daemon_status", lambda socket: DAEMON if system.active else None)
     monkeypatch.setattr(status, "daemon_status", lambda socket: DAEMON if system.active else None)
+    monkeypatch.setattr(install, "web_ready", lambda socket: "mycodo-web.service" in system.running)
+    monkeypatch.setattr(status, "web_ready", lambda socket: "mycodo-web.service" in system.running)
     monkeypatch.delenv("SUDO_USER", raising=False)
     return install.Options(source=source, uv=str(uv))
 
@@ -126,14 +131,23 @@ def test_a_first_install_lays_out_the_installation(system, ready, influx):
     assert "Type=notify\n" in unit and "WatchdogSec=30\n" in unit and "StateDirectory=mycodo\n" in unit
     # /var/log/mycodo is Mycodo 8's: the service isn't given it
     assert "LogsDirectory" not in unit
-    assert system.ran("systemctl")[-5:] == [
+    assert system.ran("systemctl")[-10:] == [
         "systemctl daemon-reload",
-        "systemctl enable --quiet mycodo-daemon.service",
+        "systemctl enable --quiet mycodo-daemon.service mycodo-web.socket mycodo-web.service",
         "systemctl is-active --quiet mycodo-daemon.service",
+        "systemctl is-active --quiet mycodo-web.service",
+        # The web server asks the daemon: it's stopped first and started last
+        STOP_WEB,
         STOP,
         START,
+        START_WEB,
+        "systemctl is-active --quiet nginx",
+        "systemctl reload nginx",
     ]
-    assert said[-1] == f"Mycodo {release} is installed and its daemon is running. See: mycodo-admin status"
+    assert said[-2:] == [
+        f"Mycodo {release} is installed and running. See: mycodo-admin status",
+        "The web interface: https://growbox/",
+    ]
     # Nothing that was said holds a token
     assert saved["token"] not in "\n".join(said) and operator not in "\n".join(said)
 
@@ -150,7 +164,7 @@ def test_installing_again_switches_to_a_new_release_and_keeps_the_one_before(sys
     second = current(system)
     assert second != first and releases(system) == sorted([first, second])
     # The daemon was stopped for the switch, and the settings and the token are the ones from before
-    assert "Stopping the daemon" in said and "Writing /etc/mycodo/mycodo.toml" not in said
+    assert "Stopping the daemon and the web server" in said and "Writing /etc/mycodo/mycodo.toml" not in said
     assert settings(system)["influxdb"]["token"] == token and len(influx.requests) == asked
     assert system.ran("useradd") == system.ran("useradd")[:1]
     # A third: the oldest goes
@@ -176,7 +190,7 @@ def test_a_daemon_that_doesnt_come_up_puts_the_release_before_back(system, ready
     assert log in str(error.value)
     assert current(system) == first and releases(system) == [first]
     assert said[-1] == f"Putting the release before back: {first}"
-    assert system.ran("systemctl")[-1] == START and system.active
+    assert system.ran("systemctl")[-2:] == [START, START_WEB] and system.runs
 
 
 @linux
@@ -203,7 +217,7 @@ def test_going_back_also_puts_the_settings_back(system, ready, monkeypatch):
             system, install.Options(source=ready.source, uv=ready.uv, no_influxdb=True, new_database=True), quiet
         )
     # The release before runs again with the database it had, not the one the new release made
-    assert current(system) == first and system.active
+    assert current(system) == first and system.runs
     assert database.read_text(encoding="utf-8") == "the user's settings"
     assert database.with_name("mycodo.db-wal").read_text(encoding="utf-8") == "the last changes"
     assert sorted(file.name for file in database.parent.iterdir()) == ["mycodo.db", "mycodo.db-wal"]
@@ -226,7 +240,7 @@ def test_an_interrupted_build_leaves_nothing_behind(system, ready):
         install.install(system, options, quiet)
     system.effects.remove(interrupt)
     # No half release, and the daemon went on running on the one it had
-    assert releases(system) == [first] and current(system) == first and system.active
+    assert releases(system) == [first] and current(system) == first and system.runs
     assert not system.ran("systemctl")
     # The next install keeps the release that ran before it, whichever folder is newest
     system.path("/opt/mycodo/releases/left-by-something-else").mkdir()
@@ -252,7 +266,7 @@ def test_whatever_goes_wrong_after_the_daemon_is_stopped_it_runs_again(system, r
     with pytest.raises(OSError, match="No space left"):
         install.install(system, options, quiet)
     assert current(system) == first and releases(system) == [first]
-    assert system.ran("systemctl")[-1] == START and system.active
+    assert system.ran("systemctl")[-2:] == [START, START_WEB] and system.runs
     monkeypatch.setattr(install, "_switch", switch)
 
     # Something else where mycodo-admin's link goes doesn't stop an install
@@ -261,7 +275,7 @@ def test_whatever_goes_wrong_after_the_daemon_is_stopped_it_runs_again(system, r
     command.write_text("someone's own script", encoding="utf-8")
     said = []
     install.install(system, options, said.append)
-    assert system.active and command.read_text(encoding="utf-8") == "someone's own script"
+    assert system.runs and command.read_text(encoding="utf-8") == "someone's own script"
     assert any(line.startswith("/usr/local/bin/mycodo-admin is something else") for line in said)
     # And uninstalling leaves it too
     install.uninstall(system, say=quiet)
@@ -285,7 +299,7 @@ def test_a_terminal_that_has_gone_away_doesnt_stop_the_way_back(system, ready, m
     monkeypatch.setattr(system_module, "print", no_terminal, raising=False)
     with pytest.raises(AdminError, match="didn't answer"):
         install.install(system, options)
-    assert current(system) == first and releases(system) == [first] and system.active
+    assert current(system) == first and releases(system) == [first] and system.runs
 
 
 @linux
@@ -306,7 +320,7 @@ def test_ctrl_c_while_the_daemon_is_being_stopped_doesnt_leave_it_stopped(system
     with pytest.raises(KeyboardInterrupt):
         install.install(system, options, quiet)
     assert current(system) == first and releases(system) == [first]
-    assert system.ran("systemctl")[-1] == START and system.active
+    assert system.ran("systemctl")[-2:] == [START, START_WEB] and system.runs
 
 
 @linux
@@ -317,9 +331,9 @@ def test_tidying_up_that_fails_doesnt_undo_an_install_that_worked(system, ready,
     monkeypatch.setattr(install, "_admin_command", read_only)
     said = []
     install.install(system, install.Options(source=ready.source, uv=ready.uv, no_influxdb=True), said.append)
-    assert system.active and len(releases(system)) == 1
-    assert said[-2] == "Not everything could be tidied up after the install: [Errno 30] Read-only file system"
-    assert said[-1].endswith("is installed and its daemon is running. See: mycodo-admin status")
+    assert system.runs and len(releases(system)) == 1
+    assert "Not everything could be tidied up after the install: [Errno 30] Read-only file system" in said
+    assert said[-2].endswith("is installed and running. See: mycodo-admin status")
 
 
 @linux
@@ -333,8 +347,12 @@ def test_a_first_install_that_doesnt_start_is_left_stopped_with_the_reason(syste
         install.install(system, install.Options(source=ready.source, uv=ready.uv, no_influxdb=True), said.append)
     assert "The settings database is at revision 0000" in str(error.value)
     # Not started again every few seconds: stopped, with the release there to look at
-    assert system.ran("systemctl")[-2:] == [STOP, "systemctl disable --quiet mycodo-daemon.service"]
-    assert said[-1] == "The daemon is left stopped"
+    assert system.ran("systemctl")[-3:] == [
+        STOP_WEB,
+        STOP,
+        "systemctl disable --quiet mycodo-daemon.service mycodo-web.socket mycodo-web.service",
+    ]
+    assert said[-1] == "Mycodo is left stopped"
     assert len(releases(system)) == 1
 
 
@@ -349,9 +367,7 @@ def test_an_influxdb_that_is_set_up_already_needs_a_way_in(system, ready, influx
 
     token_file = tmp_path / "token"
     token_file.write_text(operator + "\n", encoding="utf-8")
-    options = install.Options(
-        source=ready.source, uv=ready.uv, influxdb_url=influx.url, influxdb_token_file=token_file
-    )
+    options = install.Options(source=ready.source, uv=ready.uv, influxdb_url=influx.url, influxdb_token_file=token_file)
     install.install(system, options, quiet)
     # Mycodo 8's bucket is mycodo_db: Mycodo 9's own is beside it
     saved = settings(system)["influxdb"]
@@ -489,13 +505,15 @@ def test_influxdb_can_be_left_for_later_and_the_settings_started_over(system, re
     )
     (aside,) = [file.name for file in database.parent.iterdir()]
     assert aside.startswith("mycodo.db.before-dev-") and not database.exists()
-    # It was moved while the daemon was stopped
-    assert system.ran("systemctl st")[-2:] == [STOP, START]
-    # Without starting: the daemon is stopped, and that's said
+    # It was moved while Mycodo was stopped
+    assert system.ran("systemctl st")[-4:] == [STOP_WEB, STOP, START, START_WEB]
+    # Without starting: Mycodo is stopped, and that's said. Its site is in nginx for when it's started.
     install.install(
         system, install.Options(source=ready.source, uv=ready.uv, no_influxdb=True, no_start=True), said.append
     )
-    assert not system.active and said[-1].endswith("The daemon is stopped: mycodo-admin service start")
+    assert not system.active and "mycodo-web.service" not in system.running
+    assert said[-2].endswith("is installed. It isn't started: mycodo-admin service start")
+    assert said[-1] == "The web interface: https://growbox/"
     assert len(releases(system)) == 2
 
 
@@ -566,6 +584,7 @@ def test_a_user_mycodo_8_made_is_used_and_what_it_can_reach_is_said(system, read
 @linux
 def test_uninstalling_keeps_what_the_user_made_unless_told(system, ready, influx):
     install.install(system, install.Options(source=ready.source, uv=ready.uv, influxdb_url=influx.url), quiet)
+    assert system.path("/etc/nginx/sites-enabled/mycodo").is_symlink()
     for folder in ("/var/lib/mycodo", "/var/cache/mycodo", "/var/log/mycodo", "/opt/Mycodo"):
         system.path(folder).mkdir(parents=True)
     said = []
@@ -573,7 +592,12 @@ def test_uninstalling_keeps_what_the_user_made_unless_told(system, ready, influx
     assert not system.path("/opt/mycodo").exists() and not system.path("/var/cache/mycodo-admin").exists()
     assert not system.path("/etc/systemd/system/mycodo-daemon.service").exists()
     assert not system.path("/usr/local/bin/mycodo-admin").is_symlink()
-    assert "systemctl disable --now --quiet mycodo-daemon.service" in system.ran("systemctl disable")
+    stopped = "systemctl disable --now --quiet mycodo-web.service mycodo-web.socket mycodo-daemon.service"
+    assert stopped in system.ran("systemctl")
+    assert not list(system.path("/etc/systemd/system").iterdir())
+    # Its site is out of nginx, which is told so. The folders of sites are nginx's own and stay.
+    assert sorted(file.name for file in system.path("/etc/nginx").rglob("*")) == ["sites-available", "sites-enabled"]
+    assert system.ran("systemctl")[-1] == "systemctl reload nginx" and "nginx" in system.running
     assert system.path("/var/lib/mycodo").exists() and system.path("/etc/mycodo/mycodo.toml").exists()
     assert said[-1] == "Kept: /var/lib/mycodo and /etc/mycodo. To remove them too: mycodo-admin uninstall --purge"
     # With Mycodo 8 installed too, what it shares with it stays. Its logs are never Mycodo 9's to remove.
@@ -597,14 +621,15 @@ def test_status_says_how_the_installation_is_doing(system, ready, influx, monkey
     said.clear()
     assert status.status(system, said.append) == 0
     (release,) = releases(system)
-    assert said[:5] == [
+    assert said[:6] == [
         f"Release: {release}",
         "Daemon service: active, enabled at boot",
+        "Web service: active, enabled at boot",
         "Daemon: Mycodo 9.0.0.dev0, running since 2026-12-19T16:00:00+00:00",
         "Devices: 2 running",
         "Measurements: stored as they come (0 waiting to be written)",
     ]
-    assert said[5] == f"InfluxDB: answers at {influx.url}, bucket mycodo"
+    assert said[6:8] == [f"InfluxDB: answers at {influx.url}, bucket mycodo", "Web interface: https://growbox/"]
     assert settings(system)["influxdb"]["token"] not in "\n".join(said)
 
     # What needs looking at makes it fail: a device in error, InfluxDB down, the daemon stopped
@@ -616,14 +641,29 @@ def test_status_says_how_the_installation_is_doing(system, ready, influx, monkey
     assert "Devices: 1 running, 1 error" in said
     assert "Measurements: InfluxDB can't be written to, 40 are waiting" in said
     assert f"InfluxDB: doesn't answer at {influx.url}" in said
-    status.service(system, "stop", said.append)
-    assert said[-1] == "The daemon is stopped" and not system.active
+    # A web interface that isn't the one answering on its port
+    system.served = False
     said.clear()
     assert status.status(system, said.append) == 1
-    assert said[1] == "Daemon service: inactive, enabled at boot"
+    assert "Web interface: doesn't answer through nginx at https://127.0.0.1:443/" in said
+    status.service(system, "stop", said.append)
+    assert system.ran("systemctl")[-1] == "systemctl stop mycodo-web.socket mycodo-web.service mycodo-daemon.service"
+    assert said[-1] == "Mycodo is stopped" and not system.active and not system.runs
+    said.clear()
+    assert status.status(system, said.append) == 1
+    assert said[1:3] == ["Daemon service: inactive, enabled at boot", "Web service: inactive, enabled at boot"]
     assert "Daemon: doesn't answer on /run/mycodo/daemon.sock" in said
+    # Starting waits until both answer, and says which doesn't
+    status.service(system, "start", said.append)
+    assert system.ran("systemctl")[-1] == "systemctl start mycodo-daemon.service mycodo-web.service"
+    assert said[-1] == "Mycodo is started" and system.runs
+    monkeypatch.setattr(status, "START_TIMEOUT", 0.2)
+    monkeypatch.setattr(status, "web_ready", lambda socket: False)
+    unanswered = "Mycodo is restarted, but its web server doesn't answer. Its log: journalctl -u mycodo-web.service"
+    with pytest.raises(AdminError, match=unanswered):
+        status.service(system, "restart", said.append)
     system.root_user = False
-    with pytest.raises(AdminError, match="To restart the daemon, run this with sudo"):
+    with pytest.raises(AdminError, match="To restart Mycodo, run this with sudo"):
         status.service(system, "restart")
     # Someone who may not read the settings is told so, not shown another installation's defaults
     monkeypatch.setattr(status.os, "access", lambda path, mode: False)
@@ -660,6 +700,272 @@ def test_the_daemon_is_asked_on_its_socket(tmp_path):
         assert status.daemon_status(path) == DAEMON
         server.shutdown()
     assert status.daemon_status(path) is None
+
+
+def options(ready, **more):
+    return install.Options(source=ready.source, uv=ready.uv, no_influxdb=True, **more)
+
+
+def site(system):
+    return system.path("/etc/nginx/sites-available/mycodo")
+
+
+def web_settings(system):
+    return settings(system).get("web")
+
+
+@linux
+def test_the_web_interface_is_a_service_and_a_site_of_its_own_in_nginx(system, ready):
+    default = system.path("/etc/nginx/sites-enabled/default")
+    default.write_text("someone's own site", encoding="utf-8")
+    said = []
+    install.install(system, options(ready), said.append)
+
+    # The web server: as the mycodo user, on a socket in a folder that nginx's group is let into
+    unit = system.path("/etc/systemd/system/mycodo-web.service").read_text(encoding="utf-8")
+    assert "User=mycodo\n" in unit and "ExecStart=/opt/mycodo/current/venv/bin/mycodo-web\n" in unit
+    assert "Requires=mycodo-web.socket\n" in unit and "RuntimeDirectory" not in unit
+    # Its socket is made by systemd, for the mycodo user and the group nginx runs in: nobody else connects
+    socket = system.path("/etc/systemd/system/mycodo-web.socket").read_text(encoding="utf-8")
+    assert "ListenStream=/run/mycodo-web/web.sock\n" in socket
+    assert "SocketUser=mycodo\nSocketGroup=www-data\nSocketMode=0660\n" in socket
+    assert "NoNewPrivileges=yes\n" in unit and "ProtectSystem=strict\n" in unit
+    # The daemon's folder isn't one nginx gets into
+    daemon = system.path("/etc/systemd/system/mycodo-daemon.service").read_text(encoding="utf-8")
+    assert "www-data" not in daemon and "RuntimeDirectory=mycodo\n" in daemon
+
+    # A certificate of its own, whose key only root reads
+    (made,) = system.ran("openssl")
+    assert "-subj /CN=growbox " in made and "subjectAltName=DNS:growbox,DNS:growbox.local,DNS:localhost" in made
+    assert system.owned["etc/mycodo/ssl/key.pem"] == ("root", "root", 0o600)
+    assert system.owned["etc/mycodo/ssl/cert.pem"] == ("root", "root", 0o644)
+
+    # The site: http goes to https, and https goes to the web server's socket
+    text = site(system).read_text(encoding="utf-8")
+    assert "    listen 80;\n" in text and "    listen 443 ssl;\n" in text
+    assert "return 301 https://$host$request_uri;" in text
+    assert "proxy_pass http://unix:/run/mycodo-web/web.sock;" in text
+    assert "ssl_certificate /etc/mycodo/ssl/cert.pem;" in text
+    assert "ssl_certificate_key /etc/mycodo/ssl/key.pem;" in text
+    # The address Mycodo sees is the one nginx saw, not one the browser claims
+    assert "proxy_set_header X-Forwarded-For $remote_addr;" in text
+    link = system.path("/etc/nginx/sites-enabled/mycodo")
+    assert os.readlink(link) == "/etc/nginx/sites-available/mycodo"
+    assert default.read_text(encoding="utf-8") == "someone's own site"
+    assert system.ran("nginx") == ["nginx -t"] and system.ran("systemctl reload") == ["systemctl reload nginx"]
+    assert web_settings(system) == {"http_port": 80, "https_port": 443}
+    assert said[-1] == "The web interface: https://growbox/"
+
+    # Installing again: the same certificate and the same site, and nginx isn't bothered
+    said.clear()
+    install.install(system, options(ready), said.append)
+    assert len(system.ran("openssl")) == 1 and system.ran("systemctl reload") == ["systemctl reload nginx"]
+    assert not any("nginx's site" in line or "certificate" in line for line in said)
+    # A certificate of the user's own is kept as well
+    system.path("/etc/mycodo/ssl/cert.pem").write_text("the user's own", encoding="utf-8")
+    install.install(system, options(ready, https_port=8443), quiet)
+    assert system.path("/etc/mycodo/ssl/cert.pem").read_text(encoding="utf-8") == "the user's own"
+
+
+@linux
+def test_the_web_interface_gets_other_ports_where_80_and_443_are_taken(system, ready):
+    # As on a system where Mycodo 8 runs
+    system.taken_ports = {80, 443}
+    said = []
+    install.install(system, options(ready), said.append)
+    assert (
+        "Ports 80 and 443 are taken on this system: the web interface gets 8080 (http) and 8443 (https). "
+        "Others: --http-port and --https-port" in said
+    )
+    assert web_settings(system) == {"http_port": 8080, "https_port": 8443}
+    text = site(system).read_text(encoding="utf-8")
+    assert "    listen 8080;\n" in text and "    listen 8443 ssl;\n" in text
+    assert "return 301 https://$host:8443$request_uri;" in text
+    assert said[-1] == "The web interface: https://growbox:8443/"
+    # The next install keeps them: they're taken by Mycodo itself now
+    system.taken_ports = {80, 443, 8080, 8443}
+    said.clear()
+    install.install(system, options(ready), said.append)
+    assert web_settings(system) == {"http_port": 8080, "https_port": 8443} and not any("taken" in line for line in said)
+    # Ports that are asked for are used and kept, and the site is written again for them
+    install.install(system, options(ready, http_port=8000, https_port=9443), said.append)
+    assert web_settings(system) == {"http_port": 8000, "https_port": 9443}
+    assert "    listen 9443 ssl;\n" in site(system).read_text(encoding="utf-8")
+    assert system.ran("systemctl reload") == ["systemctl reload nginx"] * 2
+    # One of the two: the other stays
+    install.install(system, options(ready, https_port=9444), said.append)
+    assert web_settings(system) == {"http_port": 8000, "https_port": 9444}
+
+
+@linux
+def test_ports_that_cant_be_used_are_said_before_anything_is_built(system, ready):
+    system.taken_ports = {80, 443, 8080}
+    with pytest.raises(AdminError, match="The ports 80/443 and 8080/8443 are taken on this system. Say which"):
+        install.install(system, options(ready), quiet)
+    with pytest.raises(AdminError, match="70000 isn't a port"):
+        install.install(system, options(ready, https_port=70000), quiet)
+    with pytest.raises(AdminError, match="http and https can't both be on port 8000"):
+        install.install(system, options(ready, http_port=8000, https_port=8000), quiet)
+    assert not system.path("/opt/mycodo/releases").exists() and not system.ran("systemctl")
+    # With one given, the other is the first of its kind that's free
+    system.taken_ports = {80}
+    install.install(system, options(ready, https_port=9443), quiet)
+    assert web_settings(system) == {"http_port": 8080, "https_port": 9443}
+
+
+@linux
+def test_a_site_nginx_refuses_is_taken_out_again(system, ready, monkeypatch):
+    refusal = 'nginx: [emerg] unknown directive "sll" in /etc/nginx/conf.d/own.conf:3\n'
+    system.answers["nginx -t"] = Result(1, "", refusal)
+    said = []
+    with pytest.raises(AdminError, match="Its web interface isn't served, though: nginx refuses its settings") as error:
+        install.install(system, options(ready), said.append)
+    assert 'unknown directive "sll"' in str(error.value)
+    # Mycodo itself is installed and runs: it's nginx that needs looking at, and it serves what it served before
+    assert system.runs and len(releases(system)) == 1
+    assert said[-1].endswith("is installed and running. See: mycodo-admin status")
+    assert not site(system).exists() and not system.path("/etc/nginx/sites-enabled/mycodo").is_symlink()
+    assert not system.ran("systemctl reload")
+
+    # A site that's written and isn't answered by Mycodo: something else has the port
+    del system.answers["nginx -t"]
+    install.install(system, options(ready), quiet)
+    before = site(system).read_text(encoding="utf-8")
+    monkeypatch.setattr(install.web, "SITE_TIMEOUT", 0.2)
+    system.served = False
+    with pytest.raises(AdminError, match="https://127.0.0.1:9443/ isn't answered by Mycodo") as error:
+        install.install(system, options(ready, https_port=9443), quiet)
+    assert "Something else may hold port 9443" in str(error.value) and "/var/log/nginx/error.log" in str(error.value)
+    # The site from before is back, and nginx is told
+    assert site(system).read_text(encoding="utf-8") == before
+    assert system.ran("systemctl reload")[-1] == "systemctl reload nginx" and len(system.ran("systemctl reload")) == 3
+
+
+@linux
+def test_nginx_that_isnt_running_is_started(system, ready):
+    system.running.discard("nginx")
+    said = []
+    install.install(system, options(ready), said.append)
+    assert "nginx wasn't running: starting it, now and at every boot" in said
+    assert system.ran("systemctl enable --now") == ["systemctl enable --now --quiet nginx"]
+    assert not system.ran("systemctl reload") and "nginx" in system.running
+    # An nginx without Debian's two folders of sites has one for every site
+    install.uninstall(system, say=quiet)
+    for folder in ("sites-available", "sites-enabled"):
+        system.path(f"/etc/nginx/{folder}").rmdir()
+    with pytest.raises(AdminError, match="no sites-enabled and no conf.d folder"):
+        install.install(system, options(ready), quiet)
+    system.path("/etc/nginx/conf.d").mkdir()
+    install.install(system, options(ready), quiet)
+    assert "proxy_pass" in system.path("/etc/nginx/conf.d/mycodo.conf").read_text(encoding="utf-8")
+    install.uninstall(system, say=quiet)
+    assert not system.path("/etc/nginx/conf.d/mycodo.conf").exists()
+
+
+@linux
+def test_behind_a_web_server_of_the_users_own_nginx_is_left_alone(system, ready):
+    said = []
+    install.install(system, options(ready, nginx_site=False), said.append)
+    assert not system.ran("nginx") and not system.ran("openssl") and not system.ran("systemctl reload")
+    assert not site(system).exists() and web_settings(system) == {"nginx_site": False}
+    # What to put into their own site is printed
+    assert said[-1].startswith("The web interface isn't put into nginx.")
+    assert "proxy_pass http://unix:/run/mycodo-web/web.sock;" in said[-1]
+    assert system.runs
+    # It stays that way on the next install, until it's asked for
+    install.install(system, options(ready), quiet)
+    assert not site(system).exists() and web_settings(system) == {"nginx_site": False}
+    install.install(system, options(ready, nginx_site=True), quiet)
+    assert site(system).exists() and web_settings(system) == {"http_port": 80, "https_port": 443}
+    # Turned off again, the site Mycodo put there goes, and the ports are remembered for when it comes back
+    said.clear()
+    install.install(system, options(ready, nginx_site=False), said.append)
+    assert not site(system).exists() and not system.path("/etc/nginx/sites-enabled/mycodo").is_symlink()
+    assert "Removing nginx's site for the web interface" in said
+    assert web_settings(system) == {"http_port": 80, "https_port": 443, "nginx_site": False}
+
+
+@linux
+def test_a_system_without_nginx_is_told_before_anything_is_changed(system, ready):
+    system.programs.discard("nginx")
+    with pytest.raises(AdminError, match=r"nginx serves the web interface, and it isn't installed. Install it"):
+        install.install(system, options(ready), quiet)
+    assert not system.commands[1:] and "mycodo" not in system.users
+    # Without it, and without its group, only the mycodo user may open the web server's socket
+    system.groups.discard("www-data")
+    install.install(system, options(ready, nginx_site=False), quiet)
+    socket = system.path("/etc/systemd/system/mycodo-web.socket").read_text(encoding="utf-8")
+    assert "SocketUser=mycodo\nSocketGroup=mycodo\nSocketMode=0660\n" in socket
+    # An nginx that runs as someone else: the group its settings name
+    own = "# Ours\nuser  nginx web;\nworker_processes auto;\n"
+    system.path("/etc/nginx/nginx.conf").write_text(own, encoding="utf-8")
+    system.groups.add("web")
+    install.install(system, options(ready, nginx_site=False), quiet)
+    socket = system.path("/etc/systemd/system/mycodo-web.socket").read_text(encoding="utf-8")
+    assert "SocketGroup=web\n" in socket
+
+
+@linux
+def test_a_system_without_openssl_is_told_before_the_release_is_built(system, ready):
+    system.programs.discard("openssl")
+    with pytest.raises(AdminError, match="openssl makes the web interface's certificate, and it isn't installed"):
+        install.install(system, options(ready), quiet)
+    assert not system.path("/opt/mycodo/releases").exists()
+    # With a certificate that's there already, it isn't needed
+    for name in ("cert.pem", "key.pem"):
+        system.path("/etc/mycodo/ssl").mkdir(parents=True, exist_ok=True)
+        system.path(f"/etc/mycodo/ssl/{name}").write_text("the user's own", encoding="utf-8")
+    install.install(system, options(ready), quiet)
+    assert system.runs and site(system).exists()
+
+
+@linux
+def test_a_web_server_that_doesnt_come_up_puts_the_release_before_back(system, ready, monkeypatch):
+    install.install(system, options(ready), quiet)
+    (first,) = releases(system)
+    monkeypatch.setattr(install, "web_ready", lambda socket: False)
+    monkeypatch.setattr(install, "HEALTH_TIMEOUT", 0.2)
+    log = "ERROR mycodo.web: The web server couldn't start\n"
+    system.answers["journalctl -u mycodo-web.service"] = Result(0, log, "")
+    said = []
+    with pytest.raises(AdminError, match="The web server didn't answer on /run/mycodo-web/web.sock within") as error:
+        install.install(system, options(ready), said.append)
+    assert "(journalctl -u mycodo-web.service):\nERROR mycodo.web: The web server couldn't start" in str(error.value)
+    assert current(system) == first and releases(system) == [first]
+    assert system.ran("systemctl")[-2:] == [START, START_WEB] and system.runs
+
+
+@linux
+def test_going_back_to_a_release_from_before_the_web_interface(system, ready, monkeypatch):
+    install.install(system, options(ready), quiet)
+    (first,) = releases(system)
+    # As a release from before this one: no web server in it, and only the daemon ran
+    system.path(f"/opt/mycodo/releases/{first}/venv/bin/mycodo-web").unlink()
+    system.running.discard("mycodo-web.service")
+    monkeypatch.setattr(install, "daemon_status", lambda socket: None)
+    monkeypatch.setattr(install, "HEALTH_TIMEOUT", 0.2)
+    with pytest.raises(AdminError, match="didn't answer"):
+        install.install(system, options(ready), quiet)
+    # The daemon runs again. The web service has nothing to run there, so it isn't started at boot either.
+    assert system.ran("systemctl")[-2:] == ["systemctl disable --quiet mycodo-web.socket mycodo-web.service", START]
+    assert system.active and not system.runs and current(system) == first
+
+
+@linux
+def test_whether_a_port_is_free_and_whether_mycodo_answers_on_one():
+    import socket
+
+    from mycodo.admin.system import System
+
+    with socket.socket() as held:
+        held.bind(("127.0.0.1", 0))
+        held.listen()
+        port = held.getsockname()[1]
+        assert not System().port_free(port)
+        # Something listens there, and it isn't Mycodo's web interface
+        assert not System().web_answers(port, timeout=0.5)
+    assert System().port_free(port)
+    assert not System().web_answers(port, timeout=0.5)
 
 
 def test_the_command_says_what_is_wrong_in_a_line(capsys, tmp_path):

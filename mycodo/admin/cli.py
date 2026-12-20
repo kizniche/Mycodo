@@ -37,7 +37,8 @@ def build_parser() -> argparse.ArgumentParser:
         "install",
         help="install Mycodo on this system, or install it again over the one that runs",
         description="Installs Mycodo from a checkout of its source: a release in /opt/mycodo, the mycodo "
-        "user, the settings in /etc/mycodo, its place in InfluxDB, and the mycodo-daemon service. "
+        "user, the settings in /etc/mycodo, its place in InfluxDB, the mycodo-daemon and mycodo-web services, "
+        "and the web interface's site in nginx. "
         "Run again, it builds a new release beside the running one and switches to it.",
     )
     install.add_argument(
@@ -62,14 +63,38 @@ def build_parser() -> argparse.ArgumentParser:
     install.add_argument(
         "--new-database", action="store_true", help="start with empty settings: the settings database is moved aside"
     )
-    install.add_argument("--no-start", action="store_true", help="don't start the daemon")
+    install.add_argument("--no-start", action="store_true", help="don't start the daemon and the web server")
+    install.add_argument(
+        "--http-port", type=int, metavar="PORT", help="the web interface's port for http (default: 80, or 8080)"
+    )
+    install.add_argument(
+        "--https-port", type=int, metavar="PORT", help="the web interface's port for https (default: 443, or 8443)"
+    )
+    install.add_argument(
+        "--nginx-site",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="put the web interface into nginx as a site of its own (the default). With --no-nginx-site "
+        "nginx is left alone, and what to put into a site of your own is printed",
+    )
 
     uninstall = commands.add_parser("uninstall", help="remove Mycodo from this system")
     uninstall.add_argument("--purge", action="store_true", help="also remove the settings, the data and the logs")
 
     commands.add_parser("status", help="say how the installation is doing")
-    service = commands.add_parser("service", help="start, stop or restart the daemon")
+    service = commands.add_parser("service", help="start, stop or restart the daemon and the web server")
     service.add_argument("action", choices=["start", "stop", "restart"])
+
+    user = commands.add_parser("user", help="look after the web interface's users from the command line")
+    user_commands = user.add_subparsers(dest="user_command", metavar="command", required=True)
+    user_commands.add_parser("list", help="show the users and their roles")
+    reset = user_commands.add_parser(
+        "reset-password",
+        help="give a user a new password, for someone who can't log in",
+        description="Asks for the new password twice. Where there's no terminal, it's read from the input: "
+        "one line. Every login of the user ends.",
+    )
+    reset.add_argument("name", help="the user's name")
     return parser
 
 
@@ -102,7 +127,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     if args.command == "module":
         return check_modules(args.files)
-    if args.command in ("install", "uninstall", "status", "service"):
+    if args.command in ("install", "uninstall", "status", "service", "user"):
         return _system_command(args)
     parser.print_help()
     return 2
@@ -139,12 +164,23 @@ def _system_command(args: argparse.Namespace) -> int:
                     no_influxdb=args.no_influxdb,
                     new_database=args.new_database,
                     no_start=args.no_start,
+                    http_port=args.http_port,
+                    https_port=args.https_port,
+                    nginx_site=args.nginx_site,
                 ),
             )
         elif args.command == "uninstall":
             install.uninstall(system, purge=args.purge)
         elif args.command == "status":
             return status.status(system)
+        elif args.command == "user":
+            # Mycodo's own environment: this one isn't run before there is one
+            from mycodo.admin import users
+
+            if args.user_command == "list":
+                users.list_users(system)
+            else:
+                users.reset_password(system, args.name)
         else:
             status.service(system, args.action)
     except AdminError as error:

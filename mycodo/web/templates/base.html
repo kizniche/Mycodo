@@ -24,7 +24,7 @@
       <button class="icon-button" type="button" data-menu-toggle aria-label="{{ _('Show or hide the menu') }}">{{ icon("menu") }}</button>
       <h1>{% block heading %}{% endblock %}</h1>
       <div class="top-right">
-        <a class="daemon" href="/system" data-refresh="/live/daemon" data-every="5">{% include "parts/daemon.html" %}</a>
+        <a class="daemon" href="/system" data-refresh="/live/daemon" data-every="5">{% include "partials/daemon.html" %}</a>
         <details class="user-menu">
           <summary>{{ icon("user") }}<span>{{ user.name }}</span></summary>
           <div class="user-panel">
