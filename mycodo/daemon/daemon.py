@@ -15,6 +15,7 @@ from typing import Any
 from mycodo import __version__
 from mycodo.config import Config
 from mycodo.daemon.context import DeviceContext
+from mycodo.daemon.devicelog import DEVICE_LOGGER, DeviceLog, Line
 from mycodo.daemon.runner import ERROR, STOP_TIMEOUT, STOPPED, InputRunner, Status, reason
 from mycodo.db import Database, DeviceKind, current_revision, head_revision, upgrade
 from mycodo.hardware.i2c import Buses
@@ -80,6 +81,9 @@ class Daemon:
         self._lock = asyncio.Lock()
         self._stopped = False
         self._streams_ended = False
+        # Each device's newest log lines, for its page
+        self.device_log = DeviceLog(self._publish_line)
+        self._loop: asyncio.AbstractEventLoop | None = None
 
     @classmethod
     def from_config(cls, config: Config) -> "Daemon":
@@ -109,6 +113,8 @@ class Daemon:
             if problem is not None:
                 logger.warning("The options of device %s couldn't be converted: %s", device_id, problem)
         self.started_at = datetime.now(UTC)
+        self._loop = asyncio.get_running_loop()
+        logging.getLogger(DEVICE_LOGGER).addHandler(self.device_log)
         self.writer.start()
         self._tasks = [
             asyncio.create_task(self._watch_the_loop(), name="loop-delay"),
@@ -149,6 +155,7 @@ class Daemon:
             for runner, result in zip(owed, results, strict=True):
                 if isinstance(result, BaseException):
                     logger.error("%s didn't stop cleanly: %s", runner.device.name, result)
+            logging.getLogger(DEVICE_LOGGER).removeHandler(self.device_log)
             for step in (self.writer.stop, self.store.close):
                 try:
                     await step()
@@ -344,6 +351,15 @@ class Daemon:
                 ],
             }
         )
+
+    def _publish_line(self, device_id: str, line: Line) -> None:
+        """A device logged a line. Called from whichever thread logged it: a module's own, often."""
+        loop = self._loop
+        if loop is None or self._streams_ended:
+            return
+        with contextlib.suppress(RuntimeError):
+            # RuntimeError: the loop is closed, and there's nobody left to tell
+            loop.call_soon_threadsafe(self._publish, {"type": "log", "device": device_id} | line)
 
     def _publish(self, event: Event) -> None:
         for queue in self._listeners:

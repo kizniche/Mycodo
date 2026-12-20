@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}Mycodo{% endblock %}
+{% block heading %}Mycodo{% endblock %}
+{% block content %}
+<section class="card">
+  <p>{{ _("You're logged in as %(name)s, with the role %(role)s.", name=user.name, role=user.role.name) }}</p>
+  <p class="muted">{{ _("This version of Mycodo has no page yet that your role may open.") }}</p>
+</section>
+{% endblock %}

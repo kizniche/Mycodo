@@ -1,0 +1,10 @@
+{%- if daemon is not defined -%}
+<span class="dot"></span><span>{{ _("Daemon") }}</span>
+{%- elif daemon is none -%}
+<span class="dot bad"></span><span>{{ _("Daemon isn't running") }}</span>
+{%- else -%}
+{%- set errors = daemon.devices.get("error", 0) -%}
+{%- set stored = daemon.measurements.store_reachable -%}
+<span class="dot {{ 'warn' if errors or not stored else 'good' }}"></span>
+<span>{% if errors %}{{ ngettext("%(num)d device in error", "%(num)d devices in error", errors) }}{% elif not stored %}{{ _("Measurements aren't being stored") }}{% else %}{{ _("Daemon is running") }}{% endif %}</span>
+{%- endif -%}

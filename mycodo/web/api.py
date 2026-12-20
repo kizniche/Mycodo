@@ -1,0 +1,678 @@
+"""Mycodo's API: what the pages do, for scripts and other programs.
+
+JSON under /api/v1, behind the same service layer and the same permissions as the pages. A
+request carries a key a user made on their account page (``Authorization: Bearer <key>``), and
+acts as that user. There are no cookies here, so no page of another site can use someone's login
+through it.
+
+The API is an application of its own inside the web server, so its description
+(/api/v1/openapi.json) lists the API's addresses and nothing of the pages.
+"""
+
+import math
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from typing import Annotated, Any, Literal
+
+from fastapi import FastAPI, Query, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, Response
+from pydantic import BaseModel, ConfigDict, Field
+from starlette.concurrency import run_in_threadpool
+from starlette.exceptions import HTTPException
+
+from mycodo.db import Permission
+from mycodo.measurements import MeasurementStore
+from mycodo.measurements.types import Function, StoreError
+from mycodo.registry import InvalidOptions, Registry
+from mycodo.services import (
+    DeviceInfo,
+    DeviceService,
+    GroupInfo,
+    Incomplete,
+    InUse,
+    NotFound,
+    ServiceError,
+    UserInfo,
+    UserService,
+)
+from mycodo.web.daemon import DaemonClient, DaemonDown, DaemonRefused
+
+# Past values given by one request, unless it asks for fewer, and the most it can ask for
+VALUES_DEFAULT, VALUES_MOST = 1000, 10000
+
+
+class ApiError(Exception):
+    """A request that can't be done: the status, what to say, and what's wrong with which option."""
+
+    def __init__(self, status: int, error: str, **more: Any) -> None:
+        super().__init__(error)
+        self.status, self.error, self.more = status, error, more
+
+
+class Taken(BaseModel):
+    """What a request sends. A field that isn't one of these is refused, so a mistyped name doesn't look
+    like it worked."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class Problem(BaseModel):
+    """What every answer that isn't a success looks like."""
+
+    error: str = Field(description="What went wrong, as a sentence")
+
+
+class MeasurementOut(BaseModel):
+    id: str = Field(description="Also the key of its values in InfluxDB")
+    channel: int | None
+    kind: str = Field(description="What it measures: temperature, humidity, ...")
+    name: str = Field(description="The user's own name for it, empty when it has none")
+    enabled: bool = Field(description="Whether it's recorded")
+    source_unit: str = Field(description="The unit the module reports")
+    storage_unit: str = Field(description="The unit its values are stored and given in")
+    display_unit: str | None = Field(description="The unit the pages show it in, when not the storage unit")
+
+
+class ChannelOut(BaseModel):
+    id: str
+    number: int
+    name: str
+    options: dict[str, Any]
+
+
+class DeviceOut(BaseModel):
+    id: str
+    kind: str = Field(description="input, output, function or action")
+    module: str = Field(description="The ID of the module it's a device of")
+    module_loaded: bool = Field(description="False when the module isn't installed any more")
+    name: str
+    enabled: bool = Field(description="Whether it's activated")
+    state: str = Field(
+        description="inactive, starting, running, error, stopped, or unknown when the daemon doesn't say"
+    )
+    message: str = Field(description="Why, when the state is error")
+    group_id: str | None
+    position: int = Field(description="Its place among the devices of its group, 0 the first")
+    period: float | None = Field(description="Seconds between measurements")
+    start_offset: float | None
+    log_level: str
+    options: dict[str, Any] = Field(description="By option ID. A password or key is always null: see saved_secrets")
+    options_valid: bool
+    saved_secrets: list[str] = Field(description="The IDs of the password and key options that have a saved value")
+    channels: list[ChannelOut]
+    measurements: list[MeasurementOut]
+    created_at: datetime
+    updated_at: datetime
+
+
+class DeviceIn(Taken):
+    kind: Literal["input"] = Field(default="input", description="Inputs are the devices this version runs")
+    module: str = Field(description="The ID of a module, from /modules")
+    name: str | None = Field(default=None, description="The module's name when left out")
+    options: dict[str, Any] | None = Field(default=None, description="By option ID. The module's defaults for the rest")
+
+
+class DeviceChange(Taken):
+    """What to change. Anything left out stays as it is."""
+
+    name: str | None = None
+    enabled: bool | None = Field(default=None, description="true activates, false deactivates")
+    period: float | None = None
+    start_offset: float | None = None
+    log_level: Literal["info", "debug"] | None = None
+    options: dict[str, Any] | None = Field(
+        default=None, description="All of the device's options. A password or key given as null keeps its saved value"
+    )
+    group_id: str | None = Field(default=None, description="The group to list it under. null takes it out of its group")
+    position: int | None = Field(default=None, description="Its place among the devices of its group, 0 the first")
+
+
+class MeasurementChange(Taken):
+    """What to change. Anything left out stays as it is."""
+
+    name: str | None = None
+    enabled: bool | None = None
+    display_unit: str | None = Field(default=None, description="null shows it in its storage unit")
+
+
+class GroupOut(BaseModel):
+    id: str
+    kind: str
+    name: str
+    position: int
+
+
+class GroupIn(Taken):
+    kind: Literal["input"] = "input"
+    name: str
+
+
+class GroupChange(Taken):
+    name: str | None = None
+    position: int | None = Field(default=None, description="Its place among the groups of its kind, 0 the first")
+
+
+class ValueOut(BaseModel):
+    time: datetime
+    value: float
+
+
+class LatestOut(ValueOut):
+    unit: str = Field(description="The unit the value is in: the measurement's storage unit")
+
+
+class ValuesOut(BaseModel):
+    measurement: str
+    unit: str = Field(description="The unit the values are in: the measurement's storage unit")
+    values: list[ValueOut] = Field(description="The oldest first")
+    more: bool = Field(
+        description="true when there were more than limit, and these are the oldest: ask again with start "
+        "after the last time given"
+    )
+
+
+class StatusOut(BaseModel):
+    version: str
+    daemon: dict[str, Any] | None = Field(description="What the daemon says of itself. null when it isn't running")
+
+
+class ModuleOut(BaseModel):
+    kind: str
+    id: str
+    name: str
+    manufacturer: str
+    description: str
+    interfaces: list[str]
+    source: str = Field(description="builtin, custom or package")
+    period: float | None
+    measurements: list[dict[str, Any]]
+    options: list[dict[str, Any]] = Field(description="The options a device of it has, as the module declares them")
+
+
+class MeasuredOut(BaseModel):
+    values: dict[str, float] = Field(description="By channel number, in the units the module reports")
+
+
+class LogLine(BaseModel):
+    time: datetime
+    level: str
+    message: str
+
+
+_PROBLEMS: dict[int | str, dict[str, Any]] = {
+    400: {"model": Problem, "description": "The request isn't one that can be done, with why"},
+    401: {"model": Problem, "description": "No API key, or one that isn't a user's"},
+    403: {"model": Problem, "description": "The key's user has a role that may not do this"},
+    404: {"model": Problem, "description": "There's no such thing"},
+}
+
+
+def create_api(
+    users: UserService,
+    devices: DeviceService,
+    registry: Registry,
+    daemon: DaemonClient,
+    store: Callable[[], MeasurementStore | None],
+    version: str,
+) -> FastAPI:
+    """The API, to be mounted at /api/v1.
+
+    :param store: gives where past values are read from, or None when InfluxDB isn't set up
+    """
+    api = FastAPI(
+        title="Mycodo API",
+        version=version,
+        description="What Mycodo's pages do, for scripts and other programs. Every request carries an API key, "
+        "made on the account page: `Authorization: Bearer <key>`. A key acts as the user who made it.",
+        docs_url=None,
+        redoc_url=None,
+        # Given without a key: the documentation page links to it, and it says what the API takes and
+        # Mycodo's version, which the login page's own addresses say too
+        openapi_url="/openapi.json",
+        responses=_PROBLEMS,
+    )
+
+    @api.exception_handler(ApiError)
+    async def said(request: Request, error: ApiError) -> Response:
+        headers = {"WWW-Authenticate": "Bearer"} if error.status == 401 else None
+        return JSONResponse({"error": error.error} | error.more, status_code=error.status, headers=headers)
+
+    @api.exception_handler(HTTPException)
+    async def not_an_address(request: Request, error: HTTPException) -> Response:
+        said = "There's no such address in the API" if error.status_code == 404 else str(error.detail)
+        return JSONResponse({"error": said}, status_code=error.status_code, headers=error.headers)
+
+    @api.exception_handler(RequestValidationError)
+    async def not_what_it_takes(request: Request, error: RequestValidationError) -> Response:
+        if any(one["type"] == "json_invalid" for one in error.errors()):
+            return JSONResponse({"error": "What was sent isn't JSON"}, status_code=400)
+        wrong = {
+            ".".join(str(part) for part in one["loc"][1:]) or "body": (
+                "There's no such field here" if one["type"] == "extra_forbidden" else one["msg"]
+            )
+            for one in error.errors()
+        }
+        return JSONResponse({"error": "The request isn't what this address takes", "errors": wrong}, status_code=400)
+
+    @api.exception_handler(ServiceError)
+    async def refused(request: Request, error: ServiceError) -> Response:
+        if isinstance(error, NotFound):
+            return JSONResponse({"error": str(error)}, status_code=404)
+        if isinstance(error, InUse):
+            uses = [{"by": use.owner_name, "option": use.option, "kind": use.owner_kind} for use in error.uses]
+            return JSONResponse({"error": str(error), "uses": uses}, status_code=409)
+        if isinstance(error, Incomplete):
+            wrong = dict.fromkeys(error.missing, "The device can't be activated without this")
+            return JSONResponse({"error": str(error), "errors": wrong}, status_code=400)
+        return JSONResponse({"error": str(error)}, status_code=400)
+
+    @api.exception_handler(InvalidOptions)
+    async def wrong_options(request: Request, error: InvalidOptions) -> Response:
+        return JSONResponse({"error": "Some options aren't right", "errors": dict(error.errors)}, status_code=400)
+
+    @api.exception_handler(DaemonRefused)
+    async def daemon_refused(request: Request, error: DaemonRefused) -> Response:
+        # The daemon answered, and couldn't do it: what it said, not a page of the server's own
+        return JSONResponse({"error": str(error)}, status_code=502)
+
+    @api.exception_handler(DaemonDown)
+    async def no_daemon(request: Request, error: DaemonDown) -> Response:
+        return JSONResponse({"error": str(error)}, status_code=503)
+
+    def who(request: Request, *needed: Permission) -> UserInfo:
+        """The user a request's key acts as, who has to have each of these permissions."""
+        scheme, _, key = request.headers.get("Authorization", "").partition(" ")
+        user = users.api_key_user(key.strip()) if scheme.lower() == "bearer" else None
+        if user is None:
+            raise ApiError(401, "Send an API key with the request: Authorization: Bearer <key>")
+        for permission in needed:
+            if not user.may(permission):
+                raise ApiError(403, f"The role {user.role.name} may not do this (it needs {permission})")
+        return user
+
+    async def user_of(request: Request, *needed: Permission) -> UserInfo:
+        return await run_in_threadpool(who, request, *needed)
+
+    async def shown(device: DeviceInfo, statuses: dict[str, dict[str, Any]] | None = None) -> DeviceOut:
+        state, message = "inactive", ""
+        if device.enabled:
+            status = statuses.get(device.id) if statuses is not None else await daemon.device(device.id)
+            state = status["state"] if status else "unknown"
+            message = status.get("message", "") if status else ""
+        return DeviceOut(
+            id=device.id,
+            kind=device.kind,
+            module=device.module,
+            module_loaded=device.module_loaded,
+            name=device.name,
+            enabled=device.enabled,
+            state=state,
+            message=message,
+            group_id=device.group_id,
+            position=device.position,
+            period=device.period,
+            start_offset=device.start_offset,
+            log_level=device.log_level,
+            options=device.options,
+            options_valid=device.options_valid,
+            saved_secrets=list(device.saved_secrets),
+            channels=[
+                ChannelOut(id=one.id, number=one.number, name=one.name, options=one.options) for one in device.channels
+            ],
+            measurements=[
+                MeasurementOut(
+                    id=one.id,
+                    channel=one.channel,
+                    kind=one.kind,
+                    name=one.name,
+                    enabled=one.enabled,
+                    source_unit=one.source_unit,
+                    storage_unit=one.storage_unit,
+                    display_unit=one.display_unit,
+                )
+                for one in device.measurements
+            ],
+            created_at=device.created_at,
+            updated_at=device.updated_at,
+        )
+
+    async def changed(user: UserInfo, device: DeviceInfo) -> DeviceOut | Response:
+        """The answer to a change: the device, for a role that may see settings."""
+        whole = await shown(device)
+        if user.may(Permission.VIEW_SETTINGS):
+            return whole
+        # A role that may run devices and not see their settings gets what it changed, and no more
+        return JSONResponse({"id": whole.id, "enabled": whole.enabled, "state": whole.state, "message": whole.message})
+
+    def group_out(group: GroupInfo) -> GroupOut:
+        return GroupOut(id=group.id, kind=group.kind, name=group.name, position=group.position)
+
+    # How Mycodo is doing, and what it has modules for
+
+    @api.get("/status", summary="How Mycodo is doing", tags=["Mycodo"])
+    async def status(request: Request) -> StatusOut:
+        await user_of(request, Permission.VIEW_SETTINGS)
+        return StatusOut(version=version, daemon=await daemon.status())
+
+    @api.get("/modules", summary="The modules a device can be made of", tags=["Mycodo"])
+    async def modules(request: Request, kind: str | None = None) -> list[ModuleOut]:
+        await user_of(request, Permission.VIEW_SETTINGS)
+        found = []
+        for module in registry.all(kind):
+            declared = module.declaration
+            found.append(
+                ModuleOut(
+                    kind=module.kind,
+                    id=module.id,
+                    name=module.name,
+                    manufacturer=str(declared.get("manufacturer", "")),
+                    description=str(declared.get("description", "")),
+                    interfaces=list(declared.get("interfaces", [])),
+                    source=module.source,
+                    period=declared.get("period"),
+                    measurements=[dict(one) for one in declared.get("measurements", [])],
+                    options=[dict(one) for one in module.options],
+                )
+            )
+        return found
+
+    # Devices
+
+    @api.get("/devices", summary="The devices, in the order of their list", tags=["Devices"])
+    async def list_devices(request: Request, kind: str | None = None) -> list[DeviceOut]:
+        await user_of(request, Permission.VIEW_SETTINGS)
+        listed = await run_in_threadpool(devices.all, kind)
+        statuses = await daemon.devices()
+        return [await shown(device, statuses) for device in listed]
+
+    @api.post("/devices", status_code=201, summary="Add a device of a module, not active yet", tags=["Devices"])
+    async def add_device(request: Request, wanted: DeviceIn) -> DeviceOut:
+        user = await user_of(request, Permission.EDIT_SETTINGS, Permission.VIEW_SETTINGS)
+        if registry.find(wanted.kind, wanted.module) is None:
+            raise ApiError(400, f"There's no {wanted.kind} module with the ID {wanted.module}")
+        device = await run_in_threadpool(
+            lambda: devices.add(
+                wanted.kind,
+                wanted.module,
+                name=wanted.name,
+                options=wanted.options,
+                edit_code=user.may(Permission.EDIT_CODE),
+            )
+        )
+        return await shown(device)
+
+    @api.get("/devices/{device_id}", summary="One device", tags=["Devices"])
+    async def get_device(request: Request, device_id: str) -> DeviceOut:
+        await user_of(request, Permission.VIEW_SETTINGS)
+        return await shown(await run_in_threadpool(devices.get, device_id))
+
+    @api.patch(
+        "/devices/{device_id}",
+        summary="Change a device: its settings, whether it's active, where it's listed",
+        description="Changing settings needs edit_settings. Activating and deactivating needs edit_controllers. "
+        "A role that may not see settings is given the device's id, enabled, state and message only.",
+        tags=["Devices"],
+        response_model=DeviceOut,
+    )
+    async def change_device(request: Request, device_id: str, change: DeviceChange) -> DeviceOut | Response:
+        sent = change.model_fields_set
+        needed = []
+        if sent & {"name", "period", "start_offset", "log_level", "options", "group_id", "position"}:
+            needed.append(Permission.EDIT_SETTINGS)
+        if "enabled" in sent:
+            needed.append(Permission.EDIT_CONTROLLERS)
+        user = await user_of(request, *(needed or [Permission.EDIT_SETTINGS]))
+        for name in ("name", "enabled", "log_level", "options"):
+            if name in sent and getattr(change, name) is None:
+                raise ApiError(400, f"{name} can't be null", errors={name: "A value is needed"})
+        settings = {
+            name: getattr(change, name)
+            for name in sent & {"name", "enabled", "period", "start_offset", "log_level", "options"}
+        }
+
+        def apply() -> DeviceInfo:
+            device = devices.get(device_id)
+            if settings:
+                device = devices.update(device_id, edit_code=user.may(Permission.EDIT_CODE), **settings)
+            if "group_id" in sent:
+                device = devices.move(device_id, group_id=change.group_id, to=change.position)
+            elif change.position is not None:
+                device = devices.move(device_id, to=change.position)
+            return device
+
+        device = await run_in_threadpool(apply)
+        if settings:
+            # Where a device is listed is nothing the daemon uses. The rest is.
+            await daemon.reload(device.id)
+        return await changed(user, device)
+
+    @api.delete(
+        "/devices/{device_id}",
+        status_code=204,
+        summary="Delete a device",
+        description="Refused with 409 and what uses it while something does, unless clear_uses is true: "
+        "then those options are emptied first.",
+        tags=["Devices"],
+        responses={409: {"model": Problem, "description": "Something uses it"}},
+    )
+    async def delete_device(request: Request, device_id: str, clear_uses: bool = False) -> Response:
+        await user_of(request, Permission.EDIT_SETTINGS)
+        await run_in_threadpool(devices.delete, device_id, clear_uses)
+        await daemon.reload(device_id)
+        return Response(status_code=204)
+
+    @api.post(
+        "/devices/{device_id}/measure",
+        summary="Have a device measure now",
+        tags=["Devices"],
+        responses={
+            502: {"model": Problem, "description": "The device couldn't measure, with why"},
+            503: {"model": Problem, "description": "The daemon isn't running"},
+        },
+    )
+    async def measure(request: Request, device_id: str) -> MeasuredOut:
+        await user_of(request, Permission.EDIT_CONTROLLERS)
+        await run_in_threadpool(devices.get, device_id)
+        return MeasuredOut(values=await daemon.measure(device_id))
+
+    @api.get("/devices/{device_id}/log", summary="A device's newest log lines, the oldest first", tags=["Devices"])
+    async def device_log(request: Request, device_id: str) -> list[LogLine]:
+        await user_of(request, Permission.VIEW_SETTINGS, Permission.VIEW_LOGS)
+        await run_in_threadpool(devices.get, device_id)
+        return [LogLine.model_validate(line) for line in await daemon.log(device_id)]
+
+    # Measurements
+
+    @api.patch(
+        "/measurements/{measurement_id}",
+        summary="Change a measurement's name, unit shown, or whether it's recorded",
+        tags=["Measurements"],
+    )
+    async def change_measurement(request: Request, measurement_id: str, change: MeasurementChange) -> DeviceOut:
+        await user_of(request, Permission.EDIT_SETTINGS, Permission.VIEW_SETTINGS)
+        sent = {name: getattr(change, name) for name in change.model_fields_set}
+        for name in ("name", "enabled"):
+            if name in sent and sent[name] is None:
+                raise ApiError(400, f"{name} can't be null", errors={name: "A value is needed"})
+        before = await run_in_threadpool(devices.device_of_measurement, measurement_id)
+        device = await run_in_threadpool(lambda: devices.update_measurements(before.id, {measurement_id: sent}))
+        if device.updated_at != before.updated_at:
+            # What's recorded changed, which the daemon has to know
+            await daemon.reload(device.id)
+        return await shown(device)
+
+    def stored_unit(measurement_id: str) -> str:
+        device = devices.device_of_measurement(measurement_id)
+        return next(one.storage_unit for one in device.measurements if one.id == measurement_id)
+
+    @api.get("/measurements/{measurement_id}/latest", summary="A measurement's newest value", tags=["Measurements"])
+    async def latest(request: Request, measurement_id: str) -> LatestOut:
+        await user_of(request, Permission.VIEW_SETTINGS)
+        unit = await run_in_threadpool(stored_unit, measurement_id)
+        found = (await daemon.latest([measurement_id])).get(measurement_id)
+        if found is None:
+            raise ApiError(404, "It has no value since the daemon started")
+        return LatestOut(time=found["time"], value=found["value"], unit=unit)
+
+    @api.get(
+        "/measurements/{measurement_id}/values",
+        summary="A measurement's past values",
+        description="From start up to, not including, end: the last hour when neither is given. With every, one value "
+        "per window of that many seconds, made with function: the time asked for can hold at most "
+        f"{VALUES_MOST} windows.",
+        tags=["Measurements"],
+        responses={503: {"model": Problem, "description": "InfluxDB isn't set up or doesn't answer"}},
+    )
+    async def values(
+        request: Request,
+        measurement_id: str,
+        start: Annotated[
+            datetime | None, Query(description="A time with its zone, such as 2026-12-20T08:00:00Z")
+        ] = None,
+        end: Annotated[datetime | None, Query(description="Now when left out")] = None,
+        limit: Annotated[int, Query(ge=1, le=VALUES_MOST, description="The most values to give")] = VALUES_DEFAULT,
+        every: Annotated[
+            int | None, Query(ge=1, description="Seconds of each window, to get one value per window")
+        ] = None,
+        function: Annotated[Function, Query(description="How a window's values become one")] = Function.MEAN,
+    ) -> ValuesOut:
+        await user_of(request, Permission.VIEW_SETTINGS)
+        unit = await run_in_threadpool(stored_unit, measurement_id)
+        end = _with_zone(end) if end is not None else datetime.now(UTC)
+        start = _with_zone(start) if start is not None else end - timedelta(hours=1)
+        if start >= end:
+            raise ApiError(400, "start has to be before end")
+        kept = store()
+        if kept is None:
+            raise ApiError(503, "InfluxDB isn't set up, so there are no past values")
+        if every is not None and (end - start).total_seconds() / every > VALUES_MOST:
+            # Asked of the store, every window is made before any is given: so it's refused here
+            windows = math.ceil((end - start).total_seconds() / every)
+            raise ApiError(
+                400,
+                f"That's {windows} windows, and a request gives at most {VALUES_MOST}: "
+                "ask for a shorter time or longer windows",
+            )
+        try:
+            if every is None:
+                # One more than asked for, to say whether there are more
+                points = await kept.range(measurement_id, start, end, limit=limit + 1)
+            else:
+                points = await kept.aggregate(measurement_id, start, end, timedelta(seconds=every), function)
+        except StoreError as error:
+            raise ApiError(503, f"InfluxDB didn't give the values: {error}") from None
+        found = [ValueOut(time=point.time, value=point.value) for point in points[:limit]]
+        return ValuesOut(measurement=measurement_id, unit=unit, values=found, more=len(points) > limit)
+
+    # The groups of a list
+
+    @api.get("/groups", summary="The named groups of a kind of device, in their order", tags=["Groups"])
+    async def list_groups(request: Request, kind: str = "input") -> list[GroupOut]:
+        await user_of(request, Permission.VIEW_SETTINGS)
+        return [group_out(group) for group in await run_in_threadpool(devices.groups, kind)]
+
+    @api.post("/groups", status_code=201, summary="Add a group, at the end", tags=["Groups"])
+    async def add_group(request: Request, wanted: GroupIn) -> GroupOut:
+        await user_of(request, Permission.EDIT_SETTINGS)
+        return group_out(await run_in_threadpool(devices.add_group, wanted.kind, wanted.name))
+
+    @api.patch("/groups/{group_id}", summary="Rename a group, or move it among the groups", tags=["Groups"])
+    async def change_group(request: Request, group_id: str, change: GroupChange) -> GroupOut:
+        await user_of(request, Permission.EDIT_SETTINGS)
+
+        def apply() -> GroupInfo:
+            group = devices.group(group_id)
+            if change.name is not None:
+                group = devices.rename_group(group_id, change.name)
+            if change.position is not None:
+                devices.move_group(group_id, change.position - group.position)
+                group = devices.group(group_id)
+            return group
+
+        return group_out(await run_in_threadpool(apply))
+
+    @api.delete(
+        "/groups/{group_id}", status_code=204, summary="Delete a group. Its devices stay, in no group", tags=["Groups"]
+    )
+    async def delete_group(request: Request, group_id: str) -> Response:
+        await user_of(request, Permission.EDIT_SETTINGS)
+        await run_in_threadpool(devices.delete_group, group_id)
+        return Response(status_code=204)
+
+    return api
+
+
+def _with_zone(time: datetime) -> datetime:
+    """A time without a zone is taken as UTC."""
+    return time if time.tzinfo is not None else time.replace(tzinfo=UTC)
+
+
+def describe(schema: dict[str, Any]) -> list[dict[str, Any]]:
+    """The API's description (its OpenAPI document) as what a page lists: each address with what it
+    takes and gives. For the documentation page, which is drawn without any script."""
+    parts = schema.get("components", {}).get("schemas", {})
+
+    def named(found: dict[str, Any]) -> str:
+        """A type in a few words."""
+        if "$ref" in found:
+            return str(found["$ref"]).rsplit("/", 1)[-1]
+        if "anyOf" in found:
+            return " or ".join(named(one) for one in found["anyOf"])
+        if found.get("type") == "array":
+            return f"list of {named(found.get('items', {}))}"
+        if "enum" in found:
+            return " | ".join(str(one) for one in found["enum"])
+        if "const" in found:
+            return str(found["const"])
+        return str(found.get("format") or found.get("type") or "anything")
+
+    def fields(found: dict[str, Any]) -> list[dict[str, Any]]:
+        """The fields of an object, a level deep."""
+        if "$ref" in found:
+            found = parts.get(str(found["$ref"]).rsplit("/", 1)[-1], {})
+        if found.get("type") == "array":
+            return fields(found.get("items", {}))
+        needed = set(found.get("required", []))
+        return [
+            {"name": name, "type": named(one), "needed": name in needed, "about": one.get("description", "")}
+            for name, one in found.get("properties", {}).items()
+        ]
+
+    listed = []
+    for path, methods in schema.get("paths", {}).items():
+        for method, about in methods.items():
+            body = about.get("requestBody", {}).get("content", {}).get("application/json", {}).get("schema")
+            answers = []
+            for code, answer in sorted(about.get("responses", {}).items()):
+                gives = answer.get("content", {}).get("application/json", {}).get("schema")
+                answers.append(
+                    {"code": code, "about": answer.get("description", ""), "type": named(gives) if gives else ""}
+                )
+            ok: dict[str, Any] = next(
+                (answer for code, answer in sorted(about.get("responses", {}).items()) if code.startswith("2")), {}
+            )
+            gives = ok.get("content", {}).get("application/json", {}).get("schema")
+            listed.append(
+                {
+                    "method": method.upper(),
+                    "path": path,
+                    "group": (about.get("tags") or ["Other"])[0],
+                    "summary": about.get("summary", ""),
+                    "about": about.get("description", ""),
+                    "parameters": [
+                        {
+                            "name": one["name"],
+                            "where": one["in"],
+                            "type": named(one.get("schema", {})),
+                            "needed": bool(one.get("required")),
+                            "about": one.get("description", ""),
+                        }
+                        for one in about.get("parameters", [])
+                    ],
+                    "takes": {"type": named(body), "fields": fields(body)} if body else None,
+                    "gives": {"type": named(gives), "fields": fields(gives)} if gives else None,
+                    "answers": answers,
+                }
+            )
+    return listed

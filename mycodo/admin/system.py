@@ -7,9 +7,16 @@ system's Python, before Mycodo's own environment exists.
 """
 
 import contextlib
+import json
 import os
+import re
 import shutil
+import socket
+import ssl
 import subprocess
+import sys
+import urllib.error
+import urllib.request
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
@@ -28,7 +35,20 @@ CACHE = "/var/cache/mycodo"
 ADMIN_CACHE = "/var/cache/mycodo-admin"
 UNITS = "/etc/systemd/system"
 DAEMON_UNIT = "mycodo-daemon.service"
+WEB_UNIT = "mycodo-web.service"
+# The socket the web server listens on is systemd's: made for the mycodo user and nginx's group
+WEB_SOCKET_UNIT = "mycodo-web.socket"
+# The web server's socket, in a folder of its own: nginx gets into this one and not into the daemon's
+WEB_RUN = "/run/mycodo-web"
+WEB_SOCKET = "/run/mycodo-web/web.sock"
+CERTIFICATE = "/etc/mycodo/ssl/cert.pem"
+CERTIFICATE_KEY = "/etc/mycodo/ssl/key.pem"
+NGINX = "/etc/nginx"
+# There while nginx's own first site is turned off for Mycodo's, so uninstalling turns it on again
+NGINX_DEFAULT_OFF = "/etc/mycodo/nginx-default-site-off"
 ADMIN_LINK = "/usr/local/bin/mycodo-admin"
+# Where Mycodo 8 is, on a system that has it
+MYCODO_8 = "/opt/Mycodo"
 # Held by an install or uninstall while it runs
 LOCK = "/run/mycodo-admin.lock"
 
@@ -133,6 +153,62 @@ class System:
     def own(self, path: Path, user: str, group: str, mode: int) -> None:
         shutil.chown(path, user, group)
         path.chmod(mode)
+
+    def ask(self, question: str) -> str | None:
+        """Ask whoever runs the command, and give back what they type. None when there's nobody to
+        ask: the command isn't run from a terminal (a script runs it), or the terminal is gone."""
+        try:
+            if not (sys.stdin.isatty() and sys.stdout.isatty()):
+                return None
+            return input(question + " ").strip()
+        except (EOFError, OSError, ValueError):
+            return None
+
+    def hostname(self) -> str:
+        return socket.gethostname()
+
+    def port_free(self, port: int) -> bool:
+        """Whether nothing listens on a TCP port of this system."""
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as tried:
+            # A port that was only just closed counts as free; one that's listened on doesn't
+            tried.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                tried.bind(("0.0.0.0", port))  # noqa: S104
+            except OSError:
+                return False
+        return True
+
+    def port_holder(self, port: int) -> str | None:
+        """The program that listens on a TCP port, None when nothing does, "another program" when it isn't known."""
+        if self.port_free(port):
+            return None
+        listed = self.run(["ss", "-H", "-ltnp", f"sport = :{port}"], check=False) if self.which("ss") else None
+        named = re.search(r'users:\(\("([^"]+)"', listed.out) if listed is not None and listed.ok else None
+        return named.group(1) if named else "another program"
+
+    def web_answers(self, port: int, timeout: float = 5.0) -> bool:
+        """Whether Mycodo's web interface answers on this system's https port, through nginx."""
+        # The certificate is this system's own, signed by itself: there's nothing to check it against
+        unchecked = ssl.create_default_context()
+        unchecked.check_hostname = False
+        unchecked.verify_mode = ssl.CERT_NONE
+        url = f"https://127.0.0.1:{port}/ready"
+        try:
+            with urllib.request.urlopen(url, timeout=timeout, context=unchecked) as answer:  # noqa: S310
+                return bool(json.loads(answer.read()).get("mycodo"))
+        except (OSError, ValueError, AttributeError, urllib.error.URLError):
+            return False
+
+    def become(self, user: str) -> None:
+        """Carry on as another user, for good: what's written from here on is theirs."""
+        import grp
+        import pwd
+
+        found = pwd.getpwnam(user)
+        groups = [group.gr_gid for group in grp.getgrall() if user in group.gr_mem]
+        os.setgroups(groups)
+        os.setgid(found.pw_gid)
+        os.setuid(found.pw_uid)
 
     def free_space(self, path: Path) -> int:
         """Bytes free where ``path`` is, or its nearest folder that exists."""

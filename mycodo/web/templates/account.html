@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Your account") }} · Mycodo{% endblock %}
+{% block heading %}{{ _("Your account") }}{% endblock %}
+{% block content %}
+{% if note %}<p class="note" role="status">{{ note }}</p>{% endif %}
+{% if problem %}<p class="error" role="alert">{{ problem }}</p>{% endif %}
+
+<section class="card">
+  <h2>{{ user.name }}</h2>
+  <dl class="facts">
+    <dt>{{ _("Role") }}</dt><dd>{{ user.role.name }}</dd>
+    {% if user.email %}<dt>{{ _("Email address") }}</dt><dd>{{ user.email }}</dd>{% endif %}
+  </dl>
+</section>
+
+<form class="card form" method="post" action="/account/password" id="password">
+  <h2>{{ _("Password") }}</h2>
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="field"><label>{{ _("The password you have now") }}<input name="current" type="password" autocomplete="current-password" required></label></div>
+  <div class="field"><label>{{ _("New password") }}<input name="new" type="password" autocomplete="new-password" minlength="8" required></label></div>
+  <div class="field"><label>{{ _("New password again") }}<input name="again" type="password" autocomplete="new-password" minlength="8" required></label></div>
+  <p class="muted">{{ _("A new password ends your logins in other browsers and deletes your API keys.") }}</p>
+  <div class="bar"><button type="submit" class="primary">{{ _("Change password") }}</button></div>
+</form>
+
+<section class="card flush" id="keys">
+  <h2 class="padded">{{ _("API keys") }}</h2>
+  <p class="muted padded">{{ _("A key lets a script or another program use Mycodo as you, with your role. Give each its own, so one can be deleted without the others.") }} <a href="/account/api">{{ _("How the API is used") }}</a></p>
+  {% if new_key %}
+  <div class="padded">
+    <p class="note" role="status">{{ _("The key %(name)s is made. Copy it now: it isn't shown again.", name=new_key_name) }}</p>
+    <p><code class="key">{{ new_key }}</code></p>
+  </div>
+  {% endif %}
+  {% if keys %}
+  <table class="list">
+    <thead><tr><th>{{ _("Name") }}</th><th>{{ _("Made") }}</th><th>{{ _("Last used") }}</th><th></th></tr></thead>
+    <tbody>
+      {% for key in keys %}
+      <tr>
+        <td>{{ key.name }}</td>
+        <td><time datetime="{{ key.created_at.isoformat() }}">{{ key.created_at.isoformat()|clock }}</time></td>
+        <td>{% if key.last_used_at %}<time datetime="{{ key.last_used_at.isoformat() }}">{{ key.last_used_at.isoformat()|clock }}</time>{% else %}<span class="muted">{{ _("never") }}</span>{% endif %}</td>
+        <td class="actions">
+          <form method="post" action="/account/keys/{{ key.id }}/delete">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <button type="submit">{{ _("Delete") }}</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+  <form class="bar padded" method="post" action="/account/keys">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input name="name" value="{{ key_name }}" maxlength="100" required placeholder="{{ _('What the key is for') }}" aria-label="{{ _('Name of a new key') }}" autocomplete="off">
+    <button type="submit" class="primary">{{ _("Make a key") }}</button>
+  </form>
+</section>
+
+<section class="card flush" id="logins">
+  <h2 class="padded">{{ _("Where you're logged in") }}</h2>
+  <table class="list">
+    <thead><tr><th>{{ _("Browser") }}</th><th>{{ _("From") }}</th><th>{{ _("Last used") }}</th></tr></thead>
+    <tbody>
+      {% for one in logins %}
+      <tr>
+        <td>{{ one.user_agent or _("Not said") }}{% if one.id == this_login %} <span class="tag running">{{ _("this one") }}</span>{% endif %}</td>
+        <td>{{ one.address or "" }}</td>
+        <td><time datetime="{{ one.last_seen_at.isoformat() }}">{{ one.last_seen_at.isoformat()|clock }}</time></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% if logins|length > 1 %}
+  <form class="bar padded" method="post" action="/account/logout-everywhere">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button type="submit">{{ _("Log out everywhere else") }}</button>
+  </form>
+  {% endif %}
+</section>
+{% endblock %}

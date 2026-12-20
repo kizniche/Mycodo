@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en"{% if theme %} data-theme="{{ theme }}"{% endif %} data-density="{{ density }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Mycodo{% endblock %}</title>
+  {# htmx keeps parts of a page up to date. Its own styles would be inline, which the pages don't allow.
+     An answer that's an error is never put into a page: what was there stays until the next good one. #}
+  <meta name="htmx-config" content='{"includeIndicatorCSS": false, "noSwap": [204, 304, "4xx", "5xx"]}'>
+  <link rel="icon" href="/static/icon.svg?v={{ version }}" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/app.css?v={{ version }}">
+  <script src="/static/vendor/htmx.min.js?v={{ version }}" defer></script>
+  <script src="/static/app.js?v={{ version }}" defer></script>
+</head>
+{# Every request htmx sends from a page carries the token its forms carry #}
+<body{% if csrf %} hx-headers:inherited='{"X-CSRF-Token": "{{ csrf }}"}'{% endif %}>
+{% from "icons.html" import icon %}
+{% if user %}
+<div class="frame">
+  <nav class="menu" aria-label="{{ _('Pages') }}">
+    <a class="brand" href="/"><span class="brand-mark">M</span><span class="label">Mycodo</span></a>
+    {% for item in menu %}
+    <a class="menu-item{% if active == item.id %} current{% endif %}" href="{{ item.href }}" title="{{ _(item.label) }}">
+      {{ icon(item.icon) }}<span class="label">{{ _(item.label) }}</span>
+    </a>
+    {% endfor %}
+  </nav>
+  <div class="main">
+    <header class="top">
+      <button class="icon-button" type="button" data-menu-toggle aria-label="{{ _('Show or hide the menu') }}">{{ icon("menu") }}</button>
+      <h1>{% block heading %}{% endblock %}</h1>
+      <div class="top-right">
+        {# A link to the System page for those whose role may open it #}
+        {% set daemon_tag = "a" if user.may("view_settings") else "span" %}
+        <{{ daemon_tag }} class="daemon"{% if daemon_tag == "a" %} href="/system"{% endif %} hx-get="/live/daemon" hx-trigger="load, refresh" data-every="5" hx-swap="innerHTML">{% include "partials/daemon.html" %}</{{ daemon_tag }}>
+        <details class="user-menu">
+          <summary>{{ icon("user") }}<span>{{ user.name }}</span></summary>
+          <div class="user-panel">
+            <p class="muted">{{ user.role.name }}</p>
+            <form method="post" action="/preferences">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="back" value="{{ request.url.path }}">
+              <label>{{ _("Theme") }}
+                <select name="theme">
+                  <option value="auto"{% if not theme %} selected{% endif %}>{{ _("As this device has it") }}</option>
+                  <option value="light"{% if theme == "light" %} selected{% endif %}>{{ _("Light") }}</option>
+                  <option value="dark"{% if theme == "dark" %} selected{% endif %}>{{ _("Dark") }}</option>
+                </select>
+              </label>
+              <label>{{ _("Density") }}
+                <select name="density">
+                  <option value="compact"{% if density == "compact" %} selected{% endif %}>{{ _("Compact") }}</option>
+                  <option value="comfortable"{% if density == "comfortable" %} selected{% endif %}>{{ _("Comfortable") }}</option>
+                </select>
+              </label>
+              <button type="submit">{{ _("Save") }}</button>
+            </form>
+            <a href="/account">{{ _("Your account") }}</a>
+            <form method="post" action="/logout">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <button type="submit" class="plain">{{ _("Log out") }}</button>
+            </form>
+          </div>
+        </details>
+      </div>
+    </header>
+    <main>{% block content %}{% endblock %}</main>
+  </div>
+</div>
+{% else %}
+<main class="bare">{% block bare %}{% endblock %}</main>
+{% endif %}
+</body>
+</html>

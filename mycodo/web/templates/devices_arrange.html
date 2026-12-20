@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Order and groups") }} · {{ _(kind.plural) }} · Mycodo{% endblock %}
+{% block heading %}<a href="/{{ kind.path }}">{{ _(kind.plural) }}</a> › {{ _("Order and groups") }}{% endblock %}
+{% block content %}
+{% macro mover(action, first, last, what) %}
+<form method="post" action="{{ action }}" class="mover">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <button type="submit" name="by" value="-1" title="{{ _('Move %(what)s up', what=what) }}" aria-label="{{ _('Move %(what)s up', what=what) }}"{% if first %} disabled{% endif %}>↑</button>
+  <button type="submit" name="by" value="1" title="{{ _('Move %(what)s down', what=what) }}" aria-label="{{ _('Move %(what)s down', what=what) }}"{% if last %} disabled{% endif %}>↓</button>
+</form>
+{% endmacro %}
+{% if problem %}<p class="error" role="alert">{{ problem }}</p>{% endif %}
+<p class="muted">{{ _("Drag by the handle, or use the arrows. The list is shown in this order: what's in no group first, then each group. Nothing here changes what a device does.") }}</p>
+<form class="bar" method="post" action="/{{ kind.path }}/groups/new">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input name="name" maxlength="100" required placeholder="{{ _('Name of a new group') }}" aria-label="{{ _('Name of a new group') }}" autocomplete="off">
+  <button type="submit" class="primary">{{ _("Add group") }}</button>
+  <a class="button" href="/{{ kind.path }}">{{ _("Done") }}</a>
+</form>
+{% set named = sections|selectattr("group")|list %}
+{% macro handle(what) %}<span class="handle" data-sort-handle title="{{ _('Drag to move %(what)s', what=what) }}" aria-hidden="true">⠿</span>{% endmacro %}
+{# What is dropped tells the server where: app.js reads the data-sort attributes #}
+<div data-sort-list="group">
+{% for section in sections %}
+<section class="card flush"{% if section.group %} data-sort-item="group" data-move="/{{ kind.path }}/groups/{{ section.group.id }}/move"{% else %} data-sort-fixed{% endif %}>
+  <div class="group-head">
+    {% if section.group %}
+    {% set group = section.group %}
+    {{ handle(group.name) }}
+    <form method="post" action="/{{ kind.path }}/groups/{{ group.id }}/rename" class="rename">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input name="name" value="{{ group.name }}" maxlength="100" required aria-label="{{ _('Name of the group') }}" autocomplete="off">
+      <button type="submit">{{ _("Rename") }}</button>
+    </form>
+    {{ mover("/" ~ kind.path ~ "/groups/" ~ group.id ~ "/move", group.id == named[0].group.id, group.id == named[-1].group.id, group.name) }}
+    <form method="post" action="/{{ kind.path }}/groups/{{ group.id }}/delete">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button type="submit" title="{{ _('What is in it stays, in no group') }}">{{ _("Delete group") }}</button>
+    </form>
+    {% else %}
+    <h2>{{ _("In no group") }}</h2>
+    {% endif %}
+  </div>
+  <table class="list">
+    <tbody data-sort-list="device" data-group="{{ section.group.id if section.group else '' }}">
+      {% for device in section.rows %}
+      <tr data-sort-item="device" data-move="/{{ kind.path }}/{{ device.id }}/move">
+        <td class="handle-cell">{{ handle(device.name) }}</td>
+        <td><a href="/{{ kind.path }}/{{ device.id }}">{{ device.name }}</a></td>
+        <td class="actions">
+          {{ mover("/" ~ kind.path ~ "/" ~ device.id ~ "/move", loop.first, loop.last, device.name) }}
+          {% if groups %}
+          <form method="post" action="/{{ kind.path }}/{{ device.id }}/move" class="mover">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <select name="group" data-submit-on-change aria-label="{{ _('Group of %(name)s', name=device.name) }}">
+              <option value=""{% if device.group_id is none %} selected{% endif %}>{{ _("In no group") }}</option>
+              {% for group in groups %}<option value="{{ group.id }}"{% if device.group_id == group.id %} selected{% endif %}>{{ group.name }}</option>{% endfor %}
+            </select>
+            <noscript><button type="submit">{{ _("Move") }}</button></noscript>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+      <tr class="empty"><td colspan="3" class="muted">{{ _("Nothing here.") }}</td></tr>
+    </tbody>
+  </table>
+</section>
+{% endfor %}
+</div>
+{% endblock %}

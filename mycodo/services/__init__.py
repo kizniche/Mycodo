@@ -4,6 +4,7 @@ from mycodo.services.devices import (
     ChannelInfo,
     DeviceInfo,
     DeviceService,
+    GroupInfo,
     Incomplete,
     InUse,
     MeasurementInfo,
@@ -12,11 +13,30 @@ from mycodo.services.devices import (
     ServiceError,
     Use,
 )
+from mycodo.services.users import (
+    ApiKeyInfo,
+    LoginInfo,
+    RoleInfo,
+    TooBusy,
+    TooManyTries,
+    UserInfo,
+    UserService,
+    WrongLogin,
+)
 
 __all__ = [
+    "ApiKeyInfo",
+    "LoginInfo",
+    "RoleInfo",
+    "TooBusy",
+    "TooManyTries",
+    "UserInfo",
+    "UserService",
+    "WrongLogin",
     "ChannelInfo",
     "DeviceInfo",
     "DeviceService",
+    "GroupInfo",
     "InUse",
     "Incomplete",
     "MeasurementInfo",

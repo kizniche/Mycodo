@@ -1,0 +1,472 @@
+"""Mycodo's web interface.
+
+Pages are rendered on the server from templates. What's on a page comes from two places: the
+settings, through the service layer, and anything live (how the daemon and its devices are
+doing, the newest values), from the daemon over its socket. The web server never touches
+hardware.
+
+A browser is known by a cookie that holds a random token (see mycodo.services.users). Every
+form carries a second token that only the page it came from knows, so another site can't
+submit one in the user's name.
+"""
+
+import contextlib
+import logging
+import platform
+import secrets
+import shutil
+import sys
+from collections.abc import AsyncIterator, Awaitable, Callable
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote, urlparse
+
+from argon2 import PasswordHasher
+from fastapi import FastAPI, Form, Request
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from starlette.concurrency import run_in_threadpool
+from starlette.exceptions import HTTPException
+
+from mycodo import __version__
+from mycodo.config import Config
+from mycodo.db import Database, Permission, current_revision, upgrade
+from mycodo.measurements import InfluxDBStore, MeasurementStore
+from mycodo.registry import Registry
+from mycodo.services import DeviceService, LoginInfo, ServiceError, UserInfo, UserService
+from mycodo.services.users import DENSITIES, NAME_MAX, THEMES
+from mycodo.units import load_units
+from mycodo.web import account as account_pages
+from mycodo.web import devices as device_pages
+from mycodo.web.api import create_api
+from mycodo.web.daemon import DaemonClient
+
+logger = logging.getLogger("mycodo.web")
+HERE = Path(__file__).parent
+# The browser's login: a random token, of which the server keeps only the hash
+LOGIN_COOKIE = "mycodo_login"
+# For the two forms a browser sees before it's logged in
+FORM_COOKIE = "mycodo_form"
+COOKIE_DAYS = 30
+# Kept by a browser a user has logged in from, also after logging out, so wrong passwords from
+# elsewhere can't keep the user out of it (see UserService.log_in). Only sent with a login.
+BROWSER_COOKIE = "mycodo_browser"
+BROWSER_COOKIE_DAYS = 400
+
+# What a browser may load and do on Mycodo's pages: its own files only, and no page of another
+# site may show Mycodo's inside it
+SECURITY_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'self'; "
+        "form-action 'self'; frame-ancestors 'none'"
+    ),
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "same-origin",
+}
+
+# The side menu. Each page says which permission it needs; None means every user who's logged in.
+MENU: list[dict[str, Any]] = [
+    {"id": "inputs", "label": "Inputs", "href": "/inputs", "icon": "chip", "needs": Permission.VIEW_SETTINGS},
+    {"id": "system", "label": "System", "href": "/system", "icon": "gauge", "needs": Permission.VIEW_SETTINGS},
+]
+
+
+class NotLoggedIn(Exception):
+    """The page needs a login, and the browser has none."""
+
+
+class Refused(Exception):
+    """The request can't be done, with what to show and the HTTP status."""
+
+    def __init__(self, message: str, status: int = 403) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+def create_app(
+    config: Config,
+    *,
+    database: Database | None = None,
+    daemon: DaemonClient | None = None,
+    hasher: PasswordHasher | None = None,
+    registry: Registry | None = None,
+    store: MeasurementStore | None = None,
+) -> FastAPI:
+    """The web interface of an installation.
+
+    :param database: the settings database, when it's open already (the tests')
+    :param daemon: the line to the daemon, when not the installation's own socket
+    :param hasher: how passwords are hashed. The tests give a quick one.
+    :param registry: the modules, when not the ones that come with Mycodo and the installation's own
+    :param store: where past values are read from, when not the installation's InfluxDB
+    """
+    if database is None:
+        database = Database(config.database)
+        if current_revision(database) is None:
+            # Whichever of the daemon and the web server starts first on a new installation
+            upgrade(database)
+    users = UserService(database, hasher=hasher)
+    # Where past values are read from. Made when first asked for, inside the server's own loop, and
+    # not at all where InfluxDB isn't set up.
+    stores: dict[str, MeasurementStore] = {"store": store} if store is not None else {}
+
+    def past_values() -> MeasurementStore | None:
+        if "store" not in stores and config.influxdb_token:
+            stores["store"] = InfluxDBStore(
+                config.influxdb_url, config.influxdb_token, config.influxdb_org, config.influxdb_bucket
+            )
+        return stores.get("store")
+
+    if registry is None:
+        with database.read() as session:
+            units = load_units(session)
+        # Loaded once, as the daemon loads them: the pages read what each module declares
+        registry = Registry.with_builtin(units, custom=config.custom_modules)
+        for where, problems in registry.problems.items():
+            logger.warning("A module can't be used: %s: %s", where, "; ".join(str(one) for one in problems))
+    daemon = daemon or DaemonClient(config.daemon_socket)
+    templates = Jinja2Templates(directory=HERE / "templates")
+    templates.env.add_extension("jinja2.ext.i18n")
+    # English only for now: the texts are marked, so translations can be added without touching the pages
+    templates.env.install_null_translations(newstyle=True)  # type: ignore[attr-defined]
+    templates.env.filters["clock"] = device_pages.clock
+    templates.env.filters["plain"] = device_pages.plain
+
+    @contextlib.asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        yield
+        # The web server stops: so do its lines to the daemon and to InfluxDB
+        for line in (daemon, stores.get("store")):
+            close = getattr(line, "close", None)
+            if close is not None:
+                await close()
+
+    # The API's own documentation comes with the API
+    app = FastAPI(
+        title="Mycodo", version=__version__, docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan
+    )
+    app.state.users, app.state.daemon, app.state.database = users, daemon, database
+    app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
+
+    @app.middleware("http")
+    async def headers(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
+        response = await call_next(request)
+        for name, value in SECURITY_HEADERS.items():
+            response.headers.setdefault(name, value)
+        if not request.url.path.startswith("/static/"):
+            # A page shows settings and values: not kept by the browser or anything in between
+            response.headers.setdefault("Cache-Control", "no-store")
+        return response
+
+    @app.exception_handler(NotLoggedIn)
+    async def to_login(request: Request, error: NotLoggedIn) -> Response:
+        if request.headers.get("HX-Request"):
+            # A part of a page was asked for: the whole page goes to the login
+            return Response(status_code=401, headers={"HX-Redirect": "/login"})
+        wanted = request.url.path + (f"?{request.url.query}" if request.url.query else "")
+        if request.method not in ("GET", "HEAD") or wanted == "/":
+            # What a form was sent to isn't a page to come back to
+            return RedirectResponse("/login", 303)
+        return RedirectResponse(f"/login?next={quote(wanted, safe='')}", 303)
+
+    @app.exception_handler(Refused)
+    async def refused(request: Request, error: Refused) -> Response:
+        login = await run_in_threadpool(_login, request)
+        # A part of a page that asked gets a line to show, not a page inside the page
+        template = "partials/refused.html" if request.headers.get("HX-Request") else "refused.html"
+        return _page(request, template, login, status=error.status, message=str(error))
+
+    @app.exception_handler(HTTPException)
+    async def no_such_page(request: Request, error: HTTPException) -> Response:
+        """An address that isn't a page, or isn't asked the way it answers: said as a page, not as JSON."""
+        if error.status_code == 404:
+            message = "There's no page at this address"
+        elif error.status_code == 405:
+            message = "This address isn't a page to open"
+        else:
+            message = str(error.detail)
+        login = await run_in_threadpool(_login, request)
+        response = _page(request, "refused.html", login, status=error.status_code, message=message)
+        response.headers.update(error.headers or {})
+        return response
+
+    def _login(request: Request) -> LoginInfo | None:
+        return users.login(request.cookies.get(LOGIN_COOKIE))
+
+    def _logged_in(request: Request, permission: Permission | None = None) -> LoginInfo:
+        login = _login(request)
+        if login is None:
+            raise NotLoggedIn
+        if permission is not None and not login.user.may(permission):
+            raise Refused("Your role doesn't allow this page")
+        return login
+
+    def _checked(request: Request, login: LoginInfo, sent: str) -> None:
+        """A form has to carry its login's own token: one sent from another site doesn't."""
+        sent = sent or request.headers.get("X-CSRF-Token", "")
+        if not sent or not secrets.compare_digest(sent, login.csrf_token):
+            raise Refused("The form was sent from a page that is out of date. Go back, reload the page and try again")
+
+    def _checked_before_login(request: Request, sent: str) -> None:
+        expected = request.cookies.get(FORM_COOKIE, "")
+        if not sent or not expected or not secrets.compare_digest(sent, expected):
+            raise Refused("The form was sent from a page that is out of date. Reload the page and try again")
+
+    def _page(request: Request, template: str, login: LoginInfo | None, status: int = 200, **context: Any) -> Response:
+        user = login.user if login else None
+        context |= {
+            "user": user,
+            "csrf": login.csrf_token if login else "",
+            "theme": user.theme if user else None,
+            "density": (user.density if user else None) or DENSITIES[0],
+            "version": __version__,
+            "menu": [item for item in MENU if user and (item["needs"] is None or user.may(item["needs"]))],
+            "themes": THEMES,
+            "densities": DENSITIES,
+        }
+        response = templates.TemplateResponse(request, template, context, status_code=status)
+        if login is not None and login.renewed and request.cookies.get(LOGIN_COOKIE):
+            # The login lasts longer now, and the browser's cookie has to last as long
+            _login_cookie(request, response, request.cookies[LOGIN_COOKIE])
+        return response
+
+    def _form_page(request: Request, template: str, status: int = 200, **context: Any) -> Response:
+        """A page with a form for a browser that isn't logged in, and the token its form has to carry."""
+        token = request.cookies.get(FORM_COOKIE) or secrets.token_urlsafe(24)
+        response = _page(request, template, None, status=status, form_token=token, **context)
+        response.set_cookie(
+            FORM_COOKIE, token, httponly=True, samesite="strict", secure=request.url.scheme == "https", path="/"
+        )
+        return response
+
+    def _login_cookie(request: Request, response: Response, token: str) -> None:
+        response.set_cookie(
+            LOGIN_COOKIE,
+            token,
+            max_age=COOKIE_DAYS * 86400,
+            httponly=True,
+            samesite="lax",
+            secure=request.url.scheme == "https",
+            path="/",
+        )
+
+    def _start_login(request: Request, response: Response, token: str, login: LoginInfo) -> None:
+        _login_cookie(request, response, token)
+        response.delete_cookie(FORM_COOKIE, path="/")
+        if login.browser_token:
+            _browser_cookie(request, response, login.browser_token)
+
+    def _browser_cookie(request: Request, response: Response, token: str) -> None:
+        response.set_cookie(
+            BROWSER_COOKIE,
+            token,
+            max_age=BROWSER_COOKIE_DAYS * 86400,
+            httponly=True,
+            samesite="strict",
+            secure=request.url.scheme == "https",
+            # Only the login reads it
+            path="/login",
+        )
+
+    def _address(request: Request) -> str | None:
+        return request.client.host if request.client else None
+
+    @app.get("/ready")
+    def ready() -> dict[str, bool]:
+        """Asked by mycodo-admin, on the socket and through nginx: whether it's Mycodo that answers."""
+        return {"mycodo": True}
+
+    # Getting in
+
+    @app.get("/", response_class=HTMLResponse)
+    def home(request: Request) -> Response:
+        if not users.has_users():
+            return RedirectResponse("/setup", 303)
+        login = _logged_in(request)
+        landing = _landing(login.user)
+        if landing != "/":
+            return RedirectResponse(landing, 303)
+        # A role with no page of its own yet: told so, in place of a refusal
+        return _page(request, "home.html", login)
+
+    @app.get("/setup", response_class=HTMLResponse)
+    def setup_page(request: Request) -> Response:
+        if users.has_users():
+            return RedirectResponse("/login", 303)
+        return _form_page(request, "setup.html", values={})
+
+    @app.post("/setup", response_class=HTMLResponse)
+    def setup(
+        request: Request,
+        name: str = Form(""),
+        email: str = Form(""),
+        password: str = Form(""),
+        password_again: str = Form(""),
+        csrf: str = Form(""),
+    ) -> Response:
+        _checked_before_login(request, csrf)
+        if users.has_users():
+            return RedirectResponse("/login", 303)
+        values = {"name": name, "email": email}
+        if password != password_again:
+            return _form_page(request, "setup.html", 400, values=values, error="The two passwords aren't the same")
+        try:
+            users.create_first_admin(name, password, email or None)
+        except ServiceError as error:
+            return _form_page(request, "setup.html", 400, values=values, error=str(error))
+        try:
+            token, made = users.log_in(name, password, request.headers.get("User-Agent"), _address(request))
+            # A new installation: this browser is the first the Admin is known in
+        except ServiceError:
+            # The Admin is made. Logging in right away was refused (wrong tries from this address
+            # before there was a user): the login page says why.
+            return RedirectResponse("/login", 303)
+        response = RedirectResponse(_landing(made.user), 303)
+        _start_login(request, response, token, made)
+        return response
+
+    @app.get("/login", response_class=HTMLResponse)
+    def login_page(request: Request, next: str = "") -> Response:
+        if not users.has_users():
+            return RedirectResponse("/setup", 303)
+        login = _login(request)
+        if login is not None:
+            return RedirectResponse(_safe(next, login.user), 303)
+        return _form_page(request, "login.html", next=_safe(next, None, ""), name="")
+
+    @app.post("/login", response_class=HTMLResponse)
+    def log_in(
+        request: Request,
+        name: str = Form(""),
+        password: str = Form(""),
+        next: str = Form(""),
+        csrf: str = Form(""),
+    ) -> Response:
+        _checked_before_login(request, csrf)
+        try:
+            token, login = users.log_in(
+                name,
+                password,
+                request.headers.get("User-Agent"),
+                _address(request),
+                browser=request.cookies.get(BROWSER_COOKIE),
+            )
+        except ServiceError as error:
+            # In the web server's log, where guessing shows. A name that isn't a user's isn't written
+            # there: it may be a password typed into the wrong field.
+            who = repr(name.strip().lower()[:NAME_MAX]) if getattr(error, "known_name", False) else "someone"
+            logger.warning("A login as %s from %s was refused: %s", who, _address(request), error)
+            # Wrong, or too many tries: said on the form, with the name kept and the password not
+            kept = _safe(next, None, "")
+            return _form_page(request, "login.html", 401, next=kept, name=name[:NAME_MAX], error=str(error))
+        response = RedirectResponse(_safe(next, login.user), 303)
+        _start_login(request, response, token, login)
+        return response
+
+    @app.post("/logout")
+    def log_out(request: Request, csrf: str = Form("")) -> Response:
+        login = _logged_in(request)
+        _checked(request, login, csrf)
+        users.log_out(request.cookies.get(LOGIN_COOKIE))
+        response = RedirectResponse("/login", 303)
+        response.delete_cookie(LOGIN_COOKIE, path="/")
+        return response
+
+    @app.post("/preferences")
+    def preferences(
+        request: Request,
+        theme: str | None = Form(None),
+        density: str | None = Form(None),
+        back: str = Form(""),
+        csrf: str = Form(""),
+    ) -> Response:
+        """A user's own look: light or dark (or as the device has it), and how dense the pages are."""
+        login = _logged_in(request)
+        _checked(request, login, csrf)
+        changes: dict[str, Any] = {}
+        if theme is not None:
+            # "auto" is the theme the user's device has: an empty field would read as not sent
+            changes["theme"] = None if theme == "auto" else theme
+        if density is not None:
+            changes["density"] = density
+        try:
+            users.update(login.user.id, **changes)
+        except ServiceError as error:
+            raise Refused(str(error), 400) from None
+        return RedirectResponse(_safe(back, login.user), 303)
+
+    # Pages
+
+    @app.get("/system", response_class=HTMLResponse)
+    async def system(request: Request) -> Response:
+        login = await run_in_threadpool(_logged_in, request, Permission.VIEW_SETTINGS)
+        free = shutil.disk_usage(config.data_dir if config.data_dir.exists() else Path("/")).free
+        return _page(
+            request,
+            "system.html",
+            login,
+            active="system",
+            daemon=await daemon.status(),
+            python=sys.version.split()[0],
+            system=f"{platform.system()} {platform.release()} ({platform.machine()})",
+            free_gb=free / 2**30,
+            data_dir=config.data_dir,
+        )
+
+    @app.get("/live/daemon", response_class=HTMLResponse)
+    async def live_daemon(request: Request) -> Response:
+        """The daemon's state for the top bar, asked for again every few seconds by every page."""
+        login = await run_in_threadpool(_logged_in, request)
+        return _page(request, "partials/daemon.html", login, daemon=await daemon.status())
+
+    devices = DeviceService(database, registry)
+    site = device_pages.Site(
+        page=_page,
+        logged_in=_logged_in,
+        checked=_checked,
+        refused=Refused,
+        daemon=daemon,
+        devices=devices,
+        registry=registry,
+    )
+    device_pages.add_pages(app, site)
+    # The API is an application of its own: its description lists its addresses and none of the pages'
+    api = create_api(users, devices, registry, daemon, past_values, __version__)
+    account_pages.add_pages(
+        app, site, users, lambda request: request.cookies.get(LOGIN_COOKIE), _browser_cookie, api.openapi
+    )
+    app.mount("/api/v1", api)
+    return app
+
+
+def _landing(user: UserInfo | None) -> str:
+    """The first page after a login: one the user's role may open."""
+    if user is None or user.may(Permission.VIEW_SETTINGS):
+        return "/inputs"
+    # No page of its own yet: the start says so
+    return "/"
+
+
+def _safe(target: str, user: UserInfo | None, otherwise: str | None = None) -> str:
+    """Where to go after a login: a page of this site, never another site's address.
+
+    :param otherwise: what to give for a target that isn't one, when not the user's first page
+    """
+    # A browser reads a backslash as a slash, and drops tabs and line ends before it reads the address:
+    # so the first is made what the browser makes of it, and nothing with the others is a target
+    wanted = target.replace("\\", "/")
+    try:
+        if (
+            not urlparse(wanted).netloc
+            and not urlparse(wanted).scheme
+            and wanted.startswith("/")
+            and not wanted.startswith("//")
+            and not any(ord(one) < 0x20 or ord(one) == 0x7F for one in wanted)
+        ):
+            return wanted
+    except ValueError:
+        # Not an address at all
+        pass
+    return _landing(user) if otherwise is None else otherwise

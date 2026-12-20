@@ -349,3 +349,32 @@ def test_a_bus_that_cant_be_opened_is_said_with_the_reason(tmp_path):
         (tmp_path / "dev/i2c-3").chmod(0)
         with pytest.raises(I2CError, match="Mycodo isn't allowed to use I2C bus 3 .* has to be in the i2c group"):
             system.open(3)
+
+
+@linux
+def test_a_bus_in_words_a_person_can_pick_it_by(tmp_path):
+    from mycodo.hardware.i2c import what
+
+    system = make_system(tmp_path)
+    sys_folder = system.sys if hasattr(system, "sys") else tmp_path / "sys"
+    assert what(1, sys_folder) == "pins 3 and 5 of the 40-pin header"
+    assert what(11, sys_folder) == "a USB adapter"
+    assert what(0, sys_folder) == "channel 0 of a bus the board switches"
+    assert what(22, sys_folder) == "on the board"
+    # Nothing more is known of this one than where it is, until its driver says what it is
+    assert what(3, sys_folder) == "on the board"
+    device = tmp_path / "sys/devices/platform/300000002.i2c"
+    driver = tmp_path / "sys/bus/platform/drivers/i2c-gpio"
+    driver.mkdir(parents=True)
+    (device / "driver").symlink_to(driver)
+    assert what(3, sys_folder) == "software I2C on GPIO pins"
+    # The bus a Raspberry Pi 4 reads a monitor's name over
+    add_bus(tmp_path, 20, "platform/soc/fef04500.i2c", "fef04500.i2c")
+    described = tmp_path / "sys/devices/platform/soc/fef04500.i2c/i2c-20/of_node"
+    described.mkdir()
+    (described / "compatible").write_bytes(b"brcm,bcm2711-hdmi-i2c\0")
+    assert what(20, sys_folder) == "an HDMI port's own bus, not for sensors"
+    # A multiplexer's channel, by the chip's address
+    add_bus(tmp_path, 4, "platform/soc/fe804000.i2c/i2c-1", "i2c-1-mux (chan_id 0)", multiplexer="1-0070")
+    assert what(4, sys_folder) == "channel 0 of the multiplexer at 0x70"
+    assert what(99, sys_folder) == ""

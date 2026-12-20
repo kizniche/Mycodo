@@ -14,10 +14,22 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Final
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
-from mycodo.db import Channel, Database, Device, DeviceKind, LogLevel, Measurement, Method, Reference, Widget
+from mycodo.db import (
+    Channel,
+    Database,
+    Device,
+    DeviceGroup,
+    DeviceKind,
+    LogLevel,
+    Measurement,
+    Method,
+    Reference,
+    Widget,
+)
+from mycodo.db.base import utcnow
 from mycodo.hardware.i2c import SYS
 from mycodo.hardware.i2c import buses as i2c_buses
 from mycodo.hardware.i2c import identity as bus_identity
@@ -94,6 +106,16 @@ class MeasurementInfo:
 
 
 @dataclass(frozen=True, slots=True)
+class GroupInfo:
+    """A named group on a list of devices."""
+
+    id: str
+    kind: str
+    name: str
+    position: int
+
+
+@dataclass(frozen=True, slots=True)
 class DeviceInfo:
     id: str
     kind: str
@@ -103,6 +125,8 @@ class DeviceInfo:
     name: str
     enabled: bool
     parent_id: str | None
+    # The group it's listed under, and its place among the devices there
+    group_id: str | None
     position: int
     period: float | None
     start_offset: float | None
@@ -129,6 +153,13 @@ class _Unset(Enum):
 UNSET: Final = _Unset.UNSET
 
 _LIST_ITEM = re.compile(r"(.*)\.(\d+)")
+MEASUREMENT_NAME_MAX = 100
+NAME_MAX = 100
+# The kinds of device that have a list of their own, with an order and groups
+GROUPED_KINDS = (DeviceKind.INPUT, DeviceKind.OUTPUT, DeviceKind.FUNCTION)
+# The shortest time between two runs of a device. Shorter than this, a device keeps the daemon,
+# InfluxDB and every open page busy with itself.
+PERIOD_MIN = 0.1
 
 
 class DeviceService:
@@ -249,10 +280,14 @@ class DeviceService:
             if not isinstance(name, _Unset):
                 if not name.strip():
                     raise ServiceError("A device needs a name")
+                if len(name.strip()) > NAME_MAX:
+                    raise ServiceError(f"A device's name has at most {NAME_MAX} characters")
                 device.name = name.strip()
             if not isinstance(period, _Unset):
                 if period is not None and not (math.isfinite(period) and period > 0):
                     raise ServiceError("The period is a number of seconds above 0")
+                if period is not None and period < PERIOD_MIN:
+                    raise ServiceError(f"The period is at least {PERIOD_MIN:g} seconds")
                 device.period = period
             if not isinstance(start_offset, _Unset):
                 if start_offset is not None and not (math.isfinite(start_offset) and start_offset >= 0):
@@ -289,6 +324,191 @@ class DeviceService:
                     raise Incomplete(missing)
             session.flush()
             return self._info(device, secrets=False)
+
+    def device_of_measurement(self, measurement_id: str) -> DeviceInfo:
+        """The device a measurement belongs to."""
+        with self._database.read() as session:
+            measurement = session.get(Measurement, measurement_id)
+            if measurement is None:
+                raise NotFound("There's no such measurement")
+            return self._info(measurement.device, secrets=False)
+
+    def update_measurement(
+        self,
+        measurement_id: str,
+        *,
+        name: str | _Unset = UNSET,
+        enabled: bool | _Unset = UNSET,
+        display_unit: str | None | _Unset = UNSET,
+    ) -> DeviceInfo:
+        """Change what's given of a measurement: its name, whether it's recorded, and the unit it's shown in.
+
+        Returns its device. ``display_unit`` None is the user's unit preference.
+        """
+        changes = {"name": name, "enabled": enabled, "display_unit": display_unit}
+        given = {key: value for key, value in changes.items() if not isinstance(value, _Unset)}
+        with self._database.write() as session:
+            measurement = session.get(Measurement, measurement_id)
+            if measurement is None:
+                raise NotFound("There's no such measurement")
+            self._change_measurement(measurement, given)
+            session.flush()
+            return self._info(measurement.device, secrets=False)
+
+    def update_measurements(self, device_id: str, changes: Mapping[str, Mapping[str, Any]]) -> DeviceInfo:
+        """Change several measurements of a device, all of them or none: by measurement ID, the ``name``,
+        ``enabled`` and ``display_unit`` to set."""
+        with self._database.write() as session:
+            device = self._device(session, device_id)
+            own = {measurement.id: measurement for measurement in device.measurements}
+            for measurement_id, given in changes.items():
+                if measurement_id not in own:
+                    raise NotFound("There's no such measurement")
+                self._change_measurement(own[measurement_id], given)
+            session.flush()
+            return self._info(device, secrets=False)
+
+    def _change_measurement(self, measurement: Measurement, given: Mapping[str, Any]) -> None:
+        unknown = set(given) - {"name", "enabled", "display_unit"}
+        if unknown:
+            raise ServiceError(f"A measurement has no {', '.join(sorted(unknown))} to set")
+        if "name" in given:
+            name = given["name"]
+            if not isinstance(name, str) or len(name.strip()) > MEASUREMENT_NAME_MAX:
+                raise ServiceError(f"A measurement's name has at most {MEASUREMENT_NAME_MAX} characters")
+            measurement.name = name.strip()
+        if "display_unit" in given:
+            unit = given["display_unit"]
+            stored_in = self._storage_unit(measurement.kind, measurement.source_unit)
+            if unit is not None and unit not in self.display_units(measurement.kind, stored_in):
+                raise ServiceError(f"Values stored in {stored_in} can't be shown in {unit}")
+            measurement.display_unit = unit
+        if "enabled" in given:
+            enabled = given["enabled"]
+            if not isinstance(enabled, bool):
+                raise ServiceError("A measurement is recorded or not: enabled is true or false")
+            if enabled != measurement.enabled:
+                measurement.enabled = enabled
+                # The daemon runs a device with the measurements it records, and notices a device by
+                # when it was changed. A name or the unit it's shown in is nothing the daemon uses.
+                measurement.device.updated_at = utcnow()
+
+    def display_units(self, kind: str, stored_in: str) -> list[str]:
+        """The units a measurement of a kind can be shown in: the ones its stored values convert to."""
+        units = self._registry.units
+        try:
+            listed = units.kind(kind).units
+        except UnitError:
+            listed = ()
+        found = [unit for unit in listed if unit == stored_in or units.convertible(stored_in, unit)]
+        return found if stored_in in found else [stored_in, *found]
+
+    # The order of a list, and its groups
+
+    def groups(self, kind: str) -> list[GroupInfo]:
+        """The groups of a kind of device, in their order."""
+        with self._database.read() as session:
+            return [_group_info(group) for group in self._groups(session, kind)]
+
+    def group(self, group_id: str) -> GroupInfo:
+        with self._database.read() as session:
+            return _group_info(self._group(session, group_id))
+
+    def add_group(self, kind: str, name: str) -> GroupInfo:
+        """A new, empty group at the end of a kind's list."""
+        if kind not in GROUPED_KINDS:
+            raise ServiceError(f"There are no groups of {kind} devices")
+        with self._database.write() as session:
+            groups = self._groups(session, kind)
+            group = DeviceGroup(kind=kind, name=_group_name(name), position=len(groups))
+            session.add(group)
+            session.flush()
+            return _group_info(group)
+
+    def rename_group(self, group_id: str, name: str) -> GroupInfo:
+        with self._database.write() as session:
+            group = self._group(session, group_id)
+            group.name = _group_name(name)
+            session.flush()
+            return _group_info(group)
+
+    def move_group(self, group_id: str, by: int) -> None:
+        """Move a group up (below 0) or down among the groups of its kind, by that many places, stopping at
+        either end."""
+        with self._database.write() as session:
+            group = self._group(session, group_id)
+            groups = self._groups(session, group.kind)
+            for position, one in enumerate(_moved(groups, group, by)):
+                one.position = position
+
+    def delete_group(self, group_id: str) -> None:
+        """Delete a group. Its devices stay, ungrouped, after the ones that are ungrouped already."""
+        with self._database.write() as session:
+            group = self._group(session, group_id)
+            kind = group.kind
+            ungrouped = self._listed(session, kind, None)
+            self._place(session, ungrouped + self._listed(session, kind, group.id), None)
+            session.delete(group)
+            session.flush()
+            for position, one in enumerate(self._groups(session, kind)):
+                one.position = position
+
+    def move(
+        self, device_id: str, *, by: int = 0, to: int | None = None, group_id: str | None | _Unset = UNSET
+    ) -> DeviceInfo:
+        """Move a device on its list: up (below 0) or down by that many places among the devices of its
+        group, to a place among them (``to``, 0 the first), or to another group (None: out of every
+        group), at its end unless ``to`` says where.
+
+        Where a device is listed is nothing the daemon uses: the device doesn't count as changed.
+        """
+        with self._database.write() as session:
+            device = self._device(session, device_id)
+            if device.kind not in GROUPED_KINDS:
+                raise NotAllowed("An Action is ordered under the device it belongs to")
+            if not isinstance(group_id, _Unset) and group_id != device.group_id:
+                if group_id is not None and self._group(session, group_id).kind != device.kind:
+                    raise NotAllowed(f"That group isn't one of {device.kind} devices")
+                before = [one for one in self._listed(session, device.kind, device.group_id) if one.id != device.id]
+                self._place(session, before, device.group_id)
+                self._place(session, [*self._listed(session, device.kind, group_id), device], group_id)
+            if by or to is not None:
+                session.expire(device)
+                listed = self._listed(session, device.kind, device.group_id)
+                at = next(index for index, one in enumerate(listed) if one.id == device.id)
+                self._place(session, _moved(listed, device, by if to is None else to - at), device.group_id)
+            session.expire(device)
+            return self._info(device, secrets=False)
+
+    @staticmethod
+    def _groups(session: Session, kind: str) -> list[DeviceGroup]:
+        ordered = select(DeviceGroup).where(DeviceGroup.kind == kind)
+        return list(session.scalars(ordered.order_by(DeviceGroup.position, DeviceGroup.created_at)))
+
+    @staticmethod
+    def _group(session: Session, group_id: str) -> DeviceGroup:
+        group = session.get(DeviceGroup, group_id)
+        if group is None:
+            raise NotFound("There's no such group")
+        return group
+
+    @staticmethod
+    def _listed(session: Session, kind: str, group_id: str | None) -> list[Device]:
+        """The devices of a kind that are listed under a group (None: under none), in their order."""
+        under = Device.group_id == group_id if group_id is not None else Device.group_id.is_(None)
+        listed = select(Device).where(Device.kind == kind, Device.parent_id.is_(None), under)
+        return list(session.scalars(listed.order_by(Device.position, Device.created_at)))
+
+    @staticmethod
+    def _place(session: Session, devices: list[Device], group_id: str | None) -> None:
+        """Write the order of a group's devices. ``updated_at`` is kept: the daemon takes a device up
+        again when that changes, and where a device is listed is nothing it uses."""
+        for position, device in enumerate(devices):
+            session.execute(
+                update(Device)
+                .where(Device.id == device.id)
+                .values(position=position, group_id=group_id, updated_at=Device.updated_at)
+            )
 
     def used_by(self, device_id: str) -> list[Use]:
         """Every option of another device, a widget or a method that uses this device, its channels or measurements."""
@@ -461,6 +681,10 @@ class DeviceService:
             if known in present:
                 # The bus that was meant is still here, under this number or another: it's kept
                 return str(known)
+            if stated:
+                # Sent back just as it was saved, and that bus isn't on the system now (an adapter that's
+                # unplugged): it's still the one that's meant. Whatever has its number now isn't taken for it.
+                return str(stated)
         return now
 
     def _check_target(self, session: Session, target: str, target_id: str, option: Mapping[str, Any]) -> str | None:
@@ -589,6 +813,7 @@ class DeviceService:
             name=device.name,
             enabled=device.enabled,
             parent_id=device.parent_id,
+            group_id=device.group_id,
             position=device.position,
             period=device.period,
             start_offset=device.start_offset,
@@ -633,6 +858,27 @@ def _declared(module: LoadedModule, saved: Mapping[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in saved.items() if key in declared}
 
 
+def _group_info(group: DeviceGroup) -> GroupInfo:
+    return GroupInfo(group.id, group.kind, group.name, group.position)
+
+
+def _group_name(name: str) -> str:
+    name = name.strip()
+    if not name:
+        raise ServiceError("A group needs a name")
+    if len(name) > NAME_MAX:
+        raise ServiceError(f"A group's name has at most {NAME_MAX} characters")
+    return name
+
+
+def _moved(listed: list[Any], one: Any, by: int) -> list[Any]:
+    """A list with one of its items moved by so many places, stopping at either end."""
+    others = [item for item in listed if item.id != one.id]
+    at = next((index for index, item in enumerate(listed) if item.id == one.id), len(others))
+    to = min(max(at + by, 0), len(others))
+    return [*others[:to], one, *others[to:]]
+
+
 def _owner(row: Reference) -> tuple[str, Device | Widget | Method]:
     """The device, widget or method whose option a reference row is."""
     if row.from_device is not None:
@@ -647,7 +893,8 @@ def _default_period(module: LoadedModule) -> float | None:
     """Seconds between runs of a new device: the module's, or a usual one for modules that run periodically."""
     declared = module.declaration.get("period")
     if declared is not None:
-        return float(declared)
+        # A module can't ask for less than a user can set
+        return max(float(declared), PERIOD_MIN)
     if module.kind == DeviceKind.INPUT and not module.declaration.get("listens", False):
         return 15.0
     if module.kind == DeviceKind.FUNCTION and getattr(module.cls, "run", None) is not Function.run:

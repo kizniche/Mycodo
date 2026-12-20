@@ -1,0 +1,26 @@
+{% if modules %}
+<div class="grid">
+  {% for module in modules %}
+  {% set declared = module.declaration %}
+  <form class="card module" method="post" action="/{{ kind.path }}/add">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="module" value="{{ module.id }}">
+    <h2>{{ module.name }}</h2>
+    <p class="muted small">{{ declared.get("manufacturer", "") }}{% for interface in declared.get("interfaces", []) if interface != "none" %} <span class="tag">{{ interface|upper }}</span>{% endfor %}{% if module.source != "builtin" %} <span class="tag">{{ _("added by you") if module.source == "custom" else _("from a package") }}</span>{% endif %}</p>
+    <p>{{ declared.get("description", "") }}</p>
+    <button type="submit" class="primary">{{ _("Add") }}</button>
+  </form>
+  {% endfor %}
+</div>
+{% else %}
+<p class="muted">{{ _("No module matches that.") }}</p>
+{% endif %}
+{% if problems %}
+<section class="card">
+  <h2>{{ _("Module files that couldn't be loaded") }}</h2>
+  {% for where, found in problems.items() %}
+  <p><code>{{ where }}</code></p>
+  <ul>{% for one in found %}<li>{{ one }}</li>{% endfor %}</ul>
+  {% endfor %}
+</section>
+{% endif %}

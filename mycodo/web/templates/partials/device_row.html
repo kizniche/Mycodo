@@ -1,0 +1,22 @@
+<tr id="device-{{ row.device.id }}" data-device="{{ row.device.id }}" data-on="status measurements" hx-get="/{{ kind.path }}/{{ row.device.id }}/row" hx-trigger="refresh" data-every="60" hx-swap="outerHTML">
+  <td>
+    <a href="/{{ kind.path }}/{{ row.device.id }}">{{ row.device.name }}</a>
+    <div class="muted small">{{ row.module.name if row.module else row.device.module }}</div>
+  </td>
+  <td>{% include "partials/state_tag.html" %}{% if row.message %}<div class="small bad-text">{{ row.message }}</div>{% endif %}</td>
+  <td class="values">
+    {% for value in row.values if value.measurement.enabled %}
+    <span class="value"><span class="muted">{{ value.name }}</span> {% if value.text %}<b>{{ value.text }}</b> {{ value.symbol }}{% else %}–{% endif %}</span>
+    {% endfor %}
+  </td>
+  <td class="actions">
+    {% if may_run %}
+    <form method="post" action="/{{ kind.path }}/{{ row.device.id }}/active">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="back" value="/{{ kind.path }}">
+      {% if row.device.enabled %}<button type="submit" name="active" value="off">{{ _("Deactivate") }}</button>
+      {% else %}<button type="submit" name="active" value="on">{{ _("Activate") }}</button>{% endif %}
+    </form>
+    {% endif %}
+  </td>
+</tr>

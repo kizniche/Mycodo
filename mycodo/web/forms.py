@@ -1,0 +1,244 @@
+"""A module's options as a form: what to show for each option, and what a posted form says.
+
+A module declares its options once (see mycodo.module.declaration). The pages draw a field
+for each from that declaration, so a module needs no page of its own. Options of a type the
+pages can't edit yet are shown as they are and keep their saved value.
+"""
+
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from starlette.datastructures import FormData
+
+from mycodo.hardware.i2c import SYS, buses, identity, what
+from mycodo.registry import options as option_tools
+
+# The option types a page has a field for. The rest (a measurement or a channel of another
+# device, a method, a list of groups) come with the pages for Functions and Outputs.
+EDITABLE = {
+    "text", "multiline_text", "secret", "integer", "number", "duration", "boolean", "select", "multi_select",
+    "time_of_day", "date", "gpio_pin", "i2c", "spi", "uart", "bluetooth", "code",
+}  # fmt: skip
+PREFIX = "option."
+# A field that's on the form says so, so a checkbox that isn't ticked can be told from one that isn't there
+SHOWN = "shown."
+_LABELS = {"i2c": "I2C bus and address", "spi": "SPI bus", "uart": "Serial port", "bluetooth": "Bluetooth address"}
+_HEX = re.compile(r"(?:0x)?([0-9a-f]{1,2})")
+# What the bus picker sends for "the bus this was set up on", when that bus isn't on the system
+KEPT = "kept"
+
+
+@dataclass
+class Choice:
+    value: str
+    label: str
+    selected: bool = False
+
+
+@dataclass
+class Field:
+    id: str
+    type: str
+    label: str
+    help: str
+    value: Any
+    error: str | None
+    required: bool
+    advanced: bool
+    section: str
+    # False for a type the pages can't edit yet, and for code when the user's role may not set it
+    editable: bool
+    declared: Mapping[str, Any]
+    choices: list[Choice] = field(default_factory=list)
+    # A password or key that has a saved value, which is never sent to a page
+    saved: bool = False
+    # Another option is shown or hidden by this one: the form is drawn again when it changes
+    controls: bool = False
+    # For an I2C option: the system's buses, each with what it is
+    buses: list[Choice] = field(default_factory=list)
+    # A password or key was typed and the page is shown again without it: it has to be typed again
+    retype: bool = False
+
+    @property
+    def name(self) -> str:
+        return PREFIX + self.id
+
+
+def fields(
+    options: Sequence[Mapping[str, Any]],
+    values: Mapping[str, Any],
+    errors: Mapping[str, str] | None = None,
+    saved_secrets: Sequence[str] = (),
+    may_edit_code: bool = False,
+    sys: Path = SYS,
+    typed_again: bool = False,
+) -> list[Field]:
+    """A field for each option that's shown for these values.
+
+    :param typed_again: the whole page is shown again after a save that was refused. What was typed
+        into a password or key field isn't sent back, so such a field says to type it again.
+    """
+    errors = errors or {}
+    shown = option_tools.shown_options(options, values)
+    controlling = {option["show_if"]["option"] for option in options if option.get("show_if")}
+    found = []
+    for option in options:
+        if option["id"] not in shown:
+            continue
+        kind, value = option["type"], values.get(option["id"])
+        one = Field(
+            id=option["id"],
+            type=kind,
+            label=str(option.get("label") or _LABELS.get(kind) or option["id"].replace("_", " ").capitalize()),
+            help=str(option.get("help", "")),
+            value=value,
+            error=_error_for(option["id"], errors),
+            required=bool(option.get("required")),
+            advanced=bool(option.get("advanced")),
+            section=str(option.get("section", "")),
+            editable=kind in EDITABLE and (kind != "code" or may_edit_code),
+            declared=option,
+            saved=option["id"] in saved_secrets,
+            controls=option["id"] in controlling,
+            retype=typed_again and kind == "secret" and bool(value),
+        )
+        if kind in ("select", "multi_select"):
+            chosen = value if isinstance(value, list) else [value]
+            one.choices = [
+                Choice(str(choice_value), label, choice_value in chosen) for choice_value, label in _choices(option)
+            ]
+        elif kind == "i2c":
+            current = value if isinstance(value, Mapping) else {}
+            one.buses = _buses(current.get("bus"), current.get("path"), sys)
+            one.choices = [
+                Choice(address, address, address == current.get("address")) for address in option.get("addresses", [])
+            ]
+        found.append(one)
+    return found
+
+
+def read(
+    options: Sequence[Mapping[str, Any]], form: FormData, current: Mapping[str, Any], may_edit_code: bool = False
+) -> dict[str, Any]:
+    """The options a posted form says, on top of the saved ones.
+
+    An option that wasn't on the form (hidden by another option, or of a type the pages can't
+    edit) keeps its value. What was typed is passed on as it is where it isn't a value of the
+    option's type, so the check of the options says what's wrong with it, at its field.
+    """
+    values = dict(current)
+    for option in options:
+        kind, name = option["type"], PREFIX + option["id"]
+        if SHOWN + option["id"] not in form or kind not in EDITABLE or (kind == "code" and not may_edit_code):
+            continue
+        typed = form.get(name)
+        text = typed.strip() if isinstance(typed, str) else ""
+        value: Any
+        if kind in ("text", "gpio_pin", "time_of_day", "date"):
+            value = text or None
+        elif kind in ("multiline_text", "code"):
+            value = typed if isinstance(typed, str) and typed.strip() else None
+        elif kind == "secret":
+            # Nothing typed keeps the saved one, which the page never had
+            value = typed if isinstance(typed, str) and typed else None
+        elif kind == "integer":
+            value = _number(text, int)
+        elif kind in ("number", "duration"):
+            value = _number(text, float)
+        elif kind == "boolean":
+            value = name in form
+        elif kind == "select":
+            value = _chosen(option, text) if text else None
+        elif kind == "multi_select":
+            value = [_chosen(option, one) for one in form.getlist(name) if isinstance(one, str)]
+        elif kind == "i2c":
+            bus, address = _part(form, name, "bus"), _part(form, name, "address").lower()
+            match = _HEX.fullmatch(address)
+            if match:
+                address = f"0x{int(match.group(1), 16):02x}"
+            value = {"bus": _number(bus, int), "address": address} if bus or address else None
+            saved = current.get(option["id"])
+            if bus == KEPT and isinstance(saved, Mapping):
+                # The bus the device was set up on, which isn't on the system now: sent back as it was
+                # saved, so it stays the one that's meant
+                value = {"bus": saved.get("bus"), "address": address, "path": saved.get("path")}
+        elif kind == "spi":
+            bus, device = _part(form, name, "bus"), _part(form, name, "device")
+            value = {"bus": _number(bus, int), "device": _number(device, int)} if bus or device else None
+        elif kind == "uart":
+            device, baud = _part(form, name, "device"), _part(form, name, "baud")
+            value = {"device": device, "baud": _number(baud, int)} if device else None
+            if value is not None and value["baud"] is None:
+                del value["baud"]
+        else:
+            address, adapter = _part(form, name, "address").upper(), _part(form, name, "adapter")
+            value = ({"address": address} | ({"adapter": adapter} if adapter else {})) if address else None
+        values[option["id"]] = value
+    return values
+
+
+def _error_for(option_id: str, errors: Mapping[str, str]) -> str | None:
+    """What's wrong with an option, or with a part of it (``i2c.address``)."""
+    found = [message for path, message in errors.items() if path == option_id or path.startswith(option_id + ".")]
+    return "; ".join(found) or None
+
+
+def _choices(option: Mapping[str, Any]) -> list[tuple[Any, str]]:
+    found = []
+    for choice in option.get("choices", []):
+        if isinstance(choice, Mapping):
+            found.append((choice["value"], str(choice.get("label", choice["value"]))))
+        else:
+            found.append((choice, str(choice)))
+    return found
+
+
+def _chosen(option: Mapping[str, Any], typed: str) -> Any:
+    """The choice a form's text stands for: a choice can be a number, and a form only has text."""
+    for value, _ in _choices(option):
+        if str(value) == typed:
+            return value
+    return typed
+
+
+def _number(text: str, kind: type) -> Any:
+    if not text:
+        return None
+    try:
+        return kind(text)
+    except ValueError:
+        return text
+
+
+def _part(form: FormData, name: str, part: str) -> str:
+    typed = form.get(f"{name}.{part}")
+    return typed.strip() if isinstance(typed, str) else ""
+
+
+def _buses(chosen: Any, path: Any, sys: Path) -> list[Choice]:
+    """The system's buses, with the one a device uses marked.
+
+    A device follows its bus by what the bus is (``path``), which is what the daemon opens. A USB
+    adapter that has another number since the device was saved is the one marked, and said to be.
+    """
+    found = []
+    numbers = buses(sys)
+    followed = next((number for number in numbers if path and identity(number, sys) == path), None)
+    # The bus that was meant is gone (an adapter that's unplugged). Whatever has its number now isn't
+    # offered as the device's: it gets an entry of its own, and choosing another bus is the user's doing.
+    gone = bool(path) and followed is None
+    marked = followed if followed is not None else (None if gone else chosen)
+    for number in numbers:
+        words = what(number, sys)
+        label = f"Bus {number}: {words}" if words else f"Bus {number}"
+        if number == followed and number != chosen:
+            label += f" (was bus {chosen} when this was saved)"
+        found.append(Choice(str(number), label, number == marked))
+    if gone and numbers:
+        found.append(Choice(KEPT, f"Bus {chosen}: the bus this was set up on isn't on this system now", True))
+    elif isinstance(marked, int) and marked not in numbers and numbers:
+        found.append(Choice(str(marked), f"Bus {marked}: not on this system now", True))
+    return found

@@ -54,9 +54,7 @@ def test_a_new_device_has_what_its_module_declares(devices):
         "city": None,
     }
     assert [(channel.number, channel.name) for channel in sensor.channels] == [(0, ""), (1, ""), (2, "")]
-    assert [
-        (m.channel, m.kind, m.source_unit, m.storage_unit, m.name, m.enabled) for m in sensor.measurements
-    ] == [
+    assert [(m.channel, m.kind, m.source_unit, m.storage_unit, m.name, m.enabled) for m in sensor.measurements] == [
         (0, "temperature", "fahrenheit", "celsius", "", True),
         (1, "humidity", "percent", "percent", "Air humidity", True),
         (2, "dewpoint", "celsius", "celsius", "", False),
@@ -386,7 +384,7 @@ def test_options_saved_by_an_older_module_are_converted_at_start(database, devic
     assert set(devices.upgrade_options()) == {broken_id}
 
 
-LISTENER = '''
+LISTENER = """
 from mycodo.module import Input
 
 MODULE = {
@@ -414,15 +412,18 @@ MODULE = {
 class Listener(Input):
     def listen(self):
         pass
-'''
+"""
 
 # The same, with a check that forgets options can be unset
-CARELESS = LISTENER.replace("test_listener", "test_careless") + '''
+CARELESS = (
+    LISTENER.replace("test_listener", "test_careless")
+    + """
     @classmethod
     def validate(cls, options):
         if options.low >= options.high:
             raise ValueError("low has to be below high")
-'''
+"""
+)
 
 
 @pytest.fixture
@@ -596,3 +597,184 @@ def test_an_option_the_module_no_longer_has_doesnt_hold_up_activating(database, 
     # What's reported and what activating checks agree
     assert devices.get(listener.id).options_valid is True
     assert devices.update(listener.id, enabled=True).enabled is True
+
+
+def test_a_measurement_is_named_turned_off_and_shown_in_another_unit(devices, chamber):
+    sensor, _, _ = chamber
+    temperature = sensor.measurements[0]
+    assert devices.display_units("temperature", "celsius")[:3] == ["celsius", "fahrenheit", "kelvin"]
+    changed = devices.update_measurement(temperature.id, name=" Air ", enabled=False, display_unit="fahrenheit")
+    now = changed.measurements[0]
+    assert (now.name, now.enabled, now.display_unit, now.storage_unit) == ("Air", False, "fahrenheit", "celsius")
+    # The daemon notices a device by when it was changed
+    assert changed.updated_at >= sensor.updated_at and changed.id == sensor.id
+    # What isn't given stays, and no unit is the user's own preference again
+    again = devices.update_measurement(temperature.id, display_unit=None).measurements[0]
+    assert (again.name, again.enabled, again.display_unit) == ("Air", False, None)
+    with pytest.raises(ServiceError, match="Values stored in celsius can't be shown in percent"):
+        devices.update_measurement(temperature.id, display_unit="percent")
+    with pytest.raises(ServiceError, match="can't be shown in no_such_unit"):
+        devices.update_measurement(temperature.id, display_unit="no_such_unit")
+    with pytest.raises(ServiceError, match="A measurement's name has at most 100 characters"):
+        devices.update_measurement(temperature.id, name="x" * 101)
+    with pytest.raises(ServiceError, match="enabled is true or false"):
+        devices.update_measurement(temperature.id, enabled="yes")
+    with pytest.raises(NotFound, match="There's no such measurement"):
+        devices.update_measurement("no-such-id", name="Air")
+    assert devices.get(sensor.id).measurements[0].name == "Air"
+
+
+def test_several_measurements_are_changed_together_or_not_at_all(devices, chamber):
+    sensor, relays, _ = chamber
+    first, second = sensor.measurements[0], sensor.measurements[1]
+    changes = {first.id: {"name": "Air", "display_unit": "fahrenheit"}, second.id: {"display_unit": "kelvin"}}
+    with pytest.raises(ServiceError, match="can't be shown in kelvin"):
+        devices.update_measurements(sensor.id, changes)
+    assert devices.get(sensor.id).measurements[0].name == ""
+    # A name and the unit it's shown in are nothing the daemon uses: the device doesn't count as changed
+    changed = devices.update_measurements(sensor.id, {first.id: {"name": "Air", "display_unit": "fahrenheit"}})
+    assert changed.measurements[0].name == "Air" and changed.updated_at == sensor.updated_at
+    # Whether it's recorded is
+    off = devices.update_measurements(sensor.id, {first.id: {"enabled": False}})
+    assert not off.measurements[0].enabled and off.updated_at > sensor.updated_at
+    # Another device's measurement isn't this one's to change, and only what a measurement has can be set
+    with pytest.raises(NotFound):
+        devices.update_measurements(relays.id, {first.id: {"name": "Mine"}})
+    with pytest.raises(ServiceError, match="A measurement has no kind to set"):
+        devices.update_measurements(sensor.id, {first.id: {"kind": "humidity"}})
+
+
+def test_a_devices_name_and_period_have_limits(devices, chamber):
+    sensor, _, _ = chamber
+    with pytest.raises(ServiceError, match="A device's name has at most 100 characters"):
+        devices.update(sensor.id, name="x" * 101)
+    assert devices.update(sensor.id, name="x" * 100).name == "x" * 100
+    for period in (0.01, 1e-9):
+        with pytest.raises(ServiceError, match="The period is at least 0.1 seconds"):
+            devices.update(sensor.id, period=period)
+    assert devices.update(sensor.id, period=0.1).period == 0.1
+
+
+def order(devices, kind="input"):
+    """A kind's list as it's shown: the names in no group, then each group's name with its devices' names."""
+    listed = devices.all(kind)
+    found = [[device.name for device in listed if device.group_id is None]]
+    for group in devices.groups(kind):
+        found.append([group.name, *(device.name for device in listed if device.group_id == group.id)])
+    return found
+
+
+def test_a_list_is_put_in_order_and_in_named_groups(devices):
+    a, b, c, d = (devices.add("input", "test_sensor", name=name) for name in "ABCD")
+    assert order(devices) == [["A", "B", "C", "D"]]
+    # Up and down among the devices it's listed with, stopping at either end
+    devices.move(c.id, by=-1)
+    assert order(devices) == [["A", "C", "B", "D"]]
+    devices.move(a.id, by=2)
+    assert order(devices) == [["C", "B", "A", "D"]]
+    devices.move(d.id, by=5)
+    devices.move(c.id, by=-5)
+    assert order(devices) == [["C", "B", "A", "D"]]
+    # Groups are named, and listed in their own order after what's in none
+    tent = devices.add_group("input", " Tent ")
+    room = devices.add_group("input", "Drying room")
+    assert (tent.name, tent.position, room.position) == ("Tent", 0, 1)
+    assert devices.move(b.id, group_id=tent.id).group_id == tent.id
+    devices.move(d.id, group_id=tent.id)
+    devices.move(a.id, group_id=room.id)
+    assert order(devices) == [["C"], ["Tent", "B", "D"], ["Drying room", "A"]]
+    # Within a group, and from one group to another: to the end of it
+    devices.move(d.id, by=-1)
+    devices.move(a.id, group_id=tent.id)
+    assert order(devices) == [["C"], ["Tent", "D", "B", "A"], ["Drying room"]]
+    devices.move_group(room.id, by=-1)
+    assert devices.rename_group(tent.id, "Tent 1").name == "Tent 1"
+    assert order(devices) == [["C"], ["Drying room"], ["Tent 1", "D", "B", "A"]]
+    # Out of every group again
+    devices.move(b.id, group_id=None)
+    assert order(devices) == [["C", "B"], ["Drying room"], ["Tent 1", "D", "A"]]
+    # A group that's deleted leaves its devices, in no group, after the ones that were there
+    devices.delete_group(tent.id)
+    assert order(devices) == [["C", "B", "D", "A"], ["Drying room"]]
+    assert [group.position for group in devices.groups("input")] == [0]
+    # A new device is listed last among the ones in no group
+    devices.add("input", "test_sensor", name="E")
+    assert order(devices)[0] == ["C", "B", "D", "A", "E"]
+
+
+def test_where_a_device_is_listed_is_nothing_the_daemon_takes_it_up_again_for(devices):
+    a, b = (devices.add("input", "test_sensor", name=name) for name in "AB")
+    group = devices.add_group("input", "Tent")
+    devices.move(b.id, by=-1)
+    devices.move(a.id, group_id=group.id)
+    devices.delete_group(group.id)
+    # The daemon notices a device by when it was changed
+    assert devices.get(a.id).updated_at == a.updated_at and devices.get(b.id).updated_at == b.updated_at
+
+
+def test_what_a_group_is_and_isnt(devices, chamber):
+    sensor, relays, regulator = chamber
+    inputs = devices.add_group("input", "Tent")
+    outputs = devices.add_group("output", "Tent")
+    # Each kind of device has groups of its own, and they can be called the same
+    assert [group.id for group in devices.groups("input")] == [inputs.id]
+    assert [group.id for group in devices.groups("output")] == [outputs.id]
+    with pytest.raises(NotAllowed, match="That group isn't one of input devices"):
+        devices.move(sensor.id, group_id=outputs.id)
+    with pytest.raises(ServiceError, match="A group needs a name"):
+        devices.add_group("input", "  ")
+    with pytest.raises(ServiceError, match="A group's name has at most 100 characters"):
+        devices.rename_group(inputs.id, "x" * 101)
+    with pytest.raises(ServiceError, match="There are no groups of action devices"):
+        devices.add_group("action", "Tent")
+    with pytest.raises(NotFound, match="There's no such group"):
+        devices.rename_group("no-such-group", "x")
+    with pytest.raises(NotFound, match="There's no such group"):
+        devices.delete_group("no-such-group")
+    with pytest.raises(NotFound):
+        devices.move(sensor.id, group_id="no-such-group")
+    assert devices.get(sensor.id).group_id is None
+    # A device that's deleted leaves its group as it was, and a group goes without its devices going
+    devices.move(sensor.id, group_id=inputs.id)
+    devices.delete(sensor.id, clear_uses=True)
+    assert [group.name for group in devices.groups("input")] == ["Tent"]
+
+
+def test_a_modules_own_period_is_held_to_the_shortest_there_is(devices, registry, write_module):
+    from ..conftest import SENSOR
+
+    quick = SENSOR.replace('"id": "test_sensor"', '"id": "quick_sensor", "period": 0.01')
+    assert registry.add_file(write_module(quick, "quick.py")) is not None, registry.problems
+    assert devices.add("input", "quick_sensor").period == 0.1
+
+
+def test_a_device_is_put_at_a_place_as_when_its_dropped_there(devices):
+    a, b, c, d = (devices.add("input", "test_sensor", name=name) for name in "ABCD")
+    tent = devices.add_group("input", "Tent")
+    devices.move(d.id, to=0)
+    assert order(devices) == [["D", "A", "B", "C"], ["Tent"]]
+    devices.move(d.id, to=2)
+    assert order(devices) == [["A", "B", "D", "C"], ["Tent"]]
+    # Past the end is the end
+    devices.move(a.id, to=99)
+    assert order(devices) == [["B", "D", "C", "A"], ["Tent"]]
+    # Into a group at a place there, and from it at a place among the ones in no group
+    devices.move(b.id, group_id=tent.id)
+    devices.move(c.id, group_id=tent.id, to=0)
+    devices.move(a.id, group_id=tent.id, to=1)
+    assert order(devices) == [["D"], ["Tent", "C", "A", "B"]]
+    devices.move(a.id, group_id=None, to=0)
+    assert order(devices) == [["A", "D"], ["Tent", "C", "B"]]
+    assert devices.get(a.id).updated_at == a.updated_at
+
+
+def test_the_device_of_a_measurement_and_one_group(devices, chamber):
+    sensor, _, _ = chamber
+    for measurement in sensor.measurements:
+        assert devices.device_of_measurement(measurement.id).id == sensor.id
+    with pytest.raises(NotFound, match="There's no such measurement"):
+        devices.device_of_measurement("no-such-measurement")
+    tent = devices.add_group("input", "Tent")
+    assert devices.group(tent.id) == tent
+    with pytest.raises(NotFound, match="There's no such group"):
+        devices.group("no-such-group")

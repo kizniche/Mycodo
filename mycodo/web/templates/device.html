@@ -1,0 +1,128 @@
+{% extends "base.html" %}
+{% block title %}{{ device.name }} · {{ _(kind.plural) }} · Mycodo{% endblock %}
+{% block heading %}<a href="/{{ kind.path }}">{{ _(kind.plural) }}</a> › {{ device.name }}{% endblock %}
+{% block content %}
+{% set here = "/" ~ kind.path ~ "/" ~ device.id %}
+{% if note %}<p class="note" role="status">{{ note }}</p>{% endif %}
+{% if problem %}<p class="error" role="alert">{{ problem }}</p>{% endif %}
+{% if module is none %}
+<p class="error" role="alert">{{ _("The module %(module)s isn't installed, so this device can't run and its options can't be changed.", module=device.module) }}</p>
+{% elif not device.options_valid %}
+<p class="error" role="alert">{{ _("The saved options don't fit the module any more. Check them below and save.") }}</p>
+{% endif %}
+
+<section class="card" data-live>
+  <div id="state" data-device="{{ device.id }}" data-on="status measurements" hx-get="{{ here }}/state" hx-trigger="refresh" data-every="60" hx-swap="innerHTML">{% include "partials/device_state.html" %}</div>
+  {% if may_run %}
+  <div class="bar">
+    <form method="post" action="{{ here }}/active">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      {% if device.enabled %}<button type="submit" name="active" value="off">{{ _("Deactivate") }}</button>
+      {% else %}<button type="submit" name="active" value="on" class="primary">{{ _("Activate") }}</button>{% endif %}
+    </form>
+    {# A refusal (400 to 409) is shown where the values would be. htmx looks for the narrowest match first,
+       so this is found before the page's rule that an error is never put into a page. #}
+    {% if device.enabled %}<button type="button" hx-post="{{ here }}/measure" hx-target="#measured" hx-swap="innerHTML" hx-status:40x="swap:innerHTML" hx-disable="this">{{ _("Measure now") }}</button>{% endif %}
+  </div>
+  <div id="measured" aria-live="polite"></div>
+  {% endif %}
+</section>
+
+<form class="card form" method="post" action="{{ here }}" id="settings">
+  <h2>{{ _("Settings") }}</h2>
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <fieldset{% if not may_edit %} disabled{% endif %}>
+    <div class="field{% if errors.get('name') %} invalid{% endif %}">
+      <label>{{ _("Name") }}<input name="name" value="{{ typed.get('name', device.name) }}" required maxlength="100" autocomplete="off"></label>
+      {% if errors.get("name") %}<span class="error" role="alert">{{ errors.get("name") }}</span>{% endif %}
+    </div>
+    {% if periodic %}
+    <div class="field{% if errors.get('period') %} invalid{% endif %}">
+      <label>{{ _("Period") }}
+        <span class="with-unit"><input name="period" value="{{ typed.get('period', device.period|plain) }}" inputmode="decimal" autocomplete="off"> <span class="muted">{{ _("seconds") }}</span></span>
+      </label>
+      <span class="help">{{ _("How long between one measurement and the next.") }}</span>
+      {% if errors.get("period") %}<span class="error" role="alert">{{ errors.get("period") }}</span>{% endif %}
+    </div>
+    {% endif %}
+    <div id="options">{% include "partials/option_fields.html" %}</div>
+    <details class="advanced"{% if errors.get("start_offset") %} open{% endif %}>
+      <summary>{{ _("More") }}</summary>
+      <div class="field">
+        <label>{{ _("Log") }}
+          <select name="log_level">
+            {% set level = typed.get("log_level", device.log_level) %}
+            <option value="info"{% if level == "info" %} selected{% endif %}>{{ _("What matters") }}</option>
+            <option value="debug"{% if level == "debug" %} selected{% endif %}>{{ _("Everything, for finding a problem") }}</option>
+          </select>
+        </label>
+      </div>
+      {% if periodic %}
+      <div class="field{% if errors.get('start_offset') %} invalid{% endif %}">
+        <label>{{ _("Wait before the first measurement") }}
+          <span class="with-unit"><input name="start_offset" value="{{ typed.get('start_offset', '' if device.start_offset is none else device.start_offset|plain) }}" inputmode="decimal" autocomplete="off"> <span class="muted">{{ _("seconds") }}</span></span>
+        </label>
+        <span class="help">{{ _("After the device starts. Spreads out devices that would otherwise all measure at the same moment.") }}</span>
+        {% if errors.get("start_offset") %}<span class="error" role="alert">{{ errors.get("start_offset") }}</span>{% endif %}
+      </div>
+      {% endif %}
+    </details>
+    {% if may_edit %}<div class="bar"><button type="submit" class="primary">{{ _("Save") }}</button></div>{% endif %}
+  </fieldset>
+</form>
+
+{% if row.values %}
+<form class="card flush" method="post" action="{{ here }}/measurements" id="measurements">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <h2 class="padded">{{ _("Measurements") }}</h2>
+  <fieldset{% if not may_edit %} disabled{% endif %}>
+    <table class="list">
+      <thead><tr><th>{{ _("Measures") }}</th><th>{{ _("Name") }}</th><th>{{ _("Recorded") }}</th><th>{{ _("Shown in") }}</th></tr></thead>
+      <tbody>
+        {% for value in row.values %}
+        {% set one = value.measurement %}
+        <tr>
+          <td>{{ value.kind_name }}{% if one.channel is not none %} <span class="muted small">{{ _("channel %(number)s", number=one.channel) }}</span>{% endif %}</td>
+          <td><input name="name.{{ one.id }}" value="{{ one.name }}" maxlength="100" placeholder="{{ value.kind_name }}" aria-label="{{ _('Name') }}" autocomplete="off"></td>
+          <td><input type="checkbox" name="enabled.{{ one.id }}" value="1"{% if one.enabled %} checked{% endif %} aria-label="{{ _('Recorded') }}"></td>
+          <td>
+            <select name="unit.{{ one.id }}" aria-label="{{ _('Shown in') }}">
+              {% for unit, unit_name in unit_choices[one.id] %}
+              <option value="{{ '' if unit == one.storage_unit else unit }}"{% if unit == (one.display_unit or one.storage_unit) %} selected{% endif %}>{{ unit_name }}</option>
+              {% endfor %}
+            </select>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% if may_edit %}<div class="bar padded"><button type="submit" class="primary">{{ _("Save") }}</button></div>{% endif %}
+  </fieldset>
+</form>
+{% endif %}
+
+{% if may_logs %}
+<section class="card" data-live>
+  <h2>{{ _("Log") }}</h2>
+  <div id="log" data-device="{{ device.id }}" data-on="log" hx-get="{{ here }}/log" hx-trigger="refresh" hx-swap="innerHTML">{% include "partials/device_log.html" %}</div>
+</section>
+{% endif %}
+
+{% if module is not none %}
+{% set declared = module.declaration %}
+<section class="card">
+  <h2>{{ _("About %(module)s", module=module.name) }}</h2>
+  <p>{{ declared.get("description", "") }}</p>
+  <dl class="facts">
+    {% if declared.get("manufacturer") %}<dt>{{ _("Made by") }}</dt><dd>{{ declared.get("manufacturer") }}</dd>{% endif %}
+    <dt>{{ _("Module") }}</dt><dd>{{ module.id }}{% if module.source != "builtin" %} ({{ module.source }}){% endif %}</dd>
+    {% for label, links in declared.get("links", {}).items() %}
+    <dt>{{ label|capitalize }}</dt>
+    <dd>{% for link in ([links] if links is string else links) %}{% if link.startswith("https://") or link.startswith("http://") %}<a href="{{ link }}" rel="noopener noreferrer" target="_blank">{{ link }}</a>{% else %}{{ link }}{% endif %}{% if not loop.last %}<br>{% endif %}{% endfor %}</dd>
+    {% endfor %}
+  </dl>
+</section>
+{% endif %}
+
+{% if may_edit %}<p><a href="{{ here }}/delete">{{ _("Delete this %(kind)s", kind=_(kind.singular)) }}…</a></p>{% endif %}
+{% endblock %}

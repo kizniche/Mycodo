@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Log in") }} · Mycodo{% endblock %}
+{% block bare %}
+<form class="card narrow" method="post" action="/login">
+  <h1>Mycodo</h1>
+  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  <input type="hidden" name="csrf" value="{{ form_token }}">
+  <input type="hidden" name="next" value="{{ next }}">
+  <label>{{ _("Username") }}<input name="name" value="{{ name }}" autocomplete="username" autocapitalize="none" required autofocus></label>
+  <label>{{ _("Password") }}<input name="password" type="password" autocomplete="current-password" required></label>
+  <button type="submit" class="primary">{{ _("Log in") }}</button>
+</form>
+{% endblock %}

@@ -20,6 +20,18 @@ ID = sa.String(36)
 
 def upgrade() -> None:
     op.create_table(
+        "device_group",
+        sa.Column("id", ID, nullable=False),
+        sa.Column("kind", sa.String(), nullable=False),
+        sa.Column("name", sa.String(), nullable=False),
+        sa.Column("position", sa.Integer(), nullable=False),
+        sa.Column("created_at", sa.DateTime(), nullable=False),
+        sa.PrimaryKeyConstraint("id", name=op.f("pk_device_group")),
+        sa.CheckConstraint("kind IN ('input', 'output', 'function')", name=op.f("ck_device_group_kind")),
+    )
+    op.create_index(op.f("ix_device_group_kind_position"), "device_group", ["kind", "position"])
+
+    op.create_table(
         "device",
         sa.Column("id", ID, nullable=False),
         sa.Column("kind", sa.String(), nullable=False),
@@ -28,6 +40,7 @@ def upgrade() -> None:
         sa.Column("name", sa.String(), nullable=False),
         sa.Column("enabled", sa.Boolean(), nullable=False),
         sa.Column("parent_id", ID, nullable=True),
+        sa.Column("group_id", ID, nullable=True),
         sa.Column("position", sa.Integer(), nullable=False),
         sa.Column("period", sa.Double(), nullable=True),
         sa.Column("start_offset", sa.Double(), nullable=True),
@@ -47,6 +60,9 @@ def upgrade() -> None:
         ),
         sa.ForeignKeyConstraint(
             ["parent_id"], ["device.id"], name=op.f("fk_device_parent_id_device"), ondelete="CASCADE"
+        ),
+        sa.ForeignKeyConstraint(
+            ["group_id"], ["device_group.id"], name=op.f("fk_device_group_id_device_group"), ondelete="SET NULL"
         ),
     )
     op.create_index(op.f("ix_device_kind_position"), "device", ["kind", "position"])
@@ -327,6 +343,7 @@ def upgrade() -> None:
         sa.Column("role_id", ID, nullable=False),
         sa.Column("language", sa.String(), nullable=True),
         sa.Column("theme", sa.String(), nullable=True),
+        sa.Column("density", sa.String(), nullable=True),
         sa.Column("landing_page", sa.String(), nullable=True),
         sa.Column("unit_preferences", sa.JSON(), nullable=False),
         sa.Column("created_at", sa.DateTime(), nullable=False),
@@ -338,6 +355,34 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(["role_id"], ["role.id"], name=op.f("fk_user_role_id_role"), ondelete="RESTRICT"),
     )
     op.create_index(op.f("ix_user_role_id"), "user", ["role_id"])
+
+    op.create_table(
+        "login",
+        sa.Column("id", ID, nullable=False),
+        sa.Column("user_id", ID, nullable=False),
+        sa.Column("token_hash", sa.String(64), nullable=False),
+        sa.Column("csrf_token", sa.String(), nullable=False),
+        sa.Column("created_at", sa.DateTime(), nullable=False),
+        sa.Column("last_seen_at", sa.DateTime(), nullable=False),
+        sa.Column("expires_at", sa.DateTime(), nullable=False),
+        sa.Column("user_agent", sa.String(), nullable=True),
+        sa.Column("address", sa.String(), nullable=True),
+        sa.PrimaryKeyConstraint("id", name=op.f("pk_login")),
+        sa.ForeignKeyConstraint(["user_id"], ["user.id"], name=op.f("fk_login_user_id_user"), ondelete="CASCADE"),
+        sa.UniqueConstraint("token_hash", name=op.f("uq_login_token_hash")),
+    )
+    op.create_index(op.f("ix_login_user_id"), "login", ["user_id"])
+
+    op.create_table(
+        "known_browser",
+        sa.Column("user_id", ID, nullable=False),
+        sa.Column("token_hash", sa.String(64), nullable=False),
+        sa.Column("last_login_at", sa.DateTime(), nullable=False),
+        sa.PrimaryKeyConstraint("user_id", "token_hash", name=op.f("pk_known_browser")),
+        sa.ForeignKeyConstraint(
+            ["user_id"], ["user.id"], name=op.f("fk_known_browser_user_id_user"), ondelete="CASCADE"
+        ),
+    )
 
     op.create_table(
         "api_key",

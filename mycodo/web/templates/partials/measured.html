@@ -1,0 +1,7 @@
+{% if problem %}
+<p class="error" role="alert">{{ _("It didn't measure:") }} {{ problem }}</p>
+{% else %}
+<div class="note" role="status">{{ _("Measured just now:") }}
+  <div class="values">{% for name, text, symbol in measured %}<span class="value"><span class="muted">{{ name }}</span> <b>{{ text }}</b> {{ symbol }}</span>{% else %}{{ _("nothing came back") }}{% endfor %}</div>
+</div>
+{% endif %}

@@ -42,6 +42,31 @@ class LogLevel(StrEnum):
     DEBUG = "debug"
 
 
+class DeviceGroup(Base):
+    """A named group on a list of devices, so a user can keep together what belongs together.
+
+    Each kind of device has groups of its own: the Inputs' groups aren't the Outputs'.
+    """
+
+    __tablename__ = "device_group"
+    __table_args__ = (
+        CheckConstraint("kind IN ('input', 'output', 'function')", name="kind"),
+        Index(None, "kind", "position"),
+    )
+
+    id: Mapped[str] = mapped_column(String(ID_LENGTH), primary_key=True, default=new_id)
+    # The kind of device it groups
+    kind: Mapped[str]
+    name: Mapped[str]
+    # Order of the groups on the list
+    position: Mapped[int] = mapped_column(default=0)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+    devices: Mapped[list["Device"]] = relationship(
+        back_populates="group", passive_deletes=True, order_by="Device.position"
+    )
+
+
 class Device(Base):
     """Everything that is a module and is run or controlled by the daemon.
 
@@ -71,7 +96,9 @@ class Device(Base):
     # The user's activate switch
     enabled: Mapped[bool] = mapped_column(default=False)
     parent_id: Mapped[str | None] = mapped_column(String(ID_LENGTH), ForeignKey("device.id", ondelete="CASCADE"))
-    # Order in lists, and of Actions under their parent
+    # The group it's listed under, if any. A group that's deleted leaves its devices ungrouped.
+    group_id: Mapped[str | None] = mapped_column(String(ID_LENGTH), ForeignKey("device_group.id", ondelete="SET NULL"))
+    # Order in lists (among the devices of its group), and of Actions under their parent
     position: Mapped[int] = mapped_column(default=0)
     # Seconds between runs and before the first one, for devices that run periodically
     period: Mapped[float | None]
@@ -83,6 +110,7 @@ class Device(Base):
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
 
     parent: Mapped["Device | None"] = relationship(back_populates="actions", remote_side=[id])
+    group: Mapped["DeviceGroup | None"] = relationship(back_populates="devices")
     actions: Mapped[list["Device"]] = relationship(
         back_populates="parent", cascade="all, delete-orphan", passive_deletes=True, order_by="Device.position"
     )
@@ -300,9 +328,7 @@ class Method(Base):
 
     __tablename__ = "method"
     __table_args__ = (
-        CheckConstraint(
-            "type IN ('date', 'duration', 'daily', 'daily_sine', 'daily_bezier', 'cascade')", name="type"
-        ),
+        CheckConstraint("type IN ('date', 'duration', 'daily', 'daily_sine', 'daily_bezier', 'cascade')", name="type"),
     )
 
     id: Mapped[str] = mapped_column(String(ID_LENGTH), primary_key=True, default=new_id)
@@ -500,6 +526,8 @@ class User(Base):
     # Each follows the site's setting when not set
     language: Mapped[str | None]
     theme: Mapped[str | None]
+    # compact or comfortable: how much room the pages give each thing
+    density: Mapped[str | None]
     landing_page: Mapped[str | None]
     # The user's display units where they differ from the site's, by dimension
     unit_preferences: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
@@ -512,6 +540,55 @@ class User(Base):
     password_reset: Mapped["PasswordReset | None"] = relationship(
         back_populates="user", cascade="all, delete-orphan", passive_deletes=True
     )
+    logins: Mapped[list["Login"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan", passive_deletes=True
+    )
+    known_browsers: Mapped[list["KnownBrowser"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan", passive_deletes=True
+    )
+
+
+class Login(Base):
+    """A browser that is logged in, from the login until it logs out or the login runs out.
+
+    The browser's cookie holds a random token. Only the token's SHA-256 hash is stored, so
+    reading the database doesn't give anyone a login. Deleting the row ends the login.
+    """
+
+    __tablename__ = "login"
+    __table_args__ = (Index(None, "user_id"),)
+
+    id: Mapped[str] = mapped_column(String(ID_LENGTH), primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(String(ID_LENGTH), ForeignKey("user.id", ondelete="CASCADE"))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    # Sent with every form of this login, so another site can't submit one in the user's name
+    csrf_token: Mapped[str]
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    last_seen_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    # For the list of a user's logins: which browser, from where
+    user_agent: Mapped[str | None]
+    address: Mapped[str | None]
+
+    user: Mapped[User] = relationship(back_populates="logins")
+
+
+class KnownBrowser(Base):
+    """A browser a user has logged in from with the right password.
+
+    The browser keeps a random token in a cookie of its own, which stays when the user logs out.
+    Only the token's SHA-256 hash is stored. Wrong passwords from a browser that isn't known stop
+    more tries from browsers that aren't known. They don't keep a user out of a browser that is,
+    so nobody else can lock a user out.
+    """
+
+    __tablename__ = "known_browser"
+
+    user_id: Mapped[str] = mapped_column(String(ID_LENGTH), ForeignKey("user.id", ondelete="CASCADE"), primary_key=True)
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    last_login_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+    user: Mapped[User] = relationship(back_populates="known_browsers")
 
 
 class ApiKey(Base):

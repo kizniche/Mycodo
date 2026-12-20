@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}{{ _(kind.plural) }} · Mycodo{% endblock %}
+{% block heading %}{{ _(kind.plural) }}{% endblock %}
+{% block content %}
+{% if not daemon_running %}
+<p class="error" role="alert">{{ _("The daemon isn't running, so nothing is being measured. On the computer Mycodo runs on: sudo mycodo-admin service start") }}</p>
+{% endif %}
+{% if may_edit %}
+<div class="bar">
+  <a class="button primary" href="/{{ kind.path }}/add">{{ _("Add") }}</a>
+  {% if any_rows %}<a class="button" href="/{{ kind.path }}/arrange">{{ _("Order and groups") }}</a>{% endif %}
+</div>
+{% endif %}
+{% if any_rows %}
+<div class="card flush" data-live>
+  <table class="list">
+    <thead><tr><th>{{ _("Name") }}</th><th>{{ _("State") }}</th><th>{{ _("Newest values") }}</th><th></th></tr></thead>
+    {% for section in sections if section.group or section.rows %}
+    <tbody>
+      {% if section.group %}<tr class="group-row"><th colspan="4" scope="rowgroup">{{ section.group.name }}</th></tr>{% endif %}
+      {% for row in section.rows %}{% include "partials/device_row.html" %}{% endfor %}
+      {% if section.group and not section.rows %}<tr><td colspan="4" class="muted">{{ _("Nothing in this group.") }}</td></tr>{% endif %}
+    </tbody>
+    {% endfor %}
+  </table>
+</div>
+{% else %}
+<section class="card">
+  <p>{{ _("Nothing here yet.") }}</p>
+  {% if may_edit %}<p class="muted">{{ _("Add one from the modules Mycodo has: it's set up on its own page and measures once it's activated.") }}</p>{% endif %}
+</section>
+{% endif %}
+{% endblock %}
