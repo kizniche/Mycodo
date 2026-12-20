@@ -93,6 +93,36 @@ class Daemon:
     async def pins(self):
         return getattr(self, "pin_list", None) if self.up else None
 
+    # An Output's channels: ``channel_states`` is what the daemon says each is at, by channel ID.
+    # ``switched`` and ``held`` are what was asked; ``refuse`` is what the next one is refused with.
+
+    async def channels(self):
+        return dict(getattr(self, "channel_states", {})) if self.up else {}
+
+    async def switch(self, channel_id, state=None, amount=None, duration=None, by=""):
+        return self._channel_change("switched", channel_id, state=state, amount=amount, duration=duration, by=by)
+
+    async def hold(self, channel_id, hold, by=""):
+        return self._channel_change("held", channel_id, hold=hold, by=by)
+
+    def _channel_change(self, kind, channel_id, **asked):
+        if not self.up:
+            raise DaemonDown
+        refused = getattr(self, "refuse", None)
+        if refused is not None:
+            self.refuse = None
+            raise refused
+        self.__dict__.setdefault(kind, []).append((channel_id, asked))
+        states = self.__dict__.setdefault("channel_states", {})
+        found = dict(states.get(channel_id, {"channel": channel_id}))
+        if kind == "switched":
+            on = asked["state"] == "on" or (asked["amount"] or 0) > 0
+            found |= {"state": "on" if on else "off", "amount": asked["amount"], "by": asked["by"]}
+        else:
+            found |= {"hold": asked["hold"], "hold_by": asked["by"] if asked["hold"] else ""}
+        states[channel_id] = found
+        return found
+
     async def events(self):
         if not self.up:
             raise DaemonDown

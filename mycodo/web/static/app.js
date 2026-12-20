@@ -191,7 +191,7 @@
     if (news || document.hidden || !window.EventSource || !window.htmx) { return; }
     if (!document.querySelector("[data-live]")) { return; }
     news = new EventSource("/live/events");
-    ["status", "measurements", "log"].forEach(function (kind) {
+    ["status", "measurements", "log", "channel"].forEach(function (kind) {
       news.addEventListener(kind, function (event) {
         var device;
         try { device = JSON.parse(event.data).device; } catch (error) { return; }

@@ -175,3 +175,12 @@ table.api-fields { width: 100%; table-layout: fixed; }
 table.api-fields td { vertical-align: top; overflow-wrap: anywhere; }
 table.api-fields td:first-child { width: 10.5rem; }
 table.api-fields td:nth-child(2) { width: 9.5rem; }
+/* An Output's channels */
+.channel { padding: 10px 0; border-top: 1px solid var(--line); }
+.channel:first-of-type { border-top: 0; padding-top: 0; }
+.channel .controls { margin-top: 6px; }
+.inline-field { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.inline-field label { display: inline-flex; align-items: center; gap: 6px; margin: 0; }
+.inline-field input { width: 5.5em; }
+.good-text { color: var(--good); }
+.checks { display: flex; flex-direction: column; gap: 4px; }

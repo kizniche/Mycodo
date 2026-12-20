@@ -98,3 +98,43 @@ async def test_a_device_is_added_set_up_and_watched_from_the_pages(daemon, datab
         assert (await browser.post(path + "/delete", data={"csrf": csrf})).headers["location"] == "/inputs"
         assert daemon.devices.all("input") == []
     await line.close()
+
+
+async def test_an_output_is_switched_from_its_page_and_the_api(daemon, database, registry, write_module, tmp_path):
+    from .test_outputs import VALVES
+
+    valves = registry.add_file(write_module(VALVES, "valves.py")).cls
+    await daemon.start()
+    line = DaemonClient(tmp_path / "daemon.sock")
+    await line.close()
+    line._client = httpx.AsyncClient(transport=httpx.ASGITransport(create_api(daemon)), base_url="http://daemon")
+    config = Config(data_dir=tmp_path, run_dir=tmp_path / "run")
+    web = create_web(config, database=database, daemon=line, hasher=QUICK, registry=registry)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=web), base_url="http://mycodo.test") as browser:
+        first = {"name": "kyle", "password": "correct horse", "password_again": "correct horse"}
+        await browser.post("/setup", data=first | {"csrf": token(await browser.get("/setup"))})
+        csrf = token(await browser.get("/system"))
+        added = await browser.post("/outputs/add", data={"csrf": csrf, "module": "valves"})
+        path = added.headers["location"].split("?")[0]
+        device_id = path.rsplit("/", 1)[1]
+        assert (await browser.post(path + "/active", data={"csrf": csrf, "active": "on"})).status_code == 303
+        await eventually(
+            lambda: daemon.status_of(device_id) is not None and daemon.status_of(device_id).state == "running"
+        )
+        inlet = next(channel for channel in daemon.channel_states() if channel.number == 0)
+        # Switched from the page: the daemon's channel, and its module, are on
+        page = await browser.post(
+            f"{path}/channels/{inlet.id}/set", data={"csrf": csrf, "state": "on"}, headers={"HX-Request": "1"}
+        )
+        assert '<span class="tag running">On</span>' in page.text and "by the user kyle" in page.text
+        assert valves.hardware[0] is True and inlet.by == "the user kyle"
+        # And through the API, with what the daemon answers checked against what the API says it gives
+        users = web.state.users
+        key = users.add_api_key(users.all()[0].id, "tests")[0]
+        headers = {"Authorization": f"Bearer {key}"}
+        listed = (await browser.get("/api/v1/channels", headers=headers)).json()
+        assert {one["state"] for one in listed if one["channel"] == inlet.id} == {"on"}
+        off = await browser.post(f"/api/v1/channels/{inlet.id}/set", json={"state": "off"}, headers=headers)
+        assert off.status_code == 200 and off.json()["by"] == "the user kyle, through the API"
+        assert valves.hardware[0] is False
+    await line.close()
