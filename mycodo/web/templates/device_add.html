@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Add") }} · {{ _(kind.plural) }} · Mycodo{% endblock %}
+{% block heading %}<a href="/{{ kind.path }}">{{ _(kind.plural) }}</a> › {{ _("Add") }}{% endblock %}
+{% block content %}
+<form class="bar" method="get" action="/{{ kind.path }}/add" role="search">
+  <input type="search" name="q" value="{{ q }}" placeholder="{{ _('Search by name, maker or what it measures') }}" aria-label="{{ _('Search') }}" autofocus hx-get="/{{ kind.path }}/add" hx-trigger="input changed delay:300ms" hx-target="#modules" hx-swap="innerHTML">
+  <button type="submit">{{ _("Search") }}</button>
+</form>
+<div id="modules">{% include "partials/module_list.html" %}</div>
+{% endblock %}

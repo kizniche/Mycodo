@@ -37,6 +37,10 @@ def create_app(daemon: Daemon) -> Starlette:
             return _error(404, "The device isn't active")
         return JSONResponse(found.as_dict())
 
+    async def log(request: Request) -> Response:
+        """A device's newest log lines, the oldest first. Also for one that isn't active any more."""
+        return JSONResponse({"lines": daemon.device_log.lines(request.path_params["device_id"])})
+
     async def reload(request: Request) -> Response:
         found = await daemon.reload(request.path_params["device_id"])
         return JSONResponse({"active": found is not None, "status": found.as_dict() if found else None})
@@ -73,6 +77,7 @@ def create_app(daemon: Daemon) -> Starlette:
             Route("/status", status),
             Route("/devices", devices),
             Route("/devices/{device_id}", device),
+            Route("/devices/{device_id}/log", log),
             Route("/devices/{device_id}/reload", reload, methods=["POST"]),
             Route("/devices/{device_id}/measure", measure, methods=["POST"]),
             Route("/measurements/latest", latest),

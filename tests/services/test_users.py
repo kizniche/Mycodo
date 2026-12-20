@@ -330,3 +330,35 @@ def test_a_password_isnt_hashed_for_a_first_admin_there_cant_be(database):
     with pytest.raises(NotAllowed, match="There is a user already"):
         users.create_first_admin("mallory", "another password")
     assert hasher.hashes == hashed
+
+
+def test_only_a_few_logins_wait_for_their_turn(database, monkeypatch):
+    hasher = Watched(slow=0.4)
+    users = UserService(database, hasher=hasher)
+    users.create_first_admin("kyle", "correct horse")
+    # 30 from 30 places for 30 names, so none is over its tries: 2 are checked at a time and 4 wait.
+    # The rest are told at once, and don't hold a thread each while they wait.
+    started = time.monotonic()
+    outcomes = at_once(30, lambda number: users.log_in(f"nobody{number}", "a guess", address=f"192.0.2.{number}"))
+    assert outcomes.count("busy") >= 20 and outcomes.count("wrong") <= 10 and hasher.most <= 2
+    assert time.monotonic() - started < 5
+
+
+def test_a_wrong_login_says_whether_the_name_is_a_users_for_the_log_only(users, admin):
+    with pytest.raises(WrongLogin) as known:
+        users.log_in("kyle", "a guess")
+    with pytest.raises(WrongLogin) as unknown:
+        users.log_in("nobody", "a guess")
+    assert known.value.known_name and not unknown.value.known_name
+    # What whoever tried is told is the same
+    assert str(known.value) == str(unknown.value)
+
+
+def test_a_password_that_is_a_users_is_rehashed_whatever_the_rules_are_now(database, monkeypatch):
+    old = UserService(database, hasher=PasswordHasher(time_cost=1, memory_cost=8, parallelism=1))
+    old.create_first_admin("kyle", "correct horse")
+    # The shortest password allowed was raised since, and the hashing was made stronger
+    monkeypatch.setattr(users_module, "PASSWORD_MIN", 20)
+    newer = UserService(database, hasher=PasswordHasher(time_cost=2, memory_cost=16, parallelism=1))
+    newer.log_in("kyle", "correct horse")
+    newer.log_in("kyle", "correct horse")

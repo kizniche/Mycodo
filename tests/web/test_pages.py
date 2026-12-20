@@ -76,7 +76,7 @@ def test_a_new_installation_starts_with_creating_the_admin(client):
     short = client.post("/setup", data=form | {"password": "short", "password_again": "short"})
     assert short.status_code == 400 and "A password has at least 8 characters" in short.text
     done = client.post("/setup", data=form | {"password_again": "correct horse"})
-    assert (done.status_code, done.headers["location"]) == (303, "/system")
+    assert (done.status_code, done.headers["location"]) == (303, "/inputs")
     # The browser is logged in at once, as the Admin
     system = client.get("/system")
     assert system.status_code == 200 and ">kyle<" in system.text and "Admin" in system.text
@@ -111,7 +111,7 @@ def test_logging_in_and_out(client):
     system = client.get("/system")
     assert system.status_code == 200
     # Logged in already: the login page isn't shown again
-    assert client.get("/login").headers["location"] == "/system"
+    assert client.get("/login").headers["location"] == "/inputs"
     out = client.post("/logout", data={"csrf": token(system)})
     assert (out.status_code, out.headers["location"]) == (303, "/login")
     assert client.get("/system").status_code == 303
@@ -126,7 +126,7 @@ def test_after_a_login_the_browser_only_goes_to_a_page_of_mycodo(client, target)
     client.cookies.clear()
     page = client.get("/login", params={"next": target})
     form = {"name": "kyle", "password": "correct horse", "next": target, "csrf": token(page)}
-    assert client.post("/login", data=form).headers["location"] == "/system"
+    assert client.post("/login", data=form).headers["location"] == "/inputs"
 
 
 def test_a_form_from_somewhere_else_is_refused(client):
@@ -160,7 +160,9 @@ def test_every_page_tells_the_browser_what_it_may_do(client):
     assert client.get("/static/app.js").headers.get("cache-control") != "no-store"
     # htmx is Mycodo's own copy, served like the rest, and told not to add styles of its own to the page
     page = client.get("/system").text
-    assert '<script src="/static/vendor/htmx.min.js?v=' in page and "includeIndicatorCSS:false" in page
+    assert '<script src="/static/vendor/htmx.min.js?v=' in page and '"includeIndicatorCSS": false' in page
+    # An answer that's an error (nginx's own page while Mycodo restarts, say) is never put into a page
+    assert '"noSwap": [204, 304, "4xx", "5xx"]' in page
     assert client.get("/static/vendor/htmx.min.js").status_code == 200
     # Nothing on a page runs or is styled from inside the page itself
     page = client.get("/system").text
@@ -187,7 +189,8 @@ def test_the_system_page_and_the_daemons_state_at_the_top(client, daemon):
     down = client.get("/system")
     assert down.status_code == 200 and "sudo mycodo-admin service start" in down.text
     # The top of every page asks for it again every few seconds, with the token its forms carry
-    assert 'hx-get="/live/daemon" hx-trigger="load, every 5s"' in down.text
+    # Every five seconds while the page is looked at (app.js asks, htmx fetches)
+    assert 'hx-get="/live/daemon" hx-trigger="load, refresh" data-every="5"' in down.text
     assert f"""hx-headers:inherited='{{"X-CSRF-Token": "{token(down)}"}}'""" in down.text
     # A part of a page asked for without a login sends the whole page to the login
     client.cookies.clear()
@@ -270,8 +273,10 @@ def test_the_first_page_after_refused_logins(client, caplog):
     with caplog.at_level("WARNING", logger="mycodo.web"):
         for _ in range(5):
             assert client.post("/login", data=form).status_code == 401
-    # Guessing shows in the web server's log, with the name as it was typed and where from
-    assert caplog.messages[0] == "A login as 'kyle' from 127.0.0.1 was refused: The name or the password isn't right"
+    # Guessing shows in the web server's log, with where from. A name that isn't a user's isn't written
+    # there: it may be a password that was typed into the wrong field.
+    assert caplog.messages[0] == "A login as someone from 127.0.0.1 was refused: The name or the password isn't right"
+    assert "kyle" not in caplog.text
     # The Admin is made all the same. Logging in right away is refused, so the browser goes to the login page.
     made = client.post("/setup", data=form | {"password": "correct horse", "password_again": "correct horse"})
     assert (made.status_code, made.headers["location"]) == (303, "/login")
@@ -346,3 +351,16 @@ def test_a_daemon_that_answers_with_an_error_counts_as_not_running(tmp_path, cap
     with caplog.at_level("WARNING", logger="mycodo.web"):
         assert asyncio.run(ask()) is None
     assert caplog.messages == ["The daemon couldn't say how it's doing: The daemon answered 500"]
+
+
+def test_a_refused_login_is_logged_with_the_name_when_it_is_a_users(client, caplog):
+    set_up(client)
+    client.cookies.clear()
+    page = client.get("/login")
+    with caplog.at_level("WARNING", logger="mycodo.web"):
+        client.post("/login", data={"name": " Kyle ", "password": "a guess", "csrf": token(page)})
+        client.post("/login", data={"name": "My-Password-1", "password": "kyle", "csrf": token(page)})
+    assert caplog.messages == [
+        "A login as 'kyle' from 127.0.0.1 was refused: The name or the password isn't right",
+        "A login as someone from 127.0.0.1 was refused: The name or the password isn't right",
+    ]

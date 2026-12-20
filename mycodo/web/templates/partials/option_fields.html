@@ -1,0 +1,110 @@
+{# A field for each of a module's options, drawn from what the module declares (see mycodo/web/forms.py) #}
+{% macro redraw(f) %}{% if f.controls %} hx-post="/{{ kind.path }}/{{ device.id }}/form" hx-trigger="change" hx-target="#options" hx-swap="innerHTML" hx-include="closest form"{% endif %}{% endmacro %}
+{% macro text_value(value) %}{{ "" if value is none else value }}{% endmacro %}
+{% macro one(f) %}
+<div class="field{% if f.error %} invalid{% endif %}">
+  <input type="hidden" name="shown.{{ f.id }}" value="1">
+  {% set d = f.declared %}
+  {% if not f.editable %}
+    <span class="label">{{ f.label }}</span>
+    <code class="readonly">{{ f.value|tojson if f.value is not none else "–" }}</code>
+    <span class="help">{{ _("Your role can't change code.") if f.type == "code" else _("Can't be changed on this page yet.") }}</span>
+  {% elif f.type == "boolean" %}
+    <label class="check"><input type="checkbox" name="{{ f.name }}" value="1"{% if f.value %} checked{% endif %}{{ redraw(f) }}> {{ f.label }}</label>
+  {% elif f.type in ("select",) %}
+    <label>{{ f.label }}{% if f.required %} <span class="needed">*</span>{% endif %}
+      <select name="{{ f.name }}"{{ redraw(f) }}>
+        {% if not f.required or f.value is none %}<option value=""></option>{% endif %}
+        {% for choice in f.choices %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
+      </select>
+    </label>
+  {% elif f.type == "multi_select" %}
+    <span class="label">{{ f.label }}</span>
+    <div class="checks">
+      {% for choice in f.choices %}<label class="check"><input type="checkbox" name="{{ f.name }}" value="{{ choice.value }}"{% if choice.selected %} checked{% endif %}{{ redraw(f) }}> {{ choice.label }}</label>{% endfor %}
+    </div>
+  {% elif f.type in ("multiline_text", "code") %}
+    <label>{{ f.label }}{% if f.required %} <span class="needed">*</span>{% endif %}
+      <textarea name="{{ f.name }}" rows="{{ 10 if f.type == 'code' else 4 }}"{% if f.type == "code" %} class="code" spellcheck="false"{% endif %}>{{ text_value(f.value) }}</textarea>
+    </label>
+  {% elif f.type == "secret" %}
+    <label>{{ f.label }}{% if f.required %} <span class="needed">*</span>{% endif %}
+      <input type="password" name="{{ f.name }}" autocomplete="new-password" placeholder="{{ _('Saved. Leave empty to keep it.') if f.saved else '' }}">
+    </label>
+  {% elif f.type in ("integer", "number", "duration") %}
+    <label>{{ f.label }}{% if f.required %} <span class="needed">*</span>{% endif %}
+      <span class="with-unit"><input name="{{ f.name }}" value="{{ text_value(f.value) }}" inputmode="decimal" autocomplete="off"{{ redraw(f) }}>
+      {% if f.type == "duration" %}<span class="muted">{{ _("seconds") }}</span>{% elif d.get("unit") %}<span class="muted">{{ d.get("unit") }}</span>{% endif %}</span>
+    </label>
+  {% elif f.type == "time_of_day" %}
+    <label>{{ f.label }}<input type="time" name="{{ f.name }}" value="{{ text_value(f.value) }}" step="1"></label>
+  {% elif f.type == "date" %}
+    <label>{{ f.label }}<input type="date" name="{{ f.name }}" value="{{ text_value(f.value) }}"></label>
+  {% elif f.type == "i2c" %}
+    {% set v = f.value or {} %}
+    <span class="label">{{ f.label }}{% if f.required %} <span class="needed">*</span>{% endif %}</span>
+    <div class="parts">
+      <label>{{ _("Bus") }}
+        {% if f.buses %}
+        <select name="{{ f.name }}.bus">
+          {% if v.get("bus") is none %}<option value=""></option>{% endif %}
+          {% for bus in f.buses %}<option value="{{ bus.value }}"{% if bus.selected %} selected{% endif %}>{{ bus.label }}</option>{% endfor %}
+        </select>
+        {% else %}
+        <input name="{{ f.name }}.bus" value="{{ text_value(v.get('bus')) }}" inputmode="numeric" autocomplete="off">
+        {% endif %}
+      </label>
+      <label>{{ _("Address") }}
+        {% if f.choices %}
+        <select name="{{ f.name }}.address">
+          {% if not v.get("address") %}<option value=""></option>{% endif %}
+          {% for address in f.choices %}<option value="{{ address.value }}"{% if address.selected %} selected{% endif %}>{{ address.label }}</option>{% endfor %}
+        </select>
+        {% else %}
+        <input name="{{ f.name }}.address" value="{{ text_value(v.get('address')) }}" placeholder="0x40" autocomplete="off" autocapitalize="none">
+        {% endif %}
+      </label>
+    </div>
+    {% if not f.buses %}<span class="help">{{ _("This computer shows no I2C bus. On a Raspberry Pi, turn I2C on with raspi-config.") }}</span>{% endif %}
+  {% elif f.type == "spi" %}
+    {% set v = f.value or {} %}
+    <span class="label">{{ f.label }}</span>
+    <div class="parts">
+      <label>{{ _("Bus") }}<input name="{{ f.name }}.bus" value="{{ text_value(v.get('bus')) }}" inputmode="numeric" autocomplete="off"></label>
+      <label>{{ _("Chip select") }}<input name="{{ f.name }}.device" value="{{ text_value(v.get('device')) }}" inputmode="numeric" autocomplete="off"></label>
+    </div>
+  {% elif f.type == "uart" %}
+    {% set v = f.value or {} %}
+    <span class="label">{{ f.label }}</span>
+    <div class="parts">
+      <label>{{ _("Device") }}<input name="{{ f.name }}.device" value="{{ text_value(v.get('device')) }}" placeholder="/dev/serial0" autocomplete="off" autocapitalize="none"></label>
+      <label>{{ _("Baud rate") }}<input name="{{ f.name }}.baud" value="{{ text_value(v.get('baud')) }}" inputmode="numeric" autocomplete="off"></label>
+    </div>
+  {% elif f.type == "bluetooth" %}
+    {% set v = f.value or {} %}
+    <span class="label">{{ f.label }}</span>
+    <div class="parts">
+      <label>{{ _("Address") }}<input name="{{ f.name }}.address" value="{{ text_value(v.get('address')) }}" placeholder="AA:BB:CC:DD:EE:FF" autocomplete="off"></label>
+      <label>{{ _("Adapter") }}<input name="{{ f.name }}.adapter" value="{{ text_value(v.get('adapter')) }}" placeholder="hci0" autocomplete="off" autocapitalize="none"></label>
+    </div>
+  {% else %}
+    <label>{{ f.label }}{% if f.required %} <span class="needed">*</span>{% endif %}
+      <input name="{{ f.name }}" value="{{ text_value(f.value) }}" autocomplete="off"{% if d.get("max_length") %} maxlength="{{ d.get('max_length') }}"{% endif %}{% if f.type == "gpio_pin" %} placeholder="GPIO17" autocapitalize="none"{% endif %}{{ redraw(f) }}>
+    </label>
+  {% endif %}
+  {% if f.help and f.editable %}<span class="help">{{ f.help }}</span>{% endif %}
+  {% if f.error %}<span class="error" role="alert">{{ f.error }}</span>{% endif %}
+</div>
+{% endmacro %}
+{% set ns = namespace(section="") %}
+{% for f in fields if not f.advanced %}
+  {% if f.section and f.section != ns.section %}<h3>{{ f.section }}</h3>{% set ns.section = f.section %}{% endif %}
+  {{ one(f) }}
+{% endfor %}
+{% set advanced = fields|selectattr("advanced")|list %}
+{% if advanced %}
+<details class="advanced"{% if advanced|selectattr("error")|list %} open{% endif %}>
+  <summary>{{ _("Advanced") }}</summary>
+  {% for f in advanced %}{{ one(f) }}{% endfor %}
+</details>
+{% endif %}

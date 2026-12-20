@@ -18,6 +18,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from mycodo.db import Channel, Database, Device, DeviceKind, LogLevel, Measurement, Method, Reference, Widget
+from mycodo.db.base import utcnow
 from mycodo.hardware.i2c import SYS
 from mycodo.hardware.i2c import buses as i2c_buses
 from mycodo.hardware.i2c import identity as bus_identity
@@ -129,6 +130,7 @@ class _Unset(Enum):
 UNSET: Final = _Unset.UNSET
 
 _LIST_ITEM = re.compile(r"(.*)\.(\d+)")
+MEASUREMENT_NAME_MAX = 100
 
 
 class DeviceService:
@@ -289,6 +291,50 @@ class DeviceService:
                     raise Incomplete(missing)
             session.flush()
             return self._info(device, secrets=False)
+
+    def update_measurement(
+        self,
+        measurement_id: str,
+        *,
+        name: str | _Unset = UNSET,
+        enabled: bool | _Unset = UNSET,
+        display_unit: str | None | _Unset = UNSET,
+    ) -> DeviceInfo:
+        """Change what's given of a measurement: its name, whether it's recorded, and the unit it's shown in.
+
+        Returns its device. ``display_unit`` None is the user's unit preference.
+        """
+        with self._database.write() as session:
+            measurement = session.get(Measurement, measurement_id)
+            if measurement is None:
+                raise NotFound("There's no such measurement")
+            if not isinstance(name, _Unset):
+                if len(name.strip()) > MEASUREMENT_NAME_MAX:
+                    raise ServiceError(f"A measurement's name has at most {MEASUREMENT_NAME_MAX} characters")
+                measurement.name = name.strip()
+            if not isinstance(enabled, _Unset):
+                if not isinstance(enabled, bool):
+                    raise ServiceError("A measurement is recorded or not: enabled is true or false")
+                measurement.enabled = enabled
+            if not isinstance(display_unit, _Unset):
+                stored_in = self._storage_unit(measurement.kind, measurement.source_unit)
+                if display_unit is not None and display_unit not in self.display_units(measurement.kind, stored_in):
+                    raise ServiceError(f"Values stored in {stored_in} can't be shown in {display_unit}")
+                measurement.display_unit = display_unit
+            # The daemon notices a device by when it was changed
+            measurement.device.updated_at = utcnow()
+            session.flush()
+            return self._info(measurement.device, secrets=False)
+
+    def display_units(self, kind: str, stored_in: str) -> list[str]:
+        """The units a measurement of a kind can be shown in: the ones its stored values convert to."""
+        units = self._registry.units
+        try:
+            listed = units.kind(kind).units
+        except UnitError:
+            listed = ()
+        found = [unit for unit in listed if unit == stored_in or units.convertible(stored_in, unit)]
+        return found if stored_in in found else [stored_in, *found]
 
     def used_by(self, device_id: str) -> list[Use]:
         """Every option of another device, a widget or a method that uses this device, its channels or measurements."""

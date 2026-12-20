@@ -62,8 +62,9 @@ StateDirectory=mycodo
 StateDirectoryMode=0750
 CacheDirectory=mycodo
 UMask=0027
-# More than it needs by a wide margin. Past it, the web server is the one that's stopped and
-# started again, not the daemon or InfluxDB.
+# More than it needs by a wide margin. Where the system counts memory by service, the web server
+# is the one that's stopped and started again past this, not the daemon or InfluxDB. Raspberry Pi
+# OS doesn't count it unless that's turned on (cgroup_enable=memory), and then this does nothing.
 MemoryMax=512M
 # The web server can't become root, and can't write outside its own folders
 NoNewPrivileges=yes

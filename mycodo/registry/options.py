@@ -371,6 +371,11 @@ def _shown(option: Mapping[str, Any], options: Sequence[Mapping[str, Any]], valu
         option = other
 
 
+def shown_options(options: Sequence[Mapping[str, Any]], values: Mapping[str, Any]) -> set[str]:
+    """The IDs of the options a form shows for these values: the ones whose show_if holds."""
+    return {option["id"] for option in options if _shown(option, options, values)}
+
+
 def _walk(
     options: Sequence[Mapping[str, Any]], values: Mapping[str, Any], prefix: str = "", shown: bool = True
 ) -> Iterator[tuple[str, Mapping[str, Any], Any, bool]]:

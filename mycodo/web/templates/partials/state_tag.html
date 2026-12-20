@@ -1,0 +1,3 @@
+{%- set labels = {"inactive": _("Inactive"), "starting": _("Starting"), "running": _("Running"), "error": _("Error"), "stopped": _("Stopped"), "unknown": _("Not running")} -%}
+<span class="tag {{ row.state }}">{{ labels.get(row.state, row.state) }}</span>
+{%- if row.state == "unknown" %} <span class="muted small">{{ _("the daemon hasn't started it") }}</span>{% endif -%}

@@ -66,6 +66,14 @@ class DaemonClient:
             return None
         return found
 
+    async def log(self, device_id: str) -> list[dict[str, str]]:
+        """A device's newest log lines, the oldest first. Empty when the daemon isn't running."""
+        try:
+            found: dict[str, list[dict[str, str]]] = await self._get(f"/devices/{device_id}/log")
+        except (DaemonDown, DaemonRefused):
+            return []
+        return found.get("lines", [])
+
     async def latest(self, measurement_ids: list[str]) -> dict[str, dict[str, Any]]:
         """The newest value of each measurement that has one, by measurement ID."""
         if not measurement_ids:

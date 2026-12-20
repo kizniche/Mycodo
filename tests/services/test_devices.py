@@ -54,9 +54,7 @@ def test_a_new_device_has_what_its_module_declares(devices):
         "city": None,
     }
     assert [(channel.number, channel.name) for channel in sensor.channels] == [(0, ""), (1, ""), (2, "")]
-    assert [
-        (m.channel, m.kind, m.source_unit, m.storage_unit, m.name, m.enabled) for m in sensor.measurements
-    ] == [
+    assert [(m.channel, m.kind, m.source_unit, m.storage_unit, m.name, m.enabled) for m in sensor.measurements] == [
         (0, "temperature", "fahrenheit", "celsius", "", True),
         (1, "humidity", "percent", "percent", "Air humidity", True),
         (2, "dewpoint", "celsius", "celsius", "", False),
@@ -386,7 +384,7 @@ def test_options_saved_by_an_older_module_are_converted_at_start(database, devic
     assert set(devices.upgrade_options()) == {broken_id}
 
 
-LISTENER = '''
+LISTENER = """
 from mycodo.module import Input
 
 MODULE = {
@@ -414,15 +412,18 @@ MODULE = {
 class Listener(Input):
     def listen(self):
         pass
-'''
+"""
 
 # The same, with a check that forgets options can be unset
-CARELESS = LISTENER.replace("test_listener", "test_careless") + '''
+CARELESS = (
+    LISTENER.replace("test_listener", "test_careless")
+    + """
     @classmethod
     def validate(cls, options):
         if options.low >= options.high:
             raise ValueError("low has to be below high")
-'''
+"""
+)
 
 
 @pytest.fixture
@@ -596,3 +597,28 @@ def test_an_option_the_module_no_longer_has_doesnt_hold_up_activating(database, 
     # What's reported and what activating checks agree
     assert devices.get(listener.id).options_valid is True
     assert devices.update(listener.id, enabled=True).enabled is True
+
+
+def test_a_measurement_is_named_turned_off_and_shown_in_another_unit(devices, chamber):
+    sensor, _, _ = chamber
+    temperature = sensor.measurements[0]
+    assert devices.display_units("temperature", "celsius")[:3] == ["celsius", "fahrenheit", "kelvin"]
+    changed = devices.update_measurement(temperature.id, name=" Air ", enabled=False, display_unit="fahrenheit")
+    now = changed.measurements[0]
+    assert (now.name, now.enabled, now.display_unit, now.storage_unit) == ("Air", False, "fahrenheit", "celsius")
+    # The daemon notices a device by when it was changed
+    assert changed.updated_at >= sensor.updated_at and changed.id == sensor.id
+    # What isn't given stays, and no unit is the user's own preference again
+    again = devices.update_measurement(temperature.id, display_unit=None).measurements[0]
+    assert (again.name, again.enabled, again.display_unit) == ("Air", False, None)
+    with pytest.raises(ServiceError, match="Values stored in celsius can't be shown in percent"):
+        devices.update_measurement(temperature.id, display_unit="percent")
+    with pytest.raises(ServiceError, match="can't be shown in no_such_unit"):
+        devices.update_measurement(temperature.id, display_unit="no_such_unit")
+    with pytest.raises(ServiceError, match="A measurement's name has at most 100 characters"):
+        devices.update_measurement(temperature.id, name="x" * 101)
+    with pytest.raises(ServiceError, match="enabled is true or false"):
+        devices.update_measurement(temperature.id, enabled="yes")
+    with pytest.raises(NotFound, match="There's no such measurement"):
+        devices.update_measurement("no-such-id", name="Air")
+    assert devices.get(sensor.id).measurements[0].name == "Air"

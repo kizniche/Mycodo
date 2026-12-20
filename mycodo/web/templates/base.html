@@ -4,8 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Mycodo{% endblock %}</title>
-  {# htmx keeps parts of a page up to date. Its own styles would be inline, which the pages don't allow. #}
-  <meta name="htmx-config" content="includeIndicatorCSS:false">
+  {# htmx keeps parts of a page up to date. Its own styles would be inline, which the pages don't allow.
+     An answer that's an error is never put into a page: what was there stays until the next good one. #}
+  <meta name="htmx-config" content='{"includeIndicatorCSS": false, "noSwap": [204, 304, "4xx", "5xx"]}'>
   <link rel="stylesheet" href="/static/app.css?v={{ version }}">
   <script src="/static/vendor/htmx.min.js?v={{ version }}" defer></script>
   <script src="/static/app.js?v={{ version }}" defer></script>
@@ -30,7 +31,7 @@
       <div class="top-right">
         {# A link to the System page for those whose role may open it #}
         {% set daemon_tag = "a" if user.may("view_settings") else "span" %}
-        <{{ daemon_tag }} class="daemon"{% if daemon_tag == "a" %} href="/system"{% endif %} hx-get="/live/daemon" hx-trigger="load, every 5s" hx-swap="innerHTML">{% include "partials/daemon.html" %}</{{ daemon_tag }}>
+        <{{ daemon_tag }} class="daemon"{% if daemon_tag == "a" %} href="/system"{% endif %} hx-get="/live/daemon" hx-trigger="load, refresh" data-every="5" hx-swap="innerHTML">{% include "partials/daemon.html" %}</{{ daemon_tag }}>
         <details class="user-menu">
           <summary>{{ icon("user") }}<span>{{ user.name }}</span></summary>
           <div class="user-panel">

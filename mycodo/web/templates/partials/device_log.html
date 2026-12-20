@@ -1,0 +1,9 @@
+{% if lines %}
+<div class="log">
+  {% for line in lines|reverse %}
+  <div class="line {{ line.level }}"><time datetime="{{ line.time }}">{{ line.time|clock }}</time> <span class="level">{{ line.level }}</span> {{ line.message }}</div>
+  {% endfor %}
+</div>
+{% else %}
+<p class="muted">{{ _("No lines since the daemon started.") }}</p>
+{% endif %}

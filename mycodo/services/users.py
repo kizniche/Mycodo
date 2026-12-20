@@ -39,8 +39,10 @@ NAME_MAX = 64
 # Passwords hashed at the same time. Each takes tens of megabytes for a moment, which is what makes
 # guessing costly: without a limit, many logins at once would take all the memory a Raspberry Pi has.
 HASHES_AT_ONCE = 2
-# Seconds a login waits for its turn before it's told to come back
+# Seconds a login waits for its turn before it's told to come back, and how many wait at most:
+# each one that waits holds one of the threads the pages are served from
 HASH_WAIT = 10.0
+HASHES_WAITING = 4
 THEMES = ("light", "dark")
 DENSITIES = ("compact", "comfortable")
 _NAME = re.compile(r"[a-z0-9][a-z0-9._-]{1,63}")
@@ -48,10 +50,12 @@ _EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 
 
 class WrongLogin(ServiceError):
-    """The name or the password isn't right. Which of the two isn't said."""
+    """The name or the password isn't right. Which of the two isn't said to whoever tried."""
 
-    def __init__(self) -> None:
+    def __init__(self, known_name: bool = False) -> None:
         super().__init__("The name or the password isn't right")
+        # For the log only: a name that isn't a user's may be a password typed into the wrong field
+        self.known_name = known_name
 
 
 class TooBusy(ServiceError):
@@ -188,6 +192,7 @@ class UserService:
         self._lifetime = login_lifetime
         self._tries = _Tries(TRIES, TRIES_WITHIN)
         self._hashing = threading.BoundedSemaphore(HASHES_AT_ONCE)
+        self._waiting, self._waiting_lock = 0, threading.Lock()
         # Checked against when a name isn't known, so a wrong name takes as long as a wrong password
         self._no_user = self._hasher.hash(secrets.token_urlsafe(16))
 
@@ -311,10 +316,10 @@ class UserService:
         # A password longer than any that can be set isn't hashed: it can't be right, and hashing costs
         right = len(password) <= PASSWORD_MAX and self._right(hashed, password)
         if user is None or not right:
-            raise WrongLogin
+            raise WrongLogin(known_name=user is not None)
         self._tries.right(name_key, others)
         # Hashed with settings from an older version: brought up to date while the password is at hand
-        newer = self._hashed(password) if self._hasher.check_needs_rehash(hashed) else None
+        newer = self._hashed(password, check=False) if self._hasher.check_needs_rehash(hashed) else None
         token = secrets.token_urlsafe(32)
         now = utcnow()
         with self._database.write() as session:
@@ -432,15 +437,29 @@ class UserService:
             except (VerificationError, InvalidHashError):
                 return False
 
-    def _hashed(self, password: str) -> str:
-        """A password's hash, to store. Made before the database is written to, not while it's held."""
-        _check_password(password)
+    def _hashed(self, password: str, check: bool = True) -> str:
+        """A password's hash, to store. Made before the database is written to, not while it's held.
+
+        :param check: False for a password that is a user's already, whatever the rules for a new one are now
+        """
+        if check:
+            _check_password(password)
         with self._a_few_at_once():
             return self._hasher.hash(password)
 
     @contextlib.contextmanager
     def _a_few_at_once(self) -> Iterator[None]:
-        if not self._hashing.acquire(timeout=HASH_WAIT):
+        with self._waiting_lock:
+            if self._waiting >= HASHES_WAITING:
+                # Enough are waiting already: told at once, and not held
+                raise TooBusy
+            self._waiting += 1
+        try:
+            got = self._hashing.acquire(timeout=HASH_WAIT)
+        finally:
+            with self._waiting_lock:
+                self._waiting -= 1
+        if not got:
             raise TooBusy
         try:
             yield

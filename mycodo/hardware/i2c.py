@@ -102,6 +102,40 @@ def identity(bus: int, sys: Path = SYS) -> str | None:
     return "/".join(stable)
 
 
+def what(bus: int, sys: Path = SYS) -> str:
+    """A bus in words a person can pick it by, beside its number. Empty when there are none.
+
+    For a page only: nothing is matched against this, so its wording can change.
+    """
+    found = identity(bus, sys)
+    if found is None:
+        return ""
+    chip = re.search(r"/multiplexer ([0-9a-f]+) channel (\S+)$", found)
+    if chip:
+        return f"channel {chip.group(2)} of the multiplexer at 0x{chip.group(1)[-2:]}"
+    channel = re.search(r"/channel (\S+)$", found)
+    if channel:
+        return f"channel {channel.group(1)} of a bus the board switches"
+    parts = found.split("/")
+    if any(re.fullmatch(r"usb\d+", part) for part in parts):
+        return "a USB adapter"
+    entry = sys / "bus/i2c/devices" / f"i2c-{bus}"
+    driver, made_for = "", ""
+    with contextlib.suppress(OSError):
+        # The bus is a folder in its device's folder, which links to the driver that runs it
+        driver = os.path.basename(os.readlink(entry.resolve().parent / "driver"))
+    with contextlib.suppress(OSError):
+        made_for = (entry / "of_node" / "compatible").read_bytes().decode("ascii", "replace")
+    if driver == "i2c-gpio":
+        return "software I2C on GPIO pins"
+    if "hdmi" in made_for:
+        return "an HDMI port's own bus, not for sensors"
+    if re.fullmatch(r"platform/soc/[0-9a-f]*804000\.i2c", found):
+        # The Raspberry Pi's I2C bus for sensors, on every model up to the 4
+        return "pins 3 and 5 of the 40-pin header"
+    return "on the board" if parts[0] == "platform" else ""
+
+
 class Transport(Protocol):
     """One open bus: what actually moves the bytes."""
 

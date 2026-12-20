@@ -32,8 +32,11 @@ from starlette.exceptions import HTTPException
 from mycodo import __version__
 from mycodo.config import Config
 from mycodo.db import Database, Permission, current_revision, upgrade
-from mycodo.services import LoginInfo, ServiceError, UserInfo, UserService
+from mycodo.registry import Registry
+from mycodo.services import DeviceService, LoginInfo, ServiceError, UserInfo, UserService
 from mycodo.services.users import DENSITIES, NAME_MAX, THEMES
+from mycodo.units import load_units
+from mycodo.web import devices as device_pages
 from mycodo.web.daemon import DaemonClient
 
 logger = logging.getLogger("mycodo.web")
@@ -58,6 +61,7 @@ SECURITY_HEADERS = {
 
 # The side menu. Each page says which permission it needs; None means every user who's logged in.
 MENU: list[dict[str, Any]] = [
+    {"id": "inputs", "label": "Inputs", "href": "/inputs", "icon": "chip", "needs": Permission.VIEW_SETTINGS},
     {"id": "system", "label": "System", "href": "/system", "icon": "gauge", "needs": Permission.VIEW_SETTINGS},
 ]
 
@@ -80,12 +84,14 @@ def create_app(
     database: Database | None = None,
     daemon: DaemonClient | None = None,
     hasher: PasswordHasher | None = None,
+    registry: Registry | None = None,
 ) -> FastAPI:
     """The web interface of an installation.
 
     :param database: the settings database, when it's open already (the tests')
     :param daemon: the line to the daemon, when not the installation's own socket
     :param hasher: how passwords are hashed. The tests give a quick one.
+    :param registry: the modules, when not the ones that come with Mycodo and the installation's own
     """
     if database is None:
         database = Database(config.database)
@@ -93,11 +99,19 @@ def create_app(
             # Whichever of the daemon and the web server starts first on a new installation
             upgrade(database)
     users = UserService(database, hasher=hasher)
+    if registry is None:
+        with database.read() as session:
+            units = load_units(session)
+        # Loaded once, as the daemon loads them: the pages read what each module declares
+        registry = Registry.with_builtin(units, custom=config.custom_modules)
+        for where, problems in registry.problems.items():
+            logger.warning("A module can't be used: %s: %s", where, "; ".join(str(one) for one in problems))
     daemon = daemon or DaemonClient(config.daemon_socket)
     templates = Jinja2Templates(directory=HERE / "templates")
     templates.env.add_extension("jinja2.ext.i18n")
     # English only for now: the texts are marked, so translations can be added without touching the pages
     templates.env.install_null_translations(newstyle=True)  # type: ignore[attr-defined]
+    templates.env.filters["clock"] = device_pages.clock
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -295,8 +309,10 @@ def create_app(
         try:
             token, login = users.log_in(name, password, request.headers.get("User-Agent"), _address(request))
         except ServiceError as error:
-            # In the web server's log, where guessing shows. The name is whatever was typed: cut, and quoted.
-            logger.warning("A login as %r from %s was refused: %s", name[:NAME_MAX], _address(request), error)
+            # In the web server's log, where guessing shows. A name that isn't a user's isn't written
+            # there: it may be a password typed into the wrong field.
+            who = repr(name.strip().lower()[:NAME_MAX]) if getattr(error, "known_name", False) else "someone"
+            logger.warning("A login as %s from %s was refused: %s", who, _address(request), error)
             # Wrong, or too many tries: said on the form, with the name kept and the password not
             kept = _safe(next, None, "")
             return _form_page(request, "login.html", 401, next=kept, name=name[:NAME_MAX], error=str(error))
@@ -360,13 +376,25 @@ def create_app(
         login = await run_in_threadpool(_logged_in, request)
         return _page(request, "partials/daemon.html", login, daemon=await daemon.status())
 
+    device_pages.add_pages(
+        app,
+        device_pages.Site(
+            page=_page,
+            logged_in=_logged_in,
+            checked=_checked,
+            refused=Refused,
+            daemon=daemon,
+            devices=DeviceService(database, registry),
+            registry=registry,
+        ),
+    )
     return app
 
 
 def _landing(user: UserInfo | None) -> str:
     """The first page after a login: one the user's role may open."""
     if user is None or user.may(Permission.VIEW_SETTINGS):
-        return "/system"
+        return "/inputs"
     # No page of its own yet: the start says so
     return "/"
 

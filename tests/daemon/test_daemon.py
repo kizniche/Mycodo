@@ -243,9 +243,10 @@ async def test_the_server_stops_while_a_page_is_following_the_events(daemon, dev
     seen = []
 
     async def follow():
-        async with httpx.AsyncClient(timeout=None) as client, client.stream(
-            "GET", f"http://127.0.0.1:{port}/events"
-        ) as events:
+        async with (
+            httpx.AsyncClient(timeout=None) as client,
+            client.stream("GET", f"http://127.0.0.1:{port}/events") as events,
+        ):
             async for line in events.aiter_lines():
                 seen.append(line)
 
@@ -557,3 +558,65 @@ async def test_the_real_daemon_measures_answers_on_its_socket_and_stops_cleanly(
     # What InfluxDB didn't take is saved for the next start
     saved = config.pending_measurements.read_text(encoding="utf-8").splitlines()
     assert len(saved) >= 3 and json.loads(saved[0])[0] in {m.id for m in cpu.measurements}
+
+
+async def test_each_devices_newest_log_lines_are_kept_for_its_page(daemon, devices):
+    import logging
+    import threading
+
+    from mycodo.daemon.devicelog import LINES
+
+    probe = active(devices)
+    other = devices.add("input", "probe")
+    events = daemon.subscribe()
+    await daemon.start()
+    log = logging.getLogger(f"mycodo.device.{probe.id}")
+    # From a module's own thread, as most lines are
+    thread = threading.Thread(target=lambda: log.warning("No answer from %s", "0x76"))
+    thread.start()
+    thread.join()
+    # A device that isn't active has lines too: why it couldn't be started, say
+    logging.getLogger(f"mycodo.device.{other.id}").warning("Another device's line")
+    (line,) = daemon.device_log.lines(probe.id)
+    assert (line["level"], line["message"]) == ("warning", "No answer from 0x76")
+    assert datetime.fromisoformat(line["time"]).tzinfo is not None
+    # Listeners hear of it, so a page can ask for the lines again
+    heard = None
+    while heard is None or heard["type"] != "log" or heard["device"] != probe.id:
+        heard = await asyncio.wait_for(events.get(), 10)
+    assert (heard["level"], heard["message"]) == ("warning", "No answer from 0x76")
+    daemon.unsubscribe(events)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(create_app(daemon)), base_url="http://daemon") as api:
+        assert (await api.get(f"/devices/{probe.id}/log")).json() == {"lines": [line]}
+        assert (await api.get(f"/devices/{other.id}/log")).json()["lines"][0]["message"] == "Another device's line"
+        assert (await api.get("/devices/no-such-device/log")).json() == {"lines": []}
+    # Only the newest are kept
+    for number in range(LINES + 50):
+        log.info("Line %s", number)
+    kept = daemon.device_log.lines(probe.id)
+    assert len(kept) == LINES and kept[0]["message"] == "Line 50" and kept[-1]["message"] == f"Line {LINES + 49}"
+    # A stopped daemon keeps no more
+    await daemon.stop()
+    log.warning("After the daemon stopped")
+    assert daemon.device_log.lines(probe.id)[-1]["message"] == f"Line {LINES + 49}"
+
+
+def test_lines_are_kept_for_the_devices_heard_from_last():
+    import logging
+
+    from mycodo.daemon import devicelog
+
+    kept = devicelog.DeviceLog()
+    logger = logging.getLogger("mycodo.device.test-many")
+    logger.propagate = False
+
+    def line(device, message):
+        kept.handle(logging.LogRecord(f"mycodo.device.{device}", logging.INFO, __file__, 1, message, (), None))
+
+    for number in range(devicelog.DEVICES):
+        line(f"device-{number}", "first")
+    # The first device speaks again, then a new one appears: the one quiet the longest makes room
+    line("device-0", "second")
+    line("one-more", "first")
+    assert [one["message"] for one in kept.lines("device-0")] == ["first", "second"]
+    assert kept.lines("device-1") == [] and len(kept.lines("one-more")) == 1

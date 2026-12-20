@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Delete") }} · {{ device.name }} · Mycodo{% endblock %}
+{% block heading %}<a href="/{{ kind.path }}">{{ _(kind.plural) }}</a> › <a href="/{{ kind.path }}/{{ device.id }}">{{ device.name }}</a> › {{ _("Delete") }}{% endblock %}
+{% block content %}
+<form class="card" method="post" action="/{{ kind.path }}/{{ device.id }}/delete">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <h2>{{ _("Delete %(name)s?", name=device.name) }}</h2>
+  <p>{{ _("Its settings go, and it stops measuring. What it has measured so far stays stored.") }}</p>
+  {% if uses %}
+  <input type="hidden" name="clear" value="1">
+  <p class="error" role="alert">{{ _("It's used by these, which lose it. One that can't run without it is deactivated:") }}</p>
+  <ul>{% for use in uses %}<li>{{ use.owner_name }} <span class="muted">({{ use.option }})</span></li>{% endfor %}</ul>
+  {% endif %}
+  <div class="bar">
+    <button type="submit" class="danger">{{ _("Delete, and empty those options") if uses else _("Delete") }}</button>
+    <a class="button" href="/{{ kind.path }}/{{ device.id }}">{{ _("Keep it") }}</a>
+  </div>
+</form>
+{% endblock %}
