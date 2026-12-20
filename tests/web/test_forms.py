@@ -209,3 +209,66 @@ def test_a_bus_that_is_gone_isnt_taken_for_whatever_has_its_number_now(tmp_path)
     # Choosing bus 12 is asking for what has that number now
     sent = FormData([("shown.i2c", "1"), ("option.i2c.bus", "12"), ("option.i2c.address", "0x40")])
     assert forms.read(option, sent, {"i2c": saved}) == {"i2c": {"bus": 12, "address": "0x40"}}
+
+
+PINS = {
+    "board": {"id": "raspberry_pi_cm4", "name": "Raspberry Pi Compute Module 4", "tested": True},
+    "pins": [
+        {"name": "GPIO0", "header": 27, "also": "ID EEPROM of a HAT", "reserved": True, "holder": "the system (i2c)"},
+        {"name": "GPIO2", "header": 3, "also": "I2C1 SDA", "holder": "the system (i2c-gpio)", "device_id": None},
+        {"name": "GPIO17", "header": 11, "also": "", "holder": "Heater", "device_id": "id-heater"},
+        {"name": "GPIO18", "header": 12, "also": "I2S clock", "holder": "", "pwm": "hardware"},
+        {"name": "GPIO26", "header": 37, "also": "", "holder": "", "pwm": "software"},
+        {"name": "GPIO27", "header": 13, "also": "", "holder": "", "pwm": None},
+    ],
+}
+
+
+def test_a_pin_is_chosen_from_the_boards_with_who_has_each():
+    options = [{"id": "pin", "type": "gpio_pin", "label": "Pin"}, {"id": "fan", "type": "gpio_pin", "can": "pwm"}]
+    pin, fan = forms.fields(options, {"pin": "gpio27"}, pins=PINS, device_id="id-fan")
+    # The pins a HAT's ID chip is on aren't offered. The rest say where they are and who has them.
+    assert [(choice.value, choice.label, choice.selected) for choice in pin.choices] == [
+        ("GPIO2", "GPIO2 · pin 3 · I2C1 SDA · used by the system (i2c-gpio)", False),
+        ("GPIO17", "GPIO17 · pin 11 · used by Heater", False),
+        ("GPIO18", "GPIO18 · pin 12 · I2S clock", False),
+        ("GPIO26", "GPIO26 · pin 37", False),
+        ("GPIO27", "GPIO27 · pin 13", True),
+    ]
+    assert pin.note == ""
+    # An option that wants PWM says which pins have it now
+    assert [choice.label for choice in fan.choices][2:] == [
+        "GPIO18 · pin 12 · I2S clock · hardware PWM",
+        "GPIO26 · pin 37 · software PWM",
+        "GPIO27 · pin 13 · PWM not set up",
+    ]
+    assert not any(choice.selected for choice in fan.choices)
+    # The pin the device itself has isn't one that's taken
+    (own,) = forms.fields(options[:1], {"pin": "GPIO17"}, pins=PINS, device_id="id-heater")
+    assert [(choice.label, choice.selected) for choice in own.choices][1] == ("GPIO17 · pin 11", True)
+    # A pin saved for another board stays until another is chosen
+    (other,) = forms.fields(options[:1], {"pin": "PA7"}, pins=PINS)
+    assert (other.choices[0].value, other.choices[0].label, other.choices[0].selected) == (
+        "PA7",
+        "PA7 · not a pin of this board",
+        True,
+    )
+    # Without the daemon's list a pin is typed, as before
+    (typed,) = forms.fields(options[:1], {"pin": "GPIO17"})
+    assert typed.choices == [] and typed.value == "GPIO17"
+    assert forms.fields(options[:1], {}, pins={"board": {}, "pins": []})[0].choices == []
+
+
+def test_a_board_mycodo_wasnt_run_on_or_doesnt_know_says_so():
+    options = [{"id": "pin", "type": "gpio_pin"}]
+    untried = PINS | {"board": {"id": "raspberry_pi_5", "name": "Raspberry Pi 5", "tested": False}}
+    assert forms.fields(options, {}, pins=untried)[0].note == (
+        "Raspberry Pi 5: written from its documentation, and not tried on one yet."
+    )
+    unknown = {
+        "board": {"id": "generic", "name": "This system", "tested": False},
+        "pins": [{"name": "gpio-a:3", "header": None, "also": "", "holder": ""}],
+    }
+    (pin,) = forms.fields(options, {}, pins=unknown)
+    assert [choice.label for choice in pin.choices] == ["gpio-a:3"]
+    assert pin.note == "Mycodo has no description of this board: these are the lines as the system names them."

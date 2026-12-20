@@ -17,8 +17,10 @@ from typing import Any
 
 from sqlalchemy import delete, select
 
+from mycodo.boards import choose
 from mycodo.db import Database, DeviceState
 from mycodo.expressions import Expression, ExpressionError
+from mycodo.hardware.gpio import InputPin, OutputPin, Pins, PwmPin
 from mycodo.hardware.i2c import Buses, Device
 from mycodo.measurements import Function, MeasurementStore, MeasurementWriter, Point, StoreError
 from mycodo.module import ModuleError
@@ -74,9 +76,7 @@ class SavedState(MutableMapping[str, Any]):
         if key not in self._values:
             raise KeyError(key)
         with self._database.write() as session:
-            session.execute(
-                delete(DeviceState).where(DeviceState.device_id == self._device_id, DeviceState.key == key)
-            )
+            session.execute(delete(DeviceState).where(DeviceState.device_id == self._device_id, DeviceState.key == key))
         del self._values[key]
 
     def __iter__(self) -> Iterator[str]:
@@ -87,7 +87,7 @@ class SavedState(MutableMapping[str, Any]):
 
 
 class DeviceBus:
-    """The buses of one device, from its options."""
+    """The buses and pins of one device, from its options."""
 
     def __init__(
         self,
@@ -95,11 +95,19 @@ class DeviceBus:
         system: Buses,
         log: logging.Logger | logging.LoggerAdapter[logging.Logger],
         on_the_loop: Callable[[], bool],
+        pins: Pins | None = None,
+        owner: tuple[str, str] = ("", "a device"),
     ) -> None:
+        """
+        :param pins: the system's pins, shared by every device
+        :param owner: the device's ID and what it's called: whoever asks for one of its pins is told
+        """
         self._options = options
         self._system, self._log = system, log
         self._on_the_loop = on_the_loop
         self._devices: dict[tuple[int, int, str | None], Device] = {}
+        self._pins, self._owner = pins, owner
+        self._held: list[InputPin | OutputPin | PwmPin] = []
 
     def i2c(self, option: Any = None) -> Device:
         if self._on_the_loop():
@@ -121,11 +129,52 @@ class DeviceBus:
         self._devices[key].find()
         return self._devices[key]
 
+    def output_pin(self, option: Any = None, active_low: bool = False, on: bool = False) -> OutputPin:
+        pin = self._system_pins().output(self._pin_name(option), self._owner, active_low=active_low, on=on)
+        self._held.append(pin)
+        return pin
+
+    def input_pin(
+        self, option: Any = None, pull: str | None = None, debounce: float | None = None, active_low: bool = False
+    ) -> InputPin:
+        pin = self._system_pins().input(
+            self._pin_name(option), self._owner, pull=pull, debounce=debounce, active_low=active_low
+        )
+        self._held.append(pin)
+        return pin
+
+    def pwm(self, option: Any = None) -> PwmPin:
+        pin = self._system_pins().pwm(self._pin_name(option), self._owner)
+        self._held.append(pin)
+        return pin
+
+    def _system_pins(self) -> Pins:
+        if self._pins is None:
+            self._pins = Pins(choose(None))
+        return self._pins
+
+    def _pin_name(self, option: Any) -> str:
+        value = option if option is not None else getattr(self._options, "pin", None)
+        if not value or not isinstance(value, str):
+            raise ModuleError(
+                "A pin needs an option of type gpio_pin with a pin chosen: the one with the id pin, or the "
+                "one that's given"
+            )
+        return value
+
     def close(self) -> None:
         """The device has stopped: what its module still holds can't be used any more."""
         for device in self._devices.values():
             device.close()
         self._devices = {}
+        for pin in self._held:
+            try:
+                pin.close()
+            except Exception as error:
+                self._log.warning("Letting go of %s: %s", pin.name, error)
+        self._held = []
+        if self._pins is not None:
+            self._pins.release(self._owner[0])
 
     def _moved(self, asked: int, now: int, path: str) -> None:
         self._log.warning("I2C bus %s has the number %s now (%s): using it", asked, now, path)
@@ -176,6 +225,7 @@ class DeviceContext:
         loop: asyncio.AbstractEventLoop,
         on_stored: Callable[[list[Point]], None] | None = None,
         buses: Buses | None = None,
+        pins: Pins | None = None,
     ) -> None:
         """
         :param device: the device with its passwords and keys, as the service gives it with ``secrets=True``
@@ -202,7 +252,9 @@ class DeviceContext:
         self.outputs = NoOutputs()
         self.units = units
         self._loop = loop
-        self.bus = DeviceBus(self.options, buses or Buses(), self.log, self._on_the_loop)
+        self.bus = DeviceBus(
+            self.options, buses or Buses(), self.log, self._on_the_loop, pins, (device.id, device.name)
+        )
         self._writer = writer
         self._store = store
         self._stop = threading.Event()

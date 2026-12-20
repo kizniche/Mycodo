@@ -32,6 +32,29 @@ class NoAnswer(I2CError):
     """
 
 
+class PinError(ModuleError):
+    """A pin couldn't be used, with what to check."""
+
+
+class NoSuchPin(PinError):
+    """The board has no pin of that name."""
+
+
+class PinInUse(PinError):
+    """Another device, the system or another program has the pin."""
+
+
+class PwmNotSetUp(PinError):
+    """The kernel has no PWM for the pin: the firmware's config.txt needs a line, and a restart."""
+
+    def __init__(self, pin: str, line: str) -> None:
+        super().__init__(
+            f"PWM isn't set up for {pin}. Run: sudo mycodo-admin hardware pwm {pin} (it adds the line "
+            f"{line} to the firmware's config.txt), then restart the system"
+        )
+        self.pin, self.line = pin, line
+
+
 class I2C(Protocol):
     """One device on an I2C bus."""
 
@@ -65,8 +88,42 @@ class I2C(Protocol):
         """
 
 
+class OutputPin(Protocol):
+    """A pin a module switches."""
+
+    def on(self) -> None: ...
+
+    def off(self) -> None: ...
+
+    def set(self, on: bool) -> None: ...
+
+    @property
+    def value(self) -> bool:
+        """Whether it's on, as the pin itself says."""
+
+
+class InputPin(Protocol):
+    """A pin a module reads."""
+
+    def read(self) -> bool: ...
+
+    def edges(self, timeout: float | None = None) -> Sequence[Any]:
+        """The changes of level since the last call, the oldest first, waiting up to ``timeout``
+        seconds for a first one. Each has ``rising`` (off to on) and ``seconds``, the kernel's own
+        time of it, for the time between two."""
+
+
+class Pwm(Protocol):
+    """A pin whose share of the time on is set."""
+
+    def set(self, duty: float, frequency: float | None = None) -> None:
+        """``duty`` is 0 to 100. ``frequency`` is in cycles per second, and stays when left out."""
+
+    def off(self) -> None: ...
+
+
 class Bus(Protocol):
-    """The buses a module's options name."""
+    """The buses and pins a module's options name."""
 
     def i2c(self, option: Any = None) -> I2C:
         """The device an option of type ``i2c`` names: the one with the id ``i2c`` when none is given.
@@ -74,3 +131,18 @@ class Bus(Protocol):
         For a plain ``def`` method: talking to a bus waits for the device, which would hold up
         every other device from an ``async def`` one.
         """
+
+    def output_pin(self, option: Any = None, active_low: bool = False, on: bool = False) -> OutputPin:
+        """The pin an option of type ``gpio_pin`` names, to switch: the option with the id ``pin`` when
+        none is given. ``active_low`` is for something that's on while the pin is low. One device
+        has a pin at a time."""
+
+    def input_pin(
+        self, option: Any = None, pull: str | None = None, debounce: float | None = None, active_low: bool = False
+    ) -> InputPin:
+        """The pin an option names, to read. ``pull`` is "up", "down" or "none" for the pin's own
+        resistor; ``debounce`` is the seconds a level has to last to count."""
+
+    def pwm(self, option: Any = None) -> Pwm:
+        """The pin an option names, with PWM. Raises PwmNotSetUp, which says what to run, when the
+        system has no PWM for that pin."""

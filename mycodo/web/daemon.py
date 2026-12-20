@@ -60,6 +60,14 @@ class DaemonClient:
             return {}
         return found
 
+    async def pins(self) -> dict[str, Any] | None:
+        """The system's board and pins, each with who has it now. None when the daemon isn't running."""
+        try:
+            found: dict[str, Any] = await self._get("/pins")
+        except (DaemonDown, DaemonRefused):
+            return None
+        return found
+
     async def device(self, device_id: str) -> dict[str, Any] | None:
         """How one device is doing, or None when it isn't active or the daemon isn't running."""
         try:

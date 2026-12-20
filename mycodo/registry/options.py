@@ -97,7 +97,7 @@ TYPES: dict[str, set[str]] = {
     "channel": {"types"},
     "device": {"kinds", "modules"},
     "method": set(),
-    "gpio_pin": set(),
+    "gpio_pin": {"can"},
     "i2c": {"addresses"},
     "spi": set(),
     "uart": set(),
@@ -125,6 +125,8 @@ def _text_only(value: Any) -> Any:
     if value is not None and not isinstance(value, str | datetime.time | datetime.date):
         raise ValueError("Text is needed, such as 06:30 or 2026-12-01")
     return value
+
+
 _SMALL_OBJECTS: dict[str, type[_Value]] = {"i2c": I2C, "spi": SPI, "uart": UART, "bluetooth": Bluetooth}
 
 
@@ -260,6 +262,8 @@ def _check_type(option: Mapping[str, Any], option_type: str, where: str, top_lev
     listed = isinstance(types, list) and all(isinstance(value, str) for value in types)
     if option_type == "channel" and listed and not set(types) <= {"on_off", "pwm", "amount"}:
         problems.append(Problem(where, "types can hold on_off, pwm and amount"))
+    if option_type == "gpio_pin" and "can" in option and option["can"] != "pwm":
+        problems.append(Problem(where, 'can is "pwm" or left out'))
     if option_type == "group_list":
         if not top_level:
             problems.append(Problem(where, "A group_list can't be inside another group_list"))

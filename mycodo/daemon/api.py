@@ -12,6 +12,7 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 from starlette.applications import Starlette
+from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
@@ -67,10 +68,12 @@ def create_app(daemon: Daemon) -> Starlette:
             }
         )
 
+    async def pins(request: Request) -> Response:
+        """The system's pins, each with who has it now."""
+        return JSONResponse(await run_in_threadpool(daemon.pin_states))
+
     async def events(request: Request) -> Response:
-        return StreamingResponse(
-            _events(daemon), media_type="text/event-stream", headers={"Cache-Control": "no-cache"}
-        )
+        return StreamingResponse(_events(daemon), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
 
     return Starlette(
         routes=[
@@ -81,6 +84,7 @@ def create_app(daemon: Daemon) -> Starlette:
             Route("/devices/{device_id}/reload", reload, methods=["POST"]),
             Route("/devices/{device_id}/measure", measure, methods=["POST"]),
             Route("/measurements/latest", latest),
+            Route("/pins", pins),
             Route("/events", events),
         ]
     )

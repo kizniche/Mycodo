@@ -99,3 +99,69 @@ def test_calculations():
     assert calc.vapor_pressure_deficit(25, 60) == pytest.approx(1267, rel=0.01)
     with pytest.raises(ValueError, match="above 0"):
         calc.dewpoint(20, 0)
+
+
+DIMMER = """
+from mycodo.module import Output, PwmNotSetUp, SetupError
+
+MODULE = {
+    "kind": "output",
+    "id": "dimmer",
+    "name": "Dimmer",
+    "channels": [{"channel": 0, "type": "pwm"}, {"channel": 1, "type": "on_off"}],
+    "options": [
+        {"id": "pin", "type": "gpio_pin", "label": "Light", "can": "pwm", "required": True},
+        {"id": "relay", "type": "gpio_pin", "label": "Relay"},
+        {"id": "button", "type": "gpio_pin", "label": "Button"},
+        {"id": "frequency", "type": "number", "label": "Frequency", "default": 1000, "unit": "hertz"},
+    ],
+}
+
+
+class Dimmer(Output):
+    def setup(self):
+        try:
+            self.light = self.bus.pwm()
+        except PwmNotSetUp as error:
+            raise SetupError(str(error)) from None
+        self.relay = self.bus.output_pin(self.options.relay, active_low=True)
+        self.button = self.bus.input_pin(self.options.button, pull="up", debounce=0.02)
+
+    def set(self, channel, state=None, amount=None, duration=None):
+        if channel == 0:
+            self.light.set(amount or 0, self.options.frequency)
+        else:
+            self.relay.set(state == "on")
+
+    def presses(self):
+        return sum(1 for edge in self.button.edges(0) if not edge.rising)
+"""
+
+
+def test_a_modules_pins_are_played_without_hardware(write_module):
+    from mycodo.module import PinInUse, SetupError
+
+    cls = loaded(write_module, DIMMER)
+    context = FakeContext()
+    module = create(cls, {"pin": "GPIO18", "relay": "GPIO17", "button": "GPIO5"}, context)
+    module.setup()
+    # What the module asked for, as it asked
+    relay, light, button = context.bus.outputs["GPIO17"], context.bus.pwms["GPIO18"], context.bus.inputs["GPIO5"]
+    assert (relay.active_low, relay.is_on) == (True, False) and (button.pull, button.debounce) == ("up", 0.02)
+    module.set(0, amount=40)
+    module.set(1, state="on")
+    module.set(1, state="off")
+    assert (light.duty, light.frequency, light.sets) == (40.0, 1000.0, [(40.0, 1000.0)])
+    assert relay.switched == [True, False] and relay.value is False
+    # A test plays the button: pressed pulls the pin low
+    button.play(rising=False, seconds=10.0)
+    button.play(rising=True, seconds=10.2)
+    assert module.presses() == 1 and module.presses() == 0 and button.read() is True
+    # A pin a device takes twice, and PWM the system doesn't have for a pin, are said as the daemon says them
+    with pytest.raises(PinInUse, match="GPIO17 is taken twice"):
+        context.bus.output_pin("GPIO17")
+    context = FakeContext()
+    context.bus.pwm_missing.add("GPIO18")
+    module = create(cls, {"pin": "GPIO18"}, context)
+    with pytest.raises(SetupError, match="PWM isn't set up for GPIO18. Run: sudo mycodo-admin hardware pwm GPIO18"):
+        module.setup()

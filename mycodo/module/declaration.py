@@ -58,6 +58,8 @@ class Option(TypedDict, total=False):
     types: list[str]
     of: str
     addresses: list[str]
+    # For a gpio_pin: "pwm" to offer the pins PWM is set up for first
+    can: str
     options: list["Option"]
     min_items: int
     max_items: int

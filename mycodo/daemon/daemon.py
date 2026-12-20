@@ -8,16 +8,19 @@ listens what's happening: new values, and devices starting, failing and stopping
 import asyncio
 import contextlib
 import logging
+from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from mycodo import __version__
+from mycodo.boards import BoardError, choose
 from mycodo.config import Config
 from mycodo.daemon.context import DeviceContext
 from mycodo.daemon.devicelog import DEVICE_LOGGER, DeviceLog, Line
 from mycodo.daemon.runner import ERROR, STOP_TIMEOUT, STOPPED, InputRunner, Status, reason
 from mycodo.db import Database, DeviceKind, current_revision, head_revision, upgrade
+from mycodo.hardware.gpio import Pins
 from mycodo.hardware.i2c import Buses
 from mycodo.measurements import InfluxDBStore, MeasurementStore, MeasurementWriter, Point
 from mycodo.registry import Registry
@@ -49,11 +52,13 @@ class Daemon:
         write_interval: float = 5.0,
         check_interval: float = CHECK_INTERVAL,
         stop_timeout: float = STOP_TIMEOUT,
+        pins: Pins | None = None,
     ) -> None:
         """
         :param write_interval: seconds between writes to the store
         :param check_interval: seconds between looks at the database for changes the daemon wasn't told about
         :param stop_timeout: seconds a device being stopped is waited for
+        :param pins: the system's pins, when not the ones of the board it's recognized as
         """
         self.database = database
         self.registry = registry
@@ -62,6 +67,8 @@ class Daemon:
         self.writer = MeasurementWriter(store, pending_file, interval=write_interval)
         # The system's buses: one lock each, shared by the devices on it
         self.buses = Buses()
+        # And its pins: one device has a pin at a time
+        self.pins = pins if pins is not None else Pins(choose(None))
         self.started_at: datetime | None = None
         # How late the loop last ran a timer, in seconds: near zero when the daemon keeps up
         self.loop_delay = 0.0
@@ -99,7 +106,20 @@ class Daemon:
         for where, problems in registry.problems.items():
             logger.warning("A module can't be used: %s: %s", where, "; ".join(str(problem) for problem in problems))
         store = InfluxDBStore(config.influxdb_url, config.influxdb_token, config.influxdb_org, config.influxdb_bucket)
-        return cls(database, registry, store, pending_file=config.pending_measurements)
+        try:
+            board = choose(config.board)
+        except BoardError as error:
+            raise DaemonError(f"[hardware] board in the settings: {error}") from None
+        return cls(database, registry, store, pending_file=config.pending_measurements, pins=Pins(board))
+
+    def pin_states(self) -> dict[str, Any]:
+        """The board and its pins, each with who has it now and whether PWM is set up for it: for the
+        pages to offer. Reads the kernel's list of lines, so it's for a thread."""
+        board = self.pins.board
+        return {
+            "board": {"id": board.id, "name": board.name, "tested": board.tested},
+            "pins": [asdict(state) for state in self.pins.states()],
+        }
 
     async def start(self) -> None:
         """Start every active device. Raises DaemonError when the database isn't this version's."""
@@ -287,6 +307,7 @@ class Daemon:
                 asyncio.get_running_loop(),
                 on_stored=lambda points, device_id=device.id: self._publish_points(device_id, points),  # type: ignore[misc]
                 buses=self.buses,
+                pins=self.pins,
             )
         except Exception as error:
             self._cant_run(device, reason(error))
@@ -309,9 +330,7 @@ class Daemon:
         """
         listed = await asyncio.to_thread(self.devices.all)
         wanted = {
-            device.id: device.updated_at
-            for device in listed
-            if device.enabled and device.kind != DeviceKind.ACTION
+            device.id: device.updated_at for device in listed if device.enabled and device.kind != DeviceKind.ACTION
         }
         known = set(self._runners) | set(self._not_running)
         changed = [device_id for device_id in known if device_id not in wanted]

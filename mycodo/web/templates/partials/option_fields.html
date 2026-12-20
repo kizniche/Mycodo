@@ -11,6 +11,14 @@
     <span class="help">{{ _("Your role can't change code.") if f.type == "code" else _("Can't be changed on this page yet.") }}</span>
   {% elif f.type == "boolean" %}
     <label class="check"><input type="checkbox" name="{{ f.name }}" value="1"{% if f.value %} checked{% endif %}{{ redraw(f) }}> {{ f.label }}</label>
+  {% elif f.type == "gpio_pin" and f.choices %}
+    <label>{{ f.label }}{% if f.required %} <span class="needed">*</span>{% endif %}
+      <select name="{{ f.name }}"{{ redraw(f) }}>
+        <option value="">{{ _("Choose a pin") }}</option>
+        {% for choice in f.choices %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
+      </select>
+    </label>
+    {% if f.note %}<span class="help">{{ f.note }}</span>{% endif %}
   {% elif f.type in ("select",) %}
     <label>{{ f.label }}{% if f.required %} <span class="needed">*</span>{% endif %}
       <select name="{{ f.name }}"{{ redraw(f) }}>

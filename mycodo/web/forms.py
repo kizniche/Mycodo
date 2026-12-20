@@ -61,6 +61,8 @@ class Field:
     buses: list[Choice] = field(default_factory=list)
     # A password or key was typed and the page is shown again without it: it has to be typed again
     retype: bool = False
+    # For a pin: something to say under the list (the board, or that who has each pin isn't known)
+    note: str = ""
 
     @property
     def name(self) -> str:
@@ -75,11 +77,16 @@ def fields(
     may_edit_code: bool = False,
     sys: Path = SYS,
     typed_again: bool = False,
+    pins: Mapping[str, Any] | None = None,
+    device_id: str | None = None,
 ) -> list[Field]:
     """A field for each option that's shown for these values.
 
     :param typed_again: the whole page is shown again after a save that was refused. What was typed
         into a password or key field isn't sent back, so such a field says to type it again.
+    :param pins: the system's board and pins as the daemon gives them, for options of type gpio_pin.
+        Without them a pin is typed.
+    :param device_id: the device the form is for: a pin it has itself isn't one that's taken
     """
     errors = errors or {}
     shown = option_tools.shown_options(options, values)
@@ -116,8 +123,44 @@ def fields(
             one.choices = [
                 Choice(address, address, address == current.get("address")) for address in option.get("addresses", [])
             ]
+        elif kind == "gpio_pin" and pins and pins.get("pins"):
+            one.choices = _pins(option, value, pins, device_id)
+            board = pins.get("board", {})
+            if board.get("id") == "generic":
+                one.note = "Mycodo has no description of this board: these are the lines as the system names them."
+            elif not board.get("tested", True):
+                one.note = (
+                    f"{board.get('name', 'This board')}: written from its documentation, and not tried on one yet."
+                )
         found.append(one)
     return found
+
+
+def _pins(option: Mapping[str, Any], value: Any, pins: Mapping[str, Any], device_id: str | None) -> list[Choice]:
+    """The board's pins to choose from, each with its number on the header and who has it."""
+    wants_pwm = option.get("can") == "pwm"
+    chosen = str(value).upper() if value else ""
+    choices, found = [], False
+    for pin in pins["pins"]:
+        if pin.get("reserved"):
+            continue
+        parts = [str(pin["name"])]
+        if pin.get("header"):
+            parts.append(f"pin {pin['header']}")
+        if pin.get("also"):
+            parts.append(str(pin["also"]))
+        if wants_pwm:
+            ready = pin.get("pwm")
+            parts.append(f"{ready} PWM" if ready else "PWM not set up")
+        if pin.get("holder") and (pin.get("device_id") is None or pin.get("device_id") != device_id):
+            parts.append(f"used by {pin['holder']}")
+        selected = str(pin["name"]).upper() == chosen
+        found = found or selected
+        choices.append(Choice(str(pin["name"]), " · ".join(parts), selected))
+    if chosen and not found:
+        # Saved for another board, or typed before there was a list: kept until another is chosen
+        choices.insert(0, Choice(str(value), f"{value} · not a pin of this board", True))
+    return choices
 
 
 def read(

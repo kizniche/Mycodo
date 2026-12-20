@@ -1,0 +1,19 @@
+# On the Compute Module 4 IO Board, whose 40-pin header is the Raspberry Pi's. Run on one: lines, hardware PWM on GPIO18 and the kernel's software PWM.
+name = "Raspberry Pi Compute Module 4"
+compatible = ["raspberrypi,4-compute-module"]
+gpio_chip = "pinctrl-bcm2711"
+pins = "raspberry_pi_40pin"
+tested = true
+
+# The hardware PWM: two channels, each of which can come out of one of two pins. "function" is the
+# pin function that selects it, as the firmware's pwm overlay takes it (4 is Alt0, 2 is Alt5).
+[pwm]
+compatible = "brcm,bcm2835-pwm"
+# Where the device tree lists the pins the PWM comes out of now
+routed = "proc/device-tree/soc/gpio@7e200000/pwm_pins/brcm,pins"
+
+[pwm.pins]
+GPIO12 = { channel = 0, function = 4 }
+GPIO13 = { channel = 1, function = 4 }
+GPIO18 = { channel = 0, function = 2 }
+GPIO19 = { channel = 1, function = 2 }

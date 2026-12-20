@@ -90,6 +90,9 @@ class Daemon:
     async def log(self, device_id):
         return self.lines.get(device_id, [])
 
+    async def pins(self):
+        return getattr(self, "pin_list", None) if self.up else None
+
     async def events(self):
         if not self.up:
             raise DaemonDown
@@ -113,6 +116,7 @@ def client(database, daemon, tmp_path, write_module):
     client = Browser(app)
     client.users = UserService(database, hasher=QUICK)
     client.devices = DeviceService(database, registry)
+    client.registry = registry
     client.users.create_first_admin("kyle", "correct horse")
     log_in(client, "kyle", "correct horse")
     yield client
@@ -755,3 +759,48 @@ def test_dropping_a_device_or_a_group_somewhere_puts_it_there(client):
     # A place that isn't a number is no place: nothing moves
     client.post(f"/inputs/{third.id}/move", data=sent | {"to": "first"})
     assert names(listed(client)) == ["# Drying room", "# Tent", "HTU21D", "CPU load", "Gauge"]
+
+
+VALVE = """
+from mycodo.module import Input
+
+MODULE = {
+    "kind": "input",
+    "id": "valve",
+    "name": "Valve",
+    "measurements": [{"channel": 0, "kind": "frequency", "unit": "hertz"}],
+    "options": [{"id": "pin", "type": "gpio_pin", "label": "Pin", "required": True}],
+}
+
+
+class Valve(Input):
+    def measure(self):
+        return {0: 1.0}
+"""
+
+
+def test_a_pin_is_chosen_from_a_list_when_the_daemon_gives_one(client, daemon, write_module):
+    client.registry.add_file(write_module(VALVE, "valve.py"))
+    assert client.registry.problems == {}
+    device = add(client, "valve")
+    daemon.pin_list = {
+        "board": {"id": "raspberry_pi_cm4", "name": "Raspberry Pi Compute Module 4", "tested": True},
+        "pins": [
+            {"name": "GPIO0", "header": 27, "also": "ID EEPROM of a HAT", "reserved": True, "holder": ""},
+            {"name": "GPIO17", "header": 11, "also": "", "holder": "Heater", "device_id": "another"},
+            {"name": "GPIO27", "header": 13, "also": "", "holder": "", "device_id": None},
+        ],
+    }
+    page = client.get(f"/inputs/{device.id}").text
+    assert '<select name="option.pin"' in page and '<option value="">Choose a pin</option>' in page
+    assert '<option value="GPIO17">GPIO17 · pin 11 · used by Heater</option>' in page
+    assert '<option value="GPIO27">GPIO27 · pin 13</option>' in page and "GPIO0" not in page
+    saved = client.post(
+        f"/inputs/{device.id}", data={"csrf": client.csrf, "name": "Valve", "shown.pin": "1", "option.pin": "GPIO27"}
+    )
+    assert saved.status_code == 303 and client.devices.get(device.id).options["pin"] == "GPIO27"
+    assert '<option value="GPIO27" selected>GPIO27 · pin 13</option>' in client.get(f"/inputs/{device.id}").text
+    # The daemon isn't running: who has which pin isn't known, and the pin is typed
+    daemon.pin_list = None
+    page = client.get(f"/inputs/{device.id}").text
+    assert '<select name="option.pin"' not in page and 'name="option.pin" value="GPIO27"' in page

@@ -13,7 +13,7 @@ import contextlib
 import json
 import logging
 import time
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -241,6 +241,13 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
             raise site.refused(f"There's no such {kind.singular}", 404)
         return device
 
+    async def pins_for(options: Sequence[Mapping[str, Any]]) -> Mapping[str, Any] | None:
+        """The system's pins, for a module that has a pin to choose: from the daemon, which knows who
+        has each. None without such an option, and when the daemon isn't running: a pin is typed then."""
+        if not any(option["type"] == "gpio_pin" for option in options):
+            return None
+        return await daemon.pins()
+
     async def row(device: DeviceInfo, with_values: bool = True) -> Row:
         module = registry.find(device.kind, device.module)
         if not device.enabled:
@@ -404,6 +411,8 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
                 device.saved_secrets,
                 login.user.may(Permission.EDIT_CODE),
                 typed_again=typed is not None,
+                pins=await pins_for(module.options),
+                device_id=device.id,
             )
             if module is not None
             else []
@@ -510,7 +519,15 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
         found = []
         if module is not None:
             values = forms.read(module.options, form, device.options, may_code)
-            found = forms.fields(module.options, values, None, device.saved_secrets, may_code)
+            found = forms.fields(
+                module.options,
+                values,
+                None,
+                device.saved_secrets,
+                may_code,
+                pins=await pins_for(module.options),
+                device_id=device.id,
+            )
         return site.page(request, "partials/option_fields.html", login, **context(login, fields=found, device=device))
 
     @app.post(base + "/{device_id}/measurements")

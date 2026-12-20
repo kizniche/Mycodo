@@ -1,0 +1,19 @@
+# Written from the kernel's device tree and driver. Not run on a Pi 3 yet.
+name = "Raspberry Pi 3"
+compatible = ["raspberrypi,3-model-b", "raspberrypi,3-model-b-plus"]
+gpio_chip = "pinctrl-bcm2835"
+pins = "raspberry_pi_40pin"
+tested = false
+
+# The hardware PWM: two channels, each of which can come out of one of two pins. "function" is the
+# pin function that selects it, as the firmware's pwm overlay takes it (4 is Alt0, 2 is Alt5).
+[pwm]
+compatible = "brcm,bcm2835-pwm"
+# Where the device tree lists the pins the PWM comes out of now
+routed = "proc/device-tree/soc/gpio@7e200000/pwm_pins/brcm,pins"
+
+[pwm.pins]
+GPIO12 = { channel = 0, function = 4 }
+GPIO13 = { channel = 1, function = 4 }
+GPIO18 = { channel = 0, function = 2 }
+GPIO19 = { channel = 1, function = 2 }

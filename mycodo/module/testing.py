@@ -21,8 +21,9 @@ from collections.abc import Iterator, Mapping
 from datetime import datetime, timedelta
 from typing import Any
 
+from mycodo.hardware.gpio import Edge
 from mycodo.module.base import Module, ModuleError
-from mycodo.module.hardware import Bytes
+from mycodo.module.hardware import Bytes, PinError, PinInUse, PwmNotSetUp
 from mycodo.units import Units
 
 
@@ -94,12 +95,144 @@ class FakeI2C:
         return bytes(reply[:count])
 
 
+class FakeOutputPin:
+    """A pin a module switches, played by a test: ``on`` is what it is now, ``switched`` everything it was set to."""
+
+    def __init__(self, name: str, active_low: bool = False, on: bool = False) -> None:
+        self.name, self.active_low = name, active_low
+        self.is_on = on
+        self.switched: list[bool] = []
+        self.closed = False
+
+    def on(self) -> None:
+        self.set(True)
+
+    def off(self) -> None:
+        self.set(False)
+
+    def set(self, on: bool) -> None:
+        self.is_on = bool(on)
+        self.switched.append(self.is_on)
+
+    @property
+    def value(self) -> bool:
+        return self.is_on
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class FakeInputPin:
+    """A pin a module reads, played by a test: set ``level`` for what ``read()`` gives, and ``play()`` edges."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.level = False
+        self.pull: str | None = None
+        self.debounce: float | None = None
+        self.active_low = False
+        self.closed = False
+        self._edges: list[Edge] = []
+
+    def play(self, rising: bool, seconds: float) -> None:
+        """An edge the module gets from its next ``edges()``: ``seconds`` is the kernel's time of it."""
+        self._edges.append(Edge(rising, seconds))
+        self.level = rising
+
+    def read(self) -> bool:
+        return self.level
+
+    def edges(self, timeout: float | None = None) -> list[Edge]:
+        """Doesn't wait: a test runs at once."""
+        played, self._edges = self._edges, []
+        return played
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class FakePwm:
+    """A pin with PWM, played by a test: ``duty`` and ``frequency`` are what the module last set."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.duty, self.frequency = 0.0, 0.0
+        self.sets: list[tuple[float, float]] = []
+        self.closed = False
+
+    def set(self, duty: float, frequency: float | None = None) -> None:
+        if not 0 <= duty <= 100:
+            raise PinError(f"A duty cycle is from 0 to 100, not {duty}")
+        frequency = frequency if frequency is not None else self.frequency
+        if not frequency or frequency <= 0:
+            raise PinError("PWM needs a frequency above 0")
+        self.duty, self.frequency = float(duty), float(frequency)
+        self.sets.append((self.duty, self.frequency))
+
+    def off(self) -> None:
+        if self.frequency:
+            self.set(0)
+
+    def close(self) -> None:
+        self.closed = True
+
+
 class FakeBus:
-    """The buses of a module under test: ``context.bus.device(0x40)`` is what ``self.bus.i2c()`` gives the module."""
+    """The buses and pins of a module under test.
+
+    ``context.bus.device(0x40)`` is what ``self.bus.i2c()`` gives the module. ``context.bus.outputs``,
+    ``.inputs`` and ``.pwms`` hold the pins the module asked for, by name; ``context.bus.input("GPIO4")``
+    gives one before the module runs, to set its level or play edges. A name in ``pwm_missing`` is a
+    pin the system has no PWM for.
+    """
 
     def __init__(self, context: "FakeContext") -> None:
         self._context = context
         self.devices: dict[tuple[int, int], FakeI2C] = {}
+        self.outputs: dict[str, FakeOutputPin] = {}
+        self.inputs: dict[str, FakeInputPin] = {}
+        self.pwms: dict[str, FakePwm] = {}
+        self.pwm_missing: set[str] = set()
+        self._taken: set[str] = set()
+
+    def input(self, name: str) -> FakeInputPin:
+        """The input pin of that name, to give it a level or edges before the module asks for it."""
+        return self.inputs.setdefault(name, FakeInputPin(name))
+
+    def output_pin(self, option: Any = None, active_low: bool = False, on: bool = False) -> FakeOutputPin:
+        name = self._take(option)
+        self.outputs[name] = FakeOutputPin(name, active_low, on)
+        return self.outputs[name]
+
+    def input_pin(
+        self, option: Any = None, pull: str | None = None, debounce: float | None = None, active_low: bool = False
+    ) -> FakeInputPin:
+        if pull not in (None, "up", "down", "none"):
+            raise PinError(f'A pull is "up", "down" or "none", not {pull!r}')
+        pin = self.input(self._take(option))
+        pin.pull, pin.debounce, pin.active_low = pull, debounce, active_low
+        return pin
+
+    def pwm(self, option: Any = None) -> FakePwm:
+        name = self._take(option)
+        if name in self.pwm_missing:
+            self._taken.discard(name)
+            raise PwmNotSetUp(name, f"dtoverlay=pwm-gpio,gpio={name.removeprefix('GPIO')}")
+        self.pwms[name] = FakePwm(name)
+        return self.pwms[name]
+
+    def _take(self, option: Any) -> str:
+        value = option if option is not None else getattr(self._context.options, "pin", None)
+        if not value or not isinstance(value, str):
+            raise ModuleError(
+                "A pin needs an option of type gpio_pin with a pin chosen: the one with the id pin, or the "
+                "one that's given"
+            )
+        if value in self._taken:
+            # As the daemon does
+            raise PinInUse(f"{value} is taken twice by this device: a device asks for a pin once")
+        self._taken.add(value)
+        return value
 
     def device(self, address: int, bus: int = 1) -> FakeI2C:
         """The device at an address, to give it its registers and replies before the module runs."""
