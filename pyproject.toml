@@ -19,9 +19,12 @@ classifiers = [
 # Mycodo 9's dependencies are added with the code that uses them (plan milestone 1)
 dependencies = [
     "alembic>=1.16",
-    "httpx>=0.28",
     "argon2-cffi>=23.1",
+    "fastapi>=0.115",
+    "httpx>=0.28",
+    "jinja2>=3.1",
     "pydantic>=2.12",
+    "python-multipart>=0.0.18",
     "smbus2>=0.5",
     "sqlalchemy>=2.1",
     "starlette>=1.0",
@@ -36,6 +39,7 @@ Issues = "https://github.com/kizniche/Mycodo/issues"
 [project.scripts]
 mycodo-admin = "mycodo.admin.cli:main"
 mycodo-daemon = "mycodo.daemon.cli:main"
+mycodo-web = "mycodo.web.cli:main"
 
 [dependency-groups]
 dev = [

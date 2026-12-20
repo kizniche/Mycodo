@@ -57,3 +57,29 @@ def test_a_file_that_was_asked_for_has_to_exist(tmp_path, monkeypatch):
     monkeypatch.setenv("MYCODO_CONFIG", str(tmp_path / "missing.toml"))
     with pytest.raises(ConfigError, match="doesn't exist"):
         load()
+
+
+def test_the_web_interfaces_ports_and_socket(tmp_path):
+    from pathlib import Path
+
+    from mycodo.config import Config, ConfigError, load
+
+    default = Config()
+    assert (default.web_http_port, default.web_https_port) == (80, 443)
+    # In a folder of its own, beside the daemon's: nginx reaches this one and not the daemon's
+    assert default.web_socket == Path("/run/mycodo-web/web.sock")
+    file = tmp_path / "mycodo.toml"
+    file.write_text("[web]\nhttp_port = 8080\nhttps_port = 8443\n", encoding="utf-8")
+    config = load(file)
+    assert (config.web_http_port, config.web_https_port) == (8080, 8443)
+    for wrong in ('"8443"', "0", "70000", "true"):
+        file.write_text(f"[web]\nhttps_port = {wrong}\n", encoding="utf-8")
+        with pytest.raises(ConfigError, match=r"https_port in \[web\] is a port number, such as https_port = 8443"):
+            load(file)
+
+
+def test_the_web_command_says_what_is_wrong_and_fails(tmp_path, caplog):
+    from mycodo.web.cli import main
+
+    assert main(["--config", str(tmp_path / "missing.toml")]) == 1
+    assert "doesn't exist" in caplog.text

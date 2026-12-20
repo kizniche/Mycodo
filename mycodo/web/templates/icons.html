@@ -1,0 +1,8 @@
+{# The few icons the pages use, drawn here: nothing to download and nothing to license. #}
+{% macro icon(name) %}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+{%- if name == "menu" %}<path d="M4 6h16M4 12h16M4 18h16"/>
+{%- elif name == "gauge" %}<path d="M4 16a8 8 0 1 1 16 0"/><path d="M12 16l4-5"/><path d="M4 20h16"/>
+{%- elif name == "chip" %}<rect x="7" y="7" width="10" height="10"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/>
+{%- elif name == "user" %}<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>
+{%- else %}<circle cx="12" cy="12" r="8"/>
+{%- endif %}</svg>{% endmacro %}

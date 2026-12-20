@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}{{ _("System") }} · Mycodo{% endblock %}
+{% block heading %}{{ _("System") }}{% endblock %}
+{% block content %}
+<section class="card">
+  <h2>{{ _("Daemon") }}</h2>
+  {% if daemon is none %}
+  <p class="error" role="alert">{{ _("The daemon isn't running, so nothing is being measured. On the computer Mycodo runs on: sudo mycodo-admin service start") }}</p>
+  {% else %}
+  <dl class="facts">
+    <dt>{{ _("Running since") }}</dt><dd><time datetime="{{ daemon.started_at }}">{{ daemon.started_at }}</time></dd>
+    <dt>{{ _("Devices") }}</dt>
+    <dd>{% for state, count in daemon.devices.items() %}<span class="tag {{ state }}">{{ count }} {{ state }}</span> {% else %}{{ _("None active") }}{% endfor %}</dd>
+    <dt>{{ _("Measurements") }}</dt>
+    <dd>{% if daemon.measurements.store_reachable %}{{ _("Stored as they come") }}{% else %}<span class="tag error">{{ _("InfluxDB can't be written to") }}</span>{% endif %}
+      · {{ ngettext("%(num)d waiting to be written", "%(num)d waiting to be written", daemon.measurements.waiting) }}</dd>
+    <dt>{{ _("Keeping up") }}</dt><dd>{{ _("Timers run %(delay)s s late", delay="%.3f"|format(daemon.loop_delay)) }}</dd>
+  </dl>
+  {% endif %}
+</section>
+<section class="card">
+  <h2>{{ _("This installation") }}</h2>
+  <dl class="facts">
+    <dt>Mycodo</dt><dd>{{ version }}</dd>
+    <dt>Python</dt><dd>{{ python }}</dd>
+    <dt>{{ _("Computer") }}</dt><dd>{{ system }}</dd>
+    <dt>{{ _("Free space for data") }}</dt><dd>{{ "%.1f"|format(free_gb) }} GB ({{ data_dir }})</dd>
+  </dl>
+</section>
+{% endblock %}

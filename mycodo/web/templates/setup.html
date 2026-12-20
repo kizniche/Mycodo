@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Welcome") }} · Mycodo{% endblock %}
+{% block bare %}
+<form class="card narrow" method="post" action="/setup">
+  <h1>{{ _("Welcome to Mycodo") }}</h1>
+  <p>{{ _("Create the first user. This user is the Admin, who can change everything and add more users.") }}</p>
+  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  <input type="hidden" name="csrf" value="{{ form_token }}">
+  <label>{{ _("Name") }}<input name="name" value="{{ values.name }}" autocomplete="username" autocapitalize="none" required autofocus></label>
+  <label>{{ _("Email address (optional)") }}<input name="email" type="email" value="{{ values.email }}" autocomplete="email"></label>
+  <label>{{ _("Password") }}<input name="password" type="password" autocomplete="new-password" minlength="8" required></label>
+  <label>{{ _("Password again") }}<input name="password_again" type="password" autocomplete="new-password" minlength="8" required></label>
+  <button type="submit" class="primary">{{ _("Create the Admin") }}</button>
+</form>
+{% endblock %}

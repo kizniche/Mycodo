@@ -1,0 +1,5 @@
+{% extends "base.html" %}
+{% block title %}Mycodo{% endblock %}
+{% block heading %}{{ _("That didn't work") }}{% endblock %}
+{% block content %}<p class="error" role="alert">{{ message }}</p>{% endblock %}
+{% block bare %}<div class="card narrow"><h1>Mycodo</h1><p class="error" role="alert">{{ message }}</p><p><a href="/">{{ _("Back to the start") }}</a></p></div>{% endblock %}

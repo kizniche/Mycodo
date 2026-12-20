@@ -12,6 +12,10 @@
     bucket = "mycodo"
     token = "..."
 
+    [web]
+    http_port = 80
+    https_port = 443
+
 Anything left out has the value shown here. The file holds the InfluxDB token, so only root and
 the mycodo user can read it.
 """
@@ -25,7 +29,9 @@ DEFAULT_FILE = Path("/etc/mycodo/mycodo.toml")
 # Set to use another file, as the tests and a development setup do
 ENVIRONMENT_VARIABLE = "MYCODO_CONFIG"
 
-_KEYS = {"paths": {"data", "run"}, "influxdb": {"url", "org", "bucket", "token"}}
+_KEYS = {"paths": {"data", "run"}, "influxdb": {"url", "org", "bucket", "token"}, "web": {"http_port", "https_port"}}
+# The settings that are numbers. Every other one is text.
+_PORTS = {"http_port", "https_port"}
 
 
 class ConfigError(Exception):
@@ -40,6 +46,9 @@ class Config:
     influxdb_org: str = "mycodo"
     influxdb_bucket: str = "mycodo"
     influxdb_token: str = ""
+    # The ports nginx serves the web interface on
+    web_http_port: int = 80
+    web_https_port: int = 443
 
     @property
     def database(self) -> Path:
@@ -57,6 +66,12 @@ class Config:
     @property
     def daemon_socket(self) -> Path:
         return self.run_dir / "daemon.sock"
+
+    @property
+    def web_socket(self) -> Path:
+        """Where the web server listens for nginx. In a folder of its own beside the daemon's:
+        nginx has to reach this socket, and has no business with the daemon's."""
+        return self.run_dir.with_name(self.run_dir.name + "-web") / "web.sock"
 
 
 def load(path: Path | None = None) -> Config:
@@ -86,9 +101,12 @@ def load(path: Path | None = None) -> Config:
             if key not in _KEYS[section]:
                 known = ", ".join(sorted(_KEYS[section]))
                 raise ConfigError(f"{file}: unknown setting {key} in [{section}]. Its settings: {known}")
-            if not isinstance(value, str) or not value:
+            if key in _PORTS:
+                if isinstance(value, bool) or not isinstance(value, int) or not 0 < value < 65536:
+                    raise ConfigError(f"{file}: {key} in [{section}] is a port number, such as {key} = 8443")
+            elif not isinstance(value, str) or not value:
                 raise ConfigError(f"{file}: {key} in [{section}] is text, such as {key} = \"...\"")
-    paths, influxdb = data.get("paths", {}), data.get("influxdb", {})
+    paths, influxdb, web = data.get("paths", {}), data.get("influxdb", {}), data.get("web", {})
     default = Config()
     return Config(
         data_dir=Path(paths.get("data", default.data_dir)),
@@ -97,4 +115,6 @@ def load(path: Path | None = None) -> Config:
         influxdb_org=influxdb.get("org", default.influxdb_org),
         influxdb_bucket=influxdb.get("bucket", default.influxdb_bucket),
         influxdb_token=influxdb.get("token", default.influxdb_token),
+        web_http_port=web.get("http_port", default.web_http_port),
+        web_https_port=web.get("https_port", default.web_https_port),
     )
