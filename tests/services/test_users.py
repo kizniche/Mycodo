@@ -8,7 +8,7 @@ import pytest
 from argon2 import PasswordHasher
 from sqlalchemy import select
 
-from mycodo.db import KnownBrowser, Login, Permission, User
+from mycodo.db import ApiKey, KnownBrowser, Login, Permission, User
 from mycodo.services import NotAllowed, NotFound, ServiceError
 from mycodo.services import users as users_module
 from mycodo.services.users import TooBusy, TooManyTries, UserService, WrongLogin
@@ -502,3 +502,96 @@ def test_a_token_someone_else_put_into_the_browser_isnt_made_the_users(users, ad
     # A token that is this user's already is kept as it is
     _, same = users.log_in("kyle", "correct horse", address="192.0.2.10", browser=again.browser_token)
     assert same.browser_token == again.browser_token
+
+
+def test_a_key_for_the_api_acts_as_its_user_and_only_its_hash_is_kept(users, admin, database):
+    key, made = users.add_api_key(admin.id, "  Greenhouse script ")
+    assert key.startswith("mycodo_") and len(key) == 50
+    assert (made.name, made.last_used_at) == ("Greenhouse script", None)
+    with database.read() as session:
+        (stored,) = session.scalars(select(ApiKey)).all()
+        assert key not in (stored.key_hash, stored.name) and len(stored.key_hash) == 64
+    assert users.api_key_user(key) == users.get(admin.id)
+    for wrong in (None, "", key[:-1], key + "x", key.removeprefix("mycodo_"), "mycodo_" + "x" * 400):
+        assert users.api_key_user(wrong) is None
+    # It does what the user's role may at the time it's used, not at the time it was made
+    sam = users.add("sam", "another password", role(users, "admin").id)
+    sams, _ = users.add_api_key(sam.id, "Greenhouse script")
+    users.update(sam.id, role_id=role(users, "monitor").id)
+    assert users.api_key_user(sams).role.key == "monitor"
+    # A user's keys are their own to list and delete, and go with the user
+    assert [one.name for one in users.api_keys(admin.id)] == ["Greenhouse script"]
+    with pytest.raises(NotFound, match="There's no such key"):
+        users.delete_api_key(sam.id, made.id)
+    users.delete_api_key(admin.id, made.id)
+    assert users.api_key_user(key) is None and users.api_keys(admin.id) == []
+    with pytest.raises(NotFound):
+        users.delete_api_key(admin.id, made.id)
+    users.delete(sam.id)
+    assert users.api_key_user(sams) is None
+
+
+def test_what_a_key_needs_and_how_many_a_user_has(users, admin, monkeypatch):
+    users.add_api_key(admin.id, "one")
+    for name, problem in (
+        (" ", "A key needs a name"),
+        ("x" * 101, "at most 100 characters"),
+        ("one", "You have a key called one already"),
+    ):
+        with pytest.raises(ServiceError, match=problem):
+            users.add_api_key(admin.id, name)
+    with pytest.raises(NotFound):
+        users.add_api_key("no-such-user", "one")
+    monkeypatch.setattr(users_module, "API_KEYS_PER_USER", 2)
+    users.add_api_key(admin.id, "two")
+    with pytest.raises(ServiceError, match="A user has at most 2 keys"):
+        users.add_api_key(admin.id, "three")
+
+
+def test_when_a_key_was_last_used_is_written_once_a_minute(users, admin, database, monkeypatch):
+    key, made = users.add_api_key(admin.id, "one")
+    users.api_key_user(key)
+    first = users.api_keys(admin.id)[0].last_used_at
+    assert first is not None
+    users.api_key_user(key)
+    assert users.api_keys(admin.id)[0].last_used_at == first
+    with database.write() as session:
+        session.get(ApiKey, made.id).last_used_at = first - timedelta(minutes=2)
+    users.api_key_user(key)
+    assert users.api_keys(admin.id)[0].last_used_at >= first
+
+
+def test_a_user_changes_their_password_with_the_one_they_have(users, admin, monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(users_module.time, "monotonic", lambda: now[0])
+    here, _ = users.log_in("kyle", "correct horse")
+    there, _ = users.log_in("kyle", "correct horse")
+    key, _ = users.add_api_key(admin.id, "one")
+    with pytest.raises(ServiceError, match="at least 8 characters"):
+        users.change_password(admin.id, "correct horse", "short", keep_login=here)
+    with pytest.raises(WrongLogin):
+        users.change_password(admin.id, "x" * 2000, "battery staple", keep_login=here)
+    assert users.login(there) is not None and users.api_key_user(key) is not None
+    users.change_password(admin.id, "correct horse", "battery staple", keep_login=here)
+    # As any new password: the other logins end and the keys go. The login it was changed in stays.
+    assert users.login(here) is not None and users.login(there) is None
+    assert users.api_key_user(key) is None
+    users.log_in("kyle", "battery staple")
+    # Guesses at the current password are counted for the user, and a right one starts the count again
+    for _ in range(4):
+        with pytest.raises(WrongLogin):
+            users.change_password(admin.id, "a guess", "another one!")
+    users.change_password(admin.id, "battery staple", "another one!")
+    for _ in range(5):
+        with pytest.raises(WrongLogin):
+            users.change_password(admin.id, "a guess", "the next one")
+    with pytest.raises(TooManyTries):
+        users.change_password(admin.id, "another one!", "the next one")
+    # Which doesn't keep the user from logging in, or anyone else from changing theirs
+    users.log_in("kyle", "another one!")
+    sam = users.add("sam", "another password", role(users, "editor").id)
+    users.change_password(sam.id, "another password", "sam's new one")
+    now[0] += 301
+    users.change_password(admin.id, "another one!", "the next one")
+    with pytest.raises(NotFound):
+        users.change_password("no-such-user", "another one!", "the next one")

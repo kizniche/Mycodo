@@ -1,0 +1,348 @@
+"""The API: what the pages do, for scripts, with a key in place of a login."""
+
+import asyncio
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from argon2 import PasswordHasher
+
+from mycodo.config import Config
+from mycodo.measurements import MemoryStore, Point
+from mycodo.registry import Registry
+from mycodo.services import DeviceService, UserService
+from mycodo.web.app import create_app
+from mycodo.web.daemon import DaemonDown, DaemonRefused
+
+from ..conftest import REGULATOR
+from .conftest import Browser
+from .test_devices import GAUGE, RUNNING, Daemon
+
+QUICK = PasswordHasher(time_cost=1, memory_cost=8, parallelism=1)
+
+
+class Api:
+    """Requests to the API with a key, as a script sends them."""
+
+    def __init__(self, browser, key):
+        self._browser, self.key = browser, key
+
+    def ask(self, method, path, key="", **more):
+        key = self.key if key == "" else key
+        headers = more.pop("headers", {}) | ({"Authorization": f"Bearer {key}"} if key else {})
+        return self._browser.request(method, "/api/v1" + path, headers=headers, **more)
+
+    def get(self, path, **more):
+        return self.ask("GET", path, **more)
+
+    def post(self, path, json=None, **more):
+        return self.ask("POST", path, json=json, **more)
+
+    def patch(self, path, json=None, **more):
+        return self.ask("PATCH", path, json=json, **more)
+
+    def delete(self, path, **more):
+        return self.ask("DELETE", path, **more)
+
+
+@pytest.fixture
+def daemon():
+    return Daemon()
+
+
+@pytest.fixture
+def store():
+    return MemoryStore()
+
+
+@pytest.fixture
+def api(database, daemon, store, tmp_path, write_module):
+    registry = Registry.with_builtin(packages=False)
+    registry.add_file(write_module(GAUGE, "gauge.py"))
+    registry.add_file(write_module(REGULATOR, "regulator.py"))
+    config = Config(data_dir=tmp_path, run_dir=tmp_path / "run")
+    app = create_app(config, database=database, daemon=daemon, hasher=QUICK, registry=registry, store=store)
+    browser = Browser(app)
+    users = UserService(database, hasher=QUICK)
+    admin = users.create_first_admin("kyle", "correct horse")
+    key, _ = users.add_api_key(admin.id, "tests")
+    api = Api(browser, key)
+    api.users, api.admin, api.app, api.browser = users, admin, app, browser
+    api.devices = DeviceService(database, registry)
+    yield api
+    browser.close()
+
+
+def key_of(api, role_key):
+    """A key of a new user with one of the built-in roles."""
+    role = next(role for role in api.users.roles() if role.key == role_key)
+    user = api.users.add(role_key, "another password", role.id)
+    return api.users.add_api_key(user.id, "its key")[0]
+
+
+def test_every_request_needs_a_key_that_is_a_users(api):
+    for key in (None, "mycodo_" + "x" * 43, "not-a-key"):
+        refused = api.get("/status", key=key)
+        assert refused.status_code == 401 and refused.headers["www-authenticate"] == "Bearer"
+        assert refused.json() == {"error": "Send an API key with the request: Authorization: Bearer <key>"}
+    # A login in a browser is nothing here: no page of another site can use it through the API
+    page = api.browser.get("/login")
+    token = page.text.split('name="csrf" value="')[1].split('"')[0]
+    api.browser.post("/login", data={"name": "kyle", "password": "correct horse", "csrf": token})
+    assert api.browser.get("/inputs").status_code == 200
+    assert api.browser.get("/api/v1/status").status_code == 401
+    # The key the user made acts as the user, and when it was last used is kept
+    answer = api.get("/status")
+    assert answer.status_code == 200 and answer.json()["version"].startswith("9.")
+    assert answer.json()["daemon"]["measurements"]["store_reachable"] is True
+    assert api.users.api_keys(api.admin.id)[0].last_used_at is not None
+    # Deleted, it's nobody's
+    api.users.delete_api_key(api.admin.id, api.users.api_keys(api.admin.id)[0].id)
+    assert api.get("/status").status_code == 401
+
+
+def test_what_isnt_an_address_or_a_request_is_said_as_json(api):
+    missing = api.get("/no-such-address")
+    assert missing.status_code == 404 and missing.json() == {"error": "There's no such address in the API"}
+    assert api.ask("PUT", "/status").status_code == 405
+    wrong = api.post("/devices", json={"module": 5, "name": ["a"]})
+    assert wrong.status_code == 400 and wrong.json()["error"] == "The request isn't what this address takes"
+    assert set(wrong.json()["errors"]) == {"module", "name"}
+    cut_off = api.post("/devices", content=b'{"module":', headers={"Content-Type": "application/json"})
+    assert (cut_off.status_code, cut_off.json()) == (400, {"error": "What was sent isn't JSON"})
+    assert api.get("/devices/no-such-device").json() == {"error": "There is no such device (it may have been deleted)"}
+    # The pages' own answers for a missing page stay pages
+    assert "<html" in api.browser.get("/no-such-page").text
+
+
+def test_modules_and_devices(api, daemon):
+    modules = api.get("/modules", params={"kind": "input"}).json()
+    assert [module["id"] for module in modules] == ["system_cpu_load", "gauge", "htu21d", "tmp006"]
+    gauge = next(module for module in modules if module["id"] == "gauge")
+    assert gauge["source"] == "custom" and gauge["options"][0]["id"] == "i2c" and gauge["period"] == 20
+    assert api.get("/devices").json() == []
+
+    made = api.post(
+        "/devices", json={"module": "gauge", "name": "Tank 1", "options": {"label": "North", "key": "s3cret"}}
+    )
+    assert made.status_code == 201
+    device = made.json()
+    assert (device["name"], device["module"], device["enabled"], device["state"]) == (
+        "Tank 1",
+        "gauge",
+        False,
+        "inactive",
+    )
+    # A password or key is never given out: only that there is one
+    assert device["options"]["key"] is None and device["saved_secrets"] == ["key"] and "s3cret" not in made.text
+    assert [one["kind"] for one in device["measurements"]] == ["temperature", "humidity"]
+    path = f"/devices/{device['id']}"
+    assert api.post("/devices", json={"module": "no_such"}).json() == {
+        "error": "There's no input module with the ID no_such"
+    }
+
+    # Changing settings tells the daemon. What's wrong with an option is said by the option.
+    changed = api.patch(
+        path, json={"name": "Tank 2", "period": 30, "options": {"label": "South", "samples": 8, "key": None}}
+    )
+    assert changed.status_code == 200 and changed.json()["name"] == "Tank 2" and changed.json()["period"] == 30
+    assert api.devices.get(device["id"], secrets=True).options["key"] == "s3cret"
+    assert daemon.reloaded == [device["id"]]
+    wrong = api.patch(path, json={"options": {"label": "South", "samples": 100}})
+    assert wrong.status_code == 400 and wrong.json()["error"] == "Some options aren't right"
+    assert "less than or equal to 64" in wrong.json()["errors"]["samples"]
+    assert api.patch(path, json={"period": 0.01}).json() == {"error": "The period is at least 0.1 seconds"}
+    assert api.patch(path, json={"name": None}).status_code == 400
+
+    # Activating needs what the device can't run without
+    api.patch(path, json={"options": {"samples": 8}})
+    incomplete = api.patch(path, json={"enabled": True})
+    assert incomplete.status_code == 400 and list(incomplete.json()["errors"]) == ["label"]
+    api.patch(path, json={"options": {"label": "South"}})
+    daemon.states[device["id"]] = RUNNING
+    active = api.patch(path, json={"enabled": True}).json()
+    assert (active["enabled"], active["state"]) == (True, "running")
+    daemon.states[device["id"]] = RUNNING | {"state": "error", "message": "Nothing answers at 0x48"}
+    listed = api.get("/devices", params={"kind": "input"}).json()
+    assert [(one["state"], one["message"]) for one in listed] == [("error", "Nothing answers at 0x48")]
+    assert api.get(path).json()["state"] == "error"
+
+    # Measuring now, and the device's own log lines
+    assert api.post(path + "/measure").json() == {"values": {"0": 21.0, "1": 40.0}}
+    daemon.measured = DaemonRefused("OSError: I2C bus error")
+    failed = api.post(path + "/measure")
+    assert (failed.status_code, failed.json()) == (502, {"error": "OSError: I2C bus error"})
+    daemon.measured = DaemonDown()
+    assert api.post(path + "/measure").status_code == 503
+    daemon.lines[device["id"]] = [
+        {"time": "2026-12-20T08:00:00+00:00", "level": "error", "message": "Gauge: no answer"}
+    ]
+    assert api.get(path + "/log").json()[0]["message"] == "Gauge: no answer"
+
+    # Deleting says what uses it, and takes it away with those options emptied when asked to
+    chosen = {"measurement": {"measurement": device["measurements"][0]["id"]}}
+    regulator = api.devices.add("function", "test_regulator", options=chosen)
+    in_use = api.delete(path)
+    assert in_use.status_code == 409 and in_use.json()["uses"][0]["by"] == regulator.name
+    daemon.reloaded.clear()
+    assert api.delete(path, params={"clear_uses": "true"}).status_code == 204
+    assert api.get(path).status_code == 404 and daemon.reloaded == [device["id"]]
+
+
+def test_measurements_and_their_values(api, daemon, store):
+    device = api.post("/devices", json={"module": "gauge"}).json()
+    temperature, humidity = (one["id"] for one in device["measurements"])
+    # Its name, the unit it's shown in, and whether it's recorded: the daemon only hears of the last
+    changed = api.patch(f"/measurements/{temperature}", json={"name": "Water", "display_unit": "fahrenheit"})
+    assert changed.status_code == 200
+    first = changed.json()["measurements"][0]
+    assert (first["name"], first["display_unit"], first["storage_unit"]) == ("Water", "fahrenheit", "celsius")
+    assert daemon.reloaded == []
+    assert api.patch(f"/measurements/{humidity}", json={"enabled": False}).json()["measurements"][1]["enabled"] is False
+    assert daemon.reloaded == [device["id"]]
+    wrong = api.patch(f"/measurements/{temperature}", json={"display_unit": "percent"})
+    assert (wrong.status_code, wrong.json()) == (400, {"error": "Values stored in celsius can't be shown in percent"})
+    assert (
+        api.patch(f"/measurements/{temperature}", json={"display_unit": None}).json()["measurements"][0]["display_unit"]
+        is None
+    )
+    assert api.patch("/measurements/no-such-id", json={"name": "x"}).status_code == 404
+
+    # The newest value, from the daemon, in the unit it's stored in
+    assert api.get(f"/measurements/{temperature}/latest").json() == {
+        "error": "It has no value since the daemon started"
+    }
+    daemon.values[temperature] = {"time": "2026-12-20T08:00:05+00:00", "value": 21.5}
+    assert api.get(f"/measurements/{temperature}/latest").json() == {
+        "time": "2026-12-20T08:00:05Z",
+        "value": 21.5,
+        "unit": "celsius",
+    }
+
+    # Past values, from where they're stored: the last hour unless the request says when
+    now = datetime.now(UTC).replace(microsecond=0)
+    points = [Point(temperature, now - timedelta(minutes=minutes), 20.0 + minutes) for minutes in (90, 30, 20, 10)]
+    asyncio.run(store.write(points))
+    recent = api.get(f"/measurements/{temperature}/values").json()
+    assert recent["unit"] == "celsius" and [one["value"] for one in recent["values"]] == [50.0, 40.0, 30.0]
+    earlier = (now - timedelta(hours=2)).isoformat()
+    everything = api.get(f"/measurements/{temperature}/values", params={"start": earlier}).json()["values"]
+    assert [one["value"] for one in everything] == [110.0, 50.0, 40.0, 30.0]
+    until = (now - timedelta(minutes=15)).isoformat()
+    window = api.get(f"/measurements/{temperature}/values", params={"start": earlier, "end": until, "limit": 2})
+    assert [one["value"] for one in window.json()["values"]] == [110.0, 50.0]
+    # One value per window, made as asked
+    hourly = api.get(f"/measurements/{temperature}/values", params={"start": earlier, "every": 7200, "function": "max"})
+    assert max(one["value"] for one in hourly.json()["values"]) == 110.0
+    assert api.get(f"/measurements/{temperature}/values", params={"start": now.isoformat(), "end": earlier}).json() == {
+        "error": "start has to be before end"
+    }
+    assert api.get(f"/measurements/{temperature}/values", params={"limit": 0}).status_code == 400
+    assert api.get("/measurements/no-such-id/values").status_code == 404
+
+
+def test_past_values_need_influxdb(database, daemon, tmp_path):
+    # An installation where InfluxDB isn't set up: said, not an error page
+    config = Config(data_dir=tmp_path, run_dir=tmp_path / "run")
+    app = create_app(
+        config, database=database, daemon=daemon, hasher=QUICK, registry=Registry.with_builtin(packages=False)
+    )
+    browser = Browser(app)
+    users = UserService(database, hasher=QUICK)
+    admin = users.create_first_admin("kyle", "correct horse")
+    api = Api(browser, users.add_api_key(admin.id, "tests")[0])
+    device = api.post("/devices", json={"module": "htu21d"}).json()
+    answer = api.get(f"/measurements/{device['measurements'][0]['id']}/values")
+    assert (answer.status_code, answer.json()) == (503, {"error": "InfluxDB isn't set up, so there are no past values"})
+    browser.close()
+
+
+def test_groups_and_the_order_of_the_list(api, daemon):
+    first, second, third = (api.post("/devices", json={"module": "gauge", "name": name}).json() for name in "ABC")
+    tent = api.post("/groups", json={"name": "Tent"})
+    assert tent.status_code == 201 and tent.json()["position"] == 0
+    room = api.post("/groups", json={"name": "Drying room"}).json()
+    assert [group["name"] for group in api.get("/groups").json()] == ["Tent", "Drying room"]
+    # A device's group and its place there
+    moved = api.patch(f"/devices/{third['id']}", json={"group_id": tent.json()["id"]}).json()
+    assert moved["group_id"] == tent.json()["id"]
+    api.patch(f"/devices/{first['id']}", json={"group_id": tent.json()["id"], "position": 0})
+    api.patch(f"/devices/{second['id']}", json={"position": 0})
+    listed = [(one["name"], one["group_id"], one["position"]) for one in api.get("/devices").json()]
+    assert sorted(listed, key=lambda one: (one[1] or "", one[2])) == [
+        ("B", None, 0),
+        ("A", tent.json()["id"], 0),
+        ("C", tent.json()["id"], 1),
+    ]
+    assert api.patch(f"/devices/{first['id']}", json={"group_id": None}).json()["group_id"] is None
+    # Where a device is listed is nothing the daemon is told
+    assert daemon.reloaded == []
+    # Groups are renamed, moved and deleted, and what's in one stays
+    assert api.patch(f"/groups/{room['id']}", json={"name": "Dry", "position": 0}).json() == {
+        "id": room["id"],
+        "kind": "input",
+        "name": "Dry",
+        "position": 0,
+    }
+    assert api.delete(f"/groups/{tent.json()['id']}").status_code == 204
+    assert [group["name"] for group in api.get("/groups").json()] == ["Dry"]
+    assert api.get(f"/devices/{third['id']}").json()["group_id"] is None
+    assert api.post("/groups", json={"name": " "}).json() == {"error": "A group needs a name"}
+    assert api.delete("/groups/no-such-group").status_code == 404
+
+
+def test_a_key_may_do_what_its_users_role_may(api, daemon):
+    device = api.post(
+        "/devices", json={"module": "gauge", "options": {"label": "North", "formula": "value * 2"}}
+    ).json()
+    path = f"/devices/{device['id']}"
+    measurement = device["measurements"][0]["id"]
+    # An Editor changes settings and runs devices, and doesn't change code
+    editor = key_of(api, "editor")
+    assert api.patch(path, json={"name": "Tank"}, key=editor).status_code == 200
+    api.patch(path, json={"options": {"label": "North", "formula": "import os"}}, key=editor)
+    assert api.devices.get(device["id"]).options["formula"] == "value * 2"
+    assert api.patch(path, json={"enabled": True}, key=editor).status_code == 200
+    # A Monitor reads everything and changes nothing
+    monitor = key_of(api, "monitor")
+    for address in (
+        "/status",
+        "/modules",
+        "/devices",
+        path,
+        path + "/log",
+        "/groups",
+        f"/measurements/{measurement}/values",
+    ):
+        assert api.get(address, key=monitor).status_code == 200, address
+    refused = api.patch(path, json={"name": "Mine"}, key=monitor)
+    assert refused.status_code == 403
+    assert refused.json() == {"error": "The role Monitor may not do this (it needs edit_settings)"}
+    for method, address, body in (
+        ("POST", "/devices", {"module": "gauge"}),
+        ("PATCH", path, {"enabled": False}),
+        ("DELETE", path, None),
+        ("POST", path + "/measure", None),
+        ("PATCH", f"/measurements/{measurement}", {"name": "x"}),
+        ("POST", "/groups", {"name": "Tent"}),
+    ):
+        assert api.ask(method, address, key=monitor, json=body).status_code == 403, (method, address)
+    assert api.devices.get(device["id"]).name == "Tank" and api.devices.get(device["id"]).enabled
+    # A Guest reads nothing
+    guest = key_of(api, "guest")
+    for address in ("/status", "/modules", "/devices", path, "/groups", f"/measurements/{measurement}/latest"):
+        assert api.get(address, key=guest).status_code == 403, address
+
+
+def test_the_api_describes_itself(api):
+    described = api.browser.get("/api/v1/openapi.json")
+    assert described.status_code == 200
+    schema = described.json()
+    assert schema["info"]["title"] == "Mycodo API"
+    # Its own addresses, and none of the pages'
+    assert {"/status", "/devices", "/devices/{device_id}", "/measurements/{measurement_id}/values", "/groups"} <= set(
+        schema["paths"]
+    )
+    assert not any(path.startswith(("/login", "/inputs", "/account", "/static")) for path in schema["paths"])
+    assert schema["paths"]["/devices"]["post"]["summary"] == "Add a device of a module, not active yet"
+    # FastAPI's own documentation pages load their script from another server: they aren't served
+    assert api.browser.get("/api/v1/docs").status_code == 404 and api.browser.get("/api/v1/redoc").status_code == 404

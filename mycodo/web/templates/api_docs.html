@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}{{ _("The API") }} · Mycodo{% endblock %}
+{% block heading %}<a href="/account">{{ _("Your account") }}</a> › {{ _("The API") }}{% endblock %}
+{% block content %}
+{% macro fields(found) %}
+<table class="list api-fields">
+  <tbody>
+    {% for one in found %}
+    <tr><td><code>{{ one.name }}</code>{% if one.needed %} <span class="needed" title="{{ _('Needed') }}">*</span>{% endif %}</td><td class="muted">{{ one.type }}</td><td>{{ one.about }}</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endmacro %}
+<section class="card">
+  <p>{{ _("What the pages do, for scripts and other programs. Every address below is under") }} <code>{{ origin }}/api/v1</code>.</p>
+  <p>{{ _("Every request carries a key, made on your account page, and acts as you:") }}</p>
+  <pre class="code">curl -H "Authorization: Bearer mycodo_..." {{ origin }}/api/v1/devices</pre>
+  <p class="muted">{{ _("What's sent and given is JSON. An answer that isn't a success has an error, as a sentence. The same description for programs:") }} <a href="/api/v1/openapi.json">/api/v1/openapi.json</a></p>
+</section>
+{% for group, listed in groups.items() %}
+<section class="card">
+  <h2>{{ group }}</h2>
+  {% for one in listed %}
+  <details class="api">
+    <summary><span class="tag method {{ one.method|lower }}">{{ one.method }}</span> <code>{{ one.path }}</code> <span class="muted">{{ one.summary }}</span></summary>
+    {% if one.about %}<p>{{ one.about }}</p>{% endif %}
+    {% if one.parameters %}<h3>{{ _("In the address") }}</h3>{{ fields(one.parameters) }}{% endif %}
+    {% if one.takes %}<h3>{{ _("Takes") }} <span class="muted">{{ one.takes.type }}</span></h3>{{ fields(one.takes.fields) }}{% endif %}
+    {% if one.gives %}<h3>{{ _("Gives") }} <span class="muted">{{ one.gives.type }}</span></h3>{% if one.gives.fields %}{{ fields(one.gives.fields) }}{% endif %}{% endif %}
+    <h3>{{ _("Answers") }}</h3>
+    <table class="list api-fields"><tbody>
+      {% for answer in one.answers %}<tr><td><code>{{ answer.code }}</code></td><td class="muted">{{ answer.type }}</td><td>{{ answer.about }}</td></tr>{% endfor %}
+    </tbody></table>
+  </details>
+  {% endfor %}
+</section>
+{% endfor %}
+{% endblock %}

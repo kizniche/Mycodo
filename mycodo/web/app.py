@@ -32,11 +32,14 @@ from starlette.exceptions import HTTPException
 from mycodo import __version__
 from mycodo.config import Config
 from mycodo.db import Database, Permission, current_revision, upgrade
+from mycodo.measurements import InfluxDBStore, MeasurementStore
 from mycodo.registry import Registry
 from mycodo.services import DeviceService, LoginInfo, ServiceError, UserInfo, UserService
 from mycodo.services.users import DENSITIES, NAME_MAX, THEMES
 from mycodo.units import load_units
+from mycodo.web import account as account_pages
 from mycodo.web import devices as device_pages
+from mycodo.web.api import create_api
 from mycodo.web.daemon import DaemonClient
 
 logger = logging.getLogger("mycodo.web")
@@ -89,6 +92,7 @@ def create_app(
     daemon: DaemonClient | None = None,
     hasher: PasswordHasher | None = None,
     registry: Registry | None = None,
+    store: MeasurementStore | None = None,
 ) -> FastAPI:
     """The web interface of an installation.
 
@@ -96,6 +100,7 @@ def create_app(
     :param daemon: the line to the daemon, when not the installation's own socket
     :param hasher: how passwords are hashed. The tests give a quick one.
     :param registry: the modules, when not the ones that come with Mycodo and the installation's own
+    :param store: where past values are read from, when not the installation's InfluxDB
     """
     if database is None:
         database = Database(config.database)
@@ -103,6 +108,17 @@ def create_app(
             # Whichever of the daemon and the web server starts first on a new installation
             upgrade(database)
     users = UserService(database, hasher=hasher)
+    # Where past values are read from. Made when first asked for, inside the server's own loop, and
+    # not at all where InfluxDB isn't set up.
+    stores: dict[str, MeasurementStore] = {"store": store} if store is not None else {}
+
+    def past_values() -> MeasurementStore | None:
+        if "store" not in stores and config.influxdb_token:
+            stores["store"] = InfluxDBStore(
+                config.influxdb_url, config.influxdb_token, config.influxdb_org, config.influxdb_bucket
+            )
+        return stores.get("store")
+
     if registry is None:
         with database.read() as session:
             units = load_units(session)
@@ -121,10 +137,11 @@ def create_app(
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         yield
-        # The web server stops: so does its line to the daemon
-        close = getattr(daemon, "close", None)
-        if close is not None:
-            await close()
+        # The web server stops: so do its lines to the daemon and to InfluxDB
+        for line in (daemon, stores.get("store")):
+            close = getattr(line, "close", None)
+            if close is not None:
+                await close()
 
     # The API's own documentation comes with the API
     app = FastAPI(
@@ -401,18 +418,21 @@ def create_app(
         login = await run_in_threadpool(_logged_in, request)
         return _page(request, "partials/daemon.html", login, daemon=await daemon.status())
 
-    device_pages.add_pages(
-        app,
-        device_pages.Site(
-            page=_page,
-            logged_in=_logged_in,
-            checked=_checked,
-            refused=Refused,
-            daemon=daemon,
-            devices=DeviceService(database, registry),
-            registry=registry,
-        ),
+    devices = DeviceService(database, registry)
+    site = device_pages.Site(
+        page=_page,
+        logged_in=_logged_in,
+        checked=_checked,
+        refused=Refused,
+        daemon=daemon,
+        devices=devices,
+        registry=registry,
     )
+    device_pages.add_pages(app, site)
+    # The API is an application of its own: its description lists its addresses and none of the pages'
+    api = create_api(users, devices, registry, daemon, past_values, __version__)
+    account_pages.add_pages(app, site, users, lambda request: request.cookies.get(LOGIN_COOKIE), api.openapi)
+    app.mount("/api/v1", api)
     return app
 
 

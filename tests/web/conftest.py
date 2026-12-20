@@ -24,6 +24,9 @@ class Browser:
     def post(self, url, **more):
         return self._loop.run_until_complete(self._client.post(url, **more))
 
+    def request(self, method, url, **more):
+        return self._loop.run_until_complete(self._client.request(method, url, **more))
+
     def close(self) -> None:
         self._loop.run_until_complete(self._client.aclose())
         self._loop.close()

@@ -24,7 +24,7 @@ from argon2.exceptions import InvalidHashError, VerificationError
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from mycodo.db import Database, KnownBrowser, Login, Role, User
+from mycodo.db import ApiKey, Database, KnownBrowser, Login, Role, User
 from mycodo.db.base import utcnow
 from mycodo.services.devices import NotAllowed, NotFound, ServiceError
 
@@ -37,6 +37,10 @@ SEEN_EVERY = timedelta(minutes=1)
 TRIES, TRIES_WITHIN = 5, 300.0
 # The browsers a user has logged in from that are remembered, the newest first
 BROWSERS_KEPT = 20
+# What an API key starts with, so one is recognised for what it is where it turns up
+API_KEY_PREFIX = "mycodo_"
+API_KEYS_PER_USER = 50
+API_KEY_NAME_MAX = 100
 _BROWSER_TOKEN = re.compile(r"[A-Za-z0-9_-]{32,128}")
 PASSWORD_MIN, PASSWORD_MAX = 8, 1024
 # A user's name is at most this long: a longer one isn't looked for, or kept by the count of tries
@@ -117,6 +121,16 @@ class LoginInfo:
     renewed: bool = False
     # After a right password: the token the browser keeps to be known by the next time it logs in
     browser_token: str | None = None
+
+
+@dataclass(frozen=True)
+class ApiKeyInfo:
+    """A key for the API, without the key: that's only known when it's made."""
+
+    id: str
+    name: str
+    created_at: datetime
+    last_used_at: datetime | None
 
 
 class _Unset(Enum):
@@ -292,7 +306,81 @@ class UserService:
             # Whoever had the old password may have logged in from a browser of their own: none counts as
             # the user's until the new password was typed in it
             session.execute(delete(KnownBrowser).where(KnownBrowser.user_id == user.id))
+            # And may have made a key for the API: those go too
+            session.execute(delete(ApiKey).where(ApiKey.user_id == user.id))
             self._end_logins(session, user.id, keep_login)
+
+    def change_password(self, user_id: str, current: str, new: str, keep_login: str | None = None) -> None:
+        """A user gives themselves a new password, with the one they have. As set_password() otherwise:
+        their other logins end, and their API keys and known browsers go.
+
+        Raises WrongLogin when the current password isn't right, and TooManyTries after several of those.
+        """
+        _check_password(new)
+        counted = [f"change:{user_id}"]
+        wait = self._tries.start(counted)
+        if wait > 0:
+            raise TooManyTries(wait)
+        with self._database.read() as session:
+            hashed = self._user(session, user_id).password_hash
+        if len(current) > PASSWORD_MAX or not self._right(hashed, current):
+            raise WrongLogin(known_name=True)
+        self._tries.right(cleared=counted, forgiven=[])
+        self.set_password(user_id, new, keep_login=keep_login)
+
+    # Keys for the API
+
+    def add_api_key(self, user_id: str, name: str) -> tuple[str, ApiKeyInfo]:
+        """Make a key for the API that acts as this user. Returns the key, which is shown this once:
+        only its hash is stored."""
+        name = name.strip()
+        if not name:
+            raise ServiceError("A key needs a name, to tell it from the others")
+        if len(name) > API_KEY_NAME_MAX:
+            raise ServiceError(f"A key's name has at most {API_KEY_NAME_MAX} characters")
+        key = API_KEY_PREFIX + secrets.token_urlsafe(32)
+        with self._database.write() as session:
+            user = self._user(session, user_id)
+            existing = session.scalars(select(ApiKey).where(ApiKey.user_id == user.id)).all()
+            if any(one.name == name for one in existing):
+                raise ServiceError(f"You have a key called {name} already")
+            if len(existing) >= API_KEYS_PER_USER:
+                raise ServiceError(f"A user has at most {API_KEYS_PER_USER} keys: delete one that isn't used")
+            made = ApiKey(user=user, name=name, key_hash=_hash(key))
+            session.add(made)
+            session.flush()
+            return key, _api_key_info(made)
+
+    def api_keys(self, user_id: str) -> list[ApiKeyInfo]:
+        with self._database.read() as session:
+            listed = select(ApiKey).where(ApiKey.user_id == user_id).order_by(ApiKey.created_at, ApiKey.name)
+            return [_api_key_info(one) for one in session.scalars(listed)]
+
+    def delete_api_key(self, user_id: str, key_id: str) -> None:
+        with self._database.write() as session:
+            found = session.get(ApiKey, key_id)
+            if found is None or found.user_id != user_id:
+                raise NotFound("There's no such key")
+            session.delete(found)
+
+    def api_key_user(self, key: str | None) -> UserInfo | None:
+        """The user a key for the API acts as, or None when it isn't one."""
+        if not key or not key.startswith(API_KEY_PREFIX) or len(key) > 200:
+            return None
+        now = utcnow()
+        with self._database.read() as session:
+            found = session.scalars(select(ApiKey).where(ApiKey.key_hash == _hash(key))).one_or_none()
+            if found is None:
+                return None
+            user = _user_info(found.user)
+            key_id, used = found.id, found.last_used_at
+        if used is None or now - used >= SEEN_EVERY:
+            # When it was last used, written at most once a minute and not with every request
+            with self._database.write() as session:
+                kept = session.get(ApiKey, key_id)
+                if kept is not None:
+                    kept.last_used_at = now
+        return user
 
     def delete(self, user_id: str) -> None:
         with self._database.write() as session:
@@ -556,6 +644,10 @@ def _check_password(password: str) -> None:
 
 def _hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _api_key_info(key: ApiKey) -> ApiKeyInfo:
+    return ApiKeyInfo(key.id, key.name, key.created_at, key.last_used_at)
 
 
 def _role_info(role: Role) -> RoleInfo:

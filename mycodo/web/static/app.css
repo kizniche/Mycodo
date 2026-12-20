@@ -42,7 +42,7 @@ p { margin: 0 0 var(--gap); }
 .top { display: flex; align-items: center; gap: var(--gap); padding: 0 var(--pad); min-height: 44px; background: var(--panel); border-bottom: 1px solid var(--line); }
 .top h1 { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .top-right { display: flex; align-items: center; gap: var(--gap); }
-main { padding: var(--pad); display: grid; gap: var(--gap); align-content: start; }
+main { padding: var(--pad); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap); align-content: start; }
 
 .daemon { display: inline-flex; align-items: center; gap: 6px; color: var(--text); text-decoration: none; padding: 2px 8px; border: 1px solid var(--line); border-radius: var(--radius); white-space: nowrap; }
 .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
@@ -162,3 +162,16 @@ tr.drop-below > td { box-shadow: inset 0 -3px 0 var(--accent); }
 section.drop-above { box-shadow: 0 -3px 0 var(--accent); }
 section.drop-below { box-shadow: 0 3px 0 var(--accent); }
 .drop-into { outline: 2px dashed var(--accent); outline-offset: -2px; }
+/* The account page and the API's documentation */
+code.key { display: block; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); overflow-wrap: anywhere; user-select: all; }
+pre.code { margin: 0 0 var(--gap); padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); overflow-x: auto; font-family: var(--mono); font-size: .9rem; }
+details.api { border-top: 1px solid var(--line); padding: 6px 0; }
+details.api > summary { cursor: pointer; display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
+details.api[open] > summary { margin-bottom: var(--gap); }
+.tag.method { font-family: var(--mono); font-size: .8rem; min-width: 58px; text-align: center; }
+.tag.method.get { color: var(--good); } .tag.method.delete { color: var(--bad); } .tag.method.post, .tag.method.patch { color: var(--warn); }
+table.api-fields td { padding: 3px 12px 3px 0; border: 0; font-size: .92rem; }
+table.api-fields { width: 100%; table-layout: fixed; }
+table.api-fields td { vertical-align: top; overflow-wrap: anywhere; }
+table.api-fields td:first-child { width: 10.5rem; }
+table.api-fields td:nth-child(2) { width: 9.5rem; }

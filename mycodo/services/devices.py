@@ -325,6 +325,14 @@ class DeviceService:
             session.flush()
             return self._info(device, secrets=False)
 
+    def device_of_measurement(self, measurement_id: str) -> DeviceInfo:
+        """The device a measurement belongs to."""
+        with self._database.read() as session:
+            measurement = session.get(Measurement, measurement_id)
+            if measurement is None:
+                raise NotFound("There's no such measurement")
+            return self._info(measurement.device, secrets=False)
+
     def update_measurement(
         self,
         measurement_id: str,
@@ -401,6 +409,10 @@ class DeviceService:
         """The groups of a kind of device, in their order."""
         with self._database.read() as session:
             return [_group_info(group) for group in self._groups(session, kind)]
+
+    def group(self, group_id: str) -> GroupInfo:
+        with self._database.read() as session:
+            return _group_info(self._group(session, group_id))
 
     def add_group(self, kind: str, name: str) -> GroupInfo:
         """A new, empty group at the end of a kind's list."""

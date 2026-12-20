@@ -136,7 +136,7 @@ jobs:
           test "$(curl -sk https://127.0.0.1:8443/ready)" = '{"mycodo":true}'
           test "$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://127.0.0.1:8080/x)" = "301 https://127.0.0.1:8443/x"
           test "$(curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1:8443/system)" = 303
-      - name: Create the Admin on the first page, then reset the password from the command line
+      - name: Create the Admin on the first page, use the API, then reset the password from the command line
         run: |
           curl -sk -c cookies.txt -o setup.html https://127.0.0.1:8443/setup
           token="$(grep -o 'name="csrf" value="[^"]*"' setup.html | head -1 | cut -d'"' -f4)"
@@ -147,9 +147,22 @@ jobs:
             --data-urlencode "csrf=$token")" = 303
           test "$(curl -sk -b cookies.txt -o /dev/null -w '%{http_code}' https://127.0.0.1:8443/system)" = 200
           sudo mycodo-admin user list | grep -q "^ci  *Admin"
+          # A key made on the account page acts as the Admin in the API, through nginx
+          curl -sk -b cookies.txt -o account.html https://127.0.0.1:8443/account
+          token="$(grep -o 'name="csrf" value="[^"]*"' account.html | head -1 | cut -d'"' -f4)"
+          curl -sk -b cookies.txt -o key.html https://127.0.0.1:8443/account/keys \
+            --data-urlencode "name=ci" --data-urlencode "csrf=$token"
+          key="$(grep -o '<code class="key">[^<]*' key.html | cut -d'>' -f2)"
+          test "$(curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1:8443/api/v1/status)" = 401
+          curl -sk -H "Authorization: Bearer $key" https://127.0.0.1:8443/api/v1/status | grep -q '"version":"9\.'
+          test "$(curl -sk -H "Authorization: Bearer $key" -H 'Content-Type: application/json' -o /dev/null \
+            -w '%{http_code}' -d '{"module": "system_cpu_load"}' https://127.0.0.1:8443/api/v1/devices)" = 201
+          curl -sk -H "Authorization: Bearer $key" https://127.0.0.1:8443/api/v1/devices | grep -q '"module":"system_cpu_load"'
           echo "$second" | sudo mycodo-admin user reset-password ci
-          # The browser that was logged in is logged out, and what the command wrote is the mycodo user's
+          # The browser that was logged in is logged out, the key is nobody's any more, and what the
+          # command wrote is the mycodo user's
           test "$(curl -sk -b cookies.txt -o /dev/null -w '%{http_code}' https://127.0.0.1:8443/system)" = 303
+          test "$(curl -sk -H "Authorization: Bearer $key" -o /dev/null -w '%{http_code}' https://127.0.0.1:8443/api/v1/status)" = 401
           test -z "$(sudo find /var/lib/mycodo ! -user mycodo)"
           sudo mycodo-admin status
       - name: Install again over the running one, with changed code

@@ -766,3 +766,15 @@ def test_a_device_is_put_at_a_place_as_when_its_dropped_there(devices):
     devices.move(a.id, group_id=None, to=0)
     assert order(devices) == [["A", "D"], ["Tent", "C", "B"]]
     assert devices.get(a.id).updated_at == a.updated_at
+
+
+def test_the_device_of_a_measurement_and_one_group(devices, chamber):
+    sensor, _, _ = chamber
+    for measurement in sensor.measurements:
+        assert devices.device_of_measurement(measurement.id).id == sensor.id
+    with pytest.raises(NotFound, match="There's no such measurement"):
+        devices.device_of_measurement("no-such-measurement")
+    tent = devices.add_group("input", "Tent")
+    assert devices.group(tent.id) == tent
+    with pytest.raises(NotFound, match="There's no such group"):
+        devices.group("no-such-group")
