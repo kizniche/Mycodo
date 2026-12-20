@@ -168,3 +168,23 @@ def test_an_i2c_option_lists_the_systems_buses_with_what_each_is(tmp_path):
     # A bus that was chosen and isn't there now is still listed, and said to be gone
     (found,) = forms.fields(option, {"i2c": {"bus": 7, "address": "0x40"}}, sys=tmp_path / "sys")
     assert found.buses[-1].label == "Bus 7: not on this system now" and found.buses[-1].selected
+
+
+@linux
+def test_the_bus_that_is_marked_is_the_one_the_device_follows(tmp_path):
+    from ..hardware.test_i2c import make_system
+
+    make_system(tmp_path)
+    option = [{"id": "i2c", "type": "i2c"}]
+    # Saved on bus 12, the USB adapter in port 1-1.3. Since then the two adapters swapped numbers:
+    # the daemon opens that adapter under its new number, and the page marks the same one.
+    saved = {"bus": 12, "address": "0x40", "path": "platform/scb/usb1/1-1/1-1.3/1-1.3:1.0"}
+    (found,) = forms.fields(option, {"i2c": saved}, sys=tmp_path / "sys")
+    (marked,) = [one for one in found.buses if one.selected]
+    assert (marked.value, marked.label) == ("11", "Bus 11: a USB adapter (was bus 12 when this was saved)")
+    # The same number as saved: nothing to say
+    (found,) = forms.fields(option, {"i2c": saved | {"bus": 11}}, sys=tmp_path / "sys")
+    assert [one.label for one in found.buses if one.selected] == ["Bus 11: a USB adapter"]
+    # The bus that was meant is gone: the number that was saved is what's left to go by
+    (found,) = forms.fields(option, {"i2c": saved | {"path": "platform/scb/usb9/gone"}}, sys=tmp_path / "sys")
+    assert [one.value for one in found.buses if one.selected] == ["12"]

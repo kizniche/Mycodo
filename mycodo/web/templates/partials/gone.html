@@ -1,0 +1,2 @@
+{# The part of a page for a device that was deleted since the page was shown. Nothing here asks again. #}
+{% if as_row %}<tr hidden></tr>{% else %}<p class="muted">{{ _("This was deleted.") }}</p>{% endif %}

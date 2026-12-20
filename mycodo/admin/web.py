@@ -182,7 +182,15 @@ def site_text(system: System, http: int, https: int) -> str:
     ipv6 = system.path("/proc/net/if_inet6").exists()
     to_https = "https://$host$request_uri" if https == 443 else f"https://$host:{https}$request_uri"
     listen_http = f"    listen {http};\n" + (f"    listen [::]:{http};\n" if ipv6 else "")
-    listen_https = f"    listen {https} ssl;\n" + (f"    listen [::]:{https} ssl;\n" if ipv6 else "")
+    # HTTP/2: a page that shows live values keeps a connection open, and over HTTP/1.1 a browser
+    # allows a site six. How it's turned on depends on how new nginx is.
+    way = _http2(system)
+    on_listen = " http2" if way == "listen" else ""
+    listen_https = f"    listen {https} ssl{on_listen};\n" + (
+        f"    listen [::]:{https} ssl{on_listen};\n" if ipv6 else ""
+    )
+    if way == "directive":
+        listen_https += "    http2 on;\n"
     return f"""\
 # Mycodo's web interface. Written by mycodo-admin install, which writes it again every time:
 # what's changed here is lost.
@@ -202,6 +210,22 @@ server {{
 
 {LOCATION}}}
 """
+
+
+def _http2(system: System) -> str:
+    """How this nginx turns HTTP/2 on: "directive" (http2 on;), "listen" (on the listen line), or "" when it can't.
+
+    nginx 1.25.1 and newer want the directive and warn about the other way. Older ones only know the listen line.
+    """
+    said = system.run(["nginx", "-V"], check=False)
+    about = said.err + said.out
+    if "http_v2_module" not in about:
+        # Built without it, or nginx doesn't say: the site works without, a few tabs at a time
+        return ""
+    version = re.search(r"nginx/(\d+)\.(\d+)\.(\d+)", about)
+    if version and tuple(int(part) for part in version.groups()) >= (1, 25, 1):
+        return "directive"
+    return "listen"
 
 
 def site_files(system: System) -> tuple[Path, Path | None]:
@@ -350,6 +374,8 @@ def own_proxy_help() -> str:
     return (
         "The web interface isn't put into nginx. In a site of your own, inside its server block:\n\n"
         f"{LOCATION}\n"
+        "Turn HTTP/2 on in that site if you can (http2 on; or http2 on its listen line): a page that shows\n"
+        "live values keeps a connection open, and without HTTP/2 a browser allows a site six.\n\n"
         f"The web server's socket is {WEB_SOCKET}. It can be opened by the {USER} user and by the group nginx "
         f"runs in (SocketGroup in {WEB_SOCKET_UNIT}): a web server that isn't nginx has to run in one of them."
     )

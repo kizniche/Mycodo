@@ -13,7 +13,7 @@ from typing import Any
 
 from starlette.datastructures import FormData
 
-from mycodo.hardware.i2c import SYS, buses, what
+from mycodo.hardware.i2c import SYS, buses, identity, what
 from mycodo.registry import options as option_tools
 
 # The option types a page has a field for. The rest (a measurement or a channel of another
@@ -102,7 +102,7 @@ def fields(
             ]
         elif kind == "i2c":
             current = value if isinstance(value, Mapping) else {}
-            one.buses = _buses(current.get("bus"), sys)
+            one.buses = _buses(current.get("bus"), current.get("path"), sys)
             one.choices = [
                 Choice(address, address, address == current.get("address")) for address in option.get("addresses", [])
             ]
@@ -203,12 +203,22 @@ def _part(form: FormData, name: str, part: str) -> str:
     return typed.strip() if isinstance(typed, str) else ""
 
 
-def _buses(chosen: Any, sys: Path) -> list[Choice]:
+def _buses(chosen: Any, path: Any, sys: Path) -> list[Choice]:
+    """The system's buses, with the one a device uses marked.
+
+    A device follows its bus by what the bus is (``path``), which is what the daemon opens. A USB
+    adapter that has another number since the device was saved is the one marked, and said to be.
+    """
     found = []
     numbers = buses(sys)
+    followed = next((number for number in numbers if path and identity(number, sys) == path), None)
+    marked = followed if followed is not None else chosen
     for number in numbers:
         words = what(number, sys)
-        found.append(Choice(str(number), f"Bus {number}: {words}" if words else f"Bus {number}", number == chosen))
-    if isinstance(chosen, int) and chosen not in numbers and numbers:
-        found.append(Choice(str(chosen), f"Bus {chosen}: not on this system now", True))
+        label = f"Bus {number}: {words}" if words else f"Bus {number}"
+        if number == followed and number != chosen:
+            label += f" (was bus {chosen} when this was saved)"
+        found.append(Choice(str(number), label, number == marked))
+    if isinstance(marked, int) and marked not in numbers and numbers:
+        found.append(Choice(str(marked), f"Bus {marked}: not on this system now", True))
     return found

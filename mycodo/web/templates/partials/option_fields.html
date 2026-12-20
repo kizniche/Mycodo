@@ -29,7 +29,8 @@
     </label>
   {% elif f.type == "secret" %}
     <label>{{ f.label }}{% if f.required %} <span class="needed">*</span>{% endif %}
-      <input type="password" name="{{ f.name }}" autocomplete="new-password" placeholder="{{ _('Saved. Leave empty to keep it.') if f.saved else '' }}">
+      {# Kept as it is when another option has the form drawn again: what's typed here is never sent back #}
+      <input type="password" id="secret-{{ f.id }}" hx-preserve name="{{ f.name }}" autocomplete="new-password" placeholder="{{ _('Saved. Leave empty to keep it.') if f.saved else '' }}">
     </label>
   {% elif f.type in ("integer", "number", "duration") %}
     <label>{{ f.label }}{% if f.required %} <span class="needed">*</span>{% endif %}

@@ -12,6 +12,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import time
 from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -33,6 +34,8 @@ logger = logging.getLogger("mycodo.web")
 
 # Seconds between the lines that keep an idle stream of events open through nginx
 KEEPALIVE = 15.0
+# Seconds between looks at whether the browser a stream goes to is still logged in
+RECHECK = 15.0
 
 
 @dataclass(frozen=True)
@@ -140,12 +143,22 @@ def add_pages(app: FastAPI, site: Site) -> None:
         which is checked like any other request.
         """
         await run_in_threadpool(site.logged_in, request, Permission.VIEW_SETTINGS)
+
+        def still_allowed() -> bool:
+            try:
+                site.logged_in(request, Permission.VIEW_SETTINGS)
+            except Exception:
+                # Logged out since, or the role was changed: the stream ends
+                return False
+            return True
+
         # nginx passes each line on as it comes, and doesn't keep it for a fuller packet
         headers = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
-        return StreamingResponse(_relay(site.daemon, request), media_type="text/event-stream", headers=headers)
+        stream = _relay(site.daemon, request, still_allowed)
+        return StreamingResponse(stream, media_type="text/event-stream", headers=headers)
 
 
-async def _relay(daemon: DaemonClient, request: Request) -> AsyncIterator[str]:
+async def _relay(daemon: DaemonClient, request: Request, still_allowed: Callable[[], bool]) -> AsyncIterator[str]:
     queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue(maxsize=200)
 
     async def read() -> None:
@@ -161,7 +174,12 @@ async def _relay(daemon: DaemonClient, request: Request) -> AsyncIterator[str]:
     try:
         # A browser that lost the stream tries again after this long
         yield "retry: 5000\n\n"
+        checked = time.monotonic()
         while True:
+            if time.monotonic() - checked >= RECHECK:
+                checked = time.monotonic()
+                if not await run_in_threadpool(still_allowed):
+                    return
             try:
                 async with asyncio.timeout(KEEPALIVE):
                     event = await queue.get()
@@ -282,6 +300,9 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
         note: str = "",
     ) -> Response:
         """The page, as saved or with what was typed and what's wrong with it."""
+        if not login.user.may(Permission.VIEW_SETTINGS):
+            # A role that may run devices and not see their settings: what went wrong, and no page
+            raise site.refused(problem or "Your role doesn't allow this page", status if status >= 400 else 403)
         found = await row(device)
         module = found.module
         values = dict(device.options) | dict((typed or {}).get("options", {}))
@@ -312,7 +333,8 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
                 periodic=device.period is not None,
                 problem=problem,
                 note=note,
-                lines=await daemon.log(device.id),
+                may_logs=login.user.may(Permission.VIEW_LOGS),
+                lines=await daemon.log(device.id) if login.user.may(Permission.VIEW_LOGS) else [],
             ),
         )
 
@@ -397,20 +419,22 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
         site.checked(request, login, _text(form, "csrf"))
         device = await run_in_threadpool(find, device_id)
 
-        def change() -> None:
-            for one in device.measurements:
-                name = _text(form, f"name.{one.id}")
-                enabled = f"enabled.{one.id}" in form
-                unit = _text(form, f"unit.{one.id}") or None
-                if (name, enabled, unit) != (one.name, one.enabled, one.display_unit):
-                    devices.update_measurement(one.id, name=name, enabled=enabled, display_unit=unit)
-
+        changes = {
+            one.id: {
+                "name": _text(form, f"name.{one.id}"),
+                "enabled": f"enabled.{one.id}" in form,
+                "display_unit": _text(form, f"unit.{one.id}") or None,
+            }
+            for one in device.measurements
+        }
         try:
-            await run_in_threadpool(change)
+            # All of them or none: one that's wrong doesn't leave the ones before it changed
+            await run_in_threadpool(devices.update_measurements, device.id, changes)
         except ServiceError as error:
-            device = await run_in_threadpool(find, device_id)
             return await device_page(request, login, device, 400, problem=str(error))
-        await daemon.reload(device.id)
+        if any(changes[one.id]["enabled"] != one.enabled for one in device.measurements):
+            # What's recorded is the daemon's business. A name or the unit it's shown in isn't.
+            await daemon.reload(device.id)
         return RedirectResponse(f"{base}/{device.id}?saved=1#measurements", 303)
 
     @app.post(base + "/{device_id}/active")
@@ -475,22 +499,36 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
 
     # The parts of those pages that keep themselves up to date
 
+    def find_for_part(device_id: str) -> DeviceInfo | None:
+        """A device for a part of a page that shows it. None for one that was deleted since the page was
+        shown: the part then says so, where an error wouldn't be put into the page."""
+        try:
+            return find(device_id)
+        except site.refused:
+            return None
+
     @app.get(base + "/{device_id}/row", response_class=HTMLResponse)
     async def row_part(request: Request, device_id: str) -> Response:
         login = await run_in_threadpool(may_see, request)
-        device = await run_in_threadpool(find, device_id)
+        device = await run_in_threadpool(find_for_part, device_id)
+        if device is None:
+            return site.page(request, "partials/gone.html", login, as_row=True)
         return site.page(request, "partials/device_row.html", login, **context(login, row=await row(device)))
 
     @app.get(base + "/{device_id}/state", response_class=HTMLResponse)
     async def state_part(request: Request, device_id: str) -> Response:
         login = await run_in_threadpool(may_see, request)
-        device = await run_in_threadpool(find, device_id)
+        device = await run_in_threadpool(find_for_part, device_id)
+        if device is None:
+            return site.page(request, "partials/gone.html", login, as_row=False)
         return site.page(request, "partials/device_state.html", login, **context(login, row=await row(device)))
 
     @app.get(base + "/{device_id}/log", response_class=HTMLResponse)
     async def log_part(request: Request, device_id: str) -> Response:
-        login = await run_in_threadpool(may_see, request)
-        device = await run_in_threadpool(find, device_id)
+        login = await run_in_threadpool(site.logged_in, request, Permission.VIEW_LOGS)
+        device = await run_in_threadpool(find_for_part, device_id)
+        if device is None:
+            return site.page(request, "partials/gone.html", login, as_row=False)
         lines = await daemon.log(device.id)
         return site.page(request, "partials/device_log.html", login, **context(login, lines=lines, device=device))
 
@@ -538,6 +576,12 @@ def _measured(units: Units, device: DeviceInfo, values: Mapping[str, float]) -> 
                 symbol = units.unit(measurement.source_unit).symbol
         found.append((name, number(float(value)), symbol))
     return found
+
+
+def plain(value: float) -> str:
+    """A number as it goes into a form's field: every digit it has, and no .0 on a whole one."""
+    value = float(value)
+    return str(int(value)) if value.is_integer() and abs(value) < 1e15 else repr(value)
 
 
 def clock(stamp: str) -> str:

@@ -112,6 +112,7 @@ def create_app(
     # English only for now: the texts are marked, so translations can be added without touching the pages
     templates.env.install_null_translations(newstyle=True)  # type: ignore[attr-defined]
     templates.env.filters["clock"] = device_pages.clock
+    templates.env.filters["plain"] = device_pages.plain
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -152,7 +153,9 @@ def create_app(
     @app.exception_handler(Refused)
     async def refused(request: Request, error: Refused) -> Response:
         login = await run_in_threadpool(_login, request)
-        return _page(request, "refused.html", login, status=error.status, message=str(error))
+        # A part of a page that asked gets a line to show, not a page inside the page
+        template = "partials/refused.html" if request.headers.get("HX-Request") else "refused.html"
+        return _page(request, template, login, status=error.status, message=str(error))
 
     @app.exception_handler(HTTPException)
     async def no_such_page(request: Request, error: HTTPException) -> Response:

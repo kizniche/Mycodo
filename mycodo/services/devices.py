@@ -131,6 +131,10 @@ UNSET: Final = _Unset.UNSET
 
 _LIST_ITEM = re.compile(r"(.*)\.(\d+)")
 MEASUREMENT_NAME_MAX = 100
+NAME_MAX = 100
+# The shortest time between two runs of a device. Shorter than this, a device keeps the daemon,
+# InfluxDB and every open page busy with itself.
+PERIOD_MIN = 0.1
 
 
 class DeviceService:
@@ -251,10 +255,14 @@ class DeviceService:
             if not isinstance(name, _Unset):
                 if not name.strip():
                     raise ServiceError("A device needs a name")
+                if len(name.strip()) > NAME_MAX:
+                    raise ServiceError(f"A device's name has at most {NAME_MAX} characters")
                 device.name = name.strip()
             if not isinstance(period, _Unset):
                 if period is not None and not (math.isfinite(period) and period > 0):
                     raise ServiceError("The period is a number of seconds above 0")
+                if period is not None and period < PERIOD_MIN:
+                    raise ServiceError(f"The period is at least {PERIOD_MIN:g} seconds")
                 device.period = period
             if not isinstance(start_offset, _Unset):
                 if start_offset is not None and not (math.isfinite(start_offset) and start_offset >= 0):
@@ -304,27 +312,53 @@ class DeviceService:
 
         Returns its device. ``display_unit`` None is the user's unit preference.
         """
+        changes = {"name": name, "enabled": enabled, "display_unit": display_unit}
+        given = {key: value for key, value in changes.items() if not isinstance(value, _Unset)}
         with self._database.write() as session:
             measurement = session.get(Measurement, measurement_id)
             if measurement is None:
                 raise NotFound("There's no such measurement")
-            if not isinstance(name, _Unset):
-                if len(name.strip()) > MEASUREMENT_NAME_MAX:
-                    raise ServiceError(f"A measurement's name has at most {MEASUREMENT_NAME_MAX} characters")
-                measurement.name = name.strip()
-            if not isinstance(enabled, _Unset):
-                if not isinstance(enabled, bool):
-                    raise ServiceError("A measurement is recorded or not: enabled is true or false")
-                measurement.enabled = enabled
-            if not isinstance(display_unit, _Unset):
-                stored_in = self._storage_unit(measurement.kind, measurement.source_unit)
-                if display_unit is not None and display_unit not in self.display_units(measurement.kind, stored_in):
-                    raise ServiceError(f"Values stored in {stored_in} can't be shown in {display_unit}")
-                measurement.display_unit = display_unit
-            # The daemon notices a device by when it was changed
-            measurement.device.updated_at = utcnow()
+            self._change_measurement(measurement, given)
             session.flush()
             return self._info(measurement.device, secrets=False)
+
+    def update_measurements(self, device_id: str, changes: Mapping[str, Mapping[str, Any]]) -> DeviceInfo:
+        """Change several measurements of a device, all of them or none: by measurement ID, the ``name``,
+        ``enabled`` and ``display_unit`` to set."""
+        with self._database.write() as session:
+            device = self._device(session, device_id)
+            own = {measurement.id: measurement for measurement in device.measurements}
+            for measurement_id, given in changes.items():
+                if measurement_id not in own:
+                    raise NotFound("There's no such measurement")
+                self._change_measurement(own[measurement_id], given)
+            session.flush()
+            return self._info(device, secrets=False)
+
+    def _change_measurement(self, measurement: Measurement, given: Mapping[str, Any]) -> None:
+        unknown = set(given) - {"name", "enabled", "display_unit"}
+        if unknown:
+            raise ServiceError(f"A measurement has no {', '.join(sorted(unknown))} to set")
+        if "name" in given:
+            name = given["name"]
+            if not isinstance(name, str) or len(name.strip()) > MEASUREMENT_NAME_MAX:
+                raise ServiceError(f"A measurement's name has at most {MEASUREMENT_NAME_MAX} characters")
+            measurement.name = name.strip()
+        if "display_unit" in given:
+            unit = given["display_unit"]
+            stored_in = self._storage_unit(measurement.kind, measurement.source_unit)
+            if unit is not None and unit not in self.display_units(measurement.kind, stored_in):
+                raise ServiceError(f"Values stored in {stored_in} can't be shown in {unit}")
+            measurement.display_unit = unit
+        if "enabled" in given:
+            enabled = given["enabled"]
+            if not isinstance(enabled, bool):
+                raise ServiceError("A measurement is recorded or not: enabled is true or false")
+            if enabled != measurement.enabled:
+                measurement.enabled = enabled
+                # The daemon runs a device with the measurements it records, and notices a device by
+                # when it was changed. A name or the unit it's shown in is nothing the daemon uses.
+                measurement.device.updated_at = utcnow()
 
     def display_units(self, kind: str, stored_in: str) -> list[str]:
         """The units a measurement of a kind can be shown in: the ones its stored values convert to."""

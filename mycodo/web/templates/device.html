@@ -20,7 +20,9 @@
       {% if device.enabled %}<button type="submit" name="active" value="off">{{ _("Deactivate") }}</button>
       {% else %}<button type="submit" name="active" value="on" class="primary">{{ _("Activate") }}</button>{% endif %}
     </form>
-    {% if device.enabled %}<button type="button" hx-post="{{ here }}/measure" hx-target="#measured" hx-swap="innerHTML" hx-disable="this">{{ _("Measure now") }}</button>{% endif %}
+    {# A refusal (400 to 409) is shown where the values would be. htmx looks for the narrowest match first,
+       so this is found before the page's rule that an error is never put into a page. #}
+    {% if device.enabled %}<button type="button" hx-post="{{ here }}/measure" hx-target="#measured" hx-swap="innerHTML" hx-status:40x="swap:innerHTML" hx-disable="this">{{ _("Measure now") }}</button>{% endif %}
   </div>
   <div id="measured" aria-live="polite"></div>
   {% endif %}
@@ -32,11 +34,12 @@
   <fieldset{% if not may_edit %} disabled{% endif %}>
     <div class="field{% if errors.get('name') %} invalid{% endif %}">
       <label>{{ _("Name") }}<input name="name" value="{{ typed.get('name', device.name) }}" required maxlength="100" autocomplete="off"></label>
+      {% if errors.get("name") %}<span class="error" role="alert">{{ errors.get("name") }}</span>{% endif %}
     </div>
     {% if periodic %}
     <div class="field{% if errors.get('period') %} invalid{% endif %}">
       <label>{{ _("Period") }}
-        <span class="with-unit"><input name="period" value="{{ typed.get('period', '%g'|format(device.period)) }}" inputmode="decimal" autocomplete="off"> <span class="muted">{{ _("seconds") }}</span></span>
+        <span class="with-unit"><input name="period" value="{{ typed.get('period', device.period|plain) }}" inputmode="decimal" autocomplete="off"> <span class="muted">{{ _("seconds") }}</span></span>
       </label>
       <span class="help">{{ _("How long between one measurement and the next.") }}</span>
       {% if errors.get("period") %}<span class="error" role="alert">{{ errors.get("period") }}</span>{% endif %}
@@ -57,7 +60,7 @@
       {% if periodic %}
       <div class="field{% if errors.get('start_offset') %} invalid{% endif %}">
         <label>{{ _("Wait before the first measurement") }}
-          <span class="with-unit"><input name="start_offset" value="{{ typed.get('start_offset', '' if device.start_offset is none else '%g'|format(device.start_offset)) }}" inputmode="decimal" autocomplete="off"> <span class="muted">{{ _("seconds") }}</span></span>
+          <span class="with-unit"><input name="start_offset" value="{{ typed.get('start_offset', '' if device.start_offset is none else device.start_offset|plain) }}" inputmode="decimal" autocomplete="off"> <span class="muted">{{ _("seconds") }}</span></span>
         </label>
         <span class="help">{{ _("After the device starts. Spreads out devices that would otherwise all measure at the same moment.") }}</span>
         {% if errors.get("start_offset") %}<span class="error" role="alert">{{ errors.get("start_offset") }}</span>{% endif %}
@@ -98,10 +101,12 @@
 </form>
 {% endif %}
 
+{% if may_logs %}
 <section class="card" data-live>
   <h2>{{ _("Log") }}</h2>
   <div id="log" data-device="{{ device.id }}" data-on="log" hx-get="{{ here }}/log" hx-trigger="refresh" hx-swap="innerHTML">{% include "partials/device_log.html" %}</div>
 </section>
+{% endif %}
 
 {% if module is not none %}
 {% set declared = module.declaration %}

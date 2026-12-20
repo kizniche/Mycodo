@@ -15,6 +15,8 @@ DEVICE_LOGGER = "mycodo.device"
 # Lines kept for a device, and devices lines are kept for
 LINES = 200
 DEVICES = 500
+# Characters of a line that are kept
+LINE_MAX = 2000
 
 Line = dict[str, str]
 
@@ -31,12 +33,14 @@ class DeviceLog(logging.Handler):
     def emit(self, record: logging.LogRecord) -> None:
         # Called with the handler's lock held, from the thread that logged
         try:
-            device_id = record.name.rsplit(".", 1)[-1]
+            # The part of the logger's name after mycodo.device: a module that logs through a logger
+            # of its own under the device's still logs for the device
+            device_id = record.name.removeprefix(DEVICE_LOGGER + ".").split(".", 1)[0]
             # The line as it was logged. A traceback that came with it stays in the journal.
             line = {
                 "time": datetime.fromtimestamp(record.created, UTC).isoformat(),
                 "level": record.levelname.lower(),
-                "message": record.getMessage(),
+                "message": record.getMessage()[:LINE_MAX],
             }
             lines = self._lines.get(device_id)
             if lines is None:

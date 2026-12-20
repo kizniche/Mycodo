@@ -622,3 +622,34 @@ def test_a_measurement_is_named_turned_off_and_shown_in_another_unit(devices, ch
     with pytest.raises(NotFound, match="There's no such measurement"):
         devices.update_measurement("no-such-id", name="Air")
     assert devices.get(sensor.id).measurements[0].name == "Air"
+
+
+def test_several_measurements_are_changed_together_or_not_at_all(devices, chamber):
+    sensor, relays, _ = chamber
+    first, second = sensor.measurements[0], sensor.measurements[1]
+    changes = {first.id: {"name": "Air", "display_unit": "fahrenheit"}, second.id: {"display_unit": "kelvin"}}
+    with pytest.raises(ServiceError, match="can't be shown in kelvin"):
+        devices.update_measurements(sensor.id, changes)
+    assert devices.get(sensor.id).measurements[0].name == ""
+    # A name and the unit it's shown in are nothing the daemon uses: the device doesn't count as changed
+    changed = devices.update_measurements(sensor.id, {first.id: {"name": "Air", "display_unit": "fahrenheit"}})
+    assert changed.measurements[0].name == "Air" and changed.updated_at == sensor.updated_at
+    # Whether it's recorded is
+    off = devices.update_measurements(sensor.id, {first.id: {"enabled": False}})
+    assert not off.measurements[0].enabled and off.updated_at > sensor.updated_at
+    # Another device's measurement isn't this one's to change, and only what a measurement has can be set
+    with pytest.raises(NotFound):
+        devices.update_measurements(relays.id, {first.id: {"name": "Mine"}})
+    with pytest.raises(ServiceError, match="A measurement has no kind to set"):
+        devices.update_measurements(sensor.id, {first.id: {"kind": "humidity"}})
+
+
+def test_a_devices_name_and_period_have_limits(devices, chamber):
+    sensor, _, _ = chamber
+    with pytest.raises(ServiceError, match="A device's name has at most 100 characters"):
+        devices.update(sensor.id, name="x" * 101)
+    assert devices.update(sensor.id, name="x" * 100).name == "x" * 100
+    for period in (0.01, 1e-9):
+        with pytest.raises(ServiceError, match="The period is at least 0.1 seconds"):
+            devices.update(sensor.id, period=period)
+    assert devices.update(sensor.id, period=0.1).period == 0.1

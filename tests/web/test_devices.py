@@ -10,7 +10,7 @@ from mycodo.registry import Registry
 from mycodo.services import DeviceService, UserService
 from mycodo.web.app import create_app
 from mycodo.web.daemon import DaemonDown, DaemonRefused
-from mycodo.web.devices import clock, number
+from mycodo.web.devices import clock, number, plain
 
 from ..conftest import REGULATOR
 from .conftest import Browser
@@ -211,7 +211,8 @@ def test_a_devices_page_is_drawn_from_what_its_module_declares(client):
     assert 'name="option.samples" value="4"' in page and "How many readings are averaged." in page
     assert '<option value="fast" selected>fast</option>' in page and '<option value="exact">exact</option>' in page
     assert 'name="option.i2c.address"' in page and '<option value="0x48" selected>0x48</option>' in page
-    assert 'type="password" name="option.key"' in page
+    # A key's field is kept as it is when the form is drawn again: what's typed in it is never sent back
+    assert '<input type="password" id="secret-key" hx-preserve name="option.key"' in page
     # Shown only when another option says so
     assert "option.settle" not in page
     # Folded away
@@ -510,3 +511,133 @@ def test_a_value_reads_well_whatever_its_size(value, text):
 def test_a_time_before_the_pages_script_has_run():
     assert clock("2026-12-20T08:00:05.123456+00:00") == "08:00:05 UTC"
     assert clock("not a time") == "not a time"
+
+
+def custom_role(client, database, name, *permissions):
+    """Log the browser in as a user whose role has just these permissions."""
+    from mycodo.db import Role, RolePermission
+
+    with database.write() as session:
+        role = Role(name=name, permissions=[RolePermission(permission=one) for one in permissions])
+        session.add(role)
+        session.flush()
+        role_id = role.id
+    client.users.add(name.lower(), "another password", role_id)
+    log_in(client, name.lower(), "another password")
+
+
+def test_limits_on_what_a_device_is_set_to(client):
+    device = add(client)
+    client.post(f"/inputs/{device.id}", data=settings(client))
+    # A period so short that the device would keep everything busy with itself
+    short = client.post(f"/inputs/{device.id}", data=settings(client, period="0.01"))
+    assert short.status_code == 400 and "The period is at least 0.1 seconds" in short.text
+    long_name = client.post(f"/inputs/{device.id}", data=settings(client, name="x" * 101))
+    assert long_name.status_code == 400 and "A device&#39;s name has at most 100 characters" in long_name.text
+    # A number is shown in its field with every digit it has, so saving the page again doesn't change it
+    for typed, shown in (("100000.5", "100000.5"), ("1234567", "1234567"), ("0.1", "0.1"), ("15", "15")):
+        assert client.post(f"/inputs/{device.id}", data=settings(client, period=typed)).status_code == 303
+        assert f'name="period" value="{shown}"' in client.get(f"/inputs/{device.id}").text
+    assert (plain(20.0), plain(2.5), plain(1234567.0), plain(100000.5)) == ("20", "2.5", "1234567", "100000.5")
+
+
+def test_measurements_are_changed_all_or_none_and_the_daemon_hears_what_matters_to_it(client, daemon):
+    device = add(client)
+    temperature, humidity = (one.id for one in device.measurements)
+    sent = {
+        "csrf": client.csrf,
+        f"name.{temperature}": "Water",
+        f"enabled.{temperature}": "1",
+        f"unit.{temperature}": "fahrenheit",
+        f"name.{humidity}": "Air",
+        f"enabled.{humidity}": "1",
+    }
+    # The second one's unit is wrong: the first isn't changed either
+    wrong = client.post(f"/inputs/{device.id}/measurements", data=sent | {f"unit.{humidity}": "celsius"})
+    assert wrong.status_code == 400
+    assert [(one.name, one.display_unit) for one in client.devices.get(device.id).measurements] == [("", None)] * 2
+    # A name and the unit it's shown in are nothing the daemon uses: the device isn't taken up again for them
+    assert client.post(f"/inputs/{device.id}/measurements", data=sent).status_code == 303
+    assert daemon.reloaded == []
+    del sent[f"enabled.{humidity}"]
+    assert client.post(f"/inputs/{device.id}/measurements", data=sent).status_code == 303
+    assert daemon.reloaded == [device.id] and not client.devices.get(device.id).measurements[1].enabled
+
+
+def test_a_part_of_a_page_for_a_device_that_was_deleted_meanwhile(client):
+    device = add(client)
+    client.devices.delete(device.id)
+    # An answer that's an error is never put into a page, so these say it as a part that asks no more
+    row = client.get(f"/inputs/{device.id}/row", headers={"HX-Request": "true"})
+    assert row.status_code == 200 and row.text.strip().endswith("<tr hidden></tr>") and "hx-get" not in row.text
+    for part in ("state", "log"):
+        gone = client.get(f"/inputs/{device.id}/{part}", headers={"HX-Request": "true"})
+        assert gone.status_code == 200 and "This was deleted." in gone.text and "hx-get" not in gone.text
+    # The page itself is a missing page
+    assert client.get(f"/inputs/{device.id}").status_code == 404
+
+
+def test_a_part_that_is_refused_gets_a_line_and_not_a_page(client):
+    device = add(client)
+    page = client.get(f"/inputs/{device.id}")
+    # Activated first, so the button is there. A refusal is shown where the values would be.
+    client.post(f"/inputs/{device.id}", data=settings(client))
+    client.post(f"/inputs/{device.id}/active", data={"csrf": client.csrf, "active": "on"})
+    page = client.get(f"/inputs/{device.id}")
+    assert 'hx-target="#measured" hx-swap="innerHTML" hx-status:40x="swap:innerHTML"' in page.text
+    refused = client.post(f"/inputs/{device.id}/measure", headers={"HX-Request": "true"})
+    assert refused.status_code == 403 and "<html" not in refused.text
+    said = "The form was sent from a page that is out of date. Go back, reload the page and try again"
+    assert refused.text.strip().endswith(f'<p class="error" role="alert">{said}</p>')
+
+
+def test_roles_made_of_single_permissions(client, database, daemon):
+    device = add(client)
+    daemon.lines[device.id] = [{"time": "2026-12-20T08:00:00+00:00", "level": "info", "message": "Gauge: started"}]
+    # May run devices and not see their settings: what went wrong is said, without the device's page
+    custom_role(client, database, "Runner", "edit_controllers")
+    refused = client.post(f"/inputs/{device.id}/active", data={"csrf": client.csrf, "active": "on"})
+    assert refused.status_code == 400 and "Not activated: set what&#39;s marked below first." in refused.text
+    assert (
+        "option." not in refused.text
+        and 'name="period"' not in refused.text
+        and "How full a tank is" not in refused.text
+    )
+    assert client.get(f"/inputs/{device.id}").status_code == 403
+    # May see settings and not logs: the page has no log, and its part is refused
+    custom_role(client, database, "Looker", "view_settings")
+    page = client.get(f"/inputs/{device.id}")
+    assert page.status_code == 200 and "Gauge: started" not in page.text and 'data-on="log"' not in page.text
+    assert client.get(f"/inputs/{device.id}/log").status_code == 403
+    custom_role(client, database, "Reader", "view_settings", "view_logs")
+    assert "Gauge: started" in client.get(f"/inputs/{device.id}").text
+    assert "Gauge: started" in client.get(f"/inputs/{device.id}/log").text
+
+
+def test_the_stream_of_events_ends_for_a_browser_that_logged_out(client, daemon, monkeypatch):
+    from mycodo.web import devices as device_pages
+
+    monkeypatch.setattr(device_pages, "RECHECK", 0.0)
+    user = client.users.all()[0]
+
+    class LogsOut(list):
+        """The daemon's news, with the user logging out everywhere after the first."""
+
+        def __iter__(self):
+            yield {"type": "status", "device": "a"}
+            client.users.log_out_everywhere(user.id)
+            yield {"type": "status", "device": "b"}
+            yield {"type": "status", "device": "c"}
+
+    daemon.news = LogsOut()
+    stream = client.get("/live/events")
+    # The stream ends at the next look at the login. It isn't the daemon that stopped, and isn't said to be.
+    assert stream.status_code == 200 and stream.text.startswith("retry: 5000")
+    assert '{"device": "c"}' not in stream.text and "event: daemon" not in stream.text
+
+
+def test_the_browsers_tab_has_mycodos_icon(client):
+    page = client.get("/inputs").text
+    assert '<link rel="icon" href="/static/icon.svg?v=' in page
+    icon = client.get("/static/icon.svg")
+    assert icon.status_code == 200 and icon.headers["content-type"].startswith("image/svg+xml")

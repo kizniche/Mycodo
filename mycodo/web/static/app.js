@@ -37,31 +37,55 @@
   document.addEventListener("DOMContentLoaded", function () { localTimes(document); });
   document.addEventListener("htmx:after:swap", function (event) { localTimes(event.target || document); });
 
-  // A part that asks for itself again every so often (data-every, in seconds) does so only while
-  // the page is looked at: a tab that was forgotten doesn't keep asking, or keep its login alive.
-  function refresh(part) {
-    if (window.htmx && document.contains(part)) { window.htmx.trigger(part, "refresh"); }
+  // Parts of a page keep themselves up to date by asking for themselves again (htmx fetches them on
+  // "refresh"). A part asks at most once a second, however often it has reason to: a device that
+  // measures many times a second doesn't make every open page ask as often.
+  var ASK_AT_MOST_EVERY = 1000;
+  var loaded = Date.now();
+  var asked = {};
+  function ask(address) {
+    document.querySelectorAll("[hx-get]").forEach(function (part) {
+      if (part.getAttribute("hx-get") === address) { window.htmx.trigger(part, "refresh"); }
+    });
   }
+  function refresh(part) {
+    if (!window.htmx) { return; }
+    // By its address, not the element: a part that was swapped in is a new element for the same thing
+    var address = part.getAttribute("hx-get");
+    var state = asked[address] || (asked[address] = { at: 0, waiting: 0 });
+    var wait = state.at + ASK_AT_MOST_EVERY - Date.now();
+    if (wait <= 0) {
+      state.at = Date.now();
+      ask(address);
+    } else if (!state.waiting) {
+      state.waiting = window.setTimeout(function () {
+        state.waiting = 0;
+        state.at = Date.now();
+        if (!document.hidden) { ask(address); }
+      }, wait);
+    }
+  }
+
+  // A part with data-every (seconds) also asks on a timer, while the page is looked at: a tab that
+  // was forgotten doesn't keep asking, or keep its login alive.
   window.setInterval(function () {
     if (document.hidden) { return; }
-    var now = Date.now();
-    document.querySelectorAll("[data-every]").forEach(function (part) {
+    document.querySelectorAll("[data-every][hx-get]").forEach(function (part) {
       var every = (parseFloat(part.getAttribute("data-every")) || 60) * 1000;
-      var last = parseFloat(part.getAttribute("data-asked")) || 0;
-      if (!last) { part.setAttribute("data-asked", String(now)); return; }
-      if (now - last >= every) { part.setAttribute("data-asked", String(now)); refresh(part); }
+      var last = (asked[part.getAttribute("hx-get")] || {}).at || loaded;
+      if (Date.now() - last >= every) { refresh(part); }
     });
   }, 1000);
-  document.addEventListener("visibilitychange", function () {
-    // Looked at again: everything that keeps itself up to date asks now
-    if (!document.hidden) { document.querySelectorAll("[data-every]").forEach(refresh); }
-  });
 
   // What happens to a device is told by the daemon as it happens: the parts of the page that show
-  // the device then ask for themselves again (data-device, and data-on for the kinds of news they show).
-  document.addEventListener("DOMContentLoaded", function () {
-    if (!document.querySelector("[data-live]") || !window.EventSource || !window.htmx) { return; }
-    var news = new EventSource("/live/events");
+  // the device then ask for themselves again (data-device, and data-on for the kinds of news they
+  // show). The stream is only open while the page is looked at: a browser allows a site few
+  // connections at a time, and a stream in every forgotten tab would use them up.
+  var news = null;
+  function listen() {
+    if (news || document.hidden || !window.EventSource || !window.htmx) { return; }
+    if (!document.querySelector("[data-live]")) { return; }
+    news = new EventSource("/live/events");
     ["status", "measurements", "log"].forEach(function (kind) {
       news.addEventListener(kind, function (event) {
         var device;
@@ -71,6 +95,17 @@
         });
       });
     });
-    window.addEventListener("pagehide", function () { news.close(); });
+  }
+  function hush() {
+    if (news) { news.close(); news = null; }
+  }
+  document.addEventListener("DOMContentLoaded", listen);
+  window.addEventListener("pageshow", listen);
+  window.addEventListener("pagehide", hush);
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) { hush(); return; }
+    // Looked at again: what happened meanwhile wasn't heard, so everything asks now
+    listen();
+    document.querySelectorAll("[data-every][hx-get], [data-device][hx-get]").forEach(refresh);
   });
 })();

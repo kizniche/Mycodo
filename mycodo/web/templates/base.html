@@ -7,6 +7,7 @@
   {# htmx keeps parts of a page up to date. Its own styles would be inline, which the pages don't allow.
      An answer that's an error is never put into a page: what was there stays until the next good one. #}
   <meta name="htmx-config" content='{"includeIndicatorCSS": false, "noSwap": [204, 304, "4xx", "5xx"]}'>
+  <link rel="icon" href="/static/icon.svg?v={{ version }}" type="image/svg+xml">
   <link rel="stylesheet" href="/static/app.css?v={{ version }}">
   <script src="/static/vendor/htmx.min.js?v={{ version }}" defer></script>
   <script src="/static/app.js?v={{ version }}" defer></script>

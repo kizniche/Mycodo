@@ -760,7 +760,8 @@ def test_the_web_interface_is_a_service_and_a_site_of_its_own_in_nginx(system, r
     link = system.path("/etc/nginx/sites-enabled/mycodo")
     assert os.readlink(link) == "/etc/nginx/sites-available/mycodo"
     assert default.read_text(encoding="utf-8") == "someone's own site"
-    assert system.ran("nginx") == ["nginx -t"] and system.ran("systemctl reload") == ["systemctl reload nginx"]
+    assert system.ran("nginx") == ["nginx -V", "nginx -t"]
+    assert system.ran("systemctl reload") == ["systemctl reload nginx"]
     assert web_settings(system) == {"http_port": 80, "https_port": 443}
     assert said[-1] == "The web interface: https://growbox/"
 
@@ -1023,6 +1024,35 @@ def test_a_socket_that_listened_while_the_web_server_was_stopped_listens_again(s
     assert system.ran("systemctl")[-2:] == [START, "systemctl start mycodo-web.socket"]
     assert {"mycodo-daemon.service", "mycodo-web.socket"} <= system.running
     assert "mycodo-web.service" not in system.running
+
+
+@linux
+@pytest.mark.parametrize(
+    "said, listen, directive",
+    [
+        # Debian 12's: HTTP/2 goes on the listen line
+        (
+            "nginx version: nginx/1.22.1\nconfigure arguments: --with-http_ssl_module --with-http_v2_module",
+            " http2",
+            False,
+        ),
+        # Debian 13's and newer: a line of its own, and the old way is warned about
+        ("nginx version: nginx/1.26.3\nconfigure arguments: --with-http_v2_module --with-http_v3_module", "", True),
+        ("nginx version: nginx/1.25.1\nconfigure arguments: --with-http_v2_module", "", True),
+        # Built without it, or not saying: the site is written without
+        ("nginx version: nginx/1.26.3\nconfigure arguments: --with-http_ssl_module", "", False),
+        ("", "", False),
+    ],
+)
+def test_the_site_has_http2_where_nginx_can(system, ready, said, listen, directive):
+    # A page that shows live values keeps a connection open, and over HTTP/1.1 a browser allows a site six
+    system.answers["nginx -V"] = Result(0, "", said)
+    install.install(system, options(ready), quiet)
+    text = site(system).read_text(encoding="utf-8")
+    assert f"    listen 443 ssl{listen};\n" in text
+    assert ("    http2 on;\n" in text) is directive
+    # Only for https: the http side just sends the browser on
+    assert "    listen 80;\n" in text
 
 
 @linux

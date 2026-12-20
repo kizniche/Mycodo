@@ -619,4 +619,8 @@ def test_lines_are_kept_for_the_devices_heard_from_last():
     line("device-0", "second")
     line("one-more", "first")
     assert [one["message"] for one in kept.lines("device-0")] == ["first", "second"]
+    # A module that logs through a logger of its own under its device's still logs for the device,
+    # and a very long line is cut
+    kept.handle(logging.LogRecord("mycodo.device.device-0.driver", logging.INFO, __file__, 1, "x" * 5000, (), None))
+    assert len(kept.lines("device-0")) == 3 and len(kept.lines("device-0")[-1]["message"]) == devicelog.LINE_MAX
     assert kept.lines("device-1") == [] and len(kept.lines("one-more")) == 1

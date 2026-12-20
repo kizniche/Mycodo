@@ -364,3 +364,35 @@ def test_a_refused_login_is_logged_with_the_name_when_it_is_a_users(client, capl
         "A login as 'kyle' from 127.0.0.1 was refused: The name or the password isn't right",
         "A login as someone from 127.0.0.1 was refused: The name or the password isn't right",
     ]
+
+
+def test_the_newest_values_are_asked_for_in_parts(tmp_path, caplog):
+    import asyncio
+
+    from mycodo.web import daemon as line_module
+    from mycodo.web.daemon import DaemonClient, DaemonRefused
+
+    asked = []
+
+    async def ask():
+        line = DaemonClient(tmp_path / "daemon.sock")
+
+        async def answer(path, params=None, **more):
+            ids = [one for _, one in params]
+            asked.append(len(ids))
+            if len(asked) == 2:
+                raise DaemonRefused("The daemon answered 400")
+            return {one: {"time": "now", "value": 1.0} for one in ids}
+
+        line._get = answer
+        try:
+            return await line.latest([f"m{number}" for number in range(450)])
+        finally:
+            await line.close()
+
+    with caplog.at_level("WARNING", logger="mycodo.web"):
+        found = asyncio.run(ask())
+    # An address only takes so many IDs: 450 are three requests. A part that's refused is left out, and said.
+    assert asked == [line_module.LATEST_AT_ONCE, line_module.LATEST_AT_ONCE, 50]
+    assert len(found) == 250 and "m0" in found and "m200" not in found and "m449" in found
+    assert caplog.messages == ["The daemon didn't give the newest values: The daemon answered 400"]

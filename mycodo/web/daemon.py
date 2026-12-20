@@ -15,6 +15,8 @@ from typing import Any
 import httpx
 
 logger = logging.getLogger("mycodo.web")
+# Measurements asked about in one request for their newest values
+LATEST_AT_ONCE = 200
 
 
 class DaemonDown(Exception):
@@ -76,14 +78,16 @@ class DaemonClient:
 
     async def latest(self, measurement_ids: list[str]) -> dict[str, dict[str, Any]]:
         """The newest value of each measurement that has one, by measurement ID."""
-        if not measurement_ids:
-            return {}
-        try:
-            found: dict[str, dict[str, Any]] = await self._get(
-                "/measurements/latest", params=[("id", one) for one in measurement_ids]
-            )
-        except DaemonDown:
-            return {}
+        found: dict[str, dict[str, Any]] = {}
+        # In parts: an address only takes so many IDs, and a large installation has more
+        for start in range(0, len(measurement_ids), LATEST_AT_ONCE):
+            part = measurement_ids[start : start + LATEST_AT_ONCE]
+            try:
+                found.update(await self._get("/measurements/latest", params=[("id", one) for one in part]))
+            except DaemonDown:
+                return {}
+            except DaemonRefused as error:
+                logger.warning("The daemon didn't give the newest values: %s", error)
         return found
 
     async def reload(self, device_id: str) -> None:

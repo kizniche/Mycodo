@@ -41,7 +41,7 @@ async def test_a_device_is_added_set_up_and_watched_from_the_pages(daemon, datab
         added = await browser.post("/inputs/add", data={"csrf": csrf, "module": "probe"})
         path = added.headers["location"].split("?")[0]
         device_id = path.rsplit("/", 1)[1]
-        form = {"csrf": csrf, "name": "Bench probe", "period": "0.05", "log_level": "info"}
+        form = {"csrf": csrf, "name": "Bench probe", "period": "0.1", "log_level": "info"}
         saved = await browser.post(path, data=form | {"shown.offset": "1", "option.offset": "9"})
         assert saved.status_code == 303 and daemon.status_of(device_id) is None
         assert ">Inactive<" in (await browser.get(path + "/state")).text
