@@ -40,6 +40,8 @@ _OVERLAY = re.compile(r"^\s*dtoverlay\s*=\s*(pwm|pwm-2chan|pwm-gpio)\s*(?:,(.*))
 _PARAM = re.compile(r"^\s*dtparam\s*=\s*(.*)$")
 _GPIO = re.compile(r"^\s*gpio\s*=\s*([\d,\s-]+?)\s*=\s*(.*)$")
 _SECTION = re.compile(r"^\s*\[(.*)\]\s*$")
+# The parameters of the PWM overlays: a dtparam line with only these, below one, is the overlay's
+_OWN_PARAMETERS = frozenset({"pin", "func", "pin2", "func2", "clock", "gpio"})
 
 
 @dataclass
@@ -60,6 +62,8 @@ class _Line:
     attributes: str = ""
     # dtparam lines below an overlay that are its parameters
     extra: list[int] = field(default_factory=list)
+    # A dtparam line below it that has its own parameters and the system's: left alone, and said
+    mixed: bool = False
 
 
 def pwm(system: System, name: str, remove: bool = False, yes: bool = False, say: Say = say_aloud) -> None:
@@ -161,7 +165,8 @@ def show(system: System, say: Say = say_aloud) -> None:
             False: f", under [{line.section}]: not read on this board",
             None: f", under [{line.section}]: read only when that's so",
         }[line.applies]
-        say(f"{names}: {what} ({lines[line.index].strip()}, {whose}{where})")
+        mixed = ", with a dtparam line below it that's also the system's: check it by hand" if line.mixed else ""
+        say(f"{names}: {what} ({lines[line.index].strip()}, {whose}{where}{mixed})")
 
 
 def _start(system: System, name: str) -> tuple[Board, Pin, Path]:
@@ -242,7 +247,7 @@ def _found(lines: list[str], board: Board) -> list[_Line]:
             applies = None
         else:
             applies = True
-        where = " ".join(one for one in (model, other) if one) if (model or other) else ""
+        where = "none" if never else " ".join(one for one in (model, other) if one)
         mine = index > 0 and lines[index - 1].strip().startswith(MARK)
         found_overlay = _OVERLAY.match(text)
         if found_overlay is not None:
@@ -252,14 +257,22 @@ def _found(lines: list[str], board: Board) -> list[_Line]:
             continue
         parameter = _PARAM.match(text)
         if parameter is not None and overlay is not None:
-            # dtparam lines below an overlay change its parameters
-            given = _parameters(lines[overlay.index].split(",", 1)[1] if "," in lines[overlay.index] else "")
-            for one in lines[overlay.index + 1 : index + 1]:
-                more = _PARAM.match(one)
-                if more is not None:
-                    given |= _parameters(more.group(1))
-            overlay.pins = _overlay_pins(overlay.kind, given)
-            overlay.extra.append(index)
+            # A dtparam line below an overlay is the overlay's for the overlay's own parameters. Any other
+            # (audio=on, i2c_arm=on) is the system's, and is never taken away with the overlay.
+            names = set(_parameters(parameter.group(1)))
+            if names and names <= _OWN_PARAMETERS:
+                given = _parameters(lines[overlay.index].split(",", 1)[1] if "," in lines[overlay.index] else "")
+                for one in [*overlay.extra, index]:
+                    more = _PARAM.match(lines[one])
+                    if more is not None:
+                        given |= _parameters(more.group(1))
+                overlay.pins = _overlay_pins(overlay.kind, given)
+                overlay.extra.append(index)
+                continue
+            if names & _OWN_PARAMETERS:
+                # Both kinds on one line: it stays, and the overlay's pins may be other than read
+                overlay.mixed = True
+            overlay = None
             continue
         if text.strip() and not text.strip().startswith("#"):
             overlay = None

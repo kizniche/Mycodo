@@ -269,6 +269,29 @@ def test_the_overlays_own_parameters_on_lines_of_their_own(system):
     assert text(system).endswith(f"{hardware.COMMENTED}\n#dtoverlay=pwm\n#dtparam=pin=12\n#dtparam=func=4\n")
 
 
+def test_the_systems_own_dtparam_lines_below_an_overlay_stay(system):
+    file = system.root / "boot/firmware/config.txt"
+    file.write_text(
+        STOCK + "[all]\ndtoverlay=pwm\ndtparam=pin=12\ndtparam=audio=on\ndtparam=func=4\ndtparam=i2c_arm=on\n",
+        encoding="utf-8",
+    )
+    # The overlay's own parameters are read up to the first line that isn't one of them
+    assert run(hardware.show, system)[1] == "GPIO12: PWM (dtoverlay=pwm, not Mycodo's)"
+    system.typed = [""]
+    run(hardware.pwm, system, "GPIO12", remove=True)
+    assert text(system).endswith(
+        f"{hardware.COMMENTED}\n#dtoverlay=pwm\n#dtparam=pin=12\ndtparam=audio=on\ndtparam=func=4\ndtparam=i2c_arm=on\n"
+    )
+    # A line with both kinds stays, and show says to look at it
+    file.write_text(STOCK + "[all]\ndtoverlay=pwm-gpio\ndtparam=gpio=26,audio=on\n", encoding="utf-8")
+    assert run(hardware.show, system)[1].endswith(
+        "with a dtparam line below it that's also the system's: check it by hand)"
+    )
+    # A line under [none] says so
+    file.write_text(STOCK + "[none]\ndtoverlay=pwm-gpio,gpio=26\n", encoding="utf-8")
+    assert run(hardware.show, system)[1].endswith("under [none]: not read on this board)")
+
+
 def test_a_hardware_line_for_a_pin_the_board_doesnt_list(system):
     file = system.root / "boot/firmware/config.txt"
     file.write_text(STOCK + "[all]\ndtoverlay=pwm,pin=40,func=4\n", encoding="utf-8")

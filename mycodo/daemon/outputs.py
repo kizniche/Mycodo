@@ -40,8 +40,6 @@ STARTUP, SHUTDOWN, TIMER, LONGEST, OUTSIDE = "startup", "shutdown", "its timer",
 ASKED = "a request that didn't say who"
 # The saved state a hold is kept in, so a channel held for maintenance is still held after a restart
 HOLD_KEY = "hold:"
-# And what a channel was set to when its Output stopped, before what it stops as: for "as it was"
-LAST_KEY = "last:"
 
 
 class Refused(ModuleError):
@@ -135,9 +133,7 @@ class OutputRunner(Runner):
         on_change: Callable[[str, Status], None] | None = None,
         on_channel: Callable[[ChannelState], None] | None = None,
         blocked: Callable[[ChannelState], str | None] | None = None,
-        before: Mapping[str, float] | None = None,
-        trust_store: bool = False,
-        resumed: bool = False,
+        resume: Mapping[int, tuple[bool | None, float | None]] | None = None,
         setup_timeout: float = SETUP_TIMEOUT,
         stop_timeout: float = STOP_TIMEOUT,
         retry_interval: float = RETRY_INTERVAL,
@@ -147,17 +143,13 @@ class OutputRunner(Runner):
         :param on_channel: told a channel's state whenever something of it changes
         :param blocked: says why a channel can't go on now, when something it's never on together with
             keeps it off: the daemon's, which knows every device's channels
-        :param before: what each channel was last recorded as in the store, by channel ID, for "as it was"
-        :param trust_store: True when the daemon ended without stopping: the store's last record is newer
-            than what the Output saved when it last stopped
-        :param resumed: True when the Output is started again while the daemon runs (its module's
-            settings changed): every channel starts as it was, whatever it's set to start as
+        :param resume: for an Output started again while the daemon runs (its module's settings
+            changed): what each channel was at a moment ago, by number, which it starts as. Never
+            when Mycodo starts: then every channel starts as it's set to start.
         """
         super().__init__(module, context, on_change, setup_timeout, stop_timeout)
-        self._on_channel, self._blocked, self._before = on_channel, blocked, dict(before or {})
-        self._trust_store, self._resumed = trust_store, resumed
-        # Set by only_stop(): the channels' states aren't known, and nothing is saved of them
-        self._recovering = False
+        self._on_channel, self._blocked = on_channel, blocked
+        self._resume = dict(resume or {})
         self._retry_interval, self._check_interval = retry_interval, check_interval
         self._closing = False
         # Channels that couldn't be set to what they stop as
@@ -239,25 +231,28 @@ class OutputRunner(Runner):
         saved = self._context.state
         for channel in self.channels.values():
             held = saved.get(HOLD_KEY + channel.id)
-            if isinstance(held, Mapping) and held.get("hold") in (ON, OFF):
-                # Held when Mycodo stopped: still held, at what it's held at
-                on, by = held["hold"] == ON, str(held.get("by", ""))
-                amount = self._amount_for(channel, on, None)
-                try:
-                    await self._switched(channel, on, amount, None, f"{STARTUP} (held by {by})", force=True)
-                except Refused as error:
-                    # Held on, and something it's never on together with is on: it starts off, not held
-                    self._context.log.warning("%s%s: it starts off, and isn't held any more", _in_log(channel), error)
-                    saved.pop(HOLD_KEY + channel.id, None)
-                    await self._switched(channel, False, self._amount_for(channel, False, None), None, STARTUP, True)
-                    continue
-                channel.hold, channel.hold_by = held["hold"], by
+            if isinstance(held, Mapping) and held.get("hold") == OFF:
+                # Held off when the Output stopped: still held off, which is safe whatever happened since
+                by = str(held.get("by", ""))
+                amount = self._amount_for(channel, False, None)
+                await self._switched(channel, False, amount, None, f"{STARTUP} (held by {by})", force=True)
+                channel.hold, channel.hold_by = OFF, by
                 self._tell(channel)
                 continue
-            wanted = "last" if self._resumed else channel.settings.get("startup", OFF)
-            if wanted == "last":
-                # As it was before Mycodo stopped: off where that isn't known
-                on, amount = self._as_it_was(channel)
+            if isinstance(held, Mapping):
+                # Held on: not brought back. How long the system was off isn't known, and switching
+                # something on because it was on then can be dangerous. It starts as it's set to.
+                saved.pop(HOLD_KEY + channel.id, None)
+                self._context.log.warning(
+                    "%swas held on by %s when it stopped: it starts as it's set to start, not held",
+                    _in_log(channel),
+                    held.get("by", "a user"),
+                )
+            wanted = channel.settings.get("startup", OFF)
+            if channel.number in self._resume:
+                # Started again while the daemon runs: as it was a moment ago
+                was, amount = self._resume[channel.number]
+                on = bool(was)
             elif isinstance(wanted, int | float) and not isinstance(wanted, bool):
                 on, amount = wanted > 0, float(wanted)
             else:
@@ -268,18 +263,6 @@ class OutputRunner(Runner):
                 # Something it's never on together with is on already: it starts off
                 self._context.log.warning("%s", error)
                 await self._switched(channel, False, self._amount_for(channel, False, None), None, STARTUP, force=True)
-
-    def _as_it_was(self, channel: ChannelState) -> tuple[bool, float | None]:
-        """What a channel was set to before its Output last stopped, not counting what it stops as."""
-        saved = self._context.state.get(LAST_KEY + channel.id)
-        stored = self._before.get(channel.id)
-        if isinstance(saved, Mapping) and not (self._trust_store and stored is not None):
-            on = bool(saved.get("on"))
-            amount = saved.get("amount")
-            return on, float(amount) if on and isinstance(amount, int | float) else None
-        if stored is not None and stored > 0:
-            return True, stored if channel.type != "on_off" else None
-        return False, None
 
     async def switch(
         self,
@@ -381,7 +364,6 @@ class OutputRunner(Runner):
     async def only_stop(self) -> bool:
         """For an Output a daemon left as it was when it ended without stopping: set the module up
         and each channel to what it stops as, with nothing of what it starts as in between."""
-        self._recovering = True
         try:
             async with self._lock:
                 await self._set_up()
@@ -399,8 +381,6 @@ class OutputRunner(Runner):
         self._closing = True
         if not self._stopped and self._ready:
             async with self._lock:
-                if not self._recovering:
-                    self._remember()
                 for channel in self.channels.values():
                     wanted = channel.settings.get("shutdown", OFF)
                     if wanted == "keep":
@@ -421,21 +401,6 @@ class OutputRunner(Runner):
         for channel in self.channels.values():
             self._no_timer(channel)
         return await super().stop()
-
-    def _remember(self) -> None:
-        """Save what each channel is set to, for "as it was" at the next start: written once, when the
-        Output stops, and not with every switch, which would wear an SD card."""
-        for channel in self.channels.values():
-            if channel.on is None:
-                continue
-            try:
-                self._context.state[LAST_KEY + channel.id] = {
-                    "on": channel.on,
-                    "amount": channel.amount,
-                    "at": datetime.now(UTC).isoformat(),
-                }
-            except Exception as error:
-                self._context.log.warning("%sWhat it's at wasn't saved: %s", _in_log(channel), reason(error))
 
     def _channel(self, number: int) -> ChannelState:
         channel = self.channels.get(number)

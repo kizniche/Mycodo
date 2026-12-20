@@ -801,12 +801,12 @@ def test_a_channels_name_its_modules_options_and_mycodos_own_settings(devices):
     changed = devices.update_channel(
         relay.id,
         name="  Heater ",
-        settings={"startup": "last", "shutdown": "keep", "min_on": 30, "min_off": 60, "max_on": 3600},
+        settings={"startup": "on", "shutdown": "keep", "min_on": 30, "min_off": 60, "max_on": 3600},
     )
     heater = changed.channels[0]
     assert heater.name == "Heater" and heater.options == {"startup": "off"}
     assert heater.settings == {
-        "startup": "last",
+        "startup": "on",
         "shutdown": "keep",
         "min_on": 30.0,
         "min_off": 60.0,
@@ -822,7 +822,7 @@ def test_a_channels_name_its_modules_options_and_mycodos_own_settings(devices):
     # The module's own options for the channel are checked like a device's, and change the device
     changed = devices.update_channel(relay.id, options={"startup": "on"})
     assert changed.channels[0].options == {"startup": "on"} and changed.updated_at > before
-    assert changed.channels[0].settings["startup"] == "last"
+    assert changed.channels[0].settings["startup"] == "on"
     with pytest.raises(InvalidOptions):
         devices.update_channel(relay.id, options={"startup": "sideways"})
     # A PWM channel can start and stop at a duty cycle
@@ -836,9 +836,11 @@ def test_a_channels_name_its_modules_options_and_mycodos_own_settings(devices):
 @pytest.mark.parametrize(
     "settings, problem",
     [
-        ({"startup": "keep"}, "startup is one of off, on, last"),
+        ({"startup": "keep"}, "startup is one of off, on"),
+        # Not as it was (Kyle, 2026-12-20): how long the system was off isn't known
+        ({"startup": "last"}, "startup is one of off, on"),
         ({"shutdown": "last"}, "shutdown is one of off, on, keep"),
-        ({"startup": 40}, "startup is one of off, on, last"),
+        ({"startup": 40}, "startup is one of off, on"),
         ({"min_on": -1}, "The shortest time on is from 0 to 604800 seconds"),
         ({"min_off": "soon"}, "The shortest time off is a number of seconds"),
         ({"max_on": float("inf")}, "The longest time on is a number of seconds"),
@@ -863,7 +865,7 @@ def test_what_else_a_channel_cant_be(devices):
         devices.update_channel(relay.id, settings={"interlock": [relay.id]})
     with pytest.raises(ServiceError, match="with channels of Outputs"):
         devices.update_channel(relay.id, settings={"interlock": [sensor.channels[0].id]})
-    with pytest.raises(ServiceError, match="startup is one of off, on, last, or a duty cycle from 0 to 100"):
+    with pytest.raises(ServiceError, match="startup is one of off, on, or a duty cycle from 0 to 100"):
         devices.update_channel(dimmer.id, settings={"startup": 140})
     with pytest.raises(NotAllowed, match="Only an Output's channel has these settings"):
         devices.update_channel(sensor.channels[0].id, settings={"min_on": 5})

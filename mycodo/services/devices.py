@@ -164,9 +164,11 @@ NAME_MAX = 100
 # A channel's settings that are Mycodo's own, the same for every output: kept in the channel's
 # options under this key, beside the ones its module declares
 CHANNEL_SETTINGS: Final = "mycodo"
-# What a channel is set to when its device starts and when it stops. "last" is what it was before
-# Mycodo stopped; "keep" leaves it as it is. A PWM channel can have a duty cycle for either.
-STARTUP_STATES: Final = ("off", "on", "last")
+# What a channel is set to when its device starts and when it stops. A PWM channel can have a duty
+# cycle for either. "keep" leaves it as it is when it stops. There's no "as it was" at the start
+# (Kyle, 2026-12-20): how long the system was off isn't known, so switching something on because
+# it was on then can be dangerous. Functions set what they need once they run.
+STARTUP_STATES: Final = ("off", "on")
 SHUTDOWN_STATES: Final = ("off", "on", "keep")
 # Seconds the limits can be at most: a week
 LIMIT_MAX: Final = 7 * 86400.0

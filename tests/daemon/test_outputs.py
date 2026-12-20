@@ -396,7 +396,7 @@ async def test_stopping_sets_each_channel_to_what_it_stops_as(daemon, devices, v
 async def test_a_daemon_that_ended_without_stopping_leaves_its_outputs_not_known(
     database, registry, store, devices, valves, tmp_path
 ):
-    tank = add(devices, settings={0: {"startup": "last"}, 1: {"startup": "last"}, 2: {"startup": "last"}})
+    tank = add(devices, settings={1: {"startup": "on"}, 2: {"startup": 20}})
     ids = [measurement.id for measurement in tank.measurements]
     an_hour_ago = datetime.now(UTC) - timedelta(hours=1)
     # As the daemon left it an hour ago: the inlet on, the drain off, the dimmer at 30 %
@@ -417,16 +417,16 @@ async def test_a_daemon_that_ended_without_stopping_leaves_its_outputs_not_known
     await daemon.start()
     try:
         await running(daemon, tank)
-        # They start as they were
-        assert [state_of(daemon, tank, number).state for number in (0, 1, 2)] == ["on", "off", "on"]
-        assert state_of(daemon, tank, 2).amount == 30.0
+        # Each starts as it's set to start, whatever it was: how long the system was off isn't known
+        assert [state_of(daemon, tank, number).state for number in (0, 1, 2)] == ["off", "on", "on"]
+        assert state_of(daemon, tank, 2).amount == 20.0
         await daemon.writer.flush()
         inlet = await store.range(ids[0], LONG_AGO, FAR_AHEAD)
-        # What was on isn't known from when the daemon was last seen running until now
-        assert [point.value for point in inlet] == [1.0, UNKNOWN, 1.0]
+        # What was on isn't known from when the daemon was last seen running until it started again
+        assert [point.value for point in inlet] == [1.0, UNKNOWN, 0.0]
         assert abs((inlet[1].time - last_seen).total_seconds()) < 1
-        assert [point.value for point in await store.range(ids[1], LONG_AGO, FAR_AHEAD)] == [0.0, 0.0]
-        assert [point.value for point in await store.range(ids[2], LONG_AGO, FAR_AHEAD)] == [30.0, UNKNOWN, 30.0]
+        assert [point.value for point in await store.range(ids[1], LONG_AGO, FAR_AHEAD)] == [0.0, 1.0]
+        assert [point.value for point in await store.range(ids[2], LONG_AGO, FAR_AHEAD)] == [30.0, UNKNOWN, 20.0]
     finally:
         await daemon.stop()
 
@@ -644,40 +644,37 @@ async def test_both_never_on_together_starting_on_at_once(database, registry, st
         await daemon.stop()
 
 
-async def test_as_it_was_is_what_it_was_set_to_before_it_stopped(database, registry, store, devices, valves, tmp_path):
-    tank = add(devices, settings={number: {"startup": "last", "shutdown": "off"} for number in (0, 1, 2)})
+async def test_mycodo_starting_sets_each_channel_to_what_it_starts_as(
+    database, registry, store, devices, valves, tmp_path
+):
+    tank = add(devices, settings={0: {"startup": "off"}, 1: {"startup": "off"}, 2: {"startup": 15}})
 
     def a_daemon():
-        return Daemon(
-            database,
-            registry,
-            store,
-            pending_file=tmp_path / "pending.jsonl",
-            write_interval=0.02,
-            running_file=tmp_path / "running",
-        )
+        return Daemon(database, registry, store, pending_file=tmp_path / "pending.jsonl", write_interval=0.02)
 
     daemon = a_daemon()
     await daemon.start()
     await running(daemon, tank)
     inlet, drain, dimmer = tank.channels
     await daemon.switch(inlet.id, "on")
-    await daemon.switch(dimmer.id, amount=35)
-    # Stopped: each channel is set to what it stops as, and that isn't what "as it was" means
+    await daemon.switch(dimmer.id, amount=80)
+    # A hold on isn't brought back by a restart either; a hold off is, being safe
+    await daemon.hold(drain.id, "on", by="the user kyle")
     await daemon.stop()
-    assert sets(valves, 0)[-1] == (0, "off", None, None)
     daemon = a_daemon()
     await daemon.start()
     try:
         await running(daemon, tank)
-        assert [state_of(daemon, tank, number).state for number in (0, 1, 2)] == ["on", "off", "on"]
-        assert state_of(daemon, tank, 2).amount == 35.0
-        # Started again while the daemon runs (a module option changed): what the user set since counts
-        await daemon.switch(inlet.id, "off", by="the user kyle")
-        devices.update(tank.id, options={"address": "2"})
-        await daemon.reload(tank.id)
-        await running(daemon, tank)
         assert [state_of(daemon, tank, number).state for number in (0, 1, 2)] == ["off", "off", "on"]
+        assert state_of(daemon, tank, 2).amount == 15.0 and state_of(daemon, tank, 1).hold is None
+        await daemon.hold(inlet.id, "off", by="the user kyle")
+    finally:
+        await daemon.stop()
+    daemon = a_daemon()
+    await daemon.start()
+    try:
+        await running(daemon, tank)
+        assert (state_of(daemon, tank).state, state_of(daemon, tank).hold) == ("off", "off")
     finally:
         await daemon.stop()
 
@@ -694,80 +691,6 @@ async def test_an_output_started_again_while_the_daemon_runs_resumes(daemon, dev
     assert state_of(daemon, tank).state == "on"
 
 
-async def test_after_a_crash_as_it_was_is_what_the_store_has(database, registry, store, devices, valves, tmp_path):
-    tank = add(devices, settings={0: {"startup": "last"}})
-    running_file = tmp_path / "running"
-
-    def a_daemon():
-        return Daemon(
-            database,
-            registry,
-            store,
-            pending_file=tmp_path / "pending.jsonl",
-            write_interval=0.02,
-            running_file=running_file,
-        )
-
-    daemon = a_daemon()
-    await daemon.start()
-    await running(daemon, tank)
-    await daemon.switch(tank.channels[0].id, "on")
-    await daemon.stop()
-    # Off since that stop, and then the daemon ended without stopping: the store's record is the newer
-    await store.write([Point(tank.measurements[0].id, datetime.now(UTC), 0.0)])
-    running_file.touch()
-    daemon = a_daemon()
-    await daemon.start()
-    try:
-        await running(daemon, tank)
-        assert state_of(daemon, tank).state == "off"
-    finally:
-        await daemon.stop()
-    # The recovery saves what the store had before it switched them, for the start after it
-    await store.write([Point(tank.measurements[0].id, datetime.now(UTC) + timedelta(seconds=1), 1.0)])
-    running_file.touch()
-    assert await a_daemon().stop_outputs() is True
-    daemon = a_daemon()
-    await daemon.start()
-    try:
-        await running(daemon, tank)
-        assert state_of(daemon, tank).state == "on"
-    finally:
-        await daemon.stop()
-
-
-async def test_a_held_channel_that_cant_go_on_at_the_start_starts_off(
-    database, registry, store, devices, valves, tmp_path
-):
-    heater = add(devices, "Heater")
-    cooler = add(devices, "Cooler", settings={0: {"startup": "on"}})
-    devices.update_channel(heater.channels[0].id, settings={"interlock": [cooler.channels[0].id]})
-
-    def a_daemon():
-        return Daemon(database, registry, store, pending_file=tmp_path / "pending.jsonl", write_interval=0.02)
-
-    daemon = a_daemon()
-    await daemon.start()
-    await running(daemon, heater)
-    await running(daemon, cooler)
-    await daemon.switch(cooler.channels[0].id, "off")
-    await daemon.hold(heater.channels[0].id, "on", by="the user kyle")
-    await daemon.stop()
-    # The cooler starts on first: the heater can't be held on, so it starts off, not held, and its Output runs
-    devices.update(heater.id, enabled=False)
-    devices.update(heater.id, enabled=True)
-    daemon = a_daemon()
-    await daemon.start()
-    try:
-        await running(daemon, cooler)
-        await running(daemon, heater)
-        assert (state_of(daemon, heater).state, state_of(daemon, heater).hold) in (("off", None), ("on", "on"))
-        assert [state_of(daemon, heater).state, state_of(daemon, cooler).state].count("on") == 1
-        assert daemon.status_of(heater.id).state == "running"
-    finally:
-        await daemon.stop()
-
-
 async def test_a_channel_that_couldnt_be_set_to_what_it_stops_as_leaves_the_note(daemon, devices, valves, tmp_path):
     tank = add(devices)
     await daemon.start()
@@ -779,6 +702,21 @@ async def test_a_channel_that_couldnt_be_set_to_what_it_stops_as_leaves_the_note
     finally:
         valves.fail = None
     # The next start and --stop-outputs know the outputs weren't all set
+    assert (tmp_path / "running").exists()
+
+
+async def test_an_output_deactivated_without_its_shutdown_state_leaves_the_note(daemon, devices, valves, tmp_path):
+    tank = add(devices)
+    await daemon.start()
+    await running(daemon, tank)
+    await daemon.switch(tank.channels[0].id, "on")
+    valves.fail = OSError(5, "Input/output error")
+    try:
+        devices.update(tank.id, enabled=False)
+        await daemon.reload(tank.id)
+    finally:
+        valves.fail = None
+    await daemon.stop()
     assert (tmp_path / "running").exists()
 
 
