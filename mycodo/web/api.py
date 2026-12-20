@@ -9,6 +9,7 @@ The API is an application of its own inside the web server, so its description
 (/api/v1/openapi.json) lists the API's addresses and nothing of the pages.
 """
 
+import math
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
@@ -16,7 +17,7 @@ from typing import Annotated, Any, Literal
 from fastapi import FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 
@@ -47,6 +48,13 @@ class ApiError(Exception):
     def __init__(self, status: int, error: str, **more: Any) -> None:
         super().__init__(error)
         self.status, self.error, self.more = status, error, more
+
+
+class Taken(BaseModel):
+    """What a request sends. A field that isn't one of these is refused, so a mistyped name doesn't look
+    like it worked."""
+
+    model_config = ConfigDict(extra="forbid")
 
 
 class Problem(BaseModel):
@@ -98,14 +106,14 @@ class DeviceOut(BaseModel):
     updated_at: datetime
 
 
-class DeviceIn(BaseModel):
+class DeviceIn(Taken):
     kind: Literal["input"] = Field(default="input", description="Inputs are the devices this version runs")
     module: str = Field(description="The ID of a module, from /modules")
     name: str | None = Field(default=None, description="The module's name when left out")
     options: dict[str, Any] | None = Field(default=None, description="By option ID. The module's defaults for the rest")
 
 
-class DeviceChange(BaseModel):
+class DeviceChange(Taken):
     """What to change. Anything left out stays as it is."""
 
     name: str | None = None
@@ -120,7 +128,7 @@ class DeviceChange(BaseModel):
     position: int | None = Field(default=None, description="Its place among the devices of its group, 0 the first")
 
 
-class MeasurementChange(BaseModel):
+class MeasurementChange(Taken):
     """What to change. Anything left out stays as it is."""
 
     name: str | None = None
@@ -135,12 +143,12 @@ class GroupOut(BaseModel):
     position: int
 
 
-class GroupIn(BaseModel):
+class GroupIn(Taken):
     kind: Literal["input"] = "input"
     name: str
 
 
-class GroupChange(BaseModel):
+class GroupChange(Taken):
     name: str | None = None
     position: int | None = Field(default=None, description="Its place among the groups of its kind, 0 the first")
 
@@ -158,6 +166,10 @@ class ValuesOut(BaseModel):
     measurement: str
     unit: str = Field(description="The unit the values are in: the measurement's storage unit")
     values: list[ValueOut] = Field(description="The oldest first")
+    more: bool = Field(
+        description="true when there were more than limit, and these are the oldest: ask again with start "
+        "after the last time given"
+    )
 
 
 class StatusOut(BaseModel):
@@ -215,6 +227,8 @@ def create_api(
         "made on the account page: `Authorization: Bearer <key>`. A key acts as the user who made it.",
         docs_url=None,
         redoc_url=None,
+        # Given without a key: the documentation page links to it, and it says what the API takes and
+        # Mycodo's version, which the login page's own addresses say too
         openapi_url="/openapi.json",
         responses=_PROBLEMS,
     )
@@ -233,7 +247,12 @@ def create_api(
     async def not_what_it_takes(request: Request, error: RequestValidationError) -> Response:
         if any(one["type"] == "json_invalid" for one in error.errors()):
             return JSONResponse({"error": "What was sent isn't JSON"}, status_code=400)
-        wrong = {".".join(str(part) for part in one["loc"][1:]) or "body": one["msg"] for one in error.errors()}
+        wrong = {
+            ".".join(str(part) for part in one["loc"][1:]) or "body": (
+                "There's no such field here" if one["type"] == "extra_forbidden" else one["msg"]
+            )
+            for one in error.errors()
+        }
         return JSONResponse({"error": "The request isn't what this address takes", "errors": wrong}, status_code=400)
 
     @api.exception_handler(ServiceError)
@@ -251,6 +270,11 @@ def create_api(
     @api.exception_handler(InvalidOptions)
     async def wrong_options(request: Request, error: InvalidOptions) -> Response:
         return JSONResponse({"error": "Some options aren't right", "errors": dict(error.errors)}, status_code=400)
+
+    @api.exception_handler(DaemonRefused)
+    async def daemon_refused(request: Request, error: DaemonRefused) -> Response:
+        # The daemon answered, and couldn't do it: what it said, not a page of the server's own
+        return JSONResponse({"error": str(error)}, status_code=502)
 
     @api.exception_handler(DaemonDown)
     async def no_daemon(request: Request, error: DaemonDown) -> Response:
@@ -313,6 +337,14 @@ def create_api(
             updated_at=device.updated_at,
         )
 
+    async def changed(user: UserInfo, device: DeviceInfo) -> DeviceOut | Response:
+        """The answer to a change: the device, for a role that may see settings."""
+        whole = await shown(device)
+        if user.may(Permission.VIEW_SETTINGS):
+            return whole
+        # A role that may run devices and not see their settings gets what it changed, and no more
+        return JSONResponse({"id": whole.id, "enabled": whole.enabled, "state": whole.state, "message": whole.message})
+
     def group_out(group: GroupInfo) -> GroupOut:
         return GroupOut(id=group.id, kind=group.kind, name=group.name, position=group.position)
 
@@ -356,7 +388,7 @@ def create_api(
 
     @api.post("/devices", status_code=201, summary="Add a device of a module, not active yet", tags=["Devices"])
     async def add_device(request: Request, wanted: DeviceIn) -> DeviceOut:
-        user = await user_of(request, Permission.EDIT_SETTINGS)
+        user = await user_of(request, Permission.EDIT_SETTINGS, Permission.VIEW_SETTINGS)
         if registry.find(wanted.kind, wanted.module) is None:
             raise ApiError(400, f"There's no {wanted.kind} module with the ID {wanted.module}")
         device = await run_in_threadpool(
@@ -378,10 +410,12 @@ def create_api(
     @api.patch(
         "/devices/{device_id}",
         summary="Change a device: its settings, whether it's active, where it's listed",
-        description="Changing settings needs edit_settings. Activating and deactivating needs edit_controllers.",
+        description="Changing settings needs edit_settings. Activating and deactivating needs edit_controllers. "
+        "A role that may not see settings is given the device's id, enabled, state and message only.",
         tags=["Devices"],
+        response_model=DeviceOut,
     )
-    async def change_device(request: Request, device_id: str, change: DeviceChange) -> DeviceOut:
+    async def change_device(request: Request, device_id: str, change: DeviceChange) -> DeviceOut | Response:
         sent = change.model_fields_set
         needed = []
         if sent & {"name", "period", "start_offset", "log_level", "options", "group_id", "position"}:
@@ -411,7 +445,7 @@ def create_api(
         if settings:
             # Where a device is listed is nothing the daemon uses. The rest is.
             await daemon.reload(device.id)
-        return await shown(device)
+        return await changed(user, device)
 
     @api.delete(
         "/devices/{device_id}",
@@ -440,10 +474,7 @@ def create_api(
     async def measure(request: Request, device_id: str) -> MeasuredOut:
         await user_of(request, Permission.EDIT_CONTROLLERS)
         await run_in_threadpool(devices.get, device_id)
-        try:
-            return MeasuredOut(values=await daemon.measure(device_id))
-        except DaemonRefused as error:
-            raise ApiError(502, str(error)) from None
+        return MeasuredOut(values=await daemon.measure(device_id))
 
     @api.get("/devices/{device_id}/log", summary="A device's newest log lines, the oldest first", tags=["Devices"])
     async def device_log(request: Request, device_id: str) -> list[LogLine]:
@@ -459,7 +490,7 @@ def create_api(
         tags=["Measurements"],
     )
     async def change_measurement(request: Request, measurement_id: str, change: MeasurementChange) -> DeviceOut:
-        await user_of(request, Permission.EDIT_SETTINGS)
+        await user_of(request, Permission.EDIT_SETTINGS, Permission.VIEW_SETTINGS)
         sent = {name: getattr(change, name) for name in change.model_fields_set}
         for name in ("name", "enabled"):
             if name in sent and sent[name] is None:
@@ -488,7 +519,8 @@ def create_api(
         "/measurements/{measurement_id}/values",
         summary="A measurement's past values",
         description="From start up to, not including, end: the last hour when neither is given. With every, one value "
-        "per window of that many seconds, made with function.",
+        "per window of that many seconds, made with function: the time asked for can hold at most "
+        f"{VALUES_MOST} windows.",
         tags=["Measurements"],
         responses={503: {"model": Problem, "description": "InfluxDB isn't set up or doesn't answer"}},
     )
@@ -514,15 +546,24 @@ def create_api(
         kept = store()
         if kept is None:
             raise ApiError(503, "InfluxDB isn't set up, so there are no past values")
+        if every is not None and (end - start).total_seconds() / every > VALUES_MOST:
+            # Asked of the store, every window is made before any is given: so it's refused here
+            windows = math.ceil((end - start).total_seconds() / every)
+            raise ApiError(
+                400,
+                f"That's {windows} windows, and a request gives at most {VALUES_MOST}: "
+                "ask for a shorter time or longer windows",
+            )
         try:
             if every is None:
-                points = await kept.range(measurement_id, start, end, limit=limit)
+                # One more than asked for, to say whether there are more
+                points = await kept.range(measurement_id, start, end, limit=limit + 1)
             else:
-                points = (await kept.aggregate(measurement_id, start, end, timedelta(seconds=every), function))[:limit]
+                points = await kept.aggregate(measurement_id, start, end, timedelta(seconds=every), function)
         except StoreError as error:
             raise ApiError(503, f"InfluxDB didn't give the values: {error}") from None
-        found = [ValueOut(time=point.time, value=point.value) for point in points]
-        return ValuesOut(measurement=measurement_id, unit=unit, values=found)
+        found = [ValueOut(time=point.time, value=point.value) for point in points[:limit]]
+        return ValuesOut(measurement=measurement_id, unit=unit, values=found, more=len(points) > limit)
 
     # The groups of a list
 

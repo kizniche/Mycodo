@@ -8,7 +8,7 @@ from argon2 import PasswordHasher
 from mycodo.config import Config
 from mycodo.registry import Registry
 from mycodo.services import UserService
-from mycodo.services.users import WrongLogin
+from mycodo.services.users import TooManyTries, WrongLogin
 from mycodo.web.app import create_app
 
 from .conftest import Browser
@@ -145,3 +145,24 @@ def test_the_page_that_documents_the_api_is_drawn_without_a_script(client):
     ]
     client.cookies.clear()
     assert client.get("/account/api").status_code == 303
+
+
+def test_the_browser_a_password_was_changed_in_is_one_of_the_users(client):
+    form = {"current": "correct horse", "new": "battery staple", "again": "battery staple", "csrf": client.csrf}
+    done = client.post("/account/password", data=form)
+    assert done.status_code == 303
+    kept = [one for one in done.headers.get_list("set-cookie") if one.startswith("mycodo_browser=")]
+    assert len(kept) == 1 and "Path=/login" in kept[0] and "HttpOnly" in kept[0] and "SameSite=strict" in kept[0]
+    # Someone guesses at the name from elsewhere until strangers are refused
+    served = client.app.state.users
+    for _ in range(5):
+        with pytest.raises(WrongLogin):
+            served.log_in("kyle", "a guess", address="203.0.113.66")
+    with pytest.raises(TooManyTries):
+        served.log_in("kyle", "battery staple", address="203.0.113.66")
+    # This browser, where the right password was just typed, still gets in with the new one
+    client.cookies.delete("mycodo_login")
+    assert client.get("/account").status_code == 303
+    page = client.get("/login")
+    answer = client.post("/login", data={"name": "kyle", "password": "battery staple", "csrf": token(page)})
+    assert answer.status_code == 303 and client.get("/account").status_code == 200

@@ -7,6 +7,7 @@ import pytest
 from argon2 import PasswordHasher
 
 from mycodo.config import Config
+from mycodo.db import Role, RolePermission
 from mycodo.measurements import MemoryStore, Point
 from mycodo.registry import Registry
 from mycodo.services import DeviceService, UserService
@@ -346,3 +347,110 @@ def test_the_api_describes_itself(api):
     assert schema["paths"]["/devices"]["post"]["summary"] == "Add a device of a module, not active yet"
     # FastAPI's own documentation pages load their script from another server: they aren't served
     assert api.browser.get("/api/v1/docs").status_code == 404 and api.browser.get("/api/v1/redoc").status_code == 404
+
+
+def custom_key(api, database, name, *permissions):
+    """A key of a new user whose role has just these permissions."""
+    with database.write() as session:
+        role = Role(name=name, permissions=[RolePermission(permission=one) for one in permissions])
+        session.add(role)
+        session.flush()
+        role_id = role.id
+    user = api.users.add(name.lower(), "another password", role_id)
+    return api.users.add_api_key(user.id, "its key")[0]
+
+
+def test_a_role_that_doesnt_see_settings_is_answered_with_what_it_changed(api, database, daemon):
+    device = api.post("/devices", json={"module": "gauge", "options": {"label": "North", "key": "s3cret"}}).json()
+    path = f"/devices/{device['id']}"
+    measurement = device["measurements"][0]["id"]
+    # May run devices and not see their settings
+    runner = custom_key(api, database, "Runner", "edit_controllers")
+    assert api.get(path, key=runner).status_code == 403
+    daemon.states[device["id"]] = RUNNING
+    active = api.patch(path, json={"enabled": True}, key=runner)
+    assert active.status_code == 200
+    assert active.json() == {"id": device["id"], "enabled": True, "state": "running", "message": ""}
+    stopped = api.patch(path, json={"enabled": False}, key=runner)
+    assert stopped.json() == {"id": device["id"], "enabled": False, "state": "inactive", "message": ""}
+    assert api.post(path + "/measure", key=runner).json() == {"values": {"0": 21.0, "1": 40.0}}
+    assert api.patch(path, json={"name": "Mine"}, key=runner).status_code == 403
+    # May change settings and not see them: the same, and nothing that is answered with a whole device
+    writer = custom_key(api, database, "Writer", "edit_settings")
+    renamed = api.patch(path, json={"name": "Tank"}, key=writer)
+    assert renamed.json() == {"id": device["id"], "enabled": False, "state": "inactive", "message": ""}
+    assert api.devices.get(device["id"]).name == "Tank"
+    added = api.post("/devices", json={"module": "gauge"}, key=writer)
+    assert (added.status_code, added.json()) == (
+        403,
+        {"error": "The role Writer may not do this (it needs view_settings)"},
+    )
+    assert api.patch(f"/measurements/{measurement}", json={"name": "x"}, key=writer).status_code == 403
+    assert len(api.devices.all()) == 1 and api.devices.get(device["id"]).measurements[0].name == ""
+
+
+def test_past_values_say_when_there_are_more_and_windows_have_a_most(api, store, monkeypatch):
+    device = api.post("/devices", json={"module": "gauge"}).json()
+    path = f"/measurements/{device['measurements'][0]['id']}/values"
+    now = datetime.now(UTC).replace(microsecond=0)
+    points = [
+        Point(device["measurements"][0]["id"], now - timedelta(minutes=minutes), float(minutes))
+        for minutes in (50, 40, 30, 20, 10)
+    ]
+    asyncio.run(store.write(points))
+    # Cut to the oldest, and said, so a script knows to ask again from the last time it was given
+    assert api.get(path).json()["more"] is False and api.get(path, params={"limit": 5}).json()["more"] is False
+    cut = api.get(path, params={"limit": 2}).json()
+    assert [one["value"] for one in cut["values"]] == [50.0, 40.0] and cut["more"] is True
+    after = api.get(path, params={"limit": 3, "start": cut["values"][-1]["time"].replace("Z", ".001Z")}).json()
+    assert [one["value"] for one in after["values"]] == [30.0, 20.0, 10.0] and after["more"] is False
+    windows = api.get(path, params={"every": 600, "limit": 2}).json()
+    assert len(windows["values"]) == 2 and windows["more"] is True
+    assert api.get(path, params={"every": 600}).json()["more"] is False
+    # A request for more windows than one may give isn't asked of the store at all
+    asked = []
+    real = store.aggregate
+
+    async def aggregate(*args):
+        asked.append(args)
+        return await real(*args)
+
+    monkeypatch.setattr(store, "aggregate", aggregate)
+    year = {"start": (now - timedelta(days=365)).isoformat(), "end": now.isoformat()}
+    refused = api.get(path, params=year | {"every": 60})
+    assert (refused.status_code, refused.json()) == (
+        400,
+        {"error": "That's 525600 windows, and a request gives at most 10000: ask for a shorter time or longer windows"},
+    )
+    assert api.get(path, params={"start": "2000-01-01T00:00:00Z", "every": 1, "limit": 1}).status_code == 400
+    assert asked == []
+    most = {"start": (now - timedelta(seconds=10000)).isoformat(), "end": now.isoformat(), "every": 1}
+    assert api.get(path, params=most).status_code == 200 and len(asked) == 1
+    assert api.get(path, params=year | {"every": 3600}).status_code == 200
+
+
+def test_a_field_the_api_doesnt_have_and_a_daemon_that_refuses(api, daemon):
+    device = api.post("/devices", json={"module": "gauge"}).json()
+    # A mistyped name doesn't look like it worked
+    typo = api.patch(f"/devices/{device['id']}", json={"enable": True, "name": "Tank"})
+    assert (typo.status_code, typo.json()) == (
+        400,
+        {"error": "The request isn't what this address takes", "errors": {"enable": "There's no such field here"}},
+    )
+    assert api.devices.get(device["id"]).name != "Tank"
+    for method, path, body in (
+        ("POST", "/devices", {"module": "gauge", "colour": "red"}),
+        ("PATCH", f"/measurements/{device['measurements'][0]['id']}", {"unit": "fahrenheit"}),
+        ("POST", "/groups", {"name": "Tent", "colour": "red"}),
+        ("PATCH", "/groups/any", {"title": "Tent"}),
+    ):
+        assert api.ask(method, path, json=body).status_code == 400, (method, path)
+    assert len(api.devices.all()) == 1 and api.devices.groups("input") == []
+
+    # The daemon answers and can't: what it said, as JSON
+    async def refuses():
+        raise DaemonRefused("The daemon is stopping")
+
+    daemon.devices = refuses
+    answer = api.get("/devices")
+    assert (answer.status_code, answer.json()) == (502, {"error": "The daemon is stopping"})

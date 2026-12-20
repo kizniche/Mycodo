@@ -310,9 +310,12 @@ class UserService:
             session.execute(delete(ApiKey).where(ApiKey.user_id == user.id))
             self._end_logins(session, user.id, keep_login)
 
-    def change_password(self, user_id: str, current: str, new: str, keep_login: str | None = None) -> None:
+    def change_password(self, user_id: str, current: str, new: str, keep_login: str | None = None) -> str:
         """A user gives themselves a new password, with the one they have. As set_password() otherwise:
         their other logins end, and their API keys and known browsers go.
+
+        Returns a token for the browser it was changed in to keep: the right password was just typed
+        there, so that browser is one the user is known in, as after a login.
 
         Raises WrongLogin when the current password isn't right, and TooManyTries after several of those.
         """
@@ -327,6 +330,10 @@ class UserService:
             raise WrongLogin(known_name=True)
         self._tries.right(cleared=counted, forgiven=[])
         self.set_password(user_id, new, keep_login=keep_login)
+        browser = secrets.token_urlsafe(32)
+        with self._database.write() as session:
+            self._remember_browser(session, user_id, browser, utcnow())
+        return browser
 
     # Keys for the API
 

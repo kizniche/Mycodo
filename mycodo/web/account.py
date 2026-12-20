@@ -16,10 +16,12 @@ def add_pages(
     site: Site,
     users: UserService,
     login_token: Callable[[Request], str | None],
+    known_browser: Callable[[Request, Response, str], None],
     api_schema: Callable[[], dict[str, Any]],
 ) -> None:
     """
     :param login_token: the token of the login a request comes with (its cookie)
+    :param known_browser: gives the browser the token it's known by at its next login
     :param api_schema: the API's description, for the page that documents it
     """
 
@@ -63,12 +65,15 @@ def add_pages(
             return account_page(request, 400, problem="The two new passwords aren't the same")
         try:
             # This login stays: the others, the API keys and the browsers the user was known in go
-            users.change_password(login.user.id, current, new, keep_login=login_token(request))
+            browser = users.change_password(login.user.id, current, new, keep_login=login_token(request))
         except ServiceError as error:
             return account_page(
                 request, 400, problem=str(error).replace("username or the password", "current password")
             )
-        return RedirectResponse("/account?changed=1", 303)
+        done = RedirectResponse("/account?changed=1", 303)
+        # The right password was typed in this browser: it's one of the user's, as after a login
+        known_browser(request, done, browser)
+        return done
 
     @app.post("/account/logout-everywhere")
     def log_out_everywhere(request: Request, csrf: str = Form("")) -> Response:

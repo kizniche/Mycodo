@@ -256,16 +256,19 @@ def create_app(
         _login_cookie(request, response, token)
         response.delete_cookie(FORM_COOKIE, path="/")
         if login.browser_token:
-            response.set_cookie(
-                BROWSER_COOKIE,
-                login.browser_token,
-                max_age=BROWSER_COOKIE_DAYS * 86400,
-                httponly=True,
-                samesite="strict",
-                secure=request.url.scheme == "https",
-                # Only the login reads it
-                path="/login",
-            )
+            _browser_cookie(request, response, login.browser_token)
+
+    def _browser_cookie(request: Request, response: Response, token: str) -> None:
+        response.set_cookie(
+            BROWSER_COOKIE,
+            token,
+            max_age=BROWSER_COOKIE_DAYS * 86400,
+            httponly=True,
+            samesite="strict",
+            secure=request.url.scheme == "https",
+            # Only the login reads it
+            path="/login",
+        )
 
     def _address(request: Request) -> str | None:
         return request.client.host if request.client else None
@@ -431,7 +434,9 @@ def create_app(
     device_pages.add_pages(app, site)
     # The API is an application of its own: its description lists its addresses and none of the pages'
     api = create_api(users, devices, registry, daemon, past_values, __version__)
-    account_pages.add_pages(app, site, users, lambda request: request.cookies.get(LOGIN_COOKIE), api.openapi)
+    account_pages.add_pages(
+        app, site, users, lambda request: request.cookies.get(LOGIN_COOKIE), _browser_cookie, api.openapi
+    )
     app.mount("/api/v1", api)
     return app
 

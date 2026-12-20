@@ -595,3 +595,15 @@ def test_a_user_changes_their_password_with_the_one_they_have(users, admin, monk
     users.change_password(admin.id, "another one!", "the next one")
     with pytest.raises(NotFound):
         users.change_password("no-such-user", "another one!", "the next one")
+
+
+def test_the_browser_a_password_is_changed_in_is_known_by_a_new_token(users, admin, database):
+    _, before = users.log_in("kyle", "correct horse", address="192.0.2.10")
+    browser = users.change_password(admin.id, "correct horse", "battery staple")
+    assert browser != before.browser_token and len(browser) >= 32
+    with database.read() as session:
+        assert len(session.scalars(select(KnownBrowser)).all()) == 1
+    assert [guess(users, "kyle", "203.0.113.66") for _ in range(6)] == ["wrong"] * 5 + ["refused"]
+    # The token from before the change is a stranger's now, and the new one is the user's
+    assert guess(users, "kyle", "192.0.2.10", "battery staple", before.browser_token) == "refused"
+    assert guess(users, "kyle", "192.0.2.10", "battery staple", browser) == "in"
