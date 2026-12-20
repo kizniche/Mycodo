@@ -473,7 +473,8 @@ async def test_an_installations_daemon_is_made_from_its_settings(tmp_path, write
     try:
         # A new installation's database is created, with the modules that come with Mycodo and the user's own
         assert (tmp_path / "data" / "mycodo.db").exists()
-        assert {module.id for module in daemon.registry.all()} == {"system_cpu_load", "probe"}
+        assert {module.id for module in daemon.registry.all()} >= {"system_cpu_load", "probe"}
+        assert [module.id for module in daemon.registry.all() if module.source != "builtin"] == ["probe"]
         assert isinstance(daemon.store, InfluxDBStore)
         await daemon.start()
         assert daemon.status()["devices"] == {}

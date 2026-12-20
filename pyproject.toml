@@ -21,6 +21,7 @@ dependencies = [
     "alembic>=1.16",
     "httpx>=0.28",
     "pydantic>=2.12",
+    "smbus2>=0.5",
     "sqlalchemy>=2.1",
     "starlette>=1.0",
     "uvicorn>=0.40",

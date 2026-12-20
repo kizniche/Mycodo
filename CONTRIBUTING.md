@@ -62,7 +62,8 @@ mycodo-admin status
 - `mycodo/units/`: the units and kinds of measurement that come with Mycodo, the unit each is stored in, and conversions. `mycodo/expressions.py` works out arithmetic a user types.
 - `mycodo/measurements/`: storing and reading measurement values (InfluxDB 2.x, or memory for tests), and the writer the daemon hands values to.
 - `mycodo/module/`: the module API, everything a module file imports from Mycodo: the classes to subclass (Input, Output, Function, Action), what a running module can use, and helpers for testing a module without hardware (`mycodo.module.testing`).
-- `mycodo/builtin/`: the modules that come with Mycodo, one file each.
+- `mycodo/builtin/`: the modules that come with Mycodo, one file each. A sensor's module talks to its sensor through `self.bus`, and its tests in `tests/builtin/` play the sensor with the bytes from its datasheet.
+- `mycodo/hardware/`: what's behind `self.bus`. `i2c.py` opens I2C buses, keeps two devices on one bus from talking at once, and knows a bus by where it is in the system as well as by its number.
 - `mycodo/registry/`: loads and checks module files and checks the options users give them. `mycodo-admin module check <file>` runs the same check on a file.
 - `mycodo/services/`: what Mycodo does with its settings (adding, changing and deleting devices), used by the pages, the API and the daemon alike.
 - `mycodo/daemon/`: the daemon (`mycodo-daemon`), which runs the active devices and stores what they measure, and its control API on a Unix socket for the web server. `mycodo/config.py` reads an installation's settings file.

@@ -19,6 +19,7 @@ from sqlalchemy import delete, select
 
 from mycodo.db import Database, DeviceState
 from mycodo.expressions import Expression, ExpressionError
+from mycodo.hardware.i2c import Buses, Device
 from mycodo.measurements import Function, MeasurementStore, MeasurementWriter, Point, StoreError
 from mycodo.module import ModuleError
 from mycodo.registry import InvalidOptions, LoadedModule
@@ -85,6 +86,51 @@ class SavedState(MutableMapping[str, Any]):
         return len(self._values)
 
 
+class DeviceBus:
+    """The buses of one device, from its options."""
+
+    def __init__(
+        self,
+        options: Any,
+        system: Buses,
+        log: logging.Logger | logging.LoggerAdapter[logging.Logger],
+        on_the_loop: Callable[[], bool],
+    ) -> None:
+        self._options = options
+        self._system, self._log = system, log
+        self._on_the_loop = on_the_loop
+        self._devices: dict[tuple[int, int, str | None], Device] = {}
+
+    def i2c(self, option: Any = None) -> Device:
+        if self._on_the_loop():
+            raise ModuleError(
+                "self.bus.i2c() is for a plain def method: talking to a bus waits for the device, "
+                "which holds up every other device from an async def one"
+            )
+        value = option if option is not None else getattr(self._options, "i2c", None)
+        address, number = getattr(value, "address", None), getattr(value, "bus", None)
+        if address is None or number is None:
+            raise ModuleError(
+                "self.bus.i2c() needs an option of type i2c: one with the id i2c, or the one that's given to it"
+            )
+        path = getattr(value, "path", None)
+        key = (int(number), int(str(address), 16), path)
+        if key not in self._devices:
+            self._devices[key] = Device(self._system, key[0], key[1], path, self._on_the_loop, self._moved)
+        # Said at once, in setup(), when the bus isn't there
+        self._devices[key].find()
+        return self._devices[key]
+
+    def close(self) -> None:
+        """The device has stopped: what its module still holds can't be used any more."""
+        for device in self._devices.values():
+            device.close()
+        self._devices = {}
+
+    def _moved(self, asked: int, now: int, path: str) -> None:
+        self._log.warning("I2C bus %s has the number %s now (%s): using it", asked, now, path)
+
+
 class NoOutputs:
     """Outputs aren't run by the daemon yet."""
 
@@ -129,10 +175,12 @@ class DeviceContext:
         units: Units,
         loop: asyncio.AbstractEventLoop,
         on_stored: Callable[[list[Point]], None] | None = None,
+        buses: Buses | None = None,
     ) -> None:
         """
         :param device: the device with its passwords and keys, as the service gives it with ``secrets=True``
         :param on_stored: told the points of every store(), on the daemon's loop, for its event stream
+        :param buses: the system's buses, shared by every device, so two on one bus take turns
         """
         self.device = device
         self.options = module.validate(device.options)
@@ -153,9 +201,10 @@ class DeviceContext:
         self.state: MutableMapping[str, Any] = SavedState(database, device.id)
         self.outputs = NoOutputs()
         self.units = units
+        self._loop = loop
+        self.bus = DeviceBus(self.options, buses or Buses(), self.log, self._on_the_loop)
         self._writer = writer
         self._store = store
-        self._loop = loop
         self._stop = threading.Event()
         self._on_stored = on_stored
         # Each recorded measurement's way from the value the module reports to the value that's stored
@@ -176,6 +225,10 @@ class DeviceContext:
     def stop(self) -> None:
         """Ask the module to stop: its sleep() returns and ``stopping`` is true from now on."""
         self._stop.set()
+
+    def close(self) -> None:
+        """The device's module has stopped: its hardware isn't used any more."""
+        self.bus.close()
 
     def sleep(self, seconds: float) -> None:
         if self._on_the_loop():

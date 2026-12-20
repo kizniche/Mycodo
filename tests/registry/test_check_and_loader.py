@@ -174,8 +174,9 @@ def test_the_registry_loads_a_folder_and_keeps_what_is_wrong_with_the_rest(write
     write_module(SENSOR, "copy_of_sensor.py", folder="custom/inputs")
     write_module("raise RuntimeError('not a module')\n", "_helpers.py", folder="custom/inputs")
     registry = Registry.with_builtin(custom=tmp_path / "custom", packages=False)
-    assert [(module.kind, module.id, module.source) for module in registry.all()] == [
-        ("input", "system_cpu_load", "builtin"),
+    modules = [(module.kind, module.id, module.source) for module in registry.all()]
+    assert ("input", "system_cpu_load", "builtin") in modules
+    assert [module for module in modules if module[2] != "builtin"] == [
         ("output", "test_relays", "custom"),
         ("input", "test_sensor", "custom"),
     ]
@@ -286,7 +287,8 @@ def test_one_bad_file_never_stops_the_others(write_module, tmp_path):
         write_module(text, name)
     write_module(RELAYS, "relays.py")
     registry = Registry.with_builtin(custom=tmp_path / "custom", packages=False)
-    assert [module.id for module in registry.all()] == ["system_cpu_load", "test_relays"]
+    assert [module.id for module in registry.all() if module.source != "builtin"] == ["test_relays"]
+    assert registry.get("input", "system_cpu_load").source == "builtin"
     assert {where.replace("\\", "/").rsplit("/", 1)[-1] for where in registry.problems} == set(BAD_FILES)
     for problems in registry.problems.values():
         assert problems and all(problem.message for problem in problems)

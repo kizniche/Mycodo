@@ -17,6 +17,7 @@ from mycodo.config import Config
 from mycodo.daemon.context import DeviceContext
 from mycodo.daemon.runner import ERROR, STOP_TIMEOUT, STOPPED, InputRunner, Status, reason
 from mycodo.db import Database, DeviceKind, current_revision, head_revision, upgrade
+from mycodo.hardware.i2c import Buses
 from mycodo.measurements import InfluxDBStore, MeasurementStore, MeasurementWriter, Point
 from mycodo.registry import Registry
 from mycodo.services import DeviceInfo, DeviceService, NotFound
@@ -58,6 +59,8 @@ class Daemon:
         self.store = store
         self.devices = DeviceService(database, registry)
         self.writer = MeasurementWriter(store, pending_file, interval=write_interval)
+        # The system's buses: one lock each, shared by the devices on it
+        self.buses = Buses()
         self.started_at: datetime | None = None
         # How late the loop last ran a timer, in seconds: near zero when the daemon keeps up
         self.loop_delay = 0.0
@@ -276,6 +279,7 @@ class Daemon:
                 self.registry.units,
                 asyncio.get_running_loop(),
                 on_stored=lambda points, device_id=device.id: self._publish_points(device_id, points),  # type: ignore[misc]
+                buses=self.buses,
             )
         except Exception as error:
             self._cant_run(device, reason(error))

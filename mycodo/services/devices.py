@@ -11,12 +11,16 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
+from pathlib import Path
 from typing import Any, Final
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from mycodo.db import Channel, Database, Device, DeviceKind, LogLevel, Measurement, Method, Reference, Widget
+from mycodo.hardware.i2c import SYS
+from mycodo.hardware.i2c import buses as i2c_buses
+from mycodo.hardware.i2c import identity as bus_identity
 from mycodo.module import Function, ModuleError
 from mycodo.registry import InvalidOptions, LoadedModule, Registry, UnknownModule
 from mycodo.registry import options as option_tools
@@ -128,9 +132,13 @@ _LIST_ITEM = re.compile(r"(.*)\.(\d+)")
 
 
 class DeviceService:
-    def __init__(self, database: Database, registry: Registry) -> None:
+    def __init__(self, database: Database, registry: Registry, sys: Path = SYS) -> None:
+        """
+        :param sys: the system's /sys, where a bus's place in the system is read from
+        """
         self._database = database
         self._registry = registry
+        self._sys = sys
 
     def get(self, device_id: str, secrets: bool = False) -> DeviceInfo:
         """A device. Passwords and keys in its options are left out unless ``secrets`` is asked for."""
@@ -377,6 +385,7 @@ class DeviceService:
             message = f"The module's check of the options failed: {type(error).__name__}: {error}"
             raise InvalidOptions({"options": message}) from None
         stored = option_tools.to_stored(validated)
+        self._name_buses(module.options, stored, [before])
         if not edit_code:
             defaults = option_tools.to_stored(module.validate({}))
             for declared in module.options:
@@ -408,6 +417,51 @@ class DeviceService:
                 device.references.append(rows[option])
             for target in ("device", "channel", "measurement", "method"):
                 setattr(rows[option], f"to_{target}_id", reference.id if target == reference.target else None)
+
+    def _name_buses(self, declared: Any, stored: dict[str, Any], before: list[Mapping[str, Any]]) -> None:
+        """Put what each I2C bus is beside its number, so the daemon finds the bus when its number changes.
+
+        - **A bus that was chosen before and is still followed** (the same number as saved, and
+          the bus that was meant is still on the system, under whatever number) keeps what it was.
+          Saving a new name for the device doesn't change which bus it reads.
+        - **Anything else** means the number as it is now: a new device, another number, or the
+          bus that was meant being gone.
+
+        :param before: what was saved, to compare with. For an item of a list: the items that were
+            saved, the one from the same place first. An item is matched by what it says, so it
+            keeps its bus when the items before it are removed or put in another order.
+        """
+        for option in declared:
+            value = stored.get(option["id"])
+            saved = [old.get(option["id"]) for old in before]
+            if option["type"] == "i2c" and isinstance(value, dict):
+                value["path"] = self._bus_path(value, [old for old in saved if isinstance(old, Mapping)])
+            elif option["type"] == "group_list" and isinstance(value, list):
+                lists = [old for old in saved if isinstance(old, list)]
+                for place, item in enumerate(value):
+                    if not isinstance(item, dict):
+                        continue
+                    same_place = [items[place] for items in lists if place < len(items)]
+                    others = [old for items in lists for index, old in enumerate(items) if index != place]
+                    items_before = [old for old in same_place + others if isinstance(old, Mapping)]
+                    self._name_buses(option.get("options", []), item, items_before)
+
+    def _bus_path(self, value: Mapping[str, Any], saved: list[Mapping[str, Any]]) -> str | None:
+        now = bus_identity(value["bus"], self._sys)
+        stated = value.get("path")
+        if stated and stated == now:
+            return str(stated)
+        present = None
+        for old in saved:
+            known = old.get("path")
+            if not known or old.get("bus") != value["bus"] or (stated and stated != known):
+                continue
+            if present is None:
+                present = {bus_identity(other, self._sys) for other in i2c_buses(self._sys)}
+            if known in present:
+                # The bus that was meant is still here, under this number or another: it's kept
+                return str(known)
+        return now
 
     def _check_target(self, session: Session, target: str, target_id: str, option: Mapping[str, Any]) -> str | None:
         """What's wrong with something an option points at, or None."""

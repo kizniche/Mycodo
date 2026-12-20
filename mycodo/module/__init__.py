@@ -39,22 +39,27 @@ from mycodo.module.declaration import (
     Option,
     OutputModule,
 )
+from mycodo.module.hardware import I2C, Bus, I2CError, NoAnswer
 
 __all__ = [
     "API_VERSION",
     "Action",
     "ActionModule",
+    "Bus",
     "Channel",
     "Command",
     "Context",
     "Dependency",
     "Function",
     "FunctionModule",
+    "I2C",
+    "I2CError",
     "Input",
     "InputModule",
     "Measurement",
     "Module",
     "ModuleError",
+    "NoAnswer",
     "Option",
     "Output",
     "OutputModule",

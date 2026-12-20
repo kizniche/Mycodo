@@ -162,6 +162,7 @@ class InputRunner:
             # It's teardown() that hasn't returned: the device isn't started again under it
             return False
         self._executor.shutdown(wait=False)
+        self._context.close()
         return True
 
     async def measure_now(self) -> dict[int, float]:

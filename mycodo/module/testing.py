@@ -14,13 +14,15 @@
 catches a declaration that wouldn't load.
 """
 
+import contextlib
 import logging
 import sys
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from datetime import datetime, timedelta
 from typing import Any
 
 from mycodo.module.base import Module, ModuleError
+from mycodo.module.hardware import Bytes
 from mycodo.units import Units
 
 
@@ -46,6 +48,72 @@ class FakeOutputs:
         return self.states.get(_id(channel))
 
 
+class FakeI2C:
+    """A device on an I2C bus that a test plays: it answers from what the test gives it.
+
+    ``registers`` holds what a register read answers, by register. Anything else the module
+    reads comes from ``replies``, in order: bytes, or an exception to raise (``NoAnswer`` for a
+    sensor that's still busy). ``written`` is everything the module sent.
+    """
+
+    def __init__(self, bus: int = 1, address: int = 0) -> None:
+        self.bus, self.address = bus, address
+        self.registers: dict[int, bytes] = {}
+        self.replies: list[bytes | Exception] = []
+        self.written: list[bytes] = []
+
+    def write(self, data: Bytes) -> None:
+        self.written.append(bytes(data))
+
+    def read(self, count: int) -> bytes:
+        return self._reply(count)
+
+    def write_read(self, data: Bytes, count: int) -> bytes:
+        sent = bytes(data)
+        self.written.append(sent)
+        if len(sent) == 1 and sent[0] in self.registers:
+            return bytes(self.registers[sent[0]][:count])
+        return self._reply(count)
+
+    def read_register(self, register: int, count: int = 1) -> bytes:
+        return self.write_read([register], count)
+
+    def write_register(self, register: int, data: Bytes) -> None:
+        self.written.append(bytes([register, *bytes(data)]))
+
+    @contextlib.contextmanager
+    def held(self) -> Iterator[None]:
+        yield
+
+    def _reply(self, count: int) -> bytes:
+        if not self.replies:
+            raise AssertionError("The module read from the device, and the test has no reply for it")
+        reply = self.replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return bytes(reply[:count])
+
+
+class FakeBus:
+    """The buses of a module under test: ``context.bus.device(0x40)`` is what ``self.bus.i2c()`` gives the module."""
+
+    def __init__(self, context: "FakeContext") -> None:
+        self._context = context
+        self.devices: dict[tuple[int, int], FakeI2C] = {}
+
+    def device(self, address: int, bus: int = 1) -> FakeI2C:
+        """The device at an address, to give it its registers and replies before the module runs."""
+        return self.devices.setdefault((bus, address), FakeI2C(bus, address))
+
+    def i2c(self, option: Any = None) -> FakeI2C:
+        value = option if option is not None else getattr(self._context.options, "i2c", None)
+        if value is None:
+            raise ModuleError(
+                "self.bus.i2c() needs an option of type i2c: one with the id i2c, or the one that's given to it"
+            )
+        return self.device(int(str(value.address), 16), int(value.bus))
+
+
 class FakeContext:
     """What a module under test gets in place of the daemon. Everything it does is recorded here."""
 
@@ -69,6 +137,7 @@ class FakeContext:
         self.state: dict[str, Any] = dict(state or {})
         self.outputs = FakeOutputs()
         self.units = Units()
+        self.bus = FakeBus(self)
         self.stopping = False
         self.latest_values = dict(latest or {})
         self.history_values = dict(history or {})
