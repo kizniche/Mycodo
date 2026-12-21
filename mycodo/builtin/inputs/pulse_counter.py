@@ -12,7 +12,8 @@ MODULE: InputModule = {
     "name": "GPIO pin: pulses",
     "manufacturer": "Mycodo",
     "description": "Counts pulses on a pin: their frequency, and from it revolutions per minute, a flow, and a "
-    "total, for a flow meter, a fan's tachometer or an anemometer.",
+    "total, for a flow meter, a fan's tachometer or an anemometer. Accurate to about a thousand pulses a "
+    "second; faster ones are partly lost.",
     "interfaces": ["gpio"],
     "listens": True,
     "measurements": [
@@ -72,15 +73,20 @@ MODULE: InputModule = {
     ],
 }
 
-# Where the total is kept between restarts
+# Where the total is kept between restarts, and how often it's saved there: the device's state is
+# in the database, on the SD card
 TOTAL = "total"
+SAVE_EVERY = 60.0
 
 
 class PulseCounter(Input):
     def setup(self) -> None:
         options = self.options
         self.pin = self.bus.input_pin(pull=options.pull, debounce=options.debounce or None, edges=True)
-        self.total = float(self.state.get(TOTAL, 0.0))
+        # Kept only while the total is recorded
+        self.keeps_total = 3 in self.measurements
+        self.total = float(self.state.get(TOTAL, 0.0)) if self.keeps_total else 0.0
+        self._saved_at = time.monotonic()
 
     def counts(self, rising: bool) -> bool:
         wanted = str(self.options.count)
@@ -116,10 +122,18 @@ class PulseCounter(Input):
         frequency = pulses / seconds
         per = float(self.options.pulses_per)
         self.total += pulses / per
-        self.state[TOTAL] = self.total
+        if self.keeps_total and time.monotonic() - self._saved_at >= SAVE_EVERY:
+            self.save_total()
         self.store({0: frequency, 1: frequency * 60 / per, 2: frequency * 60 / per, 3: self.total})
 
+    def save_total(self) -> None:
+        self.state[TOTAL] = self.total
+        self._saved_at = time.monotonic()
+
     def teardown(self) -> None:
+        if getattr(self, "keeps_total", False):
+            # What was counted since it was last saved
+            self.save_total()
         pin = getattr(self, "pin", None)
         if pin is not None:
             pin.close()

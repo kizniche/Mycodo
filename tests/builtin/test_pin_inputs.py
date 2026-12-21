@@ -63,7 +63,8 @@ def run(module, context, clock, steps, monkeypatch, where):
 
 
 def test_pulses_are_counted_over_a_time_and_come_to_a_frequency_and_a_total(monkeypatch, caplog):
-    context, clock = FakeContext(), Clock()
+    # Every measurement recorded, the total too
+    context, clock = FakeContext(measurements={number: object() for number in range(4)}), Clock()
     counter = create(pulse_counter.PulseCounter, {"pin": "GPIO5", "every": 10, "pulses_per": 2}, context)
     steps = [
         (4.0, pulses(1, 1001.0, 5)),
@@ -81,11 +82,16 @@ def test_pulses_are_counted_over_a_time_and_come_to_a_frequency_and_a_total(monk
     assert first == {0: 0.5, 1: 15.0, 2: 15.0, 3: 2.5}
     assert second == {0: 0.2, 1: 6.0, 2: 6.0, 3: 3.5}
     assert "3 changes of the pin's level were lost" in caplog.text
-    # The total is kept between restarts
+    # The total is kept between restarts: saved at most once a minute, and when the device stops
+    assert "total" not in context.state
+    counter.teardown()
     assert context.state["total"] == 3.5
     again = create(pulse_counter.PulseCounter, {"pin": "GPIO6", "every": 10, "pulses_per": 2}, context)
     again.setup()
     assert again.total == 3.5
+    clock.now += 61
+    again.record(10, 10.0)
+    assert context.state["total"] == 8.5
     # The pin is asked for with its resistor, and with its changes kept by the kernel
     taken = context.bus.inputs["GPIO6"]
     assert (taken.pull, taken.debounce, taken.watched) == ("up", None, True)
@@ -132,3 +138,12 @@ def test_a_switch_is_recorded_when_it_changes_at_the_time_it_changed(monkeypatch
     plain.setup()
     taken = context.bus.inputs["GPIO6"]
     assert (taken.pull, taken.active_low, taken.debounce) == ("none", False, None)
+
+
+def test_a_total_that_isnt_recorded_isnt_saved(monkeypatch):
+    # The total is off, as it is unless it's turned on: nothing is written to the database for it
+    context, clock = FakeContext(measurements={0: object()}, state={"total": 7.0}), Clock()
+    counter = create(pulse_counter.PulseCounter, {"pin": "GPIO5", "every": 10}, context)
+    run(counter, context, clock, [(10.0, pulses(1, 1001.0, 3)), (61.0, [])], monkeypatch, pulse_counter)
+    counter.teardown()
+    assert context.state == {"total": 7.0} and counter.total == 3.0
