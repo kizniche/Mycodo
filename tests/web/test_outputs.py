@@ -89,11 +89,20 @@ def test_a_channel_is_switched_from_its_page(client, daemon):
     daemon.refuse = DaemonDown()
     down = client.post(f"{where}/set", data={"csrf": client.csrf, "state": "on"}, headers={"HX-Request": "1"})
     assert "The daemon isn&#39;t running, so nothing can be switched." in down.text
-    wrong = client.post(f"{where}/set", data={"csrf": client.csrf, "duration": "soon"}, headers={"HX-Request": "1"})
-    assert "A duty cycle and a time are numbers" in wrong.text
-    # Without the page's script: the whole page
+    sent = len(daemon.switched)
+    for typed in ("soon", "nan", "inf", "-inf"):
+        wrong = client.post(
+            f"{where}/set", data={"csrf": client.csrf, "state": "on", "duration": typed}, headers={"HX-Request": "1"}
+        )
+        assert "A duty cycle and a time are numbers" in wrong.text, typed
+    assert len(daemon.switched) == sent
+    # Without the page's script: back to the page, so reloading it sends nothing again
     plain = client.post(f"{where}/set", data={"csrf": client.csrf, "state": "off"})
-    assert plain.status_code == 200 and "<html" in plain.text
+    assert plain.status_code == 303 and plain.headers["location"] == f"/outputs/{relay.id}#channels"
+    # And the page with why, when it isn't done
+    daemon.refuse = DaemonRefused("Relay stays off for another 20 s: its shortest time off", kept=True)
+    plain = client.post(f"{where}/set", data={"csrf": client.csrf, "state": "on"})
+    assert plain.status_code == 409 and "<html" in plain.text and "stays off for another 20 s" in plain.text
     # Held, and released
     held = client.post(f"{where}/hold", data={"csrf": client.csrf, "hold": "off"}, headers={"HX-Request": "1"})
     assert "Held off by the user kyle" in held.text and "Release" in held.text and ">On<" not in held.text
@@ -157,6 +166,15 @@ def test_a_channels_own_settings(client, daemon):
     }
     # The daemon takes it up as the Output runs
     assert daemon.reloaded[-1] == relay.id
+    # Said on one side, it's shown on the other: checked, and changed where it was said
+    fans_page = client.get(f"/outputs/{fan.id}").text
+    assert f'name="interlock" value="{channel.id}"' not in fans_page
+    assert f'checked disabled> {relay.name} <span class="muted small">(set on that channel)</span>' in fans_page
+    # A form without the name leaves the name as it is
+    client.post(
+        f"/outputs/{relay.id}/channels/{channel.id}/settings", data={k: v for k, v in form.items() if k != "name"}
+    )
+    assert client.devices.get(relay.id).channels[0].name == "Heater"
     # A PWM channel starts at a duty cycle
     duty = {"csrf": client.csrf, "startup": "duty", "startup_duty": "25", "shutdown": "off"}
     client.post(f"/outputs/{fan.id}/channels/{fans.id}/settings", data=duty)
@@ -225,6 +243,11 @@ def test_the_apis_channel_addresses(client, daemon, api):
     assert (kept.status_code, kept.json()) == (409, {"error": "Relay is held off by the user kyle: release it first"})
     daemon.refuse = DaemonRefused('A channel is set "on" or "off"')
     assert api.post(f"/channels/{channel.id}/set", json={}).status_code == 400
+    # A channel that isn't there, or whose Output isn't running: 404, as asking for it is
+    daemon.refuse = DaemonRefused("There's no such channel of an Output that's running", missing=True)
+    assert api.post("/channels/no-such-channel/set", json={"state": "on"}).status_code == 404
+    daemon.refuse = DaemonRefused("There's no such channel of an Output that's running", missing=True)
+    assert api.post("/channels/no-such-channel/hold", json={"hold": "off"}).status_code == 404
     daemon.refuse = DaemonDown()
     assert api.post(f"/channels/{channel.id}/set", json={"state": "on"}).status_code == 503
     held = api.post(f"/channels/{channel.id}/hold", json={"hold": "off"})

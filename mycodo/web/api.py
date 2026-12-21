@@ -631,7 +631,7 @@ def create_api(
             return channel_answer(await doing)
         except DaemonRefused as error:
             # Kept as it is by a hold or a limit: nothing is wrong, and it isn't done
-            raise ApiError(409 if error.kept else 400, str(error)) from None
+            raise ApiError(409 if error.kept else 404 if error.missing else 400, str(error)) from None
 
     @api.get("/channels", summary="What every running Output's channels are at", tags=["Outputs"])
     async def list_channels(request: Request) -> list[ChannelStateOut]:
@@ -654,10 +654,14 @@ def create_api(
     @api.post(
         "/channels/{channel_id}/set",
         summary="Switch a channel on or off, or set its duty cycle",
-        description="Needs edit_controllers. Refused with 409 while it's held, or a limit (its shortest time on or "
-        "off, a channel it's never on together with) keeps it as it is.",
+        description="Needs edit_controllers. Refused with 409 while it's held, its shortest time off isn't over, "
+        "or a channel it's never on together with is on. An off within its shortest time on is taken: the "
+        "answer says on, with until when it goes off. A time on is at most a week.",
         tags=["Outputs"],
-        responses={409: {"model": Problem, "description": "Kept as it is, with why"}},
+        responses={
+            404: {"model": Problem, "description": "No such channel of an Output that's running"},
+            409: {"model": Problem, "description": "Kept as it is, with why"},
+        },
     )
     async def set_channel(request: Request, channel_id: str, wanted: ChannelSet) -> ChannelStateOut:
         user = await user_of(request, Permission.EDIT_CONTROLLERS)
@@ -677,7 +681,10 @@ def create_api(
         description="Needs edit_controllers. While it's held nothing else switches it. A hold on isn't kept when "
         "Mycodo starts again, and ends with its longest time on.",
         tags=["Outputs"],
-        responses={409: {"model": Problem, "description": "Can't be held so now, with why"}},
+        responses={
+            404: {"model": Problem, "description": "No such channel of an Output that's running"},
+            409: {"model": Problem, "description": "Can't be held so now, with why"},
+        },
     )
     async def hold_channel(request: Request, channel_id: str, wanted: ChannelHold) -> ChannelStateOut:
         user = await user_of(request, Permission.EDIT_CONTROLLERS)

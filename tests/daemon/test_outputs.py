@@ -204,6 +204,11 @@ async def test_on_for_a_time_goes_off_by_its_own_timer(daemon, devices, valves):
     ):
         with pytest.raises(ModuleError, match=said):
             await daemon.switch(inlet.id, **wrong)
+    # A time on longer than a week is refused before anything is switched
+    await daemon.switch(inlet.id, "off")
+    with pytest.raises(ModuleError, match="at most 604800 seconds"):
+        await daemon.switch(inlet.id, "on", duration=1e12)
+    assert state_of(daemon, tank).state == "off" and valves.hardware[0] is False
     with pytest.raises(LookupError, match="no such channel of an Output that's running"):
         await daemon.switch("no-such-channel", "on")
 

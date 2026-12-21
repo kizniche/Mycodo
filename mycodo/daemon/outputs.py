@@ -25,7 +25,7 @@ from mycodo.daemon.runner import RETRY_INTERVAL, RUNNING, SETUP_TIMEOUT, STOP_TI
 from mycodo.module import ModuleError, Output
 from mycodo.registry import LoadedModule
 from mycodo.services import DeviceInfo
-from mycodo.services.devices import STATE_MEASUREMENTS
+from mycodo.services.devices import LIMIT_MAX, STATE_MEASUREMENTS
 
 # Seconds a module's set() and get() may take
 SWITCH_TIMEOUT = 15.0
@@ -295,6 +295,8 @@ class OutputRunner(Runner):
                     raise ModuleError("A time on is a number of seconds")
                 if duration <= 0 or not on:
                     raise ModuleError("A time is for switching on, and is more than 0 seconds")
+                if duration > LIMIT_MAX:
+                    raise ModuleError(f"A time on is at most {LIMIT_MAX:g} seconds (a week)")
             return await self._switched(channel, on, amount, duration, by, force)
 
     async def hold(self, number: int, hold: str | None, by: str = "") -> ChannelState:

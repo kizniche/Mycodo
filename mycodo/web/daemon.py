@@ -34,9 +34,10 @@ class DaemonRefused(Exception):
     ``kept`` is true when nothing is wrong: a channel that's held, or whose limit isn't over yet.
     """
 
-    def __init__(self, message: str, kept: bool = False) -> None:
+    def __init__(self, message: str, kept: bool = False, missing: bool = False) -> None:
         super().__init__(message)
-        self.kept = kept
+        # missing: what it was asked about isn't there, or isn't running
+        self.kept, self.missing = kept, missing
 
 
 class DaemonClient:
@@ -181,5 +182,6 @@ class DaemonClient:
             raise DaemonRefused(
                 str(answer.get("error") or f"The daemon answered {response.status_code}"),
                 kept=response.status_code == 409,
+                missing=response.status_code == 404,
             )
         return answer

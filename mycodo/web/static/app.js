@@ -148,11 +148,42 @@
   var ASK_AT_MOST_EVERY = 1000;
   var loaded = Date.now();
   var asked = {};
+  // A part someone is using isn't drawn again under them: not while the focus is in it, or a field
+  // of it was typed in and not sent yet. It's drawn once they've left it.
+  var held = {};
+  function inUse(part) {
+    var active = document.activeElement;
+    if (active && active !== document.body && part.contains(active)) { return true; }
+    return !!part.querySelector("form[data-typed]");
+  }
   function ask(address) {
     document.querySelectorAll("[hx-get]").forEach(function (part) {
-      if (part.getAttribute("hx-get") === address) { window.htmx.trigger(part, "refresh"); }
+      if (part.getAttribute("hx-get") !== address) { return; }
+      if (inUse(part)) { held[address] = true; return; }
+      window.htmx.trigger(part, "refresh");
     });
   }
+  function askHeld() {
+    Object.keys(held).forEach(function (address) {
+      var waiting = false;
+      document.querySelectorAll("[hx-get]").forEach(function (part) {
+        if (part.getAttribute("hx-get") === address && inUse(part)) { waiting = true; }
+      });
+      if (!waiting) { delete held[address]; ask(address); }
+    });
+  }
+  document.addEventListener("input", function (event) {
+    var form = event.target.form;
+    if (!form || !form.closest("[hx-get]")) { return; }
+    // Typed in: until it's sent, or put back as it was
+    var changed = Array.prototype.some.call(form.elements, function (field) {
+      return field.value !== undefined && field.defaultValue !== undefined && field.value !== field.defaultValue;
+    });
+    if (changed) { form.setAttribute("data-typed", ""); } else { form.removeAttribute("data-typed"); askHeld(); }
+  });
+  document.addEventListener("submit", function (event) { event.target.removeAttribute("data-typed"); });
+  // After the focus has moved on, not while it's on its way: a click on a button of the part keeps it
+  document.addEventListener("focusout", function () { window.setTimeout(askHeld, 0); });
   function refresh(part) {
     if (!window.htmx) { return; }
     // By its address, not the element: a part that was swapped in is a new element for the same thing

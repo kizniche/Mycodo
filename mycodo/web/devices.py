@@ -12,6 +12,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import math
 import time
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -661,8 +662,9 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
 
     # An Output's channels: switched, held, and set up
 
-    def other_channels(device: DeviceInfo) -> list[tuple[str, str]]:
-        """Every Output's channels, for "never on together with": ID and what it's called."""
+    def other_channels(device: DeviceInfo) -> list[tuple[str, str, list[str]]]:
+        """Every Output's channels, for "never on together with": ID, what it's called, and the channels it
+        says it's never on together with itself (either side saying so is enough)."""
         found = []
         for other in devices.all("output"):
             for channel in other.channels:
@@ -671,7 +673,7 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
                     if len(other.channels) > 1
                     else other.name
                 )
-                found.append((channel.id, label))
+                found.append((channel.id, label, list((channel.settings or {}).get("interlock", []))))
         return found
 
     def own_channel(device: DeviceInfo, channel_id: str) -> ChannelInfo:
@@ -683,7 +685,11 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
     async def channels_answer(
         request: Request, login: LoginInfo, device: DeviceInfo, problem: str = "", note: str = ""
     ) -> Response:
-        """After a switch or a hold: the channels again where the page asked for them, or the whole page."""
+        """After a switch or a hold: the channels again where the page asked for them. A form sent without the
+        page's script goes back to the page, so reloading it sends nothing again; the page itself only when
+        there's a problem to show."""
+        if not request.headers.get("HX-Request") and not problem:
+            return RedirectResponse(f"{base}/{device.id}#channels", 303)
         if request.headers.get("HX-Request"):
             views = await channel_views(device)
             return site.page(
@@ -721,6 +727,9 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
                         asked[name] = float(typed)
                     except ValueError:
                         problem = "A duty cycle and a time are numbers"
+                    else:
+                        if not math.isfinite(asked[name]):
+                            problem = "A duty cycle and a time are numbers"
             if not problem:
                 try:
                     await daemon.switch(channel_id, by=f"the user {login.user.name}", **asked)
@@ -775,9 +784,9 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
             if problem:
                 return await device_page(request, login, device, 400, problem=f"Not saved: {problem}")
             try:
-                await run_in_threadpool(
-                    lambda: devices.update_channel(channel.id, name=_text(form, "name"), settings=settings)
-                )
+                # A form without the name field leaves the name as it is
+                named: dict[str, Any] = {"name": _text(form, "name")} if "name" in form else {}
+                await run_in_threadpool(lambda: devices.update_channel(channel.id, settings=settings, **named))
             except ServiceError as error:
                 return await device_page(request, login, device, 400, problem=f"Not saved: {error}")
             # Taken up as the Output runs: nothing is switched

@@ -137,4 +137,21 @@ async def test_an_output_is_switched_from_its_page_and_the_api(daemon, database,
         off = await browser.post(f"/api/v1/channels/{inlet.id}/set", json={"state": "off"}, headers=headers)
         assert off.status_code == 200 and off.json()["by"] == "the user kyle, through the API"
         assert valves.hardware[0] is False
+        # A channel that isn't there is 404, as asking for it is; a time too long switches nothing
+        missing = await browser.post("/api/v1/channels/no-such-channel/set", json={"state": "on"}, headers=headers)
+        assert missing.status_code == 404
+        held = await browser.post("/api/v1/channels/no-such-channel/hold", json={"hold": "off"}, headers=headers)
+        assert held.status_code == 404
+        long = await browser.post(
+            f"/api/v1/channels/{inlet.id}/set", json={"state": "on", "duration": 1e12}, headers=headers
+        )
+        assert long.status_code == 400 and "at most" in long.json()["error"] and valves.hardware[0] is False
+        # Not a number, typed on the page: said, and nothing sent
+        for typed in ("nan", "inf"):
+            page = await browser.post(
+                f"{path}/channels/{inlet.id}/set",
+                data={"csrf": csrf, "state": "on", "duration": typed},
+                headers={"HX-Request": "1"},
+            )
+            assert "A duty cycle and a time are numbers" in page.text and valves.hardware[0] is False
     await line.close()

@@ -200,8 +200,14 @@ async def test_other_devices_values_come_from_memory_and_from_the_store(make, st
     # Past values are asked of the store, from the module's thread
     history = await asyncio.to_thread(runner.context.history, option, now - timedelta(minutes=25))
     assert [value for _, value in history] == [52.0, 54.0]
-    averaged = await asyncio.to_thread(runner.context.history, measurement_id, now - DAY, now, timedelta(days=2))
-    assert [value for _, value in averaged] == [52.0]
+    # Averaged in windows that start at the epoch, as InfluxDB's do: values at fixed times, so a window
+    # can't start among them whenever the test runs (one did, just after midnight UTC)
+    day = datetime(2026, 1, 1, tzinfo=UTC)
+    for hours, value in ((1, 40.0), (2, 42.0), (3, 44.0)):
+        writer.add(Point(measurement_id, day + timedelta(hours=hours), value))
+    await writer.flush()
+    averaged = await asyncio.to_thread(runner.context.history, measurement_id, day, day + DAY, timedelta(days=2))
+    assert [value for _, value in averaged] == [42.0]
     with pytest.raises(ModuleError, match="plain def method"):
         runner.context.history(measurement_id, now - DAY)
 
