@@ -244,8 +244,10 @@ class Daemon:
             await asyncio.gather(*self._tasks, return_exceptions=True)
             self._tasks = []
             runners, self._runners = self._runners, {}
-            self._held, self._holding = {}, frozenset()
+            held, self._held, self._holding = self._held, {}, frozenset()
             results = await asyncio.gather(*(runner.stop() for runner in runners.values()), return_exceptions=True)
+            for device_id, runner in runners.items():
+                self._not_known_from_now(runner, held.get(device_id, ()))
             owed = list(self._stuck.values())
             self._stuck = {}
             for runner, result in zip(runners.values(), results, strict=True):
@@ -308,6 +310,7 @@ class Daemon:
                     self._hold(changed)
                     return runner.status
             runner = self._runners.pop(device_id, None)
+            held = self._held.get(device_id, ())
             self._let_go(device_id)
             # An Output started again while the daemon runs, still driving what it did, carries on as
             # it was: it isn't switched to what it stops as and starts as in between. One that drives
@@ -333,6 +336,7 @@ class Daemon:
                     self._stuck[device_id] = runner
                 elif keep and isinstance(runner, OutputRunner):
                     resume = runner.kept
+                self._not_known_from_now(runner, held)
                 if isinstance(runner, OutputRunner) and runner.unset:
                     # A channel that couldn't be set to what it stops as: what it's at isn't known
                     self._unset_outputs = True
@@ -541,6 +545,16 @@ class Daemon:
             self._on_change[measurement.id] = measurement.on_change
         self._held[device.id] = tuple(one.id for one in device.measurements if one.on_change)
         self._holding = frozenset(one for ids in self._held.values() for one in ids)
+
+    def _not_known_from_now(self, runner: Runner, measurement_ids: tuple[str, ...]) -> None:
+        """An Input stored only when it changes, stopped: what it's at isn't known from now, and its
+        last value doesn't hold across the time it's not running. An Output's state is what it was
+        set to stop as, or its own not known point."""
+        if not isinstance(runner, InputRunner):
+            return
+        now = datetime.now(UTC)
+        for measurement_id in measurement_ids:
+            self.writer.add(Point(measurement_id, now, UNKNOWN))
 
     def _let_go(self, device_id: str) -> None:
         """A device that isn't running: what it last stored isn't known to be so now."""

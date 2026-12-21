@@ -2,7 +2,9 @@
 
 A measurement stored only when it changes (a switch, an Output's state) holds its value until the
 next point: its value at the start of a span is its last point before it, and a window's value is
-made from how long each value held, not from the points that happen to fall in it.
+made from how long each value held, not from the points that happen to fall in it. A negative
+point says that from then on its value isn't known (an Output left as it was by a daemon that
+ended without stopping, a switch Input that stopped): nothing held until the next point.
 """
 
 from datetime import UTC, datetime, timedelta
@@ -54,10 +56,11 @@ def held(
     """One point per window for a value that holds from each point to the next.
 
     mean is weighted by how long each value held; min, max, first and last are of the values that
-    held in the window; count and sum are of the points stored in it, as the store's.
+    held in the window; count and sum are of the points stored in it, as the store's. A time
+    after a negative point, not known, counts in none of them.
     """
     found: list[Point] = []
-    value = before.value if before is not None else None
+    value = _known(before.value) if before is not None else None
     at, index = start.astimezone(UTC), 0
     end = end.astimezone(UTC)
     while at < end:
@@ -70,8 +73,9 @@ def held(
             point = points[index]
             if value is not None and point.time > since:
                 spans.append((value, (point.time - since).total_seconds()))
-            value, since = point.value, max(point.time, at)
-            stored.append(point.value)
+            value, since = _known(point.value), max(point.time, at)
+            if value is not None:
+                stored.append(value)
             index += 1
         if value is not None and window_end > since:
             spans.append((value, (window_end - since).total_seconds()))
@@ -80,6 +84,10 @@ def held(
             found.append(Point(measurement_id, window_end, made))
         at = window_end
     return found
+
+
+def _known(value: float) -> float | None:
+    return None if value < 0 else value
 
 
 def _made(function: Function, spans: list[tuple[float, float]], stored: list[float]) -> float | None:

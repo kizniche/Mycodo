@@ -72,3 +72,21 @@ async def test_values_start_from_the_last_point_before_the_span():
     # Stored every period, the store's own windows: the mean of the points in it
     windows = await read_values(store, ID, NOON, NOON + 10 * MINUTE, every=10 * MINUTE)
     assert [point.value for point in windows] == [1.0]
+
+
+def test_a_time_not_known_counts_in_no_window():
+    # A pump on at 12:00, not known from 12:30 (a daemon that ended without stopping), off at 13:00
+    points = [at(0, 1.0), at(30, -1.0), at(60, 0.0)]
+    for function, expected in (
+        (Function.MEAN, [1.0, 0.0]),
+        (Function.MIN, [1.0, 0.0]),
+        (Function.LAST, [1.0, 0.0]),
+        (Function.COUNT, [1.0, 1.0]),
+    ):
+        made = held(ID, None, points, NOON, NOON + 90 * MINUTE, 60 * MINUTE, function)
+        assert [point.value for point in made] == expected, function
+    # A PWM channel at 80 % for 50 minutes, then not known: 80 over the time that's known
+    made = held(ID, at(-10, 80.0), [at(50, -1.0)], NOON, NOON + 60 * MINUTE, 60 * MINUTE, Function.MEAN)
+    assert [point.value for point in made] == [80.0]
+    # Not known from before the span and since: no window
+    assert held(ID, at(-10, -1.0), [], NOON, NOON + 60 * MINUTE, 60 * MINUTE, Function.MEAN) == []

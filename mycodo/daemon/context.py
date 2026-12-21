@@ -390,7 +390,10 @@ class DeviceContext:
         age = timedelta(seconds=max_age) if isinstance(max_age, int | float) else max_age
         measurement_id = _measurement_id(measurement)
         point = self._writer.latest(measurement_id, age, holds=self._holds(measurement_id))
-        return None if point is None else point.value
+        if point is None or (point.value < 0 and self._is_on_change(measurement_id)):
+            # Stored when it changes, and negative: from then on what it's at isn't known
+            return None
+        return point.value
 
     def history(
         self, measurement: Any, since: datetime, until: datetime | None = None, every: timedelta | None = None

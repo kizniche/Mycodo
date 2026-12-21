@@ -92,9 +92,11 @@ class MeasurementWriter:
         """The newest value handed over for a measurement since the start, if it's not older than ``max_age``.
 
         :param holds: the value holds until the next one (a measurement stored when it changes, whose
-            device is running): its age doesn't matter
+            device is running): its age doesn't matter, and a negative one says it isn't known
         """
         point = self._latest.get(measurement_id)
+        if holds and point is not None and point.value < 0:
+            return None
         if point is None or (not holds and max_age is not None and datetime.now(UTC) - point.time > max_age):
             return None
         return point

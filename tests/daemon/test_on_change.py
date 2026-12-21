@@ -54,11 +54,13 @@ async def test_a_value_stored_when_it_changes_holds_until_the_next(daemon, devic
     assert [value for _, value in history] == [1.0] and history[0][0] < hour_ago
     windows = await asyncio.to_thread(reader.history, contact, hour_ago, None, timedelta(minutes=30))
     assert windows and {value for _, value in windows} == {1.0}
-    # The door's Input deactivated: what it last stored isn't known to be so now
+    # The door's Input deactivated: what it's at isn't known from then, and that's stored
     devices.update(door.id, enabled=False)
     await daemon.reload(door.id)
-    assert reader.latest(contact, max_age=60) is None
-    assert reader.latest(contact) == 1.0
-    # Its past is still read the same way
+    assert reader.latest(contact, max_age=60) is None and reader.latest(contact) is None
+    await daemon.writer.flush()
     history = await asyncio.to_thread(reader.history, contact, hour_ago)
-    assert [value for _, value in history] == [1.0]
+    assert [value for _, value in history] == [1.0, -1.0]
+    # A window after it holds nothing: the door was closed until it was deactivated, and then not known
+    windows = await asyncio.to_thread(reader.history, contact, hour_ago, None, timedelta(hours=2))
+    assert windows and {value for _, value in windows} == {1.0}
