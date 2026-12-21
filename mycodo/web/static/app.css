@@ -179,6 +179,9 @@ table.api-fields td:nth-child(2) { width: 9.5rem; }
 .channel { padding: 10px 0; border-top: 1px solid var(--line); }
 .channel:first-of-type { border-top: 0; padding-top: 0; }
 .channel .controls { margin-top: 6px; }
+/* Shown by the script while a part waits to be drawn again for someone typing in it */
+.behind-note { display: none; }
+[data-behind] .behind-note { display: block; }
 .inline-field { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .inline-field label { display: inline-flex; align-items: center; gap: 6px; margin: 0; }
 .inline-field input { width: 5.5em; }

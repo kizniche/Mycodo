@@ -149,7 +149,8 @@
   var loaded = Date.now();
   var asked = {};
   // A part someone is using isn't drawn again under them: not while the focus is in it, or a field
-  // of it was typed in and not sent yet. It's drawn once they've left it.
+  // of it was typed in and not sent yet. It's drawn once they've left it, or sent or cleared what
+  // they typed; meanwhile it says that it's behind (data-behind shows its note).
   var held = {};
   function inUse(part) {
     var active = document.activeElement;
@@ -159,7 +160,8 @@
   function ask(address) {
     document.querySelectorAll("[hx-get]").forEach(function (part) {
       if (part.getAttribute("hx-get") !== address) { return; }
-      if (inUse(part)) { held[address] = true; return; }
+      if (inUse(part)) { held[address] = true; part.setAttribute("data-behind", ""); return; }
+      part.removeAttribute("data-behind");
       window.htmx.trigger(part, "refresh");
     });
   }

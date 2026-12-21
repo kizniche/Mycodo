@@ -72,6 +72,8 @@ def test_a_channel_is_switched_from_its_page(client, daemon):
     relay, channel = running(client, daemon, pin="GPIO17")
     page = client.get(f"/outputs/{relay.id}").text
     assert '<span class="tag inactive">Off</span>' in page and "by startup" in page
+    # Said by the script while the part waits for someone typing in it (hidden until then)
+    assert '<p class="behind-note muted" role="status">' in page
     where = f"/outputs/{relay.id}/channels/{channel.id}"
     # From a page with its script: the channels again, with what changed
     on = client.post(f"{where}/set", data={"csrf": client.csrf, "state": "on"}, headers={"HX-Request": "true"})

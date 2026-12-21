@@ -2,6 +2,7 @@
    says a channel changed, and in answer to a switch or a hold. #}
 {%- set states = {"on": _("On"), "off": _("Off"), "unknown": _("Not known")} -%}
 {% if channel_problem %}<p class="error" role="alert">{{ channel_problem }}</p>{% endif %}
+<p class="behind-note muted" role="status">{{ _("What's shown may be behind: it's brought up to date once what you typed is sent or cleared.") }}</p>
 {% if not device.enabled %}<p class="muted">{{ _("Activate the Output to switch its channels.") }}</p>{% endif %}
 {% for view in channels %}
 {% set live = view.live or {} %}
