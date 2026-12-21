@@ -1,0 +1,134 @@
+"""The MQTT Input, with aiomqtt and paho talking to a played broker."""
+
+import asyncio
+import logging
+import sys
+import uuid
+from types import SimpleNamespace
+
+import pytest
+
+from mycodo.builtin.inputs import mqtt_subscribe
+from mycodo.module import ModuleError
+from mycodo.module.testing import FakeContext, create
+
+from .played_broker import PlayedBroker
+
+pytestmark = pytest.mark.anyio
+
+
+@pytest.fixture
+def anyio_backend():
+    # paho asks the loop to watch its socket, which Windows' default loop can't do. Mycodo runs on Linux.
+    if sys.platform == "win32":
+        return ("asyncio", {"loop_factory": asyncio.SelectorEventLoop})
+    return "asyncio"
+
+
+def subscriber(port, *items, **options):
+    """The Input with these values listed, each a measurement on the channel of its place."""
+    items = [{"id": str(uuid.uuid4()), "kind": "temperature", "unit": "celsius"} | item for item in items]
+    context = FakeContext(measurements={number: SimpleNamespace(id=item["id"]) for number, item in enumerate(items)})
+    module = create(
+        mqtt_subscribe.MqttSubscribe, {"host": "127.0.0.1", "port": port, "values": items} | options, context
+    )
+    return module, context
+
+
+async def eventually(check, timeout=5.0):
+    async with asyncio.timeout(timeout):
+        while not check():
+            await asyncio.sleep(0.01)
+
+
+async def listening(module, context, broker):
+    await module.setup()
+    task = asyncio.create_task(module.listen())
+    await eventually(lambda: broker.connects >= 1 and broker._clients and broker._clients[0].topics)
+    return task
+
+
+async def stopped(task, context):
+    context.stopping = True
+    await asyncio.wait_for(task, 5)
+
+
+def values(context):
+    return [stored for stored, _ in context.stored]
+
+
+async def test_values_from_payloads_and_from_their_json(caplog):
+    async with PlayedBroker() as broker:
+        module, context = subscriber(
+            broker.port,
+            {"topic": "tank/temp"},
+            {"topic": "zigbee/+/air", "path": "humidity", "kind": "humidity", "unit": "percent"},
+            {"topic": "zigbee/+/air", "path": "sensors.1.co2", "kind": "co2", "unit": "ppm"},
+        )
+        task = await listening(module, context, broker)
+        # The two topics are subscribed to once each
+        await eventually(lambda: sorted(broker._clients[0].topics) == ["tank/temp", "zigbee/+/air"])
+        broker.say("tank/temp", "21.5")
+        await eventually(lambda: values(context) == [{0: 21.5}])
+        # Two values from one payload, by a topic with a wildcard
+        broker.say("zigbee/bedroom/air", '{"humidity": 55, "sensors": [{"co2": 1}, {"co2": 812}]}')
+        await eventually(lambda: len(values(context)) == 2)
+        assert values(context)[1] == {1: 55.0, 2: 812.0}
+        # What isn't a number, or isn't there, is said and not stored
+        caplog.set_level(logging.WARNING)
+        broker.say("tank/temp", "warm")
+        broker.say("zigbee/bedroom/air", '{"humidity": 60}')
+        broker.say("zigbee/bedroom/air", "not json")
+        await eventually(lambda: "not json" in caplog.text)
+        assert values(context)[2:] == [{1: 60.0}]
+        assert "Not a number: 'warm'" in caplog.text and "nothing at sensors" in caplog.text
+        await stopped(task, context)
+
+
+def test_a_value_is_found_in_a_payload():
+    assert mqtt_subscribe.value_at(" 3.5 ", []) == 3.5
+    assert mqtt_subscribe.value_at('{"a": {"b": [true, "ON", "12"]}}', ["a", "b", "0"]) == 1.0
+    assert mqtt_subscribe.value_at('{"a": {"b": [true, "ON", "12"]}}', ["a", "b", "1"]) == 1.0
+    assert mqtt_subscribe.value_at('{"a": {"b": [true, "ON", "12"]}}', ["a", "b", "2"]) == 12.0
+    for payload, path, said in (
+        ('{"a": 1}', ["b"], "nothing at b"),
+        ('{"a": [1]}', ["a", "3"], "nothing at a.3"),
+        ('{"a": {"b": 1}}', ["a"], "Not a number"),
+        ("off", [], None),
+    ):
+        if said is None:
+            assert mqtt_subscribe.value_at(payload, path) == 0.0
+            continue
+        with pytest.raises(ValueError, match=said):
+            mqtt_subscribe.value_at(payload, path)
+
+
+async def test_no_message_for_a_while_is_said_until_the_next(monkeypatch):
+    monkeypatch.setattr(mqtt_subscribe, "LOOK_EVERY", 0.05)
+    async with PlayedBroker() as broker:
+        module, context = subscriber(broker.port, {"topic": "door"}, silence=0.3)
+        task = await listening(module, context, broker)
+        await eventually(lambda: context.problems)
+        assert context.problems[0].startswith("No message on door for")
+        # Said once, not again every look
+        await asyncio.sleep(0.2)
+        assert len(context.problems) == 1
+        broker.say("door", "1")
+        await eventually(lambda: context.problems[-1] == "")
+        await stopped(task, context)
+
+
+async def test_a_broker_that_isnt_there_or_goes():
+    async with PlayedBroker() as gone:
+        port = gone.port
+    module, context = subscriber(port, {"topic": "t"})
+    await module.setup()
+    with pytest.raises(ModuleError, match=f"The MQTT broker at 127.0.0.1:{port} didn't answer"):
+        await module.listen()
+    async with PlayedBroker() as broker:
+        module, context = subscriber(broker.port, {"topic": "t"})
+        task = await listening(module, context, broker)
+        broker.drop_all()
+        # The device is started again by the daemon, which connects again
+        with pytest.raises(ModuleError, match="Lost the MQTT broker"):
+            await asyncio.wait_for(task, 5)

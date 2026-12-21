@@ -111,6 +111,10 @@ class InputModule(_Module, total=False):
     measurements: Required[list[Measurement]]
     # True for an Input that waits for events in listen() and isn't asked to measure()
     listens: bool
+    # The id of a group_list option whose items are measurements the user chooses: each item has a
+    # kind (type kind), a unit (type unit) and optionally a name. Its measurement has the item's ID,
+    # and a channel number of its own: ``{number for number, m in self.measurements.items() if m.id == item.id}``
+    measurements_from: str
 
 
 class OutputModule(_Module, total=False):

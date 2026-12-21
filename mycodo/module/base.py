@@ -80,6 +80,8 @@ class Context(Protocol):
 
     def sleep(self, seconds: float) -> None: ...
 
+    def problem(self, message: str) -> None: ...
+
     def run_actions(self, values: Mapping[str, Any]) -> list[str]: ...
 
 
@@ -166,6 +168,13 @@ class Module:
         A time needs its time zone: ``datetime.now(UTC)``, not ``datetime.now()``.
         """
         self._context.store(values, time)
+
+    def problem(self, message: str = "") -> None:
+        """Say what's wrong while the device keeps running (no message for a while, a sensor that
+        answers nonsense): the device is shown in error with it. An empty message when it's right
+        again. For something it can't go on with, raise ModuleError instead.
+        """
+        self._context.problem(message)
 
     def sleep(self, seconds: float) -> None:
         """Wait, but return at once when the device is asked to stop.

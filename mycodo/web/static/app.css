@@ -177,6 +177,11 @@ table.api-fields td:first-child { width: 10.5rem; }
 table.api-fields td:nth-child(2) { width: 9.5rem; }
 /* An Output's channels */
 .channel { padding: 10px 0; border-top: 1px solid var(--line); }
+/* A list option's items, each a group of fields */
+.items { display: grid; gap: var(--gap); }
+.items .item { border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; }
+.items .item.new { border-style: dashed; }
+.items legend { padding: 0 4px; color: var(--muted); }
 .channel:first-of-type { border-top: 0; padding-top: 0; }
 .channel .controls { margin-top: 6px; }
 /* Shown by the script while a part waits to be drawn again for someone typing in it */

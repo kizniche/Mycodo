@@ -83,6 +83,9 @@ class Runner:
         self.status = Status()
         self._module = module
         self._context = context
+        context.on_problem = self._problem
+        # What the module said is wrong, until it says it's right: "" when nothing is
+        self._said = ""
         # The device's own thread for its module's plain def calls, started with the first one
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix=f"module-{self.device.id}")
         self._on_change = on_change
@@ -195,6 +198,8 @@ class Runner:
     async def _tear_down(self) -> None:
         """Let the module release what its setup() opened, if it got that far."""
         self._take_late_setup()
+        # What it said was wrong was the module's as it was set up
+        self._said = ""
         if self._ready and self._instance is not None:
             try:
                 await self._call(self._instance.teardown, TEARDOWN_TIMEOUT)
@@ -235,6 +240,24 @@ class Runner:
             self._context.log.error("%s", reason(error), exc_info=error)
         if not self._stopped:
             self._set(ERROR, reason(error))
+
+    def _problem(self, message: str) -> None:
+        """What the module says is wrong while it runs: shown as an error until it says it's right."""
+        if self._stopped:
+            return
+        if message and message != self._said:
+            self.status.errors += 1
+            self._context.log.warning("%s", message)
+        self._said = message
+        if self.status.state in (RUNNING, ERROR):
+            self._running()
+
+    def _running(self) -> None:
+        """Running as it should: unless the module said something's wrong, and not yet that it's right."""
+        if self._said:
+            self._set(ERROR, self._said)
+        else:
+            self._set(RUNNING)
 
     def _set(self, state: str, message: str = "") -> None:
         changed = (self.status.state, self.status.message) != (state, message)
@@ -329,7 +352,7 @@ class InputRunner(Runner):
         self.status.last_measured_at = datetime.now(UTC)
         numbers = {channel: _number(value) for channel, value in values.items()}
         self.status.last_values = {channel: number for channel, number in numbers.items() if number is not None}
-        self._set(RUNNING)
+        self._running()
         return self.status.last_values
 
     async def _listen(self) -> None:

@@ -154,7 +154,8 @@ def test_values_come_back_with_real_types_and_are_stored_as_json(model):
         # What the bus is goes in when a device's options are saved
         {"bus": 1, "address": "0x76", "path": None},
     )
-    assert stored["rules"][1] == {"sensor": {"measurement": M3}, "above": 0.0, "note": None}
+    # An item has an ID of its own, given when it's first saved
+    assert stored["rules"][1] == {"sensor": {"measurement": M3}, "above": 0.0, "note": None, "id": None}
     # What's stored is accepted again as it is
     assert tools.to_stored(tools.validate(model, stored)) == stored
     with pytest.raises(Exception, match="frozen"):

@@ -29,7 +29,7 @@ from mycodo.db import (
     Reference,
     Widget,
 )
-from mycodo.db.base import utcnow
+from mycodo.db.base import new_id, utcnow
 from mycodo.hardware.i2c import SYS
 from mycodo.hardware.i2c import buses as i2c_buses
 from mycodo.hardware.i2c import identity as bus_identity
@@ -770,6 +770,12 @@ class DeviceService:
             message = f"The module's check of the options failed: {type(error).__name__}: {error}"
             raise InvalidOptions({"options": message}) from None
         stored = option_tools.to_stored(validated)
+        # An item of a list gets its own ID when it's first saved, and keeps it
+        for declared in module.options:
+            if declared["type"] == "group_list":
+                for item in stored.get(declared["id"]) or []:
+                    if isinstance(item, dict) and not item.get(option_tools.ITEM_ID):
+                        item[option_tools.ITEM_ID] = new_id()
         self._name_buses(module.options, stored, [before])
         if not edit_code:
             defaults = option_tools.to_stored(module.validate({}))
@@ -789,6 +795,7 @@ class DeviceService:
         if errors:
             raise InvalidOptions(errors)
         device.options = stored
+        self._listed_measurements(session, device, module, stored)
         # The rows are changed in place: replacing them all would add the new ones before the
         # old ones are gone, and an option has one row
         rows = {row.option: row for row in device.references}
@@ -802,6 +809,64 @@ class DeviceService:
                 device.references.append(rows[option])
             for target in ("device", "channel", "measurement", "method"):
                 setattr(rows[option], f"to_{target}_id", reference.id if target == reference.target else None)
+
+    def _listed_measurements(
+        self, session: Session, device: Device, module: LoadedModule, stored: Mapping[str, Any]
+    ) -> None:
+        """A module whose measurements the user lists: a measurement for each item of the list, with the
+        item's ID and kind, unit and name. One whose item is gone goes with it, and its channel (its
+        values stay in the store); a new one gets a channel of its own, after the device's others.
+        """
+        listed = module.declaration.get("measurements_from")
+        if not listed:
+            return
+        units = self._registry.units
+        items = [item for item in stored.get(listed) or [] if isinstance(item, Mapping)]
+        errors: dict[str, str] = {}
+        for index, item in enumerate(items):
+            kind, unit = item.get("kind"), item.get("unit")
+            try:
+                allowed = units.reported_in(str(kind))
+            except UnitError:
+                errors[f"{listed}.{index}.kind"] = "Choose a kind of measurement"
+                continue
+            if unit not in allowed:
+                errors[f"{listed}.{index}.unit"] = (
+                    f"{units.kind(str(kind)).name} is measured in {', '.join(allowed)}" if allowed else "Choose a unit"
+                )
+        if errors:
+            raise InvalidOptions(errors)
+        wanted = {str(item[option_tools.ITEM_ID]): (index, item) for index, item in enumerate(items)}
+        gone = [measurement for measurement in device.measurements if measurement.id not in wanted]
+        for measurement in gone:
+            channel = measurement.channel
+            session.delete(measurement)
+            if channel is not None and all(other in gone for other in channel.measurements):
+                session.delete(channel)
+        session.flush()
+        session.refresh(device)
+        existing = {measurement.id: measurement for measurement in device.measurements}
+        defaults = option_tools.to_stored(option_tools.validate(module.channel_options_model, {}))
+        taken = {channel.number for channel in device.channels}
+        for measurement_id, (index, item) in wanted.items():
+            kind, unit, name = str(item["kind"]), str(item["unit"]), str(item.get("name") or "")
+            found = existing.get(measurement_id)
+            if found is None:
+                number = max(taken, default=-1) + 1
+                taken.add(number)
+                channel = Channel(number=number, options=dict(defaults))
+                device.channels.append(channel)
+                channel.measurements.append(
+                    Measurement(
+                        id=measurement_id, device=device, kind=kind, source_unit=unit, name=name, position=index
+                    )
+                )
+                continue
+            if found.kind != kind:
+                # Another kind: the unit it was shown in may not be one of its units
+                found.display_unit = None
+            found.kind, found.source_unit = kind, unit
+            found.name, found.position = name, index
 
     def _name_buses(self, declared: Any, stored: dict[str, Any], before: list[Mapping[str, Any]]) -> None:
         """Put what each I2C bus is beside its number, so the daemon finds the bus when its number changes.
@@ -1024,7 +1089,7 @@ class DeviceService:
                     transform=copy.deepcopy(measurement.transform),
                     on_change=(numbers.get(measurement.channel_id or ""), measurement.kind) in changing,
                 )
-                for measurement in device.measurements
+                for measurement in sorted(device.measurements, key=lambda one: one.position)
             ),
             created_at=device.created_at,
             updated_at=device.updated_at,

@@ -123,6 +123,7 @@ def test_modules_and_devices(api, daemon):
         "pulse_counter",
         "gpio_switch",
         "htu21d",
+        "mqtt_subscribe",
         "tmp006",
     ]
     gauge = next(module for module in modules if module["id"] == "gauge")

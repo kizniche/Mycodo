@@ -349,6 +349,8 @@ class DeviceContext:
         self._stop = threading.Event()
         self._on_stored = on_stored
         self._is_on_change = on_change or (lambda measurement_id: False)
+        # Told what a module says is wrong while it runs, on the loop: its runner's
+        self.on_problem: Callable[[str], None] | None = None
         self._holds = holds or (lambda measurement_id: False)
         self.outputs: Any = outputs(self) if outputs is not None else NoOutputs()
         # Each recorded measurement's way from the value the module reports to the value that's stored
@@ -475,6 +477,15 @@ class DeviceContext:
 
     def run_actions(self, values: Mapping[str, Any]) -> list[str]:
         return []
+
+    def problem(self, message: str) -> None:
+        told = self.on_problem
+        if told is None:
+            return
+        if self._on_the_loop():
+            told(str(message))
+        else:
+            self._loop.call_soon_threadsafe(told, str(message))
 
 
 def _channel_options(module: LoadedModule, channel: Any) -> Any:

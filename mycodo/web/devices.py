@@ -457,6 +457,7 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
                 typed_again=typed is not None,
                 pins=await pins_for(module.options),
                 device_id=device.id,
+                units=registry.units,
             )
             if module is not None
             else []
@@ -572,6 +573,7 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
                 may_code,
                 pins=await pins_for(module.options),
                 device_id=device.id,
+                units=registry.units,
             )
         return site.page(request, "partials/option_fields.html", login, **context(login, fields=found, device=device))
 

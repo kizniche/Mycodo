@@ -291,7 +291,9 @@ def test_deleting_with_its_uses_cleared_empties_those_options(database, devices,
     regulator = devices.get(regulator.id)
     assert regulator.options["measurement"] is None
     assert regulator.options["also_watch"] == []
-    assert regulator.options["conditions"] == [{"measurement": None, "above": 80.0}]
+    (condition,) = regulator.options["conditions"]
+    # The item keeps its own ID, given when it was saved
+    assert condition.pop("id") and condition == {"measurement": None, "above": 80.0}
     # Its required measurement is gone: it's deactivated, not left running on nothing
     assert regulator.enabled is False
     assert references(database) == []

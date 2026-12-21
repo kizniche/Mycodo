@@ -19,6 +19,26 @@
       </select>
     </label>
     {% if f.note %}<span class="help">{{ f.note }}</span>{% endif %}
+  {% elif f.type == "group_list" %}
+    <span class="label">{{ f.label }}{% if f.required %} <span class="needed">*</span>{% endif %}</span>
+    <div class="items">
+      {% for item in f.items %}
+      <fieldset class="item{% if not item.id %} new{% endif %}">
+        <input type="hidden" name="{{ f.name }}.{{ loop.index0 }}.id" value="{{ item.id or '' }}">
+        {% if not item.id %}<legend>{{ _("Add one") }}</legend>{% endif %}
+        {% for sub in item.fields %}{{ one(sub) }}{% endfor %}
+        {% if item.id %}<label class="check"><input type="checkbox" name="{{ f.name }}.{{ loop.index0 }}.remove" value="1"> {{ _("Remove") }}</label>{% endif %}
+      </fieldset>
+      {% endfor %}
+    </div>
+  {% elif f.type in ("kind", "unit") %}
+    <label>{{ f.label }}{% if f.required %} <span class="needed">*</span>{% endif %}
+      <select name="{{ f.name }}"{{ redraw(f) }}>
+        <option value=""></option>
+        {% for choice in f.choices %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
+      </select>
+    </label>
+    {% if f.note %}<span class="help">{{ f.note }}</span>{% endif %}
   {% elif f.type in ("select",) %}
     <label>{{ f.label }}{% if f.required %} <span class="needed">*</span>{% endif %}
       <select name="{{ f.name }}"{{ redraw(f) }}>

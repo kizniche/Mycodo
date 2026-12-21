@@ -1,0 +1,202 @@
+"""Values from MQTT topics: each one the user lists is a measurement, from the payload or from a place in
+the JSON it holds."""
+
+import asyncio
+import contextlib
+import importlib
+import json
+from typing import Any
+
+from mycodo.builtin.outputs._mqtt import DEPENDENCIES, TIMEOUT, client_class
+from mycodo.module import Input, InputModule, ModuleError
+
+MODULE: InputModule = {
+    "kind": "input",
+    "id": "mqtt_subscribe",
+    "name": "MQTT: values from topics",
+    "manufacturer": "Mycodo",
+    "description": "Records values published to MQTT topics, by a sensor that publishes them (Tasmota, ESPHome, "
+    "Zigbee2MQTT, Shelly) or anything else. Each value is a measurement of its own: the whole payload, or "
+    "a place in the JSON it holds.",
+    "interfaces": ["network"],
+    "dependencies": DEPENDENCIES,
+    "listens": True,
+    "measurements": [],
+    "measurements_from": "values",
+    "options": [
+        {
+            "id": "host",
+            "type": "text",
+            "label": "Broker",
+            "default": "localhost",
+            "required": True,
+            "max_length": 253,
+            "help": "The MQTT broker's host name or IP address.",
+        },
+        {"id": "port", "type": "integer", "label": "Port", "default": 1883, "min": 1, "max": 65535, "required": True},
+        {
+            "id": "values",
+            "type": "group_list",
+            "label": "Values",
+            "min_items": 1,
+            "help": "Each one is a measurement. on, off, true and false count as 1 and 0.",
+            "options": [
+                {
+                    "id": "topic",
+                    "type": "text",
+                    "label": "Topic",
+                    "required": True,
+                    "max_length": 1000,
+                    "help": "Where it's published. + and # match any part of a topic.",
+                },
+                {
+                    "id": "path",
+                    "type": "text",
+                    "label": "Place in the JSON",
+                    "max_length": 200,
+                    "help": "For a payload in JSON: the keys to the value, with dots, and a list's place as a "
+                    "number, such as sensors.0.temperature. Empty for a payload that's the value itself.",
+                },
+                {"id": "kind", "type": "kind", "label": "Measures", "required": True},
+                {"id": "unit", "type": "unit", "label": "In", "required": True},
+                {"id": "name", "type": "text", "label": "Name", "max_length": 100},
+            ],
+        },
+        {
+            "id": "silence",
+            "type": "duration",
+            "label": "No message for",
+            "default": 0,
+            "min": 0,
+            "max": 604800,
+            "help": "After this long without a message on any of its topics the device says so, until the next "
+            "one comes. 0 for never: a sensor that only publishes when something changes.",
+        },
+        {"id": "username", "type": "text", "label": "Username", "section": "Login", "max_length": 254},
+        {"id": "password", "type": "secret", "label": "Password", "section": "Login"},
+    ],
+}
+
+# Seconds between looks at whether it's asked to stop, or has heard nothing for too long
+LOOK_EVERY = 1.0
+
+
+class MqttSubscribe(Input):
+    async def setup(self) -> None:
+        # Imported in a thread: it takes a moment, and the loop is everyone's
+        await asyncio.to_thread(importlib.import_module, "aiomqtt")
+        self.where = f"{self.options.host.strip()}:{self.options.port}"
+        # Each value that's recorded: its topic, its place in the JSON, and its channel
+        channels = {measurement.id: number for number, measurement in self.measurements.items()}
+        self.readers = [
+            (item.topic.strip(), _path(item.path), channels[item.id])
+            for item in self.options.values
+            if item.id in channels
+        ]
+
+    async def listen(self) -> None:
+        import aiomqtt
+
+        client = client_class()(
+            self.options.host.strip(),
+            self.options.port,
+            username=self.options.username or None,
+            password=self.options.password or None,
+            timeout=TIMEOUT,
+        )
+        try:
+            await client.__aenter__()
+        except aiomqtt.MqttError as problem:
+            raise ModuleError(f"The MQTT broker at {self.where} didn't answer: {problem}") from None
+        try:
+            for topic in sorted({topic for topic, _, _ in self.readers}):
+                await client.subscribe(topic, qos=1)
+            await self._heard(client)
+        except aiomqtt.MqttError as problem:
+            # Connected again when the device is started again
+            raise ModuleError(f"Lost the MQTT broker at {self.where}: {problem}") from None
+        finally:
+            with contextlib.suppress(aiomqtt.MqttError):
+                await client.__aexit__(None, None, None)
+
+    async def _heard(self, client: Any) -> None:
+        loop = asyncio.get_running_loop()
+        heard_at = loop.time()
+        silent = False
+        messages = client.messages.__aiter__()
+        while not self.stopping:
+            try:
+                async with asyncio.timeout(LOOK_EVERY):
+                    message = await messages.__anext__()
+            except TimeoutError:
+                quiet = loop.time() - heard_at
+                if self.options.silence and quiet >= self.options.silence and not silent:
+                    silent = True
+                    topics = ", ".join(sorted({topic for topic, _, _ in self.readers}))
+                    self.problem(f"No message on {topics} for {_seconds(quiet)}")
+                continue
+            heard_at = loop.time()
+            if silent:
+                silent = False
+                self.problem("")
+            self._read(str(message.topic), message.payload)
+
+    def _read(self, topic: str, payload: Any) -> None:
+        import aiomqtt
+
+        text = payload.decode("utf-8", "replace") if isinstance(payload, bytes | bytearray) else str(payload)
+        values: dict[int, float] = {}
+        for wanted, path, channel in self.readers:
+            if not aiomqtt.Topic(topic).matches(wanted):
+                continue
+            try:
+                values[channel] = value_at(text, path)
+            except ValueError as error:
+                self.log.warning("%s: %s", topic, error)
+        if values:
+            self.store(values)
+
+
+def _path(text: str | None) -> list[str]:
+    return [part for part in (text or "").strip().split(".") if part]
+
+
+def value_at(text: str, path: list[str]) -> float:
+    """The number a payload holds, or the one at a place in its JSON. Raises ValueError saying why not."""
+    if not path:
+        return _number(text.strip(), text)
+    try:
+        found: Any = json.loads(text)
+    except ValueError:
+        raise ValueError(f"The payload isn't JSON: {text[:80]!r}") from None
+    for depth, key in enumerate(path):
+        where = ".".join(path[: depth + 1])
+        if isinstance(found, dict) and key in found:
+            found = found[key]
+        elif isinstance(found, list) and key.isdigit() and int(key) < len(found):
+            found = found[int(key)]
+        else:
+            raise ValueError(f"The payload has nothing at {where}")
+    return _number(found, text)
+
+
+def _number(found: Any, text: str) -> float:
+    if isinstance(found, bool):
+        return 1.0 if found else 0.0
+    if isinstance(found, int | float):
+        return float(found)
+    if isinstance(found, str):
+        word = found.strip().lower()
+        if word in ("on", "true", "open", "yes"):
+            return 1.0
+        if word in ("off", "false", "closed", "no"):
+            return 0.0
+        try:
+            return float(word)
+        except ValueError:
+            pass
+    raise ValueError(f"Not a number: {str(found)[:80]!r}")
+
+
+def _seconds(seconds: float) -> str:
+    return f"{seconds / 60:.0f} minutes" if seconds >= 120 else f"{seconds:.0f} seconds"

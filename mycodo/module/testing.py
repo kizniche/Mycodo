@@ -291,6 +291,7 @@ class FakeContext:
         self.stored: list[tuple[dict[int, float], datetime | None]] = []
         self.slept: list[float] = []
         self.actions_run: list[dict[str, Any]] = []
+        self.problems: list[str] = []
 
     def latest(self, measurement: Any, max_age: timedelta | float | None = None) -> float | None:
         return self.latest_values.get(_id(measurement))
@@ -317,6 +318,10 @@ class FakeContext:
     def run_actions(self, values: Mapping[str, Any]) -> list[str]:
         self.actions_run.append(dict(values))
         return []
+
+    def problem(self, message: str) -> None:
+        """What the module said is wrong, the newest last: "" when it was right again."""
+        self.problems.append(message)
 
 
 def _id(reference: Any) -> str:

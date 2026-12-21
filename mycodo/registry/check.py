@@ -22,7 +22,7 @@ _COMMON = {
     "options", "channel_options", "commands", "options_version", "requires_api", "period",
 }  # fmt: skip
 _BY_KIND = {
-    "input": {"measurements", "listens"},
+    "input": {"measurements", "listens", "measurements_from"},
     "output": {"channels", "measurements"},
     "function": {"measurements", "actions"},
     "action": {"applies_to"},
@@ -86,7 +86,11 @@ def check_declaration(declaration: Any, units: Units) -> list[Problem]:
     if kind == "input":
         if not isinstance(declaration.get("listens", False), bool):
             problem("listens", "listens is True or False")
-        problems += _check_measurements(declaration.get("measurements"), units, required=True)
+        listed = declaration.get("measurements_from")
+        if listed is not None:
+            problems += _check_listed(listed, declaration.get("options", []))
+        # Measurements the user lists take the place of declared ones
+        problems += _check_measurements(declaration.get("measurements", []), units, required=listed is None)
     elif kind == "output":
         channels = _check_channels(declaration.get("channels"), problems)
         problems += _check_measurements(declaration.get("measurements", []), units, channels=channels)
@@ -164,6 +168,29 @@ def _check_channels(channels: Any, problems: list[Problem]) -> set[int]:
         if set(channel) - {"channel", "type", "name"}:
             problems.append(Problem(where, "A channel has a channel number, a type and optionally a name"))
     return numbers
+
+
+def _check_listed(listed: Any, options: Any) -> list[Problem]:
+    """measurements_from names a group_list whose items say a kind and a unit: each item is a measurement."""
+    target = (
+        next(
+            (one for one in options if isinstance(one, Mapping) and one.get("id") == listed),
+            None,
+        )
+        if isinstance(options, list)
+        else None
+    )
+    if not isinstance(listed, str) or target is None or target.get("type") != "group_list":
+        return [Problem("measurements_from", "measurements_from names a group_list option of the module")]
+    inside = {one.get("id"): one.get("type") for one in target.get("options", []) if isinstance(one, Mapping)}
+    if inside.get("kind") != "kind" or inside.get("unit") != "unit":
+        return [
+            Problem(
+                "measurements_from",
+                "The items of the list measurements_from names have an option kind of type kind and unit of type unit",
+            )
+        ]
+    return []
 
 
 def _check_measurements(

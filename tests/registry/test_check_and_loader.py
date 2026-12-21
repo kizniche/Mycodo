@@ -74,6 +74,19 @@ def test_a_complete_declaration_has_no_problems(declaration):
         (INPUT, {"measurements": [{"channel": 0, "kind": "temperature", "unit": "celsius", "on_change": True}]},
          "measurements[0]", "on_change is for a state, in bool or percent"),
         (INPUT, {"options": [{"id": "x", "type": "slider", "label": "X"}]}, "options.x", "Unknown option type"),
+        (INPUT, {"measurements_from": "values"}, "measurements_from", "names a group_list option"),
+        (
+            INPUT,
+            {
+                "measurements_from": "values",
+                "options": [{"id": "values", "type": "group_list", "label": "V", "options": [
+                    {"id": "kind", "type": "kind", "label": "K"}]}],
+            },
+            "measurements_from",
+            "an option kind of type kind and unit of type unit",
+        ),
+        (INPUT, {"options": [{"id": "rows", "type": "group_list", "label": "R", "options": [
+            {"id": "id", "type": "text", "label": "I"}]}]}, "options.rows.options.id", "the item's own"),
         (INPUT, {"options": [{"id": "x", "type": "integer", "label": "X", "min": 1, "default": 0}]}, "options.x",
          "default isn't a value this option accepts"),
         (INPUT, {"options": [{"id": "x", "type": "i2c", "default": "0x76"}]}, "options.x", "default isn't a value"),

@@ -88,7 +88,7 @@ class MqttPublisher(Output):
     async def _connect(self, error: type[ModuleError]) -> None:
         import aiomqtt
 
-        client = _client_class()(
+        client = client_class()(
             self.options.host.strip(),
             self.options.port,
             username=self.options.username or None,
@@ -193,7 +193,7 @@ class MqttPublisher(Output):
 _CLIENT: Any = None
 
 
-def _client_class() -> Any:
+def client_class() -> Any:
     """aiomqtt's Client, with the watch for writing added only to a socket paho still has open.
 
     paho asks for the watch when it has something to send, and aiomqtt adds it a step later on the

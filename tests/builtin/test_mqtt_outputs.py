@@ -165,7 +165,7 @@ async def test_a_broker_that_isnt_there_or_refuses_the_login():
 
 async def test_a_broker_that_goes_away():
     # aiomqtt adds the watch for writing a step after paho asks, and paho closes the socket in between
-    # when the broker has gone: without Mycodo's check (_mqtt._client_class) the loop is given a
+    # when the broker has gone: without Mycodo's check (_mqtt.client_class) the loop is given a
     # closed socket, and fails on it
     async with PlayedBroker() as broker:
         valve = output(mqtt_on_off.MqttOnOff, broker)

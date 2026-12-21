@@ -104,6 +104,9 @@ TYPES: dict[str, set[str]] = {
     "bluetooth": set(),
     "code": set(),
     "group_list": {"options", "min_items", "max_items"},
+    # A kind of measurement and a unit, for a list whose items are measurements the user chooses
+    "kind": set(),
+    "unit": set(),
 }
 _LISTS = {"multi_select", "measurements", "group_list"}
 # Names every pydantic model has (copy, json, dict...): an option with one would hide it
@@ -111,6 +114,8 @@ _TAKEN = frozenset(name for name in dir(BaseModel) if not name.startswith("_"))
 # Until each item of a group_list has an ID of its own, a saved password or code can't be matched
 # to its item once items are removed or reordered, so these aren't allowed in one
 _NOT_IN_GROUPS = {"secret", "code"}
+# What an item of a group_list keeps its own ID in
+ITEM_ID = "id"
 
 
 def _number(value: Any) -> Any:
@@ -193,6 +198,8 @@ def check_options(options: Any, field: str, top_level: bool = True) -> list[Prob
             continue
         if not top_level and option_type in _NOT_IN_GROUPS:
             problems.append(Problem(where, f"A {option_type} option can't be inside a group_list"))
+        if not top_level and option_id == ITEM_ID:
+            problems.append(Problem(where, "An option in a group_list can't have the id id: that's the item's own"))
         unknown = set(option) - _COMMON - TYPES[option_type]
         if unknown:
             problems.append(Problem(where, f"A {option_type} option has no {', '.join(sorted(unknown))}"))
@@ -277,7 +284,7 @@ def _field(option: Mapping[str, Any]) -> tuple[Any, Any]:
     option_type = option["type"]
     constraints: dict[str, Any] = {}
     annotation: Any
-    if option_type in ("text", "multiline_text", "secret", "code", "gpio_pin"):
+    if option_type in ("text", "multiline_text", "secret", "code", "gpio_pin", "kind", "unit"):
         strings: dict[str, Any] = {}
         if "min_length" in option:
             strings["min_length"] = int(option["min_length"])
@@ -319,7 +326,7 @@ def _field(option: Mapping[str, Any]) -> tuple[Any, Any]:
         annotation = _SMALL_OBJECTS[option_type]
     else:
         assert option_type == "group_list"
-        annotation = list[build_model(f"{option['id']}_item", option["options"])]  # type: ignore[misc]
+        annotation = list[build_model(f"{option['id']}_item", option["options"], item=True)]  # type: ignore[misc]
     if option_type in _LISTS:
         # min_items is checked when the device is activated (missing_required), not here: a new
         # device starts with an empty list
@@ -331,9 +338,18 @@ def _field(option: Mapping[str, Any]) -> tuple[Any, Any]:
     return annotation | None, Field(default=option.get("default"), **constraints)
 
 
-def build_model(name: str, options: Sequence[Mapping[str, Any]]) -> type[BaseModel]:
-    """The model that checks values for these options. Unknown options are refused."""
+def build_model(name: str, options: Sequence[Mapping[str, Any]], item: bool = False) -> type[BaseModel]:
+    """The model that checks values for these options. Unknown options are refused.
+
+    :param item: for an item of a group_list, which has an ID of its own besides its options, given
+        when it's first saved and kept when items are reordered
+    """
     fields: dict[str, Any] = {option["id"]: _field(option) for option in options}
+    if item:
+        fields[ITEM_ID] = (
+            Annotated[str, StringConstraints(pattern=r"^[0-9a-f-]{32,36}\Z")] | None,
+            Field(default=None),
+        )
     # Python's own regular expressions, so a pattern means here what it means in the module's code
     config = ConfigDict(extra="forbid", frozen=True, validate_default=True, regex_engine="python-re")
     model: type[BaseModel] = create_model(name, __config__=config, **fields)
