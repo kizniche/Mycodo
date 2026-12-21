@@ -4,6 +4,7 @@ import asyncio
 import logging
 import sys
 import uuid
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -134,18 +135,43 @@ async def test_a_broker_that_isnt_there_or_goes():
             await asyncio.wait_for(task, 5)
 
 
-async def test_a_retained_value_is_recorded_and_isnt_a_sign_the_sensor_is_there(monkeypatch):
+async def test_a_retained_value_is_stored_only_at_the_time_it_says(monkeypatch):
     monkeypatch.setattr(mqtt_subscribe, "LOOK_EVERY", 0.05)
     async with PlayedBroker() as broker:
-        # Published retained before the device started, by a sensor that's gone quiet since
+        # Published retained before the device started, by sensors that have gone quiet since
         broker.keep("door", "1")
-        module, context = subscriber(broker.port, {"topic": "door"}, silence=0.3)
+        broker.keep("tele/kitchen/SENSOR", '{"Time": "2026-12-20T08:00:00+00:00", "AM2301": {"Temperature": 22.4}}')
+        module, context = subscriber(
+            broker.port,
+            {"topic": "door"},
+            {"topic": "tele/+/SENSOR", "path": "AM2301.Temperature", "time_path": "Time"},
+            silence=0.3,
+        )
         task = await listening(module, context, broker)
-        await eventually(lambda: values(context) == [{0: 1.0}])
-        # Still quiet: said, though the retained value came after the start
+        # The one that says when it was measured is stored at that time; the other isn't stored
+        await eventually(lambda: context.stored)
+        assert context.stored == [({1: 22.4}, datetime(2026, 12, 20, 8, 0, tzinfo=UTC))]
+        # Neither is a sign the sensors are there
         await eventually(lambda: context.problems)
-        assert context.problems == [context.problems[0]] and context.problems[0].startswith("No message on door")
+        assert len(context.problems) == 1 and context.problems[0].startswith("No message on")
+        # A fresh one without a time: stored now
+        broker.say("door", "0")
+        await eventually(lambda: len(context.stored) == 2)
+        assert context.stored[1] == ({0: 0.0}, None) and context.problems[-1] == ""
         await stopped(task, context)
+
+
+def test_a_time_is_found_in_a_payload():
+    at = mqtt_subscribe.time_at
+    assert at('{"t": "2026-12-20T08:00:00Z"}', ["t"]) == datetime(2026, 12, 20, 8, 0, tzinfo=UTC)
+    assert at('{"t": 1797840000}', ["t"]) == datetime.fromtimestamp(1797840000, UTC)
+    assert at('{"t": 1797840000123}', ["t"]) == datetime.fromtimestamp(1797840000.123, UTC)
+    # Without a zone: this computer's
+    naive = datetime(2026, 12, 20, 8, 0)
+    assert at('{"t": "2026-12-20T08:00:00"}', ["t"]) == naive.astimezone().astimezone(UTC)
+    for payload, said in (('{"t": "soon"}', "Not a time"), ('{"t": true}', "Not a time"), ('{"u": 1}', "nothing at t")):
+        with pytest.raises(ValueError, match=said):
+            at(payload, ["t"])
 
 
 def test_a_topic_that_cant_be_subscribed_to_is_refused():
