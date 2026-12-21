@@ -684,16 +684,74 @@ async def test_mycodo_starting_sets_each_channel_to_what_it_starts_as(
         await daemon.stop()
 
 
-async def test_an_output_started_again_while_the_daemon_runs_resumes(daemon, devices, valves):
-    # Its channels start as they were, whatever they're set to start as
+async def test_an_output_started_again_while_the_daemon_runs_carries_on_as_it_was(daemon, devices, valves):
+    # Whatever they're set to start and stop as: it carries on
+    tank = add(devices, settings={0: {"startup": "off", "shutdown": "off", "max_on": 10}, 1: {"shutdown": "off"}})
+    await daemon.start()
+    await running(daemon, tank)
+    inlet, drain, dimmer = tank.channels
+    await daemon.switch(inlet.id, "on", by="the user kyle")
+    await daemon.switch(drain.id, "on", duration=0.6, by="the user kyle")
+    await daemon.hold(dimmer.id, "on", by="the user kyle")
+    before = {number: state_of(daemon, tank, number) for number in (0, 1, 2)}
+    since, until = before[0].since, (before[0].until, before[1].until)
+    calls = len(valves.calls)
+    # A module option changed that isn't a pin or a bus address: the same hardware
+    devices.update(tank.id, options={"address": "2"})
+    await daemon.reload(tank.id)
+    await running(daemon, tank)
+    # Nothing was switched off and on again in between: each channel was set to what it was at
+    between = valves.calls[calls:]
+    assert between[:2] == [("teardown",), ("setup",)]
+    assert [(call[0], call[1]) for call in between[2:]] == [(0, "on"), (1, "on"), (2, "on")]
+    after = {number: state_of(daemon, tank, number) for number in (0, 1, 2)}
+    assert [after[number].state for number in (0, 1, 2)] == ["on", "on", "on"]
+    # Since when and by whom stay; the longest time on counts from when it went on; the timer's
+    # time left carries on; the hold stays
+    assert (after[0].since, after[0].by) == (since, "the user kyle")
+    assert abs((after[0].until - until[0]).total_seconds()) < 0.2
+    assert abs((after[1].until - until[1]).total_seconds()) < 0.2
+    assert (after[2].hold, after[2].hold_by, after[2].amount) == ("on", "the user kyle", 100.0)
+    # Nothing new is recorded or said: nothing changed
+    assert await recorded(daemon, tank, 0) == [0.0, 1.0]
+    # The drain's timer still ends it
+    await eventually(lambda: state_of(daemon, tank, 1).state == "off")
+    assert state_of(daemon, tank, 1).by == "its timer"
+
+
+async def test_an_output_that_drives_other_hardware_now_stops_and_starts_as_set(daemon, devices, valves, monkeypatch):
+    from mycodo.daemon import outputs
+
+    # The address standing in for a pin: a changed pin is other hardware
+    monkeypatch.setattr(outputs, "HARDWARE_OPTIONS", frozenset({"text"}))
+    tank = add(devices, settings={0: {"startup": "off", "shutdown": "off"}})
+    await daemon.start()
+    await running(daemon, tank)
+    await daemon.switch(tank.channels[0].id, "on")
+    calls = len(valves.calls)
+    devices.update(tank.id, options={"address": "2"})
+    await daemon.reload(tank.id)
+    await running(daemon, tank)
+    # The old one is set to what it stops as; the new one starts as it's set to start
+    assert (0, "off", None, None) in valves.calls[calls : valves.calls.index(("teardown",), calls)]
+    assert state_of(daemon, tank).state == "off" and state_of(daemon, tank).by == "startup"
+
+
+async def test_an_output_set_up_again_too_late_starts_as_set(daemon, devices, valves, monkeypatch, caplog):
+    from mycodo.daemon import outputs
+
+    # Set up again later than it may be and still carry on: how long it was out of hand isn't known
+    monkeypatch.setattr(outputs, "RESUME_WITHIN", -1.0)
     tank = add(devices, settings={0: {"startup": "off"}})
+    caplog.set_level(logging.WARNING, logger="mycodo.device")
     await daemon.start()
     await running(daemon, tank)
     await daemon.switch(tank.channels[0].id, "on")
     devices.update(tank.id, options={"address": "2"})
     await daemon.reload(tank.id)
     await running(daemon, tank)
-    assert state_of(daemon, tank).state == "on"
+    assert state_of(daemon, tank).state == "off" and state_of(daemon, tank).by == "startup"
+    assert "too long to carry on as it was" in caplog.text
 
 
 async def test_a_channel_that_couldnt_be_set_to_what_it_stops_as_leaves_the_note(daemon, devices, valves, tmp_path):

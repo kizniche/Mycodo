@@ -22,7 +22,7 @@
           {% if view.channel.type == "pwm" %}<input name="{{ name }}_duty" value="{{ value|plain if value is number else '' }}" inputmode="decimal" size="4" aria-label="{{ _('Duty cycle') }}" autocomplete="off"> %{% endif %}
         </span>
       </label>
-      {% if name == "startup" %}<span class="help">{{ _("Every time Mycodo starts, whatever the channel was before: how long the system was off isn't known.") }}</span>{% endif %}
+      {% if name == "startup" %}<span class="help">{{ _("Every time Mycodo starts, whatever the channel was before: how long the system was off isn't known. Saving the Output's settings doesn't: it carries on as it was, unless its pin or bus address changed.") }}</span>{% endif %}
     </div>
     {% endfor %}
     <details class="advanced"{% if settings.get("min_on") or settings.get("min_off") or settings.get("max_on") or settings.get("interlock") %} open{% endif %}>

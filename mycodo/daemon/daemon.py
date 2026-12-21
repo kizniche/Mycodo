@@ -8,7 +8,6 @@ listens what's happening: new values, and devices starting, failing and stopping
 import asyncio
 import contextlib
 import logging
-from collections.abc import Mapping
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -19,7 +18,7 @@ from mycodo.boards import BoardError, choose
 from mycodo.config import Config
 from mycodo.daemon.context import DeviceContext, DeviceOutputs
 from mycodo.daemon.devicelog import DEVICE_LOGGER, DeviceLog, Line
-from mycodo.daemon.outputs import UNKNOWN, ChannelState, OutputRunner, _seconds
+from mycodo.daemon.outputs import UNKNOWN, ChannelState, OutputRunner, Resume, _seconds
 from mycodo.daemon.runner import ERROR, STOP_TIMEOUT, STOPPED, InputRunner, Runner, Status, reason
 from mycodo.db import Database, DeviceKind, current_revision, head_revision, upgrade
 from mycodo.hardware.gpio import Pins
@@ -294,6 +293,7 @@ class Daemon:
             if self._stopped:
                 return None
             runner = self._runners.get(device_id)
+            changed: DeviceInfo | None = None
             if isinstance(runner, OutputRunner):
                 # An Output whose module was set up with what it still has isn't started again,
                 # which would switch it: its names and limits are taken up as it runs
@@ -309,21 +309,30 @@ class Daemon:
                     return runner.status
             runner = self._runners.pop(device_id, None)
             self._let_go(device_id)
-            # An Output started again while the daemon runs carries what its channels were at across
-            resume = (
-                {number: (channel.on, channel.amount) for number, channel in runner.channels.items()}
-                if isinstance(runner, OutputRunner)
-                else None
+            # An Output started again while the daemon runs, still driving what it did, carries on as
+            # it was: it isn't switched to what it stops as and starts as in between. One that drives
+            # other hardware now (a pin, a bus address) stops and starts as its channels are set to.
+            keep = (
+                isinstance(runner, OutputRunner)
+                and changed is not None
+                and changed.enabled
+                and not runner.stuck
+                and runner.drives_same(changed)
             )
+            resume = None
             if runner is not None:
                 try:
-                    stopped = await runner.stop()
+                    stopped = await (
+                        runner.stop(keep=True) if keep and isinstance(runner, OutputRunner) else runner.stop()
+                    )
                 except BaseException:
                     # Cut off, as when the daemon is stopping: its teardown() is still owed
                     self._stuck[device_id] = runner
                     raise
                 if not stopped:
                     self._stuck[device_id] = runner
+                elif keep and isinstance(runner, OutputRunner):
+                    resume = runner.kept
                 if isinstance(runner, OutputRunner) and runner.unset:
                     # A channel that couldn't be set to what it stops as: what it's at isn't known
                     self._unset_outputs = True
@@ -466,10 +475,10 @@ class Daemon:
     def unsubscribe(self, queue: "asyncio.Queue[Event | None]") -> None:
         self._listeners.discard(queue)
 
-    def _start(self, device: DeviceInfo, resume: Mapping[int, tuple[bool | None, float | None]] | None = None) -> None:
+    def _start(self, device: DeviceInfo, resume: Resume | None = None) -> None:
         """
-        :param resume: for an Output started again while the daemon runs: what its channels were at a
-            moment ago, by number
+        :param resume: for an Output started again while the daemon runs, still driving what it did: its
+            channels as they were, which it carries on as
         """
         self._measurements[device.id] = tuple(measurement.id for measurement in device.measurements)
         self._changed_at[device.id] = device.updated_at
