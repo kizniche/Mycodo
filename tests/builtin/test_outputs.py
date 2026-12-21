@@ -11,7 +11,17 @@ from mycodo.registry import InvalidOptions, Registry
 def test_they_load_with_the_other_modules_that_come_with_mycodo():
     registry = Registry.with_builtin(packages=False)
     assert registry.problems == {}
-    assert [module.id for module in registry.all("output")] == ["gpio_on_off", "gpio_pwm"]
+    assert sorted(module.id for module in registry.all("output")) == [
+        "gpio_on_off",
+        "gpio_pwm",
+        "kasa_plug",
+        "kasa_strip_2",
+        "kasa_strip_3",
+        "kasa_strip_6",
+        "mqtt_duty_cycle",
+        "mqtt_on_off",
+        "mqtt_value",
+    ]
     on_off, pwm = registry.find("output", "gpio_on_off"), registry.find("output", "gpio_pwm")
     assert [channel["type"] for channel in on_off.declaration["channels"]] == ["on_off"]
     assert [channel["type"] for channel in pwm.declaration["channels"]] == ["pwm"]

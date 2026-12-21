@@ -9,7 +9,7 @@ A method that takes time can be a plain ``def`` (Mycodo runs it in a thread) or 
 """
 
 import logging
-from collections.abc import Mapping, MutableMapping
+from collections.abc import Awaitable, Mapping, MutableMapping
 from datetime import datetime, timedelta
 from typing import Any, ClassVar, Protocol
 
@@ -174,10 +174,11 @@ class Module:
         """
         self._context.sleep(seconds)
 
-    def setup(self) -> None:
+    # Each method a module writes returns an awaitable when it's an async def: the types say so
+    def setup(self) -> Awaitable[None] | None:
         """Open the hardware. Import the module's libraries here, not at the top of the file."""
 
-    def teardown(self) -> None:
+    def teardown(self) -> Awaitable[None] | None:
         """Release what setup() opened."""
 
     @classmethod
@@ -201,11 +202,11 @@ class Input(Module):
     called once instead: it records with ``self.store()`` and returns when ``self.stopping`` is set.
     """
 
-    def measure(self) -> Mapping[int, float]:
+    def measure(self) -> Mapping[int, float] | Awaitable[Mapping[int, float]]:
         """The values by channel, in the units the declaration states."""
         raise NotImplementedError
 
-    def listen(self) -> None:
+    def listen(self) -> Awaitable[None] | None:
         raise NotImplementedError
 
 
@@ -214,10 +215,10 @@ class Output(Module):
 
     def set(
         self, channel: int, state: str | None = None, amount: float | None = None, duration: float | None = None
-    ) -> None:
+    ) -> Awaitable[None] | None:
         raise NotImplementedError
 
-    def get(self, channel: int) -> str | float | None:
+    def get(self, channel: int) -> str | float | None | Awaitable[str | float | None]:
         """The channel's state as the hardware reports it, or None when it can't be read."""
         return None
 

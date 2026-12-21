@@ -18,6 +18,7 @@ classifiers = [
 ]
 # Mycodo 9's dependencies are added with the code that uses them (plan milestone 1)
 dependencies = [
+    "aiomqtt>=2.5",
     "alembic>=1.16",
     "argon2-cffi>=23.1",
     "fastapi>=0.115",
@@ -26,6 +27,7 @@ dependencies = [
     "httpx>=0.28",
     "jinja2>=3.1",
     "pydantic>=2.12",
+    "python-kasa>=0.13",
     "python-multipart>=0.0.18",
     "smbus2>=0.5",
     "sqlalchemy>=2.1",
