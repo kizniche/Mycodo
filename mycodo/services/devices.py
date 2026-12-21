@@ -770,12 +770,31 @@ class DeviceService:
             message = f"The module's check of the options failed: {type(error).__name__}: {error}"
             raise InvalidOptions({"options": message}) from None
         stored = option_tools.to_stored(validated)
-        # An item of a list gets its own ID when it's first saved, and keeps it
+        # An item of a list gets its own ID when it's first saved, and keeps it. An ID that isn't one of
+        # this device's saved items for the list, or is given twice, isn't taken: the item is new. An
+        # item that measures something else now is a new series, with a new ID.
+        listed = module.declaration.get("measurements_from")
         for declared in module.options:
-            if declared["type"] == "group_list":
-                for item in stored.get(declared["id"]) or []:
-                    if isinstance(item, dict) and not item.get(option_tools.ITEM_ID):
-                        item[option_tools.ITEM_ID] = new_id()
+            if declared["type"] != "group_list":
+                continue
+            saved = {
+                str(item.get(option_tools.ITEM_ID)): item
+                for item in before.get(declared["id"]) or []
+                if isinstance(item, Mapping) and item.get(option_tools.ITEM_ID)
+            }
+            seen: set[str] = set()
+            for item in stored.get(declared["id"]) or []:
+                if not isinstance(item, dict):
+                    continue
+                given = item.get(option_tools.ITEM_ID)
+                earlier = saved.get(str(given)) if given else None
+                if (
+                    earlier is None
+                    or given in seen
+                    or (declared["id"] == listed and earlier.get("kind") != item.get("kind"))
+                ):
+                    item[option_tools.ITEM_ID] = new_id()
+                seen.add(str(item[option_tools.ITEM_ID]))
         self._name_buses(module.options, stored, [before])
         if not edit_code:
             defaults = option_tools.to_stored(module.validate({}))

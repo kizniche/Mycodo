@@ -82,6 +82,20 @@ LOOK_EVERY = 1.0
 
 
 class MqttSubscribe(Input):
+    @classmethod
+    def validate(cls, options: Any) -> None:
+        import aiomqtt
+
+        for place, item in enumerate(getattr(options, "values", None) or [], 1):
+            topic = (item.topic or "").strip()
+            try:
+                aiomqtt.Wildcard(topic)
+            except ValueError:
+                raise ModuleError(
+                    f"Value {place}: {topic!r} isn't a topic to subscribe to. + stands for one part of a topic, "
+                    "# for the rest of it, as its last part"
+                ) from None
+
     async def setup(self) -> None:
         # Imported in a thread: it takes a moment, and the loop is everyone's
         await asyncio.to_thread(importlib.import_module, "aiomqtt")
@@ -135,10 +149,12 @@ class MqttSubscribe(Input):
                     topics = ", ".join(sorted({topic for topic, _, _ in self.readers}))
                     self.problem(f"No message on {topics} for {_seconds(quiet)}")
                 continue
-            heard_at = loop.time()
-            if silent:
-                silent = False
-                self.problem("")
+            if not message.retain:
+                # A retained one is what the broker kept from before, not a sign the sensor is there
+                heard_at = loop.time()
+                if silent:
+                    silent = False
+                    self.problem("")
             self._read(str(message.topic), message.payload)
 
     def _read(self, topic: str, payload: Any) -> None:

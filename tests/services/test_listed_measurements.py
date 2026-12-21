@@ -69,3 +69,39 @@ def test_a_list_item_keeps_the_id_it_was_given(devices):
     # An ID that isn't one is refused
     with pytest.raises(InvalidOptions):
         devices.update(added.id, options=listed({"id": "mine", "topic": "t", "kind": "temperature", "unit": "celsius"}))
+
+
+def test_an_item_id_is_taken_only_when_its_the_devices_own(devices):
+    first = devices.add("input", "mqtt_subscribe")
+    other = devices.add("input", "mqtt_subscribe")
+    temp = {"topic": "a", "kind": "temperature", "unit": "celsius"}
+    saved = devices.update(first.id, options=listed(temp)).options["values"][0]["id"]
+    # Given twice: the second is a new item, with a measurement of its own
+    device = devices.update(first.id, options=listed(temp | {"id": saved}, temp | {"id": saved, "topic": "b"}))
+    ids = [item["id"] for item in device.options["values"]]
+    assert ids[0] == saved and ids[1] != saved and len(device.measurements) == 2
+    # Another device's: not taken, so not its measurement either
+    device = devices.update(other.id, options=listed(temp | {"id": saved}))
+    assert device.options["values"][0]["id"] != saved and device.measurements[0].id != saved
+    assert {one.id for one in devices.get(first.id).measurements} == set(ids)
+
+
+def test_an_item_that_measures_something_else_now_is_a_new_series(devices):
+    added = devices.add("input", "mqtt_subscribe")
+    device = devices.update(added.id, options=listed({"topic": "a", "kind": "temperature", "unit": "celsius"}))
+    before = device.options["values"][0]["id"]
+    # Its old values are temperatures: a humidity isn't read from them
+    changed = device.options["values"][0] | {"kind": "humidity", "unit": "percent"}
+    device = devices.update(added.id, options=listed(changed))
+    (measurement,) = device.measurements
+    assert measurement.id != before and measurement.kind == "humidity"
+    # A unit of the same kind is the same series, converted where it's stored
+    same = device.options["values"][0] | {"kind": "humidity", "unit": "percent", "name": "Air"}
+    assert devices.update(added.id, options=listed(same)).measurements[0].id == measurement.id
+
+
+def test_a_topic_that_cant_be_subscribed_to_is_said_when_its_saved(devices):
+    added = devices.add("input", "mqtt_subscribe")
+    with pytest.raises(InvalidOptions) as refused:
+        devices.update(added.id, options=listed({"topic": "a/#/b", "kind": "temperature", "unit": "celsius"}))
+    assert "isn't a topic to subscribe to" in refused.value.errors["options"]

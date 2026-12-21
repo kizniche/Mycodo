@@ -132,3 +132,28 @@ async def test_a_broker_that_isnt_there_or_goes():
         # The device is started again by the daemon, which connects again
         with pytest.raises(ModuleError, match="Lost the MQTT broker"):
             await asyncio.wait_for(task, 5)
+
+
+async def test_a_retained_value_is_recorded_and_isnt_a_sign_the_sensor_is_there(monkeypatch):
+    monkeypatch.setattr(mqtt_subscribe, "LOOK_EVERY", 0.05)
+    async with PlayedBroker() as broker:
+        # Published retained before the device started, by a sensor that's gone quiet since
+        broker.keep("door", "1")
+        module, context = subscriber(broker.port, {"topic": "door"}, silence=0.3)
+        task = await listening(module, context, broker)
+        await eventually(lambda: values(context) == [{0: 1.0}])
+        # Still quiet: said, though the retained value came after the start
+        await eventually(lambda: context.problems)
+        assert context.problems == [context.problems[0]] and context.problems[0].startswith("No message on door")
+        await stopped(task, context)
+
+
+def test_a_topic_that_cant_be_subscribed_to_is_refused():
+    for topic in ("a/#/b", "a+/b", ""):
+        with pytest.raises(ModuleError, match="isn't a topic to subscribe to"):
+            mqtt_subscribe.MqttSubscribe.validate(
+                SimpleNamespace(values=[SimpleNamespace(topic="ok/+/fine"), SimpleNamespace(topic=topic)])
+            )
+    mqtt_subscribe.MqttSubscribe.validate(
+        SimpleNamespace(values=[SimpleNamespace(topic="tele/+/SENSOR"), SimpleNamespace(topic="#")])
+    )

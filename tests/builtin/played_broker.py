@@ -85,6 +85,10 @@ class PlayedBroker:
             client.writer.close()
         self._clients.clear()
 
+    def keep(self, topic: str, payload: str) -> None:
+        """A retained payload, as a device that published one before: given to each client that subscribes."""
+        self._retained[topic] = payload
+
     def say(self, topic: str, payload: str) -> None:
         """Publish as a device would, to the clients subscribed."""
         for client in self._clients:
