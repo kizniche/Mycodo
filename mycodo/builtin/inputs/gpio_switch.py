@@ -15,7 +15,7 @@ MODULE: InputModule = {
     "opens or closes: 1 for on, 0 for off.",
     "interfaces": ["gpio"],
     "listens": True,
-    "measurements": [{"channel": 0, "kind": "gpio_state", "unit": "bool", "name": "State"}],
+    "measurements": [{"channel": 0, "kind": "gpio_state", "unit": "bool", "name": "State", "on_change": True}],
     "options": [
         {"id": "pin", "type": "gpio_pin", "label": "Pin", "required": True},
         {

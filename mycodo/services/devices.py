@@ -108,6 +108,8 @@ class MeasurementInfo:
     enabled: bool
     # A change applied to each value before it's stored: {"type": "linear", ...} or {"type": "equation", ...}
     transform: dict[str, Any] | None = None
+    # Stored only when it changes (a switch, an Output's state): its value holds until the next one
+    on_change: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -971,6 +973,16 @@ class DeviceService:
         types: dict[int, str] = {}
         if module is not None and device.kind == DeviceKind.OUTPUT:
             types = {one["channel"]: one["type"] for one in module.declaration.get("channels", [])}
+        # What's stored only when it changes: an Output channel's state, and what the module says is so
+        changing = {
+            (number, STATE_MEASUREMENTS[kind][0]) for number, kind in types.items() if kind in STATE_MEASUREMENTS
+        }
+        if module is not None:
+            changing |= {
+                (one["channel"], one["kind"])
+                for one in module.declaration.get("measurements", [])
+                if one.get("on_change")
+            }
         return DeviceInfo(
             id=device.id,
             kind=device.kind,
@@ -1010,6 +1022,7 @@ class DeviceService:
                     name=measurement.name,
                     enabled=measurement.enabled,
                     transform=copy.deepcopy(measurement.transform),
+                    on_change=(numbers.get(measurement.channel_id or ""), measurement.kind) in changing,
                 )
                 for measurement in device.measurements
             ),

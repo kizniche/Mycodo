@@ -94,6 +94,12 @@ class Daemon:
         # An Output that was stopped while the daemon runs and couldn't set every channel
         self._unset_outputs = False
         self._measurements: dict[str, tuple[str, ...]] = {}
+        # Whether each measurement the daemon has seen is stored only when it changes, and those of
+        # the running devices, whose last value is what they are now. Read from modules' threads:
+        # the set is replaced, never changed in place.
+        self._on_change: dict[str, bool] = {}
+        self._held: dict[str, tuple[str, ...]] = {}
+        self._holding: frozenset[str] = frozenset()
         # When each device the daemon knows was last changed, to notice a change it wasn't told about
         self._changed_at: dict[str, datetime] = {}
         # None on a listener's queue ends its stream
@@ -239,6 +245,7 @@ class Daemon:
             await asyncio.gather(*self._tasks, return_exceptions=True)
             self._tasks = []
             runners, self._runners = self._runners, {}
+            self._held, self._holding = {}, frozenset()
             results = await asyncio.gather(*(runner.stop() for runner in runners.values()), return_exceptions=True)
             owed = list(self._stuck.values())
             self._stuck = {}
@@ -298,8 +305,10 @@ class Daemon:
                     runner.refresh(changed)
                     self._changed_at[device_id] = changed.updated_at
                     self._measurements[device_id] = tuple(one.id for one in changed.measurements)
+                    self._hold(changed)
                     return runner.status
             runner = self._runners.pop(device_id, None)
+            self._let_go(device_id)
             # An Output started again while the daemon runs carries what its channels were at across
             resume = (
                 {number: (channel.on, channel.amount) for number, channel in runner.channels.items()}
@@ -331,6 +340,7 @@ class Daemon:
             except NotFound:
                 for measurement_id in self._measurements.pop(device_id, ()):
                     self.writer.forget(measurement_id)
+                    self._on_change.pop(measurement_id, None)
                 return None
             self._changed_at[device_id] = device.updated_at
             if not device.enabled or device.kind == DeviceKind.ACTION:
@@ -485,6 +495,8 @@ class Daemon:
                 on_stored=lambda points, device_id=device.id: self._publish_points(device_id, points),  # type: ignore[misc]
                 buses=self.buses,
                 pins=self.pins,
+                on_change=self._is_on_change,
+                holds=lambda measurement_id: measurement_id in self._holding,
                 outputs=lambda made, device=device: DeviceOutputs(  # type: ignore[misc]
                     self.switch,
                     self._channel_state,
@@ -510,8 +522,34 @@ class Daemon:
         else:
             runner = InputRunner(module, context, on_change=self._publish_status, stop_timeout=self._stop_timeout)
         self._runners[device.id] = runner
+        self._hold(device)
         runner.start()
         self._publish_status(device.id, runner.status)
+
+    def _hold(self, device: DeviceInfo) -> None:
+        """A running device: its measurements stored when they change hold their last value."""
+        for measurement in device.measurements:
+            self._on_change[measurement.id] = measurement.on_change
+        self._held[device.id] = tuple(one.id for one in device.measurements if one.on_change)
+        self._holding = frozenset(one for ids in self._held.values() for one in ids)
+
+    def _let_go(self, device_id: str) -> None:
+        """A device that isn't running: what it last stored isn't known to be so now."""
+        if self._held.pop(device_id, None) is not None:
+            self._holding = frozenset(one for ids in self._held.values() for one in ids)
+
+    def _is_on_change(self, measurement_id: str) -> bool:
+        """Whether a measurement is stored only when it changes. From a module's thread: a measurement
+        of a device the daemon hasn't started is looked up in the database."""
+        known = self._on_change.get(measurement_id)
+        if known is None:
+            try:
+                device = self.devices.device_of_measurement(measurement_id)
+            except NotFound:
+                return False
+            known = next((one.on_change for one in device.measurements if one.id == measurement_id), False)
+            self._on_change[measurement_id] = known
+        return known
 
     def _cant_run(self, device: DeviceInfo, problem: str) -> None:
         self._not_running[device.id] = Status(state=ERROR, message=problem, errors=1)

@@ -534,10 +534,10 @@ async def test_past_values_that_cant_be_read_are_the_modules_error_to_report(mak
     measurement_id = runner.device.measurements[0].id
     asked = []
 
-    async def unreachable(*arguments):
+    async def unreachable(*arguments, **named):
         raise StoreError("InfluxDB can't be reached")
 
-    async def never(*arguments):
+    async def never(*arguments, **named):
         asked.append("started")
         try:
             await asyncio.sleep(60)

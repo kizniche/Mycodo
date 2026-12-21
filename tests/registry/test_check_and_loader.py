@@ -69,6 +69,8 @@ def test_a_complete_declaration_has_no_problems(declaration):
         ),
         (INPUT, {"measurements": [{"channel": 0, "kind": "temperature", "unit": "celsius", "calculated": True}]},
          "measurements[0]", "optionally name, enabled"),
+        (INPUT, {"measurements": [{"channel": 0, "kind": "gpio_state", "unit": "bool", "on_change": "yes"}]},
+         "measurements[0]", "on_change is True or False"),
         (INPUT, {"options": [{"id": "x", "type": "slider", "label": "X"}]}, "options.x", "Unknown option type"),
         (INPUT, {"options": [{"id": "x", "type": "integer", "label": "X", "min": 1, "default": 0}]}, "options.x",
          "default isn't a value this option accepts"),

@@ -22,7 +22,7 @@ from mycodo.db import Database, DeviceState
 from mycodo.expressions import Expression, ExpressionError
 from mycodo.hardware.gpio import InputPin, OutputPin, Pins, PwmPin
 from mycodo.hardware.i2c import Buses, Device
-from mycodo.measurements import Function, MeasurementStore, MeasurementWriter, Point, StoreError
+from mycodo.measurements import MeasurementStore, MeasurementWriter, Point, StoreError, read_values
 from mycodo.module import ModuleError
 from mycodo.registry import InvalidOptions, LoadedModule
 from mycodo.registry import options as option_tools
@@ -302,9 +302,15 @@ class DeviceContext:
         buses: Buses | None = None,
         pins: Pins | None = None,
         outputs: Callable[[Any], Any] | None = None,
+        on_change: Callable[[str], bool] | None = None,
+        holds: Callable[[str], bool] | None = None,
     ) -> None:
         """
         :param device: the device with its passwords and keys, as the service gives it with ``secrets=True``
+        :param on_change: says whether a measurement is stored only when it changes, so its value
+            holds until the next point
+        :param holds: says whether such a measurement's device is running, so its last value is
+            what it is now, however old
         :param on_stored: told the points of every store(), on the daemon's loop, for its event stream
         :param buses: the system's buses, shared by every device, so two on one bus take turns
         :param outputs: makes what the module switches other devices' channels with, given this context
@@ -342,6 +348,8 @@ class DeviceContext:
         self._store = store
         self._stop = threading.Event()
         self._on_stored = on_stored
+        self._is_on_change = on_change or (lambda measurement_id: False)
+        self._holds = holds or (lambda measurement_id: False)
         self.outputs: Any = outputs(self) if outputs is not None else NoOutputs()
         # Each recorded measurement's way from the value the module reports to the value that's stored
         self._steps: dict[int, list[Callable[[float], float]]] = {}
@@ -380,7 +388,8 @@ class DeviceContext:
 
     def latest(self, measurement: Any, max_age: timedelta | float | None = None) -> float | None:
         age = timedelta(seconds=max_age) if isinstance(max_age, int | float) else max_age
-        point = self._writer.latest(_measurement_id(measurement), age)
+        measurement_id = _measurement_id(measurement)
+        point = self._writer.latest(measurement_id, age, holds=self._holds(measurement_id))
         return None if point is None else point.value
 
     def history(
@@ -389,10 +398,10 @@ class DeviceContext:
         if self._on_the_loop():
             raise ModuleError("history() waits for the store, so it's for a plain def method, not an async def one")
         measurement_id, end = _measurement_id(measurement), until or datetime.now(UTC)
-        if every is None:
-            request = self._store.range(measurement_id, since, end)
-        else:
-            request = self._store.aggregate(measurement_id, since, end, every, Function.MEAN)
+        # One stored when it changes starts from its last point before ``since``: what it was then
+        request = read_values(
+            self._store, measurement_id, since, end, every=every, on_change=self._is_on_change(measurement_id)
+        )
         asked = asyncio.run_coroutine_threadsafe(request, self._loop)
         try:
             points = asked.result(HISTORY_TIMEOUT)

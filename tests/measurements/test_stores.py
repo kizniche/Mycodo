@@ -54,6 +54,20 @@ async def test_last_gives_the_newest_point_of_each_measurement_that_has_one(stor
     await store.delete(second)
 
 
+async def test_before_gives_the_newest_point_before_a_time(store, series):
+    measurement_id, points = series(0.0, 1.0, 0.0)
+    await store.write(points)
+    # What a measurement stored only when it changes was at a time: its last point before it
+    assert await store.before(measurement_id, NOON + 90 * timedelta(seconds=1)) == points[1]
+    assert await store.before(measurement_id, NOON + 10 * MINUTE) == points[2]
+    # Before, not at: a point at the time is in the span that starts there
+    assert await store.before(measurement_id, NOON + MINUTE) == points[0]
+    assert await store.before(measurement_id, NOON) is None
+    empty, _ = series()
+    assert await store.before(empty, NOON) is None
+    await store.delete(measurement_id)
+
+
 async def test_a_point_at_the_same_time_replaces_the_earlier_one(store, series):
     measurement_id, points = series(20.0, 21.0)
     await store.write(points)

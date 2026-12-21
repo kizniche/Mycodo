@@ -17,6 +17,9 @@ class Measurement(TypedDict, total=False):
     name: str
     # False for a measurement that isn't recorded unless the user turns it on
     enabled: bool
+    # True for one stored only when it changes (a switch): it holds until the next value, so it's read
+    # from its last point, however old, rather than taken as missing
+    on_change: bool
 
 
 class Channel(TypedDict, total=False):

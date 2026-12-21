@@ -22,7 +22,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 
 from mycodo.db import Permission
-from mycodo.measurements import MeasurementStore
+from mycodo.measurements import MeasurementStore, read_values
 from mycodo.measurements.types import Function, StoreError
 from mycodo.registry import InvalidOptions, Registry
 from mycodo.services import (
@@ -31,6 +31,7 @@ from mycodo.services import (
     GroupInfo,
     Incomplete,
     InUse,
+    MeasurementInfo,
     NotFound,
     ServiceError,
     UserInfo,
@@ -72,6 +73,10 @@ class MeasurementOut(BaseModel):
     source_unit: str = Field(description="The unit the module reports")
     storage_unit: str = Field(description="The unit its values are stored and given in")
     display_unit: str | None = Field(description="The unit the pages show it in, when not the storage unit")
+    on_change: bool = Field(
+        default=False,
+        description="Stored only when it changes (a switch, an Output's state): each value holds until the next",
+    )
 
 
 class ChannelOut(BaseModel):
@@ -386,6 +391,7 @@ def create_api(
                     source_unit=one.source_unit,
                     storage_unit=one.storage_unit,
                     display_unit=one.display_unit,
+                    on_change=one.on_change,
                 )
                 for one in device.measurements
             ],
@@ -558,9 +564,12 @@ def create_api(
             await daemon.reload(device.id)
         return await shown(device)
 
-    def stored_unit(measurement_id: str) -> str:
+    def measurement_of(measurement_id: str) -> MeasurementInfo:
         device = devices.device_of_measurement(measurement_id)
-        return next(one.storage_unit for one in device.measurements if one.id == measurement_id)
+        return next(one for one in device.measurements if one.id == measurement_id)
+
+    def stored_unit(measurement_id: str) -> str:
+        return measurement_of(measurement_id).storage_unit
 
     @api.get("/measurements/{measurement_id}/latest", summary="A measurement's newest value", tags=["Measurements"])
     async def latest(request: Request, measurement_id: str) -> LatestOut:
@@ -576,7 +585,9 @@ def create_api(
         summary="A measurement's past values",
         description="From start up to, not including, end: the last hour when neither is given. With every, one value "
         "per window of that many seconds, made with function: the time asked for can hold at most "
-        f"{VALUES_MOST} windows.",
+        f"{VALUES_MOST} windows. A measurement stored only when it changes (on_change: a switch, an Output's "
+        "state) holds each value until the next: its last value before start comes first, with its own time, "
+        "and a window's mean is weighted by how long each value held.",
         tags=["Measurements"],
         responses={503: {"model": Problem, "description": "InfluxDB isn't set up or doesn't answer"}},
     )
@@ -594,7 +605,8 @@ def create_api(
         function: Annotated[Function, Query(description="How a window's values become one")] = Function.MEAN,
     ) -> ValuesOut:
         await user_of(request, Permission.VIEW_SETTINGS)
-        unit = await run_in_threadpool(stored_unit, measurement_id)
+        measurement = await run_in_threadpool(measurement_of, measurement_id)
+        unit = measurement.storage_unit
         end = _with_zone(end) if end is not None else datetime.now(UTC)
         start = _with_zone(start) if start is not None else end - timedelta(hours=1)
         if start >= end:
@@ -611,11 +623,17 @@ def create_api(
                 "ask for a shorter time or longer windows",
             )
         try:
-            if every is None:
-                # One more than asked for, to say whether there are more
-                points = await kept.range(measurement_id, start, end, limit=limit + 1)
-            else:
-                points = await kept.aggregate(measurement_id, start, end, timedelta(seconds=every), function)
+            # With every: one more than asked for, to say whether there are more
+            points = await read_values(
+                kept,
+                measurement_id,
+                start,
+                end,
+                every=timedelta(seconds=every) if every is not None else None,
+                function=function,
+                on_change=measurement.on_change,
+                limit=limit + 1 if every is None else None,
+            )
         except StoreError as error:
             raise ApiError(503, f"InfluxDB didn't give the values: {error}") from None
         found = [ValueOut(time=point.time, value=point.value) for point in points[:limit]]

@@ -246,6 +246,23 @@ def test_measurements_and_their_values(api, daemon, store):
     }
     assert api.get(f"/measurements/{temperature}/values", params={"limit": 0}).status_code == 400
     assert api.get("/measurements/no-such-id/values").status_code == 404
+    assert first["on_change"] is False
+
+
+def test_values_stored_when_they_change_start_from_the_last_one_before(api, store):
+    relay = api.post("/devices", json={"kind": "output", "module": "gpio_on_off", "options": {"pin": "GPIO17"}}).json()
+    (state,) = relay["measurements"]
+    # An Output's state is stored when it changes
+    assert (state["kind"], state["on_change"]) == ("boolean", True)
+    now = datetime.now(UTC).replace(microsecond=0)
+    asyncio.run(store.write([Point(state["id"], now - timedelta(hours=3), 1.0), Point(state["id"], now, 0.0)]))
+    # The last hour: on all of it, from the point three hours ago, which comes first with its own time
+    end = (now - timedelta(minutes=1)).isoformat()
+    values = api.get(f"/measurements/{state['id']}/values", params={"end": end}).json()["values"]
+    assert values == [{"time": (now - timedelta(hours=3)).isoformat().replace("+00:00", "Z"), "value": 1.0}]
+    start = (now - timedelta(hours=1)).isoformat()
+    windows = api.get(f"/measurements/{state['id']}/values", params={"start": start, "end": end, "every": 600})
+    assert {one["value"] for one in windows.json()["values"]} == {1.0}
 
 
 def test_past_values_need_influxdb(database, daemon, tmp_path):

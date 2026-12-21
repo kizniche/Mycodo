@@ -79,9 +79,11 @@ class InfluxDBStore:
         points = await self._query(f"{self._from(since or _EPOCH, None)} |> filter(fn: (r) => {ids}) |> last()")
         return {point.measurement_id: point for point in points}
 
-    async def range(
-        self, measurement_id: str, start: datetime, end: datetime, limit: int | None = None
-    ) -> list[Point]:
+    async def before(self, measurement_id: str, time: datetime) -> Point | None:
+        points = await self._query(f"{self._from(_EPOCH, time)} |> {_only(measurement_id)} |> last()")
+        return points[-1] if points else None
+
+    async def range(self, measurement_id: str, start: datetime, end: datetime, limit: int | None = None) -> list[Point]:
         query = f"{self._from(start, end)} |> {_only(measurement_id)}"
         if limit is not None:
             query += f" |> limit(n: {int(limit)})"

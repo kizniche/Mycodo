@@ -32,17 +32,22 @@ class MemoryStore:
         if since is not None:
             check_time(since)
         for measurement_id in measurement_ids:
-            times = [
-                time for time in self._series.get(check_id(measurement_id), {}) if since is None or time >= since
-            ]
+            times = [time for time in self._series.get(check_id(measurement_id), {}) if since is None or time >= since]
             if times:
                 newest = max(times)
                 found[measurement_id] = Point(measurement_id, newest, self._series[measurement_id][newest])
         return found
 
-    async def range(
-        self, measurement_id: str, start: datetime, end: datetime, limit: int | None = None
-    ) -> list[Point]:
+    async def before(self, measurement_id: str, time: datetime) -> Point | None:
+        check_time(time)
+        series = self._series.get(check_id(measurement_id), {})
+        earlier = [at for at in series if at < time]
+        if not earlier:
+            return None
+        newest = max(earlier)
+        return Point(measurement_id, newest, series[newest])
+
+    async def range(self, measurement_id: str, start: datetime, end: datetime, limit: int | None = None) -> list[Point]:
         series = self._series.get(check_id(measurement_id), {})
         check_time(start)
         check_time(end)

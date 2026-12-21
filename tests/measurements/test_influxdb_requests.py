@@ -70,6 +70,20 @@ async def test_a_query_names_the_bucket_the_time_range_and_the_measurement():
     )
 
 
+async def test_before_asks_for_the_last_point_up_to_the_time():
+    store = store_answering(csv_answer(""))
+    assert await store.before(FIRST, NOON) is None
+    (request,) = store.requests
+    assert json.loads(request.content)["query"] == (
+        'from(bucket: "mycodo")'
+        " |> range(start: 1970-01-01T00:00:00.000000Z, stop: 2026-12-01T12:00:00.000000Z)"
+        ' |> filter(fn: (r) => r._measurement == "mycodo" and r._field == "value")'
+        f' |> filter(fn: (r) => r.measurement_id == "{FIRST}")'
+        " |> last()"
+        ' |> keep(columns: ["_time", "_value", "measurement_id"])'
+    )
+
+
 async def test_an_answer_with_several_tables_is_read():
     store = store_answering(
         csv_answer(

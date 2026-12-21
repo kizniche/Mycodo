@@ -200,9 +200,17 @@ def _check_measurements(
             dimension = units.dimensions.get(kind.dimension or "")
             if dimension is not None and not units.convertible(measurement["unit"], dimension.storage_unit):
                 problems.append(
-                    Problem(where, f"{measurement['kind']} isn't measured in {measurement['unit']}. Its units: "
-                                   f"{', '.join(dimension.units)}")  # fmt: skip
+                    Problem(
+                        where,
+                        f"{measurement['kind']} isn't measured in {measurement['unit']}. Its units: "
+                        f"{', '.join(dimension.units)}",
+                    )  # fmt: skip
                 )
-        if set(measurement) - {"channel", "kind", "unit", "name", "enabled"}:
-            problems.append(Problem(where, "A measurement has a channel, a kind, a unit, and optionally name, enabled"))
+        if set(measurement) - {"channel", "kind", "unit", "name", "enabled", "on_change"}:
+            problems.append(
+                Problem(where, "A measurement has a channel, a kind, a unit, and optionally name, enabled, on_change")
+            )
+        for flag in ("enabled", "on_change"):
+            if flag in measurement and not isinstance(measurement[flag], bool):
+                problems.append(Problem(where, f"{flag} is True or False"))
     return problems
