@@ -117,7 +117,14 @@ def test_what_isnt_an_address_or_a_request_is_said_as_json(api):
 
 def test_modules_and_devices(api, daemon):
     modules = api.get("/modules", params={"kind": "input"}).json()
-    assert [module["id"] for module in modules] == ["system_cpu_load", "gauge", "htu21d", "tmp006"]
+    assert [module["id"] for module in modules] == [
+        "system_cpu_load",
+        "gauge",
+        "pulse_counter",
+        "gpio_switch",
+        "htu21d",
+        "tmp006",
+    ]
     gauge = next(module for module in modules if module["id"] == "gauge")
     assert gauge["source"] == "custom" and gauge["options"][0]["id"] == "i2c" and gauge["period"] == 20
     assert api.get("/devices").json() == []
