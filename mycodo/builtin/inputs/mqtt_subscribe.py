@@ -5,7 +5,7 @@ import asyncio
 import contextlib
 import importlib
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from mycodo.builtin.outputs._mqtt import DEPENDENCIES, TIMEOUT, client_class
@@ -88,6 +88,10 @@ MODULE: InputModule = {
     ],
 }
 
+# A payload's time before this is a device whose clock isn't set; one further ahead of now isn't a time
+# a value was measured at
+EARLIEST = datetime(2000, 1, 1, tzinfo=UTC)
+AHEAD = timedelta(minutes=1)
 # Seconds between looks at whether it's asked to stop, or has heard nothing for too long
 LOOK_EVERY = 1.0
 
@@ -214,6 +218,18 @@ def value_at(text: str, path: list[str]) -> float:
 
 
 def time_at(text: str, path: list[str]) -> datetime:
+    """The time at a place in a payload's JSON, if it can be when the value was measured. Raises ValueError
+    saying why not: a device whose clock isn't set yet says 1970, and a time ahead of now isn't one yet."""
+    when = _time_at(text, path)
+    now = datetime.now(UTC)
+    if when < EARLIEST:
+        raise ValueError(f"The payload's time, {when.isoformat()}, is from before its clock was set")
+    if when > now + AHEAD:
+        raise ValueError(f"The payload's time, {when.isoformat()}, is ahead of this computer's ({now.isoformat()})")
+    return when
+
+
+def _time_at(text: str, path: list[str]) -> datetime:
     """The time at a place in a payload's JSON: an ISO time (in this computer's time zone when it
     has none), or seconds since 1970 (milliseconds when it's that big). Raises ValueError saying why not."""
     found = _at(text, path)
@@ -229,7 +245,13 @@ def time_at(text: str, path: list[str]) -> datetime:
         except ValueError:
             raise ValueError(f"Not a time: {found[:80]!r}") from None
         # Without a zone: this computer's (Tasmota's Time is the device's own, set to the same zone)
-        return (when if when.tzinfo is not None else when.astimezone()).astimezone(UTC)
+        if when.tzinfo is None and when < EARLIEST.replace(tzinfo=None):
+            # Before it's put in a zone: a time that early can't be converted on every system
+            raise ValueError(f"The payload's time, {when.isoformat()}, is from before its clock was set")
+        try:
+            return (when if when.tzinfo is not None else when.astimezone()).astimezone(UTC)
+        except (OverflowError, OSError, ValueError):
+            raise ValueError(f"Not a time: {found[:80]!r}") from None
     raise ValueError(f"Not a time: {str(found)[:80]!r}")
 
 

@@ -4,7 +4,7 @@ import asyncio
 import logging
 import sys
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -164,12 +164,21 @@ async def test_a_retained_value_is_stored_only_at_the_time_it_says(monkeypatch):
 def test_a_time_is_found_in_a_payload():
     at = mqtt_subscribe.time_at
     assert at('{"t": "2026-12-20T08:00:00Z"}', ["t"]) == datetime(2026, 12, 20, 8, 0, tzinfo=UTC)
-    assert at('{"t": 1797840000}', ["t"]) == datetime.fromtimestamp(1797840000, UTC)
-    assert at('{"t": 1797840000123}', ["t"]) == datetime.fromtimestamp(1797840000.123, UTC)
+    assert at('{"t": 1797700000}', ["t"]) == datetime.fromtimestamp(1797700000, UTC)
+    assert at('{"t": 1797700000123}', ["t"]) == datetime.fromtimestamp(1797700000.123, UTC)
     # Without a zone: this computer's
     naive = datetime(2026, 12, 20, 8, 0)
     assert at('{"t": "2026-12-20T08:00:00"}', ["t"]) == naive.astimezone().astimezone(UTC)
-    for payload, said in (('{"t": "soon"}', "Not a time"), ('{"t": true}', "Not a time"), ('{"u": 1}', "nothing at t")):
+    # A device whose clock isn't set yet, and a time that's still to come: not when it was measured
+    future = (datetime.now(UTC) + timedelta(minutes=5)).isoformat()
+    for payload, said in (
+        ('{"t": "soon"}', "Not a time"),
+        ('{"t": true}', "Not a time"),
+        ('{"u": 1}', "nothing at t"),
+        ('{"t": "1970-01-01T00:00:15"}', "before its clock was set"),
+        ('{"t": 15}', "before its clock was set"),
+        (f'{{"t": "{future}"}}', "ahead of this computer's"),
+    ):
         with pytest.raises(ValueError, match=said):
             at(payload, ["t"])
 
