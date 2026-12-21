@@ -166,5 +166,11 @@ async def test_a_device_that_doesnt_answer_or_refuses_the_login(found):
     found.device = None
     with pytest.raises(SetupError, match="No Kasa device answers at 192.0.2.10"):
         await plug.setup()
+    # Found, and then its first read fails: its connection is closed
+    found.device = device = PlayedKasa("KP115")
+    device.down = True
+    with pytest.raises(SetupError, match="No Kasa device answers at 192.0.2.10: Timed out"):
+        await plug.setup()
+    assert device.disconnected is True
     # Nothing was opened, so nothing is closed
     await plug.teardown()

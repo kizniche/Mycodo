@@ -5,7 +5,7 @@ import sys
 
 import pytest
 
-from mycodo.builtin.outputs import mqtt_duty_cycle, mqtt_on_off, mqtt_value
+from mycodo.builtin.outputs import _mqtt, mqtt_duty_cycle, mqtt_on_off, mqtt_value
 from mycodo.module import ModuleError, SetupError
 from mycodo.module.testing import FakeContext, create
 
@@ -72,7 +72,13 @@ async def test_on_and_off_are_published(broker):
         mqtt_on_off.MqttOnOff.validate(valve.options.model_copy(update={"payload_off": "on"}))
 
 
-async def test_the_state_topic_says_what_the_device_is_at(broker):
+@pytest.fixture
+def quick_answers(monkeypatch):
+    """A device that hasn't answered is waited for a fifth of a second, not one and a half."""
+    monkeypatch.setattr(_mqtt, "ANSWER_WAIT", 0.2)
+
+
+async def test_the_state_topic_says_what_the_device_is_at(broker, quick_answers):
     valve = output(mqtt_on_off.MqttOnOff, broker, state_topic="tank/valve/state")
     await valve.setup()
     try:
@@ -95,7 +101,29 @@ async def test_the_state_topic_says_what_the_device_is_at(broker):
         await plain.teardown()
 
 
-async def test_a_lost_connection_is_made_again(broker):
+async def test_a_look_right_after_a_switch_waits_for_the_device_to_answer(broker, quick_answers):
+    # A device that says what it did on its state topic a moment after each command
+    broker.answers["tank/valve"] = ("tank/valve/state", 0.05)
+    valve = output(mqtt_on_off.MqttOnOff, broker, state_topic="tank/valve/state")
+    await valve.setup()
+    try:
+        for state, said in (("on", True), ("off", False), ("on", True)):
+            await valve.set(0, state)
+            # Not what it said before the switch: what it says after
+            assert await valve.get(0) is said, state
+        # A device that doesn't answer: not known, rather than what it said before
+        broker.answers.clear()
+        await valve.set(0, "off")
+        assert await valve.get(0) is None
+        # Until it says
+        broker.say("tank/valve/state", "off")
+        await eventually(lambda: valve._said is False)
+        assert await valve.get(0) is False
+    finally:
+        await valve.teardown()
+
+
+async def test_a_lost_connection_is_made_again(broker, quick_answers):
     valve = output(mqtt_on_off.MqttOnOff, broker, state_topic="tank/valve/state")
     await valve.setup()
     try:
@@ -108,10 +136,10 @@ async def test_a_lost_connection_is_made_again(broker):
         # And subscribes again: the state topic still works
         broker.say("tank/valve/state", "off")
         await eventually(lambda: valve._said is False)
-        # A check of the state connects again too
+        # A check of the state connects again too. What was said before isn't known to be so now.
         broker.drop_all()
         await eventually(lambda: valve._client is None)
-        assert await valve.get(0) is False
+        assert await valve.get(0) is None
         assert broker.connects == 3
     finally:
         await valve.teardown()

@@ -55,6 +55,9 @@ class PlayedBroker:
         self.login = login
         self.published: list[Published] = []
         self.connects = 0
+        # A device that answers: a payload on a topic here is said on another topic a moment later,
+        # as {command topic: (state topic, seconds later)}
+        self.answers: dict[str, tuple[str, float]] = {}
         self.port = 0
         self._clients: list[_Client] = []
         self._retained: dict[str, str] = {}
@@ -149,6 +152,9 @@ class PlayedBroker:
             packet_id = body[at : at + 2] if qos else b""
             payload = body[at + len(packet_id) :].decode()
             self.published.append(Published(topic, payload, qos, retain))
+            if topic in self.answers:
+                state_topic, later = self.answers[topic]
+                asyncio.get_running_loop().call_later(later, self.say, state_topic, payload)
             if retain:
                 self._retained[topic] = payload
             if qos == 1:

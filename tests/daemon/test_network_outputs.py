@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from mycodo.builtin.outputs import mqtt_on_off
+from mycodo.builtin.outputs import _mqtt, mqtt_on_off
 from mycodo.daemon.daemon import Daemon
 
 from ..builtin.played_broker import PlayedBroker
@@ -23,9 +23,14 @@ def anyio_backend():
     return "asyncio"
 
 
-async def test_an_mqtt_output_is_switched_timed_and_stopped_by_the_daemon(database, registry, store, devices, tmp_path):
+async def test_an_mqtt_output_is_switched_timed_and_stopped_by_the_daemon(
+    database, registry, store, devices, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(_mqtt, "ANSWER_WAIT", 0.2)
     assert registry.add_file(Path(mqtt_on_off.__file__), "builtin") is not None
     async with PlayedBroker() as broker:
+        # A device that says what it did on its state topic a moment after each command
+        broker.answers["tank/pump"] = ("tank/pump/state", 0.05)
         device = devices.add(
             "output",
             "mqtt_on_off",
@@ -50,17 +55,19 @@ async def test_an_mqtt_output_is_switched_timed_and_stopped_by_the_daemon(databa
                 lambda: daemon.status_of(device.id) is not None and daemon.status_of(device.id).state == "running"
             )
             assert [one.payload for one in await broker.wait_for(1)] == ["off"]
-            # On for a time: the device is told the time, and Mycodo's timer sends the off
+            assert daemon.channel_states()[0].reported is False
+            # Switched: what the device answers is what it reports, and nothing is wrong
+            for asked, said in (("on", True), ("off", False), ("on", True)):
+                state = await daemon.switch(channel.id, asked, by="the user kyle")
+                assert (state.state, state.reported, state.problem) == (asked, said, ""), asked
+            # On for a time: the device is told the time, and Mycodo's timer sends the off. This device
+            # doesn't answer a payload with a time in it: what it's at isn't known, which isn't a problem
             state = await daemon.switch(channel.id, "on", duration=0.3, by="the user kyle")
             assert state.state == "on" and state.until is not None
-            assert [one.payload for one in await broker.wait_for(3)] == ["off", "on 0.3", "off"]
-            # What the device says on its state topic is what it reports, read after a switch
-            assert daemon.channel_states()[0].reported is None
-            broker.say("tank/pump/state", "off")
-            await asyncio.sleep(0.2)
-            state = await daemon.switch(channel.id, "off", by="the user kyle")
-            assert state.reported is False and state.problem == ""
+            assert (state.reported, state.problem) == (None, "")
+            assert [one.payload for one in await broker.wait_for(6)][4:] == ["on 0.3", "off"]
+            await eventually(lambda: daemon.channel_states()[0].state == "off")
         finally:
             await daemon.stop()
         # Stopped: its shutdown state, published before the connection is closed
-        assert [one.payload for one in broker.published] == ["off", "on 0.3", "off", "off", "off"]
+        assert [one.payload for one in broker.published] == ["off", "on", "off", "on", "on 0.3", "off", "off"]

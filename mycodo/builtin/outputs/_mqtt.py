@@ -6,6 +6,7 @@ client ID the broker makes up, so two of Mycodo's never knock each other off the
 
 import asyncio
 import contextlib
+import importlib
 from typing import Any
 
 from mycodo.module import ModuleError, Output, SetupError
@@ -65,6 +66,8 @@ DELIVERY: list[Option] = [
 
 # Seconds to wait for the broker
 TIMEOUT = 10.0
+# Seconds a look right after a publish waits for the state topic to say what the device did
+ANSWER_WAIT = 1.5
 
 
 class MqttPublisher(Output):
@@ -72,10 +75,13 @@ class MqttPublisher(Output):
     the state topic means."""
 
     async def setup(self) -> None:
+        # Imported in a thread: it takes a moment, and the loop is everyone's
+        await asyncio.to_thread(importlib.import_module, "aiomqtt")
         self._client: Any = None
         self._listening: asyncio.Task[None] | None = None
-        # What the state topic last said, or None
+        # What the state topic last said, and whether it has said anything since the last publish
         self._said: bool | float | None = None
+        self._news = asyncio.Event()
         self.where = f"{self.options.host.strip()}:{self.options.port}"
         await self._connect(SetupError)
 
@@ -94,6 +100,10 @@ class MqttPublisher(Output):
         except aiomqtt.MqttError as problem:
             raise error(f"The MQTT broker at {self.where} didn't answer: {problem}") from None
         self._client = client
+        # What was said before the connection was lost isn't known to be so now: a retained state
+        # comes again with the subscription
+        self._said = None
+        self._news.clear()
         if self.options.state_topic:
             try:
                 await client.subscribe(self.options.state_topic, qos=self.options.qos)
@@ -114,6 +124,7 @@ class MqttPublisher(Output):
                     self.log.debug("The state topic said %r, which isn't a state", text[:100])
                 else:
                     self._said = said
+                    self._news.set()
         except aiomqtt.MqttError as problem:
             # Connected again at the next publish or check
             self.log.warning("Lost the MQTT broker at %s: %s", self.where, problem)
@@ -141,6 +152,8 @@ class MqttPublisher(Output):
             if self._client is None:
                 await self._connect(ModuleError)
             try:
+                # What the state topic says from here on is the answer to this
+                self._news.clear()
                 await self._client.deliver(
                     self.options.topic, payload, qos=self.options.qos, retain=self.options.retain, timeout=TIMEOUT
                 )
@@ -162,6 +175,14 @@ class MqttPublisher(Output):
             return None
         if self._client is None:
             await self._connect(ModuleError)
+        if not self._news.is_set():
+            # Published, and the device hasn't said yet what it did: what it said before is about
+            # before. Not known, if it doesn't say in a moment; a later look settles it.
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(ANSWER_WAIT):
+                    await self._news.wait()
+            if not self._news.is_set():
+                return None
         return self._said
 
     async def teardown(self) -> None:

@@ -3,7 +3,9 @@
 They run on the daemon's loop (python-kasa is asyncio): no thread or server per device.
 """
 
+import asyncio
 import contextlib
+import importlib
 import time
 from typing import Any
 
@@ -50,6 +52,8 @@ class KasaOutlets(Output):
     OUTLETS = 1
 
     async def setup(self) -> None:
+        # Imported in a thread: python-kasa takes over a second on a Pi, and the loop is everyone's
+        await asyncio.to_thread(importlib.import_module, "kasa")
         from kasa import AuthenticationError, Credentials, Discover, KasaException
 
         host = self.options.host.strip()
@@ -58,7 +62,12 @@ class KasaOutlets(Output):
             device = await Discover.discover_single(host, credentials=credentials, timeout=TIMEOUT)
             if device is None:
                 raise SetupError(f"No Kasa device answers at {host}")
-            await device.update()
+            try:
+                await device.update()
+            except BaseException:
+                # Found, and then it failed: its connection is closed, not left to be collected
+                await _disconnect(device)
+                raise
         except AuthenticationError:
             raise SetupError(
                 f"The Kasa device at {host} didn't take the login: check the TP-Link account and its password"
