@@ -451,10 +451,13 @@ class OutputRunner(Runner):
         self._closing = True
         self.stopped_at = asyncio.get_running_loop().time()
         if keep:
-            # As they are now, with their timers' ends: the timers themselves end with this runner
-            self.kept = Resume(
-                {number: replace(channel, timer=None) for number, channel in self.channels.items()}, self.stopped_at
-            )
+            # As they are once a switch under way has finished, with their timers' ends: the timers
+            # themselves end with this runner
+            async with self._lock:
+                self.kept = Resume(
+                    {number: replace(channel, timer=None) for number, channel in self.channels.items()},
+                    self.stopped_at,
+                )
         if not keep and not self._stopped and self._ready:
             async with self._lock:
                 for channel in self.channels.values():

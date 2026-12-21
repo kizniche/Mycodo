@@ -18,7 +18,8 @@ class Measurement(TypedDict, total=False):
     # False for a measurement that isn't recorded unless the user turns it on
     enabled: bool
     # True for one stored only when it changes (a switch): it holds until the next value, so it's read
-    # from its last point, however old, rather than taken as missing
+    # from its last point, however old, rather than taken as missing. For a state in bool or percent:
+    # a negative value says it isn't known from then.
     on_change: bool
 
 

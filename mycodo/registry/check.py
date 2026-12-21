@@ -13,6 +13,8 @@ MODULE_ID = re.compile("[a-z0-9][a-z0-9_]*")
 METHOD_NAME = re.compile("[a-z][a-z0-9_]*")
 INTERFACES = {"i2c", "spi", "uart", "gpio", "1wire", "bluetooth", "network", "usb", "none"}
 CHANNEL_TYPES = {"on_off", "pwm", "amount"}
+# Units of a measurement stored only when it changes: never negative, so -1 can say "not known"
+ON_CHANGE_UNITS = {"bool", "percent"}
 ACTION_PARENTS = {"function", "input"}
 
 _COMMON = {
@@ -213,4 +215,7 @@ def _check_measurements(
         for flag in ("enabled", "on_change"):
             if flag in measurement and not isinstance(measurement[flag], bool):
                 problems.append(Problem(where, f"{flag} is True or False"))
+        if measurement.get("on_change") is True and measurement.get("unit") not in ON_CHANGE_UNITS:
+            # A negative value of one stored when it changes says it isn't known from then
+            problems.append(Problem(where, "on_change is for a state, in bool or percent, which is never negative"))
     return problems

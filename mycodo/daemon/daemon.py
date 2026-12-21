@@ -319,7 +319,8 @@ class Daemon:
                 isinstance(runner, OutputRunner)
                 and changed is not None
                 and changed.enabled
-                and not runner.stuck
+                # Not "not stuck": a switch under way is waited for by stop(keep=True), and a call that
+                # doesn't return ends at its time limit, or leaves the runner not stopped and not resumed
                 and runner.drives_same(changed)
             )
             resume = None

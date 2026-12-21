@@ -719,6 +719,27 @@ async def test_an_output_started_again_while_the_daemon_runs_carries_on_as_it_wa
     assert state_of(daemon, tank, 1).by == "its timer"
 
 
+async def test_a_switch_under_way_when_the_settings_are_saved_is_carried_on(daemon, devices, valves):
+    tank = add(devices)
+    await daemon.start()
+    await running(daemon, tank)
+    inlet = tank.channels[0]
+    # A slow module: the switch is part way through when the settings are saved
+    valves.delay = 0.4
+    try:
+        switching = asyncio.create_task(daemon.switch(inlet.id, "on", by="the function Fill"))
+        await asyncio.sleep(0.1)
+        devices.update(tank.id, options={"address": "2"})
+        await daemon.reload(tank.id)
+        assert (await switching).state == "on"
+    finally:
+        valves.delay = 0
+    await running(daemon, tank)
+    # What the switch did is what's carried on: on, and never told off
+    assert state_of(daemon, tank).state == "on" and state_of(daemon, tank).by == "the function Fill"
+    assert [call[1] for call in sets(valves, 0)][1:] == ["on", "on"]
+
+
 async def test_an_output_that_drives_other_hardware_now_stops_and_starts_as_set(daemon, devices, valves, monkeypatch):
     from mycodo.daemon import outputs
 
