@@ -268,9 +268,9 @@ async def test_a_measurement_that_fails_is_an_error_until_one_works(make, store,
     runner.cls.fail_measure = OSError("I2C bus error")
     runner.start()
     await eventually(lambda: runner.status.errors >= 2)
-    assert (runner.status.state, runner.status.message) == (ERROR, "OSError: I2C bus error")
+    assert runner.status.state == ERROR and runner.status.message.startswith("OSError: I2C bus error")
     runner.cls.fail_measure = ModuleError("The probe is dry")
-    await eventually(lambda: runner.status.message == "The probe is dry")
+    await eventually(lambda: runner.status.message.startswith("The probe is dry"))
     runner.cls.fail_measure = None
     await eventually(lambda: runner.status.state == RUNNING)
     errors = runner.status.errors
@@ -279,6 +279,65 @@ async def test_a_measurement_that_fails_is_an_error_until_one_works(make, store,
     assert "Probe: OSError: I2C bus error" in caplog.text
     await runner.stop()
     assert len(await values_of(store, writer, runner.device, 1)) >= 2
+
+
+async def test_a_sensor_that_keeps_failing_is_set_up_again_with_longer_waits(make, monkeypatch):
+    from mycodo.daemon import runner as runner_module
+
+    # The most it waits, for a period of 0.05 s: twice that
+    monkeypatch.setattr(runner_module, "SET_UP_AGAIN_MOST", 0.1)
+    runner = make()
+    runner.cls.calls.clear()
+    runner.cls.fail_measure = OSError("I2C bus error")
+    said = []
+    runner._on_change = lambda device_id, status: said.append(status.message)
+    runner.start()
+    await eventually(lambda: runner.cls.calls.count("teardown") >= 3)
+    # Three failed reads, then its hardware is let go of and it's set up from the beginning
+    assert runner.cls.calls[:10] == ["setup", *["measure"] * 3, "teardown"] * 2
+    again = [message for message in said if "set up again" in message]
+    assert again[0] == ("OSError: I2C bus error (failed 3 times in a row: it's set up again, next try in 1 s)")
+    # Failing goes on for as long as it takes: the wait has a most, and grows without overflowing
+    runner._starts_over = 100_000
+    await eventually(lambda: runner._starts_over > 100_001)
+    # It works: running, and three failures are needed again
+    runner.cls.fail_measure = None
+    await eventually(lambda: runner.status.state == RUNNING)
+    assert runner._starts_over == runner._failed_reads == 0
+    await runner.stop()
+
+
+async def test_a_measurement_that_works_ends_a_long_wait(make):
+    runner = make()
+    runner.cls.fail_measure = OSError("unplugged")
+    runner.start()
+    await eventually(lambda: runner.status.errors >= 1)
+    # As after many failures in a row: the next try is minutes away
+    runner._starts_over = 20
+    await eventually(lambda: "10 min" in runner.status.message)
+    runner.cls.fail_measure = None
+    # Plugged in again, and "Measure now": the reads go on from there
+    await runner.measure_now()
+    measured = runner.cls.calls.count("measure")
+    await eventually(lambda: runner.cls.calls.count("measure") >= measured + 2)
+    assert runner.status.state == RUNNING
+    await runner.stop()
+
+
+async def test_a_module_isnt_set_up_again_under_a_call_that_hangs(make):
+    runner = make(measure_timeout=0.03)
+    runner.cls.calls.clear()
+    runner.cls.block = threading.Event()
+    runner.start()
+    await eventually(lambda: runner.status.errors >= 6)
+    instance = runner._instance
+    assert instance is not None and runner.cls.calls == ["setup", "measure"]
+    # It returned after all: the same module goes on
+    runner.cls.block.set()
+    runner.cls.block = None
+    await eventually(lambda: runner.status.state == RUNNING)
+    assert runner._instance is instance
+    await runner.stop()
 
 
 @pytest.mark.parametrize("returns", [21.5, [21.5], "21.5"])

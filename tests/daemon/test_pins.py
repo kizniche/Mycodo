@@ -111,7 +111,9 @@ async def test_the_daemon_runs_a_module_on_its_pin_and_says_who_has_which(
         refused = second if running is first else first
         # One of the two has the pin, and the other says who
         assert states[refused.id].state == "error"
-        assert states[refused.id].message == f"GPIO17 is used by {running.name}: one device has a pin at a time"
+        assert states[refused.id].message.startswith(
+            f"GPIO17 is used by {running.name}: one device has a pin at a time"
+        )
         line = chips.requests[0][3]
         line.played = [(True, 1_000_000_000, 1), (False, 1_500_000_000, 2), (True, 2_000_000_000, 3)]
         await eventually(lambda: daemon.status_of(running.id).last_values == {0: 2.0})
@@ -142,3 +144,55 @@ async def test_the_daemon_runs_a_module_on_its_pin_and_says_who_has_which(
     # Stopped: nothing is held
     assert all(request[3].closed for request in chips.requests)
     assert [state.holder for state in pins.states() if state.holder] == []
+
+
+# Takes its pin, then finds its sensor isn't there. It closes nothing itself, as most modules don't.
+FUSSY = """
+from mycodo.module import Input, SetupError
+
+MODULE = {
+    "kind": "input",
+    "id": "fussy",
+    "name": "Fussy",
+    "period": 0.05,
+    "measurements": [{"channel": 0, "kind": "frequency", "unit": "hertz"}],
+    "options": [{"id": "pin", "type": "gpio_pin", "label": "Pin", "required": True}],
+}
+
+
+class Fussy(Input):
+    there = False
+    broken = False
+
+    def setup(self):
+        self.pin = self.bus.input_pin()
+        if not Fussy.there:
+            raise SetupError("Nothing answers")
+
+    def measure(self):
+        if Fussy.broken:
+            raise OSError("lost its way")
+        return {0: float(self.pin.read())}
+"""
+
+
+async def test_a_module_that_starts_again_gets_its_pin_again(
+    database, registry, store, devices, write_module, pins, tmp_path
+):
+    fussy = registry.add_file(write_module(FUSSY, "fussy.py")).cls
+    daemon = Daemon(database, registry, store, pending_file=tmp_path / "pending.jsonl", write_interval=0.02, pins=pins)
+    device = devices.update(devices.add("input", "fussy", options={"pin": "GPIO17"}).id, enabled=True)
+    await daemon.start()
+    try:
+        # What's wrong is what's said each time, not that the device has the pin already
+        await eventually(lambda: daemon.status_of(device.id).errors >= 3)
+        assert daemon.status_of(device.id).message.startswith("Nothing answers")
+        fussy.there = True
+        await eventually(lambda: daemon.status_of(device.id).state == "running")
+        # Reads that fail in a row: set up again, with its pin
+        fussy.broken = True
+        await eventually(lambda: "set up again" in daemon.status_of(device.id).message)
+        fussy.broken = False
+        await eventually(lambda: daemon.status_of(device.id).state == "running")
+    finally:
+        await daemon.stop()

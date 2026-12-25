@@ -21,7 +21,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from mycodo.daemon.context import DeviceContext
-from mycodo.daemon.runner import RETRY_INTERVAL, RUNNING, SETUP_TIMEOUT, STOP_TIMEOUT, Runner, Status, reason
+from mycodo.daemon.runner import RETRY_INTERVAL, RUNNING, SETUP_TIMEOUT, STOP_TIMEOUT, Runner, Status, in_words, reason
 from mycodo.module import ModuleError, Output
 from mycodo.registry import LoadedModule
 from mycodo.services import DeviceInfo
@@ -257,7 +257,7 @@ class OutputRunner(Runner):
                 self._context.log.warning(
                     "Started again %s after it stopped, which is too long to carry on as it was: each "
                     "channel starts as it's set to start",
-                    _seconds(gone),
+                    in_words(gone),
                 )
                 resume = None
         for channel in self.channels.values():
@@ -533,7 +533,7 @@ class OutputRunner(Runner):
         if turning_on:
             shortest = settings.get("min_off") or 0.0
             if not force and channel.off_at is not None and (wait := channel.off_at + shortest - now) > 0:
-                raise Refused(f"{channel.label} stays off for another {_seconds(wait)}: its shortest time off")
+                raise Refused(f"{channel.label} stays off for another {in_words(wait)}: its shortest time off")
             if self._blocked is not None and (why := self._blocked(channel)):
                 raise Refused(why)
             # From now: a channel it's never on together with that's asked on meanwhile sees it
@@ -700,7 +700,7 @@ class OutputRunner(Runner):
         self._context.record(channel.measurement_id, channel.value(), at)
 
     def _say(self, channel: ChannelState, duration: float | None, by: str) -> None:
-        for_how_long = f" for {_seconds(duration)}" if duration is not None else ""
+        for_how_long = f" for {in_words(duration)}" if duration is not None else ""
         self._context.log.info("%s%s%s, by %s", _in_log(channel), _shown(channel), for_how_long, by or ASKED)
 
     def _tell(self, channel: ChannelState) -> None:
@@ -723,15 +723,3 @@ def _shown(channel: ChannelState) -> str:
 
 def _reported(said: bool | float) -> str:
     return (ON if said else OFF) if isinstance(said, bool) else f"{said:g}"
-
-
-def _seconds(seconds: float) -> str:
-    """A time as a line says it: 45 s, 3 min 20 s, 2 h 5 min."""
-    whole = max(1, math.ceil(seconds))
-    if whole < 60:
-        return f"{whole} s"
-    if whole < 3600:
-        minutes, rest = divmod(whole, 60)
-        return f"{minutes} min {rest} s" if rest else f"{minutes} min"
-    hours, rest = divmod(whole, 3600)
-    return f"{hours} h {rest // 60} min" if rest >= 60 else f"{hours} h"

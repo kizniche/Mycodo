@@ -18,8 +18,8 @@ from mycodo.boards import BoardError, choose
 from mycodo.config import Config
 from mycodo.daemon.context import DeviceContext, DeviceOutputs
 from mycodo.daemon.devicelog import DEVICE_LOGGER, DeviceLog, Line
-from mycodo.daemon.outputs import UNKNOWN, ChannelState, OutputRunner, Resume, _seconds
-from mycodo.daemon.runner import ERROR, STOP_TIMEOUT, STOPPED, InputRunner, Runner, Status, reason
+from mycodo.daemon.outputs import UNKNOWN, ChannelState, OutputRunner, Resume
+from mycodo.daemon.runner import ERROR, STOP_TIMEOUT, STOPPED, InputRunner, Runner, Status, in_words, reason
 from mycodo.db import Database, DeviceKind, current_revision, head_revision, upgrade
 from mycodo.hardware.gpio import Pins
 from mycodo.hardware.i2c import Buses
@@ -434,7 +434,7 @@ class Daemon:
             )
             if other.off_at is not None and (left := other.off_at + wait - now) > 0:
                 return (
-                    f"{channel.label} isn't switched on for another {_seconds(left)}: {other.label} went off "
+                    f"{channel.label} isn't switched on for another {in_words(left)}: {other.label} went off "
                     "only just, and they're never on together"
                 )
         return None

@@ -12,6 +12,7 @@ device runs) never keeps another device waiting.
 """
 
 import asyncio
+import contextlib
 import inspect
 import math
 from collections.abc import Callable, Mapping
@@ -32,6 +33,10 @@ TEARDOWN_TIMEOUT = 10.0
 STOP_TIMEOUT = 10.0
 # Seconds before a listening Input that failed is started again
 RETRY_INTERVAL = 15.0
+# Failed reads in a row before an Input is set up again, and the most seconds it then waits before
+# the next try, as the waits grow (a period longer than this is waited)
+SET_UP_AGAIN_AFTER = 3
+SET_UP_AGAIN_MOST = 600.0
 
 STARTING, RUNNING, ERROR, STOPPED = "starting", "running", "error", "stopped"
 
@@ -174,6 +179,10 @@ class Runner:
                 if self.stuck:
                     self._late_setup = self._thread
                 raise
+            except Exception:
+                # What it took before it failed is free for the next try
+                self._let_go()
+                raise
             self._ready = True
         return self._instance
 
@@ -194,6 +203,13 @@ class Runner:
             self._ready = True
         else:
             self._context.log.error("setup() failed after its time was over: %s", reason(error))
+            self._let_go()
+
+    def _let_go(self) -> None:
+        """Free the pins and buses the module took and didn't let go of itself: it asks for them again
+        when it's set up again. A pin stays at the level it has. Not under a call that's still running."""
+        if not self.stuck:
+            self._context.bus.close()
 
     async def _tear_down(self) -> None:
         """Let the module release what its setup() opened, if it got that far."""
@@ -206,6 +222,7 @@ class Runner:
             except Exception as error:
                 self._context.log.warning("teardown() failed: %s", reason(error))
         self._ready = False
+        self._let_go()
 
     async def _call(self, method: Callable[..., Any], timeout: float | None, *given: Any) -> Any:
         """Call a module's method with what it's given: on the loop when it's async, in a thread when it isn't."""
@@ -285,6 +302,10 @@ class InputRunner(Runner):
         # A measurement can take as long as the usual limit, or the period when that's longer
         self._measure_timeout = measure_timeout or max(MEASURE_TIMEOUT, self._period)
         self._retry_interval = retry_interval
+        # Failed reads in a row, how many times in a row it was set up again for them, whether it's
+        # waiting longer than a period for the next try, and what's set when a measurement works
+        self._failed_reads = self._starts_over = 0
+        self._paused, self._worked = False, asyncio.Event()
         # A measurement that was asked for and is running now
         self._asked: asyncio.Task[dict[int, float]] | None = None
 
@@ -325,6 +346,15 @@ class InputRunner(Runner):
         loop = asyncio.get_running_loop()
         due = loop.time() + (self.device.start_offset or 0.0)
         while not self._stopped:
+            if self._paused:
+                # Waiting longer after failures: a measurement that's asked for meanwhile and works
+                # ends the pause, and the next one is a period after it
+                with contextlib.suppress(TimeoutError):
+                    async with asyncio.timeout(max(0.0, due - loop.time())):
+                        await self._worked.wait()
+                self._paused = False
+                if self._worked.is_set():
+                    due = loop.time() + self._period
             await asyncio.sleep(max(0.0, due - loop.time()))
             async with self._lock:
                 if self._stopped:
@@ -333,11 +363,31 @@ class InputRunner(Runner):
                     await self._measure()
                 except Exception as error:
                     self._failed(error)
+                    self._failed_reads += 1
+                    # Not while a call of the module still hasn't returned: it's in the middle of something
+                    if self._failed_reads >= SET_UP_AGAIN_AFTER and not self.stuck:
+                        due += await self._start_over(error) - self._period
             # On the clock, not after the measurement: a slow sensor doesn't shift the times.
             # Periods missed while a call ran long are skipped, not caught up.
             due += self._period
             if due < loop.time():
                 due += self._period * ((loop.time() - due) // self._period + 1)
+
+    async def _start_over(self, error: Exception) -> float:
+        """After several failed reads in a row: let go of the sensor, to be set up from the beginning at
+        the next one. A sensor that lost its power came back with its power-on settings, and a period
+        later is no help with that. Returns the seconds until then: longer each time in a row."""
+        self._failed_reads = 0
+        wait = min(self._period * 2.0 ** min(self._starts_over, 20), max(self._period, SET_UP_AGAIN_MOST))
+        self._starts_over += 1
+        await self._tear_down()
+        self._instance = None
+        self._worked.clear()
+        self._paused = wait > self._period
+        said = f"failed {SET_UP_AGAIN_AFTER} times in a row: it's set up again, next try in {in_words(wait)}"
+        self._context.log.warning("%s", said[0].upper() + said[1:])
+        self._set(ERROR, f"{reason(error)} ({said})")
+        return wait
 
     async def _measure(self) -> dict[int, float]:
         instance = await self._set_up()
@@ -352,6 +402,8 @@ class InputRunner(Runner):
         self.status.last_measured_at = datetime.now(UTC)
         numbers = {channel: _number(value) for channel, value in values.items()}
         self.status.last_values = {channel: number for channel, number in numbers.items() if number is not None}
+        self._failed_reads = self._starts_over = 0
+        self._worked.set()
         self._running()
         return self.status.last_values
 
@@ -386,6 +438,18 @@ def _number(value: Any) -> float | None:
     except (TypeError, ValueError, ArithmeticError):
         return None
     return number if math.isfinite(number) else None
+
+
+def in_words(seconds: float) -> str:
+    """A time as a line says it: 45 s, 3 min 20 s, 2 h 5 min."""
+    whole = max(1, math.ceil(seconds))
+    if whole < 60:
+        return f"{whole} s"
+    if whole < 3600:
+        minutes, rest = divmod(whole, 60)
+        return f"{minutes} min {rest} s" if rest else f"{minutes} min"
+    hours, rest = divmod(whole, 3600)
+    return f"{hours} h {rest // 60} min" if rest >= 60 else f"{hours} h"
 
 
 def reason(error: BaseException) -> str:
