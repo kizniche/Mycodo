@@ -6,6 +6,25 @@
  - Mycodo 9 development starts from a new code layout on master; Mycodo 8 continues on the 8.x branch ([#1730](https://github.com/kizniche/Mycodo/pull/1730))
 
 
+## 8.20.4 (2026.12.25)
+
+### Bugfixes
+
+ - Fix log downloads and camera streams needing only a login: they need the View Logs and View Camera permissions ([#1745](https://github.com/kizniche/Mycodo/pull/1745))
+ - Fix the API's log tail not checking the View Logs permission: it needs it as well as Edit Controllers ([#1745](https://github.com/kizniche/Mycodo/pull/1745))
+ - Fix a notes import being able to name files outside the note attachments, which a notes export then included and deleting the note removed ([#1745](https://github.com/kizniche/Mycodo/pull/1745))
+ - Fix users without the Edit Users permission being able to replace or read every user account with a settings export or import, a backup download or restore, or by deleting the settings database: these need Edit Users as well, which only the Admin role has by default. This includes the API's settings export ([#1745](https://github.com/kizniche/Mycodo/pull/1745))
+ - Fix users without the Edit Users permission being able to change the mail server that password reset codes are sent through, and the Custom Layout, which can run code: these need Edit Users as well ([#1745](https://github.com/kizniche/Mycodo/pull/1745))
+ - Fix a notes import with a damaged row stopping after some of its notes were saved: the file is checked first ([#1745](https://github.com/kizniche/Mycodo/pull/1745))
+ - Fix a notes export failing when an attachment's file is missing: the file is left out, with a message ([#1745](https://github.com/kizniche/Mycodo/pull/1745))
+ - Fix two notes exports in the same second being able to break each other ([#1745](https://github.com/kizniche/Mycodo/pull/1745))
+ - Fix three built-in unit conversions: hours to days gave wrong values, and Kelvin to Fahrenheit and GB to MB failed ([#1735](https://github.com/kizniche/Mycodo/pull/1735))
+
+### Miscellaneous
+
+ - Update Python packages ([#1743](https://github.com/kizniche/Mycodo/pull/1743))
+
+
 ## 8.20.3 (2026.12.17)
 
 ### Bugfixes
