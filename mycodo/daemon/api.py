@@ -72,7 +72,7 @@ def create_app(daemon: Daemon) -> Starlette:
 
     async def channels(request: Request) -> Response:
         """Every running Output's channels: what each is set to, since when, by what."""
-        return JSONResponse({"channels": [channel.as_dict() for channel in daemon.channel_states()]})
+        return JSONResponse({"channels": [daemon.describe(channel) for channel in daemon.channel_states()]})
 
     async def _asked(request: Request) -> dict[str, Any] | Response:
         try:
@@ -94,7 +94,7 @@ def create_app(daemon: Daemon) -> Starlette:
             return _error(400, str(error))
         except Exception as error:
             return _error(502, reason(error))
-        return JSONResponse(channel.as_dict())
+        return JSONResponse(daemon.describe(channel))
 
     async def switch(request: Request) -> Response:
         asked = await _asked(request)
@@ -117,6 +117,29 @@ def create_app(daemon: Daemon) -> Starlette:
         return await _done(
             daemon.hold(request.path_params["channel_id"], asked.get("hold"), by=str(asked.get("by", ""))[:200])
         )
+
+    async def override(request: Request) -> Response:
+        """Switch a channel over what the Functions want, for a time or until it's given back."""
+        asked = await _asked(request)
+        if isinstance(asked, Response):
+            return asked
+        despite = asked.get("despite")
+        return await _done(
+            daemon.override(
+                request.path_params["channel_id"],
+                state=asked.get("state"),
+                amount=asked.get("amount"),
+                duration=asked.get("duration"),
+                by=str(asked.get("by", ""))[:200],
+                despite=[str(one) for one in despite] if isinstance(despite, list) else (),
+            )
+        )
+
+    async def give_back(request: Request) -> Response:
+        return await _done(daemon.give_back(request.path_params["channel_id"]))
+
+    async def allow(request: Request) -> Response:
+        return await _done(daemon.allow(request.path_params["channel_id"]))
 
     async def pins(request: Request) -> Response:
         """The system's pins, each with who has it now."""
@@ -162,6 +185,9 @@ def create_app(daemon: Daemon) -> Starlette:
             Route("/channels", channels),
             Route("/channels/{channel_id}/set", switch, methods=["POST"]),
             Route("/channels/{channel_id}/hold", hold, methods=["POST"]),
+            Route("/channels/{channel_id}/override", override, methods=["POST"]),
+            Route("/channels/{channel_id}/override", give_back, methods=["DELETE"]),
+            Route("/channels/{channel_id}/allow", allow, methods=["POST"]),
             Route("/events", events),
         ]
     )

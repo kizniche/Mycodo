@@ -165,6 +165,14 @@
       window.htmx.trigger(part, "refresh");
     });
   }
+  // An answer that was on its way when someone began to use the part isn't drawn either
+  document.addEventListener("htmx:before:swap", function (event) {
+    var part = event.detail && event.detail.ctx && event.detail.ctx.sourceElement;
+    if (!part || !part.matches || !part.matches("[data-every][hx-get], [data-device][hx-get]") || !inUse(part)) { return; }
+    event.preventDefault();
+    held[part.getAttribute("hx-get")] = true;
+    part.setAttribute("data-behind", "");
+  });
   function askHeld() {
     Object.keys(held).forEach(function (address) {
       var waiting = false;

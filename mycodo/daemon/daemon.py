@@ -8,7 +8,7 @@ listens what's happening: new values, and devices starting, failing and stopping
 import asyncio
 import contextlib
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
@@ -21,8 +21,9 @@ from mycodo.boards import BoardError, choose
 from mycodo.config import Config
 from mycodo.daemon.context import DeviceContext, DeviceOutputs, SavedState
 from mycodo.daemon.devicelog import DEVICE_LOGGER, DeviceLog, Line
-from mycodo.daemon.outputs import UNKNOWN, ChannelState, OutputRunner, Refused, Resume
-from mycodo.daemon.runner import ERROR, STOP_TIMEOUT, STOPPED, InputRunner, Runner, Status, in_words, reason
+from mycodo.daemon.outputs import OFF, ON, UNKNOWN, ChannelState, OutputRunner, Refused, Resume, check_duration
+from mycodo.daemon.runner import ERROR, RUNNING, STOP_TIMEOUT, STOPPED, InputRunner, Runner, Status, in_words, reason
+from mycodo.daemon.sharing import Sharing
 from mycodo.db import Database, DeviceKind, current_revision, head_revision, upgrade
 from mycodo.hardware.gpio import Pins
 from mycodo.hardware.i2c import Answers, Buses, ask
@@ -129,6 +130,8 @@ class Daemon:
         self._partners: dict[str, list[_Partner]] = {}
         # Outputs that were stopped while the daemon runs: their channels are at what they were left at
         self._left: dict[str, OutputRunner] = {}
+        # What each Output's channels should be at, from all that want something of them
+        self.sharing = Sharing(self._running_channel, self._publish_channel)
         self._stopped = False
         self._streams_ended = False
         # Each device's newest log lines, for its page
@@ -272,6 +275,7 @@ class Daemon:
             task.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)
         self._tasks = []
+        await self.sharing.stop()
         runners, self._runners = self._runners, {}
         held, self._held, self._holding = self._held, {}, frozenset()
         results = await asyncio.gather(*(runner.stop() for runner in runners.values()), return_exceptions=True)
@@ -378,6 +382,8 @@ class Daemon:
                     self._stuck[device_id] = runner
                 elif keep and isinstance(runner, OutputRunner):
                     resume = runner.kept
+                if resume is None:
+                    self.sharing.left(device_id)
                 self._not_known_from_now(runner, held)
                 if isinstance(runner, OutputRunner):
                     self._left[device_id] = runner
@@ -396,6 +402,7 @@ class Daemon:
                 device = await self._in_database(lambda: self.devices.get(device_id, secrets=True))
             except NotFound:
                 self._left.pop(device_id, None)
+                self.sharing.forget(device_id)
                 for measurement_id in self._measurements.pop(device_id, ()):
                     self.writer.forget(measurement_id)
                     self._on_change.pop(measurement_id, None)
@@ -430,15 +437,67 @@ class Daemon:
         duration: float | None = None,
         by: str = "",
     ) -> ChannelState:
-        """Set an Output's channel. Raises LookupError when its Output isn't running, and what
+        """Set an Output's channel, by hand or for an Input. Raises LookupError when its Output isn't
+        running, Refused when a Function controls it (then ``override()`` does it), and what
         OutputRunner.switch() raises."""
         runner, number = self._channel(channel_id)
-        return await runner.switch(number, state, amount, duration, by)
+        if name := self.sharing.controlled_by(channel_id):
+            label = runner.channels[number].label
+            raise Refused(f"{label} is controlled by {name}: a manual override switches it, for as long as you say")
+        on, wanted = runner.wanted(number, state, amount)
+        taken = self.sharing.taken(channel_id, on, wanted, by, duration)
+        return await runner.switch(number, state, amount, duration, by, taken=taken)
 
     async def hold(self, channel_id: str, hold: str | None, by: str = "") -> ChannelState:
-        """Keep a channel off or on until it's released (None)."""
+        """Keep a channel off or on until it's released (None). One that a Function controls isn't held
+        on: that's a manual override."""
         runner, number = self._channel(channel_id)
-        return await runner.hold(number, hold, by)
+        name = self.sharing.controlled_by(channel_id)
+        if hold == ON and name:
+            label = runner.channels[number].label
+            raise Refused(f"{label} is controlled by {name}: a manual override keeps it on, for as long as you say")
+        taken = None
+        if hold in (ON, OFF) and not name:
+            on, wanted = runner.wanted(number, hold, None)
+            taken = self.sharing.taken(channel_id, on, wanted, by)
+        return await runner.hold(number, hold, by, taken=taken)
+
+    async def override(
+        self,
+        channel_id: str,
+        state: str | None = None,
+        amount: float | None = None,
+        duration: float | None = None,
+        by: str = "",
+        despite: Iterable[str] = (),
+    ) -> ChannelState:
+        """Switch a channel over what the Functions want, for some seconds or until it's given back. What
+        can't be done yet is done as soon as it can be: the channel says what it waits for.
+
+        :param despite: the Functions that keep it off, which the user was told about and doesn't mind
+        """
+        runner, number = self._channel(channel_id)
+        on, wanted = runner.wanted(number, state, amount)
+        if duration is not None:
+            check_duration(duration)
+        await self.sharing.take_over(channel_id, on, wanted, by, duration, despite)
+        return runner.channels[number]
+
+    async def give_back(self, channel_id: str) -> ChannelState:
+        """End a manual override."""
+        runner, number = self._channel(channel_id)
+        await self.sharing.give_back(channel_id)
+        return runner.channels[number]
+
+    async def allow(self, channel_id: str) -> ChannelState:
+        """Let a channel go on again that's off since its longest time on."""
+        runner, number = self._channel(channel_id)
+        await self.sharing.allow(channel_id)
+        return runner.channels[number]
+
+    def describe(self, channel: ChannelState) -> dict[str, Any]:
+        """A channel as plain values: what it's at, and who wants what of it."""
+        return channel.as_dict() | {"wanted": self.sharing.describe(channel.id)}
 
     def channel_states(self) -> list[ChannelState]:
         """Every running Output's channels, as they are now."""
@@ -450,12 +509,18 @@ class Daemon:
         ]
 
     def _channel(self, channel_id: str) -> tuple[OutputRunner, int]:
+        found = self._running_channel(channel_id)
+        if found is None:
+            raise LookupError("There's no such channel of an Output that's running")
+        return found
+
+    def _running_channel(self, channel_id: str) -> tuple[OutputRunner, int] | None:
         for runner in self._runners.values():
             if isinstance(runner, OutputRunner):
                 for channel in runner.channels.values():
                     if channel.id == channel_id:
                         return runner, channel.number
-        raise LookupError("There's no such channel of an Output that's running")
+        return None
 
     def _channel_state(self, channel_id: str) -> str | float | None:
         """What a channel is at, as a module asks: "on", "off", a duty cycle, or None."""
@@ -498,6 +563,7 @@ class Daemon:
                     f"{channel.label} isn't switched on for another {in_words(left)}: {partner.label} went off "
                     "only just, and they're never on together",
                     passes=True,
+                    wait=left,
                 )
         return None
 
@@ -619,13 +685,16 @@ class Daemon:
             return
         runner: Runner
         if device.kind == DeviceKind.OUTPUT:
+            self.sharing.restore(device.id, context.state)
             runner = OutputRunner(
                 module,
                 context,
                 on_change=self._publish_status,
-                on_channel=self._publish_channel,
+                on_channel=self._channel_changed,
                 blocked=self._blocked,
                 resume=resume,
+                starts_off=self.sharing.starts_off,
+                on_longest=self.sharing.ran_out,
                 stop_timeout=self._stop_timeout,
             )
         else:
@@ -641,6 +710,8 @@ class Daemon:
         device can read them, on the loop, where the database isn't asked."""
         for measurement in device.measurements:
             self._on_change[measurement.id] = measurement.on_change
+        if device.kind == DeviceKind.OUTPUT:
+            self.sharing.know(device)
 
     def _hold(self, device: DeviceInfo) -> None:
         """A running device: its measurements stored when they change hold their last value."""
@@ -718,9 +789,15 @@ class Daemon:
         if status.state == STOPPED and device_id in self._runners:
             return
         self._publish({"type": "status", "device": device_id} | status.as_dict())
+        if status.state == RUNNING:
+            self.sharing.running(device_id)
 
     def _publish_channel(self, channel: ChannelState) -> None:
-        self._publish({"type": "channel"} | channel.as_dict())
+        self._publish({"type": "channel"} | self.describe(channel))
+
+    def _channel_changed(self, channel: ChannelState) -> None:
+        self.sharing.changed(channel)
+        self._publish_channel(channel)
 
     async def _mark_outputs_not_known(self, listed: list[DeviceInfo]) -> None:
         """When the daemon ended without stopping: a point that says the channels it left on aren't

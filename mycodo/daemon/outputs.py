@@ -3,7 +3,8 @@
 An Output's module only switches hardware: ``set(channel, state, amount, duration)``. Everything
 else is done here, once, whatever the module:
 
-- What a channel is set to when its device starts and stops.
+- What a channel is set to when its device starts and stops. What it should be at in between, when
+  several want something of it, is decided in sharing.py.
 - "On for N seconds": a timer of its own per channel on the loop's clock, which never jumps. An off
   that fails when its time comes is tried again until it works.
 - Limits for whoever asks: a shortest time on, a shortest time off, a longest time on.
@@ -76,11 +77,16 @@ class Refused(ModuleError):
     never on together with is on, or may be.
 
     ``passes``: what's in the way can be over in a moment, with nobody switching anything.
+    ``wait``: the seconds until it is, where that's known.
     """
 
-    def __init__(self, message: str, passes: bool = False) -> None:
+    def __init__(self, message: str, passes: bool = False, wait: float | None = None) -> None:
         super().__init__(message)
-        self.passes = passes
+        self.passes, self.wait = passes, wait
+
+
+class NotRunning(ModuleError):
+    """The Output isn't set up, or is stopping: nothing can be switched."""
 
 
 @dataclass
@@ -149,6 +155,11 @@ class ChannelState:
             return True
         return None if self.on is None or self.unsure else False
 
+    @property
+    def off_waits(self) -> bool:
+        """On, and switched off already: only its shortest time on isn't over."""
+        return bool(self.on) and self.timer_by not in ("", TIMER, LONGEST)
+
     def value(self) -> float:
         """What's recorded: 1 or 0, the duty cycle, or the amount."""
         if self.state == "unknown":
@@ -179,6 +190,23 @@ class ChannelState:
 
 
 @dataclass(frozen=True)
+class Step:
+    """What a channel is switched to, for ``follow()``."""
+
+    on: bool
+    amount: float | None = None
+    # Seconds, then it goes off by itself
+    duration: float | None = None
+    by: str = ""
+    # Tried before, and it failed: what's wrong was said then
+    again: bool = False
+    # A hold ends with it
+    release: bool = False
+    # Called in the channel's turn, once it's done
+    done: Callable[[ChannelState], None] | None = None
+
+
+@dataclass(frozen=True)
 class Resume:
     """What an Output that's started again carries on from: its channels as they were, by number, and
     when the one before it stopped, by the loop's clock."""
@@ -198,6 +226,8 @@ class OutputRunner(Runner):
         on_channel: Callable[[ChannelState], None] | None = None,
         blocked: Callable[[ChannelState], Refused | None] | None = None,
         resume: "Resume | None" = None,
+        starts_off: Callable[[str], str | None] | None = None,
+        on_longest: Callable[[str], None] | None = None,
         setup_timeout: float = SETUP_TIMEOUT,
         stop_timeout: float = STOP_TIMEOUT,
         retry_interval: float = RETRY_INTERVAL,
@@ -211,10 +241,14 @@ class OutputRunner(Runner):
             changed, what it drives didn't): its channels as they were a moment ago, which it
             carries on as, timers and holds too. Never when Mycodo starts: then every channel
             starts as it's set to start.
+        :param starts_off: says for a channel's ID what wants it off now, whatever it was at or is set
+            to start as, or None
+        :param on_longest: told a channel's ID when its longest time on is over
         """
         super().__init__(module, context, on_change, setup_timeout, stop_timeout)
         self._on_channel, self._blocked = on_channel, blocked
         self._resume = resume
+        self._starts_off, self._on_longest = starts_off, on_longest
         self._retry_interval, self._check_interval = retry_interval, check_interval
         self._closing = False
         # Channels that couldn't be set to what they stop as
@@ -324,6 +358,10 @@ class OutputRunner(Runner):
             # Nothing of a start that failed
             channel.hold, channel.hold_by = None, ""
             was = resume.channels.get(channel.number) if resume is not None else None
+            off_by = self._starts_off(channel.id) if self._starts_off is not None else None
+            if off_by is not None and was is not None and was.on:
+                # Something that wants it off came while it was started again
+                was = replace(was, until=datetime.now(UTC), timer_by=off_by, hold=None if was.hold == ON else was.hold)
             if was is not None and was.on is not None:
                 await self._carry_on(channel, was)
                 continue
@@ -345,7 +383,10 @@ class OutputRunner(Runner):
                     _in_log(channel),
                     held.get("by", "a user"),
                 )
-            wanted = channel.settings.get("startup", OFF)
+            if off_by is not None:
+                await self._switched(channel, False, self._amount_for(channel, False, None), None, off_by, force=True)
+                continue
+            wanted = channel.settings.get("default", OFF)
             if isinstance(wanted, int | float) and not isinstance(wanted, bool):
                 on, amount = wanted > 0, float(wanted)
             else:
@@ -353,48 +394,11 @@ class OutputRunner(Runner):
             try:
                 await self._switched(channel, on, self._amount_for(channel, on, amount), None, STARTUP, force=True)
             except Refused as error:
-                # Something it's never on together with is on already, or not known to be off: it starts off
+                # Something it's never on together with is on already, or not known to be off. When Mycodo
+                # starts, nothing is known until each Output has set its channels. Off now, so the other
+                # can know this one is, and on as soon as it can be (sharing.py).
                 self._context.log.warning("%s", error)
                 await self._switched(channel, False, self._amount_for(channel, False, None), None, STARTUP, force=True)
-                if error.passes:
-                    # When Mycodo starts, nothing is known until each Output has set its channels. Off
-                    # now, so the other can know this one is, and on as soon as it can be.
-                    going = asyncio.create_task(
-                        self._start_on(channel, amount, channel.timer_number), name=f"start-{channel.id}"
-                    )
-                    self._timed.add(going)
-                    going.add_done_callback(self._timed.discard)
-
-    async def _start_on(self, channel: ChannelState, amount: float | None, number: int) -> None:
-        """Switch on a channel that starts as on and couldn't yet, unless something else switches it first."""
-        failed = 0
-        while True:
-            await asyncio.sleep(min(START_AGAIN * 2.0 ** max(min(failed, 20) - 1, 0), OFF_AGAIN_MOST))
-            async with self._turns.turn(channel.number):
-                if number != channel.timer_number or channel.hold is not None or self._stopped or self._closing:
-                    return
-                if not self._ready:
-                    # Another channel couldn't be set, and the module is set up again: from the beginning
-                    return
-                try:
-                    await self._switched(
-                        channel,
-                        True,
-                        self._amount_for(channel, True, amount),
-                        None,
-                        STARTUP,
-                        force=True,
-                        again=failed > 0,
-                    )
-                except Refused as error:
-                    if error.passes:
-                        continue
-                    self._context.log.warning("%s", error)
-                except Exception:
-                    # Said where it failed, on the channel and in the log
-                    failed += 1
-                    continue
-                return
 
     async def _carry_on(self, channel: ChannelState, was: ChannelState) -> None:
         """A channel of an Output started again while the daemon runs: as it was, with the time left
@@ -438,6 +442,7 @@ class OutputRunner(Runner):
         duration: float | None = None,
         by: str = "",
         force: bool = False,
+        taken: Callable[[ChannelState], None] | None = None,
     ) -> ChannelState:
         """Set a channel: "on" or "off", a duty cycle for a PWM channel, optionally for some seconds.
 
@@ -447,8 +452,48 @@ class OutputRunner(Runner):
         :param by: what asked, for the record: "the user kyle", "the function Humidity PID"
         :param force: for a user's own hold and for starting and stopping: a hold and the shortest
             times don't keep it from being switched
+        :param taken: called in the channel's turn once it's done, or an off is taken: one that failed is
+            tried again until it works
         """
-        return await self._to_the_end(number, lambda: self._switch(number, state, amount, duration, by, force))
+        return await self._to_the_end(number, lambda: self._switch(number, state, amount, duration, by, force, taken))
+
+    async def follow(self, number: int, step: Callable[[ChannelState], Step | None]) -> ChannelState:
+        """Switch a channel to what ``step`` says once it's its turn, or leave it for None. Raises as
+        ``switch()`` does, and NotRunning when the Output isn't."""
+
+        async def do() -> ChannelState:
+            self._must_run()
+            channel = self._channel(number)
+            what = step(channel)
+            if what is None:
+                return channel
+            if what.release:
+                self._release(channel)
+            await self._switched(
+                channel,
+                what.on,
+                self._amount_for(channel, what.on, what.amount),
+                what.duration,
+                what.by,
+                force=what.release,
+                again=what.again,
+            )
+            if what.done is not None:
+                what.done(channel)
+            return channel
+
+        return await self._to_the_end(number, do)
+
+    def _must_run(self) -> None:
+        if self._stopped or self._closing:
+            raise NotRunning(f"{self.device.name} is stopping")
+        if not self._ready or self._instance is None:
+            why = f": {self.status.message}" if self.status.message else ""
+            raise NotRunning(f"{self.device.name} isn't running{why}")
+
+    def _release(self, channel: ChannelState) -> None:
+        channel.hold, channel.hold_by = None, ""
+        self._context.state.pop(HOLD_KEY + channel.id, None)
 
     async def _to_the_end(self, number: int, what: Callable[[], Awaitable[ChannelState]]) -> ChannelState:
         """Do something in a channel's turn. When whoever asked stops waiting, it isn't begun any more;
@@ -478,25 +523,37 @@ class OutputRunner(Runner):
             done.exception()
 
     async def _switch(
-        self, number: int, state: str | None, amount: float | None, duration: float | None, by: str, force: bool
+        self,
+        number: int,
+        state: str | None,
+        amount: float | None,
+        duration: float | None,
+        by: str,
+        force: bool,
+        taken: Callable[[ChannelState], None] | None,
     ) -> ChannelState:
-        if self._stopped or self._closing:
-            raise ModuleError(f"{self.device.name} is stopping")
-        if not self._ready or self._instance is None:
-            why = f": {self.status.message}" if self.status.message else ""
-            raise ModuleError(f"{self.device.name} isn't running{why}")
+        self._must_run()
         channel = self._channel(number)
         on, amount = self._wanted(channel, state, amount)
         if duration is not None:
-            if isinstance(duration, bool) or not isinstance(duration, int | float) or not math.isfinite(duration):
-                raise ModuleError("A time on is a number of seconds")
-            if duration <= 0 or not on:
+            check_duration(duration)
+            if not on:
                 raise ModuleError("A time is for switching on, and is more than 0 seconds")
-            if duration > LIMIT_MAX:
-                raise ModuleError(f"A time on is at most {LIMIT_MAX:g} seconds (a week)")
-        return await self._switched(channel, on, amount, duration, by, force)
+        try:
+            await self._switched(channel, on, amount, duration, by, force)
+        except Refused:
+            raise
+        except Exception:
+            if not on and taken is not None:
+                taken(channel)
+            raise
+        if taken is not None:
+            taken(channel)
+        return channel
 
-    async def hold(self, number: int, hold: str | None, by: str = "") -> ChannelState:
+    async def hold(
+        self, number: int, hold: str | None, by: str = "", taken: Callable[[ChannelState], None] | None = None
+    ) -> ChannelState:
         """Keep a channel off or on until it's released (None): nothing else switches it meanwhile.
 
         Holding off always works. Holding on keeps to the channel's limits, and its longest time on
@@ -534,6 +591,8 @@ class OutputRunner(Runner):
                     self._tell(channel)
                     raise
                 channel.hold, channel.hold_by = hold, by
+                if taken is not None:
+                    taken(channel)
                 saving = self._context.state.save(key, {"hold": hold, "by": by})
                 self._context.log.info("%sheld %s by %s", _in_log(channel), hold, by or ASKED)
             self._tell(channel)
@@ -679,6 +738,11 @@ class OutputRunner(Runner):
             return 0.0
         return amount if amount else channel.last_amount
 
+    def wanted(self, number: int, state: str | None, amount: float | None) -> tuple[bool, float | None]:
+        """Whether what's asked of a channel is on, and its duty cycle or amount. Raises ModuleError for
+        what makes no sense."""
+        return self._wanted(self._channel(number), state, amount)
+
     def _wanted(self, channel: ChannelState, state: str | None, amount: float | None) -> tuple[bool, float | None]:
         if state not in (None, ON, OFF):
             raise ModuleError('A channel is set "on" or "off"')
@@ -720,6 +784,8 @@ class OutputRunner(Runner):
 
         :param again: True for such a try: what's wrong was said the first time
         """
+        if by == LONGEST and not on and self._on_longest is not None:
+            self._on_longest(channel.id)
         tries = channel.overdue
         loop = asyncio.get_running_loop()
         now, settings = loop.time(), channel.settings
@@ -729,7 +795,9 @@ class OutputRunner(Runner):
         if turning_on:
             shortest = settings.get("min_off") or 0.0
             if not force and channel.off_at is not None and (wait := channel.off_at + shortest - now) > 0:
-                raise Refused(f"{channel.label} stays off for another {in_words(wait)}: its shortest time off")
+                raise Refused(
+                    f"{channel.label} stays off for another {in_words(wait)}: its shortest time off", wait=wait
+                )
             if self._blocked is not None and (why := self._blocked(channel)) is not None:
                 raise why
             # From now: a channel it's never on together with that's asked on meanwhile sees it
@@ -933,8 +1001,7 @@ class OutputRunner(Runner):
                 return
             if by == LONGEST and channel.hold == ON:
                 # A channel held on isn't held past its longest time on
-                channel.hold, channel.hold_by = None, ""
-                self._context.state.pop(HOLD_KEY + channel.id, None)
+                self._release(channel)
             try:
                 await self._switched(
                     channel,
@@ -992,6 +1059,16 @@ class OutputRunner(Runner):
     def _tell(self, channel: ChannelState) -> None:
         if self._on_channel is not None:
             self._on_channel(channel)
+
+
+def check_duration(duration: float) -> None:
+    """Raises ModuleError for a time that isn't one."""
+    if isinstance(duration, bool) or not isinstance(duration, int | float) or not math.isfinite(duration):
+        raise ModuleError("A time on is a number of seconds")
+    if duration <= 0:
+        raise ModuleError("A time is for switching on, and is more than 0 seconds")
+    if duration > LIMIT_MAX:
+        raise ModuleError(f"A time on is at most {LIMIT_MAX:g} seconds (a week)")
 
 
 def _in_log(channel: ChannelState) -> str:

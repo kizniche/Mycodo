@@ -114,6 +114,16 @@ class Daemon:
     async def hold(self, channel_id, hold, by=""):
         return self._channel_change("held", channel_id, hold=hold, by=by)
 
+    async def override(self, channel_id, state=None, amount=None, duration=None, by="", despite=()):
+        asked = {"state": state, "amount": amount, "duration": duration, "by": by, "despite": list(despite)}
+        return self._channel_change("overridden", channel_id, **asked)
+
+    async def give_back(self, channel_id):
+        return self._channel_change("given_back", channel_id)
+
+    async def allow(self, channel_id):
+        return self._channel_change("allowed", channel_id)
+
     def _channel_change(self, kind, channel_id, **asked):
         if not self.up:
             raise DaemonDown
@@ -127,7 +137,7 @@ class Daemon:
         if kind == "switched":
             on = asked["state"] == "on" or (asked["amount"] or 0) > 0
             found |= {"state": "on" if on else "off", "amount": asked["amount"], "by": asked["by"]}
-        else:
+        elif kind == "held":
             found |= {"hold": asked["hold"], "hold_by": asked["by"] if asked["hold"] else ""}
         states[channel_id] = found
         return found

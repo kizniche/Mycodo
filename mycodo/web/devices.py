@@ -454,6 +454,7 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
         errors: Mapping[str, str] | None = None,
         problem: str = "",
         note: str = "",
+        confirm: Mapping[str, Any] | None = None,
     ) -> Response:
         """The page, as saved or with what was typed and what's wrong with it."""
         if not login.user.may(Permission.VIEW_SETTINGS):
@@ -494,6 +495,7 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
                 module=module,
                 typed=typed or {},
                 errors=errors or {},
+                channel_confirm=confirm,
                 fields=option_fields,
                 unit_choices=unit_choices,
                 periodic=device.period is not None,
@@ -741,12 +743,19 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
         return found
 
     async def channels_answer(
-        request: Request, login: LoginInfo, device: DeviceInfo, problem: str = "", note: str = ""
+        request: Request,
+        login: LoginInfo,
+        device: DeviceInfo,
+        problem: str = "",
+        note: str = "",
+        confirm: Mapping[str, Any] | None = None,
     ) -> Response:
         """After a switch or a hold: the channels again where the page asked for them. A form sent without the
         page's script goes back to the page, so reloading it sends nothing again; the page itself only when
-        there's a problem to show."""
-        if not request.headers.get("HX-Request") and not problem:
+        there's a problem to show, or something to ask.
+
+        :param confirm: an override that something keeps off: asked once more, with why"""
+        if not request.headers.get("HX-Request") and not problem and confirm is None:
             return RedirectResponse(f"{base}/{device.id}#channels", 303)
         if request.headers.get("HX-Request"):
             views = await channel_views(device)
@@ -754,9 +763,11 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
                 request,
                 "partials/channels.html",
                 login,
-                **context(login, device=device, channels=views, channel_problem=problem),
+                **context(login, device=device, channels=views, channel_problem=problem, channel_confirm=confirm),
             )
-        return await device_page(request, login, device, 409 if problem else 200, problem=problem, note=note)
+        return await device_page(
+            request, login, device, 409 if problem or confirm else 200, problem=problem, note=note, confirm=confirm
+        )
 
     if kind.key == "output":
 
@@ -814,6 +825,67 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
                 problem = str(error)
             return await channels_answer(request, login, device, problem)
 
+        @app.post(base + "/{device_id}/channels/{channel_id}/override", response_class=HTMLResponse)
+        async def override(request: Request, device_id: str, channel_id: str) -> Response:
+            """A manual override: what it's switched to, and for how long. Ended with ``end``."""
+            login = await run_in_threadpool(site.logged_in, request, Permission.EDIT_CONTROLLERS)
+            form = await request.form()
+            site.checked(request, login, _text(form, "csrf"))
+            device = await run_in_threadpool(find, device_id)
+            own_channel(device, channel_id)
+            state, amount, how_long = _text(form, "state"), _text(form, "amount"), _text(form, "for")
+            despite = [one for one in form.getlist("despite") if isinstance(one, str)]
+            confirm: dict[str, Any] | None = None
+            problem = ""
+            try:
+                if _text(form, "end"):
+                    await daemon.give_back(channel_id)
+                else:
+                    asked: dict[str, Any] = {"state": state or None}
+                    if amount and state != "off":
+                        asked["amount"] = _number(amount)
+                    minutes = _text(form, "minutes")
+                    if how_long == "minutes" or (how_long == "hour" and minutes):
+                        # Minutes that were typed count, also when the choice beside them wasn't changed
+                        asked["duration"] = _number(minutes) * 60
+                    elif how_long == "hour":
+                        asked["duration"] = 3600.0
+                    elif how_long != "given_back":
+                        raise ValueError
+                    live = (await daemon.channels()).get(channel_id, {})
+                    keeping = (live.get("wanted") or {}).get("kept_off_by", [])
+                    if state != "off" and any(one["function"] not in despite for one in keeping):
+                        confirm = {
+                            "channel": channel_id,
+                            "keeping": keeping,
+                            "form": {"state": state, "amount": amount, "for": how_long} | {"minutes": minutes},
+                        }
+                    else:
+                        await daemon.override(channel_id, by=f"the user {login.user.name}", despite=despite, **asked)
+            except ValueError:
+                problem = "Say for how long, and give a duty cycle and a time as numbers"
+            except DaemonDown:
+                problem = "The daemon isn't running, so nothing can be switched."
+            except DaemonRefused as error:
+                problem = str(error)
+            return await channels_answer(request, login, device, problem, confirm=confirm)
+
+        @app.post(base + "/{device_id}/channels/{channel_id}/allow", response_class=HTMLResponse)
+        async def allow(request: Request, device_id: str, channel_id: str) -> Response:
+            login = await run_in_threadpool(site.logged_in, request, Permission.EDIT_CONTROLLERS)
+            form = await request.form()
+            site.checked(request, login, _text(form, "csrf"))
+            device = await run_in_threadpool(find, device_id)
+            own_channel(device, channel_id)
+            problem = ""
+            try:
+                await daemon.allow(channel_id)
+            except DaemonDown:
+                problem = "The daemon isn't running, so nothing can be switched."
+            except DaemonRefused as error:
+                problem = str(error)
+            return await channels_answer(request, login, device, problem)
+
         @app.post(base + "/{device_id}/channels/{channel_id}/settings", response_class=HTMLResponse)
         async def channel_settings(request: Request, device_id: str, channel_id: str) -> Response:
             login = await run_in_threadpool(site.logged_in, request, Permission.EDIT_SETTINGS)
@@ -823,7 +895,7 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
             channel = own_channel(device, channel_id)
             settings: dict[str, Any] = {}
             problem = ""
-            for name in ("startup", "shutdown"):
+            for name in ("default", "shutdown"):
                 typed = _text(form, name)
                 if typed == "duty":
                     try:
@@ -838,6 +910,16 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
                     settings[name] = float(typed) if typed else 0.0
                 except ValueError:
                     problem = "A time is a number of seconds"
+            after = _text(form, "after_max_on")
+            if after == "rest":
+                try:
+                    settings["after_max_on"] = _number(_text(form, "after_max_on_rest"))
+                except ValueError:
+                    problem = "The rest after the longest time on is a number of seconds"
+            else:
+                settings["after_max_on"] = after or None
+            if settings.get("max_on") and not after:
+                problem = "Choose what happens after the longest time on"
             settings["interlocks"] = []
             for other in form.getlist("interlock"):
                 if isinstance(other, str) and other:
@@ -914,6 +996,14 @@ def _place_from(form: FormData) -> int | None:
         return max(0, min(100000, int(_text(form, "to")))) if "to" in form else None
     except ValueError:
         return None
+
+
+def _number(typed: str) -> float:
+    """A number that was typed. Raises ValueError for anything else."""
+    number = float(typed)
+    if not math.isfinite(number):
+        raise ValueError(typed)
+    return number
 
 
 def _text(form: FormData, name: str) -> str:

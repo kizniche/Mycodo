@@ -63,7 +63,7 @@ def test_channels_never_on_together_move_to_their_table(new_database):
                 text("INSERT INTO channel (id, device_id, number, name, options) VALUES (:id, 'd', :number, '', :o)"),
                 {"id": channel_id, "number": number, "o": json.dumps(options)},
             )
-    upgrade(new_database)
+    upgrade(new_database, "0002")
     with new_database.read() as session:
         rows = session.execute(text("SELECT channel_id, other_id, wait FROM interlock ORDER BY channel_id, other_id"))
         # The longer wait counted before, and the channel that's gone was one nobody could be on with
@@ -75,6 +75,38 @@ def test_channels_never_on_together_move_to_their_table(new_database):
         "fan": {"mycodo": {}},
         "pump": {"mycodo": {"startup": "off"}},
         "untouched": {"gain": 1},
+    }
+
+
+def test_the_startup_state_becomes_the_default_state(new_database):
+    upgrade(new_database, "0002")
+    channels = {
+        "heat": {"gain": 2, "mycodo": {"startup": "on", "max_on": 60.0}},
+        "fan": {"mycodo": {"startup": 40.0, "max_on": 0.0}},
+        "pump": {"mycodo": {"shutdown": "keep"}},
+        "untouched": {"startup": "a module's own"},
+    }
+    with new_database.write() as session:
+        session.execute(
+            text(
+                "INSERT INTO device (id, kind, module, module_options_version, name, enabled, position, log_level, "
+                "options, created_at, updated_at) VALUES ('d', 'output', 'm', 1, 'Relays', 1, 0, 'info', '{}', "
+                "'2026-12-01 00:00:00', '2026-12-01 00:00:00')"
+            )
+        )
+        for number, (channel_id, options) in enumerate(channels.items()):
+            session.execute(
+                text("INSERT INTO channel (id, device_id, number, name, options) VALUES (:id, 'd', :number, '', :o)"),
+                {"id": channel_id, "number": number, "o": json.dumps(options)},
+            )
+    upgrade(new_database)
+    with new_database.read() as session:
+        left = {row.id: json.loads(row.options) for row in session.execute(text("SELECT id, options FROM channel"))}
+    assert left == {
+        "heat": {"gain": 2, "mycodo": {"default": "on", "max_on": 60.0, "after_max_on": "stay_off"}},
+        "fan": {"mycodo": {"default": 40.0, "max_on": 0.0}},
+        "pump": {"mycodo": {"shutdown": "keep"}},
+        "untouched": {"startup": "a module's own"},
     }
 
 

@@ -1,0 +1,556 @@
+"""Output channels that several Functions, users and Actions want something of.
+
+For each channel there's one Demand (demand.py), which says what it should be at. Here that's carried
+out: the channel's Output is asked to switch when the two differ, again when it couldn't be done yet
+(a shortest time off, something it's never on together with, hardware that doesn't answer), and at the
+moment something ends. How a channel is switched is the Output's (outputs.py).
+
+What counts is decided in the channel's own turn, in the same moment it's switched. So a user's switch
+and a Function's can't undo each other halfway.
+
+An amount (a volume) isn't shared: it's given once, or refused.
+"""
+
+import asyncio
+import logging
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from mycodo.daemon import outputs
+from mycodo.daemon.context import SavedState
+from mycodo.daemon.demand import ASKED, DEFAULT, HAND, KEEP_OFF, LIMIT, OVERRIDE, WAITING, Decision, Demand, Want
+from mycodo.daemon.demand import OFF as WANT_OFF
+from mycodo.daemon.outputs import (
+    LONGEST,
+    OFF,
+    ON,
+    OUTSIDE,
+    STARTUP,
+    TIMER,
+    ChannelState,
+    NotRunning,
+    OutputRunner,
+    Refused,
+    Step,
+)
+from mycodo.daemon.runner import reason
+from mycodo.services import DeviceInfo
+from mycodo.services.devices import channel_label
+
+logger = logging.getLogger(__name__)
+
+# The saved state a manual override to off is kept in, so what was switched off to work on is still off
+# when Mycodo starts again
+OVERRIDE_KEY = "override:"
+# Seconds after the moment something ends that it's looked at: the Output's own timer comes first
+JUST_AFTER = 0.02
+# Seconds before its Output's timer that a time a user gave is over here: once that timer has run out, it's
+# over, and before then nothing is done about it
+JUST_BEFORE = JUST_AFTER / 2
+# Nothing is switched on for the last seconds of a time it's asked for
+TOO_SHORT = 0.05
+# Whether something new was asked since a channel was last looked at, or only something happened
+HAPPENED, NEW = 1, 2
+
+
+@dataclass
+class _Share:
+    """One channel, what's wanted of it, and how far that's done."""
+
+    channel_id: str
+    device_id: str
+    label: str
+    type: str
+    demand: Demand = field(default_factory=Demand)
+    # Why it isn't at what it should be yet
+    waiting: str = ""
+    # How often switching it on failed since it last worked, and when it's tried again
+    failed: int = 0
+    not_before: float = 0.0
+    todo: int = 0
+    task: "asyncio.Task[None] | None" = None
+    timer: asyncio.TimerHandle | None = None
+    # The end its Output was told for what it's on for, and the number of the timer that made: None when
+    # it wasn't switched on from here
+    told: tuple[float | None, int] | None = None
+    # The running Output it was last seen on
+    runner: OutputRunner | None = None
+    # When something outside Mycodo last switched it, as far as that was taken up
+    outside: datetime | None = None
+    # What was last published of it
+    published: Any = None
+    state: SavedState | None = None
+
+
+class Sharing:
+    def __init__(
+        self,
+        find: Callable[[str], tuple[OutputRunner, int] | None],
+        publish: Callable[[ChannelState], None],
+    ) -> None:
+        """
+        :param find: the running Output that has a channel, and the channel's number there
+        :param publish: tells the pages that something of a channel changed
+        """
+        self._find, self._publish = find, publish
+        self._shares: dict[str, _Share] = {}
+        self._stopped = False
+
+    # What there is
+
+    def know(self, device: DeviceInfo) -> None:
+        """Take up an Output's channels with their settings, active or not."""
+        there = set()
+        for channel in device.channels:
+            if channel.type not in ("on_off", "pwm"):
+                continue
+            there.add(channel.id)
+            settings = channel.settings or {}
+            label = channel_label(device.name, len(device.channels), channel.name, channel.number)
+            share = self._shares.get(channel.id)
+            if share is None:
+                share = self._shares[channel.id] = _Share(channel.id, device.id, label, channel.type)
+                share.demand.default = _want(settings.get("default", OFF))
+            else:
+                share.label = label
+                # Saving a setting switches nothing
+                share.demand.set_default(_want(settings.get("default", OFF)), _now())
+            after = settings.get("after_max_on")
+            share.demand.rest = float(after) if isinstance(after, int | float) else None
+        for share in [one for one in self._shares.values() if one.device_id == device.id]:
+            if share.channel_id not in there:
+                self._forget(share)
+
+    def forget(self, device_id: str) -> None:
+        """An Output that was deleted."""
+        for share in self._of(device_id):
+            self._forget(share)
+
+    def _forget(self, share: _Share) -> None:
+        del self._shares[share.channel_id]
+        self._end(share)
+
+    @staticmethod
+    def _end(share: _Share) -> None:
+        if share.timer is not None:
+            share.timer.cancel()
+        if share.task is not None:
+            share.task.cancel()
+
+    async def stop(self) -> None:
+        """Nothing is switched from here any more: the Outputs go to what they stop as."""
+        self._stopped = True
+        tasks = [share.task for share in self._shares.values() if share.task is not None]
+        for share in self._shares.values():
+            self._end(share)
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    def _of(self, device_id: str) -> list[_Share]:
+        return [share for share in self._shares.values() if share.device_id == device_id]
+
+    def _share(self, channel_id: str) -> _Share:
+        share = self._shares.get(channel_id)
+        if share is None:
+            raise LookupError("There's no such channel of an Output that can be asked for")
+        return share
+
+    # Its Output starts, stops and switches
+
+    def restore(self, device_id: str, state: SavedState) -> None:
+        """An Output is about to start: with the overrides to off that were kept."""
+        for share in self._of(device_id):
+            share.state = state
+            kept = state.get(OVERRIDE_KEY + share.channel_id)
+            if not isinstance(kept, dict) or share.demand.override is not None:
+                continue
+            lasts = kept.get("lasts")
+            if isinstance(lasts, int | float):
+                # The clock can have been set back meanwhile, or not be right yet: then it's kept for
+                # longer, and never for longer than it was given
+                gone = (datetime.now(UTC) - datetime.fromisoformat(str(kept["at"]))).total_seconds()
+                lasts = min(float(lasts), float(lasts) - gone)
+                if lasts <= 0:
+                    self._save(share)
+                    continue
+            share.demand.take_over(WANT_OFF, str(kept.get("by", "")), _now(), lasts)
+
+    def starts_off(self, channel_id: str) -> str | None:
+        """For an Output that starts: what says that a channel is off now, whatever it was at or is set
+        to start as. None when nothing does."""
+        share = self._shares.get(channel_id)
+        if share is None:
+            return None
+        decision = share.demand.decide(_now())
+        if decision.want.on or decision.source in (HAND, DEFAULT, WAITING):
+            return None
+        return _by(decision)
+
+    def left(self, device_id: str) -> None:
+        """An Output was stopped and doesn't carry on as it was. What a user switched on is over."""
+        for share in self._of(device_id):
+            share.demand.restarted()
+            share.told = None
+
+    def ran_out(self, channel_id: str) -> None:
+        """A channel's longest time on is over."""
+        share = self._shares.get(channel_id)
+        if share is not None:
+            share.demand.ran_out(_now())
+
+    def running(self, device_id: str) -> None:
+        """An Output runs, or runs again."""
+        for share in self._of(device_id):
+            found = self._find(share.channel_id)
+            if found is not None and found[0] is not share.runner:
+                share.runner = found[0]
+                self._started(share, found[0].channels[found[1]])
+            self._look_at(share)
+
+    @staticmethod
+    def _started(share: _Share, channel: ChannelState) -> None:
+        """Its Output set a channel as it started: to its default state, or to what it was at, with a timer
+        of its own for the same end. That needn't be asked for again."""
+        if not channel.on or channel.overdue or channel.off_waits:
+            return
+        if channel.timer is not None and channel.timer_by == TIMER:
+            if share.told is None:
+                return
+            now = _now()
+            if share.demand.decide(now).source == HAND:
+                share.demand.hand_ends(channel.timer.when() - JUST_BEFORE)
+                share.told = (share.demand.decide(now).until, channel.timer_number)
+                return
+        share.told = (share.told[0] if share.told is not None else None, channel.timer_number)
+
+    def changed(self, channel: ChannelState) -> None:
+        """Something of a channel changed: told by its Output, in the channel's turn."""
+        share = self._shares.get(channel.id)
+        if share is not None:
+            now = _now()
+            demand = share.demand
+            free = not demand.controlled(now) and demand.override is None
+            if channel.by == STARTUP and channel.hold is None:
+                # It started as it's set to, not as it was: what a user switched before is over
+                demand.by_hand_is_over()
+            elif channel.by == OUTSIDE and channel.since != share.outside:
+                share.outside = channel.since
+                if free:
+                    # As good as a switch by hand. Where something controls it, it's switched back.
+                    self._taken(share, channel, Want(bool(channel.on), channel.amount), OUTSIDE, None)
+            if channel.hold == OFF and free and demand.decide(now).want.on:
+                # Released later, it stays off until something switches it
+                demand.switch(WANT_OFF, channel.hold_by, now)
+            self._look_at(share, HAPPENED)
+        for other in self._shares.values():
+            if other.waiting and other is not share:
+                # What it waits for can be over now
+                self._look_at(other, HAPPENED)
+
+    # Functions
+
+    def control(self, channel_id: str, function: str, name: str, knows: bool = True) -> None:
+        share = self._share(channel_id)
+        share.demand.control(function, name, _now(), knows)
+        self._look_at(share)
+
+    def ask(
+        self,
+        channel_id: str,
+        function: str,
+        name: str,
+        on: bool,
+        amount: float | None = None,
+        lasts: float | None = None,
+        holds: bool = False,
+    ) -> None:
+        """Make a Function's request for a channel, or change it. See ``Demand.ask()``."""
+        share = self._share(channel_id)
+        if share.type == "pwm" and on and amount is None:
+            found = self._find(channel_id)
+            amount = found[0].channels[found[1]].last_amount if found is not None else 100.0
+        share.demand.ask(function, name, Want(on, amount if share.type == "pwm" and on else None), _now(), lasts, holds)
+        self._look_at(share)
+
+    def withdraw(self, channel_id: str, function: str) -> None:
+        share = self._share(channel_id)
+        share.demand.withdraw(function)
+        self._look_at(share)
+
+    def lapse(self, function: str, after: float) -> None:
+        """End all a Function asks for after some seconds, unless it asks again before."""
+        for share in self._shares.values():
+            share.demand.lapse(function, _now() + after)
+            self._look_at(share)
+
+    def keep_off(self, channel_id: str, function: str, name: str, why: str) -> None:
+        share = self._share(channel_id)
+        share.demand.keep_off(function, name, why)
+        self._look_at(share)
+
+    def free(self, channel_id: str, function: str) -> None:
+        share = self._share(channel_id)
+        share.demand.free(function)
+        self._look_at(share)
+
+    def leave(self, function: str, failed: bool = False) -> None:
+        """A Function doesn't work any more: all its requests end. See ``Demand.leave()``."""
+        for share in self._shares.values():
+            share.demand.leave(function, failed)
+            self._look_at(share)
+
+    # Users
+
+    def controlled_by(self, channel_id: str) -> str:
+        """What a switch by hand wouldn't last against, by name. Empty when nothing controls the channel."""
+        share = self._shares.get(channel_id)
+        return " and ".join(share.demand.controllers(_now())) if share is not None else ""
+
+    def taken(
+        self, channel_id: str, on: bool, amount: float | None, by: str, lasts: float | None = None
+    ) -> Callable[[ChannelState], None] | None:
+        """What an Output calls in the channel's turn, once it has switched it by hand."""
+        share = self._shares.get(channel_id)
+        if share is None:
+            return None
+        want = Want(on, amount if share.type == "pwm" and on else None)
+        return lambda channel: self._taken(share, channel, want, by, lasts)
+
+    @staticmethod
+    def _taken(share: _Share, channel: ChannelState, want: Want, by: str, lasts: float | None) -> None:
+        now = _now()
+        if share.demand.controlled(now):
+            # A Function took it over in that moment: it's switched to what that wants
+            return
+        if lasts is not None and channel.timer is not None:
+            # Its Output's own timer says when it ends. When that has run out, it's over here too.
+            lasts = max(min(lasts, channel.timer.when() - now - JUST_BEFORE), 0.0)
+        share.demand.switch(want, by, now, lasts)
+        share.told = (share.demand.decide(now).until, channel.timer_number) if want.on else None
+
+    async def take_over(
+        self,
+        channel_id: str,
+        on: bool,
+        amount: float | None,
+        by: str,
+        lasts: float | None = None,
+        despite: Iterable[str] = (),
+    ) -> None:
+        """Start a manual override, or change it, and wait until it's done or it's known why it isn't yet.
+
+        Raises Refused when something keeps the channel off that the user wasn't told about.
+        """
+        share, despite = self._share(channel_id), frozenset(despite)
+        why = [
+            f"{name} ({why})"
+            for function, (name, why) in share.demand.kept_off_by().items()
+            if on and function not in despite
+        ]
+        if why:
+            raise Refused(f"{share.label} is kept off by {' and '.join(why)}")
+        want = Want(on, amount if share.type == "pwm" and on else None)
+        share.demand.take_over(want, by, _now(), lasts, despite)
+        self._save(share)
+        await self._done(share)
+
+    async def give_back(self, channel_id: str) -> None:
+        """End a manual override."""
+        share = self._share(channel_id)
+        share.demand.give_back()
+        self._save(share)
+        await self._done(share)
+
+    async def allow(self, channel_id: str) -> None:
+        """A user says that a channel that's off since its longest time on can go on again."""
+        share = self._share(channel_id)
+        share.demand.end_limit()
+        await self._done(share)
+
+    async def _done(self, share: _Share) -> None:
+        self._look_at(share)
+        if share.task is not None:
+            await asyncio.wait({share.task})
+
+    def _save(self, share: _Share) -> None:
+        """Keep an override to off over a restart. One to on isn't: how long that takes isn't known."""
+        if share.state is None:
+            return
+        key, override = OVERRIDE_KEY + share.channel_id, share.demand.override
+        if override is not None and not override.want.on:
+            lasts = None if override.ends is None else override.ends - _now()
+            share.state[key] = {"by": override.by, "at": datetime.now(UTC).isoformat(), "lasts": lasts}
+        elif key in share.state:
+            del share.state[key]
+
+    # Carrying it out
+
+    def _look_at(self, share: _Share, what: int = NEW) -> None:
+        """See that a channel is at what it should be, soon and in the background."""
+        if self._stopped or self._shares.get(share.channel_id) is not share:
+            return
+        if what == HAPPENED and _now() < share.not_before:
+            return
+        share.todo = max(share.todo, what)
+        if share.task is None:
+            share.task = asyncio.create_task(self._work(share), name=f"share-{share.channel_id}")
+
+    async def _work(self, share: _Share) -> None:
+        try:
+            while share.todo:
+                share.todo = 0
+                await self._once(share)
+        except Exception:
+            logger.exception("%s couldn't be brought to what it should be at", share.label)
+            self._later(share, _now() + outputs.OFF_AGAIN_MOST)
+        finally:
+            share.task = None
+
+    async def _once(self, share: _Share) -> None:
+        again: float | None = None
+        found = self._find(share.channel_id)
+        try:
+            if found is None:
+                raise NotRunning("Its Output isn't running")
+            await found[0].follow(found[1], lambda channel: self._step(share, channel))
+        except NotRunning as error:
+            # Looked at again when it runs
+            share.waiting = str(error)
+        except Refused as error:
+            wait = error.wait if error.wait is not None else (outputs.START_AGAIN if error.passes else None)
+            again = _now() + (outputs.OFF_AGAIN_MOST if wait is None else wait + JUST_AFTER)
+            if share.waiting != str(error):
+                logger.info("%s", error)
+            share.waiting = str(error)
+        except Exception as error:
+            # Said by the Output, on the channel and in its log. An off is tried again there.
+            share.failed += 1
+            share.waiting = reason(error)
+            wait = min(outputs.START_AGAIN * 2.0 ** min(share.failed - 1, 20), outputs.OFF_AGAIN_MOST)
+            share.not_before = again = _now() + wait
+            if share.todo == HAPPENED:
+                # That it failed is what happened
+                share.todo = 0
+        else:
+            share.failed, share.not_before = 0, 0.0
+        now = _now()
+        decision = share.demand.decide(now)
+        if decision.again is not None:
+            again = min(decision.again + JUST_AFTER, again) if again is not None else decision.again + JUST_AFTER
+        self._later(share, again)
+        told = (decision, share.waiting, share.demand.override, share.demand.kept_off_by(), share.demand.held_back(now))
+        if told != share.published:
+            share.published = told
+            if found is not None:
+                self._publish(found[0].channels[found[1]])
+
+    def _later(self, share: _Share, at: float | None) -> None:
+        if share.timer is not None:
+            share.timer.cancel()
+        share.timer = None
+        if at is not None and not self._stopped:
+            share.timer = asyncio.get_running_loop().call_at(at, self._look_at, share)
+
+    def _step(self, share: _Share, channel: ChannelState) -> Step | None:
+        """What to switch a channel to now, or None when it's at what it should be. In its turn."""
+        now = _now()
+        decision = share.demand.decide(now)
+        want, share.waiting = decision.want, ""
+        if channel.hold is not None:
+            if channel.hold == ON and decision.source in (KEEP_OFF, LIMIT):
+                # A hold on doesn't count against what keeps it off
+                return Step(False, by=_by(decision), release=True)
+            if (channel.hold == ON) != want.on:
+                share.waiting = f"It's held {channel.hold} by {channel.hold_by or 'a user'}"
+            return None
+        if not want.on:
+            share.told = None
+            if channel.overdue or channel.off_waits or (channel.on is False and not channel.unsure):
+                # Off, or its Output is at it
+                return None
+            return Step(False, by=_by(decision))
+        if share.failed and channel.overdue:
+            raise Refused(f"{share.label} is switched off first, as its last switch failed", wait=1.0)
+        if (
+            channel.on
+            and not channel.overdue
+            and want.amount in (None, channel.amount)
+            and share.told == (decision.until, channel.timer_number)
+        ):
+            return None
+
+        def done(channel: ChannelState) -> None:
+            share.told = (decision.until, channel.timer_number) if channel.on else None
+
+        lasts = None if decision.until is None else decision.until - now
+        if lasts is not None and lasts < TOO_SHORT:
+            return None
+        return Step(True, want.amount, lasts, _by(decision), again=share.failed > 0, done=done)
+
+    # For the pages
+
+    def describe(self, channel_id: str) -> dict[str, Any] | None:
+        """Who wants what of a channel, as plain values. None for one that isn't shared."""
+        share = self._shares.get(channel_id)
+        if share is None:
+            return None
+        now, demand = _now(), share.demand
+        decision, override = demand.decide(now), demand.override
+        if override is not None and override.ends is not None and override.ends <= now:
+            override = None
+        rest = demand.rests_until
+        return {
+            "state": ON if decision.want.on else OFF,
+            "amount": decision.want.amount,
+            "source": decision.source,
+            "by": list(decision.by),
+            "waiting": share.waiting,
+            "controlled": demand.controlled(now),
+            "controllers": demand.controllers(now),
+            "asking": demand.asking(now),
+            "kept_off_by": [
+                {"function": function, "name": name, "why": why}
+                for function, (name, why) in demand.kept_off_by().items()
+            ],
+            "override": None
+            if override is None
+            else {
+                "state": ON if override.want.on else OFF,
+                "amount": override.want.amount,
+                "by": override.by,
+                "until": _shown_time(override.ends, now),
+            },
+            # Off since its longest time on, though something wants it on: until then, or until a user says so
+            "held_back": demand.held_back(now),
+            "rests_until": _shown_time(rest, now) if rest is not None else None,
+        }
+
+
+def _now() -> float:
+    return asyncio.get_running_loop().time()
+
+
+def _shown_time(at: float | None, now: float) -> str | None:
+    return None if at is None else (datetime.now(UTC) + timedelta(seconds=at - now)).isoformat()
+
+
+def _want(setting: Any) -> Want:
+    """What a channel's default state asks for: "on", "off" or a duty cycle."""
+    if isinstance(setting, int | float) and not isinstance(setting, bool):
+        return Want(True, float(setting)) if setting > 0 else WANT_OFF
+    return Want(True) if setting == ON else WANT_OFF
+
+
+def _by(decision: Decision) -> str:
+    """What a channel is switched by, where that's said."""
+    names = " and ".join(decision.by)
+    return {
+        LIMIT: LONGEST,
+        OVERRIDE: f"{names or 'a user'}, as a manual override",
+        KEEP_OFF: f"{names}, which keeps it off",
+        ASKED: names or "a Function that doesn't ask any more",
+        WAITING: f"its default state, while {names} waits",
+        HAND: names,
+        DEFAULT: "its default state",
+    }[decision.source]

@@ -8,7 +8,7 @@
   <fieldset{% if not may_edit %} disabled{% endif %}>
     <div class="field"><label>{{ _("Name") }}<input name="name" value="{{ view.channel.name }}" maxlength="100" placeholder="{{ _('Channel %(number)s', number=view.channel.number) }}" autocomplete="off"></label></div>
     {% for name, label, choices in (
-      ("startup", _("When Mycodo starts"), [("off", _("Off")), ("on", _("On"))]),
+      ("default", _("Default state"), [("off", _("Off")), ("on", _("On"))]),
       ("shutdown", _("When Mycodo stops"), [("off", _("Off")), ("on", _("On")), ("keep", _("Left as it is"))]),
     ) %}
     {% set value = settings.get(name, "off") %}
@@ -22,7 +22,7 @@
           {% if view.channel.type == "pwm" %}<input name="{{ name }}_duty" value="{{ value|plain if value is number else '' }}" inputmode="decimal" size="4" aria-label="{{ _('Duty cycle') }}" autocomplete="off"> %{% endif %}
         </span>
       </label>
-      {% if name == "startup" %}<span class="help">{{ _("Every time Mycodo starts, whatever the channel was before: how long the system was off isn't known. Saving the Output's settings doesn't: it carries on as it was, unless its pin or bus address changed. A network address or topic counts as the same device.") }}</span>{% endif %}
+      {% if name == "default" %}<span class="help">{{ _("Used when Mycodo starts, and whenever no Function is controlling this output. Every time Mycodo starts, whatever the channel was before: how long the system was off isn't known. Saving the Output's settings doesn't: it carries on as it was, unless its pin or bus address changed. A network address or topic counts as the same device.") }}</span>{% endif %}
     </div>
     {% endfor %}
     <details class="advanced"{% if settings.get("min_on") or settings.get("min_off") or settings.get("max_on") or settings.get("interlocks") %} open{% endif %}>
@@ -37,6 +37,13 @@
         <span class="help">{{ help }}</span>
       </div>
       {% endfor %}
+      {% set after = settings.get("after_max_on") %}
+      <fieldset class="field">
+        <legend class="label">{{ _("After its longest time on") }}</legend>
+        <label class="check"><input type="radio" name="after_max_on" value="rest"{% if after is number %} checked{% endif %}> {{ _("It rests, and can go on again after") }} <span class="with-unit"><input name="after_max_on_rest" value="{{ after|plain if after is number else '' }}" inputmode="decimal" size="6" aria-label="{{ _('Seconds of rest') }}" autocomplete="off"> <span class="muted">{{ _("seconds") }}</span></span></label>
+        <label class="check"><input type="radio" name="after_max_on" value="stay_off"{% if after == "stay_off" %} checked{% endif %}> {{ _("It stays off until someone says that it can go on again") }}</label>
+        <span class="help">{{ _("To choose with a longest time on. Whatever asks for it meanwhile doesn't get it. Switching it on by hand ends it.") }}</span>
+      </fieldset>
       {% set others = others|rejectattr(0, "equalto", view.channel.id)|list %}
       {% if others %}
       <div class="field">

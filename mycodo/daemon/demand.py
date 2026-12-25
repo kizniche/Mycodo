@@ -197,7 +197,41 @@ class Demand:
         if not failed:
             self._keep_off.pop(function, None)
 
+    # Its Output
+
+    def set_default(self, want: Want, now: float) -> None:
+        """Another default state was saved. That switches nothing: a channel that's at the one before stays
+        there until something switches it."""
+        if want != self.default and self._decide(now).source == DEFAULT:
+            self._number += 1
+            self._hand = _Ask("its default state before", self.default, self._number)
+        self.default = want
+
+    def hand_ends(self, at: float) -> None:
+        """Its Output was started again and carries on: what a user switched on for a time ends with the
+        timer it has now."""
+        if self._hand is not None and self._hand.ends is not None:
+            self._hand = replace(self._hand, ends=at)
+
+    def by_hand_is_over(self) -> None:
+        """The channel was set to its default state: what was switched by hand before doesn't count."""
+        self._hand = None
+
+    def restarted(self) -> None:
+        """Its Output was stopped, and starts as when Mycodo starts: what a user switched on is over. An
+        override to off stays, and so does what Functions ask for."""
+        self._hand = self._kept = None
+        if self.override is not None and self.override.want.on:
+            self.override = None
+
     # Users
+
+    def controllers(self, now: float) -> list[str]:
+        """The names of all that make ``controlled()`` true."""
+        names = [name for name, _ in self._controllers.values()]
+        names += [name for name, _ in self._keep_off.values()]
+        names += [ask.name for ask in self._asks.values() if ask.holds and ask.live(now)]
+        return list(dict.fromkeys(names))
 
     def controlled(self, now: float) -> bool:
         """Whether a switch by hand wouldn't last, or wouldn't be done: then it's a manual override, and
@@ -251,6 +285,14 @@ class Demand:
         """Off since its longest time on, until a user says so."""
         return self._limited and self._limited_until is None
 
+    @property
+    def rests_until(self) -> float | None:
+        return self._limited_until if self._limited else None
+
+    def held_back(self, now: float) -> bool:
+        """Whether something wants it on, and only its longest time on before keeps it off."""
+        return self._decide(now).source == LIMIT and self._decide(now, limited=False).want.on
+
     # What counts
 
     def kept_off_by(self) -> dict[str, tuple[str, str]]:
@@ -282,8 +324,8 @@ class Demand:
                     break
         return replace(decision, until=until, again=again)
 
-    def _decide(self, now: float) -> Decision:
-        if self._limited and (self._limited_until is None or now < self._limited_until):
+    def _decide(self, now: float, limited: bool = True) -> Decision:
+        if limited and self._limited and (self._limited_until is None or now < self._limited_until):
             return Decision(OFF, LIMIT)
         override = self.override
         if override is not None and override.ends is not None and now >= override.ends:

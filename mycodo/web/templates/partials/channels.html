@@ -6,12 +6,16 @@
 {% if not device.enabled %}<p class="muted">{{ _("Activate the Output to switch its channels.") }}</p>{% endif %}
 {% for view in channels %}
 {% set live = view.live or {} %}
+{% set wanted = live.get("wanted") or {} %}
+{% set override = wanted.get("override") %}
+{% set given_back = _("until it's given back") %}
 {% set where = "/" ~ kind.path ~ "/" ~ device.id ~ "/channels/" ~ view.channel.id %}
 <div class="channel" id="channel-{{ view.channel.id }}">
   <div class="state-line">
     <b>{{ view.name }}</b>
     {% if device.enabled %}<span class="tag {{ 'running' if view.state == 'on' else 'inactive' }}">{{ states.get(view.state, view.state) }}{% if view.state == "on" and live.get("amount") is not none and view.channel.type == "pwm" %} {{ live.get("amount")|plain }} %{% endif %}</span>{% endif %}
     {% if live.get("hold") %}<span class="tag starting">{{ _("Held %(state)s by %(who)s", state=states.get(live.get("hold"), live.get("hold"))|lower, who=live.get("hold_by") or _("a user")) }}</span>{% endif %}
+    {% if override %}<span class="tag starting">{{ _("Manual: %(state)s", state=states.get(override.state, override.state)|lower) }}{% if override.state == "on" and override.amount is not none and view.channel.type == "pwm" %} {{ override.amount|plain }} %{% endif %} {% if override.until %}{{ _("until") }} <time datetime="{{ override.until }}">{{ override.until|clock }}</time>{% else %}{{ given_back }}{% endif %}{% if wanted.controllers %}, {{ _("then back to %(who)s", who=wanted.controllers|join(_(" and "))) }}{% endif %}</span>{% endif %}
   </div>
   {% if view.live %}
   <p class="muted small">
@@ -20,10 +24,54 @@
     {% if live.get("overdue") %}. <b>{{ _("Switching it off failed: trying again") if live.get("state") == "off" else _("Should be off: trying again until it is") }}</b>{% elif live.get("until") %}. {{ _("Off at") }} <time datetime="{{ live.get('until') }}">{{ live.get("until")|clock }}</time>{% endif %}
   </p>
   {% endif %}
+  {% if wanted.get("asking") and wanted.asking != [live.get("by")] %}<p class="muted small">{{ _("Asked for by %(who)s", who=wanted.asking|join(_(" and "))) }}</p>{% endif %}
+  {% for one in wanted.get("kept_off_by", []) %}<p class="warn-text small">{{ _("Kept off by %(who)s: %(why)s", who=one.name, why=one.why) }}</p>{% endfor %}
+  {% if wanted.get("held_back") %}<p class="{{ 'muted' if wanted.rests_until else 'error' }} small">{% if wanted.rests_until %}{{ _("Its longest time on is over. It rests until") }} <time datetime="{{ wanted.rests_until }}">{{ wanted.rests_until|clock }}</time>.{% else %}{{ _("Its longest time on is over. It stays off until someone says that it can go on again.") }}{% endif %}</p>{% endif %}
+  {% if wanted.get("waiting") and wanted.waiting != live.get("problem") %}<p class="warn-text small">{{ _("Should be %(state)s. %(why)s", state=states.get(wanted.state, wanted.state)|lower, why=wanted.waiting) }}</p>{% endif %}
   {% if live.get("problem") %}<p class="error small" role="alert">{{ live.get("problem") }}</p>{% endif %}
   {% if may_run and device.enabled and view.live %}
+  {% if channel_confirm and channel_confirm.channel == view.channel.id %}
+  {# data-typed: the part isn't drawn again while this waits for an answer (app.js) #}
+  <form class="notice" data-typed method="post" action="{{ where }}/override" hx-post="{{ where }}/override" hx-target="#channels" hx-swap="innerHTML" role="alert">
+    <p><b>{{ _("Switch it on anyway?") }}</b> {{ _("Something keeps it off:") }}</p>
+    <ul>{% for one in channel_confirm.keeping %}<li>{{ one.name }}: {{ one.why }}<input type="hidden" name="despite" value="{{ one.function }}"></li>{% endfor %}</ul>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {% for name, value in channel_confirm.form.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+    <div class="bar"><button type="submit">{{ _("Switch it on anyway") }}</button> <a class="button" href="/{{ kind.path }}/{{ device.id }}" hx-get="/{{ kind.path }}/{{ device.id }}/channels" hx-target="#channels" hx-swap="innerHTML">{{ _("Leave it off") }}</a></div>
+  </form>
+  {% endif %}
   <div class="bar controls">
-    {% if not live.get("hold") %}
+    {% if override %}
+    <form method="post" action="{{ where }}/override" hx-post="{{ where }}/override" hx-target="#channels" hx-swap="innerHTML">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button type="submit" name="end" value="1" class="primary">{{ _("Give back now") }}</button>
+    </form>
+    {% endif %}
+    {% if wanted.get("held_back") %}
+    <form method="post" action="{{ where }}/allow" hx-post="{{ where }}/allow" hx-target="#channels" hx-swap="innerHTML">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button type="submit">{{ _("It can go on again") }}</button>
+    </form>
+    {% endif %}
+    {% if wanted.get("controlled") and not live.get("hold") %}
+    <form method="post" action="{{ where }}/override" hx-post="{{ where }}/override" hx-target="#channels" hx-swap="innerHTML" class="inline-field">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <span class="muted">{{ _("Controlled by %(who)s. Manual override:", who=wanted.controllers|join(_(" and "))) }}</span>
+      {% if view.channel.type == "pwm" %}
+      <label class="with-unit">{{ _("At") }} <input name="amount" value="{{ (live.get('amount') or 50)|plain }}" inputmode="decimal" size="4" aria-label="{{ _('Duty cycle') }}" autocomplete="off"> %</label>
+      {% endif %}
+      <label class="with-unit">{{ _("for") }}
+        <select name="for" aria-label="{{ _('For how long') }}">
+          <option value="hour">{{ _("an hour") }}</option>
+          <option value="minutes">{{ _("this many minutes:") }}</option>
+          <option value="given_back">{{ given_back }}</option>
+        </select>
+      </label>
+      <input name="minutes" inputmode="decimal" size="7" placeholder="{{ _('minutes') }}" aria-label="{{ _('Minutes') }}" autocomplete="off">
+      <button type="submit" name="state" value="on">{{ _("On") }}</button>
+      <button type="submit" name="state" value="off">{{ _("Off") }}</button>
+    </form>
+    {% elif not live.get("hold") %}
     <form method="post" action="{{ where }}/set" hx-post="{{ where }}/set" hx-target="#channels" hx-swap="innerHTML">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <button type="submit" name="state" value="on"{% if view.state == "on" %} class="primary"{% endif %}>{{ _("On") }}</button>
@@ -39,6 +87,7 @@
       <button type="submit">{{ _("Set") if view.channel.type == "pwm" else _("On for that long") }}</button>
     </form>
     {% endif %}
+    {% if live.get("hold") or not wanted.get("controlled") %}
     <form method="post" action="{{ where }}/hold" hx-post="{{ where }}/hold" hx-target="#channels" hx-swap="innerHTML">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       {% if live.get("hold") %}
@@ -48,6 +97,7 @@
       <button type="submit" name="hold" value="on" title="{{ _('Kept on, and nothing switches it, until it is released or its longest time on is over') }}">{{ _("Hold on") }}</button>
       {% endif %}
     </form>
+    {% endif %}
   </div>
   {% endif %}
 </div>

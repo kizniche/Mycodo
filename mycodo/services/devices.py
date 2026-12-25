@@ -181,21 +181,26 @@ NAME_MAX = 100
 # A channel's settings that are Mycodo's own, the same for every output: kept in the channel's
 # options under this key, beside the ones its module declares
 CHANNEL_SETTINGS: Final = "mycodo"
-# What a channel is set to when its device starts and when it stops. A PWM channel can have a duty
-# cycle for either. "keep" leaves it as it is when it stops. There's no "as it was" at the start:
-# how long the system was off isn't known, so switching something on because
-# it was on then can be dangerous. Functions set what they need once they run.
-STARTUP_STATES: Final = ("off", "on")
+# A channel's default state is what it's at when Mycodo starts, and whenever no Function controls it.
+# The other is what it's set to when its device stops. A PWM channel can have a duty cycle for either.
+# "keep" leaves it as it is when it stops. There's no "as it was" at the start: how long the system
+# was off isn't known, so switching something on because it was on then can be dangerous.
+DEFAULT_STATES: Final = ("off", "on")
 SHUTDOWN_STATES: Final = ("off", "on", "keep")
 # Seconds the limits can be at most: a week
 LIMIT_MAX: Final = 7 * 86400.0
+# What follows a longest time on: seconds of rest, and what's asked for counts again, or this, until a
+# user says so
+STAY_OFF: Final = "stay_off"
 CHANNEL_DEFAULTS: Final[Mapping[str, Any]] = {
-    "startup": "off",
+    "default": "off",
     "shutdown": "off",
     # Seconds it stays on at least, stays off at least, and stays on at most. 0 is no limit.
     "min_on": 0.0,
     "min_off": 0.0,
     "max_on": 0.0,
+    # To be chosen with a longest time on: it isn't filled in
+    "after_max_on": None,
 }
 # Beside those, and kept in a table of their own: the channels it's never on together with, each as
 # {"channel": its ID, "wait": the seconds one of the two has to be off before the other goes on}. It
@@ -449,7 +454,7 @@ class DeviceService:
         """Change what's given of a channel. Returns its device.
 
         ``options`` are all of the options its module declares for a channel. ``settings`` are
-        the ones of Mycodo's own that change (what the channel starts and stops as, its limits,
+        the ones of Mycodo's own that change (its default state, what it stops as, its limits,
         what it's never on together with), for an Output's channel.
 
         The device counts as changed only when ``options`` are given: the daemon takes a name
@@ -494,7 +499,7 @@ class DeviceService:
         if unknown:
             raise ServiceError(f"A channel has no setting called {sorted(unknown)[0]}")
         settings: dict[str, Any] = {}
-        for key, states in (("startup", STARTUP_STATES), ("shutdown", SHUTDOWN_STATES)):
+        for key, states in (("default", DEFAULT_STATES), ("shutdown", SHUTDOWN_STATES)):
             value = given[key]
             if isinstance(value, str):
                 if value not in states:
@@ -517,6 +522,17 @@ class DeviceService:
             settings[key] = _seconds(given[key], label)
         if settings["max_on"] and settings["max_on"] < settings["min_on"]:
             raise ServiceError("The longest time on can't be shorter than the shortest time on")
+        after = given["after_max_on"]
+        if after is not None and after != STAY_OFF:
+            after = _seconds(after, "The rest after the longest time on")
+            if not after:
+                raise ServiceError("The rest after the longest time on is more than 0 seconds")
+        if settings["max_on"] and after is None:
+            raise ServiceError(
+                "Say what happens after the longest time on: a rest in seconds, or that it stays off until "
+                f'someone says so (after_max_on, seconds or "{STAY_OFF}")'
+            )
+        settings["after_max_on"] = after
         return settings
 
     @staticmethod

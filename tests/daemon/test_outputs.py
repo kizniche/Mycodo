@@ -148,6 +148,8 @@ def add(devices, name="Tank", settings=None, enabled=True):
     """An Output of the test module, with Mycodo's own settings for its channels by channel number."""
     device = devices.add("output", "valves", name=name)
     for number, changes in (settings or {}).items():
+        if "max_on" in changes:
+            changes = {"after_max_on": "stay_off"} | changes
         devices.update_channel(device.channels[number].id, settings=changes)
     return devices.update(device.id, enabled=True) if enabled else devices.get(device.id)
 
@@ -173,12 +175,13 @@ async def running(daemon, device):
 
 
 async def test_a_channel_starts_as_its_set_to_and_is_switched_when_asked(daemon, devices, valves, caplog):
-    tank = add(devices, settings={1: {"startup": "on"}, 2: {"startup": 40}})
+    tank = add(devices, settings={1: {"default": "on"}, 2: {"default": 40}})
     caplog.set_level(logging.INFO, logger="mycodo.device")
     events = daemon.subscribe()
     await daemon.start()
     await running(daemon, tank)
-    # Each channel is set to what it starts as, and that's what's recorded
+    await asyncio.sleep(0.1)
+    # Each channel is set to what it starts as, once, and that's what's recorded
     assert valves.calls == [("setup",), (0, "off", None, None), (1, "on", None, None), (2, "on", 40.0, None)]
     assert [state_of(daemon, tank, number).state for number in (0, 1, 2)] == ["off", "on", "on"]
     assert state_of(daemon, tank, 2).amount == 40.0 and state_of(daemon, tank, 0).by == "startup"
@@ -437,7 +440,7 @@ async def test_stopping_sets_each_channel_to_what_it_stops_as(daemon, devices, v
 async def test_a_daemon_that_ended_without_stopping_leaves_its_outputs_not_known(
     database, registry, store, devices, valves, tmp_path
 ):
-    tank = add(devices, settings={1: {"startup": "on"}, 2: {"startup": 20}})
+    tank = add(devices, settings={1: {"default": "on"}, 2: {"default": 20}})
     ids = [measurement.id for measurement in tank.measurements]
     an_hour_ago = datetime.now(UTC) - timedelta(hours=1)
     # As the daemon left it an hour ago: the inlet on, the drain off, the dimmer at 30 %
@@ -481,7 +484,7 @@ async def test_a_new_name_or_limit_is_taken_up_without_switching(daemon, devices
     valves.calls.clear()
     # Its name, a channel's name and a channel's limits: the daemon is told, and nothing is switched
     devices.update(tank.id, name="Reservoir")
-    devices.update_channel(inlet.id, name="Fill", settings={"max_on": 0.2})
+    devices.update_channel(inlet.id, name="Fill", settings={"max_on": 0.2, "after_max_on": "stay_off"})
     await daemon.reload(tank.id)
     assert valves.calls == [] and state_of(daemon, tank).label == "Reservoir: Fill"
     assert state_of(daemon, tank).state == "on" and state_of(daemon, tank).until is not None
@@ -554,7 +557,7 @@ async def test_the_daemons_addresses_for_channels(daemon, devices, valves, tmp_p
 async def test_after_a_daemon_that_ended_without_stopping_its_outputs_are_set_to_what_they_stop_as(
     database, registry, store, devices, valves, tmp_path
 ):
-    tank = add(devices, settings={0: {"startup": "on"}, 1: {"shutdown": "keep"}, 2: {"shutdown": 10}})
+    tank = add(devices, settings={0: {"default": "on"}, 1: {"shutdown": "keep"}, 2: {"shutdown": 10}})
     idle = add(devices, "Spare", enabled=False)
     running_file = tmp_path / "running"
 
@@ -675,8 +678,8 @@ async def test_both_never_on_together_starting_on_at_once(
     database, registry, store, devices, slow, tmp_path, monkeypatch
 ):
     monkeypatch.setattr(outputs, "START_AGAIN", 0.05)
-    heater = add(devices, "Heater", settings={0: {"startup": "on"}})
-    cooler = add(devices, "Cooler", settings={0: {"startup": "on"}})
+    heater = add(devices, "Heater", settings={0: {"default": "on"}})
+    cooler = add(devices, "Cooler", settings={0: {"default": "on"}})
     never_together(devices, heater.channels[0], cooler.channels[0])
     daemon = Daemon(database, registry, store, pending_file=tmp_path / "pending.jsonl", write_interval=0.02)
     await daemon.start()
@@ -696,7 +699,7 @@ async def test_both_never_on_together_starting_on_at_once(
 async def test_mycodo_starting_sets_each_channel_to_what_it_starts_as(
     database, registry, store, devices, valves, tmp_path
 ):
-    tank = add(devices, settings={0: {"startup": "off"}, 1: {"startup": "off"}, 2: {"startup": 15}})
+    tank = add(devices, settings={0: {"default": "off"}, 1: {"default": "off"}, 2: {"default": 15}})
 
     def a_daemon():
         return Daemon(database, registry, store, pending_file=tmp_path / "pending.jsonl", write_interval=0.02)
@@ -730,7 +733,7 @@ async def test_mycodo_starting_sets_each_channel_to_what_it_starts_as(
 
 async def test_an_output_started_again_while_the_daemon_runs_carries_on_as_it_was(daemon, devices, valves):
     # Whatever they're set to start and stop as: it carries on
-    tank = add(devices, settings={0: {"startup": "off", "shutdown": "off", "max_on": 10}, 1: {"shutdown": "off"}})
+    tank = add(devices, settings={0: {"default": "off", "shutdown": "off", "max_on": 10}, 1: {"shutdown": "off"}})
     await daemon.start()
     await running(daemon, tank)
     inlet, drain, dimmer = tank.channels
@@ -779,6 +782,7 @@ async def test_a_switch_under_way_when_the_settings_are_saved_is_carried_on(daem
     finally:
         valves.delay = 0
     await running(daemon, tank)
+    await asyncio.sleep(0.1)
     # What the switch did is what's carried on: on, and never told off
     assert state_of(daemon, tank).state == "on" and state_of(daemon, tank).by == "the function Fill"
     assert [call[1] for call in sets(valves, 0)][1:] == ["on", "on"]
@@ -789,7 +793,7 @@ async def test_an_output_that_drives_other_hardware_now_stops_and_starts_as_set(
 
     # The address standing in for a pin: a changed pin is other hardware
     monkeypatch.setattr(outputs, "HARDWARE_OPTIONS", frozenset({"text"}))
-    tank = add(devices, settings={0: {"startup": "off", "shutdown": "off"}})
+    tank = add(devices, settings={0: {"default": "off", "shutdown": "off"}})
     await daemon.start()
     await running(daemon, tank)
     await daemon.switch(tank.channels[0].id, "on")
@@ -807,7 +811,7 @@ async def test_an_output_set_up_again_too_late_starts_as_set(daemon, devices, va
 
     # Set up again later than it may be and still carry on: how long it was out of hand isn't known
     monkeypatch.setattr(outputs, "RESUME_WITHIN", -1.0)
-    tank = add(devices, settings={0: {"startup": "off"}})
+    tank = add(devices, settings={0: {"default": "off"}})
     caplog.set_level(logging.WARNING, logger="mycodo.device")
     await daemon.start()
     await running(daemon, tank)
@@ -1287,7 +1291,7 @@ async def test_a_switch_that_has_begun_is_finished_when_whoever_asked_gives_up(d
 async def test_a_channel_that_starts_as_on_is_tried_until_it_is(daemon, devices, valves, monkeypatch):
     monkeypatch.setattr(outputs, "START_AGAIN", 0.05)
     other = add(devices, "Other")
-    tank = add(devices, settings={0: {"startup": "on"}})
+    tank = add(devices, settings={0: {"default": "on"}})
     never_together(devices, tank.channels[0], other.channels[0])
     real, asked = valves.set, []
 
@@ -1398,7 +1402,7 @@ async def test_what_should_be_off_goes_off_however_often_the_new_start_fails(
     daemon, devices, valves, monkeypatch, caplog
 ):
     monkeypatch.setattr(outputs, "OFF_AGAIN", 0.05)
-    tank = add(devices, settings={0: {"startup": "on"}, 1: {"startup": "off"}})
+    tank = add(devices, settings={0: {"default": "on"}, 1: {"default": "off"}})
     await daemon.start()
     await running(daemon, tank)
     inlet, drain, dimmer = tank.channels
