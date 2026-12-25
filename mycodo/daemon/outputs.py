@@ -365,6 +365,9 @@ class OutputRunner(Runner):
             off_by = self._starts_off(channel.id, held_on) if self._starts_off is not None else None
             if off_by is not None and held_on:
                 saved.pop(HOLD_KEY + channel.id, None)
+            if was is not None and was.on and was.hold == OFF and not was.overdue:
+                # Held off and not off yet: that's done, whatever else it was at
+                was = replace(was, until=datetime.now(UTC), timer_by=was.hold_by)
             if off_by is not None and was is not None and was.on:
                 # Something that wants it off came while it was started again
                 was = replace(was, until=datetime.now(UTC), timer_by=off_by, hold=None if was.hold == ON else was.hold)
@@ -553,9 +556,18 @@ class OutputRunner(Runner):
             if not on and taken is not None:
                 taken(channel)
             raise
+        if on and not channel.on:
+            raise self._was_too_long(channel)
         if taken is not None:
             taken(channel)
         return channel
+
+    @staticmethod
+    def _was_too_long(channel: ChannelState) -> Refused:
+        """For an "on" that came in the moment its longest time on was over."""
+        return Refused(
+            f"{channel.label}: its longest time on is over, so it was switched off just now. Ask again if it's to go on"
+        )
 
     async def hold(
         self, number: int, hold: str | None, by: str = "", taken: Callable[[ChannelState], None] | None = None
@@ -600,6 +612,11 @@ class OutputRunner(Runner):
                         self._tell(channel)
                         raise
                     failed = error
+                if on and not channel.on:
+                    # No hold is left either, if it was held on before
+                    self._release(channel)
+                    self._tell(channel)
+                    raise self._was_too_long(channel)
                 channel.hold, channel.hold_by = hold, by
                 if taken is not None:
                     taken(channel)
@@ -861,6 +878,10 @@ class OutputRunner(Runner):
                     # Nothing would end it if it did go on: neither its time nor its longest time on.
                     # An amount isn't on or off, and 0 is another value.
                     self._off_again(channel, NOT_KNOWN, tries)
+            elif self._started and not on:
+                # The Output that's started in its place tries it again
+                self._no_timer(channel)
+                channel.overdue, channel.timer_by = tries + 1, by
             self._tell(channel)
             raise
         finally:

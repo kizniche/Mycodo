@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import random
+import time
 
 import httpx
 import pytest
@@ -628,7 +629,7 @@ async def test_a_duty_cycle_whose_answer_was_lost_is_put_right(daemon, devices, 
     with pytest.raises(ModuleError, match="didn't answer"):
         await daemon.switch(fan.channels[2].id, amount=70, by="the user kyle")
     # The user was told that it failed, so it's at what it was before: also the hardware, which did it
-    assert valves.hardware[2] == 70 and state_of(daemon, fan, 2).amount == 30
+    assert (2, "on", 70.0, None) in valves.calls and state_of(daemon, fan, 2).amount == 30
     lost = False
     await eventually(lambda: valves.hardware[2] == 30)
     await eventually(lambda: daemon.status_of(fan.id).state == "running")
@@ -658,6 +659,90 @@ async def test_what_it_waits_for_is_said_once(daemon, devices, valves, caplog):
     assert wanted(daemon, heater)["waiting_until"] is None
 
 
+@pytest.mark.parametrize("how", ["hold", "switch"])
+@pytest.mark.parametrize("lost", [False, True], ids=["not done", "answer lost"])
+async def test_an_off_that_fails_while_the_settings_are_saved(daemon, devices, valves, soon, monkeypatch, how, lost):
+    pump = add(devices, "Pump")
+    await daemon.start()
+    await running(daemon, pump)
+    channel = pump.channels[0].id
+    await daemon.switch(channel, "on", by="the user ann")
+    works, first, after = valves.set, True, []
+
+    def slow_and_fails(self, number, state=None, amount=None, duration=None):
+        nonlocal first
+        if not first:
+            after.append((number, state))
+            return works(self, number, state, amount, duration)
+        first = False
+        time.sleep(0.2)
+        if lost:
+            works(self, number, state, amount, duration)
+        raise ModuleError("The plug didn't answer")
+
+    monkeypatch.setattr(valves, "set", slow_and_fails)
+    off = daemon.hold(channel, "off", by="the user kyle") if how == "hold" else daemon.switch(channel, "off", by="kyle")
+    off = asyncio.create_task(off)
+    await asyncio.sleep(0.05)
+    devices.update(pump.id, options={"address": "2"})
+    await daemon.reload(pump.id)
+    with pytest.raises(ModuleError, match="didn't answer"):
+        await off
+    await running(daemon, pump)
+    await at(daemon, pump, "off")
+    await asyncio.sleep(0.1)
+    assert state_of(daemon, pump).state == "off" and valves.hardware[0] is False
+    assert state_of(daemon, pump).hold == ("off" if how == "hold" else None)
+    # Nothing switched it on in between
+    assert (0, "on") not in after and (0, "off") in after
+
+
+@pytest.mark.parametrize("how", ["hold", "switch"])
+async def test_on_in_the_moment_its_longest_time_on_is_over(daemon, devices, valves, how):
+    heater = add(devices, "Heater", settings={0: {"max_on": 0.1}})
+    await daemon.start()
+    await running(daemon, heater)
+    channel = heater.channels[0].id
+    await daemon.switch(channel, "on", by="the user ann")
+    calls = len(sets(valves, 0))
+    # The loop is busy as its time runs out, so the user's turn comes before the timer's
+    time.sleep(0.15)
+    with pytest.raises(Refused, match="longest time on is over"):
+        await (daemon.hold if how == "hold" else daemon.switch)(channel, "on", by="the user kyle")
+    await asyncio.sleep(0.05)
+    now = state_of(daemon, heater)
+    assert (now.state, now.hold, now.by) == ("off", None, "its longest time on")
+    # Off once, and it stays off until a user says so
+    assert [call[1] for call in sets(valves, 0)[calls:]] == ["off"]
+    await daemon.switch(channel, "on", by="the user kyle")
+    assert state_of(daemon, heater).state == "on"
+
+
+async def test_what_was_asked_for_before_is_wanted_again_after_a_lost_answer(daemon, devices, valves, monkeypatch):
+    fan = add(devices, "Fan")
+    await daemon.start()
+    await running(daemon, fan)
+    channel, share = fan.channels[2].id, daemon.sharing
+    share.control(channel, "p", "PID")
+    share.ask(channel, "p", "PID", True, 30)
+    await eventually(lambda: valves.hardware[2] == 30)
+    works, lost = valves.set, True
+
+    def answer_lost(self, number, state=None, amount=None, duration=None):
+        works(self, number, state, amount, duration)
+        if lost:
+            raise ModuleError("The plug didn't answer")
+
+    monkeypatch.setattr(valves, "set", answer_lost)
+    share.ask(channel, "p", "PID", True, 70)
+    await eventually(lambda: valves.hardware[2] == 70 and state_of(daemon, fan, 2).problem)
+    # Before it's tried again
+    lost = False
+    share.ask(channel, "p", "PID", True, 30)
+    await eventually(lambda: valves.hardware[2] == 30)
+    assert state_of(daemon, fan, 2).amount == 30
+
+
 @pytest.mark.parametrize("seed", range(8))
 async def test_whatever_is_asked_of_hardware_that_fails(daemon, devices, valves, soon, monkeypatch, seed):
     """Everything that can be asked of an Output, at random, while its module fails at random. No channel
@@ -671,6 +756,7 @@ async def test_whatever_is_asked_of_hardware_that_fails(daemon, devices, valves,
 
     def at_random(self, channel, state=None, amount=None, duration=None):
         lost = chance.random() < fails
+        time.sleep(chance.choice([0, 0, 0.004]))
         if not lost or chance.random() < 0.5:
             works(self, channel, state, amount, duration)
         if lost:
@@ -782,8 +868,9 @@ async def test_whatever_is_asked_of_hardware_that_fails(daemon, devices, valves,
         else:
             await by_user(daemon.allow(channel))
 
-    async def settings_saved():
-        what = chance.choice(["name", "option", "default", "again"])
+    async def settings_saved(meanwhile=False):
+        # What a user switches while it's stopped is over or not, by who came first
+        what = chance.choice(["name", "option", "default"] + ["again"] * (not meanwhile))
         history.append((what,))
         if what == "name":
             devices.update(pump.id, name=f"Pump {len(history)}")
@@ -803,12 +890,21 @@ async def test_whatever_is_asked_of_hardware_that_fails(daemon, devices, valves,
     for _ in range(90):
         fails = chance.choice([0.0, 0.3, 0.7])
         number, what = chance.randrange(3), chance.random()
-        if what < 0.45:
+        # Settings saved while something else is on its way
+        saving = asyncio.create_task(settings_saved(meanwhile=True)) if chance.random() < 0.25 else None
+        if saving is not None and what < 0.9:
+            going = asyncio.create_task(user(number))
+            await asyncio.wait([saving, going])
+            await saving
+            await going
+        elif what < 0.45:
             function(number)
         elif what < 0.9:
             await user(number)
         else:
             await settings_saved()
+        if saving is not None:
+            await saving
         await asyncio.sleep(chance.choice([0, 0, 0.005, 0.02]))
     fails = 0.0
     # Its rest and its longest time on would take turns for ever
@@ -816,24 +912,31 @@ async def test_whatever_is_asked_of_hardware_that_fails(daemon, devices, valves,
     await daemon.reload(pump.id)
     quick()
 
-    def settled():
+    def not_at_rest():
+        """What's wrong with the first channel that isn't at what it should be."""
         for number in range(3):
             channel, wants = state_of(daemon, pump, number), wanted(daemon, pump, number)
-            if wants["waiting"] and ("held" in wants["waiting"] or "never on together" in wants["waiting"]):
-                continue
             is_at = channel.state if wants["amount"] is None or channel.state == "off" else channel.amount
-            if channel.hold is None and is_at != (wants["amount"] if wants["amount"] else wants["state"]):
-                return False
-            if channel.overdue or valves.hardware[number] != (channel.amount if number == 2 else channel.on):
-                return False
-        return True
+            if channel.hold is not None:
+                right = channel.state == channel.hold
+            else:
+                right = is_at == (wants["amount"] or wants["state"]) or "never on together" in wants["waiting"]
+            same = valves.hardware[number] == (channel.amount if number == 2 else channel.on)
+            if not right or not same or channel.overdue:
+                told = share._shares[channel.id].told
+                return f"{number}: {channel}, told {told}, hardware {valves.hardware[number]}, {wants}, {history[-8:]}"
+        return ""
 
     if seed % 2:
         # What failed is over as soon as the hardware says that it's at what it should be
         await running(daemon, pump)
-    await eventually(settled)
+    try:
+        await eventually(lambda: not not_at_rest())
+    except AssertionError:
+        pytest.fail(not_at_rest())
     calls = len(sets(valves))
     await asyncio.sleep(0.15)
     # And it stays so, with nothing sent over and over
-    assert settled() and len(sets(valves)) <= calls + 1
+    assert not_at_rest() == ""
+    assert len(sets(valves)) <= calls + 1
     assert wrong == []
