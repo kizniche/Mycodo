@@ -7,6 +7,7 @@ module's saved state in the database, and answers for other devices' latest valu
 
 import asyncio
 import concurrent.futures
+import contextlib
 import logging
 import math
 import threading
@@ -351,6 +352,8 @@ class DeviceContext:
         self._is_on_change = on_change or (lambda measurement_id: False)
         # Told what a module says is wrong while it runs, on the loop: its runner's
         self.on_problem: Callable[[str], None] | None = None
+        # Told, for each channel a module stored a value of, what's wrong with it ("": nothing)
+        self.on_refused: Callable[[dict[int, str]], None] | None = None
         self._holds = holds or (lambda measurement_id: False)
         self.outputs: Any = outputs(self) if outputs is not None else NoOutputs()
         # Each recorded measurement's way from the value the module reports to the value that's stored
@@ -418,13 +421,28 @@ class DeviceContext:
         return [(point.time, point.value) for point in points]
 
     def store(self, values: Mapping[int, float], time: datetime | None = None) -> None:
-        """Record values by channel: skipped when the measurement isn't recorded or the value isn't a number."""
+        """A module's own store(): what a sensor can't have measured is told to its runner, which shows it."""
+        refused = self.take(values, time)
+        told = self.on_refused
+        if told is None:
+            return
+        said = {number: refused.get(number, "") for number in values}
+        if self._on_the_loop():
+            told(said)
+        else:
+            self._loop.call_soon_threadsafe(told, said)
+
+    def take(self, values: Mapping[int, float], time: datetime | None = None) -> dict[int, str]:
+        """Record values by channel: skipped when the measurement isn't recorded or the value isn't a number.
+        Returns the channels whose value is outside what its measurement can be, with what's wrong:
+        those aren't recorded either."""
         if time is None:
             time = datetime.now(UTC)
         elif not isinstance(time, datetime) or time.utcoffset() is None:
             # Said here, to the module: the writer would refuse it later, where nobody is told
             raise ModuleError("The time given to store() needs a time zone: datetime.now(UTC), not datetime.now()")
         points = []
+        refused: dict[int, str] = {}
         for number, value in values.items():
             measurement = self.measurements.get(number)
             if measurement is None or value is None:
@@ -432,6 +450,9 @@ class DeviceContext:
                 continue
             try:
                 converted = float(value)
+                if impossible := self._outside(measurement, converted):
+                    refused[number] = impossible
+                    continue
                 for step in self._steps[number]:
                     converted = step(converted)
                 if not math.isfinite(converted):
@@ -440,13 +461,26 @@ class DeviceContext:
                 self.log.warning("Channel %s: the value %r wasn't stored: %s", number, value, error)
                 continue
             points.append(Point(measurement.id, time, converted))
-        if not points:
-            return
-        if self._on_the_loop():
+        if points and self._on_the_loop():
             self._deliver(points)
-        else:
+        elif points:
             # From a module's thread: the writer belongs to the daemon's loop
             self._loop.call_soon_threadsafe(self._deliver_later, points)
+        return refused
+
+    def _outside(self, measurement: MeasurementInfo, value: float) -> str:
+        """What's wrong with a value the sensor can't have measured, or nothing."""
+        low, high = measurement.range or (None, None)
+        if not ((low is not None and value < low) or (high is not None and value > high)):
+            return ""
+        name, symbol = measurement.name or self.units.kind(measurement.kind).name, measurement.source_unit
+        with contextlib.suppress(UnitError):
+            symbol = self.units.unit(measurement.source_unit).symbol
+        if low is None or high is None:
+            can = f"{high:g} {symbol} at most" if low is None else f"{low:g} {symbol} at least"
+        else:
+            can = f"{low:g} to {high:g} {symbol}"
+        return f"{name}: {value:g} {symbol} isn't a value it can have ({can}), so it isn't stored"
 
     def record(self, measurement_id: str, value: float, time: datetime | None = None) -> None:
         """Record one value of one of the device's measurements as it is: for what Mycodo records

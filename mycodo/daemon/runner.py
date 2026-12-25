@@ -88,9 +88,11 @@ class Runner:
         self.status = Status()
         self._module = module
         self._context = context
-        context.on_problem = self._problem
+        context.on_problem, context.on_refused = self._problem, self._refused
         # What the module said is wrong, until it says it's right: "" when nothing is
         self._said = ""
+        # Channels whose last value isn't one it can have, with what's wrong
+        self._impossible: dict[int, str] = {}
         # The device's own thread for its module's plain def calls, started with the first one
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix=f"module-{self.device.id}")
         self._on_change = on_change
@@ -216,6 +218,7 @@ class Runner:
         self._take_late_setup()
         # What it said was wrong was the module's as it was set up
         self._said = ""
+        self._impossible = {}
         if self._ready and self._instance is not None:
             try:
                 await self._call(self._instance.teardown, TEARDOWN_TIMEOUT)
@@ -269,10 +272,25 @@ class Runner:
         if self.status.state in (RUNNING, ERROR):
             self._running()
 
+    def _refused(self, said: dict[int, str]) -> None:
+        """A module stored values itself: a channel's that can't be is shown until one comes that can."""
+        if self._stopped:
+            return
+        for channel, wrong in said.items():
+            if wrong:
+                self.status.errors += 1
+                self._context.log.warning("%s", wrong)
+                self._impossible[channel] = wrong
+            else:
+                self._impossible.pop(channel, None)
+        if self.status.state in (RUNNING, ERROR):
+            self._running()
+
     def _running(self) -> None:
         """Running as it should: unless the module said something's wrong, and not yet that it's right."""
-        if self._said:
-            self._set(ERROR, self._said)
+        wrong = [one for one in (self._said, *self._impossible.values()) if one]
+        if wrong:
+            self._set(ERROR, "; ".join(wrong))
         else:
             self._set(RUNNING)
 
@@ -398,10 +416,13 @@ class InputRunner(Runner):
         values = await self._call(instance.measure, self._measure_timeout)
         if not isinstance(values, Mapping):
             raise ModuleError(f"measure() returns values by channel, such as {{0: 21.5}}, not {type(values).__name__}")
-        self._context.store(values)
+        refused = self._context.take(values)
         self.status.last_measured_at = datetime.now(UTC)
-        numbers = {channel: _number(value) for channel, value in values.items()}
+        numbers = {channel: _number(value) for channel, value in values.items() if channel not in refused}
         self.status.last_values = {channel: number for channel, number in numbers.items() if number is not None}
+        if refused:
+            # A failed read, though what else came with it is stored
+            raise ModuleError("; ".join(refused.values()))
         self._failed_reads = self._starts_over = 0
         self._worked.set()
         self._running()

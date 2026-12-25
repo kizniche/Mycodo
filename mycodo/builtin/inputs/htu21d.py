@@ -16,8 +16,9 @@ MODULE: InputModule = {
     "interfaces": ["i2c"],
     "period": 15,
     "measurements": [
-        {"channel": 0, "kind": "temperature", "unit": "celsius"},
-        {"channel": 1, "kind": "humidity", "unit": "percent"},
+        # Its ranges by the datasheet: a sensor that's soaked reads up to 118 %
+        {"channel": 0, "kind": "temperature", "unit": "celsius", "range": [-40, 125]},
+        {"channel": 1, "kind": "humidity", "unit": "percent", "range": [-6, 118]},
         {"channel": 2, "kind": "dewpoint", "unit": "celsius"},
         {"channel": 3, "kind": "vapor_pressure_deficit", "unit": "pascal"},
     ],

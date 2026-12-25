@@ -1,5 +1,6 @@
 """Checking a module's declaration: everything wrong with it, each with where and what to change."""
 
+import math
 import re
 from collections.abc import Mapping
 from typing import Any
@@ -170,6 +171,16 @@ def _check_channels(channels: Any, problems: list[Problem]) -> set[int]:
     return numbers
 
 
+def _is_range(given: Any) -> bool:
+    if not isinstance(given, list | tuple) or len(given) != 2:
+        return False
+    for end in given:
+        if end is not None and (isinstance(end, bool) or not isinstance(end, int | float) or not math.isfinite(end)):
+            return False
+    low, high = given
+    return (low is not None or high is not None) and (low is None or high is None or low < high)
+
+
 def _check_listed(listed: Any, options: Any) -> list[Problem]:
     """measurements_from names a group_list whose items say a kind and a unit: each item is a measurement."""
     target = (
@@ -235,9 +246,15 @@ def _check_measurements(
                         f"{', '.join(dimension.units)}",
                     )  # fmt: skip
                 )
-        if set(measurement) - {"channel", "kind", "unit", "name", "enabled", "on_change"}:
+        if set(measurement) - {"channel", "kind", "unit", "name", "enabled", "on_change", "range"}:
             problems.append(
-                Problem(where, "A measurement has a channel, a kind, a unit, and optionally name, enabled, on_change")
+                Problem(
+                    where, "A measurement has a channel, a kind, a unit, and optionally name, enabled, on_change, range"
+                )
+            )
+        if "range" in measurement and not _is_range(measurement["range"]):
+            problems.append(
+                Problem(where, "range is the lowest and highest value it can have: [-40, 125], or None for no limit")
             )
         for flag in ("enabled", "on_change"):
             if flag in measurement and not isinstance(measurement[flag], bool):

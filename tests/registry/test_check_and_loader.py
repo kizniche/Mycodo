@@ -73,6 +73,11 @@ def test_a_complete_declaration_has_no_problems(declaration):
          "measurements[0]", "on_change is True or False"),
         (INPUT, {"measurements": [{"channel": 0, "kind": "temperature", "unit": "celsius", "on_change": True}]},
          "measurements[0]", "on_change is for a state, in bool or percent"),
+        *(
+            (INPUT, {"measurements": [{"channel": 0, "kind": "temperature", "unit": "celsius", "range": bad}]},
+             "measurements[0]", "range is the lowest and highest value")
+            for bad in ([125, -40], [1, 1], [0], "0-100", [None, None], [0, "100"], [0, float("nan")], [True, 5])
+        ),
         (INPUT, {"options": [{"id": "x", "type": "slider", "label": "X"}]}, "options.x", "Unknown option type"),
         (INPUT, {"measurements_from": "values"}, "measurements_from", "names a group_list option"),
         (

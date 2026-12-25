@@ -110,6 +110,8 @@ class MeasurementInfo:
     transform: dict[str, Any] | None = None
     # Stored only when it changes (a switch, an Output's state): its value holds until the next one
     on_change: bool = False
+    # The lowest and highest value it can have, in the unit the module reports (None: no limit)
+    range: tuple[float | None, float | None] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1057,6 +1059,11 @@ class DeviceService:
         types: dict[int, str] = {}
         if module is not None and device.kind == DeviceKind.OUTPUT:
             types = {one["channel"]: one["type"] for one in module.declaration.get("channels", [])}
+        ranges = {
+            (one["channel"], one["kind"], one["unit"]): (one["range"][0], one["range"][1])
+            for one in (module.declaration.get("measurements", []) if module is not None else [])
+            if one.get("range")
+        }
         # What's stored only when it changes: an Output channel's state, and what the module says is so
         changing = {
             (number, STATE_MEASUREMENTS[kind][0]) for number, kind in types.items() if kind in STATE_MEASUREMENTS
@@ -1107,6 +1114,9 @@ class DeviceService:
                     enabled=measurement.enabled,
                     transform=copy.deepcopy(measurement.transform),
                     on_change=(numbers.get(measurement.channel_id or ""), measurement.kind) in changing,
+                    range=ranges.get(
+                        (numbers.get(measurement.channel_id or ""), measurement.kind, measurement.source_unit)
+                    ),
                 )
                 for measurement in sorted(device.measurements, key=lambda one: one.position)
             ),

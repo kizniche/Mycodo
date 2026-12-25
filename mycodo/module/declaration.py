@@ -21,6 +21,9 @@ class Measurement(TypedDict, total=False):
     # from its last point, however old, rather than taken as missing. For a state in bool or percent:
     # a negative value says it isn't known from then.
     on_change: bool
+    # The lowest and highest value the sensor can give, in its unit, from its datasheet: [-40, 125],
+    # with None for no limit. One outside isn't a measurement: it's a failed read, and isn't stored.
+    range: list[float | None]
 
 
 class Channel(TypedDict, total=False):
