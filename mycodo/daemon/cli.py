@@ -8,6 +8,7 @@ import logging
 import os
 import signal
 import socket
+import sqlite3
 import sys
 import threading
 import time
@@ -145,7 +146,7 @@ def upgrade_database(config: Config, copy: Path | None) -> bool:
         upgrade(database)
         if before != needed:
             logger.info("The settings database went from revision %s to %s", before, needed)
-    except MigrationError as error:
+    except (MigrationError, OSError, sqlite3.Error, SQLAlchemyError) as error:
         logger.error("The settings database couldn't be upgraded, and is as it was: %s", error)
         return False
     finally:

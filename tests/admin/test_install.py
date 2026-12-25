@@ -274,6 +274,26 @@ def test_an_install_brings_the_database_to_the_new_release(system, ready, monkey
 
 
 @linux
+def test_a_copy_from_an_install_before_isnt_taken_for_this_ones(system, ready, monkeypatch):
+    options = install.Options(source=ready.source, uv=ready.uv, no_influxdb=True)
+    install.install(system, options, quiet)
+    database = system.path("/var/lib/mycodo/mycodo.db")
+    database.parent.mkdir(parents=True)
+    database.write_text("now", encoding="utf-8")
+    build = install._build_release
+
+    def builds(*given):
+        release = build(*given)
+        database.with_name(f"mycodo.db.before-{release.name}").write_text("long ago", encoding="utf-8")
+        return release
+
+    monkeypatch.setattr(install, "_build_release", builds)
+    with pytest.raises(AdminError, match="is there already, from an install before"):
+        install.install(system, options, quiet)
+    assert database.read_text(encoding="utf-8") == "now" and system.runs
+
+
+@linux
 def test_an_interrupted_build_leaves_nothing_behind(system, ready):
     options = install.Options(source=ready.source, uv=ready.uv, no_influxdb=True)
     install.install(system, options, quiet)

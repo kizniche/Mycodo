@@ -407,14 +407,12 @@ async def test_a_switch_that_fails_is_the_callers_error_and_the_devices(daemon, 
     valves.fail = OSError(5, "Input/output error")
     with pytest.raises(OSError):
         await daemon.switch(inlet.id, "on")
-    status = daemon.status_of(tank.id)
-    assert (status.state, status.message, status.errors) == ("error", "OSError: [Errno 5] Input/output error", 1)
-    # It isn't taken to be on, and it isn't recorded as on
-    assert (state_of(daemon, tank).state, state_of(daemon, tank).problem) == (
-        "off",
-        "OSError: [Errno 5] Input/output error",
-    )
-    assert await recorded(daemon, tank) == [0.0]
+    status, problem = daemon.status_of(tank.id), "OSError: [Errno 5] Input/output error"
+    said = f"Inlet: should be off, and it isn't known whether it is: {problem}"
+    assert (status.state, status.message, status.errors) == ("error", said, 1)
+    # It can have gone on all the same: it isn't taken for on or for off, and isn't recorded as either
+    assert (state_of(daemon, tank).state, state_of(daemon, tank).problem) == ("unknown", problem)
+    assert await recorded(daemon, tank) == [0.0, -1.0]
     valves.fail = None
     assert (await daemon.switch(inlet.id, "on")).problem == ""
     assert daemon.status_of(tank.id).state == "running"
@@ -992,7 +990,7 @@ async def test_an_off_that_fails_when_its_time_comes_is_tried_until_it_works(
         status = daemon.status_of(tank.id)
         assert status.state == "error"
         assert status.message == "Inlet: should be off and isn't: The relay board doesn't answer"
-        said = "Tank: Inlet: should be off, by its timer, and isn't: The relay board doesn't answer. It's tried again"
+        said = "Tank: Inlet: should be off and isn't: The relay board doesn't answer. It's switched off again until"
         assert caplog.text.count(said) == 1
         valves.fail = None
         # Another channel that's switched doesn't make it all right
@@ -1129,3 +1127,189 @@ async def test_a_hold_is_saved_without_keeping_its_channel_waiting(daemon, devic
     with pytest.raises(ModuleError, match="Tank: Inlet is held off, but that couldn't be saved, so it's forgotten"):
         await daemon.hold(inlet.id, "off")
     assert state_of(daemon, tank).hold == "off"
+
+
+async def test_a_time_shorter_than_the_shortest_time_on_isnt_a_failed_off(daemon, devices, valves):
+    tank = add(devices, settings={0: {"min_on": 0.5}})
+    await daemon.start()
+    await running(daemon, tank)
+    started = time.monotonic()
+    await daemon.switch(tank.channels[0].id, "on", duration=0.1)
+    await asyncio.sleep(0.3)
+    waits = state_of(daemon, tank)
+    assert waits.state == "on" and not waits.overdue and daemon.status_of(tank.id).state == "running"
+    await eventually(lambda: state_of(daemon, tank).state == "off")
+    assert 0.45 < time.monotonic() - started < 0.95 and daemon.status_of(tank.id).errors == 0
+
+
+async def test_a_hold_that_cant_be_done_leaves_the_one_before(daemon, devices, valves):
+    tank, other = add(devices), add(devices, "Other")
+    inlet, partner = tank.channels[0], other.channels[0]
+    never_together(devices, inlet, partner)
+    await daemon.start()
+    await running(daemon, tank)
+    await running(daemon, other)
+    await daemon.hold(inlet.id, "off", by="the user kyle")
+    await daemon.switch(partner.id, "on")
+    with pytest.raises(Refused, match="never on together"):
+        await daemon.hold(inlet.id, "on", by="the user sam")
+    # And one whose hardware fails
+    await daemon.switch(partner.id, "off")
+    valves.fail = ModuleError("The relay board doesn't answer")
+    try:
+        with pytest.raises(ModuleError, match="doesn't answer"):
+            await daemon.hold(inlet.id, "on", by="the user sam")
+    finally:
+        valves.fail = None
+    held = state_of(daemon, tank)
+    assert (held.hold, held.hold_by) == ("off", "the user kyle")
+    with pytest.raises(Refused, match="is held off by the user kyle"):
+        await daemon.switch(inlet.id, "on")
+
+
+async def test_an_on_whose_answer_was_lost_is_switched_off(daemon, devices, valves, monkeypatch):
+    monkeypatch.setattr(outputs, "OFF_AGAIN", 0.1)
+    monkeypatch.setattr(valves, "reads", False)
+    tank = add(devices, settings={1: {"max_on": 60}})
+    await daemon.start()
+    await running(daemon, tank)
+    inlet, drain, dimmer = tank.channels
+    real = valves.set
+
+    def lost(self, channel, state=None, amount=None, duration=None):
+        real(self, channel, state, amount, duration)
+        raise ModuleError("The plug didn't answer")
+
+    monkeypatch.setattr(valves, "set", lost)
+    for number, channel in enumerate((inlet, drain, dimmer)):
+        with pytest.raises(ModuleError, match="didn't answer"):
+            await daemon.switch(channel.id, "on", duration=30)
+        assert valves.hardware[number] and state_of(daemon, tank, number).state == "unknown"
+        assert daemon._channel_state(channel.id) is None
+    monkeypatch.setattr(valves, "set", real)
+    # Neither its time nor its longest time on would end it: it's switched off
+    await eventually(lambda: not any(valves.hardware.values()))
+    await eventually(lambda: daemon.status_of(tank.id).state == "running")
+    off = state_of(daemon, tank)
+    assert (off.state, off.by, off.until) == ("off", outputs.NOT_KNOWN, None)
+    assert await recorded(daemon, tank) == [0.0, -1.0, 0.0]
+    # One that was on already is still on, with the time it had
+    await daemon.switch(inlet.id, "on", duration=30)
+    until = state_of(daemon, tank).until
+    monkeypatch.setattr(valves, "set", lost)
+    with pytest.raises(ModuleError):
+        await daemon.switch(inlet.id, "on", duration=60)
+    still = state_of(daemon, tank)
+    assert (still.state, still.until, still.overdue) == ("on", until, 0)
+    monkeypatch.setattr(valves, "set", real)
+
+
+async def test_an_off_a_user_asked_for_is_tried_again_too(daemon, devices, valves, monkeypatch):
+    monkeypatch.setattr(outputs, "OFF_AGAIN", 0.05)
+    tank = add(devices)
+    await daemon.start()
+    await running(daemon, tank)
+    await daemon.switch(tank.channels[0].id, "on")
+    valves.fail = ModuleError("The relay board doesn't answer")
+    with pytest.raises(ModuleError):
+        await daemon.switch(tank.channels[0].id, "off", by="the user kyle")
+    assert state_of(daemon, tank).overdue and state_of(daemon, tank).state == "on"
+    valves.fail = None
+    await eventually(lambda: valves.hardware[0] is False)
+    await eventually(lambda: state_of(daemon, tank).state == "off")
+    assert state_of(daemon, tank).by == "the user kyle"
+
+
+async def test_the_tries_go_on_when_the_output_is_started_again(daemon, devices, valves, monkeypatch, caplog):
+    monkeypatch.setattr(outputs, "OFF_AGAIN", 0.02)
+    monkeypatch.setattr(outputs, "OFF_AGAIN_MOST", 0.05)
+    tank = add(devices, settings={0: {"max_on": 60}})
+    await daemon.start()
+    await running(daemon, tank)
+    inlet = tank.channels[0]
+    await daemon.switch(inlet.id, "on", duration=0.05)
+    real, stuck, tries = valves.set, True, []
+
+    def sticks(self, channel, state=None, amount=None, duration=None):
+        if channel == 0:
+            tries.append(state)
+            if stuck:
+                return
+        real(self, channel, state, amount, duration)
+
+    monkeypatch.setattr(valves, "set", sticks)
+    await eventually(lambda: state_of(daemon, tank).overdue >= 6)
+    # Said once, not at every try, and it's in error all the time
+    assert caplog.text.count("Asked off, and it reports on") == 2 and daemon.status_of(tank.id).state == "error"
+    # A limit that's changed doesn't end them
+    devices.update_channel(inlet.id, settings={"max_on": 30})
+    await daemon.reload(tank.id)
+    assert state_of(daemon, tank).overdue
+    # A setting of its module: it's started again
+    before = daemon._runners[tank.id]
+    devices.update(tank.id, options={"address": "2"})
+    await daemon.reload(tank.id)
+    await eventually(lambda: daemon._runners[tank.id] is not before)
+    tries.clear()
+    await eventually(lambda: len(tries) >= 3)
+    assert set(tries) == {"off"} and state_of(daemon, tank).overdue
+    assert daemon.status_of(tank.id).state == "error"
+    stuck = False
+    await eventually(lambda: valves.hardware[0] is False)
+    await eventually(lambda: daemon.status_of(tank.id).state == "running")
+
+
+async def test_a_switch_that_has_begun_is_finished_when_whoever_asked_gives_up(daemon, devices, valves):
+    tank, other = add(devices), add(devices, "Other")
+    inlet, partner = tank.channels[0], other.channels[0]
+    never_together(devices, inlet, partner)
+    await daemon.start()
+    await running(daemon, tank)
+    await running(daemon, other)
+    valves.delay = 0.2
+    try:
+        begun = asyncio.create_task(daemon.switch(inlet.id, "on"))
+        waits = asyncio.create_task(daemon.switch(tank.channels[1].id, "on"))
+        await asyncio.sleep(0.05)
+        begun.cancel()
+        waits.cancel()
+        await asyncio.gather(begun, waits, return_exceptions=True)
+        with pytest.raises(Refused, match="never on together"):
+            await daemon.switch(partner.id, "on")
+        await eventually(lambda: state_of(daemon, tank).state == "on")
+        await asyncio.sleep(0.3)
+    finally:
+        valves.delay = 0
+    # One that was still waiting for its turn isn't done
+    assert not valves.hardware[1] and state_of(daemon, tank, 1).state == "off"
+
+
+async def test_a_channel_that_starts_as_on_is_tried_until_it_is(daemon, devices, valves, monkeypatch):
+    monkeypatch.setattr(outputs, "START_AGAIN", 0.05)
+    other = add(devices, "Other")
+    tank = add(devices, settings={0: {"startup": "on"}})
+    never_together(devices, tank.channels[0], other.channels[0])
+    real, asked = valves.set, []
+
+    def fails_twice(self, channel, state=None, amount=None, duration=None):
+        if state == "on":
+            asked.append(channel)
+            if len(asked) < 3:
+                raise ModuleError("The plug didn't answer")
+        real(self, channel, state, amount, duration)
+
+    monkeypatch.setattr(valves, "set", fails_twice)
+    # Blocked at first, as the other one isn't known yet
+    runner_blocked = type(daemon)._blocked
+    first = []
+
+    def blocked(self, channel):
+        if channel.device_id == tank.id and not first:
+            first.append(channel)
+            return Refused("not known yet", passes=True)
+        return runner_blocked(self, channel)
+
+    monkeypatch.setattr(type(daemon), "_blocked", blocked)
+    await daemon.start()
+    await eventually(lambda: state_of(daemon, tank).state == "on" and daemon.status_of(tank.id).state == "running")
+    assert asked == [0, 0, 0]

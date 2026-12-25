@@ -79,13 +79,18 @@ def copy_to(database: Database, copy: Path) -> None:
     unfinished = copy.with_name(copy.name + ".unfinished")
     unfinished.unlink(missing_ok=True)
     # It has everything the database has, passwords too: nobody reads it who can't read that
-    unfinished.touch(mode=0o600)
-    with (
-        contextlib.closing(sqlite3.connect(database.path)) as source,
-        contextlib.closing(sqlite3.connect(unfinished)) as target,
-    ):
-        source.backup(target)
-    unfinished.replace(copy)
+    try:
+        unfinished.touch(mode=0o600)
+        with (
+            contextlib.closing(sqlite3.connect(database.path)) as source,
+            contextlib.closing(sqlite3.connect(unfinished)) as target,
+        ):
+            source.backup(target)
+        unfinished.replace(copy)
+    except BaseException:
+        # A full disk, for one: what there is of it would only take up more
+        unfinished.unlink(missing_ok=True)
+        raise
 
 
 def upgrade(database: Database, revision: str = "head") -> None:

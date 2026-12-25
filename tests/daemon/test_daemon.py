@@ -510,6 +510,22 @@ def test_the_command_upgrades_the_database(tmp_path, caplog, new_database):
     assert main(command) == 1 and copy.read_text(encoding="utf-8") == "mine"
 
 
+def test_an_upgrade_that_fails_says_so_and_leaves_nothing_half_done(tmp_path, caplog, new_database, monkeypatch):
+    file, copy = tmp_path / "mycodo.toml", tmp_path / "copy"
+    file.write_text(
+        f'[paths]\ndata = "{tmp_path.as_posix()}"\nrun = "{(tmp_path / "run").as_posix()}"\n', encoding="utf-8"
+    )
+    upgrade(new_database, "0001")
+
+    def full(self, other):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr("pathlib.Path.replace", full)
+    assert main(["--config", str(file), "--upgrade-database", "--copy-to", str(copy)]) == 1
+    assert "couldn't be upgraded, and is as it was: [Errno 28] No space left on device" in caplog.text
+    assert current_revision(new_database) == "0001" and not list(tmp_path.glob("copy*"))
+
+
 def test_the_command_says_what_is_wrong_and_fails(tmp_path, capsys, caplog):
     assert main(["--config", str(tmp_path / "missing.toml")]) == 1
     assert "doesn't exist" in caplog.text

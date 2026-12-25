@@ -16,8 +16,10 @@ Channels that are never on together are the daemon's to check: it knows every de
 
 import asyncio
 import inspect
+import logging
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
+from concurrent.futures import Future
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -49,6 +51,8 @@ UNKNOWN = -1.0
 ON, OFF = "on", "off"
 # What switches a channel when nobody asks
 STARTUP, SHUTDOWN, TIMER, LONGEST, OUTSIDE = "startup", "shutdown", "its timer", "its longest time on", "outside Mycodo"
+# What switches a channel off whose switching on failed: it can be on all the same
+NOT_KNOWN = "Mycodo, since it wasn't known to be off"
 # What asked, for a request that doesn't say
 ASKED = "a request that didn't say who"
 # The saved state a hold is kept in, so a channel held for maintenance is still held after a restart
@@ -57,11 +61,10 @@ HOLD_KEY = "hold:"
 # as it was. Later, how long it was out of Mycodo's hands is as good as not known: it starts as
 # it's set to start.
 RESUME_WITHIN = 30.0
-# Seconds before an off that failed when its time came is tried again: twice as long after each try,
-# up to the most
+# Seconds before an off that failed is tried again: twice as long after each try, up to the most
 OFF_AGAIN, OFF_AGAIN_MOST = 1.0, 30.0
 # Seconds between tries to switch on a channel that starts as on, while one it's never on together
-# with is only just off, or isn't known to be
+# with is only just off, or isn't known to be. After one that failed, as for an off.
 START_AGAIN = 1.0
 # Option types that say what a module drives: a changed one is other hardware, which starts as
 # it's set to start, not as the hardware before it was
@@ -117,7 +120,7 @@ class ChannelState:
     last_amount: float = 100.0
     # Its last switch failed: it may have been done or not, so it isn't known what the channel is at
     unsure: bool = False
-    # How many times switching it off has failed since its time came: tried again until it works
+    # How many times switching it off has failed: tried again until it works
     overdue: int = 0
     # The time of its last recorded state
     recorded_at: datetime | None = None
@@ -133,7 +136,10 @@ class ChannelState:
 
     @property
     def state(self) -> str:
-        return "unknown" if self.on is None else (ON if self.on else OFF)
+        if self.on:
+            return ON
+        # Off, and its last switch failed: it can have gone on, and only the answer was lost
+        return "unknown" if self.on is None or self.unsure else OFF
 
     @property
     def may_be_on(self) -> bool | None:
@@ -145,7 +151,7 @@ class ChannelState:
 
     def value(self) -> float:
         """What's recorded: 1 or 0, the duty cycle, or the amount."""
-        if self.on is None:
+        if self.state == "unknown":
             return UNKNOWN
         if self.type == "on_off":
             return 1.0 if self.on else 0.0
@@ -220,6 +226,8 @@ class OutputRunner(Runner):
         # True once every channel was set to what it starts as
         self._started = False
         self._timed: set[asyncio.Task[None]] = set()
+        # Switches under way, each until it's done
+        self._under_way: set[asyncio.Task[ChannelState]] = set()
         # Whether the module can say what the hardware is at
         switches, reads = getattr(module.cls, "set", None), getattr(module.cls, "get", None)
         self._reads = reads is not Output.get
@@ -274,7 +282,7 @@ class OutputRunner(Runner):
                         return
                     await self._start_states()
                     self._started = True
-                self._set(RUNNING)
+                self._all_right()
                 break
             except Exception as error:
                 self._failed(error)
@@ -352,8 +360,9 @@ class OutputRunner(Runner):
 
     async def _start_on(self, channel: ChannelState, amount: float | None, number: int) -> None:
         """Switch on a channel that starts as on and couldn't yet, unless something else switches it first."""
+        failed = 0
         while True:
-            await asyncio.sleep(START_AGAIN)
+            await asyncio.sleep(min(START_AGAIN * 2.0 ** max(min(failed, 20) - 1, 0), OFF_AGAIN_MOST))
             async with self._turns.turn(channel.number):
                 if number != channel.timer_number or channel.hold is not None or self._stopped or self._closing:
                     return
@@ -362,15 +371,22 @@ class OutputRunner(Runner):
                     return
                 try:
                     await self._switched(
-                        channel, True, self._amount_for(channel, True, amount), None, STARTUP, force=True
+                        channel,
+                        True,
+                        self._amount_for(channel, True, amount),
+                        None,
+                        STARTUP,
+                        force=True,
+                        again=failed > 0,
                     )
                 except Refused as error:
                     if error.passes:
                         continue
                     self._context.log.warning("%s", error)
-                except Exception:  # noqa: S110
-                    # Said where it failed, on the channel and in the log, as for whoever else asks
-                    pass
+                except Exception:
+                    # Said where it failed, on the channel and in the log
+                    failed += 1
+                    continue
                 return
 
     async def _carry_on(self, channel: ChannelState, was: ChannelState) -> None:
@@ -380,10 +396,22 @@ class OutputRunner(Runner):
         channel.on, channel.amount, channel.last_amount = was.on, was.amount, was.last_amount
         channel.on_at, channel.off_at, channel.since, channel.by = was.on_at, was.off_at, was.since, was.by
         channel.recorded_at, channel.last_on_at = was.recorded_at, was.last_on_at
+        if was.overdue:
+            # It should be off already: the tries go on
+            channel.problem, channel.reported, channel.unsure = was.problem, was.reported, was.unsure
+            self._off_later(channel, 0.0, was.timer_by, True)
+            channel.overdue = was.overdue
+            self._tell(channel)
+            return
         on = bool(was.on)
         left = (was.until - datetime.now(UTC)).total_seconds() if was.until is not None else None
         duration = max(left, 0.001) if on and left is not None and was.timer_by == TIMER else None
-        await self._switched(channel, on, self._amount_for(channel, on, was.amount), duration, was.by, force=True)
+        try:
+            await self._switched(channel, on, self._amount_for(channel, on, was.amount), duration, was.by, force=True)
+        except Exception:
+            if on:
+                raise
+            self._off_again(channel, was.by, 0)
         if on and left is not None and was.timer_by not in (TIMER, LONGEST, ""):
             # An off that was asked for and waits for its shortest time on
             self._off_later(channel, max(left, 0.001), was.timer_by, True)
@@ -408,22 +436,53 @@ class OutputRunner(Runner):
         :param force: for a user's own hold and for starting and stopping: a hold and the shortest
             times don't keep it from being switched
         """
-        async with self._turns.turn(number):
-            if self._stopped or self._closing:
-                raise ModuleError(f"{self.device.name} is stopping")
-            if not self._ready or self._instance is None:
-                why = f": {self.status.message}" if self.status.message else ""
-                raise ModuleError(f"{self.device.name} isn't running{why}")
-            channel = self._channel(number)
-            on, amount = self._wanted(channel, state, amount)
-            if duration is not None:
-                if isinstance(duration, bool) or not isinstance(duration, int | float) or not math.isfinite(duration):
-                    raise ModuleError("A time on is a number of seconds")
-                if duration <= 0 or not on:
-                    raise ModuleError("A time is for switching on, and is more than 0 seconds")
-                if duration > LIMIT_MAX:
-                    raise ModuleError(f"A time on is at most {LIMIT_MAX:g} seconds (a week)")
-            return await self._switched(channel, on, amount, duration, by, force)
+        return await self._to_the_end(number, lambda: self._switch(number, state, amount, duration, by, force))
+
+    async def _to_the_end(self, number: int, what: Callable[[], Awaitable[ChannelState]]) -> ChannelState:
+        """Do something in a channel's turn. When whoever asked stops waiting, it isn't begun any more;
+        once it has begun it's finished, so it's known what the channel is at."""
+        begun = False
+
+        async def in_turn() -> ChannelState:
+            nonlocal begun
+            async with self._turns.turn(number):
+                begun = True
+                return await what()
+
+        doing = asyncio.create_task(in_turn(), name=f"switch-{self.device.id}")
+        self._under_way.add(doing)
+        doing.add_done_callback(self._no_longer_under_way)
+        try:
+            return await asyncio.shield(doing)
+        except asyncio.CancelledError:
+            if not begun:
+                doing.cancel()
+            raise
+
+    def _no_longer_under_way(self, done: "asyncio.Task[ChannelState]") -> None:
+        self._under_way.discard(done)
+        if not done.cancelled():
+            # Looked at here, for one that nobody waits for any more
+            done.exception()
+
+    async def _switch(
+        self, number: int, state: str | None, amount: float | None, duration: float | None, by: str, force: bool
+    ) -> ChannelState:
+        if self._stopped or self._closing:
+            raise ModuleError(f"{self.device.name} is stopping")
+        if not self._ready or self._instance is None:
+            why = f": {self.status.message}" if self.status.message else ""
+            raise ModuleError(f"{self.device.name} isn't running{why}")
+        channel = self._channel(number)
+        on, amount = self._wanted(channel, state, amount)
+        if duration is not None:
+            if isinstance(duration, bool) or not isinstance(duration, int | float) or not math.isfinite(duration):
+                raise ModuleError("A time on is a number of seconds")
+            if duration <= 0 or not on:
+                raise ModuleError("A time is for switching on, and is more than 0 seconds")
+            if duration > LIMIT_MAX:
+                raise ModuleError(f"A time on is at most {LIMIT_MAX:g} seconds (a week)")
+        return await self._switched(channel, on, amount, duration, by, force)
 
     async def hold(self, number: int, hold: str | None, by: str = "") -> ChannelState:
         """Keep a channel off or on until it's released (None): nothing else switches it meanwhile.
@@ -433,7 +492,10 @@ class OutputRunner(Runner):
         """
         if hold not in (None, ON, OFF):
             raise ModuleError('A hold is "on", "off", or None to release it')
-        async with self._turns.turn(number):
+        saving: Future[None] | None = None
+
+        async def do() -> ChannelState:
+            nonlocal saving
             if self._stopped or self._closing:
                 raise ModuleError(f"{self.device.name} is stopping")
             channel = self._channel(number)
@@ -447,12 +509,22 @@ class OutputRunner(Runner):
                 if not self._ready or self._instance is None:
                     raise ModuleError(f"{self.device.name} isn't running")
                 on = hold == ON
-                channel.hold, channel.hold_by = None, ""
-                await self._switched(channel, on, self._amount_for(channel, on, None), None, by, force=not on)
+                before, channel.hold, channel.hold_by = (channel.hold, channel.hold_by), None, ""
+                try:
+                    await self._switched(channel, on, self._amount_for(channel, on, None), None, by, force=not on)
+                except Exception:
+                    # Refused, or it failed: whoever held it before still does
+                    channel.hold, channel.hold_by = before
+                    self._tell(channel)
+                    raise
                 channel.hold, channel.hold_by = hold, by
                 saving = self._context.state.save(key, {"hold": hold, "by": by})
                 self._context.log.info("%sheld %s by %s", _in_log(channel), hold, by or ASKED)
             self._tell(channel)
+            return channel
+
+        channel = await self._to_the_end(number, do)
+        assert saving is not None
         # Waited for once the channel's turn is over: an off whose time comes doesn't wait for the database
         try:
             await asyncio.shield(asyncio.wrap_future(saving))
@@ -502,6 +574,10 @@ class OutputRunner(Runner):
         self._describe(device)
         loop = asyncio.get_running_loop()
         for channel in self.channels.values():
+            if channel.overdue:
+                # Its off is being tried again: no limit changes that
+                self._tell(channel)
+                continue
             longest = channel.settings.get("max_on") or 0.0
             if not longest and channel.timer_by == LONGEST:
                 # Its longest time on was taken away while it was on
@@ -610,8 +686,21 @@ class OutputRunner(Runner):
         return state != OFF and (amount is None or amount != 0), amount
 
     async def _switched(
-        self, channel: ChannelState, on: bool, amount: float | None, duration: float | None, by: str, force: bool
+        self,
+        channel: ChannelState,
+        on: bool,
+        amount: float | None,
+        duration: float | None,
+        by: str,
+        force: bool,
+        again: bool = False,
     ) -> ChannelState:
+        """Switch a channel, in its turn. An off that doesn't work is tried again until it does, or
+        something else switches the channel. So is one after an "on" that failed.
+
+        :param again: True for such a try: what's wrong was said the first time
+        """
+        tries = channel.overdue
         loop = asyncio.get_running_loop()
         now, settings = loop.time(), channel.settings
         if channel.hold is not None and not force:
@@ -646,24 +735,33 @@ class OutputRunner(Runner):
             await self._set_module(channel, on, amount, limit)
         except Exception as error:
             channel.problem = reason(error)
-            if on or channel.on is not False:
+            was_known = channel.state != "unknown"
+            if not (on and channel.on) and (on or channel.on is not False):
                 # It can have been done, and only the answer was lost
                 channel.unsure = True
-            if channel.overdue:
-                # Said when it first failed: not again at every try
+            if again:
                 self.status.errors += 1
-                self._context.log.debug("%sstill can't be switched off: %s", _in_log(channel), reason(error))
+                self._context.log.debug("%sfailed again: %s", _in_log(channel), reason(error))
             else:
                 self._failed(error)
+            if was_known and channel.state == "unknown" and self._started:
+                self._record(channel)
+            if self._started and not self._closing:
+                if not on:
+                    self._off_again(channel, by, tries)
+                elif not channel.on and channel.type != "amount" and by != STARTUP:
+                    # Nothing would end it if it did go on: neither its time nor its longest time on.
+                    # An amount isn't on or off, and 0 is another value.
+                    self._off_again(channel, NOT_KNOWN, tries)
             self._tell(channel)
             raise
         finally:
             channel.going_on = False
-        was = channel.on
+        was, was_known = channel.on, channel.state != "unknown"
         if not on and (was is not False or channel.unsure):
             channel.last_on_at = now
         channel.unsure = False
-        changed = was != on or (channel.type != "on_off" and channel.amount != amount)
+        changed = was != on or not was_known or (channel.type != "on_off" and channel.amount != amount)
         channel.on, channel.amount, channel.by, channel.problem = on, amount, by, ""
         if on and channel.type == "pwm" and amount:
             channel.last_amount = amount
@@ -674,15 +772,23 @@ class OutputRunner(Runner):
         if changed or channel.since is None:
             channel.since = datetime.now(UTC)
         self._no_timer(channel)
+        if not on:
+            # Until the hardware was asked too
+            channel.overdue = tries
         if on and limit is not None:
             self._off_later(channel, limit, by_timer)
         if changed:
             self._record(channel)
             self._say(channel, limit if on else None, by)
-        if self._started:
-            # After a switch that failed, one that works says the device is all right again
-            self._all_right()
-        await self._look(channel, just_set=True)
+        await self._look(channel, just_set=True, again=again)
+        if self._started and not self._closing and not on and channel.reported is not None and channel.may_be_on:
+            # The module had nothing to say against it, and the hardware is still on
+            self._off_again(channel, by, tries)
+        else:
+            channel.overdue = 0
+            if self._started:
+                # After a switch that failed, one that works says the device is all right again
+                self._all_right()
         self._tell(channel)
         return channel
 
@@ -692,15 +798,18 @@ class OutputRunner(Runner):
         if late is None:
             self._set(RUNNING)
         else:
-            self._set(ERROR, f"{_in_log(late)}should be off and isn't: {late.problem}")
+            self._set(ERROR, f"{_in_log(late)}{_overdue(late)}: {late.problem}")
 
     async def _set_module(self, channel: ChannelState, on: bool, amount: float | None, duration: float | None) -> None:
         instance = self._instance
         assert isinstance(instance, Output)
         await self._call(instance.set, SWITCH_TIMEOUT, channel.number, ON if on else OFF, amount, duration)
 
-    async def _look(self, channel: ChannelState, just_set: bool = False) -> None:
-        """Ask the module what the hardware is at, where it can say."""
+    async def _look(self, channel: ChannelState, just_set: bool = False, again: bool = False) -> None:
+        """Ask the module what the hardware is at, where it can say.
+
+        :param again: for an off that's tried again: what's wrong was said the first time
+        """
         instance = self._instance
         if not self._reads or not isinstance(instance, Output) or not self._ready:
             return
@@ -731,7 +840,7 @@ class OutputRunner(Runner):
         if just_set:
             # Right after it was set: the hardware didn't do it
             channel.problem = f"Asked {_shown(channel)}, and it reports {_reported(reported)}"
-            self._context.log.error("%s%s", _in_log(channel), channel.problem)
+            self._context.log.log(logging.DEBUG if again else logging.ERROR, "%s%s", _in_log(channel), channel.problem)
             return
         if channel.overdue and reported:
             # It should be off and isn't: that's not something else that switched it on
@@ -786,9 +895,11 @@ class OutputRunner(Runner):
             if number != channel.timer_number:
                 # Switched while this waited for its turn: the switch said what happens next
                 return
-            failed = channel.overdue
-            if self._stopped or self._closing or not (channel.on or failed):
+            if self._stopped or self._closing or not (channel.on or channel.overdue):
                 channel.until = None
+                return
+            if not self._ready:
+                # Another channel couldn't be set, and the module is set up again: from the beginning
                 return
             if by == LONGEST and channel.hold == ON:
                 # A channel held on isn't held past its longest time on
@@ -796,7 +907,13 @@ class OutputRunner(Runner):
                 self._context.state.pop(HOLD_KEY + channel.id, None)
             try:
                 await self._switched(
-                    channel, False, self._amount_for(channel, False, None), None, by, force=due or by == LONGEST
+                    channel,
+                    False,
+                    self._amount_for(channel, False, None),
+                    None,
+                    by,
+                    force=due or by == LONGEST,
+                    again=channel.overdue > 0,
                 )
             except Refused as error:
                 # Held on by a user since the timer was set: it stays on
@@ -804,26 +921,26 @@ class OutputRunner(Runner):
                 self._context.log.info("%s", error)
                 self._all_right()
                 self._tell(channel)
-            except Exception:
-                # What went wrong is the channel's problem, and in the log
-                self._off_again(channel, by, due, failed)
-            else:
-                if channel.reported is not None and channel.may_be_on:
-                    # The module had nothing to say against it, and the hardware is still on
-                    self._off_again(channel, by, due, failed)
+            except Exception:  # noqa: S110
+                # What went wrong is the channel's problem, and in the log. It's tried again.
+                pass
 
-    def _off_again(self, channel: ChannelState, by: str, due: bool, failed: int) -> None:
-        """An off that didn't work when its time came: tried again until it does, something else switches
-        the channel, or the Output stops. What it switches (a heater, a valve) may be on until then."""
+    def _off_again(self, channel: ChannelState, by: str, failed: int) -> None:
+        """An off that didn't work: tried again until it does, something else switches the channel, or the
+        Output stops. What it switches (a heater, a valve) may be on until then.
+
+        :param failed: how many times it has been tried again already
+        """
         wait = min(OFF_AGAIN * 2.0 ** min(failed, 20), OFF_AGAIN_MOST)
-        self._off_later(channel, wait, by, due)
+        self._off_later(channel, wait, by, True)
         channel.overdue = failed + 1
         if not failed:
             self._context.log.error(
-                "%sshould be off, by %s, and isn't: %s. It's tried again until it is",
+                "%s%s: %s. It's switched off again until it is, by %s",
                 _in_log(channel),
-                by,
+                _overdue(channel),
                 channel.problem,
+                by or ASKED,
             )
         self._all_right()
         self._tell(channel)
@@ -852,6 +969,13 @@ def _in_log(channel: ChannelState) -> str:
     already: by its own name, where the device has several."""
     own = channel.label.split(": ", 1)[1] if ": " in channel.label else ""
     return f"{own}: " if own else ""
+
+
+def _overdue(channel: ChannelState) -> str:
+    """What's said of a channel that's switched off again and again."""
+    return (
+        "should be off, and it isn't known whether it is" if channel.state == "unknown" else "should be off and isn't"
+    )
 
 
 def _shown(channel: ChannelState) -> str:

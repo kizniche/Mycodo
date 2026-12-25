@@ -635,7 +635,12 @@ def _admin_command(system: System, say: Say) -> None:
 
 
 def _aside(database: Path, release: str) -> Path:
-    return database.with_name(f"{database.name}.before-{release}")
+    """Where a database goes, or is copied to, before a release changes it. It isn't there yet: going
+    back takes what's there for the database as it was."""
+    aside = database.with_name(f"{database.name}.before-{release}")
+    if aside.exists():
+        raise AdminError(f"{aside} is there already, from an install before. Move it somewhere else first")
+    return aside
 
 
 def _upgrade_database(system: System, release: Path, copy: Path, say: Say) -> None:

@@ -460,7 +460,7 @@ class Daemon:
     def _channel_state(self, channel_id: str) -> str | float | None:
         """What a channel is at, as a module asks: "on", "off", a duty cycle, or None."""
         found = next((one for one in self.channel_states() if one.id == channel_id), None)
-        if found is None or found.on is None:
+        if found is None or found.state == "unknown":
             return None
         if found.type == "on_off" or not found.on or found.amount is None:
             return found.state
