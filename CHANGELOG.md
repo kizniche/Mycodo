@@ -1,4 +1,4 @@
-## 8.20.4 (Unreleased)
+## 8.20.4 (2026.12.25)
 
 ### Bugfixes
 
@@ -11,6 +11,10 @@
  - Fix a notes export failing when an attachment's file is missing: the file is left out, with a message ([#1745](https://github.com/kizniche/Mycodo/pull/1745))
  - Fix two notes exports in the same second being able to break each other ([#1745](https://github.com/kizniche/Mycodo/pull/1745))
  - Fix three built-in unit conversions: hours to days gave wrong values, and Kelvin to Fahrenheit and GB to MB failed ([#1735](https://github.com/kizniche/Mycodo/pull/1735))
+
+### Miscellaneous
+
+ - Update Python packages ([#1743](https://github.com/kizniche/Mycodo/pull/1743))
 
 
 ## 8.20.3 (2026.12.17)
