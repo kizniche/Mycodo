@@ -338,3 +338,32 @@ def test_an_error_nobody_expected_is_still_that_files_problem(write_module, monk
     assert registry.add_file(write_module(SENSOR)) is None
     ((problem,),) = registry.problems.values()
     assert "can't be checked: RuntimeError: a bug in the check" in problem.message
+
+
+def test_a_declaration_has_its_limits():
+    deep: list = []
+    for _ in range(100_000):
+        deep = [deep]
+    itself: list = []
+    itself.append(itself)
+    for given in (deep, itself, "x" * 300_000, list(range(6000))):
+        (problem,) = check_declaration(INPUT | {"description": given}, units)
+        assert problem.field == "MODULE" and ("more than" in problem.message or "deeper" in problem.message)
+
+
+def test_what_a_user_wrote_is_isolated_wherever_it_is(write_module):
+    text = 'MODULE["options"] = [{"id": "code", "type": "code", "label": "Code"}]\n'
+    path = write_module(SENSOR)
+    assert not load_file(path, units, "builtin").isolated
+    assert load_file(path, units, "custom").isolated and load_file(path, units, "package").isolated
+    # Also in a module that comes with Mycodo, for a device's options or its channels'
+    for name, added in (("one.py", text), ("two.py", text.replace("options", "channel_options"))):
+        assert load_file(write_module(SENSOR + "\n" + added, name), units, "builtin").isolated
+
+
+def test_a_module_says_which_methods_it_has(write_module):
+    methods = (
+        "    async def setup(self):\n        pass\n\n    @classmethod\n    def validate(cls, options):\n        pass\n"
+    )
+    module = load_file(write_module(SENSOR + "\n" + methods), units)
+    assert module.methods == {"setup": True, "measure": False, "validate": False}

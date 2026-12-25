@@ -1,5 +1,6 @@
 """The messages between the daemon and a module's process."""
 
+import math
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
@@ -55,6 +56,11 @@ def test_what_json_doesnt_have_is_a_number_or_said():
     assert sent == {"decimal": 1.5, "tuple": [1, 2], "odd": "<an odd one>", "bytes": b"a"}
 
 
+def test_a_modules_own_nan_arrives_as_that():
+    sent = there({"values": {0: math.nan, 1: math.inf, 2: -math.inf, 3: Decimal("NaN")}})["values"]
+    assert math.isnan(sent[0]) and (sent[1], sent[2]) == (math.inf, -math.inf) and math.isnan(sent[3])
+
+
 def test_one_that_is_too_long_isnt_sent_or_read():
     with pytest.raises(wire.WireError, match="too long"):
         wire.pack({"value": "x" * 200}, most=100)
@@ -87,6 +93,10 @@ def test_one_that_is_nested_too_deep_isnt_sent():
         b'{"value":{"$reading":[1]}}',
         b'{"value":{"$seconds":1e300}}',
         b'{"value":{"$unheard_of":1}}',
+        b'{"value":NaN}',
+        b'{"value":[-Infinity]}',
+        b'{"value":1e999}',
+        b'{"value":{"$float":"nothing"}}',
     ],
 )
 def test_what_makes_no_sense_is_refused_as_that(body):

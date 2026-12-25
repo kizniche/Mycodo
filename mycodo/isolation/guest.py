@@ -19,6 +19,7 @@ import json
 import logging
 import os
 import queue
+import resource
 import socket
 import sys
 import threading
@@ -550,15 +551,32 @@ def _unseen(guest: Guest, failed: threading.ExceptHookArgs) -> None:
     guest.tell("log", logging.ERROR, f"Its thread {name} ended: {_error(failed.exc_value)['text']}", trace)
 
 
+def _keep_only(connection: socket.socket) -> None:
+    """Close everything else that's open: a process that's a copy of another has all that one had, such as
+    the connection the daemon gives its orders on. And nothing is read from or written to a terminal."""
+    kept = connection.fileno()
+    for name in os.listdir("/proc/self/fd"):
+        if int(name) != kept:
+            # The folder that was listed is among them, and closed already
+            with contextlib.suppress(OSError):
+                os.close(int(name))
+    nothing = os.open(os.devnull, os.O_RDWR)
+    for standard in (0, 1, 2):
+        if standard not in (nothing, kept):
+            os.dup2(nothing, standard)
+
+
 def run(connection: socket.socket) -> NoReturn:
-    """Be a module's process, from here on."""
+    """Be a module's process, from here on. Nothing of the module is loaded before this."""
+    _keep_only(connection)
+    # A crash doesn't write the device's passwords to the disk
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     threading.stack_size(STACK)
     guest = Guest(connection)
     root, device = logging.getLogger(), logging.getLogger("mycodo.device")
     root.handlers = [_ToTheDaemon(guest)]
     root.setLevel(logging.WARNING)
     device.setLevel(logging.INFO)
-    sys.stdin = open(os.devnull, encoding="utf-8")  # noqa: SIM115 - for as long as the process runs
     sys.stdout, sys.stderr = _Printed(guest, logging.INFO), _Printed(guest, logging.WARNING)
     threading.excepthook = functools.partial(_unseen, guest)
     guest.serve()

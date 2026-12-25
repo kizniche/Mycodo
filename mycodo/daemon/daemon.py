@@ -724,9 +724,9 @@ class Daemon:
         if not device.options_valid:
             self._cant_run(device, "Its saved options don't fit the module any more: save the device's options again")
             return
-        if device.kind == DeviceKind.FUNCTION and module.source != "builtin":
-            # Code that isn't Mycodo's own runs in a process of its own, which there isn't yet
-            self._cant_run(device, "Functions that don't come with Mycodo aren't run by this version yet")
+        if device.kind == DeviceKind.FUNCTION and module.isolated:
+            # Code that a user wrote runs in a process of its own, which there isn't yet
+            self._cant_run(device, "Functions with code of a user's aren't run by this version yet")
             return
         if device.kind not in _ORDER:
             self._cant_run(device, f"Devices of kind {device.kind} aren't run by this version of Mycodo yet")

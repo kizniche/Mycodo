@@ -15,6 +15,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from mycodo.module.base import Action, Function, Input, Module, Output
+from mycodo.registry import options as option_tools
 from mycodo.registry.check import check_declaration
 from mycodo.registry.options import Problem, build_model, validate
 from mycodo.units import Units
@@ -63,6 +64,13 @@ class LoadedModule:
     @property
     def options_version(self) -> int:
         return int(self.declaration.get("options_version", 1))
+
+    @property
+    def isolated(self) -> bool:
+        """Whether it runs in a process of its own: when it isn't Mycodo's own, or runs what a user typed in.
+        It goes by who wrote the code, so also for a module that comes with Mycodo."""
+        declared = (self.declaration.get("options", ()), self.declaration.get("channel_options", ()))
+        return self.source != "builtin" or any(option_tools.runs_code(options) for options in declared)
 
     def validate(self, values: Mapping[str, Any]) -> BaseModel:
         """The values as the module's options. Raises InvalidOptions."""

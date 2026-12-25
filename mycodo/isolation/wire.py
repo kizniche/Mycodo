@@ -8,10 +8,11 @@ doesn't have (a time, bytes, keys that aren't text) are written as an object who
 import base64
 import binascii
 import json
+import math
 import struct
 from collections.abc import Mapping, Set
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, NoReturn
 
 from mycodo.module import Answer, Change, ModuleError, Reading, SetupError
 from mycodo.module.hardware import I2CError, NoAnswer, NoSuchPin, PinError, PinInUse, PwmNotSetUp
@@ -78,10 +79,10 @@ def length(header: bytes, most: int = MOST_FROM_A_MODULE) -> int:
 def unpack(body: bytes) -> dict[str, Any]:
     """The message in what came after the header. Raises WireError for anything that isn't one."""
     try:
-        message = _in(json.loads(body.decode("utf-8", "surrogatepass")))
+        message = _in(json.loads(body.decode("utf-8", "surrogatepass"), parse_constant=_not_a_number))
     except WireError:
         raise
-    except (ValueError, TypeError, OverflowError, RecursionError, binascii.Error) as error:
+    except (ValueError, TypeError, KeyError, OverflowError, RecursionError, binascii.Error) as error:
         raise WireError(f"A message that can't be read: {type(error).__name__}: {error}") from None
     if not isinstance(message, dict):
         raise WireError(f"A message is an object, not {type(message).__name__}")
@@ -95,7 +96,7 @@ def _out(value: Any) -> Any:
     if isinstance(value, int):
         return int(value)
     if isinstance(value, float):
-        return float(value)
+        return float(value) if math.isfinite(value) else {"$float": repr(float(value))}
     if isinstance(value, Mapping):
         if all(isinstance(key, str) and not key.startswith("$") for key in value):
             return {str.__str__(key): _out(one) for key, one in value.items()}
@@ -116,12 +117,18 @@ def _out(value: Any) -> Any:
         return [_out(one) for one in value]
     if callable(getattr(type(value), "__float__", None)):
         # A library's own number (NumPy's, a Decimal): what it's stored as
-        return float(value)
+        return _out(float(value))
     # Said as Python shows it, so whoever gets it can say what's wrong with it
     return repr(value)[:SAID_MOST]
 
 
+def _not_a_number(name: str) -> NoReturn:
+    raise WireError(f"{name} isn't a number in a message")
+
+
 def _in(value: Any) -> Any:
+    if isinstance(value, float) and not math.isfinite(value):
+        raise WireError("A number that's too large")
     if isinstance(value, list):
         return [_in(one) for one in value]
     if not isinstance(value, dict):
@@ -131,6 +138,8 @@ def _in(value: Any) -> Any:
     given = value[key]
     if key == "$map":
         return {_in(name): _in(one) for name, one in given}
+    if key == "$float":
+        return {"nan": math.nan, "inf": math.inf, "-inf": -math.inf}[given]
     if key == "$bytes":
         return base64.b64decode(given, validate=True)
     if key == "$time":

@@ -689,12 +689,16 @@ class Counter(Input):
         await daemon.command(counter.id, "clear", {"what": 1})
 
 
-async def test_a_function_that_isnt_mycodos_own_isnt_run(daemon, devices, registry, write_module):
+@pytest.mark.parametrize("source", ["custom", "builtin"])
+async def test_a_function_with_code_of_a_users_isnt_run_in_the_daemon(daemon, devices, registry, write_module, source):
     text = STEERED.replace('"ID"', '"mine"').replace("DECLARED", "").replace("CHANGED", "")
-    cls = registry.add_file(write_module(text, "mine.py"), "custom").cls
+    if source == "builtin":
+        # One that comes with Mycodo, and runs what a user types in
+        text += '\nMODULE["options"] = [*MODULE["options"], {"id": "code", "type": "code", "label": "Code"}]\n'
+    cls = registry.add_file(write_module(text, "mine.py"), source).cls
     mine = function(devices, module="mine")
     await daemon.start()
-    assert daemon.status_of(mine.id).state == "error" and "don't come with Mycodo" in daemon.status_of(mine.id).message
+    assert daemon.status_of(mine.id).state == "error" and "code of a user's" in daemon.status_of(mine.id).message
     assert cls.runs == []
 
 

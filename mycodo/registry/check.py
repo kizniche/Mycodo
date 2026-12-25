@@ -30,10 +30,39 @@ _BY_KIND = {
 }
 
 
+# A declaration is read by the daemon and the web server, also a user's: how deep it can go, how many
+# values it can have, and how much text
+DEEPEST, VALUES_MOST, TEXT_MOST = 20, 5000, 256 * 1024
+
+
+def _too_much(declaration: Any) -> str:
+    """What a declaration has too much of, or nothing."""
+    waiting, values, text = [(declaration, 1)], 0, 0
+    while waiting:
+        value, depth = waiting.pop()
+        values += 1
+        if isinstance(value, str | bytes):
+            text += len(value)
+        elif isinstance(value, Mapping | list | tuple):
+            if depth >= DEEPEST:
+                return f"It goes deeper than {DEEPEST} levels"
+            if isinstance(value, Mapping):
+                waiting += [(key, depth + 1) for key in value]
+                value = list(value.values())
+            waiting += [(one, depth + 1) for one in value]
+        if values + len(waiting) > VALUES_MOST:
+            return f"It has more than {VALUES_MOST} values"
+        if text > TEXT_MOST:
+            return f"It has more than {TEXT_MOST // 1024} kB of text"
+    return ""
+
+
 def check_declaration(declaration: Any, units: Units) -> list[Problem]:
     """Everything wrong with a module's MODULE dict. An empty list means it can be used."""
     if not isinstance(declaration, Mapping):
         return [Problem("MODULE", "MODULE is a dict: MODULE = {'kind': 'input', 'id': ..., 'name': ...}")]
+    if too_much := _too_much(declaration):
+        return [Problem("MODULE", too_much)]
     kind = declaration.get("kind")
     if kind not in KINDS:
         return [Problem("kind", f"kind is one of {', '.join(KINDS)}, not {kind!r}")]

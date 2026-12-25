@@ -11,7 +11,17 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints, ValidationError, create_model
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    TypeAdapter,
+    ValidationError,
+    create_model,
+)
+from pydantic_core import SchemaError
 
 ID_PATTERN = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 # pydantic keeps names that start with model_ for itself
@@ -102,7 +112,8 @@ TYPES: dict[str, set[str]] = {
     "spi": set(),
     "uart": set(),
     "bluetooth": set(),
-    "code": set(),
+    # What a user types in and Mycodo runs: Python, or a shell command. A module with one is isolated.
+    "code": {"language"},
     "group_list": {"options", "min_items", "max_items"},
     # A kind of measurement and a unit, for a list whose items are measurements the user chooses
     "kind": set(),
@@ -243,6 +254,29 @@ def _holds_a_channel(option: Mapping[str, Any]) -> bool:
     )
 
 
+def _whole(pattern: str) -> str:
+    """A pattern for the whole text, not a part of it."""
+    return rf"^(?:{pattern})\z"
+
+
+def _bad_pattern(pattern: Any) -> str:
+    """What's wrong with a pattern, or nothing."""
+    if not isinstance(pattern, str):
+        return "it's text"
+    try:
+        # By itself too: "a)|(b" is one only with what's put around it
+        for tried in (pattern, _whole(pattern)):
+            TypeAdapter(Annotated[str, StringConstraints(pattern=tried)])
+    except SchemaError:
+        return "it has a mistake, or looks ahead or refers back, which can be checked in validate() instead"
+    return ""
+
+
+def runs_code(options: Any) -> bool:
+    """Whether one of these options is for code a user types in."""
+    return any(option["type"] == "code" or runs_code(option.get("options", ())) for option in options)
+
+
 def _bad_step(step: Any, whole: bool) -> bool:
     """A step that is a number, and one that can't be used. What isn't a number is reported elsewhere."""
     if isinstance(step, bool) or not isinstance(step, int | float):
@@ -274,10 +308,11 @@ def _check_type(option: Mapping[str, Any], option_type: str, where: str, top_lev
         whole = "a whole number " if option_type == "integer" else ""
         problems.append(Problem(where, f"step is {whole}above 0"))
     if "pattern" in option:
-        try:
-            re.compile(option["pattern"])
-        except (re.error, TypeError):
-            problems.append(Problem(where, "pattern isn't a regular expression that can be used"))
+        wrong = _bad_pattern(option["pattern"])
+        if wrong:
+            problems.append(Problem(where, f"pattern isn't a regular expression that can be used: {wrong}"))
+    if option.get("language", "python") not in ("python", "shell"):
+        problems.append(Problem(where, 'language is "python" or "shell"'))
     for name in ("kinds", "device_kinds", "modules", "types", "addresses"):
         if name in option and not (isinstance(option[name], list) and all(isinstance(v, str) for v in option[name])):
             problems.append(Problem(where, f"{name} is a list of text values"))
@@ -307,8 +342,7 @@ def _field(option: Mapping[str, Any]) -> tuple[Any, Any]:
         if "max_length" in option:
             strings["max_length"] = int(option["max_length"])
         if "pattern" in option:
-            # The whole text has to match, not a part of it
-            strings["pattern"] = rf"^(?:{option['pattern']})\Z"
+            strings["pattern"] = _whole(option["pattern"])
         if option_type == "gpio_pin":
             strings["min_length"] = 1
         annotation = Annotated[str, StringConstraints(**strings)]
@@ -363,11 +397,12 @@ def build_model(name: str, options: Sequence[Mapping[str, Any]], item: bool = Fa
     fields: dict[str, Any] = {option["id"]: _field(option) for option in options}
     if item:
         fields[ITEM_ID] = (
-            Annotated[str, StringConstraints(pattern=r"^[0-9a-f-]{32,36}\Z")] | None,
+            Annotated[str, StringConstraints(pattern=r"^[0-9a-f-]{32,36}\z")] | None,
             Field(default=None),
         )
-    # Python's own regular expressions, so a pattern means here what it means in the module's code
-    config = ConfigDict(extra="forbid", frozen=True, validate_default=True, regex_engine="python-re")
+    # Not Python's own regular expressions: with those, a user's module could stop the whole process with a
+    # pattern like (a+)+b. The time this engine takes grows with the text, whatever the pattern is.
+    config = ConfigDict(extra="forbid", frozen=True, validate_default=True, regex_engine="rust-regex")
     model: type[BaseModel] = create_model(name, __config__=config, **fields)
     return model
 

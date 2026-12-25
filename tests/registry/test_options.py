@@ -1,6 +1,7 @@
 """How options are declared and how the values users give are checked."""
 
 import datetime
+import time
 import uuid
 
 import pytest
@@ -262,12 +263,34 @@ def test_paths():
 def test_a_pattern_has_to_match_the_whole_text():
     model = tools.build_model("patterns", [
         {"id": "word", "type": "text", "label": "Word", "pattern": "[a-z]+"},
-        {"id": "not_admin", "type": "text", "label": "Name", "pattern": "(?!admin)[a-z]+"},
+        {"id": "either", "type": "text", "label": "Either", "pattern": "on|off"},
     ])  # fmt: skip
-    assert tools.validate(model, {"word": "abc", "not_admin": "kyle"}).word == "abc"
-    for given in ({"word": "ABC1abc"}, {"word": "abc1"}, {"word": "abc\n"}, {"not_admin": "admin"}):
+    assert tools.validate(model, {"word": "abc", "either": "off"}).word == "abc"
+    for given in ({"word": "ABC1abc"}, {"word": "abc1"}, {"word": "abc\n"}, {"either": "only"}, {"either": "xoff"}):
         with pytest.raises(InvalidOptions):
             tools.validate(model, given)
+
+
+@pytest.mark.parametrize("pattern", ["(", "a)|(b", "(?!admin)[a-z]+", r"(a)\1", "((a{1000}){1000}){1000}", 3, None])
+def test_a_pattern_that_cant_be_used_is_refused(pattern):
+    problems = tools.check_options([{"id": "a", "type": "text", "label": "A", "pattern": pattern}], "options")
+    assert len(problems) == 1 and "regular expression" in problems[0].message
+
+
+def test_no_pattern_can_keep_the_process_busy():
+    # With Python's own engine this takes years, and nothing else runs meanwhile
+    options = [{"id": "a", "type": "text", "label": "A", "pattern": "(a+)+b"}]
+    assert tools.check_options(options, "options") == []
+    model, began = tools.build_model("busy", options), time.monotonic()
+    with pytest.raises(InvalidOptions):
+        tools.validate(model, {"a": "a" * 5000})
+    assert time.monotonic() - began < 1
+
+
+def test_code_says_what_its_written_in():
+    code = {"id": "a", "type": "code", "label": "A"}
+    assert tools.check_options([code | {"language": "shell"}], "options") == []
+    assert "python" in tools.check_options([code | {"language": "perl"}], "options")[0].message
 
 
 SHOWN = [

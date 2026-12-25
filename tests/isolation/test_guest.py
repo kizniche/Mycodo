@@ -46,8 +46,11 @@ class Process:
     def __init__(self):
         self.ours, theirs = socket.socketpair()
         self.ours.settimeout(20)
+        # And another that it's not to keep, as a copy of the service would have
+        other, _ = self.others = socket.socketpair()
         self.process = subprocess.Popen(
-            [sys.executable, "-m", "mycodo.isolation.guest", str(theirs.fileno())], pass_fds=[theirs.fileno()]
+            [sys.executable, "-m", "mycodo.isolation.guest", str(theirs.fileno())],
+            pass_fds=[theirs.fileno(), other.fileno()],
         )
         theirs.close()
         self.reading = self.ours.makefile("rb")
@@ -112,7 +115,8 @@ class Process:
         return [told[2] for told in self.told if told[0] == "log"]
 
     def close(self):
-        self.ours.close()
+        for one in (self.ours, *self.others):
+            one.close()
         self.reading.close()
         try:
             return self.process.wait(10)
@@ -365,6 +369,25 @@ def test_what_ends_its_own_thread_is_in_the_log(process):
     )
     process.call("measure")
     assert process.lines() == ["Its thread reader ended: division by zero"]
+
+
+def test_a_module_finds_nothing_open_but_its_own_connection(process):
+    process.load(
+        """
+        import os
+
+        class Tried(Input):
+            def measure(self):
+                # What the listing itself had open is gone by the time it's looked at
+                listed = [f"/proc/self/fd/{name}" for name in os.listdir("/proc/self/fd")]
+                found = [os.readlink(one) for one in listed if os.path.lexists(one)]
+                self.log.info("%s", " ".join(one.split(":")[0] for one in found))
+                return {}
+        """
+    )
+    process.call("measure")
+    # Its three standard ones, which lead nowhere, and the connection
+    assert sorted(process.lines()[0].split()) == ["/dev/null", "/dev/null", "/dev/null", "socket"]
 
 
 def test_what_is_too_long_to_send_is_an_error_and_not_the_end(process):
