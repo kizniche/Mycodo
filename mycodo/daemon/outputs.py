@@ -416,6 +416,10 @@ class OutputRunner(Runner):
         channel.on, channel.amount, channel.last_amount = was.on, was.amount, was.last_amount
         channel.on_at, channel.off_at, channel.since, channel.by = was.on_at, was.off_at, was.since, was.by
         channel.recorded_at, channel.last_on_at = was.recorded_at, was.last_on_at
+        # What isn't known of it, or is wrong with it, still isn't until a switch works: what it's never
+        # on together with stays off meanwhile
+        channel.problem, channel.unsure = was.problem, was.unsure
+        channel.reported = was.reported if self._reads else None
         if _should_be_off(was):
             # Its time was over meanwhile, or its off is being tried again: that goes on
             if was.timer_by == LONGEST and was.hold == ON:
@@ -423,7 +427,6 @@ class OutputRunner(Runner):
                 self._context.state.pop(HOLD_KEY + channel.id, None)
             else:
                 channel.hold, channel.hold_by = was.hold, was.hold_by
-            channel.problem, channel.reported, channel.unsure = was.problem, was.reported, was.unsure
             self._off_later(channel, 0.0, was.timer_by, True)
             channel.overdue = was.overdue
             self._tell(channel)

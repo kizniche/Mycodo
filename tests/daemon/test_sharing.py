@@ -272,6 +272,26 @@ async def test_after_the_longest_time_on_a_rest_and_then_what_was_asked_for(daem
     assert state_of(daemon, heater, 1).state == "on"
 
 
+async def test_a_rest_that_ends_while_the_channel_is_looked_at(daemon, devices, valves, monkeypatch):
+    fan = add(devices, "Fan", settings={0: {"max_on": 0.1, "after_max_on": 0.1}})
+    await daemon.start()
+    await running(daemon, fan)
+    channel, share, follow = fan.channels[0].id, daemon.sharing, outputs.OutputRunner.follow
+    share.ask(channel, "h", "Humidity PID", True)
+    await at(daemon, fan, "on")
+
+    async def slowly(self, number, step):
+        done = await follow(self, number, step)
+        if share._shares[channel].demand.rests_until is not None and number == 0:
+            monkeypatch.setattr(outputs.OutputRunner, "follow", follow)
+            await asyncio.sleep(0.2)
+        return done
+
+    monkeypatch.setattr(outputs.OutputRunner, "follow", slowly)
+    await at(daemon, fan, "off", "its longest time on")
+    await at(daemon, fan, "on", "Humidity PID")
+
+
 async def test_what_cant_be_done_yet_is_done_as_soon_as_it_can_be(daemon, devices, valves):
     heater, cooler = add(devices, "Heater", settings={0: {"min_off": 0.3}}), add(devices, "Cooler")
     hot, cold = heater.channels[0], cooler.channels[0]
@@ -767,6 +787,61 @@ async def test_an_off_that_waited_comes_due_while_the_settings_are_saved(daemon,
     assert {call[1] for call in sets(valves, 0)[calls:]} == {"off"}
 
 
+@pytest.mark.parametrize("what", ["on, answer lost", "off, stays on"])
+@pytest.mark.parametrize("then", ["fails", "works"])
+async def test_what_may_be_on_is_still_known_when_the_settings_are_saved(
+    daemon, devices, valves, soon, monkeypatch, what, then
+):
+    pump = add(devices, "Pump")
+    never_together(devices, pump.channels[0], pump.channels[1], wait=30)
+    valves.reads = what == "off, stays on"
+    await daemon.start()
+    await running(daemon, pump)
+    channel, other = pump.channels[0].id, pump.channels[1].id
+    # As if Mycodo had started long ago: that counts as going off too
+    for one in daemon._runners[pump.id].channels.values():
+        one.last_on_at = None
+    if what == "off, stays on":
+        await daemon.switch(channel, "on", by="the user kyle")
+    works, first, fails = valves.set, True, then == "fails"
+
+    def on_all_the_same(self, number, state=None, amount=None, duration=None):
+        nonlocal first
+        if number == 0 and first:
+            first = False
+            time.sleep(0.2)
+            works(self, number, "on")
+            if what == "on, answer lost":
+                raise ModuleError("The plug didn't answer")
+        elif number == 0 and fails:
+            raise ModuleError("The plug didn't answer")
+        else:
+            works(self, number, state, amount, duration)
+
+    monkeypatch.setattr(valves, "set", on_all_the_same)
+    # The settings are saved while it's on its way
+    going = asyncio.create_task(daemon.switch(channel, what.split(",")[0], by="the user kyle"))
+    await asyncio.sleep(0.05)
+    devices.update(pump.id, options={"address": "2"})
+    await daemon.reload(pump.id)
+    await asyncio.wait([going])
+    assert isinstance(going.exception(), ModuleError) == (what == "on, answer lost")
+    await eventually(lambda: daemon._runners[pump.id]._started)
+    if then == "fails":
+        assert valves.hardware[0] is True
+        why = "isn't known whether" if what == "on, answer lost" else "is on: they're never on together"
+        with pytest.raises(Refused, match=why):
+            await daemon.switch(other, "on", by="the user ann")
+        fails = False
+    # Off since only now: the other one waits
+    await eventually(lambda: valves.hardware[0] is False)
+    await running(daemon, pump)
+    await at(daemon, pump, "off")
+    with pytest.raises(Refused, match="went off only just"):
+        await daemon.switch(other, "on", by="the user ann")
+    assert valves.hardware[1] is False
+
+
 async def test_on_without_a_number_is_what_the_channel_went_to(daemon, devices, valves):
     fan = add(devices, "Fan")
     await daemon.start()
@@ -789,9 +864,11 @@ async def test_on_without_a_number_is_what_the_channel_went_to(daemon, devices, 
 @pytest.mark.parametrize("seed", range(8))
 async def test_whatever_is_asked_of_hardware_that_fails(daemon, devices, valves, soon, monkeypatch, seed):
     """Everything that can be asked of an Output, at random, while its module fails at random. No channel
-    is switched on that a user switched off, and in the end each is at what's wanted of it."""
+    is switched on that a user switched off, two that are never on together aren't, and in the end each is
+    at what's wanted of it."""
     chance = random.Random(seed)
     fails = 0.0
+    wrong, together, history = [], [], []
     monkeypatch.setattr(outputs, "OFF_AGAIN", 0.01)
     monkeypatch.setattr(outputs, "START_AGAIN", 0.01)
     monkeypatch.setattr(outputs, "OFF_AGAIN_MOST", 0.05)
@@ -802,6 +879,8 @@ async def test_whatever_is_asked_of_hardware_that_fails(daemon, devices, valves,
         time.sleep(chance.choice([0, 0, 0.004]))
         if not lost or chance.random() < 0.5:
             works(self, channel, state, amount, duration)
+            if valves.hardware.get(0) and valves.hardware.get(1):
+                together.append(history[-8:])
         if lost:
             raise ModuleError("The plug didn't answer")
 
@@ -818,7 +897,6 @@ async def test_whatever_is_asked_of_hardware_that_fails(daemon, devices, valves,
     share = daemon.sharing
     # What users switched off, kept here and not asked of what's tested: by hand, held, and overridden
     hand, held, over = set(), set(), set()
-    wrong, history = [], []
     before = outputs.OutputRunner._set_module
 
     async def watched(self, channel, on, amount, duration):
@@ -965,7 +1043,9 @@ async def test_whatever_is_asked_of_hardware_that_fails(daemon, devices, valves,
             else:
                 right = is_at == (wants["amount"] or wants["state"]) or "never on together" in wants["waiting"]
             same = valves.hardware[number] == (channel.amount if number == 2 else channel.on)
-            if not right or not same or channel.overdue:
+            # Nothing ends by itself any more: a time it's asked for, or a rest
+            ends = share._shares[channel.id].demand.decide(asyncio.get_running_loop().time()).again
+            if not right or not same or channel.overdue or ends is not None:
                 told = share._shares[channel.id].told
                 return f"{number}: {channel}, told {told}, hardware {valves.hardware[number]}, {wants}, {history[-8:]}"
         return ""
@@ -983,4 +1063,4 @@ async def test_whatever_is_asked_of_hardware_that_fails(daemon, devices, valves,
     # And it stays so, with nothing sent over and over
     assert not_at_rest() == ""
     assert len(sets(valves)) <= calls + 1
-    assert wrong == []
+    assert wrong == [] and together == []

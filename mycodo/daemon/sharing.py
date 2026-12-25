@@ -72,6 +72,8 @@ class _Share:
     waiting: str = ""
     # When that's over, where it's known
     waiting_until: float | None = None
+    # When what's wanted could change by itself, as it was when the channel was last looked at in its turn
+    changes: float | None = None
     # How often switching it on failed since it last worked, and when it's tried again
     failed: int = 0
     not_before: float = 0.0
@@ -456,7 +458,7 @@ class Sharing:
     async def _once(self, share: _Share) -> None:
         again: float | None = None
         until: float | None = None
-        before = share.waiting
+        before, share.changes = share.waiting, None
         found = self._find(share.channel_id)
         try:
             if found is None:
@@ -489,9 +491,9 @@ class Sharing:
         now = _now()
         self._forget_ended(share)
         decision = share.demand.decide(now)
-        if decision.again is not None:
-            again = min(decision.again + JUST_AFTER, again) if again is not None else decision.again + JUST_AFTER
-        self._later(share, again)
+        # The time from its turn counts too: when that has passed since, it's looked at once more
+        times = [time + JUST_AFTER for time in (decision.again, share.changes) if time is not None]
+        self._later(share, min(times if again is None else [*times, again], default=None))
         told = (
             decision,
             (share.waiting, share.waiting_until),
@@ -515,7 +517,7 @@ class Sharing:
         """What to switch a channel to now, or None when it's at what it should be. In its turn."""
         now = _now()
         decision = share.demand.decide(now)
-        want, share.waiting = decision.want, ""
+        want, share.waiting, share.changes = decision.want, "", decision.again
         if channel.hold is not None:
             if channel.hold == ON and decision.source in ENDS_HOLD_ON:
                 # A hold on doesn't count against what keeps it off
