@@ -105,7 +105,10 @@ async def test_the_daemon_runs_a_module_on_its_pin_and_says_who_has_which(
     second = devices.update(devices.add("input", "switch", name="Door", options={"pin": "gpio17"}).id, enabled=True)
     await daemon.start()
     try:
-        await eventually(lambda: daemon.status_of(first.id).last_values or daemon.status_of(second.id).last_values)
+        # Each has tried by then: they don't start in the same instant
+        await eventually(
+            lambda: {daemon.status_of(device.id).state for device in (first, second)} == {"running", "error"}
+        )
         states = {device.id: daemon.status_of(device.id) for device in (first, second)}
         running = next(device for device in (first, second) if states[device.id].state == "running")
         refused = second if running is first else first
