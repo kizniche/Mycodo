@@ -564,6 +564,8 @@ class Daemon:
                     "only just, and they're never on together",
                     passes=True,
                     wait=left,
+                    about=f"{channel.label} isn't switched on yet: {partner.label} went off only just, and they're "
+                    "never on together",
                 )
         return None
 

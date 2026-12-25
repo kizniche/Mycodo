@@ -69,6 +69,9 @@ class Turns:
         """Give a turn to everyone who can have one, in their order."""
         passed_over: set[int | None] = set()
         for waiting in list(self._waiting):
+            if waiting.turn.done():
+                # Cancelled, and it hasn't got round to leaving
+                continue
             if waiting.channel is None:
                 if self._busy or passed_over:
                     # The device as a whole is next: nobody goes in between, or it would never be

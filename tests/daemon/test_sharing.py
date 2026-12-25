@@ -4,14 +4,17 @@
 
 import asyncio
 import json
+import logging
+import random
 
 import httpx
 import pytest
 
 from mycodo.daemon import outputs
 from mycodo.daemon.api import create_app
+from mycodo.daemon.context import SavedState
 from mycodo.daemon.daemon import Daemon
-from mycodo.daemon.outputs import Refused
+from mycodo.daemon.outputs import NotRunning, Refused
 from mycodo.module import ModuleError
 
 from ..helpers import eventually
@@ -199,6 +202,52 @@ async def test_a_hold_off_from_before_a_restart_stays_off_when_its_released(daem
     assert state_of(daemon, pump).state == "off"
 
 
+async def test_a_hold_off_lasts_when_a_start_fails_and_the_settings_are_saved(daemon, devices, valves):
+    pump = add(devices, "Pump")
+    await daemon.start()
+    await running(daemon, pump)
+    channel, share = pump.channels[0].id, daemon.sharing
+    await daemon.hold(channel, "off", by="the user kyle")
+    devices.update(pump.id, enabled=False)
+    await daemon.reload(pump.id)
+    share.control(channel, "p", "PID")
+    share.ask(channel, "p", "PID", True)
+    # Started as if for the first time, which fails before it's known what the channels are at
+    valves.fail = ModuleError("The plug didn't answer")
+    devices.update(pump.id, enabled=True)
+    await daemon.reload(pump.id)
+    runner = daemon._runners[pump.id]
+    runner._retry_interval = 0.02
+    await eventually(lambda: runner.status.errors >= 2)
+    valves.fail = None
+    # One channel was set, and the next one fails
+    real = valves.set
+
+    def second_fails(self, number, state=None, amount=None, duration=None):
+        if number == 1 and failing:
+            raise ModuleError("The plug didn't answer")
+        real(self, number, state, amount, duration)
+
+    failing = True
+    valves.set = second_fails
+    try:
+        errors, calls = runner.status.errors, len(valves.calls)
+        await eventually(lambda: runner.status.errors >= errors + 2 and len(valves.calls) > calls)
+        valves.fail = ModuleError("The plug didn't answer")
+        errors = runner.status.errors
+        await eventually(lambda: runner.status.errors >= errors + 2)
+        devices.update(pump.id, options={"address": "2"})
+        await daemon.reload(pump.id)
+        daemon._runners[pump.id]._retry_interval = 0.02
+        failing, valves.fail = False, None
+        await running(daemon, pump)
+    finally:
+        valves.set = real
+    await asyncio.sleep(0.1)
+    assert (state_of(daemon, pump).state, state_of(daemon, pump).hold) == ("off", "off")
+    assert "on" not in [call[1] for call in sets(valves, 0)]
+
+
 async def test_after_the_longest_time_on_a_rest_and_then_what_was_asked_for(daemon, devices, valves):
     heater = add(devices, "Heater", settings={0: {"max_on": 0.15, "after_max_on": 0.3}, 1: {"max_on": 0.15}})
     await daemon.start()
@@ -353,3 +402,438 @@ async def test_the_daemons_addresses_for_overrides(daemon, devices, valves):
         assert (await client.post("/channels/none/override", json={"state": "on"})).status_code == 404
         listed = (await client.get("/channels")).json()["channels"]
         assert listed[0]["wanted"]["controllers"] == ["PID", "Tank empty"]
+
+
+@pytest.fixture
+def soon(monkeypatch):
+    """What failed is tried again at once, not after a second and more."""
+    monkeypatch.setattr(outputs, "OFF_AGAIN", 0.05)
+    monkeypatch.setattr(outputs, "START_AGAIN", 0.05)
+    monkeypatch.setattr(outputs, "OFF_AGAIN_MOST", 0.1)
+
+
+async def test_an_off_by_hand_that_fails_is_never_followed_by_an_on(daemon, devices, valves, soon):
+    pump = add(devices, "Pump", settings={0: {"default": "on"}, 1: {"default": "on"}})
+    await daemon.start()
+    await running(daemon, pump)
+    # Switched by hand after a start at its default state, and held off
+    for number, off in ((0, daemon.switch), (1, daemon.hold)):
+        valves.fail, calls = ModuleError("The plug didn't answer"), len(valves.calls)
+        with pytest.raises(ModuleError, match="didn't answer"):
+            await off(pump.channels[number].id, "off", by="the user kyle")
+        await asyncio.sleep(0.25)
+        assert wanted(daemon, pump, number)["state"] == "off"
+        valves.fail = None
+        await at(daemon, pump, "off", number=number)
+        await asyncio.sleep(0.15)
+        assert "on" not in [call[1] for call in valves.calls[calls:]]
+    # The hold counts from when it was asked for, also after a restart
+    assert state_of(daemon, pump, 1).hold == "off" and state_of(daemon, pump).hold is None
+    devices.update(pump.id, options={"address": "2"})
+    await daemon.reload(pump.id)
+    await running(daemon, pump)
+    assert [state_of(daemon, pump, number).state for number in (0, 1)] == ["off", "off"]
+    assert state_of(daemon, pump, 1).hold == "off"
+
+
+async def test_a_hold_off_that_fails_keeps_a_function_off_too(daemon, devices, valves, soon):
+    pump = add(devices, "Pump")
+    await daemon.start()
+    await running(daemon, pump)
+    channel, share = pump.channels[0].id, daemon.sharing
+    share.control(channel, "p", "PID")
+    share.ask(channel, "p", "PID", True)
+    await at(daemon, pump, "on")
+    valves.fail, calls = ModuleError("The plug didn't answer"), len(valves.calls)
+    with pytest.raises(ModuleError, match="didn't answer"):
+        await daemon.hold(channel, "off", by="the user kyle")
+    valves.fail = None
+    await at(daemon, pump, "off")
+    await asyncio.sleep(0.15)
+    assert [call[1] for call in valves.calls[calls:]] == ["off"] and state_of(daemon, pump).hold == "off"
+
+
+async def test_a_default_state_that_was_saved_is_applied_by_nothing_else(daemon, devices, valves):
+    pump = add(devices, "Pump")
+    await daemon.start()
+    await running(daemon, pump)
+    channel, share = pump.channels[0].id, daemon.sharing
+    waits = pump.channels[1].id
+    share.control(waits, "p", "PID", knows=False)
+    calls = len(sets(valves))
+    for number in (0, 1):
+        devices.update_channel(pump.channels[number].id, settings={"default": "on"})
+        await daemon.reload(pump.id)
+    # Another name, and an option of its module: it carries on as it is
+    devices.update(pump.id, name="Pond pump")
+    await daemon.reload(pump.id)
+    await asyncio.sleep(0.05)
+    assert len(sets(valves)) == calls
+    devices.update(pump.id, options={"address": "2"})
+    await daemon.reload(pump.id)
+    await running(daemon, pump)
+    await asyncio.sleep(0.05)
+    assert [state_of(daemon, pump, number).state for number in (0, 1)] == ["off", "off"]
+    # From the next time on: a Function had it, and doesn't any more
+    share.control(channel, "p", "PID")
+    share.leave("p")
+    await at(daemon, pump, "on", "its default state")
+
+
+async def test_an_override_that_ended_doesnt_come_back(daemon, devices, valves):
+    pump = add(devices, "Pump")
+    await daemon.start()
+    await running(daemon, pump)
+    channel, share = pump.channels[0].id, daemon.sharing
+    key = f"override:{channel}"
+
+    async def kept():
+        """Whether it's in the database, once everything before is written."""
+        return key in await daemon._in_database(SavedState, daemon.database, pump.id, daemon._database_thread)
+
+    # Ended by a switch by hand, by a hold, by its time and by the user
+    for how in ("switch", "hold", "time", "back"):
+        share.control(channel, "p", "PID")
+        await daemon.override(channel, "off", by="the user ann", duration=0.15 if how == "time" else None)
+        assert await kept()
+        share.leave("p")
+        if how == "switch":
+            await daemon.switch(channel, "on", by="the user kyle")
+        elif how == "hold":
+            await daemon.hold(channel, "off", by="the user kyle")
+        elif how == "time":
+            await asyncio.sleep(0.25)
+        else:
+            await daemon.give_back(channel)
+        await asyncio.sleep(0.05)
+        assert not await kept(), how
+        if how == "switch":
+            devices.update(pump.id, options={"address": "2"})
+            await daemon.reload(pump.id)
+            await running(daemon, pump)
+            assert (state_of(daemon, pump).state, state_of(daemon, pump).by) == ("on", "the user kyle")
+        if how == "hold":
+            await daemon.hold(channel, None, by="the user kyle")
+
+
+async def test_an_override_that_cant_be_saved_is_said_to_the_user(daemon, devices, valves, monkeypatch):
+    pump = add(devices, "Pump", settings={0: {"default": "on"}})
+    await daemon.start()
+    await running(daemon, pump)
+    channel = pump.channels[0].id
+
+    def full(self, key, value, gone):
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(SavedState, "_write", full)
+    with pytest.raises(ModuleError, match=r"Pump: Inlet is overridden.*couldn't be saved.*No space left"):
+        await daemon.override(channel, "off", by="the user kyle")
+    assert state_of(daemon, pump).state == "off"
+    with pytest.raises(ModuleError, match="couldn't be saved"):
+        await daemon.give_back(channel)
+    assert state_of(daemon, pump).state == "on"
+
+
+async def test_a_hold_on_is_kept_when_a_controlled_output_starts_again(daemon, devices, valves):
+    pump = add(devices, "Pump")
+    await daemon.start()
+    await running(daemon, pump)
+    channel, share = pump.channels[0].id, daemon.sharing
+    await daemon.hold(channel, "on", by="the user kyle")
+    share.control(channel, "p", "PID")
+    devices.update(pump.id, options={"address": "2"})
+    await daemon.reload(pump.id)
+    await running(daemon, pump)
+    await asyncio.sleep(0.05)
+    assert (state_of(daemon, pump).state, state_of(daemon, pump).hold) == ("on", "on")
+    # What keeps it off ends the hold, also when that comes while it starts again: the saved one too
+    valves.delay = 0.1
+    try:
+        devices.update(pump.id, options={"address": "3"})
+        reloading = asyncio.create_task(daemon.reload(pump.id))
+        await asyncio.sleep(0.02)
+        share.keep_off(channel, "tank", "Tank empty", "the level is 2 cm")
+        await reloading
+    finally:
+        valves.delay = 0
+    await at(daemon, pump, "off")
+    assert state_of(daemon, pump).hold is None
+    saved = await daemon._in_database(SavedState, daemon.database, pump.id, daemon._database_thread)
+    assert f"hold:{channel}" not in saved
+
+
+async def test_on_at_zero_percent_is_off(daemon, devices, valves):
+    fan = add(devices, "Fan")
+    await daemon.start()
+    await running(daemon, fan)
+    channel, share = fan.channels[2].id, daemon.sharing
+    share.control(channel, "p", "PID")
+    share.ask(channel, "p", "PID", True, 40)
+    await at(daemon, fan, "on", number=2)
+    calls = len(sets(valves, 2))
+    share.ask(channel, "p", "PID", True, 0.0)
+    await at(daemon, fan, "off", number=2)
+    await asyncio.sleep(0.1)
+    assert len(sets(valves, 2)) == calls + 1
+    for wrong in (-1, 101, float("nan")):
+        with pytest.raises(ValueError, match="0 to 100"):
+            share.ask(channel, "p", "PID", True, wrong)
+
+
+async def test_it_can_go_on_again_lasts_while_its_off_is_still_tried(daemon, devices, valves, soon):
+    heater = add(devices, "Heater", settings={0: {"max_on": 0.1}})
+    await daemon.start()
+    await running(daemon, heater)
+    channel, share = heater.channels[0].id, daemon.sharing
+    share.control(channel, "p", "PID")
+    share.ask(channel, "p", "PID", True)
+    await at(daemon, heater, "on")
+    valves.fail, calls = ModuleError("The plug didn't answer"), len(valves.calls)
+    await eventually(lambda: state_of(daemon, heater).overdue >= 1)
+    await daemon.allow(channel)
+    await eventually(lambda: state_of(daemon, heater).overdue >= 3)
+    assert not wanted(daemon, heater)["held_back"]
+    valves.fail = None
+    # Off first, as its longest time on is over, and then on again
+    await eventually(lambda: [call[1] for call in valves.calls[calls:]] == ["off", "on"])
+
+
+async def test_a_failure_is_over_when_the_hardware_is_at_what_it_should_be(daemon, devices, valves):
+    fan = add(devices, "Fan", settings={0: {"default": "on"}})
+    await daemon.start()
+    await running(daemon, fan)
+    valves.fail = ModuleError("The plug didn't answer")
+    with pytest.raises(ModuleError):
+        await daemon.hold(fan.channels[0].id, "on", by="the user kyle")
+    valves.fail = None
+    assert daemon.status_of(fan.id).state == "error" and state_of(daemon, fan).problem
+    runner = daemon._runners[fan.id]
+    async with runner._turns.turn(0):
+        await runner._look(runner.channels[0])
+    assert daemon.status_of(fan.id).state == "running" and not state_of(daemon, fan).problem
+
+
+async def test_a_duty_cycle_whose_answer_was_lost_is_put_right(daemon, devices, valves, soon, monkeypatch):
+    fan = add(devices, "Fan", settings={2: {"default": 30}})
+    await daemon.start()
+    await running(daemon, fan)
+    works, lost = valves.set, True
+
+    def answer_lost(self, channel, state=None, amount=None, duration=None):
+        works(self, channel, state, amount, duration)
+        if lost:
+            raise ModuleError("The plug didn't answer")
+
+    monkeypatch.setattr(valves, "set", answer_lost)
+    with pytest.raises(ModuleError, match="didn't answer"):
+        await daemon.switch(fan.channels[2].id, amount=70, by="the user kyle")
+    # The user was told that it failed, so it's at what it was before: also the hardware, which did it
+    assert valves.hardware[2] == 70 and state_of(daemon, fan, 2).amount == 30
+    lost = False
+    await eventually(lambda: valves.hardware[2] == 30)
+    await eventually(lambda: daemon.status_of(fan.id).state == "running")
+
+
+async def test_what_it_waits_for_is_said_once(daemon, devices, valves, caplog):
+    caplog.set_level(logging.INFO, logger="mycodo.daemon.sharing")
+    heater = add(devices, "Heater", settings={0: {"min_off": 0.6}})
+    await daemon.start()
+    await running(daemon, heater)
+    channel, share = heater.channels[0].id, daemon.sharing
+    share.control(channel, "p", "PID")
+    share.ask(channel, "p", "PID", True)
+    await at(daemon, heater, "on")
+    share.withdraw(channel, "p")
+    await at(daemon, heater, "off")
+    await asyncio.sleep(0.05)
+    events = daemon.subscribe()
+    for _ in range(6):
+        share.ask(channel, "p", "PID", True)
+        await asyncio.sleep(0.05)
+    waits = wanted(daemon, heater)
+    assert "shortest time off" in waits["waiting"] and waits["waiting_until"]
+    assert sum("shortest time off" in one.getMessage() for one in caplog.records) == 1
+    assert events.qsize() == 1
+    await at(daemon, heater, "on")
+    assert wanted(daemon, heater)["waiting_until"] is None
+
+
+@pytest.mark.parametrize("seed", range(8))
+async def test_whatever_is_asked_of_hardware_that_fails(daemon, devices, valves, soon, monkeypatch, seed):
+    """Everything that can be asked of an Output, at random, while its module fails at random. No channel
+    is switched on that a user switched off, and in the end each is at what's wanted of it."""
+    chance = random.Random(seed)
+    fails = 0.0
+    monkeypatch.setattr(outputs, "OFF_AGAIN", 0.01)
+    monkeypatch.setattr(outputs, "START_AGAIN", 0.01)
+    monkeypatch.setattr(outputs, "OFF_AGAIN_MOST", 0.05)
+    works = valves.set
+
+    def at_random(self, channel, state=None, amount=None, duration=None):
+        lost = chance.random() < fails
+        if not lost or chance.random() < 0.5:
+            works(self, channel, state, amount, duration)
+        if lost:
+            raise ModuleError("The plug didn't answer")
+
+    monkeypatch.setattr(valves, "set", at_random)
+    settings = {
+        0: {"default": "on", "min_off": 0.03, "min_on": 0.02},
+        1: {"max_on": 0.05, "after_max_on": 0.05},
+        2: {"default": 30},
+    }
+    pump = add(devices, "Pump", settings=settings)
+    never_together(devices, pump.channels[0], pump.channels[1])
+    await daemon.start()
+    await running(daemon, pump)
+    share = daemon.sharing
+    # What users switched off, kept here and not asked of what's tested: by hand, held, and overridden
+    hand, held, over = set(), set(), set()
+    wrong, history = [], []
+    before = outputs.OutputRunner._set_module
+
+    async def watched(self, channel, on, amount, duration):
+        number = channel.number
+        was = self._resume.channels.get(number) if self._resume is not None else None
+        # Held on, which an override doesn't end. An Output that's started again carries on with that, and
+        # with an off that waits for its shortest time on.
+        may = channel.hold == "on" or (was is not None and (was.hold == "on" or was.off_waits))
+        if on and not may and (number in hand or number in held or number in over):
+            off = [name for name, of in (("hand", hand), ("held", held), ("over", over)) if number in of]
+            last = [one for one in history if one[0] == number or len(one) == 1][-8:]
+            wrong.append((number, off, channel.on, channel.by, last))
+        await before(self, channel, on, amount, duration)
+
+    monkeypatch.setattr(outputs.OutputRunner, "_set_module", watched)
+
+    def quick():
+        """Set up again soon after a failure, and for every other seed also asked often what it's at."""
+        runner = daemon._runners[pump.id]
+        runner._retry_interval = 0.02
+        if seed % 2:
+            runner._check_interval = 0.02
+
+    async def by_user(call):
+        """Whether it counts: it was done, or is an off that's tried until it works."""
+        try:
+            await call
+        except (LookupError, NotRunning):
+            return False
+        except ModuleError as error:
+            return str(error) == "The plug didn't answer"
+        return True
+
+    def function(number):
+        channel, who = pump.channels[number].id, chance.choice("ab")
+        what = chance.choice(["control", "waits", "on", "off", "time", "withdraw", "leave", "keep", "free"])
+        history.append((number, what, who))
+        hand.discard(number)
+        if what in ("control", "waits"):
+            share.control(channel, who, who, knows=what == "control")
+        elif what in ("on", "off", "time"):
+            amount = chance.choice([0, 20, 70]) if number == 2 else None
+            share.ask(channel, who, who, what != "off", amount, 0.03 if what == "time" else None)
+        elif what == "keep":
+            share.keep_off(channel, who, who, "why")
+        elif what == "free":
+            share.free(channel, who)
+        elif what == "withdraw":
+            share.withdraw(channel, who)
+        else:
+            hand.clear()
+            share.leave(who, failed=chance.random() < 0.3)
+
+    async def user(number):
+        channel = pump.channels[number].id
+        what = chance.choice(
+            ["on", "off", "off", "hold on", "hold off", "release", "over on", "over off", "back", "allow"]
+        )
+        history.append((number, what))
+        controlled = bool(share.controlled_by(channel))
+        if what in ("on", "off"):
+            if what == "on" and not controlled:
+                hand.discard(number)
+                over.discard(number)
+            if await by_user(daemon.switch(channel, what, by="kyle")) and not controlled:
+                over.discard(number)
+                if what == "off":
+                    hand.add(number)
+        elif what in ("hold on", "hold off"):
+            if what == "hold on":
+                hand.discard(number)
+                held.discard(number)
+                over.discard(number)
+            if await by_user(daemon.hold(channel, what[5:], by="kyle")) and what == "hold off":
+                held.add(number)
+                if not controlled:
+                    over.discard(number)
+                    hand.add(number)
+        elif what == "release":
+            held.discard(number)
+            await by_user(daemon.hold(channel, None, by="kyle"))
+        elif what in ("over on", "over off"):
+            over.discard(number)
+            hand.discard(number)
+            if await by_user(daemon.override(channel, what[5:], by="kyle")) and what == "over off":
+                over.add(number)
+        elif what == "back":
+            over.discard(number)
+            await by_user(daemon.give_back(channel))
+        else:
+            await by_user(daemon.allow(channel))
+
+    async def settings_saved():
+        what = chance.choice(["name", "option", "default", "again"])
+        history.append((what,))
+        if what == "name":
+            devices.update(pump.id, name=f"Pump {len(history)}")
+        elif what == "option":
+            devices.update(pump.id, options={"address": str(len(history))})
+        elif what == "default":
+            devices.update_channel(pump.channels[0].id, settings={"default": chance.choice(["on", "off"])})
+        else:
+            # Off and on again: what a user switched by hand is over, what's held off or overridden isn't
+            hand.clear()
+            devices.update(pump.id, enabled=False)
+            await daemon.reload(pump.id)
+            devices.update(pump.id, enabled=True)
+        await daemon.reload(pump.id)
+        quick()
+
+    for _ in range(90):
+        fails = chance.choice([0.0, 0.3, 0.7])
+        number, what = chance.randrange(3), chance.random()
+        if what < 0.45:
+            function(number)
+        elif what < 0.9:
+            await user(number)
+        else:
+            await settings_saved()
+        await asyncio.sleep(chance.choice([0, 0, 0.005, 0.02]))
+    fails = 0.0
+    # Its rest and its longest time on would take turns for ever
+    devices.update_channel(pump.channels[1].id, settings={"max_on": 0, "after_max_on": None})
+    await daemon.reload(pump.id)
+    quick()
+
+    def settled():
+        for number in range(3):
+            channel, wants = state_of(daemon, pump, number), wanted(daemon, pump, number)
+            if wants["waiting"] and ("held" in wants["waiting"] or "never on together" in wants["waiting"]):
+                continue
+            is_at = channel.state if wants["amount"] is None or channel.state == "off" else channel.amount
+            if channel.hold is None and is_at != (wants["amount"] if wants["amount"] else wants["state"]):
+                return False
+            if channel.overdue or valves.hardware[number] != (channel.amount if number == 2 else channel.on):
+                return False
+        return True
+
+    if seed % 2:
+        # What failed is over as soon as the hardware says that it's at what it should be
+        await running(daemon, pump)
+    await eventually(settled)
+    calls = len(sets(valves))
+    await asyncio.sleep(0.15)
+    # And it stays so, with nothing sent over and over
+    assert settled() and len(sets(valves)) <= calls + 1
+    assert wrong == []

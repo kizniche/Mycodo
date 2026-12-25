@@ -78,11 +78,12 @@ class Refused(ModuleError):
 
     ``passes``: what's in the way can be over in a moment, with nobody switching anything.
     ``wait``: the seconds until it is, where that's known.
+    ``about``: the message without those seconds in it: the same each time it's refused for this.
     """
 
-    def __init__(self, message: str, passes: bool = False, wait: float | None = None) -> None:
+    def __init__(self, message: str, passes: bool = False, wait: float | None = None, about: str = "") -> None:
         super().__init__(message)
-        self.passes, self.wait = passes, wait
+        self.passes, self.wait, self.about = passes, wait, about or message
 
 
 class NotRunning(ModuleError):
@@ -126,6 +127,8 @@ class ChannelState:
     last_amount: float = 100.0
     # Its last switch failed: it may have been done or not, so it isn't known what the channel is at
     unsure: bool = False
+    # On, and setting it to something else failed: it can be at that all the same
+    unsure_how: bool = False
     # How many times switching it off has failed: tried again until it works
     overdue: int = 0
     # The time of its last recorded state
@@ -226,7 +229,7 @@ class OutputRunner(Runner):
         on_channel: Callable[[ChannelState], None] | None = None,
         blocked: Callable[[ChannelState], Refused | None] | None = None,
         resume: "Resume | None" = None,
-        starts_off: Callable[[str], str | None] | None = None,
+        starts_off: Callable[[str, bool], str | None] | None = None,
         on_longest: Callable[[str], None] | None = None,
         setup_timeout: float = SETUP_TIMEOUT,
         stop_timeout: float = STOP_TIMEOUT,
@@ -358,7 +361,10 @@ class OutputRunner(Runner):
             # Nothing of a start that failed
             channel.hold, channel.hold_by = None, ""
             was = resume.channels.get(channel.number) if resume is not None else None
-            off_by = self._starts_off(channel.id) if self._starts_off is not None else None
+            held_on = was is not None and was.hold == ON
+            off_by = self._starts_off(channel.id, held_on) if self._starts_off is not None else None
+            if off_by is not None and held_on:
+                saved.pop(HOLD_KEY + channel.id, None)
             if off_by is not None and was is not None and was.on:
                 # Something that wants it off came while it was started again
                 was = replace(was, until=datetime.now(UTC), timer_by=off_by, hold=None if was.hold == ON else was.hold)
@@ -556,15 +562,17 @@ class OutputRunner(Runner):
     ) -> ChannelState:
         """Keep a channel off or on until it's released (None): nothing else switches it meanwhile.
 
-        Holding off always works. Holding on keeps to the channel's limits, and its longest time on
+        Holding off always works, and counts from when it's asked for: a switch off that fails is raised,
+        and tried again until it works. Holding on keeps to the channel's limits, and its longest time on
         still switches it off.
         """
         if hold not in (None, ON, OFF):
             raise ModuleError('A hold is "on", "off", or None to release it')
         saving: Future[None] | None = None
+        failed: Exception | None = None
 
         async def do() -> ChannelState:
-            nonlocal saving
+            nonlocal saving, failed
             if self._stopped or self._closing:
                 raise ModuleError(f"{self.device.name} is stopping")
             channel = self._channel(number)
@@ -585,11 +593,13 @@ class OutputRunner(Runner):
                 before, channel.hold, channel.hold_by = (channel.hold, channel.hold_by), None, ""
                 try:
                     await self._switched(channel, on, self._amount_for(channel, on, None), None, by, force=not on)
-                except Exception:
-                    # Refused, or it failed: whoever held it before still does
-                    channel.hold, channel.hold_by = before
-                    self._tell(channel)
-                    raise
+                except Exception as error:
+                    if on:
+                        # Refused, or it failed: whoever held it before still does
+                        channel.hold, channel.hold_by = before
+                        self._tell(channel)
+                        raise
+                    failed = error
                 channel.hold, channel.hold_by = hold, by
                 if taken is not None:
                     taken(channel)
@@ -605,10 +615,13 @@ class OutputRunner(Runner):
             await asyncio.shield(asyncio.wrap_future(saving))
         except Exception as error:
             done = f"held {hold}" if hold is not None else "released"
+            first = f"{reason(failed)}. " if failed is not None else ""
             raise ModuleError(
-                f"{channel.label} is {done}, but that couldn't be saved, so it's forgotten when Mycodo is "
+                f"{first}{channel.label} is {done}, but that couldn't be saved, so it's forgotten when Mycodo is "
                 f"started again: {reason(error)}"
             ) from error
+        if failed is not None:
+            raise failed
         return channel
 
     def same_hardware(self, device: DeviceInfo) -> bool:
@@ -695,7 +708,9 @@ class OutputRunner(Runner):
                 if self._resume is not None:
                     # It never got as far as carrying on: the next one does
                     self.kept = self._resume
-                else:
+                elif self._started:
+                    # Not of a start that never worked: that has set some channels, or none. The next one
+                    # starts from the beginning too, with what's held.
                     self.kept = Resume(
                         {number: replace(channel, timer=None) for number, channel in self.channels.items()},
                         self.stopped_at,
@@ -784,7 +799,9 @@ class OutputRunner(Runner):
 
         :param again: True for such a try: what's wrong was said the first time
         """
-        if by == LONGEST and not on and self._on_longest is not None:
+        tried = channel.overdue > 0 and channel.timer_by == LONGEST
+        if by == LONGEST and not on and not tried and self._on_longest is not None:
+            # Once, when it's over: a user can say that it can go on again while its off is still tried
             self._on_longest(channel.id)
         tries = channel.overdue
         loop = asyncio.get_running_loop()
@@ -796,7 +813,9 @@ class OutputRunner(Runner):
             shortest = settings.get("min_off") or 0.0
             if not force and channel.off_at is not None and (wait := channel.off_at + shortest - now) > 0:
                 raise Refused(
-                    f"{channel.label} stays off for another {in_words(wait)}: its shortest time off", wait=wait
+                    f"{channel.label} stays off for another {in_words(wait)}: its shortest time off",
+                    wait=wait,
+                    about=f"{channel.label} stays off until its shortest time off is over",
                 )
             if self._blocked is not None and (why := self._blocked(channel)) is not None:
                 raise why
@@ -824,6 +843,7 @@ class OutputRunner(Runner):
         except Exception as error:
             channel.problem = reason(error)
             was_known = channel.state != "unknown"
+            channel.unsure_how = on and bool(channel.on)
             if not (on and channel.on) and (on or channel.on is not False):
                 # It can have been done, and only the answer was lost
                 channel.unsure = True
@@ -848,7 +868,7 @@ class OutputRunner(Runner):
         was, was_known = channel.on, channel.state != "unknown"
         if not on and (was is not False or channel.unsure):
             channel.last_on_at = now
-        channel.unsure = False
+        channel.unsure = channel.unsure_how = False
         changed = was != on or not was_known or (channel.type != "on_off" and channel.amount != amount)
         channel.on, channel.amount, channel.by, channel.problem = on, amount, by, ""
         if on and channel.type == "pwm" and amount:
@@ -922,7 +942,10 @@ class OutputRunner(Runner):
         channel.reported = reported
         if not differs:
             was_known, channel.unsure = channel.state != "unknown", False
-            if channel.problem.startswith("Asked"):
+            channel.unsure_how = False
+            # It answers, and it's at what it should be: what failed before is over
+            over = bool(channel.problem) and not just_set and not channel.overdue
+            if over or channel.problem.startswith("Asked"):
                 channel.problem = ""
             if not was_known:
                 self._record(channel)
@@ -931,8 +954,9 @@ class OutputRunner(Runner):
                 # It's off, whatever became of the last try
                 channel.problem = ""
                 self._no_timer(channel)
+            if tried or over:
                 self._all_right()
-            if tried or not was_known:
+            if tried or over or not was_known:
                 self._tell(channel)
             return
         if just_set:

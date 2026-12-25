@@ -40,6 +40,12 @@ class Want:
     on: bool
     amount: float | None = None
 
+    def __post_init__(self) -> None:
+        if self.on and self.amount == 0:
+            # On at 0 % is off
+            object.__setattr__(self, "on", False)
+            object.__setattr__(self, "amount", None)
+
 
 OFF = Want(False)
 
@@ -202,9 +208,12 @@ class Demand:
     def set_default(self, want: Want, now: float) -> None:
         """Another default state was saved. That switches nothing: a channel that's at the one before stays
         there until something switches it."""
-        if want != self.default and self._decide(now).source == DEFAULT:
+        source = self._decide(now).source
+        if want != self.default and source == DEFAULT:
             self._number += 1
             self._hand = _Ask("its default state before", self.default, self._number)
+        elif want != self.default and source == WAITING and (self._kept is None or not self._kept.live(now)):
+            self._kept = _Ask("", self.default, 0)
         self.default = want
 
     def hand_ends(self, at: float) -> None:
@@ -266,6 +275,11 @@ class Demand:
 
     def give_back(self) -> None:
         self.override = None
+
+    def forget_ended(self, now: float) -> None:
+        """Forget an override whose time is over."""
+        if self.override is not None and self.override.ends is not None and self.override.ends <= now:
+            self.override = None
 
     # The longest time on
 

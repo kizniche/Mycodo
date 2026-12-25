@@ -327,10 +327,18 @@ def test_a_channel_a_function_controls_is_switched_with_an_override(client, daem
     relay, channel = running(client, daemon, pin="GPIO17")
     where, htmx = f"/outputs/{relay.id}/channels/{channel.id}", {"HX-Request": "1"}
     assert "Give back now" not in client.get(f"/outputs/{relay.id}").text
-    controlled(daemon, channel, waiting="Heater stays off for another 20 s: its shortest time off")
+    controlled(
+        daemon,
+        channel,
+        waiting="Heater stays off until its shortest time off is over",
+        waiting_until="2026-12-25T10:00:00+00:00",
+    )
     page = client.get(f"/outputs/{relay.id}").text
     assert "Controlled by Humidity PID. Manual override:" in page and "Asked for by Humidity PID" in page
-    assert "Should be on. Heater stays off for another 20 s" in page
+    assert "Should be on. Heater stays off until its shortest time off is over (until <time datetime=" in page
+    # Enter in a field presses a form's first button: that isn't On
+    form = page.split(f'action="{where}/override"')[1].split("</form>")[0]
+    assert form.index('<button type="submit" disabled hidden>') < form.index("<select") < form.index('value="on"')
     # No switch and no hold that wouldn't last
     assert f'action="{where}/set"' not in page and f'action="{where}/hold"' not in page
     for how_long, minutes, seconds in (

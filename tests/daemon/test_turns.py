@@ -91,3 +91,25 @@ async def test_a_turn_ends_when_what_was_done_in_it_fails():
             raise OSError
     async with asyncio.timeout(1), turns.turn():
         pass
+
+
+async def test_one_that_stopped_waiting_as_its_turn_came_holds_up_nobody():
+    for whole in (False, True):
+        turns, had = Turns(each_channel=True), []
+
+        async def switch(name, channel, turns=turns, had=had):
+            async with turns.turn(channel):
+                had.append(name)
+
+        async with turns.turn(1):
+            gives_up = asyncio.create_task(switch("gives up", None if whole else 1))
+            next_one = asyncio.create_task(switch("next", 1))
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            # Cancelled, and before it could say so the turn is over
+            gives_up.cancel()
+        await asyncio.wait_for(next_one, 1)
+        with pytest.raises(asyncio.CancelledError):
+            await gives_up
+        await asyncio.wait_for(switch("later", 1), 1)
+        assert had == ["next", "later"]

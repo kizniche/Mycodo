@@ -27,7 +27,7 @@
   {% if wanted.get("asking") and wanted.asking != [live.get("by")] %}<p class="muted small">{{ _("Asked for by %(who)s", who=wanted.asking|join(_(" and "))) }}</p>{% endif %}
   {% for one in wanted.get("kept_off_by", []) %}<p class="warn-text small">{{ _("Kept off by %(who)s: %(why)s", who=one.name, why=one.why) }}</p>{% endfor %}
   {% if wanted.get("held_back") %}<p class="{{ 'muted' if wanted.rests_until else 'error' }} small">{% if wanted.rests_until %}{{ _("Its longest time on is over. It rests until") }} <time datetime="{{ wanted.rests_until }}">{{ wanted.rests_until|clock }}</time>.{% else %}{{ _("Its longest time on is over. It stays off until someone says that it can go on again.") }}{% endif %}</p>{% endif %}
-  {% if wanted.get("waiting") and wanted.waiting != live.get("problem") %}<p class="warn-text small">{{ _("Should be %(state)s. %(why)s", state=states.get(wanted.state, wanted.state)|lower, why=wanted.waiting) }}</p>{% endif %}
+  {% if wanted.get("waiting") and wanted.waiting != live.get("problem") %}<p class="warn-text small">{{ _("Should be %(state)s. %(why)s", state=states.get(wanted.state, wanted.state)|lower, why=wanted.waiting) }}{% if wanted.get("waiting_until") %} ({{ _("until") }} <time datetime="{{ wanted.waiting_until }}">{{ wanted.waiting_until|clock }}</time>){% endif %}</p>{% endif %}
   {% if live.get("problem") %}<p class="error small" role="alert">{{ live.get("problem") }}</p>{% endif %}
   {% if may_run and device.enabled and view.live %}
   {% if channel_confirm and channel_confirm.channel == view.channel.id %}
@@ -56,6 +56,8 @@
     {% if wanted.get("controlled") and not live.get("hold") %}
     <form method="post" action="{{ where }}/override" hx-post="{{ where }}/override" hx-target="#channels" hx-swap="innerHTML" class="inline-field">
       <input type="hidden" name="csrf" value="{{ csrf }}">
+      {# The form's first button is the one Enter presses: pressed in a field, that would be On #}
+      <button type="submit" disabled hidden></button>
       <span class="muted">{{ _("Controlled by %(who)s. Manual override:", who=wanted.controllers|join(_(" and "))) }}</span>
       {% if view.channel.type == "pwm" %}
       <label class="with-unit">{{ _("At") }} <input name="amount" value="{{ (live.get('amount') or 50)|plain }}" inputmode="decimal" size="4" aria-label="{{ _('Duty cycle') }}" autocomplete="off"> %</label>

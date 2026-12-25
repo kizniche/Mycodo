@@ -121,6 +121,7 @@ class ChannelWantedOut(BaseModel):
     )
     by: list[str] = Field(description="The names behind that")
     waiting: str = Field(description="Why it isn't at that yet. Empty when it is")
+    waiting_until: str | None = Field(None, description="When what it waits for is over, where that's known")
     controlled: bool = Field(description="A switch by hand wouldn't last: it takes an override")
     controllers: list[str]
     asking: list[str] = Field(description="All that ask for it to be on, whether they get it or not")
