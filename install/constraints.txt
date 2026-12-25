@@ -22,7 +22,7 @@ adafruit-circuitpython-ccs811==1.3.24
 adafruit-circuitpython-dps310==2.1.22
 adafruit-circuitpython-framebuf==1.6.12
 adafruit-circuitpython-hcsr04==0.4.26
-adafruit-circuitpython-HTU21D==0.11.22
+adafruit-circuitpython-HTU21D==0.11.23
 adafruit-circuitpython-hx711==1.1.2
 adafruit-circuitpython-ina219==3.5.2
 adafruit-circuitpython-ltr390==1.1.25
