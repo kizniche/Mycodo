@@ -451,6 +451,12 @@ def page_export():
         if not utils_general.user_has_permission('edit_controllers'):
             return redirect(url_for('routes_general.home'))
 
+        # The settings database holds every user and their role
+        if ((form_export_settings.export_settings_zip.data or
+                form_import_settings.settings_import_upload.data) and
+                not utils_general.user_has_permission('edit_users')):
+            return redirect(url_for('routes_page.page_export'))
+
         if form_export_measurements.export_data_csv.data:
             url = utils_export.export_measurements(form_export_measurements)
             if url:
@@ -489,6 +495,9 @@ def page_export():
                            form_export_measurements=form_export_measurements,
                            form_export_settings=form_export_settings,
                            form_import_settings=form_import_settings,
+                           permission_settings=(
+                               utils_general.user_has_permission('edit_controllers', silent=True) and
+                               utils_general.user_has_permission('edit_users', silent=True)),
                            choices_function=choices_function,
                            choices_input=choices_input,
                            choices_output=choices_output)

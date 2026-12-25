@@ -83,6 +83,11 @@ def admin_backup():
     backup_names = [each_dir[len("Mycodo-backup-"):] for each_dir, _ in backup_dirs]
 
     if request.method == 'POST':
+        # A backup holds the settings database, with every user and their role
+        if ((form_backup.download.data or form_backup.restore.data) and
+                not utils_general.user_has_permission('edit_users')):
+            return redirect(url_for('routes_admin.admin_backup'))
+
         if form_backup.backup.data:
             backup_size, free_before, free_after = can_perform_backup()
             if free_after / 1000000 > 50:
@@ -173,6 +178,7 @@ def admin_backup():
 
     return render_template('admin/backup.html',
                            form_backup=form_backup,
+                           permission_edit_users=utils_general.user_has_permission('edit_users', silent=True),
                            backup_dirs=backup_dirs,
                            full_paths=full_paths)
 

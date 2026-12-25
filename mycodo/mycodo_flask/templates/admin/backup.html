@@ -22,6 +22,10 @@
     </div>
     </form>
 
+    {% if not permission_edit_users %}
+      <p>Downloading and restoring a backup need the Edit Users permission, because a backup includes every user account.</p>
+    {% endif %}
+
     {% if not backup_dirs %}
       <div>
         No backups found
@@ -38,12 +42,14 @@
             {% set split_version = each_backup[0].split('-') %}
             {{each_backup[0][14:33]}}<br><a href="https://github.com/kizniche/Mycodo/releases/tag/v{{each_backup[0][34:]}}" target="_blank">v{{each_backup[0][34:]}}</a>, {{"%.1f MB"|format(each_backup[1])}}
           </div>
+          {% if permission_edit_users %}
           <div class="col-6 col-sm-3 small-gutters">
             {{form_backup.download(class_='btn btn-primary btn-block', value='Download Backup')}}
           </div>
           <div class="col-6 col-sm-3 small-gutters">
             {{form_backup.restore(class_='btn btn-primary btn-block', value='Restore Backup')}}
           </div>
+          {% endif %}
           <div class="col-6 col-sm-3 small-gutters">
             {{form_backup.delete(class_='btn btn-primary btn-block', value='Delete Backup', **{'onclick':'return confirm("Are you sure you want to delete this?")'})}}
           </div>

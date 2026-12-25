@@ -1,6 +1,5 @@
 # -*- coding: utf-8 -*-
 import csv
-import glob
 import io
 import logging
 import os
@@ -41,6 +40,20 @@ def attachment_name(note_id, name):
     if not name:
         return None
     return "{pre}_{name}".format(pre=note_id, name=name)
+
+
+def is_plain_file_name(name):
+    """Whether a name from a file or the database is only a file's name, without any folder."""
+    return (bool(name) and name not in ('.', '..') and '\0' not in name and
+            name == os.path.basename(name))
+
+
+def is_uuid(value):
+    """Whether a value has the form of the IDs Mycodo gives."""
+    try:
+        return str(uuid.UUID(value)) == value.lower()
+    except (AttributeError, TypeError, ValueError):
+        return False
 
 
 #
@@ -314,11 +327,15 @@ def note_del(form):
     note = Notes.query.filter(
         Notes.unique_id == form.note_unique_id.data).first()
 
-    if note.files:
-        delete_string = "{dir}/{id}*".format(
-            dir=PATH_NOTE_ATTACHMENTS, id=form.note_unique_id.data)
-        for filename in glob.glob(delete_string):
-            os.remove(filename)
+    if not note:
+        error.append("Note not found")
+
+    # The files in the attachment directory whose name starts with the note's ID
+    if not error and note.files and os.path.isdir(PATH_NOTE_ATTACHMENTS):
+        for filename in os.listdir(PATH_NOTE_ATTACHMENTS):
+            full_path = os.path.join(PATH_NOTE_ATTACHMENTS, filename)
+            if filename.startswith(f"{note.unique_id}_") and os.path.isfile(full_path):
+                os.remove(full_path)
 
     if not error:
         delete_entry_with_id(Notes, form.note_unique_id.data)
@@ -407,7 +424,8 @@ def export_notes(form):
     :return:
     """
     error = []
-    attach_files = []
+    attach_files = {}  # {name: path}
+    files_missing = False
 
     error, notes = notes_filter(error, form)
 
@@ -416,41 +434,52 @@ def export_notes(form):
 
     date_time_now = datetime.now().strftime("%Y-%m-%d--%H-%M-%S")
     file_name = '{time}_{host}_notes_exported.csv'.format(time=date_time_now, host=socket.gethostname())
-    full_path_csv = os.path.join('/var/tmp/', file_name)
 
-    with open(full_path_csv, mode='w') as csv_file:
-        cw = csv.writer(csv_file, delimiter=',', quotechar='"', quoting=csv.QUOTE_MINIMAL)
-        cw.writerow(['ID', 'UUID', 'Time', 'Name', 'Note', 'Tags', 'Files'])
-        for each_note in notes:
-            tags = {}
-            list_tag_id_names = []
-            for each_tag_id in each_note.tags.split(','):
-                tag_name = NoteTags.query.filter(
-                    NoteTags.unique_id == each_tag_id).first().name
-                tags[each_tag_id] = tag_name
-                list_tag_id_names.append('{},{}'.format(each_tag_id, tag_name))
+    csv_file = io.StringIO()
+    cw = csv.writer(csv_file, delimiter=',', quotechar='"', quoting=csv.QUOTE_MINIMAL)
+    cw.writerow(['ID', 'UUID', 'Time', 'Name', 'Note', 'Tags', 'Files'])
+    for each_note in notes:
+        tags = {}
+        list_tag_id_names = []
+        for each_tag_id in each_note.tags.split(','):
+            tag_name = NoteTags.query.filter(
+                NoteTags.unique_id == each_tag_id).first().name
+            tags[each_tag_id] = tag_name
+            list_tag_id_names.append('{},{}'.format(each_tag_id, tag_name))
 
-            cw.writerow([each_note.id,
-                         each_note.unique_id,
-                         each_note.date_time.strftime("%Y-%m-%d %H:%M:%S"),
-                         each_note.name,
-                         each_note.note,
-                         ';'.join(list_tag_id_names),
-                         each_note.files])
-            if each_note.files:
-                attach_files.append(each_note.files.split(','))
+        # Only files inside the attachment directory. The CSV file lists only the exported
+        # files: before 8.20.2 a name could have a comma, which reads as two names here
+        note_files = []
+        for each_file in (each_note.files or '').split(','):
+            path_attachment = None
+            if is_plain_file_name(each_file):
+                path_attachment = path_in_directory(PATH_NOTE_ATTACHMENTS, each_file)
+            if path_attachment and os.path.isfile(path_attachment):
+                attach_files[each_file] = path_attachment
+                note_files.append(each_file)
+            elif each_file:
+                files_missing = True
+                logger.error(f"Note attachment not exported, file not found: {each_file}")
+
+        cw.writerow([each_note.id,
+                     each_note.unique_id,
+                     each_note.date_time.strftime("%Y-%m-%d %H:%M:%S"),
+                     each_note.name,
+                     each_note.note,
+                     ';'.join(list_tag_id_names),
+                     ','.join(note_files)])
+
+    if files_missing:
+        flash("Some attachments weren't found, so they aren't in the export. "
+              "The Web Log has their names.", "warning")
 
     # Zip csv file and attachments
     data = io.BytesIO()
     with zipfile.ZipFile(data, mode='w') as z:
-        z.write(full_path_csv, file_name)
-        for each_file_set in attach_files:
-            for each_file in each_file_set:
-                path_attachment = os.path.join(PATH_NOTE_ATTACHMENTS, each_file)
-                z.write(path_attachment, os.path.join('/attachments', each_file))
+        z.writestr(file_name, csv_file.getvalue())
+        for each_file, path_attachment in attach_files.items():
+            z.write(path_attachment, os.path.join('/attachments', each_file))
     data.seek(0)
-
-    os.remove(full_path_csv)
 
     if not error:
         return notes, data
@@ -512,8 +541,24 @@ def import_notes(form):
                     path_attachments = os.path.join(tmp_folder, 'attachments')
 
                     with open(file_csv, 'r' ) as theFile:
-                        reader = csv.DictReader(theFile)
-                        for line in reader:
+                        lines = list(csv.DictReader(theFile))
+
+                        # Checked before any note is saved
+                        for line in lines:
+                            if not is_uuid(line['UUID']):
+                                raise ValueError(f"Invalid note UUID: {line['UUID']}")
+                            line['Files'] = line['Files'] or ''
+                            for each_file_name in line['Files'].split(','):
+                                # Mycodo names attachments {note ID}_{name}
+                                if each_file_name and not (
+                                        is_plain_file_name(each_file_name) and
+                                        each_file_name.startswith(f"{line['UUID']}_")):
+                                    raise ValueError(f"Invalid attachment name: {each_file_name}")
+                            datetime.strptime(line['Time'] or '', '%Y-%m-%d %H:%M:%S')
+                            if not all(',' in each_tag for each_tag in (line['Tags'] or '').split(';')):
+                                raise ValueError(f"Invalid tags: {line['Tags']}")
+
+                        for line in lines:
                             if not Notes.query.filter(Notes.unique_id == line['UUID']).count():
                                 count_notes += 1
 

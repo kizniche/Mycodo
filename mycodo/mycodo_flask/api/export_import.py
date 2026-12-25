@@ -60,9 +60,10 @@ class BackupInfluxdb(Resource):
         """
         Return an archive of the Mycodo confgiuration export.
         """
-        # The same permission as the Export page: the archive holds every setting,
-        # including passwords the settings pages don't show
-        if not user_has_permission('edit_controllers', silent=True):
+        # The same permissions as the Export page: the archive holds every setting,
+        # including passwords the settings pages don't show, and every user
+        if not (user_has_permission('edit_controllers', silent=True) and
+                user_has_permission('edit_users', silent=True)):
             abort(403)
 
         try:

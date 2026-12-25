@@ -237,6 +237,9 @@ def gen(camera):
 @flask_login.login_required
 def video_feed(unique_id):
     """Video streaming route. Put this in the src attribute of an img tag."""
+    if not utils_general.user_has_permission('view_camera', silent=True):
+        abort(403)
+
     camera_options = Camera.query.filter(Camera.unique_id == unique_id).first()
     camera_stream = import_module('mycodo.mycodo_flask.camera.camera_' + camera_options.library).Camera
     camera_stream.set_camera_options(camera_options)
@@ -285,6 +288,8 @@ def get_time():
 def download_file(dl_type, filename):
     """Serve log file to download."""
     if dl_type == 'log':
+        if not utils_general.user_has_permission('view_logs', silent=True):
+            abort(403)
         return send_from_directory(LOG_PATH, filename, as_attachment=True)
 
     return '', 204

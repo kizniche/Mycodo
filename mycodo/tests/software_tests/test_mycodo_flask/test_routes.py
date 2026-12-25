@@ -18,8 +18,8 @@ import pytest
 from webtest import TestApp
 
 from mycodo.config import TestConfig
-from mycodo.databases.models import (Dashboard, DisplayOrder, Method, Notes,
-                                     Role, populate_db)
+from mycodo.databases.models import (SMTP, Dashboard, DisplayOrder, Method,
+                                     Misc, Notes, Role, populate_db)
 from mycodo.mycodo_client import DaemonControl
 from mycodo.mycodo_flask.app import create_app
 from mycodo.tests.software_tests.conftest import (create_admin_user,
@@ -28,7 +28,7 @@ from mycodo.tests.software_tests.conftest import (create_admin_user,
 from mycodo.tests.software_tests.factories import UserFactory
 
 PASSWORD = '53CR3t_p4zZW0rD'
-ROLES = ('admin', 'monitor', 'guest', 'kiosk')
+ROLES = ('admin', 'editor', 'monitor', 'guest', 'kiosk')
 
 # Routes anyone can open: logging in, resetting a password, static files and
 # the API documentation
@@ -88,7 +88,7 @@ def site():
         populate_db()
         create_admin_user()
         create_guest_user()
-        for name, role in (('monitor', 'Monitor'), ('kiosk', 'Kiosk')):
+        for name, role in (('editor', 'Editor'), ('monitor', 'Monitor'), ('kiosk', 'Kiosk')):
             user = UserFactory()
             user.name = name
             user.email = f'{name}@example.com'
@@ -96,6 +96,15 @@ def site():
             user.role_id = Role.query.filter_by(name=role).first().id
             user.language = 'en'
             user.save()
+        # A custom role that can edit users, but not controllers or settings
+        accounts = Role(name='Accounts', edit_users=True, view_settings=True).save()
+        user = UserFactory()
+        user.name = 'accounts'
+        user.email = 'accounts@example.com'
+        user.set_password(PASSWORD)
+        user.role_id = accounts.id
+        user.language = 'en'
+        user.save()
         ids = {
             'dashboard_id': Dashboard.query.first().unique_id,
             'method_id': Method(name='Test Method', method_type='Date').save().unique_id,
@@ -271,7 +280,7 @@ def test_dependency_install_needs_edit_controllers(site, role, tmp_path):
         response = web.post('/admin/dependency_install/MYCODO_RAM', {'csrf_token': csrf_token(web)})
 
     messages = response.json['data']['messages']
-    if role == 'admin':
+    if role in ('admin', 'editor'):
         threading.Thread.assert_called_once()
         assert messages['success'] == ["Dependency install initiated"]
     else:
@@ -338,11 +347,11 @@ def test_api_needs_a_key(site):
 
 
 @pytest.mark.parametrize('export', ['export_settings', 'export_influxdb'])
-@pytest.mark.parametrize('role', ROLES)
-def test_api_exports_need_edit_controllers(site, role, export):
+@pytest.mark.parametrize('role', ROLES + ('accounts',))
+def test_api_exports_need_the_permissions_of_the_export_page(site, role, export):
     """
-    The exports need the same permission as the Export page: the settings archive is the
-    whole settings database, with the SMTP password and every user's password hash.
+    The settings archive is the whole settings database, with the SMTP password and every
+    user's password hash, so it needs Edit Users as well as Edit Controllers.
     """
     from mycodo.mycodo_flask.api import export_import
     app, _ = site
@@ -351,7 +360,7 @@ def test_api_exports_need_edit_controllers(site, role, export):
         response = web.get(f'/api/export_import/{export}',
                            headers={'Accept': 'application/vnd.mycodo.v1+json'}, expect_errors=True)
 
-    if role == 'admin':
+    if role == 'admin' or (role == 'editor' and export == 'export_influxdb'):
         assert response.status_code == 200
         make_archive.assert_called_once()
     else:
@@ -494,3 +503,161 @@ def test_widget_html_missing(tmp_path, monkeypatch):
         (tmp_path / f'widget_template_widget_measurement_{part}.html').write_text('')
     assert not routes_dashboard.widget_html_missing(['widget_measurement'])
     assert not routes_dashboard.widget_html_missing([])
+
+
+@pytest.mark.parametrize('role', ROLES)
+def test_log_downloads_need_view_logs(site, tmp_path, role):
+    from mycodo.mycodo_flask import routes_general
+    app, _ = site
+    (tmp_path / 'mycodo.log').write_text('log contents')
+    with mock.patch.object(routes_general, 'LOG_PATH', str(tmp_path)):
+        response = client(app, role).get('/dl/log/mycodo.log', expect_errors=True)
+
+    if role in ('admin', 'editor', 'monitor'):
+        assert response.text == 'log contents'
+    else:
+        assert response.status_code == 403
+
+
+# What reads or replaces every user account: (page, button, what the button runs)
+ALL_USERS = [
+    ('/export', 'export_settings_zip', 'mycodo.mycodo_flask.routes_page.utils_export.export_settings'),
+    ('/export', 'settings_import_upload', 'mycodo.mycodo_flask.routes_page.utils_export.import_settings'),
+    ('/admin/backup', 'download', 'mycodo.mycodo_flask.routes_admin.send_file'),
+    ('/admin/backup', 'restore', 'mycodo.mycodo_flask.routes_admin.subprocess.Popen'),
+    ('/settings/diagnostic', 'delete_settings_database',
+     'mycodo.mycodo_flask.routes_settings.utils_settings.settings_diagnostic_delete_settings_database'),
+]
+
+
+@pytest.mark.parametrize('role', ROLES + ('accounts',))
+@pytest.mark.parametrize('url, button, runs', ALL_USERS)
+def test_only_who_edits_users_reaches_all_of_them(site, tmp_path, role, url, button, runs):
+    """
+    The Editor role can't edit users, so it can't read them all or put others in their place
+    with a settings import, a backup, or a new first admin.
+    """
+    app, ids = site
+    backup = tmp_path / 'Mycodo-backup-2026-01-01_00-00-00-8.20.3'
+    backup.mkdir()
+    (backup / 'mycodo.db').write_text('database')
+    web = client(app, role)
+    with mock.patch('mycodo.mycodo_flask.routes_admin.BACKUP_PATH', str(tmp_path)), \
+            mock.patch(runs, return_value='done') as run:
+        response = web.post(url, {'csrf_token': page_token(web, ids), button: 'Go',
+                                  'selected_dir': backup.name[len('Mycodo-backup-'):],
+                                  'full_path': str(backup)})
+        page = web.get(url).maybe_follow().text
+
+    assert response.status_code in (200, 302)
+    if role == 'admin':
+        run.assert_called_once()
+        assert f'name="{button}"' in page
+    else:
+        run.assert_not_called()
+        # The Diagnostics page shows its buttons to every role that can open it
+        if (role, url) != ('accounts', '/settings/diagnostic'):
+            assert f'name="{button}"' not in page
+
+
+def test_an_editor_still_exports_measurements_and_makes_backups(site, tmp_path):
+    app, ids = site
+    web = client(app, 'editor')
+    token = page_token(web, ids)
+    with mock.patch('mycodo.mycodo_flask.routes_page.utils_export.export_influxdb', return_value='archive') as export:
+        web.post('/export', {'csrf_token': token, 'export_influxdb_zip': 'Go'})
+    with mock.patch('mycodo.mycodo_flask.routes_admin.BACKUP_PATH', str(tmp_path)), \
+            mock.patch('mycodo.mycodo_flask.routes_admin.can_perform_backup', return_value=(1, 10 ** 9, 10 ** 9)), \
+            mock.patch('mycodo.mycodo_flask.routes_admin.subprocess.Popen') as popen:
+        web.post('/admin/backup', {'csrf_token': token, 'backup': 'Go'})
+
+    export.assert_called_once()
+    assert 'backup-create' in popen.call_args.args[0]
+
+
+@pytest.mark.parametrize('role', ROLES)
+def test_camera_streams_need_view_camera(site, role):
+    from mycodo.mycodo_flask import routes_general
+    app, _ = site
+    with mock.patch.object(routes_general, 'Camera') as camera, \
+            mock.patch.object(routes_general, 'import_module'), \
+            mock.patch.object(routes_general, 'gen', return_value=[b'frame']):
+        camera.query.filter.return_value.first.return_value.library = 'test'
+        response = client(app, role).get('/video_feed/1', expect_errors=True)
+
+    if role == 'guest':
+        assert response.status_code == 403
+    else:
+        assert response.body == b'frame'
+
+
+@pytest.mark.parametrize('missing', [None, 'view_logs', 'edit_controllers'])
+def test_api_log_tail_needs_both_permissions(site, missing):
+    from mycodo.mycodo_flask.api import logs
+    app, _ = site
+    with mock.patch.object(logs, 'tail_lines', return_value='log contents'), \
+            mock.patch.object(logs.utils_general, 'user_has_permission',
+                              side_effect=lambda permission, silent=False: permission != missing):
+        response = client(app, 'admin').get('/api/log/tail/daemon/3', expect_errors=True,
+                                            headers={'Accept': 'application/vnd.mycodo.v1+json'})
+
+    assert response.status_code == (403 if missing else 200)
+
+
+SMTP_FIELDS = {'form-name': 'EmailAlert', 'smtp_host': 'mail.example.com', 'smtp_protocol': 'ssl',
+               'smtp_user': 'user', 'smtp_from_email': 'mycodo@example.com', 'smtp_hourly_max': '5',
+               'send_test_to_email': 'someone@example.com'}
+
+
+@pytest.mark.parametrize('role, changes', [('admin', True), ('editor', False), ('monitor', False)])
+@pytest.mark.parametrize('button', [{'save': 'Save'}, {}])
+def test_the_mail_server_needs_edit_users(site, role, changes, button):
+    """Password reset codes are sent through it. A request without a button saves, too."""
+    app, ids = site
+    with app.app_context():
+        smtp = SMTP.query.first()
+        smtp.host = 'before.example.com'
+        smtp.save()
+    web = client(app, role)
+    web.post('/settings/alerts', {'csrf_token': page_token(web, ids), **SMTP_FIELDS, **button})
+
+    with app.app_context():
+        assert SMTP.query.first().host == ('mail.example.com' if changes else 'before.example.com')
+    assert ('name="save"' in web.get('/settings/alerts').text) == changes
+
+
+def test_an_editor_can_still_send_a_test_email(site):
+    app, ids = site
+    web = client(app, 'editor')
+    with mock.patch('mycodo.mycodo_flask.utils.utils_settings.send_email') as send_email:
+        web.post('/settings/alerts', {'csrf_token': page_token(web, ids), **SMTP_FIELDS, 'send_test': 'Send'})
+
+    send_email.assert_called_once()
+    assert send_email.call_args.args[6] == 'someone@example.com'
+
+
+@pytest.mark.parametrize('sent', [{}, {'custom_layout': 'changed'}])
+def test_an_editor_saves_general_settings_but_not_the_layout(site, sent):
+    app, _ = site
+    with app.app_context():
+        misc = Misc.query.first()
+        misc.custom_layout = 'saved layout'
+        misc.custom_css = ''
+        misc.save()
+    web = client(app, 'editor')
+    page = web.get('/settings/general')
+    form = next(f for f in page.forms.values() if f.action == '/settings/general')
+    fields = {name: value for name, value in form.submit_fields() if name}
+    assert 'custom_layout' not in fields
+
+    settings = 'mycodo.mycodo_flask.utils.utils_settings.'
+    with mock.patch(settings + 'update_layout') as update_layout, mock.patch(settings + 'DaemonControl'), \
+            mock.patch(settings + 'subprocess'):
+        web.post('/settings/general', {**fields, 'custom_css': 'a {}', **sent})
+
+    update_layout.assert_not_called()
+    with app.app_context():
+        misc = Misc.query.first()
+        assert (misc.custom_layout, misc.custom_css) == ('saved layout', 'a {}')
+        misc.custom_layout = misc.custom_css = ''
+        misc.save()

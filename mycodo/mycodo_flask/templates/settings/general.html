@@ -139,7 +139,11 @@
       <div class="form-group">
         {{form_settings_general.custom_layout.label(class_='col-sm-12 control-label checkbox-nopad')}}
         <div class="col-sm-12">
+          {% if permission_edit_users %}
           <textarea class="form-control" id="custom_layout" name="custom_layout" title="Set custom Layout HTML" rows="4">{{settings.custom_layout or ''}}</textarea>
+          {% else %}
+          Changing the layout needs the Edit Users permission, because a layout can run code.
+          {% endif %}
         </div>
       </div>
       <div class="form-group">

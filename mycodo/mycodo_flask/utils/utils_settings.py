@@ -398,7 +398,10 @@ def settings_general_mod(form):
                 # Empty when missing from the form, never NULL (the page would show "None")
                 mod_misc.custom_css = form.custom_css.data or ''
 
-                if mod_misc.custom_layout != (form.custom_layout.data or ''):
+                # The layout is a template, which can run code. The page doesn't show the field
+                # without this permission, so the saved layout is kept.
+                if (utils_general.user_has_permission('edit_users', silent=True) and
+                        mod_misc.custom_layout != (form.custom_layout.data or '')):
                     mod_misc.custom_layout = form.custom_layout.data or ''
                     assure_path_exists(PATH_TEMPLATE_USER)
                     update_layout(mod_misc.custom_layout)

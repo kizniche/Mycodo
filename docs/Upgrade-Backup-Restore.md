@@ -36,7 +36,7 @@ Before 8.20.1, the ports were in `/opt/Mycodo/install/mycodoflask_nginx.conf`, w
 
 Page\: `[Gear Icon] -> Backup Restore`
 
-A backup is made to /var/Mycodo-backups when the system is upgraded or instructed to do so from the web interface on the ``[Gear Icon] -> Backup Restore`` page.
+A backup is made to /var/Mycodo-backups when the system is upgraded or instructed to do so from the web interface on the ``[Gear Icon] -> Backup Restore`` page. Downloading and restoring a backup need the Edit Users permission as well as Edit Settings, because a backup includes every user account.
 
 If you need to restore a backup, this can be done on the ``[Gear Icon] -> Backup  Restore`` page (recommended). Find the backup
 you would like restored and press the Restore button beside it. If you're unable to access the web interface, a restore can also be initialized through the command line. Use the following command to initialize a restore. The \[backup_location\] must be the full path to the backup to be restored (e.g. "/var/Mycodo-backups/Mycodo-backup-2018-03-11\_21-19-15-5.6.4/" without quotes).
