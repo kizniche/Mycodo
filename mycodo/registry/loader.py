@@ -1,8 +1,9 @@
 """Loading a module file: running it once, checking it, and pairing its declaration with its class."""
 
 import hashlib
-import importlib.util
+import importlib
 import inspect
+import linecache
 import re
 import sys
 from collections.abc import Mapping
@@ -19,6 +20,8 @@ from mycodo.registry.options import Problem, build_model, validate
 from mycodo.units import Units
 
 BASES: dict[str, type[Module]] = {"input": Input, "output": Output, "function": Function, "action": Action}
+# What Mycodo calls of a module, besides its commands
+CALLED = ("setup", "teardown", "measure", "listen", "set", "get", "run", "changed", "validate", "upgrade_options")
 _MYCODO_8 = re.compile(r"^(INPUT|OUTPUT|FUNCTION|ACTION|WIDGET)_INFORMATION\s*=", re.MULTILINE)
 
 
@@ -45,6 +48,8 @@ class LoadedModule:
     source: str
     # The file it came from, for a module that is one
     path: Path | None
+    # The methods it has of its own, each with whether it's an async def
+    methods: Mapping[str, bool]
 
     @property
     def name(self) -> str:
@@ -66,7 +71,14 @@ class LoadedModule:
 
 def load_file(path: Path, units: Units, source: str = "custom") -> LoadedModule:
     """Load one module file. Raises ModuleLoadError saying everything that has to change."""
+    return load_text(read_file(path), path, units, source)
+
+
+def read_file(path: Path) -> str:
+    """The text of a module file. Nothing of it is run."""
     where = str(path)
+    if path.suffix != ".py":
+        raise ModuleLoadError(where, [Problem("file", "A module is a Python file: its name ends in .py")])
     try:
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as error:
@@ -83,15 +95,24 @@ def load_file(path: Path, units: Units, source: str = "custom") -> LoadedModule:
                 )
             ],
         )
+    return text
+
+
+def load_text(text: str, path: Path, units: Units, source: str = "custom") -> LoadedModule:
+    """Run a module file's text, and check what it declares.
+
+    :param path: the file it's from, which is named where something is wrong. It isn't read.
+    """
+    where = str(path)
     # A name of its own, so two files called the same don't replace each other
     name = f"mycodo_module_{path.stem}_{hashlib.sha256(where.encode()).hexdigest()[:12]}"
-    spec = importlib.util.spec_from_file_location(name, path)
-    if spec is None or spec.loader is None:
-        raise ModuleLoadError(where, [Problem("file", "A module is a Python file: its name ends in .py")])
-    namespace = importlib.util.module_from_spec(spec)
+    namespace = ModuleType(name)
+    namespace.__file__ = where
     sys.modules[name] = namespace
+    # So that an error shows the line it happened in, also where the file can't be read
+    linecache.cache[where] = (len(text), None, text.splitlines(keepends=True), where)
     try:
-        spec.loader.exec_module(namespace)
+        exec(compile(text, where, "exec", dont_inherit=True), namespace.__dict__)
     except ImportError as error:
         sys.modules.pop(name, None)
         message = (
@@ -108,6 +129,19 @@ def load_file(path: Path, units: Units, source: str = "custom") -> LoadedModule:
         problem = Problem("file", f"The file fails when it's loaded: {type(error).__name__}: {error}")
         raise ModuleLoadError(where, [problem]) from None
     return from_namespace(namespace, units, source, where, path)
+
+
+def load_entry_point(value: str, units: Units) -> LoadedModule:
+    """Load the module of an installed package.
+
+    :param value: what the package registers: the Python module's name
+    """
+    try:
+        namespace = importlib.import_module(value)
+    except (Exception, SystemExit) as error:
+        problem = Problem("package", f"It fails when it's loaded: {type(error).__name__}: {error}")
+        raise ModuleLoadError(value, [problem]) from None
+    return from_namespace(namespace, units, "package", value)
 
 
 def from_namespace(
@@ -154,12 +188,21 @@ def from_namespace(
         ),
         source=source,
         path=path,
+        methods=_methods(cls, base, declaration),
     )
+
+
+def _methods(cls: type[Module], base: type[Module], declaration: Mapping[str, Any]) -> dict[str, bool]:
+    names = [name for name in CALLED if hasattr(base, name)]
+    names += [command["id"] for command in declaration.get("commands", [])]
+    return {name: inspect.iscoroutinefunction(getattr(cls, name)) for name in names if _has(cls, base, name)}
 
 
 def _has(cls: type[Module], base: type[Module], method: str) -> bool:
     """Whether the class has its own version of a method of the base class."""
-    return getattr(cls, method, None) is not getattr(base, method, None)
+    # The function behind it: a classmethod is another object each time it's looked up
+    own, inherited = getattr(cls, method, None), getattr(base, method, None)
+    return getattr(own, "__func__", own) is not getattr(inherited, "__func__", inherited)
 
 
 def _check_class(cls: type[Module], base: type[Module], declaration: Mapping[str, Any]) -> list[Problem]:

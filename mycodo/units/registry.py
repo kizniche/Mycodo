@@ -1,6 +1,7 @@
 """Every unit and kind of measurement Mycodo knows, and the conversions between units."""
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
+from typing import Any
 
 from mycodo.expressions import Expression, ExpressionError
 from mycodo.units.builtin import DIMENSIONS, KINDS, UNITS
@@ -24,6 +25,8 @@ class Units:
         units: Iterable[Unit] = (),
         conversions: Iterable[tuple[str, str, str]] = (),
     ) -> None:
+        kinds, units, conversions = tuple(kinds), tuple(units), tuple(conversions)
+        self._own = (kinds, units, conversions)
         self.dimensions = DIMENSIONS
         self.units = dict(UNITS)
         self.kinds = dict(KINDS)
@@ -39,6 +42,23 @@ class Units:
         for from_unit, to_unit, expression in conversions:
             self._added[from_unit, to_unit] = self._compile(from_unit, to_unit, expression)
         self._found: dict[tuple[str, str], Conversion] = {}
+
+    def own(self) -> dict[str, list[list[Any]]]:
+        """What the user added, as plain data: for a process that's given it by another (see ``with_own``)."""
+        kinds, units, conversions = self._own
+        return {
+            "kinds": [[kind.key, kind.name, kind.dimension, list(kind.units)] for kind in kinds],
+            "units": [[unit.key, unit.name, unit.symbol] for unit in units],
+            "conversions": [list(conversion) for conversion in conversions],
+        }
+
+    @classmethod
+    def with_own(cls, own: Mapping[str, Iterable[Sequence[Any]]]) -> "Units":
+        return cls(
+            kinds=[Kind(key, name, dimension, tuple(units)) for key, name, dimension, units in own["kinds"]],
+            units=[Unit(key, name, symbol) for key, name, symbol in own["units"]],
+            conversions=[(first, second, expression) for first, second, expression in own["conversions"]],
+        )
 
     def unit(self, key: str) -> Unit:
         try:
