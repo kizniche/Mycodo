@@ -235,9 +235,12 @@ def check_options(options: Any, field: str, top_level: bool = True) -> list[Prob
     return problems
 
 
-def _controls_one(option: Mapping[str, Any]) -> bool:
+def _holds_a_channel(option: Mapping[str, Any]) -> bool:
+    """Whether an option is for a channel, or a list with one in it."""
     inside = option.get("options")
-    return isinstance(inside, list) and any(isinstance(one, Mapping) and one.get("controls") for one in inside)
+    return option.get("type") == "channel" or (
+        isinstance(inside, list) and any(isinstance(one, Mapping) and _holds_a_channel(one) for one in inside)
+    )
 
 
 def _bad_step(step: Any, whole: bool) -> bool:
@@ -263,8 +266,9 @@ def _check_type(option: Mapping[str, Any], option_type: str, where: str, top_lev
             problems.append(Problem(where, f"{name} is True or False"))
     if option.get("live") and not top_level:
         problems.append(Problem(where, "live is for the group_list itself, not for an option in it"))
-    if option.get("live") and (option.get("controls") or _controls_one(option)):
-        problems.append(Problem(where, "A channel that's controlled can't be live: another one starts it again"))
+    if option.get("live") and _holds_a_channel(option):
+        # What was asked of the one before would go on
+        problems.append(Problem(where, "An option for a channel can't be live: another one starts it again"))
     step = option.get("step")
     if _bad_step(step, whole=option_type == "integer"):
         whole = "a whole number " if option_type == "integer" else ""

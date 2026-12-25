@@ -776,25 +776,192 @@ async def test_live_options_that_arent_right_are_said(daemon, devices, steered):
     assert runner.same_work(dataclasses.replace(runner.device, options={**runner.device.options, "setpoint": 24}))
 
 
-async def test_what_waits_has_a_limit(daemon, devices, valves, make, system, monkeypatch):
+async def test_what_waits_has_a_limit(daemon, devices, valves, make, monkeypatch):
     monkeypatch.setattr(functions, "CHANGES_MOST", 5)
     monkeypatch.setattr(functions, "SWITCHES_MOST", 10)
     monkeypatch.setattr(functions, "OFTEN_SECONDS", 0.05)
-    steered = make("reacts", '"on_change": True, "clock": "wait",', CHANGED)
-    daemon.clock = system.clock()
+    steered = make("reacts", '"on_change": True,', CHANGED)
+    inside, go = threading.Event(), threading.Event()
+
+    def does(self):
+        inside.set()
+        go.wait(5)
+
+    steered.does["PID"] = does
     fan = add(devices, "Fan")
-    valve = fan.channels[1].id
-    rule = function(devices, module="reacts", period=None, valve={"channel": valve})
     await daemon.start()
     await running(daemon, fan)
+    valve = fan.channels[1].id
+    rule = function(devices, module="reacts", period=None, valve={"channel": valve})
+    await daemon.reload(rule.id)
+    await eventually(inside.is_set)
+    # Its run doesn't return, maybe never
     runner = daemon._runners[rule.id]
-    # It waits for the clock, maybe for ever
     for number in range(20):
         runner.switched(valve, float(number))
     assert [one.value for one in runner._changes] == [float(number) for number in range(10, 20)]
     await asyncio.sleep(0.1)
     runner.switched(valve, 20.0)
-    assert len(runner._arrived) == 1 and steered.runs == []
+    assert len(runner._arrived) == 1
+    go.set()
+
+
+async def test_only_the_last_of_what_changed_while_it_waited_for_the_clock(daemon, devices, valves, make, system):
+    steered = make("reacts", '"on_change": True, "clock": "wait",', CHANGED)
+    daemon.clock = system.clock()
+    fan, probe = add(devices, "Fan"), devices.add("input", "probe", name="Level")
+    level, valve = probe.measurements[0].id, fan.channels[1].id
+    rule = function(devices, module="reacts", period=None, valve={"channel": valve}, level={"measurement": level})
+    await daemon.start()
+    await running(daemon, fan)
+    await eventually(lambda: daemon.status_of(rule.id).waits_for_clock)
+    for state in ("on", "off", "on", "off", "on"):
+        await daemon.switch(valve, state, by="the user kyle")
+    daemon._publish_points(probe.id, [Point(level, datetime.now(UTC), float(value)) for value in range(3)])
+    await daemon.clock_is_right()
+    await eventually(lambda: steered.runs)
+    # Not five presses at once, hours later
+    assert [one.value for one in steered.changes] == ["on", 2.0]
+    await daemon.switch(valve, "off", by="the user kyle")
+    await daemon.switch(valve, "on", by="the user kyle")
+    await eventually(lambda: [one.value for one in steered.changes] == ["on", 2.0, "off", "on"])
+
+
+async def test_one_that_asks_and_fails_every_time_doesnt_switch_over_and_over(daemon, devices, valves, steered):
+    fan = add(devices, "Fan")
+    answers, fails = [], True
+
+    def does(self):
+        answers.append(self.outputs.set(self.options.fan, "on"))
+        if fails:
+            raise ValueError("no")
+
+    steered.does["PID"] = does
+    pid = function(devices, fan=on(fan.channels[0]))
+    await daemon.start()
+    await running(daemon, fan)
+    await eventually(lambda: len(steered.runs) >= 3)
+    await at(daemon, fan, "off", "its default state")
+    calls = len(sets(valves, 0))
+    await ran(steered, 5)
+    assert len(sets(valves, 0)) == calls
+    assert answers[-1].state == "waiting" and "failed before" in answers[-1].why
+    # Nor does it take the channel from a user
+    await daemon.switch(fan.channels[0].id, "off", by="the user kyle")
+    await ran(steered, 3)
+    assert state_of(daemon, fan).by == "the user kyle" and not wanted(daemon, fan)["controlled"]
+    # What the first run that works asked for counts, once it's over
+    fails = False
+    await at(daemon, fan, "on", "PID")
+    await eventually(lambda: answers[-1].done)
+    assert wanted(daemon, fan)["controllers"] == ["PID"] and daemon.status_of(pid.id).state == "running"
+
+
+async def test_what_a_failing_one_keeps_off_counts_at_once(daemon, devices, valves, steered):
+    pump = add(devices, "Pump", settings={0: {"default": "on"}})
+    empty = False
+
+    def does(self):
+        if empty:
+            self.outputs.keep_off(self.options.valve, "the tank is empty")
+        raise ValueError("no")
+
+    steered.does["PID"] = does
+    function(devices, valve=on(pump.channels[0]))
+    await daemon.start()
+    await at(daemon, pump, "on")
+    await eventually(lambda: len(steered.runs) >= 4)
+    empty = True
+    await at(daemon, pump, "off", "PID, which keeps it off")
+
+
+async def test_a_command_of_one_that_fails_still_switches(daemon, devices, valves, steered, monkeypatch):
+    fan = add(devices, "Fan")
+
+    def fails(self):
+        raise ValueError("no")
+
+    steered.does["PID"] = fails
+    monkeypatch.setattr(
+        steered, "raise_it", lambda self, by: self.outputs.set(self.options.valve, "on", duration=by).state
+    )
+    pid = function(devices, valve=on(fan.channels[0]))
+    await daemon.start()
+    await running(daemon, fan)
+    await eventually(lambda: daemon._runners[pid.id]._failures >= 3)
+    # Its period is long now, so no failed run ends it meanwhile
+    daemon._runners[pid.id].device = dataclasses.replace(daemon._runners[pid.id].device, period=60)
+    await ran(steered, 0)
+    await asyncio.sleep(0.3)
+    assert await daemon.command(pid.id, "raise_it", {"by": 5}) == "waiting"
+    await at(daemon, fan, "on", "PID")
+
+
+async def test_the_answer_to_an_off_that_isnt_done(daemon, devices, valves, steered):
+    fan = add(devices, "Fan", settings={0: {"min_on": 0.6}})
+    answers = []
+    wants = "on"
+    steered.does["PID"] = lambda self: answers.append(self.outputs.set(self.options.valve, wants))
+    function(devices, valve=on(fan.channels[0]))
+    await daemon.start()
+    await at(daemon, fan, "on")
+    wants = "off"
+    # On for its shortest time first
+    await eventually(lambda: answers and answers[-1].state == "waiting" and "shortest time on" in answers[-1].why)
+    assert state_of(daemon, fan).state == "on"
+    await eventually(lambda: answers[-1].done)
+    assert state_of(daemon, fan).state == "off"
+    # And one that isn't answered to: not only in the first run
+    wants = "on"
+    await at(daemon, fan, "on")
+    await asyncio.sleep(0.7)
+    valves.fail = OSError("no answer")
+    wants = "off"
+    await eventually(lambda: answers[-1].state == "failed")
+    del answers[:]
+    await eventually(lambda: len(answers) >= 4)
+    assert {(one.state, one.why) for one in answers} == {("failed", "OSError: no answer")}
+    valves.fail = None
+    await eventually(lambda: answers[-1].done, timeout=20)
+    assert state_of(daemon, fan).state == "off"
+
+
+async def test_a_command_on_an_output_that_couldnt_start(daemon, devices, registry, write_module, monkeypatch):
+    text = """
+from mycodo.module import Output
+
+MODULE = {
+    "kind": "output", "id": "plug", "name": "Plug",
+    "channels": [{"channel": 0, "type": "on_off", "name": "Plug"}],
+    "commands": [{"id": "blink", "label": "Blink"}],
+}
+
+
+class Plug(Output):
+    fails = True
+    calls = []
+
+    def set(self, channel, state=None, amount=None, duration=None):
+        if Plug.fails:
+            raise OSError("no answer")
+        Plug.calls.append(state)
+
+    def blink(self):
+        Plug.calls.append("blink")
+        return "Blinked"
+"""
+    plug = registry.add_file(write_module(text, "plug.py"), "custom").cls
+    assert registry.problems == {}
+    lamp = devices.add("output", "plug", name="Lamp")
+    devices.update(lamp.id, enabled=True)
+    await daemon.start()
+    await eventually(lambda: daemon.status_of(lamp.id).state == "error")
+    with pytest.raises(ModuleError, match="isn't running"):
+        await daemon.command(lamp.id, "blink", {})
+    # So it doesn't look as if it had started either
+    with pytest.raises(ModuleError, match="isn't running"):
+        await daemon.switch(lamp.channels[0].id, "on", by="the user kyle")
+    assert plug.calls == []
 
 
 async def test_an_amount_is_given_once_or_refused(daemon, devices, registry, write_module, steered):
@@ -836,9 +1003,30 @@ class Doser(Output):
     await eventually(lambda: len(answers) == 3)
     assert [one.state for one in answers] == ["done", "failed", "failed"] and answers[1].why == "Empty"
     assert doser.given[before:] == [2.5]
+    # One that gives an amount and fails, every time: not over and over. It's given once a run worked.
+    works = False
+
+    def doses(self):
+        answers.append(self.outputs.set(self.options.valve, amount=4))
+        if not works:
+            raise ValueError("no")
+
+    steered.does["PID"] = doses
+    devices.update(pid.id, period=0.1)
+    await daemon.reload(pid.id)
+    await eventually(lambda: answers[-1].state == "waiting")
+    given = doser.given.count(4)
+    await ran(steered, 4)
+    assert doser.given.count(4) == given == 2
+    works = True
+    await eventually(lambda: answers[-1].done)
+    before = len(doser.given)
+    steered.does["PID"] = None
+    await ran(steered, 2)
+    before = len(doser.given)
     # An amount is given, not asked for: started again, it isn't given again by itself
     steered.does["PID"] = None
     devices.update(pid.id, options={**devices.get(pid.id).options, "size": 2})
     await daemon.reload(pid.id)
     await ran(steered, 0)
-    assert doser.given[before:] == [2.5]
+    assert doser.given[before:] == []

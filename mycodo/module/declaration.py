@@ -70,7 +70,8 @@ class Option(TypedDict, total=False):
     # For a channel, in a Function: it controls the one that's chosen for as long as it's active. It's off
     # while the Function doesn't ask for it.
     controls: bool
-    # In a Function: a new value is taken up as it runs, without starting it again (a setpoint)
+    # In a Function: a new value is taken up as it runs, without starting it again (a setpoint). Not
+    # for a channel.
     live: bool
     options: list["Option"]
     min_items: int

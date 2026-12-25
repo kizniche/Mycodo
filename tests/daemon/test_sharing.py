@@ -1064,3 +1064,48 @@ async def test_whatever_is_asked_of_hardware_that_fails(daemon, devices, valves,
     assert not_at_rest() == ""
     assert len(sets(valves)) <= calls + 1
     assert wrong == [] and together == []
+
+
+async def test_a_rest_that_begins_and_ends_while_its_switched_isnt_missed(daemon, devices, valves, monkeypatch):
+    """The longest time on is over, which a request finds before the Output's own timer does; switching
+    failed shortly before; and going off takes longer than the rest. Nothing else looks at it again then."""
+    pump = add(devices, "Pump", settings={0: {"max_on": 0.2, "after_max_on": 0.05}})
+    await daemon.start()
+    await running(daemon, pump)
+    channel, share = pump.channels[0].id, daemon.sharing
+    share.control(channel, "a", "A")
+    share.ask(channel, "a", "A", True)
+    await at(daemon, pump, "on", "A")
+    # As on a system so busy that its timer comes late
+    state_of(daemon, pump).timer.cancel()
+    monkeypatch.setattr(outputs, "START_AGAIN", 30)
+    monkeypatch.setattr(outputs, "OFF_AGAIN_MOST", 30)
+    valves.fail = OSError("no answer")
+    share.ask(channel, "a", "A", True, lasts=20)
+    await eventually(lambda: share._shares[channel].failed == 1)
+    state_of(daemon, pump).timer.cancel()
+    valves.fail, valves.delay = None, 0.1
+    await asyncio.sleep(0.25)
+    # Another channel works, so the device is all right again before this one is switched: that's looked
+    # at once, and not once more afterwards
+    await daemon.switch(pump.channels[1].id, "on", by="the user kyle")
+    await at(daemon, pump, "off", "its longest time on")
+    await eventually(lambda: state_of(daemon, pump).state == "on", timeout=3)
+
+
+async def test_what_it_waits_for_is_said_all_the_time(daemon, devices, valves, monkeypatch):
+    monkeypatch.setattr(outputs, "OFF_AGAIN_MOST", 0.01)
+    fan = add(devices, "Fan")
+    never_together(devices, fan.channels[0], fan.channels[1])
+    await daemon.start()
+    await running(daemon, fan)
+    await daemon.switch(fan.channels[1].id, "on", by="the user kyle")
+    daemon.sharing.ask(fan.channels[0].id, "a", "A", True)
+    await eventually(lambda: "never on together" in wanted(daemon, fan)["waiting"])
+    said = set()
+    for _ in range(300):
+        # Also while it's looked at again
+        daemon.sharing._look_at(daemon.sharing._shares[fan.channels[0].id])
+        await asyncio.sleep(0)
+        said.add(wanted(daemon, fan)["waiting"])
+    assert len(said) == 1

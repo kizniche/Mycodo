@@ -349,7 +349,8 @@ class Function(Module):
 
     def waiting(self, why: str) -> None:
         """Say, in a run, that it can't know yet what it wants of the channels it controls: "No
-        measurement yet". They stay as they are, for as long as they would have, instead of going off."""
+        measurement yet". They stay as they are, for as long as they would have, instead of going off. One
+        that was set "on" without a time stays on for as long as this waits, so give a time."""
         self._context.waiting(why)
 
     def run_actions(self, **values: Any) -> list[str]:

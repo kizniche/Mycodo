@@ -160,6 +160,8 @@ def test_a_mycodo_8_module_is_named_as_one(write_module):
         (REGULATOR.replace('"actions": True,', '"actions": True, "clock": "setpoint",'), "clock", "a boolean option"),
         (REGULATOR.replace('"types": ["on_off"]}', '"types": ["on_off"], "controls": True, "live": True}'),
          "options.raise_output", "can't be live"),
+        (REGULATOR.replace('"types": ["on_off"]}', '"types": ["on_off"], "live": True}'),
+         "options.raise_output", "can't be live"),
         (SENSOR.replace('"label": "City"', '"label": "City", "live": True'), "options.city", "for a Function's options"),
         (NOTIFY.replace("def run(self, values):", "def go(self, values):"), "class", "needs a run() method"),
         (SENSOR.replace('"options": [', '"commands": [{"id": "tare", "label": "Tare"}],\n    "options": ['),

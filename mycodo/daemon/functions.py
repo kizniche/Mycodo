@@ -4,7 +4,8 @@ What it wants of outputs is kept as its requests (sharing.py), not in the Functi
 is deactivated or started again, it's the daemon that says what becomes of them:
 
 - One failed run is tried again, and its requests stay. At the second in a row, or a run that doesn't
-  return in its time, they end. What it keeps off stays off.
+  return in its time, they end. What it keeps off stays off. From then on, what a run asks for counts
+  once that run has worked: one that always asks and then fails doesn't switch over and over.
 - Started again with other settings, they stay for its first run, a minute at most.
 - Deactivated, they end at once, and what still runs of it can't switch anything.
 """
@@ -52,7 +53,8 @@ SLOWED_TEXT = (
     "What it uses changes very often, so it's run once a second for now. Maybe another Function reacts to this one"
 )
 LATE_TEXT = "The run took too long: it can't switch anything until the next one"
-LEFT_OUT_TEXT = "It can't keep up with what it uses: the oldest values that waited were left out"
+LEFT_OUT_TEXT = "It can't keep up with what it uses: the oldest changes that waited were left out"
+FAILED_TEXT = "It failed before, so this counts once the run is over and has worked"
 
 
 class FunctionOutputs:
@@ -81,6 +83,9 @@ class FunctionOutputs:
         # What it asked for and keeps off since it was started
         self.asked: set[str] = set()
         self.kept_off: set[str] = set()
+        # Its requests ended as it failed: until a run has worked, what's asked for is noted here
+        self.failing = False
+        self._noted: list[tuple[str, str | None, float | None, float | None]] = []
         # What a run switched, for the line in the device's log
         self.done: list[str] = []
 
@@ -134,17 +139,33 @@ class FunctionOutputs:
         self._may()
         if duration is not None:
             check_duration(duration)
-        if not self._sharing.is_shared(channel_id):
+        shared = self._sharing.is_shared(channel_id)
+        if shared:
+            _wanted(*self._shared(channel_id), state, amount)
+        if self.failing:
+            if shared:
+                self._forget_noted(channel_id)
+            self._noted.append((channel_id, state, amount, duration))
+            return Answer("waiting", FAILED_TEXT)
+        if not shared:
             return await self._give(channel_id, state, amount, duration)
+        self._ask(channel_id, state, amount, duration)
+        return await self._answer(channel_id)
+
+    def _ask(self, channel_id: str, state: str | None, amount: float | None, duration: float | None) -> None:
         kind, label = self._shared(channel_id)
         on, wanted = _wanted(kind, label, state, amount)
-        self._take_control(channel_id)
+        if not self.failing:
+            self._take_control(channel_id)
         before = self._sharing.asked(channel_id, self._id)
         self._sharing.ask(channel_id, self._id, self.name, on, wanted, duration)
         self.asked.add(channel_id)
         if on != before and (on or before is not None):
             self.done.append(f"{label} {ON if on else OFF}")
-        return await self._answer(channel_id)
+
+    def _forget_noted(self, channel_id: str) -> None:
+        """Of what's noted for a channel, only the last counts."""
+        self._noted = [one for one in self._noted if one[0] != channel_id]
 
     async def _give(self, channel_id: str, state: str | None, amount: float | None, duration: float | None) -> Answer:
         """An amount isn't a request: it's given once, or refused."""
@@ -168,6 +189,7 @@ class FunctionOutputs:
     async def _release(self, channel_id: str) -> None:
         self._may()
         _, label = self._shared(channel_id)
+        self._forget_noted(channel_id)
         if self._sharing.asked(channel_id, self._id):
             self.done.append(f"{label} not asked for any more")
         self._sharing.withdraw(channel_id, self._id)
@@ -190,6 +212,26 @@ class FunctionOutputs:
         self._sharing.free(channel_id, self._id)
 
     # For its runner
+
+    def forget(self) -> None:
+        """What was noted in a run or a command that didn't work doesn't count."""
+        self._noted.clear()
+
+    async def count(self) -> None:
+        """What was noted counts now: the run or the command has worked. Requests first, at once: a channel
+        doesn't go off while an amount is given."""
+        noted, self._noted = self._noted, []
+        for one in noted:
+            if self._sharing.is_shared(one[0]):
+                self._ask(*one)
+        for channel_id, state, amount, duration in noted:
+            if self.closed:
+                return
+            if self._sharing.is_shared(channel_id):
+                continue
+            answer = await self._give(channel_id, state, amount, duration)
+            if not answer.done:
+                self.done.append(f"{amount:g} not given: {answer.why}" if amount is not None else answer.why)
 
     def begin(self, controlled: list[str]) -> None:
         """It's about to run, maybe again with other settings: it controls these channels, and can't
@@ -220,6 +262,7 @@ class FunctionOutputs:
         """All it asks for ends."""
         self._controls.clear()
         self.asked.clear()
+        self.failing = failed
         if not failed:
             self.kept_off.clear()
         self._sharing.leave(self._id, failed)
@@ -309,6 +352,9 @@ class FunctionRunner(Runner):
         if self._takes_changes:
             if len(self._changes) >= CHANGES_MOST:
                 self._leave_one_out()
+            if self._needs_the_clock():
+                # Not all that happened until then, which can be hours: what each is at last
+                self._changes = deque(one for one in self._changes if (one.kind, one.id) != (change.kind, change.id))
             self._changes.append(change)
         self._wake.set()
 
@@ -425,8 +471,11 @@ class FunctionRunner(Runner):
 
     async def _in_its_turn(self, name: str, values: Mapping[str, Any]) -> Any:
         self._outputs.late = ""
+        self._outputs.forget()
         try:
-            return await super()._in_its_turn(name, values)
+            said = await super()._in_its_turn(name, values)
+            await self._outputs.count()
+            return said
         except TookTooLong:
             self._outputs.late = LATE_TEXT
             self._outputs.leave(failed=True)
@@ -520,6 +569,7 @@ class FunctionRunner(Runner):
             self._earliest = began + SLOWED_TO
         self._again = context.again = None
         context.waits = self._outputs.late = ""
+        self._outputs.forget()
 
         def run(instance: Function) -> None:
             while given and not context.stopping:
@@ -541,21 +591,20 @@ class FunctionRunner(Runner):
             self._changed = self._changed or bool(given)
             self._try_again(error, began)
         else:
-            self._worked(began)
+            await self._worked(began)
         self._log_what_it_did()
 
-    def _worked(self, began: float) -> None:
+    async def _worked(self, began: float) -> None:
         self._failures = 0
+        self._outputs.failing = False
         self.status.last_run_at = datetime.now(UTC)
         self._ask_again()
         self._next_period(began)
-        if self._context.waits:
-            self._outputs.control(knows=False)
-        else:
-            self._outputs.control(knows=True)
-            if not self._settled:
-                self._settled = True
-                self._outputs.settle()
+        self._outputs.control(knows=not self._context.waits)
+        await self._outputs.count()
+        if not self._context.waits and not self._settled:
+            self._settled = True
+            self._outputs.settle()
         if not self._changes:
             self._left_out = False
         self._running()

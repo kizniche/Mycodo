@@ -514,8 +514,10 @@ async def test_another_device_switches_a_channel(daemon, devices, registry, writ
     # A channel whose Output isn't running is the module's error, in its own state
     devices.update(tank.id, enabled=False)
     await daemon.reload(tank.id)
-    await eventually(lambda: daemon.status_of(opener.id).state == "error")
-    assert daemon.status_of(opener.id).message == "There's no such channel of an Output that's running"
+    # One that asks while it stops is told that first
+    gone = "There's no such channel of an Output that's running"
+    await eventually(lambda: daemon.status_of(opener.id).message == gone)
+    assert daemon.status_of(opener.id).state == "error"
 
 
 async def test_the_daemons_addresses_for_channels(daemon, devices, valves, tmp_path):
@@ -1231,17 +1233,17 @@ async def test_the_tries_go_on_when_the_output_is_started_again(daemon, devices,
     await daemon.start()
     await running(daemon, tank)
     inlet = tank.channels[0]
-    await daemon.switch(inlet.id, "on", duration=0.05)
     real, stuck, tries = valves.set, True, []
 
     def sticks(self, channel, state=None, amount=None, duration=None):
         if channel == 0:
             tries.append(state)
-            if stuck:
+            if stuck and state == "off":
                 return
         real(self, channel, state, amount, duration)
 
     monkeypatch.setattr(valves, "set", sticks)
+    await daemon.switch(inlet.id, "on", duration=0.05)
     await eventually(lambda: state_of(daemon, tank).overdue >= 6)
     # Said once, not at every try, and it's in error all the time
     assert caplog.text.count("Asked off, and it reports on") == 2 and daemon.status_of(tank.id).state == "error"

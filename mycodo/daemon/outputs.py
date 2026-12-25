@@ -501,6 +501,13 @@ class OutputRunner(Runner):
 
         return await self._to_the_end(number, do)
 
+    async def _in_its_turn(self, name: str, values: Mapping[str, Any]) -> Any:
+        """A command of the module: not before its channels were set to what they start as."""
+        self._must_run()
+        if not self._started:
+            raise NotRunning(f"{self.device.name} isn't running: it hasn't started yet")
+        return await super()._in_its_turn(name, values)
+
     def _must_run(self) -> None:
         if self._stopped or self._closing:
             raise NotRunning(f"{self.device.name} is stopping")

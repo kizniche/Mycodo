@@ -82,6 +82,8 @@ class _Share:
     demand: Demand = field(default_factory=Demand)
     # Why it isn't at what it should be yet
     waiting: str = ""
+    # The same as it was found in the channel's turn: it's said once it's known what came of that
+    held: str = ""
     # When that's over, where it's known
     waiting_until: float | None = None
     # When what's wanted could change by itself, as it was when the channel was last looked at in its turn
@@ -395,9 +397,17 @@ class Sharing:
             decision.want.on != want.on or (decision.source == OVERRIDE and decision.want.amount != want.amount)
         ):
             return False, _in_the_way(share, decision)
+        found = self._find(channel_id)
         if share.failed:
-            found = self._find(channel_id)
             return None, (found[0].channels[found[1]].problem if found is not None else "") or share.waiting
+        if want is not None and not want.on and not share.waiting and found is not None:
+            # Its Output is at it, which isn't done yet: nothing else may count on it
+            channel = found[0].channels[found[1]]
+            if channel.off_waits and not channel.overdue:
+                left = channel.timer.when() - now if channel.timer is not None else 0.0
+                return False, f"{share.label} stays on for {max(left, 0.0):.0f} s more: its shortest time on isn't over"
+            if channel.overdue or channel.may_be_on is not False:
+                return None, channel.problem or f"It isn't known whether {share.label} is off"
         return not share.waiting, share.waiting
 
     def withdraw(self, channel_id: str, function: str) -> None:
@@ -518,7 +528,8 @@ class Sharing:
         key, override = OVERRIDE_KEY + share.channel_id, share.demand.override
         if override is not None and not override.want.on:
             lasts = None if override.ends is None else override.ends - _now()
-            return share.state.save(key, {"by": override.by, "at": datetime.now(UTC).isoformat(), "lasts": lasts})
+            at, right = datetime.now(UTC).isoformat(), self._clock_is_right()
+            return share.state.save(key, {"by": override.by, "at": at, "lasts": lasts, "clock": right})
         return share.state.save(key, None, gone=True) if key in share.state else None
 
     @staticmethod
@@ -592,7 +603,7 @@ class Sharing:
                 # That it failed is what happened
                 share.todo = 0
         else:
-            share.failed, share.not_before = 0, 0.0
+            share.failed, share.not_before, share.waiting = 0, 0.0, share.held
         if until is None or share.waiting_until is None or abs(until - share.waiting_until) > 0.5:
             share.waiting_until = until
         now = _now()
@@ -624,13 +635,15 @@ class Sharing:
         """What to switch a channel to now, or None when it's at what it should be. In its turn."""
         now = _now()
         decision = share.demand.decide(now)
-        want, share.waiting, share.changes = decision.want, "", decision.again
+        want, share.held, share.changes = decision.want, "", decision.again
+        # It's looked at now, however soon after a failure: what happens while it's switched counts again
+        share.not_before = 0.0
         if channel.hold is not None:
             if channel.hold == ON and decision.source in ENDS_HOLD_ON:
                 # A hold on doesn't count against what keeps it off
                 return Step(False, by=_by(decision), release=True)
             if (channel.hold == ON) != want.on:
-                share.waiting = f"It's held {channel.hold} by {channel.hold_by or 'a user'}"
+                share.held = f"It's held {channel.hold} by {channel.hold_by or 'a user'}"
             return None
         if not want.on:
             share.told = None
@@ -671,13 +684,19 @@ class Sharing:
         if override is not None and override.ends is not None and override.ends <= now:
             override = None
         rest = demand.rests_until
+        found = self._find(channel_id)
+        channel = found[0].channels[found[1]] if found is not None else None
+        waiting = share.waiting
+        if channel is not None and not channel.problem and channel.state == (ON if decision.want.on else OFF):
+            # It's there by now: nothing is in the way any more
+            waiting = ""
         return {
             "state": ON if decision.want.on else OFF,
             "amount": decision.want.amount,
             "source": decision.source,
             "by": list(decision.by),
-            "waiting": share.waiting,
-            "waiting_until": _shown_time(share.waiting_until, now) if share.waiting else None,
+            "waiting": waiting,
+            "waiting_until": _shown_time(share.waiting_until, now) if waiting else None,
             "controlled": demand.controlled(now),
             "controllers": demand.controllers(now),
             "asking": demand.asking(now),
@@ -713,10 +732,13 @@ def _in_the_way(share: _Share, decision: Decision) -> str:
 
 def _left_of(kept: dict[str, Any]) -> float | None:
     """The seconds that are left of an override that was saved, or None for one without an end. When the
-    clock was set back meanwhile it's kept for longer, and never for longer than it was given."""
+    clock was set back meanwhile it's kept for longer, and never for longer than it was given. When it
+    was saved with a clock that wasn't right, how long ago that was isn't known: it's the whole time again."""
     lasts = kept.get("lasts")
     if not isinstance(lasts, int | float):
         return None
+    if kept.get("clock") is False:
+        return float(lasts)
     gone = (datetime.now(UTC) - datetime.fromisoformat(str(kept["at"]))).total_seconds()
     return min(float(lasts), float(lasts) - gone)
 

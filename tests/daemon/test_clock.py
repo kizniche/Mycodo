@@ -224,3 +224,42 @@ async def test_one_that_was_given_while_the_clock_was_wrong_is_saved_again(unset
     await asyncio.sleep(0.01)
     await unset.clock_is_right()
     await eventually(lambda: saved() > before)
+
+
+async def test_an_override_given_with_a_wrong_clock_lasts_its_whole_time_again(unset, devices, valves, database):
+    pump = add(devices, "Pump", settings={0: {"default": "on"}})
+    channel = pump.channels[0].id
+    # Given 5 days ago, says a clock that wasn't right, and then the power was cut
+    value = {"by": "kyle", "at": (datetime.now(UTC) - timedelta(days=5)).isoformat(), "lasts": 28800, "clock": False}
+    with database.write() as session:
+        session.add(DeviceState(device_id=pump.id, key=f"override:{channel}", value=value))
+    await unset.start()
+    await running(unset, pump)
+    assert state_of(unset, pump).state == "off"
+    now = datetime.now(UTC)
+    await unset.clock_is_right()
+    await eventually(lambda: wanted(unset, pump)["override"]["until"])
+    until = datetime.fromisoformat(wanted(unset, pump)["override"]["until"])
+    assert abs((until - now).total_seconds() - 28800) < 5 and state_of(unset, pump).state == "off"
+
+    def saved():
+        with database.read() as session:
+            return session.get(DeviceState, (pump.id, f"override:{channel}")).value
+
+    await eventually(lambda: saved()["clock"] is True)
+
+
+async def test_whether_the_clock_was_right_is_saved_with_an_override(unset, devices, valves, database):
+    pump = add(devices, "Pump")
+    await unset.start()
+    await running(unset, pump)
+    channel = pump.channels[0].id
+    await unset.override(channel, "off", duration=600, by="kyle")
+
+    def saved():
+        with database.read() as session:
+            return session.get(DeviceState, (pump.id, f"override:{channel}")).value["clock"]
+
+    assert saved() is False
+    await unset.clock_is_right()
+    await eventually(lambda: saved() is True)
