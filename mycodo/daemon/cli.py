@@ -21,6 +21,7 @@ from mycodo import __version__
 from mycodo.config import Config, ConfigError, load
 from mycodo.daemon.api import create_app
 from mycodo.daemon.daemon import Daemon, DaemonError
+from mycodo.db import Database, MigrationError, copy_to, current_revision, head_revision, upgrade
 
 logger = logging.getLogger("mycodo.daemon")
 
@@ -127,8 +128,35 @@ async def stop_outputs(config: Config) -> bool:
     return await Daemon.from_config(config).stop_outputs()
 
 
+def upgrade_database(config: Config, copy: Path | None) -> bool:
+    """Bring the settings database to this version of Mycodo, for the installer: the daemon and the web
+    server are stopped then. Nothing is changed when it can't be done.
+
+    :param copy: where the database is copied to first, when there's something to change
+    """
+    if _answers(config.daemon_socket):
+        logger.error("The daemon is running: stop Mycodo first (mycodo-admin service stop)")
+        return False
+    database = Database(config.database)
+    try:
+        before, needed = current_revision(database), head_revision()
+        if before not in (None, needed) and copy is not None:
+            copy_to(database, copy)
+        upgrade(database)
+        if before != needed:
+            logger.info("The settings database went from revision %s to %s", before, needed)
+    except MigrationError as error:
+        logger.error("The settings database couldn't be upgraded, and is as it was: %s", error)
+        return False
+    finally:
+        database.close()
+    return True
+
+
 def _answers(path: Path) -> bool:
     """Whether a daemon listens on its socket: one left by a daemon that ended doesn't answer."""
+    if not hasattr(socket, "AF_UNIX"):
+        return False
     probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     probe.settimeout(1.0)
     try:
@@ -175,6 +203,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="set every Output to what it stops as, if the daemon ended without doing it, and leave: "
         "run by systemd after the daemon has ended",
     )
+    parser.add_argument(
+        "--upgrade-database",
+        action="store_true",
+        help="bring the settings database to this version of Mycodo, and leave: run by mycodo-admin install "
+        "while Mycodo is stopped",
+    )
+    parser.add_argument(
+        "--copy-to", type=Path, metavar="FILE", help="with --upgrade-database: copy the database here before a change"
+    )
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s", stream=sys.stderr)
     # When systemd's watchdog ends a daemon that hangs, every thread's place is in the log: it names the module
@@ -188,6 +225,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if args.stop_outputs:
             return _leave(0 if asyncio.run(stop_outputs(load(args.config))) else 1)
+        if args.upgrade_database:
+            return _leave(0 if upgrade_database(load(args.config), args.copy_to) else 1)
         asyncio.run(run(load(args.config)))
     except (ConfigError, DaemonError) as error:
         logger.error("%s", error)

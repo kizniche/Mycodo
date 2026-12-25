@@ -37,7 +37,7 @@ from mycodo.services import (
     MeasurementInfo,
     ServiceError,
 )
-from mycodo.services.devices import ChannelInfo
+from mycodo.services.devices import ChannelInfo, channel_label
 from mycodo.units import UnitError, Units
 from mycodo.web import forms
 from mycodo.web.ages import age_of, is_old
@@ -726,19 +726,13 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
 
     # An Output's channels: switched, held, and set up
 
-    def other_channels(device: DeviceInfo) -> list[tuple[str, str, list[str]]]:
-        """Every Output's channels, for "never on together with": ID, what it's called, and the channels it
-        says it's never on together with itself (either side saying so is enough)."""
-        found = []
-        for other in devices.all("output"):
-            for channel in other.channels:
-                label = (
-                    f"{other.name}: {channel.name or f'channel {channel.number}'}"
-                    if len(other.channels) > 1
-                    else other.name
-                )
-                found.append((channel.id, label, list((channel.settings or {}).get("interlock", []))))
-        return found
+    def other_channels(device: DeviceInfo) -> list[tuple[str, str]]:
+        """Every Output's channels, for "never on together with": ID, and what it's called."""
+        return [
+            (channel.id, channel_label(other.name, len(other.channels), channel.name, channel.number))
+            for other in devices.all("output")
+            for channel in other.channels
+        ]
 
     def own_channel(device: DeviceInfo, channel_id: str) -> ChannelInfo:
         found = next((channel for channel in device.channels if channel.id == channel_id), None)
@@ -838,13 +832,20 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
                         problem = "A duty cycle is a number from 0 to 100"
                 elif typed:
                     settings[name] = typed
-            for name in ("min_on", "min_off", "max_on", "interlock_wait"):
+            for name in ("min_on", "min_off", "max_on"):
                 typed = _text(form, name)
                 try:
                     settings[name] = float(typed) if typed else 0.0
                 except ValueError:
                     problem = "A time is a number of seconds"
-            settings["interlock"] = [one for one in form.getlist("interlock") if isinstance(one, str) and one]
+            settings["interlocks"] = []
+            for other in form.getlist("interlock"):
+                if isinstance(other, str) and other:
+                    typed = _text(form, f"interlock_wait_{other}")
+                    try:
+                        settings["interlocks"].append({"channel": other, "wait": float(typed) if typed else 0.0})
+                    except ValueError:
+                        problem = "A time is a number of seconds"
             if problem:
                 return await device_page(request, login, device, 400, problem=f"Not saved: {problem}")
             try:

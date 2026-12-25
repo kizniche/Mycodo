@@ -1,11 +1,13 @@
 """Creating the database and bringing it up to date."""
 
+import json
+
 import pytest
 from sqlalchemy import inspect, text
 
 from mycodo.db import Database, Role, current_revision, head_revision, migrate, upgrade
 from mycodo.db.base import Base
-from mycodo.db.migrate import MigrationError
+from mycodo.db.migrate import MigrationError, copy_to
 
 
 def schema(database):
@@ -34,6 +36,64 @@ def test_the_migrations_create_exactly_what_the_models_declare(database, tmp_pat
         assert schema(database) == schema(from_models)
     finally:
         from_models.close()
+
+
+def test_channels_never_on_together_move_to_their_table(new_database):
+    upgrade(new_database, "0001")
+    mine = {"startup": "on", "interlock_wait": 5}
+    channels = {
+        # Set on both, with two waits
+        "heat": {"gain": 2, "mycodo": mine | {"interlock": ["cool", "deleted"]}},
+        "cool": {"mycodo": {"interlock": ["heat"], "interlock_wait": 30.0}},
+        # On one of the two only, and with none
+        "fan": {"mycodo": {"interlock": ["heat"], "interlock_wait": 0.0}},
+        "pump": {"mycodo": {"startup": "off", "interlock": [], "interlock_wait": 0.0}},
+        "untouched": {"gain": 1},
+    }
+    with new_database.write() as session:
+        session.execute(
+            text(
+                "INSERT INTO device (id, kind, module, module_options_version, name, enabled, position, log_level, "
+                "options, created_at, updated_at) VALUES ('d', 'output', 'm', 1, 'Relays', 1, 0, 'info', '{}', "
+                "'2026-12-01 00:00:00', '2026-12-01 00:00:00')"
+            )
+        )
+        for number, (channel_id, options) in enumerate(channels.items()):
+            session.execute(
+                text("INSERT INTO channel (id, device_id, number, name, options) VALUES (:id, 'd', :number, '', :o)"),
+                {"id": channel_id, "number": number, "o": json.dumps(options)},
+            )
+    upgrade(new_database)
+    with new_database.read() as session:
+        rows = session.execute(text("SELECT channel_id, other_id, wait FROM interlock ORDER BY channel_id, other_id"))
+        # The longer wait counted before, and the channel that's gone was one nobody could be on with
+        assert [tuple(row) for row in rows] == [("cool", "heat", 30.0), ("fan", "heat", 0.0)]
+        left = {row.id: json.loads(row.options) for row in session.execute(text("SELECT id, options FROM channel"))}
+    assert left == {
+        "heat": {"gain": 2, "mycodo": {"startup": "on"}},
+        "cool": {"mycodo": {}},
+        "fan": {"mycodo": {}},
+        "pump": {"mycodo": {"startup": "off"}},
+        "untouched": {"gain": 1},
+    }
+
+
+def test_the_copy_of_a_database_is_whole(database, tmp_path):
+    # Its last changes are in a second file while something has it open
+    with database.write() as session:
+        session.execute(text("INSERT INTO setting (key, value) VALUES ('last', '\"change\"')"))
+    copy = tmp_path / "a copy.db"
+    copy_to(database, copy)
+    assert sorted(file.name for file in tmp_path.glob("a copy*")) == ["a copy.db"]
+    copied = Database(copy)
+    try:
+        with copied.read() as session:
+            assert session.execute(text("SELECT value FROM setting WHERE key = 'last'")).scalar() == '"change"'
+        assert schema(copied) == schema(database)
+    finally:
+        copied.close()
+    with pytest.raises(MigrationError, match="is there already"):
+        copy_to(database, copy)
 
 
 def test_upgrading_an_up_to_date_database_changes_nothing(database):

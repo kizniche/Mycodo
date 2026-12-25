@@ -17,7 +17,7 @@
   <p class="muted small">
     {% if live.get("since") %}{{ _("Since") }} <time datetime="{{ live.get('since') }}">{{ live.get("since")|clock }}</time>{% endif -%}
     {% if live.get("by") %}, {{ _("by %(who)s", who=live.get("by")) }}{% endif -%}
-    {% if live.get("until") %}. {{ _("Off at") }} <time datetime="{{ live.get('until') }}">{{ live.get("until")|clock }}</time>{% endif %}
+    {% if live.get("overdue") %}. <b>{{ _("Should be off: trying again until it is") }}</b>{% elif live.get("until") %}. {{ _("Off at") }} <time datetime="{{ live.get('until') }}">{{ live.get("until")|clock }}</time>{% endif %}
   </p>
   {% endif %}
   {% if live.get("problem") %}<p class="error small" role="alert">{{ live.get("problem") }}</p>{% endif %}

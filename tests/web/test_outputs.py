@@ -151,7 +151,7 @@ def test_a_channels_own_settings(client, daemon):
         "min_off": "",
         "max_on": "3600",
         "interlock": fans.id,
-        "interlock_wait": "5",
+        f"interlock_wait_{fans.id}": "5",
     }
     saved = client.post(f"/outputs/{relay.id}/channels/{channel.id}/settings", data=form)
     assert saved.status_code == 303 and saved.headers["location"] == f"/outputs/{relay.id}?saved=1#channel-{channel.id}"
@@ -163,15 +163,21 @@ def test_a_channels_own_settings(client, daemon):
         "min_on": 30.0,
         "min_off": 0.0,
         "max_on": 3600.0,
-        "interlock": [fans.id],
-        "interlock_wait": 5.0,
+        "interlocks": [{"channel": fans.id, "wait": 5.0}],
     }
     # The daemon takes it up as the Output runs
     assert daemon.reloaded[-1] == relay.id
-    # Said on one side, it's shown on the other: checked, and changed where it was said
+    # Said on one side, it's shown on the other, and can be changed on either
     fans_page = client.get(f"/outputs/{fan.id}").text
-    assert f'name="interlock" value="{channel.id}"' not in fans_page
-    assert f'checked disabled> {relay.name} <span class="muted small">(set on that channel)</span>' in fans_page
+    assert f'name="interlock" value="{channel.id}" checked> {relay.name}' in fans_page
+    assert f'name="interlock_wait_{channel.id}" value="5"' in fans_page
+    # Deleting the other asks first
+    asked = client.get(f"/outputs/{fan.id}/delete").text
+    assert f'{relay.name} <span class="muted">(never on together with)</span>' in asked
+    wrong = client.post(
+        f"/outputs/{relay.id}/channels/{channel.id}/settings", data=form | {f"interlock_wait_{fans.id}": "a while"}
+    )
+    assert wrong.status_code == 400 and "Not saved: A time is a number of seconds" in wrong.text
     # A form without the name leaves the name as it is
     client.post(
         f"/outputs/{relay.id}/channels/{channel.id}/settings", data={k: v for k, v in form.items() if k != "name"}

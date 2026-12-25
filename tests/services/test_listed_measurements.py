@@ -3,7 +3,9 @@
 import pytest
 
 from mycodo.registry import InvalidOptions, Registry
-from mycodo.services import DeviceService
+from mycodo.services import DeviceService, InUse
+
+from ..conftest import REGULATOR
 
 
 @pytest.fixture
@@ -105,3 +107,27 @@ def test_a_topic_that_cant_be_subscribed_to_is_said_when_its_saved(devices):
     with pytest.raises(InvalidOptions) as refused:
         devices.update(added.id, options=listed({"topic": "a/#/b", "kind": "temperature", "unit": "celsius"}))
     assert "isn't a topic to subscribe to" in refused.value.errors["options"]
+
+
+def test_an_item_that_something_uses_isnt_taken_out_unseen(database, write_module, tmp_path):
+    registry = Registry.with_builtin(packages=False)
+    registry.add_file(write_module(REGULATOR, "regulator.py"))
+    devices = DeviceService(database, registry, sys=tmp_path / "sys")
+    tank = {"topic": "tank", "kind": "temperature", "unit": "celsius", "name": "Tank"}
+    air = {"topic": "air", "kind": "humidity", "unit": "percent"}
+    broker = devices.add("input", "mqtt_subscribe", options=listed(tank, air))
+    items = broker.options["values"]
+    regulator = devices.add(
+        "function", "test_regulator", name="Heating", options={"measurement": {"measurement": items[0]["id"]}}
+    )
+    # Taken off the list, or made another kind, which is another measurement
+    for changed in (listed(items[1]), listed(items[0] | {"kind": "light", "unit": "lux"}, items[1])):
+        with pytest.raises(InUse, match="Tank is used by Heating") as refused:
+            devices.update(broker.id, options=changed)
+        assert [(use.owner_id, use.option) for use in refused.value.uses] == [(regulator.id, "measurement")]
+        assert devices.get(broker.id).options["values"] == items
+    # Its name, topic and unit can change, and what nothing uses can go
+    kept = devices.update(broker.id, options=listed(items[0] | {"name": "Water", "unit": "fahrenheit"}))
+    assert [one.id for one in kept.measurements] == [items[0]["id"]]
+    devices.delete(regulator.id)
+    assert devices.update(broker.id, options=listed()).measurements == ()

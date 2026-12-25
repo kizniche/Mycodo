@@ -89,7 +89,9 @@ class ChannelOut(BaseModel):
     settings: dict[str, Any] | None = Field(
         default=None,
         description="Mycodo's own settings of an Output's channel: startup, shutdown, min_on, min_off, max_on "
-        "(seconds, 0 for no limit), interlock (channel IDs it's never on together with) and interlock_wait",
+        "(seconds, 0 for no limit), and interlocks: the channels it's never on together with, each as "
+        '{"channel": its ID, "wait": seconds one of the two is off before the other goes on}. It holds for both '
+        "channels: a change here is one of the other's too",
     )
 
 
@@ -108,6 +110,7 @@ class ChannelStateOut(BaseModel):
     by: str = Field(description="What set it: a user, a Function, its timer, startup")
     hold: str | None = Field(description="on or off while a user holds it so, which nothing else changes")
     hold_by: str
+    overdue: bool = Field(default=False, description="It should be off by now, and is tried again until it is")
     reported: bool | float | None = Field(description="What the hardware says, where it can be asked")
     problem: str = Field(description="A switch that failed, or hardware that reports something else")
 

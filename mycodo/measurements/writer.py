@@ -11,9 +11,12 @@ import contextlib
 import itertools
 import json
 import logging
+import time
 from collections import deque
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import NamedTuple
 
 from mycodo.measurements.types import (
     MeasurementStore,
@@ -31,6 +34,12 @@ _MICROSECOND = timedelta(microseconds=1)
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
+class _Newest(NamedTuple):
+    point: Point
+    # When it was measured, by the clock that never jumps
+    at: float
+
+
 class MeasurementWriter:
     def __init__(
         self,
@@ -40,6 +49,7 @@ class MeasurementWriter:
         batch_size: int = 5000,
         max_pending: int = 500_000,
         max_retry_interval: float = 300.0,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         """
         :param pending_file: where values not written yet are saved while the store is down and at stop
@@ -47,6 +57,7 @@ class MeasurementWriter:
         :param batch_size: the most points in one request to the store
         :param max_pending: the most points kept while the store is down; the oldest are dropped beyond it
         :param max_retry_interval: the longest wait between tries while the store is down
+        :param clock: seconds on a clock that's never set: what a value's age is counted on
         """
         self._store = store
         self._file = pending_file
@@ -54,7 +65,8 @@ class MeasurementWriter:
         self._batch_size = batch_size
         self._max_retry_interval = max_retry_interval
         self._pending: deque[Point] = deque(maxlen=max_pending)
-        self._latest: dict[str, Point] = {}
+        self._clock = clock
+        self._latest: dict[str, _Newest] = {}
         self._task: asyncio.Task[None] | None = None
         self._failing = False
         # How many of the newest waiting points aren't in the file yet, and how many lines the file has
@@ -75,14 +87,29 @@ class MeasurementWriter:
     def store_reachable(self) -> bool:
         return not self._failing
 
-    def add(self, point: Point) -> None:
-        """Take a value to store. Returns at once."""
+    def add(self, point: Point, own_time: bool = False) -> None:
+        """Take a value to store. Returns at once.
+
+        The newest value is the last one that arrived. Not the one with the latest time: when the
+        system's clock is set back, a value from before that would stay the newest until the clock
+        has caught up, and a PID would go on reading it.
+
+        :param own_time: the value came with the time it was measured (a logger's, an MQTT payload's),
+            which can be a while ago: one from before the newest doesn't take its place. A time that's
+            still to come counts as now.
+        """
         check_id(point.measurement_id)
         check_time(point.time)
         check_value(point.value)
+        at, newest = self._clock(), point
+        if own_time:
+            now = datetime.now(UTC)
+            at -= max(0.0, (now - point.time).total_seconds())
+            if point.time > now:
+                newest = Point(point.measurement_id, now, point.value)
         latest = self._latest.get(point.measurement_id)
-        if latest is None or point.time >= latest.time:
-            self._latest[point.measurement_id] = point
+        if latest is None or not own_time or at >= latest.at:
+            self._latest[point.measurement_id] = _Newest(newest, at)
         if len(self._pending) == self._pending.maxlen:
             self.dropped += 1
         self._pending.append(point)
@@ -90,16 +117,19 @@ class MeasurementWriter:
 
     def latest(self, measurement_id: str, max_age: timedelta | None = None, holds: bool = False) -> Point | None:
         """The newest value handed over for a measurement since the start, if it's not older than ``max_age``.
+        How old it is doesn't change when the system's clock is set.
 
         :param holds: the value holds until the next one (a measurement stored when it changes, whose
             device is running): its age doesn't matter, and a negative one says it isn't known
         """
-        point = self._latest.get(measurement_id)
-        if holds and point is not None and point.value < 0:
+        newest = self._latest.get(measurement_id)
+        if newest is None:
             return None
-        if point is None or (not holds and max_age is not None and datetime.now(UTC) - point.time > max_age):
+        if holds:
+            return None if newest.point.value < 0 else newest.point
+        if max_age is not None and self._clock() - newest.at > max_age.total_seconds():
             return None
-        return point
+        return newest.point
 
     def forget(self, measurement_id: str) -> None:
         """Drop a deleted measurement's newest value."""

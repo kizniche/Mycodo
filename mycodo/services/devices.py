@@ -7,15 +7,15 @@ Every rule about devices is here once. Sessions stay inside: callers get plain o
 import copy
 import math
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
 from typing import Any, Final
 
-from sqlalchemy import func, or_, select, update
-from sqlalchemy.orm import Session
+from sqlalchemy import Select, func, or_, select, update
+from sqlalchemy.orm import Session, object_session
 
 from mycodo.db import (
     Channel,
@@ -23,6 +23,7 @@ from mycodo.db import (
     Device,
     DeviceGroup,
     DeviceKind,
+    Interlock,
     LogLevel,
     Measurement,
     Method,
@@ -36,7 +37,7 @@ from mycodo.hardware.i2c import identity as bus_identity
 from mycodo.module import Function, ModuleError
 from mycodo.registry import InvalidOptions, LoadedModule, Registry, UnknownModule
 from mycodo.registry import options as option_tools
-from mycodo.units import UnitError
+from mycodo.units import UnitError, Units
 
 
 class ServiceError(Exception):
@@ -92,6 +93,18 @@ class ChannelInfo:
     type: str = ""
     # Mycodo's own settings for an Output's channel: what it starts and stops as, its limits
     settings: dict[str, Any] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class InterlockInfo:
+    """Two output channels that are never on together, each with its Output and what it's called."""
+
+    channel_ids: tuple[str, str]
+    device_ids: tuple[str, str]
+    device_names: tuple[str, str]
+    labels: tuple[str, str]
+    # Seconds one has to be off before the other goes on
+    wait: float
 
 
 @dataclass(frozen=True, slots=True)
@@ -183,10 +196,11 @@ CHANNEL_DEFAULTS: Final[Mapping[str, Any]] = {
     "min_on": 0.0,
     "min_off": 0.0,
     "max_on": 0.0,
-    # The IDs of channels it's never on together with, and the seconds it waits after one of them went off
-    "interlock": (),
-    "interlock_wait": 0.0,
 }
+# Beside those, and kept in a table of their own: the channels it's never on together with, each as
+# {"channel": its ID, "wait": the seconds one of the two has to be off before the other goes on}. It
+# holds for both channels, and is shown and changed on either.
+INTERLOCKS: Final = "interlocks"
 # The measurement Mycodo records a channel's state in, by the channel's type: a kind and the unit its
 # values are in. 1 and 0 for on and off, the duty cycle for PWM, and a negative value for "not known".
 STATE_MEASUREMENTS: Final[Mapping[str, tuple[str, str]]] = {
@@ -199,9 +213,7 @@ def channel_settings(stored: Mapping[str, Any]) -> dict[str, Any]:
     """A channel's own settings from what's saved, with the defaults for what isn't."""
     saved = stored.get(CHANNEL_SETTINGS)
     saved = saved if isinstance(saved, Mapping) else {}
-    settings = {key: saved.get(key, default) for key, default in CHANNEL_DEFAULTS.items()}
-    settings["interlock"] = [str(one) for one in settings["interlock"] or ()]
-    return settings
+    return {key: saved.get(key, default) for key, default in CHANNEL_DEFAULTS.items()}
 
 
 GROUPED_KINDS = (DeviceKind.INPUT, DeviceKind.OUTPUT, DeviceKind.FUNCTION)
@@ -466,14 +478,18 @@ class DeviceService:
                 module = self._registry.find(device.kind, device.module)
                 declared = module.declaration.get("channels", []) if module is not None else []
                 kind = next((one["type"] for one in declared if one["channel"] == channel.number), "")
-                merged = channel_settings(stored) | dict(settings)
-                stored[CHANNEL_SETTINGS] = self._checked_settings(session, channel, kind, merged)
+                if not isinstance(settings, Mapping):
+                    raise ServiceError("The settings are given by name")
+                merged = channel_settings(stored) | {k: v for k, v in settings.items() if k != INTERLOCKS}
+                stored[CHANNEL_SETTINGS] = self._checked_settings(kind, merged)
+                if INTERLOCKS in settings:
+                    self._set_interlocks(session, channel, settings[INTERLOCKS])
             channel.options = stored
             session.flush()
             return self._info(device, secrets=False)
 
     @staticmethod
-    def _checked_settings(session: Session, channel: Channel, kind: str, given: Mapping[str, Any]) -> dict[str, Any]:
+    def _checked_settings(kind: str, given: Mapping[str, Any]) -> dict[str, Any]:
         unknown = set(given) - set(CHANNEL_DEFAULTS)
         if unknown:
             raise ServiceError(f"A channel has no setting called {sorted(unknown)[0]}")
@@ -497,30 +513,52 @@ class DeviceService:
             ("min_on", "The shortest time on"),
             ("min_off", "The shortest time off"),
             ("max_on", "The longest time on"),
-            ("interlock_wait", "The wait after the other went off"),
         ):
-            value = given[key]
-            if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
-                raise ServiceError(f"{label} is a number of seconds")
-            if not 0 <= value <= LIMIT_MAX:
-                raise ServiceError(f"{label} is from 0 to {LIMIT_MAX:g} seconds (a week)")
-            settings[key] = float(value)
+            settings[key] = _seconds(given[key], label)
         if settings["max_on"] and settings["max_on"] < settings["min_on"]:
             raise ServiceError("The longest time on can't be shorter than the shortest time on")
-        others = given["interlock"]
-        if isinstance(others, str) or not isinstance(others, list | tuple):
-            raise ServiceError("interlock is a list of channels")
-        interlock: list[str] = []
-        for other_id in others:
-            other = session.get(Channel, str(other_id))
+        return settings
+
+    @staticmethod
+    def _set_interlocks(session: Session, channel: Channel, given: Any) -> None:
+        """Make these the channels it's never on together with, on either side."""
+        if isinstance(given, str) or not isinstance(given, list | tuple):
+            raise ServiceError("interlocks is a list of channels, each with its wait")
+        wanted: dict[tuple[str, str], float] = {}
+        for one in given:
+            if not isinstance(one, Mapping) or "channel" not in one or set(one) - {"channel", "wait"}:
+                raise ServiceError('Each of interlocks is {"channel": a channel\'s ID, "wait": seconds}')
+            other = session.get(Channel, str(one["channel"]))
             if other is None or other.device.kind != DeviceKind.OUTPUT:
                 raise ServiceError("A channel can only be kept from being on together with channels of Outputs")
             if other.id == channel.id:
                 raise ServiceError("A channel can't be kept from being on together with itself")
-            if other.id not in interlock:
-                interlock.append(other.id)
-        settings["interlock"] = interlock
-        return settings
+            wait = _seconds(one.get("wait") or 0.0, "The wait after the other went off")
+            wanted[(min(channel.id, other.id), max(channel.id, other.id))] = wait
+        for row in session.scalars(_interlocks_of([channel.id])).all():
+            pair = (row.channel_id, row.other_id)
+            if pair in wanted:
+                row.wait = wanted.pop(pair)
+            else:
+                session.delete(row)
+        session.add_all(Interlock(channel_id=low, other_id=high, wait=wait) for (low, high), wait in wanted.items())
+
+    def interlocks(self) -> list[InterlockInfo]:
+        """Every two channels that are never on together, whether or not their Outputs are active."""
+        with self._database.read() as session:
+            found = []
+            for row in session.scalars(select(Interlock).order_by(Interlock.channel_id, Interlock.other_id)):
+                one, other = session.get_one(Channel, row.channel_id), session.get_one(Channel, row.other_id)
+                found.append(
+                    InterlockInfo(
+                        (one.id, other.id),
+                        (one.device_id, other.device_id),
+                        (one.device.name, other.device.name),
+                        (_channel_label(one), _channel_label(other)),
+                        row.wait,
+                    )
+                )
+            return found
 
     def update_measurements(self, device_id: str, changes: Mapping[str, Mapping[str, Any]]) -> DeviceInfo:
         """Change several measurements of a device, all of them or none: by measurement ID, the ``name``,
@@ -678,21 +716,24 @@ class DeviceService:
             )
 
     def used_by(self, device_id: str) -> list[Use]:
-        """Every option of another device, a widget or a method that uses this device, its channels or measurements."""
+        """Every option of another device, a widget or a method that uses this device, its channels or
+        measurements, and every channel of another Output that's never on together with one of its."""
         with self._database.read() as session:
-            return self._uses(session, self._device(session, device_id))
+            device = self._device(session, device_id)
+            return self._uses(session, device) + self._interlocked(session, device)
 
     def delete(self, device_id: str, clear_uses: bool = False) -> None:
         """Delete a device with its channels, measurements, Actions and saved state.
 
         Raises InUse, listing what uses it, unless nothing does. With ``clear_uses`` those options
-        are emptied first, and a device that loses a required option is deactivated.
+        are emptied first, and a device that loses a required option is deactivated. A channel
+        that's never on together with one of its has nothing to keep it from going on then.
         """
         with self._database.write() as session:
             device = self._device(session, device_id)
-            uses = self._uses(session, device)
-            if uses and not clear_uses:
-                raise InUse(device.name, uses)
+            uses, interlocked = self._uses(session, device), self._interlocked(session, device)
+            if (uses or interlocked) and not clear_uses:
+                raise InUse(device.name, uses + interlocked)
             self._clear(session, uses)
             session.delete(device)
 
@@ -817,6 +858,10 @@ class DeviceService:
             raise InvalidOptions(errors)
         device.options = stored
         self._listed_measurements(session, device, module, stored)
+        for reference in found:
+            if reference.target == "measurement" and session.get(Measurement, reference.id) is None:
+                # One of its own that was just taken off its list
+                raise InvalidOptions({reference.option: "This measurement doesn't exist any more"})
         # The rows are changed in place: replacing them all would add the new ones before the
         # old ones are gone, and an option has one row
         rows = {row.option: row for row in device.references}
@@ -859,6 +904,12 @@ class DeviceService:
             raise InvalidOptions(errors)
         wanted = {str(item[option_tools.ITEM_ID]): (index, item) for index, item in enumerate(items)}
         gone = [measurement for measurement in device.measurements if measurement.id not in wanted]
+        # Its own options are written anew after this, and its Actions stay as they are: they count here
+        uses = self._uses(session, device, [measurement.id for measurement in gone]) if gone else []
+        if uses:
+            lost = {use.target_id for use in uses}
+            names = [_measurement_name(units, measurement) for measurement in gone if measurement.id in lost]
+            raise InUse(" and ".join(names), uses)
         for measurement in gone:
             channel = measurement.channel
             session.delete(measurement)
@@ -970,19 +1021,34 @@ class DeviceService:
         return None
 
     @staticmethod
-    def _uses(session: Session, device: Device) -> list[Use]:
-        """What uses the device or anything that's deleted with it, other than the device and its Actions themselves."""
+    def _interlocked(session: Session, device: Device) -> list[Use]:
+        """The channels of other Outputs that are never on together with one of the device's."""
+        own = {channel.id for channel in device.channels}
+        found = []
+        for row in session.scalars(_interlocks_of(own)):
+            mine, theirs = (row.channel_id, row.other_id) if row.channel_id in own else (row.other_id, row.channel_id)
+            if theirs not in own:
+                other = session.get_one(Channel, theirs)
+                label = _channel_label(other)
+                found.append(Use("device", other.device_id, label, "never on together with", "channel", mine))
+        return found
+
+    @staticmethod
+    def _uses(session: Session, device: Device, measurement_ids: list[str] | None = None) -> list[Use]:
+        """What uses the device or anything that's deleted with it, other than the device and its Actions
+        themselves. Or, with ``measurement_ids``, what uses these measurements of it, its Actions too."""
         family = [device.id, *(action.id for action in device.actions)]
+        if measurement_ids is None:
+            targets = or_(
+                Reference.to_device_id.in_(family),
+                Reference.to_channel_id.in_(select(Channel.id).where(Channel.device_id.in_(family))),
+                Reference.to_measurement_id.in_(select(Measurement.id).where(Measurement.device_id.in_(family))),
+            )
+        else:
+            family, targets = [device.id], Reference.to_measurement_id.in_(measurement_ids)
         rows = session.scalars(
             select(Reference)
-            .where(
-                or_(
-                    Reference.to_device_id.in_(family),
-                    Reference.to_channel_id.in_(select(Channel.id).where(Channel.device_id.in_(family))),
-                    Reference.to_measurement_id.in_(select(Measurement.id).where(Measurement.device_id.in_(family))),
-                ),
-                or_(Reference.from_device_id.is_(None), Reference.from_device_id.not_in(family)),
-            )
+            .where(targets, or_(Reference.from_device_id.is_(None), Reference.from_device_id.not_in(family)))
             .order_by(Reference.id)
         )
         uses = []
@@ -1037,6 +1103,16 @@ class DeviceService:
 
     def _info(self, device: Device, secrets: bool) -> DeviceInfo:
         module = self._registry.find(device.kind, device.module)
+        interlocks: dict[str, list[dict[str, Any]]] = {}
+        if device.kind == DeviceKind.OUTPUT and (session := object_session(device)) is not None:
+            rows = session.scalars(
+                _interlocks_of([channel.id for channel in device.channels]).order_by(
+                    Interlock.channel_id, Interlock.other_id
+                )
+            )
+            for row in rows:
+                for mine, other in ((row.channel_id, row.other_id), (row.other_id, row.channel_id)):
+                    interlocks.setdefault(mine, []).append({"channel": other, "wait": row.wait})
         options: dict[str, Any] = {}
         options_valid = False
         saved_secrets: list[str] = []
@@ -1098,7 +1174,9 @@ class DeviceService:
                     channel.name,
                     {key: copy.deepcopy(value) for key, value in channel.options.items() if key != CHANNEL_SETTINGS},
                     types.get(channel.number, ""),
-                    channel_settings(channel.options) if device.kind == DeviceKind.OUTPUT else None,
+                    channel_settings(channel.options) | {INTERLOCKS: interlocks.get(channel.id, [])}
+                    if device.kind == DeviceKind.OUTPUT
+                    else None,
                 )
                 for channel in device.channels
             ),
@@ -1136,6 +1214,40 @@ def _declared(module: LoadedModule, saved: Mapping[str, Any]) -> dict[str, Any]:
     """The saved options the module still declares."""
     declared = {option["id"] for option in module.options}
     return {key: value for key, value in saved.items() if key in declared}
+
+
+def _seconds(value: Any, label: str) -> float:
+    """A time given as a channel's setting, checked."""
+    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+        raise ServiceError(f"{label} is a number of seconds")
+    if not 0 <= value <= LIMIT_MAX:
+        raise ServiceError(f"{label} is from 0 to {LIMIT_MAX:g} seconds (a week)")
+    return float(value)
+
+
+def _interlocks_of(channel_ids: Iterable[str]) -> Select[Interlock]:
+    """The rows that say what any of these channels is never on together with."""
+    ids = list(channel_ids)
+    return select(Interlock).where(or_(Interlock.channel_id.in_(ids), Interlock.other_id.in_(ids)))
+
+
+def channel_label(device_name: str, channels: int, name: str, number: int) -> str:
+    """What an Output's channel is called where it's said: the device's name, and the channel's where
+    the device has several."""
+    return f"{device_name}: {name or f'channel {number}'}" if channels > 1 else device_name
+
+
+def _channel_label(channel: Channel) -> str:
+    return channel_label(channel.device.name, len(channel.device.channels), channel.name, channel.number)
+
+
+def _measurement_name(units: Units, measurement: Measurement) -> str:
+    if measurement.name:
+        return measurement.name
+    try:
+        return units.kind(measurement.kind).name
+    except UnitError:
+        return measurement.kind
 
 
 def _group_info(group: DeviceGroup) -> GroupInfo:

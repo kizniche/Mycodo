@@ -813,14 +813,14 @@ def test_a_channels_name_its_modules_options_and_mycodos_own_settings(devices):
         "min_on": 30.0,
         "min_off": 60.0,
         "max_on": 3600.0,
-        "interlock": [],
-        "interlock_wait": 0.0,
+        "interlocks": [],
     }
     # The daemon takes these up without starting the device again, which would switch it
     assert changed.updated_at == before
     # Only what's given changes
-    kept = devices.update_channel(relay.id, settings={"interlock": [other.id, other.id], "interlock_wait": 5})
-    assert kept.channels[0].settings["min_on"] == 30.0 and kept.channels[0].settings["interlock"] == [other.id]
+    kept = devices.update_channel(relay.id, settings={"interlocks": [{"channel": other.id, "wait": 5}]})
+    assert kept.channels[0].settings["min_on"] == 30.0
+    assert kept.channels[0].settings["interlocks"] == [{"channel": other.id, "wait": 5.0}]
     # The module's own options for the channel are checked like a device's, and change the device
     changed = devices.update_channel(relay.id, options={"startup": "on"})
     assert changed.channels[0].options == {"startup": "on"} and changed.updated_at > before
@@ -847,8 +847,9 @@ def test_a_channels_name_its_modules_options_and_mycodos_own_settings(devices):
         ({"min_off": "soon"}, "The shortest time off is a number of seconds"),
         ({"max_on": float("inf")}, "The longest time on is a number of seconds"),
         ({"min_on": 60, "max_on": 30}, "The longest time on can't be shorter than the shortest time on"),
-        ({"interlock": "all"}, "interlock is a list of channels"),
-        ({"interlock": ["no-such-channel"]}, "can only be kept from being on together with channels of Outputs"),
+        ({"interlocks": "all"}, "interlocks is a list of channels, each with its wait"),
+        ({"interlocks": ["a-channel"]}, 'Each of interlocks is {"channel": a channel'),
+        ({"interlocks": [{"channel": "none"}]}, "can only be kept from being on together with channels of Outputs"),
         ({"colour": "red"}, "A channel has no setting called colour"),
     ],
 )
@@ -864,9 +865,11 @@ def test_what_else_a_channel_cant_be(devices):
     relay, dimmer = relays.channels
     sensor = devices.add("input", "test_sensor")
     with pytest.raises(ServiceError, match="can't be kept from being on together with itself"):
-        devices.update_channel(relay.id, settings={"interlock": [relay.id]})
+        devices.update_channel(relay.id, settings={"interlocks": [{"channel": relay.id}]})
     with pytest.raises(ServiceError, match="with channels of Outputs"):
-        devices.update_channel(relay.id, settings={"interlock": [sensor.channels[0].id]})
+        devices.update_channel(relay.id, settings={"interlocks": [{"channel": sensor.channels[0].id}]})
+    with pytest.raises(ServiceError, match="The wait after the other went off is from 0 to 604800 seconds"):
+        devices.update_channel(relay.id, settings={"interlocks": [{"channel": dimmer.id, "wait": -1}]})
     with pytest.raises(ServiceError, match="startup is one of off, on, or a duty cycle from 0 to 100"):
         devices.update_channel(dimmer.id, settings={"startup": 140})
     with pytest.raises(NotAllowed, match="Only an Output's channel has these settings"):
@@ -876,3 +879,52 @@ def test_what_else_a_channel_cant_be(devices):
     for call in (devices.update_channel, devices.device_of_channel):
         with pytest.raises(NotFound, match="There's no such channel"):
             call("no-such-channel")
+
+
+def test_two_channels_never_on_together_are_one_setting_of_both(devices):
+    heater = devices.add("output", "test_relays", name="Heater")
+    cooler = devices.add("output", "test_relays", name="Cooler")
+    fan = devices.add("output", "test_relays", name="Fan")
+    heat, cool, blow = heater.channels[0].id, cooler.channels[0].id, fan.channels[1].id
+
+    def shown(channel_id):
+        channels = devices.device_of_channel(channel_id).channels
+        found = next(one for one in channels if one.id == channel_id).settings["interlocks"]
+        return {one["channel"]: one["wait"] for one in found}
+
+    devices.update_channel(heat, settings={"interlocks": [{"channel": cool, "wait": 5}, {"channel": blow}]})
+    assert shown(heat) == {cool: 5.0, blow: 0.0} and shown(cool) == {heat: 5.0} and shown(blow) == {heat: 0.0}
+    # Changed on the other side, it's the same one
+    devices.update_channel(cool, settings={"interlocks": [{"channel": heat, "wait": 8}]})
+    assert shown(heat) == {cool: 8.0, blow: 0.0}
+    # Another setting leaves it as it is
+    devices.update_channel(cool, settings={"min_on": 3})
+    assert shown(cool) == {heat: 8.0}
+    pairs = devices.interlocks()
+    assert {frozenset(pair.labels) for pair in pairs} == {
+        frozenset({"Heater: Relay", "Cooler: Relay"}),
+        frozenset({"Heater: Relay", "Fan: channel 1"}),
+    }
+    assert {pair.wait for pair in pairs} == {8.0, 0.0}
+    # Taken away on one side, it's gone on both
+    devices.update_channel(blow, settings={"interlocks": []})
+    assert shown(heat) == {cool: 8.0} and shown(blow) == {}
+
+
+def test_an_output_kept_from_being_on_with_another_isnt_deleted_unseen(devices):
+    heater = devices.add("output", "test_relays", name="Heater")
+    cooler = devices.add("output", "test_relays", name="Cooler")
+    heat, cool = heater.channels[0].id, cooler.channels[0].id
+    # Two of its own don't count: they go together
+    own = [{"channel": heater.channels[1].id}]
+    devices.update_channel(heat, settings={"interlocks": own})
+    assert devices.used_by(heater.id) == []
+    devices.update_channel(heat, settings={"interlocks": [*own, {"channel": cool}]})
+    (use,) = devices.used_by(cooler.id)
+    assert (use.owner_name, use.option) == ("Heater: Relay", "never on together with")
+    with pytest.raises(InUse, match="Cooler is used by Heater: Relay"):
+        devices.delete(cooler.id)
+    devices.delete(cooler.id, clear_uses=True)
+    # Nothing of it stays behind, and the Heater's settings can be saved
+    assert devices.get(heater.id).channels[0].settings["interlocks"] == [{"channel": own[0]["channel"], "wait": 0.0}]
+    assert devices.update_channel(heat, settings={"min_on": 5}).channels[0].settings["min_on"] == 5.0

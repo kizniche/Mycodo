@@ -2,11 +2,14 @@
 
 import asyncio
 import logging
+import threading
+import time
 from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
 
+from mycodo.daemon import outputs
 from mycodo.daemon.api import create_app
 from mycodo.daemon.daemon import Daemon
 from mycodo.daemon.outputs import UNKNOWN, Refused
@@ -64,6 +67,33 @@ class Valves(Output):
         Valves.calls.append(("teardown",))
 """
 
+# Two plugs on the network, switched on the loop: each can take its time
+PLUGS = """
+import asyncio
+
+from mycodo.module import Output
+
+MODULE = {
+    "kind": "output",
+    "id": "plugs",
+    "name": "Plugs",
+    "channels": [
+        {"channel": 0, "type": "on_off", "name": "Heater"},
+        {"channel": 1, "type": "on_off", "name": "Fan"},
+    ],
+}
+
+
+class Plugs(Output):
+    delay = {}
+    under_way = []
+
+    async def set(self, channel, state=None, amount=None, duration=None):
+        Plugs.under_way.append(channel)
+        await asyncio.sleep(Plugs.delay.get(channel, 0))
+        Plugs.under_way.remove(channel)
+"""
+
 # An Input that opens a valve whenever it measures
 OPENER = """
 from mycodo.module import Input
@@ -106,6 +136,12 @@ async def daemon(database, registry, store, tmp_path, valves):
     yield daemon
     if daemon.started_at is not None and not daemon._stopped:
         await daemon.stop()
+
+
+def never_together(devices, channel, *others, wait=0.0):
+    """Set a channel to be never on together with others."""
+    interlocks = [{"channel": other.id, "wait": wait} for other in others]
+    devices.update_channel(channel.id, settings={"interlocks": interlocks})
 
 
 def add(devices, name="Tank", settings=None, enabled=True):
@@ -301,10 +337,12 @@ async def test_channels_that_are_never_on_together(daemon, devices, valves):
     tank = add(devices, "Tank")
     other = add(devices, "Other")
     heat, cool = tank.channels[0], other.channels[0]
-    devices.update_channel(heat.id, settings={"interlock": [cool.id], "interlock_wait": 0.2})
+    never_together(devices, heat, cool, wait=0.2)
     await daemon.start()
     await running(daemon, tank)
     await running(daemon, other)
+    # Set off as Mycodo starts: what they were at before isn't known, so the wait counts from then
+    await asyncio.sleep(0.25)
     await daemon.switch(heat.id, "on")
     # Said on one of the two, it holds for both
     with pytest.raises(
@@ -349,7 +387,7 @@ async def test_what_the_hardware_reports_is_kept_apart_from_what_was_asked(
         assert (await daemon.switch(inlet.id, "on")).problem == ""
         # Later, something else switched it: what it is now is what's recorded, and it says so
         valves.hardware[0] = False
-        async with runner._lock:
+        async with runner._turns.turn(0):
             await runner._look(runner.channels[0])
         assert (state_of(daemon, tank).state, state_of(daemon, tank).by) == ("off", "outside Mycodo")
         assert (await recorded(daemon, tank))[-2:] == [1.0, 0.0]
@@ -615,7 +653,7 @@ async def test_a_timer_that_runs_out_during_a_switch_does_nothing(daemon, device
 async def test_two_channels_never_on_together_asked_on_at_once(daemon, devices, slow):
     heater, cooler = add(devices, "Heater"), add(devices, "Cooler")
     heat, cool = heater.channels[0], cooler.channels[0]
-    devices.update_channel(heat.id, settings={"interlock": [cool.id]})
+    never_together(devices, heat, cool)
     await daemon.start()
     await running(daemon, heater)
     await running(daemon, cooler)
@@ -635,16 +673,24 @@ async def test_two_channels_never_on_together_asked_on_at_once(daemon, devices, 
     assert not state_of(daemon, cooler).going_on
 
 
-async def test_both_never_on_together_starting_on_at_once(database, registry, store, devices, slow, tmp_path):
+async def test_both_never_on_together_starting_on_at_once(
+    database, registry, store, devices, slow, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(outputs, "START_AGAIN", 0.05)
     heater = add(devices, "Heater", settings={0: {"startup": "on"}})
     cooler = add(devices, "Cooler", settings={0: {"startup": "on"}})
-    devices.update_channel(heater.channels[0].id, settings={"interlock": [cooler.channels[0].id]})
+    never_together(devices, heater.channels[0], cooler.channels[0])
     daemon = Daemon(database, registry, store, pending_file=tmp_path / "pending.jsonl", write_interval=0.02)
     await daemon.start()
     try:
         await running(daemon, heater)
         await running(daemon, cooler)
-        assert sorted([state_of(daemon, heater).state, state_of(daemon, cooler).state]) == ["off", "on"]
+        # Each starts off, as the other isn't known to be off yet. Then one of them goes on.
+        channels = [daemon._runners[one.id].channels[0] for one in (heater, cooler)]
+        await eventually(lambda: any(one.on for one in channels))
+        await asyncio.sleep(0.6)
+        assert sorted(one.state for one in channels) == ["off", "on"]
+        assert sets(slow, 0)[:2] == [(0, "off", None, None)] * 2 and slow.calls.count((0, "on", None, None)) == 1
     finally:
         await daemon.stop()
 
@@ -851,3 +897,235 @@ def test_stop_outputs_by_hand_while_the_daemon_runs_does_nothing(tmp_path, monke
     settings.write_text(f'[paths]\ndata = "{tmp_path.as_posix()}"\n', encoding="utf-8")
     assert asyncio.run(cli.stop_outputs(cli.load(settings))) is False
     assert (tmp_path / "running").exists()
+
+
+async def test_a_channel_not_known_to_be_off_keeps_its_partner_off(daemon, devices, valves):
+    heater, cooler = add(devices, "Heater"), add(devices, "Cooler", enabled=False)
+    heat, cool = heater.channels[0], cooler.channels[0]
+    never_together(devices, heat, cool)
+    await daemon.start()
+    await running(daemon, heater)
+
+    async def refused(said):
+        with pytest.raises(Refused, match=said):
+            await daemon.switch(heat.id, "on")
+
+    # Not active since Mycodo started: it can be at anything, and the message names the Output
+    await refused("isn't known whether Cooler: Inlet is off.* The Output Cooler isn't active: activate it, or take it")
+    devices.update(cooler.id, enabled=True)
+    await daemon.reload(cooler.id)
+    await running(daemon, cooler)
+    await daemon.switch(heat.id, "on")
+    await daemon.switch(heat.id, "off")
+    # Deactivated, it was set off: that's known
+    devices.update(cooler.id, enabled=False)
+    await daemon.reload(cooler.id)
+    await daemon.switch(heat.id, "on")
+    await daemon.switch(heat.id, "off")
+    # Deactivated and left on, it's on
+    devices.update_channel(cool.id, settings={"shutdown": "keep"})
+    devices.update(cooler.id, enabled=True)
+    await daemon.reload(cooler.id)
+    await running(daemon, cooler)
+    await daemon.switch(cool.id, "on")
+    devices.update(cooler.id, enabled=False)
+    await daemon.reload(cooler.id)
+    await refused("Heater: Inlet isn't switched on while Cooler: Inlet is on: they're never on together")
+    # An Output that's active and can't be set up doesn't say either
+    valves.fail = ModuleError("The relay board doesn't answer")
+    try:
+        devices.update(cooler.id, enabled=True)
+        await daemon.reload(cooler.id)
+        await eventually(lambda: daemon.status_of(cooler.id).state == "error")
+        await refused("isn't known whether Cooler: Inlet is off.* Look at the Output Cooler, or take it off that list")
+    finally:
+        valves.fail = None
+    # Taken off the list, on either side, it's in nobody's way. So is one that's deleted.
+    never_together(devices, cool)
+    await daemon.reload(cooler.id)
+    await daemon.switch(heat.id, "on")
+    await daemon.switch(heat.id, "off")
+    never_together(devices, cool, heat)
+    devices.delete(cooler.id, clear_uses=True)
+    await daemon.reload(cooler.id)
+    await daemon.switch(heat.id, "on")
+
+
+async def test_a_switch_that_failed_can_have_worked(daemon, devices, valves):
+    heater, cooler = add(devices, "Heater"), add(devices, "Cooler")
+    heat, cool = heater.channels[0], cooler.channels[0]
+    never_together(devices, heat, cool)
+    await daemon.start()
+    await running(daemon, heater)
+    await running(daemon, cooler)
+    valves.reads = False
+    try:
+        # The plug got it, and its answer was lost
+        valves.fail = ModuleError("The plug didn't answer")
+        with pytest.raises(ModuleError, match="didn't answer"):
+            await daemon.switch(cool.id, "on")
+        valves.fail = None
+        with pytest.raises(Refused, match="isn't known whether Cooler: Inlet is off"):
+            await daemon.switch(heat.id, "on")
+        # Switched off, it's known again
+        await daemon.switch(cool.id, "off")
+        await daemon.switch(heat.id, "on")
+    finally:
+        valves.fail, valves.reads = None, True
+
+
+async def test_an_off_that_fails_when_its_time_comes_is_tried_until_it_works(
+    daemon, devices, valves, monkeypatch, caplog
+):
+    monkeypatch.setattr(outputs, "OFF_AGAIN", 0.05)
+    monkeypatch.setattr(outputs, "OFF_AGAIN_MOST", 0.1)
+    tank = add(devices)
+    await daemon.start()
+    await running(daemon, tank)
+    inlet, drain = tank.channels[0], tank.channels[1]
+    await daemon.switch(inlet.id, "on", duration=0.1)
+    valves.fail = ModuleError("The relay board doesn't answer")
+    try:
+        await eventually(lambda: state_of(daemon, tank).overdue >= 4)
+        late = state_of(daemon, tank)
+        assert late.state == "on" and late.as_dict()["overdue"] and late.problem == "The relay board doesn't answer"
+        status = daemon.status_of(tank.id)
+        assert status.state == "error"
+        assert status.message == "Inlet: should be off and isn't: The relay board doesn't answer"
+        said = "Tank: Inlet: should be off, by its timer, and isn't: The relay board doesn't answer. It's tried again"
+        assert caplog.text.count(said) == 1
+        valves.fail = None
+        # Another channel that's switched doesn't make it all right
+        monkeypatch.setattr(outputs, "OFF_AGAIN_MOST", 5)
+        monkeypatch.setattr(outputs, "OFF_AGAIN", 5)
+        valves.fail = ModuleError("The relay board doesn't answer")
+        tries = state_of(daemon, tank).overdue
+        await eventually(lambda: state_of(daemon, tank).overdue > tries)
+        valves.fail = None
+        await daemon.switch(drain.id, "on")
+        assert daemon.status_of(tank.id).state == "error"
+        # On again for longer is something else asked for: the off that was due is over
+        await daemon.switch(inlet.id, "on", duration=0.1)
+        assert not state_of(daemon, tank).overdue and daemon.status_of(tank.id).state == "running"
+        await eventually(lambda: state_of(daemon, tank).state == "off")
+        assert (state_of(daemon, tank).by, await recorded(daemon, tank)) == ("its timer", [0.0, 1.0, 0.0])
+    finally:
+        valves.fail = None
+
+
+async def test_an_off_the_hardware_didnt_do_is_tried_again(daemon, devices, valves, monkeypatch):
+    monkeypatch.setattr(outputs, "OFF_AGAIN", 0.05)
+    tank = add(devices, settings={0: {"max_on": 0.1}})
+    await daemon.start()
+    await running(daemon, tank)
+    inlet, runner = tank.channels[0], daemon._runners[tank.id]
+    await daemon.switch(inlet.id, "on")
+    real, tries = valves.set, []
+
+    def stuck(self, channel, state=None, amount=None, duration=None):
+        tries.append(state)
+        if len(tries) > 3:
+            real(self, channel, state, amount, duration)
+
+    monkeypatch.setattr(valves, "set", stuck)
+    await eventually(lambda: len(tries) == 2)
+    # A look at the hardware in between doesn't take it for switched on by hand
+    async with runner._turns.turn(0):
+        await runner._look(runner.channels[0])
+    assert state_of(daemon, tank).overdue and state_of(daemon, tank).by == "its longest time on"
+    await eventually(lambda: valves.hardware[0] is False)
+    await eventually(lambda: not state_of(daemon, tank).overdue)
+    assert tries == ["off"] * 4 and state_of(daemon, tank).problem == ""
+    assert daemon.status_of(tank.id).state == "running"
+
+
+async def test_stopping_an_output_ends_the_tries_to_switch_it_off(daemon, devices, valves, monkeypatch):
+    monkeypatch.setattr(outputs, "OFF_AGAIN", 0.05)
+    tank = add(devices)
+    await daemon.start()
+    await running(daemon, tank)
+    await daemon.switch(tank.channels[0].id, "on", duration=0.05)
+    valves.fail = ModuleError("The relay board doesn't answer")
+    try:
+        await eventually(lambda: state_of(daemon, tank).overdue)
+        devices.update(tank.id, enabled=False)
+        await daemon.reload(tank.id)
+    finally:
+        valves.fail = None
+    calls = len(valves.calls)
+    await asyncio.sleep(0.3)
+    assert len(valves.calls) == calls
+
+
+async def test_a_slow_channel_doesnt_hold_up_another_where_the_module_can_do_both(
+    daemon, devices, registry, write_module
+):
+    plugs = registry.add_file(write_module(PLUGS, "plugs.py")).cls
+    device = devices.update(devices.add("output", "plugs").id, enabled=True)
+    await daemon.start()
+    await running(daemon, device)
+    heater, fan = device.channels
+    await daemon.switch(heater.id, "on", duration=0.1)
+    plugs.delay[1] = 1.0
+    switching = asyncio.create_task(daemon.switch(fan.id, "on"))
+    await eventually(lambda: plugs.under_way == [1])
+    # The heater's time is over while the fan's plug doesn't answer: it goes off all the same
+    await eventually(lambda: state_of(daemon, device).state == "off", timeout=0.6)
+    assert not switching.done()
+    # One channel is still switched once at a time
+    again = asyncio.create_task(daemon.switch(fan.id, "off"))
+    await asyncio.sleep(0.05)
+    assert plugs.under_way == [1]
+    plugs.delay.clear()
+    await asyncio.gather(switching, again)
+    assert state_of(daemon, device, 1).state == "off"
+
+
+async def test_an_off_whose_time_has_come_goes_before_what_else_waits(daemon, devices, valves):
+    tank = add(devices)
+    await daemon.start()
+    await running(daemon, tank)
+    inlet, drain, dimmer = tank.channels
+    await daemon.switch(inlet.id, "on", duration=0.1)
+    valves.calls.clear()
+    valves.delay = 0.2
+    try:
+        # One thread, and three switches that take 0.2 s each
+        asked = [
+            asyncio.create_task(daemon.switch(drain.id, "on")),
+            asyncio.create_task(daemon.switch(dimmer.id, "on")),
+            asyncio.create_task(daemon.switch(drain.id, "off")),
+        ]
+        await asyncio.gather(*asked)
+    finally:
+        valves.delay = 0
+    assert [call[:2] for call in sets(valves)] == [(1, "on"), (0, "off"), (2, "on"), (1, "off")]
+
+
+async def test_a_hold_is_saved_without_keeping_its_channel_waiting(daemon, devices, valves):
+    tank = add(devices, settings={0: {"max_on": 0.3}})
+    await daemon.start()
+    await running(daemon, tank)
+    inlet = tank.channels[0]
+    held, go = threading.Event(), threading.Event()
+    daemon._database_thread.submit(lambda: (held.set(), go.wait(10)))
+    await asyncio.to_thread(held.wait, 10)
+    try:
+        started = time.monotonic()
+        holding = asyncio.create_task(daemon.hold(inlet.id, "on", by="the user kyle"))
+        await eventually(lambda: state_of(daemon, tank).hold == "on")
+        # Its longest time on is over while the database is busy: it goes off
+        await eventually(lambda: state_of(daemon, tank).state == "off", timeout=2)
+        assert not holding.done() and time.monotonic() - started < 2
+    finally:
+        go.set()
+    await holding
+    # Whoever holds it is told when that can't be saved
+
+    def full(*given):
+        raise OSError("No space left on device")
+
+    daemon._runners[tank.id]._context.state._write = full
+    with pytest.raises(ModuleError, match="Tank: Inlet is held off, but that couldn't be saved, so it's forgotten"):
+        await daemon.hold(inlet.id, "off")
+    assert state_of(daemon, tank).hold == "off"

@@ -220,7 +220,13 @@ class Input(Module):
 
 
 class Output(Module):
-    """Switches something. Mycodo does the timing (on for a duration, startup and shutdown states)."""
+    """Switches something. Mycodo does the timing (on for a duration, startup and shutdown states).
+
+    A plain ``def set`` is called for one channel at a time. An ``async def`` one is called for a
+    channel while it's still busy with another, so one that doesn't answer doesn't hold up the
+    rest: only calls for the same channel wait for each other. A ``set`` that fails raises: an off
+    whose time has come is then tried again until it works.
+    """
 
     def set(
         self, channel: int, state: str | None = None, amount: float | None = None, duration: float | None = None

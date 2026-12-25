@@ -228,6 +228,52 @@ def test_going_back_also_puts_the_settings_back(system, ready, monkeypatch):
 
 
 @linux
+def test_an_install_brings_the_database_to_the_new_release(system, ready, monkeypatch):
+    options = install.Options(source=ready.source, uv=ready.uv, no_influxdb=True)
+    install.install(system, options, quiet)
+    (first,) = releases(system)
+    database = system.path("/var/lib/mycodo/mycodo.db")
+    # The first install had none: the daemon makes it
+    assert not any("--upgrade-database" in words for words in system.commands)
+    database.parent.mkdir(parents=True)
+    database.write_text("as before", encoding="utf-8")
+    needed = True
+
+    def new_release_upgrades(words, env):
+        if "--upgrade-database" in words:
+            # By the new release itself, while Mycodo is stopped, before it's the one that runs
+            assert not system.active and f"/{current(system)}/" not in words[0]
+            if needed:
+                Path(words[words.index("--copy-to") + 1]).write_text(database.read_text("utf-8"), encoding="utf-8")
+                database.write_text("upgraded", encoding="utf-8")
+
+    system.effects.append(new_release_upgrades)
+    # It doesn't come up: the release before has the database it can read
+    answers = install.daemon_status
+    monkeypatch.setattr(install, "daemon_status", lambda socket: None)
+    monkeypatch.setattr(install, "HEALTH_TIMEOUT", 0.2)
+    with pytest.raises(AdminError, match="didn't answer"):
+        install.install(system, options, quiet)
+    assert current(system) == first and system.runs and database.read_text(encoding="utf-8") == "as before"
+    assert [file.name for file in database.parent.iterdir()] == ["mycodo.db"]
+    # It does: a copy of the database as it was stays
+    monkeypatch.setattr(install, "daemon_status", answers)
+    said = []
+    install.install(system, options, said.append)
+    assert database.read_text(encoding="utf-8") == "upgraded"
+    (copy,) = [file for file in database.parent.iterdir() if file != database]
+    assert copy.name == f"mycodo.db.before-{current(system)}" and copy.read_text(encoding="utf-8") == "as before"
+    assert f"The settings database was upgraded. As it was before: {copy.name}" in said
+    assert any(words[0] == "as:mycodo" and "--upgrade-database" in words for words in system.commands)
+    # Nothing to upgrade: nothing is copied, and nothing goes back when that release doesn't come up
+    needed = False
+    monkeypatch.setattr(install, "daemon_status", lambda socket: None)
+    with pytest.raises(AdminError, match="didn't answer"):
+        install.install(system, options, quiet)
+    assert database.read_text(encoding="utf-8") == "upgraded" and len(list(database.parent.iterdir())) == 2
+
+
+@linux
 def test_an_interrupted_build_leaves_nothing_behind(system, ready):
     options = install.Options(source=ready.source, uv=ready.uv, no_influxdb=True)
     install.install(system, options, quiet)

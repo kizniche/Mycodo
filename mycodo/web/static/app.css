@@ -194,3 +194,4 @@ table.api-fields td:nth-child(2) { width: 9.5rem; }
 .inline-field input { width: 5.5em; }
 .good-text { color: var(--good); }
 .checks { display: flex; flex-direction: column; gap: 4px; }
+.interlock { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; }
