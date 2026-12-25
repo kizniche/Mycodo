@@ -1313,3 +1313,148 @@ async def test_a_channel_that_starts_as_on_is_tried_until_it_is(daemon, devices,
     await daemon.start()
     await eventually(lambda: state_of(daemon, tank).state == "on" and daemon.status_of(tank.id).state == "running")
     assert asked == [0, 0, 0]
+
+
+async def restarted(daemon, devices, device, address):
+    """Save an option of the module, so the Output is started again."""
+    before = daemon._runners[device.id]
+    devices.update(device.id, options={"address": address})
+    await daemon.reload(device.id)
+    await eventually(lambda: daemon._runners[device.id] is not before)
+
+
+async def test_a_hold_stays_while_its_off_is_tried_through_a_restart(daemon, devices, valves, monkeypatch):
+    monkeypatch.setattr(outputs, "OFF_AGAIN", 0.05)
+    tank = add(devices)
+    await daemon.start()
+    await running(daemon, tank)
+    inlet = tank.channels[0]
+    await daemon.switch(inlet.id, "on")
+    real, stuck = valves.set, True
+
+    def sticks(self, channel, state=None, amount=None, duration=None):
+        if channel != 0 or not stuck:
+            real(self, channel, state, amount, duration)
+
+    monkeypatch.setattr(valves, "set", sticks)
+    await daemon.hold(inlet.id, "off", by="the user kyle")
+    assert state_of(daemon, tank).overdue
+    await restarted(daemon, devices, tank, "2")
+    stuck = False
+    await eventually(lambda: valves.hardware[0] is False)
+    assert (state_of(daemon, tank).hold, state_of(daemon, tank).hold_by) == ("off", "the user kyle")
+    with pytest.raises(Refused, match="is held off by the user kyle"):
+        await daemon.switch(inlet.id, "on")
+
+
+async def test_an_off_at_the_start_that_the_hardware_didnt_do_is_tried_again(daemon, devices, valves, monkeypatch):
+    monkeypatch.setattr(outputs, "OFF_AGAIN", 0.05)
+    tank = add(devices)
+    valves.hardware[0] = True
+    real, tries = valves.set, []
+
+    def sticks(self, channel, state=None, amount=None, duration=None):
+        if channel == 0:
+            tries.append(state)
+            if len(tries) < 4:
+                return
+        real(self, channel, state, amount, duration)
+
+    monkeypatch.setattr(valves, "set", sticks)
+    await daemon.start()
+    await eventually(lambda: len(tries) == 2)
+    status = daemon.status_of(tank.id)
+    assert status.state == "error" and "should be off and isn't" in status.message
+    await eventually(lambda: daemon.status_of(tank.id).state == "running")
+    assert tries == ["off"] * 4 and state_of(daemon, tank).by == "startup"
+
+
+async def test_a_look_that_says_its_off_ends_the_tries_and_is_recorded(daemon, devices, valves, monkeypatch):
+    monkeypatch.setattr(outputs, "OFF_AGAIN", 60.0)
+    tank = add(devices)
+    await daemon.start()
+    await running(daemon, tank)
+    runner = daemon._runners[tank.id]
+    valves.fail = ModuleError("The plug didn't answer")
+    try:
+        with pytest.raises(ModuleError):
+            await daemon.switch(tank.channels[0].id, "on")
+        assert state_of(daemon, tank).state == "unknown"
+        async with runner._turns.turn(0):
+            await runner._look(runner.channels[0])
+        known = state_of(daemon, tank)
+        assert (known.state, known.overdue, known.problem) == ("off", 0, "")
+        assert daemon.status_of(tank.id).state == "running"
+        assert await recorded(daemon, tank) == [0.0, -1.0, 0.0]
+        # Off again on one that's off: it isn't said to be on
+        with pytest.raises(ModuleError):
+            await daemon.switch(tank.channels[0].id, "off")
+        assert daemon.status_of(tank.id).message == "Inlet: couldn't be switched off: The plug didn't answer"
+    finally:
+        valves.fail = None
+
+
+async def test_what_should_be_off_goes_off_however_often_the_new_start_fails(
+    daemon, devices, valves, monkeypatch, caplog
+):
+    monkeypatch.setattr(outputs, "OFF_AGAIN", 0.05)
+    tank = add(devices, settings={0: {"startup": "on"}, 1: {"startup": "off"}})
+    await daemon.start()
+    await running(daemon, tank)
+    inlet, drain, dimmer = tank.channels
+    await daemon.switch(drain.id, "on")
+    # Its time is over while the device can't be reached
+    await daemon.switch(dimmer.id, amount=40, duration=0.3)
+    await daemon.switch(inlet.id, "on", duration=0.1)
+    valves.fail = ModuleError("The relay board doesn't answer")
+    during = []
+    teardown = valves.teardown
+
+    def slow_teardown(self):
+        during.append(len(valves.calls))
+        time.sleep(0.1)
+        teardown(self)
+
+    monkeypatch.setattr(valves, "teardown", slow_teardown)
+    try:
+        await eventually(lambda: state_of(daemon, tank).overdue)
+        before = daemon._runners[tank.id]
+        devices.update(tank.id, options={"address": "2"})
+        await daemon.reload(tank.id)
+        runner = daemon._runners[tank.id]
+        assert runner is not before
+        runner._retry_interval = 0.2
+        await eventually(lambda: runner.status.errors >= 2)
+        # Started again once more while it can't be reached: still known
+        devices.update(tank.id, options={"address": "3"})
+        await daemon.reload(tank.id)
+        runner = daemon._runners[tank.id]
+        runner._retry_interval = 0.2
+        await eventually(lambda: runner.status.errors >= 1)
+    finally:
+        valves.fail = None
+    await eventually(lambda: daemon.status_of(tank.id).state == "running")
+    await eventually(lambda: valves.hardware[0] is False and not valves.hardware[2])
+    # What was to stay on is on
+    assert state_of(daemon, tank).state == "off" and state_of(daemon, tank, 1).state == "on"
+    assert "still busy with its last call" not in caplog.text
+
+
+async def test_a_hold_released_while_the_output_cant_start_stays_released(daemon, devices, valves):
+    tank = add(devices)
+    await daemon.start()
+    await running(daemon, tank)
+    inlet = tank.channels[0]
+    await daemon.hold(inlet.id, "off", by="the user kyle")
+    valves.fail = ModuleError("The relay board doesn't answer")
+    try:
+        await restarted(daemon, devices, tank, "2")
+        runner = daemon._runners[tank.id]
+        runner._retry_interval = 0.1
+        await eventually(lambda: runner.status.errors >= 1)
+        await daemon.hold(inlet.id, None, by="the user kyle")
+    finally:
+        valves.fail = None
+    await eventually(lambda: daemon.status_of(tank.id).state == "running")
+    assert state_of(daemon, tank).hold is None
+    await daemon.switch(inlet.id, "on")
