@@ -321,6 +321,8 @@ class OutputRunner(Runner):
                 )
                 self._resume = resume = Resume(due, resume.stopped_at)
         for channel in self.channels.values():
+            # Nothing of a start that failed
+            channel.hold, channel.hold_by = None, ""
             was = resume.channels.get(channel.number) if resume is not None else None
             if was is not None and was.on is not None:
                 await self._carry_on(channel, was)

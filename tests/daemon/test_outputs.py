@@ -1458,3 +1458,30 @@ async def test_a_hold_released_while_the_output_cant_start_stays_released(daemon
     await eventually(lambda: daemon.status_of(tank.id).state == "running")
     assert state_of(daemon, tank).hold is None
     await daemon.switch(inlet.id, "on")
+
+
+async def test_a_hold_on_isnt_left_over_from_a_start_that_failed(daemon, devices, valves, monkeypatch):
+    tank = add(devices)
+    await daemon.start()
+    await running(daemon, tank)
+    inlet, drain, _ = tank.channels
+    await daemon.hold(inlet.id, "on", by="the user kyle")
+    await daemon.switch(drain.id, "on")
+    real, failing = valves.set, True
+
+    def second_fails(self, channel, state=None, amount=None, duration=None):
+        if channel == 1 and failing:
+            raise ModuleError("The relay board doesn't answer")
+        real(self, channel, state, amount, duration)
+
+    monkeypatch.setattr(valves, "set", second_fails)
+    await restarted(daemon, devices, tank, "2")
+    runner = daemon._runners[tank.id]
+    runner._retry_interval = 0.1
+    await eventually(lambda: runner.status.errors >= 1)
+    # The next try is too late to carry on as it was
+    monkeypatch.setattr(outputs, "RESUME_WITHIN", 0.0)
+    failing = False
+    await eventually(lambda: daemon.status_of(tank.id).state == "running")
+    assert (state_of(daemon, tank).state, state_of(daemon, tank).hold) == ("off", None)
+    await daemon.switch(inlet.id, "on")
