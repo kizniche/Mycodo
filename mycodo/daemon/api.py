@@ -129,7 +129,7 @@ def create_app(daemon: Daemon) -> Starlette:
             return asked
         path = asked.get("path")
         try:
-            found = await run_in_threadpool(
+            found, users = await run_in_threadpool(
                 daemon.bus_answers, request.path_params["bus"], path if isinstance(path, str) else None
             )
         except ModuleError as error:
@@ -140,6 +140,7 @@ def create_app(daemon: Daemon) -> Starlette:
                 "found": [f"0x{address:02x}" for address in found.found],
                 "drivers": {f"0x{address:02x}": name for address, name in sorted(found.drivers.items())},
                 "unasked": [f"0x{address:02x}" for address in found.unasked],
+                "in_use": {f"0x{address:02x}": ids for address, ids in sorted(users.items())},
                 "held_low": found.held_low,
             }
         )

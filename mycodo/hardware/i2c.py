@@ -14,7 +14,7 @@ import errno
 import os
 import re
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -261,28 +261,32 @@ class Answers:
     drivers: dict[int, str]
     # Addresses this bus's adapter can't ask safely
     unasked: tuple[int, ...] = ()
+    # Addresses that weren't asked because something of Mycodo's is using them
+    in_use: tuple[int, ...] = ()
     # Every address answers, also those that are read: nothing does, and the data line is held low
     held_low: bool = False
 
 
-def ask(system: Buses, bus: int, path: str | None = None) -> Answers:
+def ask(system: Buses, bus: int, path: str | None = None, in_use: Iterable[tuple[int, int]] = ()) -> Answers:
     """Ask every address of a bus whether anything is there, as i2cdetect does: with its address and
     nothing after it, or by reading a byte where memory chips are, which a write could change.
 
     :param path: what the bus is, as an option holds it, so it's found under another number
+    :param in_use: the bus and address of what's being read now. Those aren't asked: many sensors measure
+        between a command and a read, and lose the measurement when their address is sent in between.
     """
     number = system.locate(bus, path)
+    busy = {address for on, address in in_use if on == number}
     drivers = {}
     for entry in (system.sys / "bus/i2c/devices").glob(f"{number}-*"):
         with contextlib.suppress(OSError, ValueError):
             drivers[int(entry.name.split("-")[1], 16)] = os.path.basename(os.readlink(entry / "driver"))
+    asked = [address for address in ADDRESSES if address not in drivers and address not in busy]
     found, unasked = [], []
     with system.lock(number):
         opened = system.open(number)
         try:
-            for address in ADDRESSES:
-                if address in drivers:
-                    continue
+            for address in asked:
                 try:
                     opened.transfer(address, b"", 1 if address in READ_TO_ASK else 0)
                 except OSError as error:
@@ -299,14 +303,14 @@ def ask(system: Buses, bus: int, path: str | None = None) -> Answers:
         finally:
             with contextlib.suppress(OSError):
                 opened.close()
-    by_address = [address for address in ADDRESSES if address not in READ_TO_ASK and address not in drivers]
-    held_low = len(found) + len(drivers) >= len(ADDRESSES)
+    by_address = [address for address in asked if address not in READ_TO_ASK]
+    held_low = found == asked
     if not held_low and set(by_address) <= set(found):
         # An adapter that says yes to every address sent alone (the Raspberry Pi's HDMI ports' do) and
         # not to every read: its yes says nothing
         found = [address for address in found if address in READ_TO_ASK]
         unasked = sorted({*unasked, *by_address})
-    return Answers(number, tuple(found), drivers, tuple(unasked), held_low)
+    return Answers(number, tuple(found), drivers, tuple(unasked), tuple(sorted(busy)), held_low)
 
 
 class Device:

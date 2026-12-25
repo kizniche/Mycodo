@@ -1,19 +1,24 @@
 """A running module's buses: named by its options, followed when a bus changes its number, and given up at the end."""
 
 import asyncio
+import errno
 import logging
 import sys
 
+import httpx
 import pytest
 
+from mycodo.daemon.api import create_app
 from mycodo.daemon.context import DeviceContext
 from mycodo.daemon.runner import InputRunner
 from mycodo.hardware.i2c import identity
 from mycodo.measurements import MeasurementWriter
 from mycodo.module import I2CError, ModuleError
 from mycodo.services import DeviceService
+from mycodo.web.daemon import DaemonClient
 
 from ..hardware.test_i2c import a_system, make_system
+from ..helpers import eventually
 
 pytestmark = pytest.mark.anyio
 linux = pytest.mark.skipif(sys.platform == "win32", reason="The system's buses are links in /sys")
@@ -257,3 +262,44 @@ async def test_a_bus_that_is_gone_or_is_another_one_now_is_said(start):
     saved = runner.service.update(runner.device.id, options={"i2c": {"bus": 11, "address": "0x48"}})
     assert saved.options["i2c"]["path"] == "platform/300000002.i2c"
     assert await start(saved).measure_now() == {0: 21.5}
+
+
+class OneBus:
+    """A bus with a thermometer at 0x48 and something else at 0x76. ``there`` is what answers."""
+
+    def __init__(self):
+        self.there, self.asked = {0x48, 0x76}, []
+
+    def transfer(self, address, write, read):
+        if not write:
+            self.asked.append(address)
+        if address not in self.there:
+            raise OSError(errno.ENXIO, "No such device or address")
+        return bytes(read)
+
+    def close(self):
+        pass
+
+
+async def test_a_sensor_thats_being_read_isnt_asked_whether_its_there(daemon, devices, tmp_path):
+    wired = OneBus()
+    daemon.buses.sys, daemon.buses.open = tmp_path / "sys", lambda bus: wired
+    added = devices.add("input", "thermometer", options={"i2c": {"bus": 1, "address": "0x48"}})
+    device = devices.update(added.id, enabled=True, period=0.1)
+    await daemon.start()
+    line = DaemonClient(tmp_path / "unused.sock")
+    line._client = httpx.AsyncClient(transport=httpx.ASGITransport(create_app(daemon)), base_url="http://daemon")
+    await eventually(lambda: daemon.status_of(device.id) and daemon.status_of(device.id).state == "running")
+    # Reading: a sensor may be measuring between its command and its read, and isn't disturbed
+    said = await line.bus(1)
+    assert (said["bus"], said["found"], said["in_use"]) == (1, ["0x76"], {"0x48": [device.id]})
+    assert 0x48 not in wired.asked
+    # On another bus nothing of ours is in the way
+    assert (await line.bus(2))["in_use"] == {}
+    # In error: whether it answers is what one wants to know, and there's no read to disturb
+    wired.there = {0x76}
+    await eventually(lambda: daemon.status_of(device.id).state == "error")
+    wired.asked.clear()
+    said = await line.bus(1)
+    assert (said["found"], said["in_use"]) == (["0x76"], {}) and 0x48 in wired.asked
+    await line._client.aclose()

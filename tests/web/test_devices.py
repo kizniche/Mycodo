@@ -100,7 +100,7 @@ class Daemon:
         self.asked = (bus, path)
         if isinstance(self.answers, Exception):
             raise self.answers
-        return {"bus": bus, "found": [], "drivers": {}, "unasked": [], "held_low": False} | self.answers
+        return {"bus": bus, "found": [], "drivers": {}, "unasked": [], "in_use": {}, "held_low": False} | self.answers
 
     # An Output's channels: ``channel_states`` is what the daemon says each is at, by channel ID.
     # ``switched`` and ``held`` are what was asked; ``refuse`` is what the next one is refused with.

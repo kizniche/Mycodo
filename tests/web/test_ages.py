@@ -71,6 +71,12 @@ def test_what_answers_on_the_bus_is_shown(client, daemon, gauge):
     text = asked(client, gauge).text
     assert "Something answers at 0x48 on bus 1." in text and "this device" in text
     assert "<code>0x76</code>" in text and "rtc-ds1307" in text
+    # One that's being read isn't asked, and is known to answer
+    daemon.answers = {"found": ["0x76"], "in_use": {"0x48": [gauge.id]}}
+    text = asked(client, gauge).text
+    assert "0x48 on bus 1 is being read, and answers." in text and "Nothing answers at" not in text
+    assert "<code>0x48</code>: this device" in text and text.index("0x48</code>") < text.index("0x76</code>")
+    daemon.answers = {"found": ["0x48", "0x76"], "drivers": {"0x68": "rtc-ds1307"}}
     # What's chosen in the form is asked about, saved or not
     text = asked(client, gauge, bus="3", address="0x49").text
     assert daemon.asked[0] == 3 and "Nothing answers at 0x49 on bus 3." in text and "this device" not in text

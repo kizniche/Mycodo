@@ -120,6 +120,10 @@ class Runner:
         """True while a call of the module that ran in a thread hasn't returned."""
         return self._thread is not None and not self._thread.done()
 
+    def reading(self) -> list[tuple[int, int]]:
+        """The I2C buses and addresses the device is using, while it's running as it should."""
+        return self._context.bus.addresses() if self.status.state == RUNNING else []
+
     async def stop(self) -> bool:
         """Stop the device: let a call that's running finish, then let the module release its hardware.
 

@@ -468,10 +468,21 @@ class Daemon:
         found = {measurement_id: self.writer.latest(measurement_id) for measurement_id in measurement_ids}
         return {measurement_id: point for measurement_id, point in found.items() if point is not None}
 
-    def bus_answers(self, bus: int, path: str | None = None) -> Answers:
-        """What answers on an I2C bus, asked between the transfers of the devices on it. Waits for the
-        bus: not on the loop. Raises ModuleError saying what's in the way."""
-        return ask(self.buses, bus, path)
+    def bus_answers(self, bus: int, path: str | None = None) -> tuple[Answers, dict[int, list[str]]]:
+        """What answers on an I2C bus, and the IDs of Mycodo's devices that are reading an address of it
+        now, which isn't asked. One in error is: whether it answers is what one wants to know then.
+        Waits for the bus: not on the loop. Raises ModuleError saying what's in the way."""
+        reading = [
+            (on, address, device_id)
+            for device_id, runner in list(self._runners.items())
+            for on, address in runner.reading()
+        ]
+        found = ask(self.buses, bus, path, [(on, address) for on, address, _ in reading])
+        users: dict[int, list[str]] = {}
+        for on, address, device_id in reading:
+            if on == found.bus:
+                users.setdefault(address, []).append(device_id)
+        return found, users
 
     def subscribe(self) -> "asyncio.Queue[Event | None]":
         """A queue that gets every event from now on, and None when the stream ends. Give it back to unsubscribe()."""

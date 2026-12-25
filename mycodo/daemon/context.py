@@ -132,6 +132,10 @@ class DeviceBus:
         self._devices[key].find()
         return self._devices[key]
 
+    def addresses(self) -> list[tuple[int, int]]:
+        """The I2C buses and addresses the module has asked for. From any thread."""
+        return [(device.bus, device.address) for device in list(self._devices.values())]
+
     def output_pin(self, option: Any = None, active_low: bool = False, on: bool | None = None) -> OutputPin:
         pin = self._system_pins().output(self._pin_name(option), self._owner, active_low=active_low, on=on)
         self._held.append(pin)

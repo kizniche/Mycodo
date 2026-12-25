@@ -412,6 +412,16 @@ def test_a_bus_is_asked_for_what_answers(tmp_path):
     assert {how for how in asked.values()} == {(b"", 0), (b"", 1)}
 
 
+def test_what_is_being_read_isnt_asked(tmp_path):
+    system = Buses(sys=tmp_path / "sys", dev=tmp_path / "dev")
+    wired = Wired(0x40, 0x51)
+    system.open = lambda bus: wired
+    # The other is on another bus, where it's in nobody's way
+    answers = ask(system, 3, in_use=[(3, 0x40), (1, 0x51)])
+    assert (answers.found, answers.in_use) == ((0x51,), (0x40,))
+    assert 0x40 not in {address for address, _, _ in wired.transfers}
+
+
 def test_what_an_adapter_cant_ask_isnt_said_to_be_missing(tmp_path):
     system = Buses(sys=tmp_path / "sys", dev=tmp_path / "dev")
     system.open = lambda bus: Wired(0x40, 0x50, no_write=True)
