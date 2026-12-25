@@ -67,6 +67,11 @@ class Option(TypedDict, total=False):
     addresses: list[str]
     # For a gpio_pin: "pwm" to offer the pins PWM is set up for first
     can: str
+    # For a channel, in a Function: it controls the one that's chosen for as long as it's active. It's off
+    # while the Function doesn't ask for it.
+    controls: bool
+    # In a Function: a new value is taken up as it runs, without starting it again (a setpoint)
+    live: bool
     options: list["Option"]
     min_items: int
     max_items: int
@@ -129,6 +134,12 @@ class FunctionModule(_Module, total=False):
     measurements: list[Measurement]
     # True for a Function that runs Actions
     actions: bool
+    # True to run it whenever a measurement or a channel in its options has a new value, and not every
+    # period unless one is declared. Not for the channels it controls itself.
+    on_change: bool
+    # For a Function that goes by the time of day: the id of its boolean option "wait until the clock is
+    # right". While that's true it isn't run before then. It's run again when the clock is set.
+    clock: str
 
 
 class ActionModule(_Module, total=False):

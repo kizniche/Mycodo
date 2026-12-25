@@ -14,7 +14,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Final
 
-from sqlalchemy import Select, func, or_, select, update
+from sqlalchemy import Select, delete, func, or_, select, update
 from sqlalchemy.orm import Session, object_session
 
 from mycodo.db import (
@@ -23,6 +23,7 @@ from mycodo.db import (
     Device,
     DeviceGroup,
     DeviceKind,
+    DeviceState,
     Interlock,
     LogLevel,
     Measurement,
@@ -34,7 +35,7 @@ from mycodo.db.base import new_id, utcnow
 from mycodo.hardware.i2c import SYS
 from mycodo.hardware.i2c import buses as i2c_buses
 from mycodo.hardware.i2c import identity as bus_identity
-from mycodo.module import Function, ModuleError
+from mycodo.module import ModuleError
 from mycodo.registry import InvalidOptions, LoadedModule, Registry, UnknownModule
 from mycodo.registry import options as option_tools
 from mycodo.units import UnitError, Units
@@ -181,6 +182,8 @@ NAME_MAX = 100
 # A channel's settings that are Mycodo's own, the same for every output: kept in the channel's
 # options under this key, beside the ones its module declares
 CHANNEL_SETTINGS: Final = "mycodo"
+# What a Function was in the middle of is saved with this before its name: it ends when it's deactivated
+RUN_KEY: Final = "run:"
 # A channel's default state is what it's at when Mycodo starts, and whenever no Function controls it.
 # The other is what it's set to when its device stops. A PWM channel can have a duty cycle for either.
 # "keep" leaves it as it is when it stops. There's no "as it was" at the start: how long the system
@@ -387,6 +390,13 @@ class DeviceService:
             if not isinstance(enabled, _Unset | bool):
                 raise ServiceError("A device is active or not: enabled is true or false")
             activating = enabled is True and not device.enabled
+            if enabled is False and device.enabled and device.kind == DeviceKind.FUNCTION:
+                # It begins anew when it's activated again
+                session.execute(
+                    delete(DeviceState).where(
+                        DeviceState.device_id == device.id, DeviceState.key.startswith(RUN_KEY, autoescape=True)
+                    )
+                )
             if not isinstance(enabled, _Unset):
                 device.enabled = enabled
             # Checked when it's activated and when an active device's options change. Renaming an
@@ -1305,7 +1315,7 @@ def _default_period(module: LoadedModule) -> float | None:
         return max(float(declared), PERIOD_MIN)
     if module.kind == DeviceKind.INPUT and not module.declaration.get("listens", False):
         return 15.0
-    if module.kind == DeviceKind.FUNCTION and getattr(module.cls, "run", None) is not Function.run:
+    if module.kind == DeviceKind.FUNCTION and not module.declaration.get("on_change", False):
         return 60.0
     return None
 

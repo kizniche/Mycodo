@@ -16,6 +16,7 @@ Channels that are never on together are the daemon's to check: it knows every de
 """
 
 import asyncio
+import contextlib
 import inspect
 import logging
 import math
@@ -304,6 +305,10 @@ class OutputRunner(Runner):
 
     def _tasks(self) -> set[asyncio.Task[Any]]:
         return super()._tasks() | set(self._timed)
+
+    def _turn_for_a_command(self) -> contextlib.AbstractAsyncContextManager[Any]:
+        # With nothing being switched meanwhile
+        return self._turns.turn()
 
     def start(self) -> None:
         """Set the module up and each channel to what it starts as, in the background. Returns at once."""

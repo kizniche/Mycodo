@@ -279,7 +279,7 @@ async def test_sleep_returns_at_once_when_the_device_is_stopping(make):
     started = asyncio.get_running_loop().time()
     await asyncio.to_thread(context.sleep, 30)
     assert context.stopping is True and asyncio.get_running_loop().time() - started < 5
-    with pytest.raises(ModuleError, match="outputs isn't available"):
+    with pytest.raises(ModuleError, match="nothing to switch outputs with"):
         context.outputs.set("x", "on")
 
 

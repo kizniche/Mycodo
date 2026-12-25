@@ -22,6 +22,7 @@ from mycodo.daemon.outputs import Refused
 from mycodo.daemon.runner import reason
 from mycodo.measurements.types import check_id
 from mycodo.module import ModuleError
+from mycodo.registry import InvalidOptions
 
 # Seconds between comment lines on an idle event stream, which keep the connection open
 KEEPALIVE = 15.0
@@ -56,6 +57,36 @@ def create_app(daemon: Daemon) -> Starlette:
         except Exception as error:
             return _error(502, reason(error))
         return JSONResponse({"values": {str(channel): value for channel, value in values.items()}})
+
+    async def command(request: Request) -> Response:
+        """Run one of the commands a device's module declares."""
+        asked = await _asked(request)
+        if isinstance(asked, Response):
+            return asked
+        fields = asked.get("fields")
+        try:
+            said = await daemon.command(
+                request.path_params["device_id"],
+                str(asked.get("command", "")),
+                fields if isinstance(fields, dict) else {},
+                by=str(asked.get("by", ""))[:200],
+            )
+        except LookupError as error:
+            return _error(404, str(error))
+        except InvalidOptions as error:
+            return JSONResponse({"error": "Some fields aren't right", "errors": dict(error.errors)}, status_code=400)
+        except Exception as error:
+            return _error(502, reason(error))
+        return JSONResponse({"said": said})
+
+    async def clock(request: Request) -> Response:
+        """Whether the system's clock is right. Asked with POST, a user says that it is."""
+        if request.method == "POST":
+            asked = await _asked(request)
+            if isinstance(asked, Response):
+                return asked
+            await daemon.clock_is_right(by=str(asked.get("by", ""))[:200])
+        return JSONResponse({"right": daemon.clock.right})
 
     async def latest(request: Request) -> Response:
         try:
@@ -179,6 +210,8 @@ def create_app(daemon: Daemon) -> Starlette:
             Route("/devices/{device_id}/log", log),
             Route("/devices/{device_id}/reload", reload, methods=["POST"]),
             Route("/devices/{device_id}/measure", measure, methods=["POST"]),
+            Route("/devices/{device_id}/command", command, methods=["POST"]),
+            Route("/clock", clock, methods=["GET", "POST"]),
             Route("/measurements/latest", latest),
             Route("/pins", pins),
             Route("/i2c/{bus:int}/ask", bus, methods=["POST"]),

@@ -21,7 +21,19 @@ from typing import Any
 
 from mycodo.daemon import outputs
 from mycodo.daemon.context import SavedState
-from mycodo.daemon.demand import ASKED, DEFAULT, HAND, KEEP_OFF, LIMIT, OVERRIDE, WAITING, Decision, Demand, Want
+from mycodo.daemon.demand import (
+    ASKED,
+    DEFAULT,
+    HAND,
+    KEEP_OFF,
+    LIMIT,
+    OVERRIDE,
+    WAITING,
+    Decision,
+    Demand,
+    Override,
+    Want,
+)
 from mycodo.daemon.demand import OFF as WANT_OFF
 from mycodo.daemon.outputs import (
     LONGEST,
@@ -92,6 +104,9 @@ class _Share:
     # What was last published of it
     published: Any = None
     state: SavedState | None = None
+    # An override to off that was brought back for a time, while it wasn't known what time it is: when
+    # that's over is worked out once the clock is right
+    unclear: Override | None = None
 
 
 class Sharing:
@@ -99,12 +114,14 @@ class Sharing:
         self,
         find: Callable[[str], tuple[OutputRunner, int] | None],
         publish: Callable[[ChannelState], None],
+        clock_is_right: Callable[[], bool] = lambda: True,
     ) -> None:
         """
         :param find: the running Output that has a channel, and the channel's number there
         :param publish: tells the pages that something of a channel changed
+        :param clock_is_right: whether the system's clock says what time it is
         """
-        self._find, self._publish = find, publish
+        self._find, self._publish, self._clock_is_right = find, publish, clock_is_right
         self._shares: dict[str, _Share] = {}
         self._stopped = False
 
@@ -175,16 +192,44 @@ class Sharing:
             kept = state.get(OVERRIDE_KEY + share.channel_id)
             if not isinstance(kept, dict) or share.demand.override is not None:
                 continue
-            lasts = kept.get("lasts")
-            if isinstance(lasts, int | float):
-                # The clock can have been set back meanwhile, or not be right yet: then it's kept for
-                # longer, and never for longer than it was given
-                gone = (datetime.now(UTC) - datetime.fromisoformat(str(kept["at"]))).total_seconds()
-                lasts = min(float(lasts), float(lasts) - gone)
-                if lasts <= 0:
+            by, lasts = str(kept.get("by", "")), _left_of(kept)
+            if lasts is not None and not self._clock_is_right():
+                # How long that was ago isn't known: it stays off until it is
+                share.demand.take_over(WANT_OFF, by, _now(), None)
+                share.unclear = share.demand.override
+                continue
+            if lasts is not None and lasts <= 0:
+                self._forget_ended(share)
+                continue
+            share.demand.take_over(WANT_OFF, by, _now(), lasts)
+
+    def clock_was_set(self) -> None:
+        """The clock is right now, or jumped: overrides that were brought back get their end, and the
+        others are saved with the time as it is now."""
+        if not self._clock_is_right():
+            return
+        for share in self._shares.values():
+            override, unclear = share.demand.override, share.unclear
+            share.unclear = None
+            if override is None or override.want.on or share.state is None:
+                continue
+            if override is unclear:
+                kept = share.state.get(OVERRIDE_KEY + share.channel_id)
+                lasts = _left_of(kept) if isinstance(kept, dict) else None
+                if lasts is not None and lasts <= 0:
+                    share.demand.give_back()
                     self._forget_ended(share)
-                    continue
-            share.demand.take_over(WANT_OFF, str(kept.get("by", "")), _now(), lasts)
+                elif lasts is not None:
+                    share.demand.take_over(WANT_OFF, override.by, _now(), lasts)
+            if share.demand.override is not None and share.demand.override.ends is not None:
+                self._keep_saved(share)
+            self._look_at(share)
+
+    def _keep_saved(self, share: _Share) -> None:
+        """Save an override again. What goes wrong with that is a line in the log."""
+        saving = self._save(share)
+        if saving is not None and share.state is not None:
+            saving.add_done_callback(share.state.written)
 
     def starts_off(self, channel_id: str, held_on: bool = False) -> str | None:
         """For an Output that starts: what says that a channel is off now, whatever it was at or is set
@@ -288,10 +333,72 @@ class Sharing:
         if amount is not None and not 0 <= amount <= 100:
             raise ValueError("A duty cycle is from 0 to 100")
         if share.type == "pwm" and on and amount is None:
-            found = self._find(channel_id)
-            amount = found[0].channels[found[1]].last_amount if found is not None else 100.0
+            amount = self.last_amount(channel_id)
         share.demand.ask(function, name, Want(on, amount if share.type == "pwm" and on else None), _now(), lasts, holds)
         self._look_at(share)
+
+    def is_shared(self, channel_id: str) -> bool:
+        """Whether a channel is one that can be asked for: on or off, or a duty cycle, not an amount."""
+        return channel_id in self._shares
+
+    def last_amount(self, channel_id: str) -> float:
+        """The duty cycle that "on" alone means."""
+        found = self._find(channel_id)
+        return found[0].channels[found[1]].last_amount if found is not None else 100.0
+
+    def type_of(self, channel_id: str) -> tuple[str, str]:
+        """A channel's type, and what it's called."""
+        share = self._share(channel_id)
+        return share.type, share.label
+
+    def asked(self, channel_id: str, function: str) -> bool | None:
+        """Whether a Function asks for a channel to be on now, or off. None when it doesn't ask."""
+        want = self._share(channel_id).demand.asked(function, _now())
+        return want.on if want is not None else None
+
+    def controls_only(self, function: str, channel_ids: Iterable[str]) -> None:
+        """A Function that's started again with other settings controls these channels and no others."""
+        these = set(channel_ids)
+        for share in self._shares.values():
+            if share.channel_id not in these:
+                share.demand.uncontrol(function)
+
+    def settle(self, function: str, asked: Iterable[str], kept_off: Iterable[str]) -> None:
+        """A Function that was started again knows what it wants: what it asked for before and didn't now
+        is over."""
+        asks, keeps = set(asked), set(kept_off)
+        for share in self._shares.values():
+            if share.channel_id not in asks:
+                share.demand.withdraw(function)
+            if share.channel_id not in keeps:
+                share.demand.free(function)
+            self._look_at(share)
+
+    def rename(self, function: str, name: str) -> None:
+        for share in self._shares.values():
+            share.demand.rename(function, name)
+            self._look_at(share)
+
+    async def answer(self, channel_id: str, function: str, keep_off: bool = False) -> tuple[bool | None, str]:
+        """Wait until what a Function asks of a channel is done, or it's known why it isn't. Returns
+        True and nothing; False and what's in the way for now; or None and what went wrong.
+
+        :param keep_off: for one that keeps it off, whatever it asks for besides
+        """
+        share = self._share(channel_id)
+        await self._done(share)
+        now = _now()
+        want, decision = share.demand.asked(function, now), share.demand.decide(now)
+        if keep_off:
+            want = WANT_OFF
+        if want is not None and (
+            decision.want.on != want.on or (decision.source == OVERRIDE and decision.want.amount != want.amount)
+        ):
+            return False, _in_the_way(share, decision)
+        if share.failed:
+            found = self._find(channel_id)
+            return None, (found[0].channels[found[1]].problem if found is not None else "") or share.waiting
+        return not share.waiting, share.waiting
 
     def withdraw(self, channel_id: str, function: str) -> None:
         share = self._share(channel_id)
@@ -590,6 +697,28 @@ class Sharing:
             "held_back": demand.held_back(now),
             "rests_until": _shown_time(rest, now) if rest is not None else None,
         }
+
+
+def _in_the_way(share: _Share, decision: Decision) -> str:
+    """Why a channel isn't at what a Function asks for, though nothing is wrong with it."""
+    names = " and ".join(decision.by)
+    if decision.source == KEEP_OFF:
+        return f"{share.label} is kept off by {names}"
+    if decision.source == LIMIT:
+        return f"{share.label} is off since its longest time on was over"
+    if decision.source == OVERRIDE:
+        return f"{share.label} is overridden by {names or 'a user'}"
+    return f"{share.label} is {ON if decision.want.on else OFF}: that's what {names or 'something else'} asks for"
+
+
+def _left_of(kept: dict[str, Any]) -> float | None:
+    """The seconds that are left of an override that was saved, or None for one without an end. When the
+    clock was set back meanwhile it's kept for longer, and never for longer than it was given."""
+    lasts = kept.get("lasts")
+    if not isinstance(lasts, int | float):
+        return None
+    gone = (datetime.now(UTC) - datetime.fromisoformat(str(kept["at"]))).total_seconds()
+    return min(float(lasts), float(lasts) - gone)
 
 
 def _now() -> float:

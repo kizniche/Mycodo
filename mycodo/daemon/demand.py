@@ -183,6 +183,25 @@ class Demand:
         if ask is not None and (ask.ends is None or ask.ends > at):
             self._asks[function] = replace(ask, ends=at)
 
+    def uncontrol(self, function: str) -> None:
+        """A Function doesn't control the channel any more: another one was chosen in its options. What
+        it asked for stays, until it's withdrawn or lapses."""
+        self._controllers.pop(function, None)
+
+    def rename(self, function: str, name: str) -> None:
+        """A Function has another name."""
+        if function in self._controllers:
+            self._controllers[function] = (name, self._controllers[function][1])
+        if function in self._asks:
+            self._asks[function] = replace(self._asks[function], name=name)
+        if function in self._keep_off:
+            self._keep_off[function] = (name, self._keep_off[function][1])
+
+    def asked(self, function: str, now: float) -> Want | None:
+        """What a Function asks for now."""
+        ask = self._asks.get(function)
+        return ask.want if ask is not None and ask.live(now) else None
+
     def keep_off(self, function: str, name: str, why: str) -> None:
         """Keep the channel off whoever asks, until ``free()``."""
         self._keep_off[function] = (name, why)

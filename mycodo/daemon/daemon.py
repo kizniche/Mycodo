@@ -8,7 +8,8 @@ listens what's happening: new values, and devices starting, failing and stopping
 import asyncio
 import contextlib
 import logging
-from collections.abc import Callable, Iterable
+import time
+from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
@@ -19,8 +20,10 @@ from weakref import WeakValueDictionary
 from mycodo import __version__
 from mycodo.boards import BoardError, choose
 from mycodo.config import Config
+from mycodo.daemon.clock import Clock
 from mycodo.daemon.context import DeviceContext, DeviceOutputs, SavedState
 from mycodo.daemon.devicelog import DEVICE_LOGGER, DeviceLog, Line
+from mycodo.daemon.functions import CARRY_ON_FOR, FunctionOutputs, FunctionRunner
 from mycodo.daemon.outputs import OFF, ON, UNKNOWN, ChannelState, OutputRunner, Refused, Resume, check_duration
 from mycodo.daemon.runner import ERROR, RUNNING, STOP_TIMEOUT, STOPPED, InputRunner, Runner, Status, in_words, reason
 from mycodo.daemon.sharing import Sharing
@@ -30,7 +33,7 @@ from mycodo.hardware.i2c import Answers, Buses, ask
 from mycodo.measurements import InfluxDBStore, MeasurementStore, MeasurementWriter, Point
 from mycodo.registry import Registry
 from mycodo.services import DeviceInfo, DeviceService, NotFound
-from mycodo.services.devices import STATE_MEASUREMENTS
+from mycodo.services.devices import RUN_KEY, STATE_MEASUREMENTS
 from mycodo.units import load_units
 
 logger = logging.getLogger(__name__)
@@ -40,6 +43,12 @@ EVENT_BACKLOG = 1000
 # Seconds between the daemon's own looks at the database for changes it wasn't told about
 CHECK_INTERVAL = 60.0
 _LAG_INTERVAL = 1.0
+# Seconds the system's clock has to jump for what goes by the time of day to be worked out again
+CLOCK_JUMP = 2.0
+# Seconds between looks at whether the clock is right, until it is, and between the notes of a right time
+CLOCK_INTERVAL, CLOCK_SAVED_EVERY = 5.0, 600.0
+# Devices are started in this order: what a Function uses is there when it runs
+_ORDER = (DeviceKind.OUTPUT, DeviceKind.INPUT, DeviceKind.FUNCTION)
 # Seconds between the daemon's notes that it's running: how exactly it's known, after it ended
 # without stopping, when its outputs were last under its control
 RUNNING_FILE_INTERVAL = 30.0
@@ -77,8 +86,10 @@ class Daemon:
         stop_timeout: float = STOP_TIMEOUT,
         pins: Pins | None = None,
         running_file: Path | None = None,
+        clock: Clock | None = None,
     ) -> None:
         """
+        :param clock: whether the system's clock is right. None: the system is asked
         :param write_interval: seconds between writes to the store
         :param check_interval: seconds between looks at the database for changes the daemon wasn't told about
         :param stop_timeout: seconds a device being stopped is waited for
@@ -131,7 +142,8 @@ class Daemon:
         # Outputs that were stopped while the daemon runs: their channels are at what they were left at
         self._left: dict[str, OutputRunner] = {}
         # What each Output's channels should be at, from all that want something of them
-        self.sharing = Sharing(self._running_channel, self._publish_channel)
+        self.clock = clock if clock is not None else Clock()
+        self.sharing = Sharing(self._running_channel, self._publish_channel, lambda: self.clock.right)
         self._stopped = False
         self._streams_ended = False
         # Each device's newest log lines, for its page
@@ -163,6 +175,7 @@ class Daemon:
             pending_file=config.pending_measurements,
             pins=Pins(board),
             running_file=config.data_dir / "running",
+            clock=Clock(config.data_dir / "clock"),
         )
 
     def pin_states(self) -> dict[str, Any]:
@@ -248,11 +261,14 @@ class Daemon:
         await self._mark_outputs_not_known(listed)
         await self._read_partners()
         self._tasks.append(asyncio.create_task(self._say_its_running(), name="running-file"))
+        await asyncio.to_thread(self.clock.look)
+        self._tasks.append(asyncio.create_task(self._watch_the_clock(), name="clock"))
         for device in listed:
             self._know(device)
-            # An Action is run by its Function or Input, not on its own
-            if device.enabled and device.kind != DeviceKind.ACTION:
-                await self._start(device)
+        # An Action is run by its Function or Input, not on its own
+        active = [device for device in listed if device.enabled and device.kind != DeviceKind.ACTION]
+        for device in sorted(active, key=lambda one: _ORDER.index(DeviceKind(one.kind))):
+            await self._start(device)
         # Once everything is started: it would take a device that isn't yet for one it wasn't told about
         self._tasks.append(asyncio.create_task(self._check_every_interval(), name="check-for-changes"))
         logger.info("Mycodo %s is running %s devices", __version__, len(self._runners))
@@ -275,6 +291,10 @@ class Daemon:
             task.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)
         self._tasks = []
+        for runner in self._runners.values():
+            if isinstance(runner, FunctionRunner):
+                # Before any Output is set to what it stops as: what still runs of a Function switches nothing
+                runner.close(ended=False)
         await self.sharing.stop()
         runners, self._runners = self._runners, {}
         held, self._held, self._holding = self._held, {}, frozenset()
@@ -307,6 +327,7 @@ class Daemon:
                 await step()
             except Exception:
                 logger.exception("The daemon couldn't finish %s", step.__qualname__)
+        await asyncio.to_thread(self.clock.save)
         # What's still to be saved of the devices' states is, before the database is closed
         await asyncio.to_thread(self._database_thread.shutdown)
         self.database.close()
@@ -340,6 +361,18 @@ class Daemon:
             await self._read_partners()
             runner = self._runners.get(device_id)
             changed: DeviceInfo | None = None
+            if isinstance(runner, FunctionRunner):
+                try:
+                    changed = await self._in_database(lambda: self.devices.get(device_id, secrets=True))
+                except NotFound:
+                    changed = None
+                if changed is not None and changed.enabled and runner.same_work(changed):
+                    # Its name, when it runs, and options such as a setpoint are taken up as it runs
+                    runner.refresh(changed)
+                    self._changed_at[device_id] = changed.updated_at
+                    return runner.status
+                # Deactivated: its requests end now, not once it has stopped
+                runner.close(ended=changed is None or not changed.enabled)
             if isinstance(runner, OutputRunner):
                 # An Output whose module was set up with what it still has isn't started again,
                 # which would switch it: its names and limits are taken up as it runs
@@ -382,7 +415,13 @@ class Daemon:
                     self._stuck[device_id] = runner
                 elif keep and isinstance(runner, OutputRunner):
                     resume = runner.kept
-                if resume is None:
+                if isinstance(runner, FunctionRunner):
+                    if changed is not None and changed.enabled:
+                        # Started again: it has a moment to say what it wants now
+                        self.sharing.lapse(device_id, CARRY_ON_FOR)
+                    else:
+                        await self._in_database(self._forget_run, device_id)
+                elif resume is None:
                     self.sharing.left(device_id)
                 self._not_known_from_now(runner, held)
                 if isinstance(runner, OutputRunner):
@@ -403,6 +442,7 @@ class Daemon:
             except NotFound:
                 self._left.pop(device_id, None)
                 self.sharing.forget(device_id)
+                self.sharing.leave(device_id)
                 for measurement_id in self._measurements.pop(device_id, ()):
                     self.writer.forget(measurement_id)
                     self._on_change.pop(measurement_id, None)
@@ -414,6 +454,8 @@ class Daemon:
                 del self._left[device_id]
             self._changed_at[device_id] = device.updated_at
             if not device.enabled or device.kind == DeviceKind.ACTION:
+                # Also one that couldn't be started any more, and still kept something off
+                self.sharing.leave(device_id)
                 return None
             if stuck is not None:
                 # Starting it again would put two of them on the same hardware
@@ -421,6 +463,27 @@ class Daemon:
                 return self._not_running[device_id]
             await self._start(device, resume=resume)
             return self.status_of(device_id)
+
+    def _forget_run(self, device_id: str) -> None:
+        """A Function that was deactivated has stopped: what it saved of its run since then ends too."""
+        saved = SavedState(self.database, device_id)
+        for key in [key for key in saved if key.startswith(RUN_KEY)]:
+            del saved[key]
+
+    async def command(self, device_id: str, command: str, fields: Mapping[str, Any], by: str = "") -> str:
+        """Run one of the commands a device's module declares. Returns what it says. Raises LookupError
+        when the device isn't running or has no such command, and what Runner.command() raises."""
+        runner = self._runners.get(device_id)
+        if runner is None:
+            raise LookupError("The device isn't running")
+        return await runner.command(command, fields, by)
+
+    async def clock_is_right(self, by: str = "") -> None:
+        """A user says that the system's clock is right."""
+        if not self.clock.right:
+            logger.info("The clock is right%s", f", says {by}" if by else "")
+            self.clock.user_says_right()
+            await self._clock_was_set()
 
     async def measure(self, device_id: str) -> dict[int, float]:
         """Have a running Input measure now. Raises LookupError when it isn't running."""
@@ -525,7 +588,11 @@ class Daemon:
     def _channel_state(self, channel_id: str) -> str | float | None:
         """What a channel is at, as a module asks: "on", "off", a duty cycle, or None."""
         found = next((one for one in self.channel_states() if one.id == channel_id), None)
-        if found is None or found.state == "unknown":
+        return None if found is None else self._value_of(found)
+
+    @staticmethod
+    def _value_of(found: ChannelState) -> str | float | None:
+        if found.state == "unknown":
             return None
         if found.type == "on_off" or not found.on or found.amount is None:
             return found.state
@@ -601,6 +668,7 @@ class Daemon:
             "started_at": self.started_at.isoformat() if self.started_at else None,
             "devices": {state: states.count(state) for state in sorted(set(states))},
             "loop_delay": round(self.loop_delay, 4),
+            "clock_is_right": self.clock.right,
             "measurements": {
                 "waiting": self.writer.pending,
                 "store_reachable": self.writer.store_reachable,
@@ -656,7 +724,11 @@ class Daemon:
         if not device.options_valid:
             self._cant_run(device, "Its saved options don't fit the module any more: save the device's options again")
             return
-        if device.kind not in (DeviceKind.INPUT, DeviceKind.OUTPUT):
+        if device.kind == DeviceKind.FUNCTION and module.source != "builtin":
+            # Code that isn't Mycodo's own runs in a process of its own, which there isn't yet
+            self._cant_run(device, "Functions that don't come with Mycodo aren't run by this version yet")
+            return
+        if device.kind not in _ORDER:
             self._cant_run(device, f"Devices of kind {device.kind} aren't run by this version of Mycodo yet")
             return
         try:
@@ -674,13 +746,7 @@ class Daemon:
                 pins=self.pins,
                 on_change=self._is_on_change,
                 holds=lambda measurement_id: measurement_id in self._holding,
-                outputs=lambda made, device=device: DeviceOutputs(  # type: ignore[misc]
-                    self.switch,
-                    self._channel_state,
-                    asyncio.get_running_loop(),
-                    f"the {device.kind} {device.name}",
-                    made.log,
-                ),
+                outputs=lambda made, device=device: self._outputs_for(device, made),  # type: ignore[misc]
             )
         except Exception as error:
             self._cant_run(device, reason(error))
@@ -699,6 +765,15 @@ class Daemon:
                 on_longest=self.sharing.ran_out,
                 stop_timeout=self._stop_timeout,
             )
+        elif device.kind == DeviceKind.FUNCTION:
+            runner = FunctionRunner(
+                module,
+                context,
+                context.outputs,
+                self.clock,
+                on_change=self._publish_status,
+                stop_timeout=self._stop_timeout,
+            )
         else:
             runner = InputRunner(module, context, on_change=self._publish_status, stop_timeout=self._stop_timeout)
         self._runners[device.id] = runner
@@ -706,6 +781,17 @@ class Daemon:
         self._hold(device)
         runner.start()
         self._publish_status(device.id, runner.status)
+
+    def _outputs_for(self, device: DeviceInfo, context: DeviceContext) -> FunctionOutputs | DeviceOutputs:
+        """What a device switches other devices' channels with: requests for a Function, and one switch at
+        a time for the others."""
+        loop = asyncio.get_running_loop()
+        if device.kind == DeviceKind.FUNCTION:
+            return FunctionOutputs(device, self.sharing, self.switch, self._channel_state, loop)
+        return DeviceOutputs(self.switch, self._channel_state, loop, f"the {device.kind} {device.name}", context.log)
+
+    def _functions(self) -> list[FunctionRunner]:
+        return [runner for runner in self._runners.values() if isinstance(runner, FunctionRunner)]
 
     def _know(self, device: DeviceInfo) -> None:
         """Which of a device's measurements are stored only when they change, active or not: another
@@ -727,8 +813,15 @@ class Daemon:
         if not isinstance(runner, InputRunner):
             return
         now = datetime.now(UTC)
-        for measurement_id in measurement_ids:
-            self.writer.add(Point(measurement_id, now, UNKNOWN))
+        points = [Point(measurement_id, now, UNKNOWN) for measurement_id in measurement_ids]
+        for point in points:
+            self.writer.add(point)
+        self._tell_functions(points)
+
+    def _tell_functions(self, points: list[Point]) -> None:
+        """New values, for the Functions that run when something they use changes."""
+        for runner in self._functions():
+            runner.measured(points, lambda point: point.value >= 0 or not self._on_change.get(point.measurement_id))
 
     def _let_go(self, device_id: str) -> None:
         """A device that isn't running: what it last stored isn't known to be so now."""
@@ -750,6 +843,9 @@ class Daemon:
 
     def _cant_run(self, device: DeviceInfo, problem: str) -> None:
         self._not_running[device.id] = Status(state=ERROR, message=problem, errors=1)
+        if device.kind == DeviceKind.FUNCTION:
+            # It was running before with other settings: what it asked for ends
+            self.sharing.leave(device.id, failed=True)
         logger.warning("%s isn't running: %s", device.name, problem)
         self._publish_status(device.id, self._not_running[device.id])
 
@@ -800,6 +896,9 @@ class Daemon:
     def _channel_changed(self, channel: ChannelState) -> None:
         self.sharing.changed(channel)
         self._publish_channel(channel)
+        value = self._value_of(channel)
+        for runner in self._functions():
+            runner.switched(channel.id, value)
 
     async def _mark_outputs_not_known(self, listed: list[DeviceInfo]) -> None:
         """When the daemon ended without stopping: a point that says the channels it left on aren't
@@ -855,7 +954,38 @@ class Daemon:
                 logger.warning("%s couldn't be written: %s", self._running_file, error)
             await asyncio.sleep(RUNNING_FILE_INTERVAL)
 
+    async def _watch_the_clock(self) -> None:
+        """Until the clock is right, see whether it is; then keep a note of the time. And see when it
+        jumps: what goes by the time of day is worked out again then."""
+        loop = asyncio.get_running_loop()
+        apart = time.time() - loop.time()
+        looked, saved = loop.time(), None
+        while True:
+            await asyncio.sleep(_LAG_INTERVAL)
+            now = loop.time()
+            before, apart = apart, time.time() - now
+            jumped = abs(apart - before) > CLOCK_JUMP
+            was_right = self.clock.right
+            if not was_right and (jumped or now - looked >= CLOCK_INTERVAL):
+                looked = now
+                await asyncio.to_thread(self.clock.look)
+                if self.clock.right:
+                    logger.info("The system's clock is right now")
+            if jumped:
+                logger.warning("The system's clock was set %+.0f seconds", apart - before)
+            if jumped or self.clock.right != was_right:
+                await self._clock_was_set()
+            if self.clock.right and (saved is None or now - saved >= CLOCK_SAVED_EVERY):
+                saved = now
+                await asyncio.to_thread(self.clock.save)
+
+    async def _clock_was_set(self) -> None:
+        self.sharing.clock_was_set()
+        for runner in self._functions():
+            runner.clock_was_set()
+
     def _publish_points(self, device_id: str, points: list[Point]) -> None:
+        self._tell_functions(points)
         self._publish(
             {
                 "type": "measurements",

@@ -122,14 +122,22 @@ class MeasurementWriter:
         :param holds: the value holds until the next one (a measurement stored when it changes, whose
             device is running): its age doesn't matter, and a negative one says it isn't known
         """
+        found = self.newest(measurement_id, max_age, holds)
+        return None if found is None else found[0]
+
+    def newest(
+        self, measurement_id: str, max_age: timedelta | None = None, holds: bool = False
+    ) -> tuple[Point, float] | None:
+        """As ``latest()``, with the seconds since it arrived."""
         newest = self._latest.get(measurement_id)
         if newest is None:
             return None
+        age = max(0.0, self._clock() - newest.at)
         if holds:
-            return None if newest.point.value < 0 else newest.point
-        if max_age is not None and self._clock() - newest.at > max_age.total_seconds():
+            return None if newest.point.value < 0 else (newest.point, age)
+        if max_age is not None and age > max_age.total_seconds():
             return None
-        return newest.point
+        return newest.point, age
 
     def forget(self, measurement_id: str) -> None:
         """Drop a deleted measurement's newest value."""

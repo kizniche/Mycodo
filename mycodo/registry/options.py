@@ -77,7 +77,7 @@ REFERENCES: dict[str, tuple[str, type[_Value]]] = {
     "method": ("method", MethodRef),
 }
 
-_COMMON = {"id", "type", "label", "help", "default", "required", "section", "advanced", "show_if"}
+_COMMON = {"id", "type", "label", "help", "default", "required", "section", "advanced", "show_if", "live"}
 # The fields each type of option can have besides the common ones
 TYPES: dict[str, set[str]] = {
     "text": {"min_length", "max_length", "pattern"},
@@ -94,7 +94,7 @@ TYPES: dict[str, set[str]] = {
     "measurement": {"kinds", "device_kinds"},
     "measurements": {"kinds", "device_kinds", "min_items", "max_items"},
     "measurement_value": {"of", "min", "max"},
-    "channel": {"types"},
+    "channel": {"types", "controls"},
     "device": {"kinds", "modules"},
     "method": set(),
     "gpio_pin": {"can"},
@@ -235,6 +235,11 @@ def check_options(options: Any, field: str, top_level: bool = True) -> list[Prob
     return problems
 
 
+def _controls_one(option: Mapping[str, Any]) -> bool:
+    inside = option.get("options")
+    return isinstance(inside, list) and any(isinstance(one, Mapping) and one.get("controls") for one in inside)
+
+
 def _bad_step(step: Any, whole: bool) -> bool:
     """A step that is a number, and one that can't be used. What isn't a number is reported elsewhere."""
     if isinstance(step, bool) or not isinstance(step, int | float):
@@ -253,6 +258,13 @@ def _check_type(option: Mapping[str, Any], option_type: str, where: str, top_lev
     for name in ("min", "max", "step", "min_length", "max_length", "min_items", "max_items"):
         if name in option and (isinstance(option[name], bool) or not isinstance(option[name], int | float)):
             problems.append(Problem(where, f"{name} is a number"))
+    for name in ("controls", "live"):
+        if name in option and not isinstance(option[name], bool):
+            problems.append(Problem(where, f"{name} is True or False"))
+    if option.get("live") and not top_level:
+        problems.append(Problem(where, "live is for the group_list itself, not for an option in it"))
+    if option.get("live") and (option.get("controls") or _controls_one(option)):
+        problems.append(Problem(where, "A channel that's controlled can't be live: another one starts it again"))
     step = option.get("step")
     if _bad_step(step, whole=option_type == "integer"):
         whole = "a whole number " if option_type == "integer" else ""
@@ -409,6 +421,16 @@ def _walk(
             for index, item in enumerate(value):
                 if isinstance(item, Mapping):
                     yield from _walk(option["options"], item, f"{path}.{index}.", option_shown)
+
+
+def controlled(options: Sequence[Mapping[str, Any]], values: Mapping[str, Any]) -> list[str]:
+    """The IDs of the channels chosen in options declared with ``controls``. Not in one that's hidden."""
+    found = [
+        str(value["channel"])
+        for _, option, value, shown in _walk(options, values)
+        if option["type"] == "channel" and option.get("controls") and value and shown
+    ]
+    return list(dict.fromkeys(found))
 
 
 def references(options: Sequence[Mapping[str, Any]], values: Mapping[str, Any]) -> list[Reference]:

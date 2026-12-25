@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 import pytest
 
 from mycodo.builtin.inputs import system_cpu_load
-from mycodo.module import ModuleError, calc
+from mycodo.module import Answer, Change, ModuleError, calc
 from mycodo.module.testing import FakeContext, create
 from mycodo.registry import InvalidOptions, load_file
 from mycodo.units import Units
@@ -50,6 +50,42 @@ def test_a_function_reads_values_switches_outputs_and_runs_its_actions(write_mod
     context.latest_values[MEASUREMENT] = 22.0
     regulator.run()
     assert len(context.outputs.calls) == 1
+
+
+def test_what_a_function_says_and_asks_for_is_recorded(write_module):
+    context = FakeContext(latest={MEASUREMENT: 18.0})
+    regulator = create(
+        loaded(write_module, REGULATOR),
+        {"measurement": {"measurement": MEASUREMENT}, "setpoint": 20, "raise_output": {"channel": CHANNEL}},
+        context,
+    )
+    reading = regulator.reading(regulator.options.measurement)
+    assert (reading.value, reading.age) == (18.0, 0.0) and regulator.reading(CHANNEL) is None
+    regulator.run_state["step"] = 2
+    regulator.show("18 °C")
+    regulator.waiting("No level yet")
+    regulator.run_again(30)
+    assert (context.run_state, context.shown, context.waits, context.again) == (
+        {"step": 2},
+        "18 °C",
+        "No level yet",
+        30,
+    )
+    output = regulator.options.raise_output
+    assert regulator.outputs.set(output, "on").done
+    context.outputs.answer = Answer("waiting", "It's kept off")
+    answer = regulator.outputs.keep_off(output, "the tank is empty")
+    assert not answer.done and answer.why == "It's kept off" and context.outputs.state(output) == "off"
+    regulator.outputs.free(output)
+    regulator.outputs.release(output)
+    assert context.outputs.calls[1:] == [
+        ("keep_off", CHANNEL, "the tank is empty"),
+        ("free", CHANNEL),
+        ("release", CHANNEL),
+    ]
+    change = Change("channel", CHANNEL, "on", datetime.now(UTC))
+    assert change.of(output) and change.of(CHANNEL) and not change.of(regulator.options.measurement)
+    assert not change.of(None)
 
 
 def test_an_action_reports_what_it_did(write_module):
