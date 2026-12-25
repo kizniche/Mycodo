@@ -839,7 +839,7 @@ def test_a_channels_name_its_modules_options_and_mycodos_own_settings(devices):
     "settings, problem",
     [
         ({"startup": "keep"}, "startup is one of off, on"),
-        # Not as it was (Kyle, 2026-12-20): how long the system was off isn't known
+        # Not as it was before: how long the system was off isn't known
         ({"startup": "last"}, "startup is one of off, on"),
         ({"shutdown": "last"}, "shutdown is one of off, on, keep"),
         ({"startup": 40}, "startup is one of off, on"),

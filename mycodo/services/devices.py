@@ -169,8 +169,8 @@ NAME_MAX = 100
 # options under this key, beside the ones its module declares
 CHANNEL_SETTINGS: Final = "mycodo"
 # What a channel is set to when its device starts and when it stops. A PWM channel can have a duty
-# cycle for either. "keep" leaves it as it is when it stops. There's no "as it was" at the start
-# (Kyle, 2026-12-20): how long the system was off isn't known, so switching something on because
+# cycle for either. "keep" leaves it as it is when it stops. There's no "as it was" at the start:
+# how long the system was off isn't known, so switching something on because
 # it was on then can be dangerous. Functions set what they need once they run.
 STARTUP_STATES: Final = ("off", "on")
 SHUTDOWN_STATES: Final = ("off", "on", "keep")
