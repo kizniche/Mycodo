@@ -104,6 +104,8 @@ table.list thead th { border-top: 0; }
 table.list td.actions { text-align: right; white-space: nowrap; }
 .values { display: flex; flex-wrap: wrap; gap: 2px 16px; }
 .value { white-space: nowrap; }
+/* Measured too long ago to be what it is now */
+.old b { color: var(--muted); font-weight: normal; }
 .values-list dd b, .value b { font-family: var(--mono); }
 .state-line { display: flex; align-items: center; gap: 8px; }
 .tag.inactive, .tag.stopped, .tag.unknown { color: var(--muted); }

@@ -2,13 +2,14 @@
 
 import asyncio
 import threading
+import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import select
 
 from mycodo.daemon.context import DeviceContext, SavedState
-from mycodo.daemon.runner import ERROR, RUNNING, STOPPED, InputRunner
+from mycodo.daemon.runner import ERROR, RUNNING, STOPPED, InputRunner, spread
 from mycodo.db import Device, Measurement
 from mycodo.measurements import MeasurementWriter, Point
 from mycodo.module import ModuleError
@@ -279,6 +280,30 @@ async def test_a_measurement_that_fails_is_an_error_until_one_works(make, store,
     assert "Probe: OSError: I2C bus error" in caplog.text
     await runner.stop()
     assert len(await values_of(store, writer, runner.device, 1)) >= 2
+
+
+def test_first_reads_are_spread():
+    ids = [str(uuid.UUID(int=number * 7919)) for number in range(200)]
+    waits = [spread(one, 15) for one in ids]
+    # Always the same for a device, different between devices, over a quarter of the period
+    assert waits == [spread(one, 15) for one in ids] and len(set(waits)) == 200
+    assert 0 <= min(waits) < 0.2 and 3.5 < max(waits) < 3.75
+    # And five seconds at most, whatever the period
+    assert 4.5 < max(spread(one, 3600) for one in ids) < 5
+
+
+async def test_a_start_offset_thats_set_is_taken_as_it_is(make, monkeypatch):
+    from mycodo.daemon import runner as runner_module
+
+    monkeypatch.setattr(runner_module, "spread", lambda device_id, period: 60.0)
+
+    def at_once(session, device):
+        device.start_offset = 0.0
+
+    runner = make(changes=at_once)
+    runner.start()
+    await eventually(lambda: runner.status.state == RUNNING)
+    await runner.stop()
 
 
 async def test_a_sensor_that_keeps_failing_is_set_up_again_with_longer_waits(make, monkeypatch):

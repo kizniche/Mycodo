@@ -25,6 +25,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import FormData
 
 from mycodo.db import Permission
+from mycodo.hardware.i2c import identity
 from mycodo.registry import InvalidOptions, LoadedModule, Registry
 from mycodo.services import (
     DeviceInfo,
@@ -39,6 +40,7 @@ from mycodo.services import (
 from mycodo.services.devices import ChannelInfo
 from mycodo.units import UnitError, Units
 from mycodo.web import forms
+from mycodo.web.ages import age_of, is_old
 from mycodo.web.daemon import DaemonClient, DaemonDown, DaemonRefused
 
 logger = logging.getLogger("mycodo.web")
@@ -89,6 +91,8 @@ class Value:
     symbol: str
     text: str = ""
     time: str = ""
+    # It was measured too long ago to be what it is now
+    old: bool = False
 
 
 @dataclass
@@ -150,8 +154,14 @@ def number(value: float) -> str:
     return f"{value:.3g}" if value else "0"
 
 
-def shown_values(units: Units, device: DeviceInfo, latest: Mapping[str, Mapping[str, Any]]) -> list[Value]:
-    """Each measurement of a device with its newest value, in the unit it's shown in."""
+def shown_values(
+    units: Units, device: DeviceInfo, latest: Mapping[str, Mapping[str, Any]], state: str = "running"
+) -> list[Value]:
+    """Each measurement of a device with its newest value, in the unit it's shown in, and whether
+    that's old.
+
+    :param state: how the device is doing, as the daemon says
+    """
     found = []
     for measurement in device.measurements:
         unit = measurement.display_unit or measurement.storage_unit
@@ -165,6 +175,9 @@ def shown_values(units: Units, device: DeviceInfo, latest: Mapping[str, Mapping[
             symbol = unit
         value = Value(measurement, measurement.name or kind_name, kind_name, unit, symbol)
         point = latest.get(measurement.id)
+        if point is not None and measurement.on_change and float(point["value"]) < 0:
+            # Not known from then on, and not a value to show
+            point = None
         if point is not None:
             try:
                 value.text = number(units.convert(float(point["value"]), measurement.storage_unit, unit))
@@ -172,6 +185,8 @@ def shown_values(units: Units, device: DeviceInfo, latest: Mapping[str, Mapping[
                 value.text = number(float(point["value"]))
                 value.symbol = measurement.storage_unit
             value.time = str(point.get("time", ""))
+            with contextlib.suppress(ValueError, TypeError):
+                value.old = is_old(age_of(value.time), state, device.period, measurement.on_change)
         found.append(value)
     return found
 
@@ -276,7 +291,7 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
             return Row(device, module, "inactive", values=shown_values(registry.units, device, {}), channels=channels)
         status = await daemon.device(device.id)
         latest = await daemon.latest([one.id for one in device.measurements]) if with_values else {}
-        values = shown_values(registry.units, device, latest)
+        values = shown_values(registry.units, device, latest, status["state"] if status else "unknown")
         if status is None:
             # Active, and the daemon doesn't know it: the daemon isn't running, or hasn't taken it up yet
             return Row(device, module, "unknown", values=values, channels=channels)
@@ -302,8 +317,8 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
         found = []
         for device in listed:
             module = registry.find(device.kind, device.module)
-            values = shown_values(registry.units, device, latest)
             status = states.get(device.id)
+            values = shown_values(registry.units, device, latest, status["state"] if status else "unknown")
             channels = await channel_views(device, live if device.enabled else {})
             if not device.enabled:
                 found.append(Row(device, module, "inactive", values=values, channels=channels))
@@ -637,6 +652,53 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
         else:
             measured = _measured(registry.units, device, values)
         return site.page(request, "partials/measured.html", login, **context(login, problem=problem, measured=measured))
+
+    @app.post(base + "/{device_id}/bus/{option_id}", response_class=HTMLResponse)
+    async def bus(request: Request, device_id: str, option_id: str) -> Response:
+        """What answers on the I2C bus that's chosen in the form, saved or not."""
+        login = await run_in_threadpool(site.logged_in, request, Permission.EDIT_CONTROLLERS)
+        form = await request.form()
+        site.checked(request, login, _text(form, "csrf"))
+        device = await run_in_threadpool(find, device_id)
+        module = registry.find(device.kind, device.module)
+        options = [one for one in module.options if one["id"] == option_id] if module is not None else []
+        if not options or options[0]["type"] != "i2c":
+            raise site.refused("There's no such option", 404)
+        saved: Any = device.options.get(option_id)
+        chosen: Mapping[str, Any] = forms.read(options, form, device.options).get(option_id) or {}
+        number, address = chosen.get("bus"), str(chosen.get("address") or "")
+        # The bus the device was set up on is followed by what it is, under whatever number
+        path = chosen.get("path")
+        if not path and isinstance(saved, Mapping) and saved.get("bus") == number:
+            path = saved.get("path")
+        problem, found = "", None
+        if not isinstance(number, int) or number < 0:
+            problem = "Choose a bus first."
+        else:
+            try:
+                found = await daemon.bus(number, path)
+            except DaemonDown:
+                problem = "The daemon isn't running, so nothing can be asked."
+            except DaemonRefused as error:
+                problem = str(error)
+        users = await run_in_threadpool(on_bus, found["bus"]) if found else {}
+        more = context(login, problem=problem, found=found, address=address, users=users, device=device)
+        return site.page(request, "partials/bus.html", login, **more)
+
+    def on_bus(number: int) -> dict[str, list[DeviceInfo]]:
+        """Mycodo's own devices on a bus, by address."""
+        users: dict[str, list[DeviceInfo]] = {}
+        here = identity(number)
+        for one in devices.all():
+            module = registry.find(one.kind, one.module)
+            for option in module.options if module is not None else []:
+                value = one.options.get(option["id"]) if option["type"] == "i2c" else None
+                if not isinstance(value, Mapping) or not value.get("address"):
+                    continue
+                # A device follows its bus by what it is, whatever number it was saved with
+                if value["path"] == here if value.get("path") else value.get("bus") == number:
+                    users.setdefault(str(value["address"]), []).append(one)
+        return users
 
     @app.get(base + "/{device_id}/delete", response_class=HTMLResponse)
     async def delete_page(request: Request, device_id: str) -> Response:

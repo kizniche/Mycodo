@@ -67,9 +67,9 @@
       {% if periodic %}
       <div class="field{% if errors.get('start_offset') %} invalid{% endif %}">
         <label>{{ _("Wait before the first measurement") }}
-          <span class="with-unit"><input name="start_offset" value="{{ typed.get('start_offset', '' if device.start_offset is none else device.start_offset|plain) }}" inputmode="decimal" autocomplete="off"> <span class="muted">{{ _("seconds") }}</span></span>
+          <span class="with-unit"><input name="start_offset" value="{{ typed.get('start_offset', '' if device.start_offset is none else device.start_offset|plain) }}" placeholder="{{ _("automatic") }}" inputmode="decimal" autocomplete="off"> <span class="muted">{{ _("seconds") }}</span></span>
         </label>
-        <span class="help">{{ _("After the device starts. Spreads out devices that would otherwise all measure at the same moment.") }}</span>
+        <span class="help">{{ _("After the device starts. Left empty, a few seconds at most, different for each device, so they don't all measure at the same moment.") }}</span>
         {% if errors.get("start_offset") %}<span class="error" role="alert">{{ errors.get("start_offset") }}</span>{% endif %}
       </div>
       {% endif %}

@@ -94,6 +94,12 @@
         {% endif %}
       </label>
     </div>
+    {% if f.buses and may_run and "." not in f.id %}
+    <div>
+      <button type="button" hx-post="/{{ kind.path }}/{{ device.id }}/bus/{{ f.id }}" hx-include="closest form" hx-target="next .answers" hx-swap="innerHTML" hx-disable="this">{{ _("See what answers") }}</button>
+      <div class="answers" aria-live="polite"></div>
+    </div>
+    {% endif %}
     {% if not f.buses %}<span class="help">{{ _("This computer shows no I2C bus. On a Raspberry Pi, turn I2C on with raspi-config.") }}</span>{% endif %}
   {% elif f.type == "spi" %}
     {% set v = f.value or {} %}

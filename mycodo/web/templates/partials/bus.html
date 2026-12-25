@@ -1,0 +1,24 @@
+{# What answers on the I2C bus chosen in a device's form, asked with "See what answers" #}
+{% if problem %}
+<p class="error" role="alert">{{ problem }}</p>
+{% elif found.held_low %}
+<p class="error" role="alert">{{ _("Every address answers on bus %(bus)s, which no bus has: its data line (SDA) is held low, by a device or the wiring.", bus=found.bus) }}</p>
+{% else %}
+<div class="note" role="status">
+  {% if address %}
+  <p>{% if address in found.found %}<b class="good-text">{{ _("Something answers at %(address)s on bus %(bus)s.", address=address, bus=found.bus) }}</b>
+  {% elif address in found.drivers %}{{ _("%(address)s on bus %(bus)s belongs to the system: its driver %(driver)s has it, so Mycodo can't tell what answers there.", address=address, bus=found.bus, driver=found.drivers[address]) }}
+  {% elif address in found.unasked %}{{ _("This bus's adapter can't ask whether anything is at %(address)s.", address=address) }}
+  {% else %}<b class="bad-text">{{ _("Nothing answers at %(address)s on bus %(bus)s.", address=address, bus=found.bus) }}</b>{% endif %}</p>
+  {% endif %}
+  {% if found.found or found.drivers %}
+  <p>{{ _("On bus %(bus)s:", bus=found.bus) }}</p>
+  <ul>
+    {% for one in found.found %}<li><code>{{ one }}</code>{% for user in users.get(one, []) %}{{ ": " if loop.first else ", " }}{{ _("this device") if user.id == device.id else user.name }}{% endfor %}</li>{% endfor %}
+    {% for one, driver in found.drivers.items() %}<li><code>{{ one }}</code>: {{ _("the system's (%(driver)s)", driver=driver) }}</li>{% endfor %}
+  </ul>
+  {% else %}<p>{{ _("Nothing answers on bus %(bus)s.", bus=found.bus) }}</p>{% endif %}
+  {% if found.unasked %}<p class="muted small">{{ _("This bus's adapter can't ask every address, so others may be there.") }}</p>{% endif %}
+  <p class="muted small">{{ _("An address says that something is there, not what: many chips share one.") }}</p>
+</div>
+{% endif %}

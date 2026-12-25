@@ -122,6 +122,11 @@ class DaemonClient:
         values: dict[str, float] = answer["values"]
         return values
 
+    async def bus(self, bus: int, path: str | None = None) -> dict[str, Any]:
+        """What answers on an I2C bus. Raises DaemonDown, or DaemonRefused with what's in the way."""
+        answer: dict[str, Any] = await self._send("POST", f"/i2c/{bus}/ask", json={"path": path}, timeout=30.0)
+        return answer
+
     async def channels(self) -> dict[str, dict[str, Any]]:
         """What every running Output's channels are set to, by channel ID. Empty when the daemon isn't running."""
         try:

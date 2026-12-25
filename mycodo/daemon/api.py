@@ -122,6 +122,28 @@ def create_app(daemon: Daemon) -> Starlette:
         """The system's pins, each with who has it now."""
         return JSONResponse(await run_in_threadpool(daemon.pin_states))
 
+    async def bus(request: Request) -> Response:
+        """What answers on an I2C bus."""
+        asked = await _asked(request)
+        if isinstance(asked, Response):
+            return asked
+        path = asked.get("path")
+        try:
+            found = await run_in_threadpool(
+                daemon.bus_answers, request.path_params["bus"], path if isinstance(path, str) else None
+            )
+        except ModuleError as error:
+            return _error(502, str(error))
+        return JSONResponse(
+            {
+                "bus": found.bus,
+                "found": [f"0x{address:02x}" for address in found.found],
+                "drivers": {f"0x{address:02x}": name for address, name in sorted(found.drivers.items())},
+                "unasked": [f"0x{address:02x}" for address in found.unasked],
+                "held_low": found.held_low,
+            }
+        )
+
     async def events(request: Request) -> Response:
         return StreamingResponse(_events(daemon), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
 
@@ -135,6 +157,7 @@ def create_app(daemon: Daemon) -> Starlette:
             Route("/devices/{device_id}/measure", measure, methods=["POST"]),
             Route("/measurements/latest", latest),
             Route("/pins", pins),
+            Route("/i2c/{bus:int}/ask", bus, methods=["POST"]),
             Route("/channels", channels),
             Route("/channels/{channel_id}/set", switch, methods=["POST"]),
             Route("/channels/{channel_id}/hold", hold, methods=["POST"]),

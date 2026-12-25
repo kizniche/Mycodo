@@ -221,11 +221,10 @@ def test_measurements_and_their_values(api, daemon, store):
         "error": "It has no value since the daemon started"
     }
     daemon.values[temperature] = {"time": "2026-12-20T08:00:05+00:00", "value": 21.5}
-    assert api.get(f"/measurements/{temperature}/latest").json() == {
-        "time": "2026-12-20T08:00:05Z",
-        "value": 21.5,
-        "unit": "celsius",
-    }
+    latest = api.get(f"/measurements/{temperature}/latest").json()
+    # Days ago, by the time this runs: how long, and that it's old
+    assert latest.pop("age") > 3600 and latest.pop("old") is True
+    assert latest == {"time": "2026-12-20T08:00:05Z", "value": 21.5, "unit": "celsius"}
 
     # Past values, from where they're stored: the last hour unless the request says when
     now = datetime.now(UTC).replace(microsecond=0)

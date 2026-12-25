@@ -7,7 +7,7 @@
 <dl class="facts values-list">
   {% for value in row.values if value.measurement.enabled %}
   <dt>{{ value.name }}</dt>
-  <dd>{% if value.text %}<b>{{ value.text }}</b> {{ value.symbol }} <time class="muted small" datetime="{{ value.time }}">{{ value.time|clock }}</time>{% else %}<span class="muted">{{ _("no value yet") }}</span>{% endif %}</dd>
+  <dd{% if value.old %} class="old"{% endif %}>{% if value.text %}<b>{{ value.text }}</b> {{ value.symbol }}{% if value.old %} <span class="tag inactive">{{ _("old") }}</span>{% endif %} <time class="muted small" datetime="{{ value.time }}">{{ value.time|clock }}</time>{% else %}<span class="muted">{{ _("no value yet") }}</span>{% endif %}</dd>
   {% endfor %}
 </dl>
 {% endif %}

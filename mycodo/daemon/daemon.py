@@ -22,7 +22,7 @@ from mycodo.daemon.outputs import UNKNOWN, ChannelState, OutputRunner, Resume
 from mycodo.daemon.runner import ERROR, STOP_TIMEOUT, STOPPED, InputRunner, Runner, Status, in_words, reason
 from mycodo.db import Database, DeviceKind, current_revision, head_revision, upgrade
 from mycodo.hardware.gpio import Pins
-from mycodo.hardware.i2c import Buses
+from mycodo.hardware.i2c import Answers, Buses, ask
 from mycodo.measurements import InfluxDBStore, MeasurementStore, MeasurementWriter, Point
 from mycodo.registry import Registry
 from mycodo.services import DeviceInfo, DeviceService, NotFound
@@ -467,6 +467,11 @@ class Daemon:
         """The newest value of each measurement that has reported since the daemon started."""
         found = {measurement_id: self.writer.latest(measurement_id) for measurement_id in measurement_ids}
         return {measurement_id: point for measurement_id, point in found.items() if point is not None}
+
+    def bus_answers(self, bus: int, path: str | None = None) -> Answers:
+        """What answers on an I2C bus, asked between the transfers of the devices on it. Waits for the
+        bus: not on the loop. Raises ModuleError saying what's in the way."""
+        return ask(self.buses, bus, path)
 
     def subscribe(self) -> "asyncio.Queue[Event | None]":
         """A queue that gets every event from now on, and None when the stream ends. Give it back to unsubscribe()."""

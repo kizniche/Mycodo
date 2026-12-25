@@ -15,6 +15,7 @@ import asyncio
 import contextlib
 import inspect
 import math
+import zlib
 from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -37,6 +38,8 @@ RETRY_INTERVAL = 15.0
 # the next try, as the waits grow (a period longer than this is waited)
 SET_UP_AGAIN_AFTER = 3
 SET_UP_AGAIN_MOST = 600.0
+# First reads are spread over this share of the period, and at most this many seconds
+SPREAD_SHARE, SPREAD_MOST = 0.25, 5.0
 
 STARTING, RUNNING, ERROR, STOPPED = "starting", "running", "error", "stopped"
 
@@ -362,7 +365,8 @@ class InputRunner(Runner):
 
     async def _measure_every_period(self) -> None:
         loop = asyncio.get_running_loop()
-        due = loop.time() + (self.device.start_offset or 0.0)
+        offset = self.device.start_offset
+        due = loop.time() + (offset if offset is not None else spread(self.device.id, self._period))
         while not self._stopped:
             if self._paused:
                 # Waiting longer after failures: a measurement that's asked for meanwhile and works
@@ -459,6 +463,13 @@ def _number(value: Any) -> float | None:
     except (TypeError, ValueError, ArithmeticError):
         return None
     return number if math.isfinite(number) else None
+
+
+def spread(device_id: str, period: float) -> float:
+    """Seconds a device waits before its first read, when it isn't told how long: devices with one
+    period started together would otherwise all read in the same instant, every time. Always the
+    same for a device, so its reads keep their place after a restart."""
+    return min(period * SPREAD_SHARE, SPREAD_MOST) * (zlib.crc32(device_id.encode()) / 2**32)
 
 
 def in_words(seconds: float) -> str:

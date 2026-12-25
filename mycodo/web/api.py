@@ -37,6 +37,7 @@ from mycodo.services import (
     UserInfo,
     UserService,
 )
+from mycodo.web.ages import age_of, is_old
 from mycodo.web.daemon import DaemonClient, DaemonDown, DaemonRefused
 
 # Past values given by one request, unless it asks for fewer, and the most it can ask for
@@ -146,7 +147,7 @@ class DeviceOut(BaseModel):
     group_id: str | None
     position: int = Field(description="Its place among the devices of its group, 0 the first")
     period: float | None = Field(description="Seconds between measurements")
-    start_offset: float | None
+    start_offset: float | None = Field(description="Seconds before its first read; null: a small one of Mycodo's")
     log_level: str
     options: dict[str, Any] = Field(description="By option ID. A password or key is always null: see saved_secrets")
     options_valid: bool
@@ -213,6 +214,11 @@ class ValueOut(BaseModel):
 
 class LatestOut(ValueOut):
     unit: str = Field(description="The unit the value is in: the measurement's storage unit")
+    age: float = Field(description="Seconds since it was measured")
+    old: bool = Field(
+        description="Too long ago to be what it is now: over two periods, or its device is in error or not "
+        "running. A value stored only when it changes (on_change) holds while its device runs"
+    )
 
 
 class ValuesOut(BaseModel):
@@ -568,17 +574,20 @@ def create_api(
         device = devices.device_of_measurement(measurement_id)
         return next(one for one in device.measurements if one.id == measurement_id)
 
-    def stored_unit(measurement_id: str) -> str:
-        return measurement_of(measurement_id).storage_unit
-
     @api.get("/measurements/{measurement_id}/latest", summary="A measurement's newest value", tags=["Measurements"])
     async def latest(request: Request, measurement_id: str) -> LatestOut:
         await user_of(request, Permission.VIEW_SETTINGS)
-        unit = await run_in_threadpool(stored_unit, measurement_id)
+        device = await run_in_threadpool(devices.device_of_measurement, measurement_id)
+        measurement = next(one for one in device.measurements if one.id == measurement_id)
         found = (await daemon.latest([measurement_id])).get(measurement_id)
         if found is None:
             raise ApiError(404, "It has no value since the daemon started")
-        return LatestOut(time=found["time"], value=found["value"], unit=unit)
+        status = await daemon.device(device.id)
+        age = age_of(found["time"])
+        old = is_old(age, status["state"] if status else "unknown", device.period, measurement.on_change)
+        return LatestOut(
+            time=found["time"], value=found["value"], unit=measurement.storage_unit, age=round(age, 1), old=old
+        )
 
     @api.get(
         "/measurements/{measurement_id}/values",

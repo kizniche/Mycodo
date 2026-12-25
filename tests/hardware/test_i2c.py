@@ -7,7 +7,7 @@ import threading
 
 import pytest
 
-from mycodo.hardware.i2c import Buses, Device, buses, identity
+from mycodo.hardware.i2c import Buses, Device, ask, buses, identity
 from mycodo.module import I2CError, ModuleError, NoAnswer
 
 linux = pytest.mark.skipif(sys.platform == "win32", reason="The system's buses are links in /sys")
@@ -378,3 +378,67 @@ def test_a_bus_in_words_a_person_can_pick_it_by(tmp_path):
     add_bus(tmp_path, 4, "platform/soc/fe804000.i2c/i2c-1", "i2c-1-mux (chan_id 0)", multiplexer="1-0070")
     assert what(4, sys_folder) == "channel 0 of the multiplexer at 0x70"
     assert what(99, sys_folder) == ""
+
+
+class Wired(Transport):
+    """A bus with devices at some addresses; ``says`` is the error of an address nothing is at."""
+
+    def __init__(self, *addresses, says=errno.ENXIO, no_write=False):
+        super().__init__()
+        self.addresses, self.says, self.no_write = addresses, says, no_write
+
+    def transfer(self, address, write, read):
+        self.transfers.append((address, write, read))
+        if self.no_write and not read:
+            raise OSError(errno.EOPNOTSUPP, "Operation not supported")
+        if address not in self.addresses:
+            raise OSError(self.says, "x")
+        return bytes(read)
+
+
+def test_a_bus_is_asked_for_what_answers(tmp_path):
+    system = Buses(sys=tmp_path / "sys", dev=tmp_path / "dev")
+    for says in (errno.ENXIO, 121, errno.EIO):
+        wired = Wired(0x23, 0x40, 0x50, 0x76, says=says)
+        system.open = lambda bus, wired=wired: wired
+        answers = ask(system, 1)
+        assert (answers.bus, answers.found, answers.unasked) == (1, (0x23, 0x40, 0x50, 0x76), ())
+        assert not answers.held_low and wired.closed
+    # The addresses devices have, each by its address alone, or by a byte read where memory chips are:
+    # nothing is ever written to them
+    asked = {address: (write, read) for address, write, read in wired.transfers}
+    assert min(asked) == 0x08 and max(asked) == 0x77 and len(asked) == len(wired.transfers) == 112
+    assert {address for address, how in asked.items() if how == (b"", 1)} == {*range(0x30, 0x38), *range(0x50, 0x60)}
+    assert {how for how in asked.values()} == {(b"", 0), (b"", 1)}
+
+
+def test_what_an_adapter_cant_ask_isnt_said_to_be_missing(tmp_path):
+    system = Buses(sys=tmp_path / "sys", dev=tmp_path / "dev")
+    system.open = lambda bus: Wired(0x40, 0x50, no_write=True)
+    answers = ask(system, 1)
+    assert answers.found == (0x50,) and 0x40 in answers.unasked and 0x51 not in answers.unasked
+
+
+def test_an_adapter_that_says_yes_to_every_address_isnt_believed(tmp_path):
+    # As the Raspberry Pi's HDMI ports' own buses do: yes to an address alone, and an answer to a
+    # read only where something is
+    system = Buses(sys=tmp_path / "sys", dev=tmp_path / "dev")
+    asked_alone = [address for address in range(0x08, 0x78) if address not in {*range(0x30, 0x38), *range(0x50, 0x60)}]
+    system.open = lambda bus: Wired(*asked_alone, 0x50)
+    answers = ask(system, 20)
+    assert answers.found == (0x50,) and answers.unasked == tuple(asked_alone) and not answers.held_low
+
+
+def test_a_bus_whose_line_is_held(tmp_path):
+    system = Buses(sys=tmp_path / "sys", dev=tmp_path / "dev")
+    # Low: nothing is there, and every address seems to answer
+    system.open = lambda bus: Wired(*range(0x80))
+    assert ask(system, 1).held_low
+    # Or the bus doesn't get anything out: said after the first, not after each
+    stuck = Wired(says=errno.ETIMEDOUT)
+    system.open = lambda bus: stuck
+    with pytest.raises(I2CError, match="didn't respond in time"):
+        ask(system, 1)
+    assert len(stuck.transfers) == 1 and stuck.closed
+    # The bus is free again for the devices on it
+    assert system.lock(1).acquire(blocking=False)

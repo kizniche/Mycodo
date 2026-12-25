@@ -15,6 +15,7 @@ import os
 import re
 import threading
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
@@ -27,6 +28,12 @@ _BUS = re.compile(r"i2c-(\d+)")
 # What the kernel's bus drivers say when no device acknowledges its address. The second is
 # "remote I/O error", which only Linux has a name for.
 _NO_ANSWER = {errno.ENXIO, getattr(errno, "EREMOTEIO", 121)}
+# What an adapter says that can't send just an address
+_CANT_ASK = {errno.EOPNOTSUPP, errno.EINVAL}
+# The addresses devices have, and those asked by reading a byte rather than by the address alone,
+# which some memory chips take for a write: both as i2cdetect has them (i2c-tools)
+ADDRESSES = range(0x08, 0x78)
+READ_TO_ASK = frozenset((*range(0x30, 0x38), *range(0x50, 0x60)))
 # Parts of a device's path that count up as devices are found, so they differ from one start
 # to the next: the number at the end of a USB HID device (0003:04D8:00DD.0001), and of a
 # device the kernel numbers itself (dln2-i2c.1.auto)
@@ -240,6 +247,66 @@ class Buses:
             f"I2C bus {bus} isn't the bus this device was set up on any more: that was {path}, "
             f"and bus {bus} is {now} now. If the device is on this bus, save its options again"
         )
+
+
+@dataclass(frozen=True)
+class Answers:
+    """What answers on a bus."""
+
+    # The number the bus has now
+    bus: int
+    # The addresses that answered
+    found: tuple[int, ...]
+    # Addresses a driver of the system has, with its name: those aren't asked
+    drivers: dict[int, str]
+    # Addresses this bus's adapter can't ask safely
+    unasked: tuple[int, ...] = ()
+    # Every address answers, also those that are read: nothing does, and the data line is held low
+    held_low: bool = False
+
+
+def ask(system: Buses, bus: int, path: str | None = None) -> Answers:
+    """Ask every address of a bus whether anything is there, as i2cdetect does: with its address and
+    nothing after it, or by reading a byte where memory chips are, which a write could change.
+
+    :param path: what the bus is, as an option holds it, so it's found under another number
+    """
+    number = system.locate(bus, path)
+    drivers = {}
+    for entry in (system.sys / "bus/i2c/devices").glob(f"{number}-*"):
+        with contextlib.suppress(OSError, ValueError):
+            drivers[int(entry.name.split("-")[1], 16)] = os.path.basename(os.readlink(entry / "driver"))
+    found, unasked = [], []
+    with system.lock(number):
+        opened = system.open(number)
+        try:
+            for address in ADDRESSES:
+                if address in drivers:
+                    continue
+                try:
+                    opened.transfer(address, b"", 1 if address in READ_TO_ASK else 0)
+                except OSError as error:
+                    if error.errno == errno.ETIMEDOUT:
+                        # Each of the others would take as long to say the same
+                        raise I2CError(
+                            f"I2C bus {number} didn't respond in time: a line of the bus is held, or its pins "
+                            "aren't set up for I2C"
+                        ) from None
+                    if error.errno in _CANT_ASK:
+                        unasked.append(address)
+                else:
+                    found.append(address)
+        finally:
+            with contextlib.suppress(OSError):
+                opened.close()
+    by_address = [address for address in ADDRESSES if address not in READ_TO_ASK and address not in drivers]
+    held_low = len(found) + len(drivers) >= len(ADDRESSES)
+    if not held_low and set(by_address) <= set(found):
+        # An adapter that says yes to every address sent alone (the Raspberry Pi's HDMI ports' do) and
+        # not to every read: its yes says nothing
+        found = [address for address in found if address in READ_TO_ASK]
+        unasked = sorted({*unasked, *by_address})
+    return Answers(number, tuple(found), drivers, tuple(unasked), held_low)
 
 
 class Device:

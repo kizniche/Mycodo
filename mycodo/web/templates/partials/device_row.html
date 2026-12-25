@@ -11,7 +11,7 @@
     {% endfor %}
     {% else %}
     {% for value in row.values if value.measurement.enabled %}
-    <span class="value"><span class="muted">{{ value.name }}</span> {% if value.text %}<b>{{ value.text }}</b> {{ value.symbol }}{% else %}–{% endif %}</span>
+    <span class="value{% if value.old %} old{% endif %}"{% if value.old %} title="{{ _('Measured %(when)s', when=value.time|clock) }}"{% endif %}><span class="muted">{{ value.name }}</span> {% if value.text %}<b>{{ value.text }}</b> {{ value.symbol }}{% if value.old %} <span class="tag inactive">{{ _("old") }}</span>{% endif %}{% else %}–{% endif %}</span>
     {% endfor %}
     {% endif %}
   </td>
