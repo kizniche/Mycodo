@@ -69,6 +69,8 @@
   </div>
   </form>
 
+  {% if permission_edit_users %}
+
   <h4 style="padding-top: 2em">Export Mycodo Settings Data as ZIP</h4>
 
   <p>This will create a ZIP file containing the Mycodo settings database containing the Mycodo configuration and user information. It will also include any custom functions, inputs, outputs, and widgets.</p>
@@ -103,6 +105,14 @@
     </div>
   </div>
   </form>
+
+  {% else %}
+
+  <h4 style="padding-top: 2em">Export and Import Mycodo Settings Data</h4>
+
+  <p>This needs the Edit Users permission, because the settings include every user account.</p>
+
+  {% endif %}
 
   <div style="padding-top: 2em"></div>
 

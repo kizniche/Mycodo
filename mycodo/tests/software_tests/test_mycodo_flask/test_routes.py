@@ -28,7 +28,7 @@ from mycodo.tests.software_tests.conftest import (create_admin_user,
 from mycodo.tests.software_tests.factories import UserFactory
 
 PASSWORD = '53CR3t_p4zZW0rD'
-ROLES = ('admin', 'monitor', 'guest', 'kiosk')
+ROLES = ('admin', 'editor', 'monitor', 'guest', 'kiosk')
 
 # Routes anyone can open: logging in, resetting a password, static files and
 # the API documentation
@@ -88,7 +88,7 @@ def site():
         populate_db()
         create_admin_user()
         create_guest_user()
-        for name, role in (('monitor', 'Monitor'), ('kiosk', 'Kiosk')):
+        for name, role in (('editor', 'Editor'), ('monitor', 'Monitor'), ('kiosk', 'Kiosk')):
             user = UserFactory()
             user.name = name
             user.email = f'{name}@example.com'
@@ -271,7 +271,7 @@ def test_dependency_install_needs_edit_controllers(site, role, tmp_path):
         response = web.post('/admin/dependency_install/MYCODO_RAM', {'csrf_token': csrf_token(web)})
 
     messages = response.json['data']['messages']
-    if role == 'admin':
+    if role in ('admin', 'editor'):
         threading.Thread.assert_called_once()
         assert messages['success'] == ["Dependency install initiated"]
     else:
@@ -339,10 +339,10 @@ def test_api_needs_a_key(site):
 
 @pytest.mark.parametrize('export', ['export_settings', 'export_influxdb'])
 @pytest.mark.parametrize('role', ROLES)
-def test_api_exports_need_edit_controllers(site, role, export):
+def test_api_exports_need_the_permissions_of_the_export_page(site, role, export):
     """
-    The exports need the same permission as the Export page: the settings archive is the
-    whole settings database, with the SMTP password and every user's password hash.
+    The settings archive is the whole settings database, with the SMTP password and every
+    user's password hash, so it needs Edit Users as well as Edit Controllers.
     """
     from mycodo.mycodo_flask.api import export_import
     app, _ = site
@@ -351,7 +351,7 @@ def test_api_exports_need_edit_controllers(site, role, export):
         response = web.get(f'/api/export_import/{export}',
                            headers={'Accept': 'application/vnd.mycodo.v1+json'}, expect_errors=True)
 
-    if role == 'admin':
+    if role == 'admin' or (role == 'editor' and export == 'export_influxdb'):
         assert response.status_code == 200
         make_archive.assert_called_once()
     else:
@@ -494,3 +494,71 @@ def test_widget_html_missing(tmp_path, monkeypatch):
         (tmp_path / f'widget_template_widget_measurement_{part}.html').write_text('')
     assert not routes_dashboard.widget_html_missing(['widget_measurement'])
     assert not routes_dashboard.widget_html_missing([])
+
+
+@pytest.mark.parametrize('role', ROLES)
+def test_log_downloads_need_view_logs(site, tmp_path, role):
+    from mycodo.mycodo_flask import routes_general
+    app, _ = site
+    (tmp_path / 'mycodo.log').write_text('log contents')
+    with mock.patch.object(routes_general, 'LOG_PATH', str(tmp_path)):
+        response = client(app, role).get('/dl/log/mycodo.log', expect_errors=True)
+
+    if role in ('admin', 'editor', 'monitor'):
+        assert response.text == 'log contents'
+    else:
+        assert response.status_code == 403
+
+
+# What reads or replaces every user account: (page, button, what the button runs)
+ALL_USERS = [
+    ('/export', 'export_settings_zip', 'mycodo.mycodo_flask.routes_page.utils_export.export_settings'),
+    ('/export', 'settings_import_upload', 'mycodo.mycodo_flask.routes_page.utils_export.import_settings'),
+    ('/admin/backup', 'download', 'mycodo.mycodo_flask.routes_admin.send_file'),
+    ('/admin/backup', 'restore', 'mycodo.mycodo_flask.routes_admin.subprocess.Popen'),
+    ('/settings/diagnostic', 'delete_settings_database',
+     'mycodo.mycodo_flask.routes_settings.utils_settings.settings_diagnostic_delete_settings_database'),
+]
+
+
+@pytest.mark.parametrize('role', ROLES)
+@pytest.mark.parametrize('url, button, runs', ALL_USERS)
+def test_only_who_edits_users_reaches_all_of_them(site, tmp_path, role, url, button, runs):
+    """
+    The Editor role can't edit users, so it can't read them all or put others in their place
+    with a settings import, a backup, or a new first admin.
+    """
+    app, ids = site
+    backup = tmp_path / 'Mycodo-backup-2026-01-01_00-00-00-8.20.3'
+    backup.mkdir()
+    (backup / 'mycodo.db').write_text('database')
+    web = client(app, role)
+    with mock.patch('mycodo.mycodo_flask.routes_admin.BACKUP_PATH', str(tmp_path)), \
+            mock.patch(runs, return_value='done') as run:
+        response = web.post(url, {'csrf_token': page_token(web, ids), button: 'Go',
+                                  'selected_dir': backup.name[len('Mycodo-backup-'):],
+                                  'full_path': str(backup)})
+        page = web.get(url).maybe_follow().text
+
+    assert response.status_code in (200, 302)
+    if role == 'admin':
+        run.assert_called_once()
+        assert f'name="{button}"' in page
+    else:
+        run.assert_not_called()
+        assert f'name="{button}"' not in page
+
+
+def test_an_editor_still_exports_measurements_and_makes_backups(site, tmp_path):
+    app, ids = site
+    web = client(app, 'editor')
+    token = page_token(web, ids)
+    with mock.patch('mycodo.mycodo_flask.routes_page.utils_export.export_influxdb', return_value='archive') as export:
+        web.post('/export', {'csrf_token': token, 'export_influxdb_zip': 'Go'})
+    with mock.patch('mycodo.mycodo_flask.routes_admin.BACKUP_PATH', str(tmp_path)), \
+            mock.patch('mycodo.mycodo_flask.routes_admin.can_perform_backup', return_value=(1, 10 ** 9, 10 ** 9)), \
+            mock.patch('mycodo.mycodo_flask.routes_admin.subprocess.Popen') as popen:
+        web.post('/admin/backup', {'csrf_token': token, 'backup': 'Go'})
+
+    export.assert_called_once()
+    assert 'backup-create' in popen.call_args.args[0]

@@ -635,7 +635,9 @@ def settings_diagnostic():
         elif form_settings_diagnostic.delete_outputs.data:
             utils_settings.settings_diagnostic_delete_outputs()
         elif form_settings_diagnostic.delete_settings_database.data:
-            utils_settings.settings_diagnostic_delete_settings_database()
+            # Without users, anyone can create the first admin
+            if utils_general.user_has_permission('edit_users'):
+                utils_settings.settings_diagnostic_delete_settings_database()
         elif form_settings_diagnostic.delete_file_dependency.data:
             utils_settings.settings_diagnostic_delete_file('dependency')
         elif form_settings_diagnostic.delete_file_upgrade.data:
@@ -660,6 +662,7 @@ def settings_diagnostic():
         return redirect(url_for('routes_settings.settings_diagnostic'))
 
     return render_template('settings/diagnostic.html',
+                           permission_edit_users=utils_general.user_has_permission('edit_users', silent=True),
                            form_settings_diagnostic=form_settings_diagnostic)
 
 

@@ -285,6 +285,8 @@ def get_time():
 def download_file(dl_type, filename):
     """Serve log file to download."""
     if dl_type == 'log':
+        if not utils_general.user_has_permission('view_logs', silent=True):
+            abort(403)
         return send_from_directory(LOG_PATH, filename, as_attachment=True)
 
     return '', 204

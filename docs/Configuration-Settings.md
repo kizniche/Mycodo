@@ -503,7 +503,14 @@ Roles define the permissions of each user. There are 4 default roles that determ
 </tbody>
 </table>
 
+The `Edit Users` permission protects the editing of users and roles. Exporting and importing the Mycodo settings, downloading and restoring a backup, and deleting the settings database need it as well, because they include every user account.
+
 The `Edit Controllers` permission protects the editing of Conditionals, Graphs, LCDs, Methods, PIDs, Outputs, and Inputs.
+
+!!! warning
+    A user with the `Edit Controllers` permission can run any code on the system Mycodo is installed on, by importing custom modules or with the Inputs, Outputs and Functions that run Python code or commands. Only give it, or the Editor role, to people you trust with the whole system.
+
+The `View Logs` permission protects viewing and downloading the logs.
 
 The `View Stats` permission protects the viewing of usage statistics and the System Information and Energy Usage pages.
 

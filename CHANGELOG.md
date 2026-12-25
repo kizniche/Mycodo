@@ -2,6 +2,10 @@
 
 ### Bugfixes
 
+ - Fix log downloads needing only a login: they need the View Logs permission
+ - Fix a notes import being able to name files outside the note attachments, which a notes export then included and deleting the note removed
+ - Fix users without the Edit Users permission being able to replace or read every user account with a settings export or import, a backup download or restore, or by deleting the settings database: these need Edit Users as well, which only the Admin role has by default. This includes the API's settings export
+ - Fix a notes export failing when an attachment's file is missing
  - Fix three built-in unit conversions: hours to days gave wrong values, and Kelvin to Fahrenheit and GB to MB failed ([#1735](https://github.com/kizniche/Mycodo/pull/1735))
 
 
