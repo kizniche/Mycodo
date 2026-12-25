@@ -22,7 +22,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 
 from mycodo.db import Permission
-from mycodo.measurements import MeasurementStore
+from mycodo.measurements import MeasurementStore, read_values
 from mycodo.measurements.types import Function, StoreError
 from mycodo.registry import InvalidOptions, Registry
 from mycodo.services import (
@@ -31,11 +31,13 @@ from mycodo.services import (
     GroupInfo,
     Incomplete,
     InUse,
+    MeasurementInfo,
     NotFound,
     ServiceError,
     UserInfo,
     UserService,
 )
+from mycodo.web.ages import age_of, is_old
 from mycodo.web.daemon import DaemonClient, DaemonDown, DaemonRefused
 
 # Past values given by one request, unless it asks for fewer, and the most it can ask for
@@ -72,13 +74,63 @@ class MeasurementOut(BaseModel):
     source_unit: str = Field(description="The unit the module reports")
     storage_unit: str = Field(description="The unit its values are stored and given in")
     display_unit: str | None = Field(description="The unit the pages show it in, when not the storage unit")
+    on_change: bool = Field(
+        default=False,
+        description="Stored only when it changes (a switch, an Output's state): each value holds until the next",
+    )
 
 
 class ChannelOut(BaseModel):
     id: str
     number: int
     name: str
-    options: dict[str, Any]
+    options: dict[str, Any] = Field(description="The options its module declares for each channel")
+    type: str = Field(default="", description="on_off, pwm or amount for an Output's channel")
+    settings: dict[str, Any] | None = Field(
+        default=None,
+        description="Mycodo's own settings of an Output's channel: startup, shutdown, min_on, min_off, max_on "
+        "(seconds, 0 for no limit), interlock (channel IDs it's never on together with) and interlock_wait",
+    )
+
+
+class ChannelStateOut(BaseModel):
+    """What an Output's channel is at now, as the daemon has it."""
+
+    channel: str
+    device: str
+    number: int
+    label: str
+    kind: str = Field(description="on_off, pwm or amount")
+    state: str = Field(description="on, off, or unknown")
+    amount: float | None = Field(description="A PWM channel's duty cycle, or an amount")
+    since: datetime | None
+    until: datetime | None = Field(description="When it goes off by itself")
+    by: str = Field(description="What set it: a user, a Function, its timer, startup")
+    hold: str | None = Field(description="on or off while a user holds it so, which nothing else changes")
+    hold_by: str
+    reported: bool | float | None = Field(description="What the hardware says, where it can be asked")
+    problem: str = Field(description="A switch that failed, or hardware that reports something else")
+
+
+class ChannelSet(Taken):
+    """What to set a channel to."""
+
+    state: Literal["on", "off"] | None = None
+    amount: float | None = Field(default=None, description="A duty cycle from 0 to 100 for a PWM channel")
+    duration: float | None = Field(default=None, description="Seconds it stays on, then goes off by itself")
+
+
+class ChannelHold(Taken):
+    hold: Literal["on", "off"] | None = Field(description="null releases it")
+
+
+class ChannelChange(Taken):
+    """What to change. Anything left out stays as it is."""
+
+    name: str | None = None
+    settings: dict[str, Any] | None = Field(
+        default=None, description="Some or all of Mycodo's own settings of the channel, as in ChannelOut"
+    )
 
 
 class DeviceOut(BaseModel):
@@ -95,7 +147,7 @@ class DeviceOut(BaseModel):
     group_id: str | None
     position: int = Field(description="Its place among the devices of its group, 0 the first")
     period: float | None = Field(description="Seconds between measurements")
-    start_offset: float | None
+    start_offset: float | None = Field(description="Seconds before its first read; null: a small one of Mycodo's")
     log_level: str
     options: dict[str, Any] = Field(description="By option ID. A password or key is always null: see saved_secrets")
     options_valid: bool
@@ -107,7 +159,9 @@ class DeviceOut(BaseModel):
 
 
 class DeviceIn(Taken):
-    kind: Literal["input"] = Field(default="input", description="Inputs are the devices this version runs")
+    kind: Literal["input", "output"] = Field(
+        default="input", description="Inputs and Outputs are the devices this version runs"
+    )
     module: str = Field(description="The ID of a module, from /modules")
     name: str | None = Field(default=None, description="The module's name when left out")
     options: dict[str, Any] | None = Field(default=None, description="By option ID. The module's defaults for the rest")
@@ -144,7 +198,7 @@ class GroupOut(BaseModel):
 
 
 class GroupIn(Taken):
-    kind: Literal["input"] = "input"
+    kind: Literal["input", "output"] = "input"
     name: str
 
 
@@ -160,6 +214,11 @@ class ValueOut(BaseModel):
 
 class LatestOut(ValueOut):
     unit: str = Field(description="The unit the value is in: the measurement's storage unit")
+    age: float = Field(description="Seconds since it was measured")
+    old: bool = Field(
+        description="Too long ago to be what it is now: over two periods, or its device is in error or not "
+        "running. A value stored only when it changes (on_change) holds while its device runs"
+    )
 
 
 class ValuesOut(BaseModel):
@@ -318,7 +377,15 @@ def create_api(
             options_valid=device.options_valid,
             saved_secrets=list(device.saved_secrets),
             channels=[
-                ChannelOut(id=one.id, number=one.number, name=one.name, options=one.options) for one in device.channels
+                ChannelOut(
+                    id=one.id,
+                    number=one.number,
+                    name=one.name,
+                    options=one.options,
+                    type=one.type,
+                    settings=one.settings,
+                )
+                for one in device.channels
             ],
             measurements=[
                 MeasurementOut(
@@ -330,6 +397,7 @@ def create_api(
                     source_unit=one.source_unit,
                     storage_unit=one.storage_unit,
                     display_unit=one.display_unit,
+                    on_change=one.on_change,
                 )
                 for one in device.measurements
             ],
@@ -502,25 +570,33 @@ def create_api(
             await daemon.reload(device.id)
         return await shown(device)
 
-    def stored_unit(measurement_id: str) -> str:
+    def measurement_of(measurement_id: str) -> MeasurementInfo:
         device = devices.device_of_measurement(measurement_id)
-        return next(one.storage_unit for one in device.measurements if one.id == measurement_id)
+        return next(one for one in device.measurements if one.id == measurement_id)
 
     @api.get("/measurements/{measurement_id}/latest", summary="A measurement's newest value", tags=["Measurements"])
     async def latest(request: Request, measurement_id: str) -> LatestOut:
         await user_of(request, Permission.VIEW_SETTINGS)
-        unit = await run_in_threadpool(stored_unit, measurement_id)
+        device = await run_in_threadpool(devices.device_of_measurement, measurement_id)
+        measurement = next(one for one in device.measurements if one.id == measurement_id)
         found = (await daemon.latest([measurement_id])).get(measurement_id)
         if found is None:
             raise ApiError(404, "It has no value since the daemon started")
-        return LatestOut(time=found["time"], value=found["value"], unit=unit)
+        status = await daemon.device(device.id)
+        age = age_of(found["time"])
+        old = is_old(age, status["state"] if status else "unknown", device.period, measurement.on_change)
+        return LatestOut(
+            time=found["time"], value=found["value"], unit=measurement.storage_unit, age=round(age, 1), old=old
+        )
 
     @api.get(
         "/measurements/{measurement_id}/values",
         summary="A measurement's past values",
         description="From start up to, not including, end: the last hour when neither is given. With every, one value "
         "per window of that many seconds, made with function: the time asked for can hold at most "
-        f"{VALUES_MOST} windows.",
+        f"{VALUES_MOST} windows. A measurement stored only when it changes (on_change: a switch, an Output's "
+        "state) holds each value until the next: its last value before start comes first, with its own time, "
+        "and a window's mean is weighted by how long each value held.",
         tags=["Measurements"],
         responses={503: {"model": Problem, "description": "InfluxDB isn't set up or doesn't answer"}},
     )
@@ -538,7 +614,8 @@ def create_api(
         function: Annotated[Function, Query(description="How a window's values become one")] = Function.MEAN,
     ) -> ValuesOut:
         await user_of(request, Permission.VIEW_SETTINGS)
-        unit = await run_in_threadpool(stored_unit, measurement_id)
+        measurement = await run_in_threadpool(measurement_of, measurement_id)
+        unit = measurement.storage_unit
         end = _with_zone(end) if end is not None else datetime.now(UTC)
         start = _with_zone(start) if start is not None else end - timedelta(hours=1)
         if start >= end:
@@ -555,15 +632,110 @@ def create_api(
                 "ask for a shorter time or longer windows",
             )
         try:
-            if every is None:
-                # One more than asked for, to say whether there are more
-                points = await kept.range(measurement_id, start, end, limit=limit + 1)
-            else:
-                points = await kept.aggregate(measurement_id, start, end, timedelta(seconds=every), function)
+            # With every: one more than asked for, to say whether there are more
+            points = await read_values(
+                kept,
+                measurement_id,
+                start,
+                end,
+                every=timedelta(seconds=every) if every is not None else None,
+                function=function,
+                on_change=measurement.on_change,
+                limit=limit + 1 if every is None else None,
+            )
         except StoreError as error:
             raise ApiError(503, f"InfluxDB didn't give the values: {error}") from None
         found = [ValueOut(time=point.time, value=point.value) for point in points[:limit]]
         return ValuesOut(measurement=measurement_id, unit=unit, values=found, more=len(points) > limit)
+
+    # An Output's channels
+
+    def channel_answer(found: dict[str, Any]) -> ChannelStateOut:
+        return ChannelStateOut.model_validate(found)
+
+    async def switched(doing: Any) -> ChannelStateOut:
+        try:
+            return channel_answer(await doing)
+        except DaemonRefused as error:
+            # Kept as it is by a hold or a limit: nothing is wrong, and it isn't done
+            raise ApiError(409 if error.kept else 404 if error.missing else 400, str(error)) from None
+
+    @api.get("/channels", summary="What every running Output's channels are at", tags=["Outputs"])
+    async def list_channels(request: Request) -> list[ChannelStateOut]:
+        await user_of(request, Permission.VIEW_SETTINGS)
+        return [channel_answer(one) for one in (await daemon.channels()).values()]
+
+    @api.get(
+        "/channels/{channel_id}",
+        summary="What one channel is at",
+        tags=["Outputs"],
+        responses={404: {"model": Problem, "description": "No such channel of an Output that's running"}},
+    )
+    async def get_channel(request: Request, channel_id: str) -> ChannelStateOut:
+        await user_of(request, Permission.VIEW_SETTINGS)
+        found = (await daemon.channels()).get(channel_id)
+        if found is None:
+            raise ApiError(404, "There's no such channel of an Output that's running")
+        return channel_answer(found)
+
+    @api.post(
+        "/channels/{channel_id}/set",
+        summary="Switch a channel on or off, or set its duty cycle",
+        description="Needs edit_controllers. Refused with 409 while it's held, its shortest time off isn't over, "
+        "or a channel it's never on together with is on. An off within its shortest time on is taken: the "
+        "answer says on, with until when it goes off. A time on is at most a week.",
+        tags=["Outputs"],
+        responses={
+            404: {"model": Problem, "description": "No such channel of an Output that's running"},
+            409: {"model": Problem, "description": "Kept as it is, with why"},
+        },
+    )
+    async def set_channel(request: Request, channel_id: str, wanted: ChannelSet) -> ChannelStateOut:
+        user = await user_of(request, Permission.EDIT_CONTROLLERS)
+        return await switched(
+            daemon.switch(
+                channel_id,
+                state=wanted.state,
+                amount=wanted.amount,
+                duration=wanted.duration,
+                by=f"the user {user.name}, through the API",
+            )
+        )
+
+    @api.post(
+        "/channels/{channel_id}/hold",
+        summary="Hold a channel off or on until it's released, or release it",
+        description="Needs edit_controllers. While it's held nothing else switches it. A hold on isn't kept when "
+        "Mycodo starts again, and ends with its longest time on.",
+        tags=["Outputs"],
+        responses={
+            404: {"model": Problem, "description": "No such channel of an Output that's running"},
+            409: {"model": Problem, "description": "Can't be held so now, with why"},
+        },
+    )
+    async def hold_channel(request: Request, channel_id: str, wanted: ChannelHold) -> ChannelStateOut:
+        user = await user_of(request, Permission.EDIT_CONTROLLERS)
+        return await switched(daemon.hold(channel_id, wanted.hold, by=f"the user {user.name}, through the API"))
+
+    @api.patch(
+        "/channels/{channel_id}",
+        summary="Change a channel's name, or Mycodo's own settings of it",
+        description="Needs edit_settings. Taken up as its Output runs: nothing is switched.",
+        tags=["Outputs"],
+    )
+    async def change_channel(request: Request, channel_id: str, change: ChannelChange) -> DeviceOut:
+        await user_of(request, Permission.EDIT_SETTINGS, Permission.VIEW_SETTINGS)
+        sent = change.model_fields_set
+        if "name" in sent and change.name is None:
+            raise ApiError(400, "name can't be null", errors={"name": "A value is needed"})
+        changes: dict[str, Any] = {}
+        if "name" in sent:
+            changes["name"] = change.name
+        if "settings" in sent and change.settings is not None:
+            changes["settings"] = change.settings
+        device = await run_in_threadpool(lambda: devices.update_channel(channel_id, **changes))
+        await daemon.reload(device.id)
+        return await shown(device)
 
     # The groups of a list
 

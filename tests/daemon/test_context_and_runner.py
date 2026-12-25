@@ -2,13 +2,14 @@
 
 import asyncio
 import threading
+import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import select
 
 from mycodo.daemon.context import DeviceContext, SavedState
-from mycodo.daemon.runner import ERROR, RUNNING, STOPPED, InputRunner
+from mycodo.daemon.runner import ERROR, RUNNING, STOPPED, InputRunner, spread
 from mycodo.db import Device, Measurement
 from mycodo.measurements import MeasurementWriter, Point
 from mycodo.module import ModuleError
@@ -200,8 +201,14 @@ async def test_other_devices_values_come_from_memory_and_from_the_store(make, st
     # Past values are asked of the store, from the module's thread
     history = await asyncio.to_thread(runner.context.history, option, now - timedelta(minutes=25))
     assert [value for _, value in history] == [52.0, 54.0]
-    averaged = await asyncio.to_thread(runner.context.history, measurement_id, now - DAY, now, timedelta(days=2))
-    assert [value for _, value in averaged] == [52.0]
+    # Averaged in windows that start at the epoch, as InfluxDB's do: values at fixed times, so a window
+    # can't start among them whenever the test runs (one did, just after midnight UTC)
+    day = datetime(2026, 1, 1, tzinfo=UTC)
+    for hours, value in ((1, 40.0), (2, 42.0), (3, 44.0)):
+        writer.add(Point(measurement_id, day + timedelta(hours=hours), value))
+    await writer.flush()
+    averaged = await asyncio.to_thread(runner.context.history, measurement_id, day, day + DAY, timedelta(days=2))
+    assert [value for _, value in averaged] == [42.0]
     with pytest.raises(ModuleError, match="plain def method"):
         runner.context.history(measurement_id, now - DAY)
 
@@ -262,9 +269,9 @@ async def test_a_measurement_that_fails_is_an_error_until_one_works(make, store,
     runner.cls.fail_measure = OSError("I2C bus error")
     runner.start()
     await eventually(lambda: runner.status.errors >= 2)
-    assert (runner.status.state, runner.status.message) == (ERROR, "OSError: I2C bus error")
+    assert runner.status.state == ERROR and runner.status.message.startswith("OSError: I2C bus error")
     runner.cls.fail_measure = ModuleError("The probe is dry")
-    await eventually(lambda: runner.status.message == "The probe is dry")
+    await eventually(lambda: runner.status.message.startswith("The probe is dry"))
     runner.cls.fail_measure = None
     await eventually(lambda: runner.status.state == RUNNING)
     errors = runner.status.errors
@@ -273,6 +280,89 @@ async def test_a_measurement_that_fails_is_an_error_until_one_works(make, store,
     assert "Probe: OSError: I2C bus error" in caplog.text
     await runner.stop()
     assert len(await values_of(store, writer, runner.device, 1)) >= 2
+
+
+def test_first_reads_are_spread():
+    ids = [str(uuid.UUID(int=number * 7919)) for number in range(200)]
+    waits = [spread(one, 15) for one in ids]
+    # Always the same for a device, different between devices, over a quarter of the period
+    assert waits == [spread(one, 15) for one in ids] and len(set(waits)) == 200
+    assert 0 <= min(waits) < 0.2 and 3.5 < max(waits) < 3.75
+    # And five seconds at most, whatever the period
+    assert 4.5 < max(spread(one, 3600) for one in ids) < 5
+
+
+async def test_a_start_offset_thats_set_is_taken_as_it_is(make, monkeypatch):
+    from mycodo.daemon import runner as runner_module
+
+    monkeypatch.setattr(runner_module, "spread", lambda device_id, period: 60.0)
+
+    def at_once(session, device):
+        device.start_offset = 0.0
+
+    runner = make(changes=at_once)
+    runner.start()
+    await eventually(lambda: runner.status.state == RUNNING)
+    await runner.stop()
+
+
+async def test_a_sensor_that_keeps_failing_is_set_up_again_with_longer_waits(make, monkeypatch):
+    from mycodo.daemon import runner as runner_module
+
+    # The most it waits, for a period of 0.05 s: twice that
+    monkeypatch.setattr(runner_module, "SET_UP_AGAIN_MOST", 0.1)
+    runner = make()
+    runner.cls.calls.clear()
+    runner.cls.fail_measure = OSError("I2C bus error")
+    said = []
+    runner._on_change = lambda device_id, status: said.append(status.message)
+    runner.start()
+    await eventually(lambda: runner.cls.calls.count("teardown") >= 3)
+    # Three failed reads, then its hardware is let go of and it's set up from the beginning
+    assert runner.cls.calls[:10] == ["setup", *["measure"] * 3, "teardown"] * 2
+    again = [message for message in said if "set up again" in message]
+    assert again[0] == ("OSError: I2C bus error (failed 3 times in a row: it's set up again, next try in 1 s)")
+    # Failing goes on for as long as it takes: the wait has a most, and grows without overflowing
+    runner._starts_over = 100_000
+    await eventually(lambda: runner._starts_over > 100_001)
+    # It works: running, and three failures are needed again
+    runner.cls.fail_measure = None
+    await eventually(lambda: runner.status.state == RUNNING)
+    assert runner._starts_over == runner._failed_reads == 0
+    await runner.stop()
+
+
+async def test_a_measurement_that_works_ends_a_long_wait(make):
+    runner = make()
+    runner.cls.fail_measure = OSError("unplugged")
+    runner.start()
+    await eventually(lambda: runner.status.errors >= 1)
+    # As after many failures in a row: the next try is minutes away
+    runner._starts_over = 20
+    await eventually(lambda: "10 min" in runner.status.message)
+    runner.cls.fail_measure = None
+    # Plugged in again, and "Measure now": the reads go on from there
+    await runner.measure_now()
+    measured = runner.cls.calls.count("measure")
+    await eventually(lambda: runner.cls.calls.count("measure") >= measured + 2)
+    assert runner.status.state == RUNNING
+    await runner.stop()
+
+
+async def test_a_module_isnt_set_up_again_under_a_call_that_hangs(make):
+    runner = make(measure_timeout=0.03)
+    runner.cls.calls.clear()
+    runner.cls.block = threading.Event()
+    runner.start()
+    await eventually(lambda: runner.status.errors >= 6)
+    instance = runner._instance
+    assert instance is not None and runner.cls.calls == ["setup", "measure"]
+    # It returned after all: the same module goes on
+    runner.cls.block.set()
+    runner.cls.block = None
+    await eventually(lambda: runner.status.state == RUNNING)
+    assert runner._instance is instance
+    await runner.stop()
 
 
 @pytest.mark.parametrize("returns", [21.5, [21.5], "21.5"])
@@ -528,10 +618,10 @@ async def test_past_values_that_cant_be_read_are_the_modules_error_to_report(mak
     measurement_id = runner.device.measurements[0].id
     asked = []
 
-    async def unreachable(*arguments):
+    async def unreachable(*arguments, **named):
         raise StoreError("InfluxDB can't be reached")
 
-    async def never(*arguments):
+    async def never(*arguments, **named):
         asked.append("started")
         try:
             await asyncio.sleep(60)

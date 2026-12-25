@@ -104,6 +104,8 @@ def test_these_options_are_declared_correctly():
             "options.a.options.b",
             "code option can't be inside a group_list",
         ),
+        ([{"id": "a", "type": "gpio_pin", "label": "x", "can": "fly"}], "options.a", 'can is "pwm" or left out'),
+        ([{"id": "a", "type": "text", "label": "x", "can": "pwm"}], "options.a", "can"),
     ],
 )  # fmt: skip
 def test_what_is_wrong_with_a_declaration_is_said_with_its_place(options, field, message):
@@ -152,7 +154,8 @@ def test_values_come_back_with_real_types_and_are_stored_as_json(model):
         # What the bus is goes in when a device's options are saved
         {"bus": 1, "address": "0x76", "path": None},
     )
-    assert stored["rules"][1] == {"sensor": {"measurement": M3}, "above": 0.0, "note": None}
+    # An item has an ID of its own, given when it's first saved
+    assert stored["rules"][1] == {"sensor": {"measurement": M3}, "above": 0.0, "note": None, "id": None}
     # What's stored is accepted again as it is
     assert tools.to_stored(tools.validate(model, stored)) == stored
     with pytest.raises(Exception, match="frozen"):

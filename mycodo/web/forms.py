@@ -15,13 +15,16 @@ from starlette.datastructures import FormData
 
 from mycodo.hardware.i2c import SYS, buses, identity, what
 from mycodo.registry import options as option_tools
+from mycodo.units import UnitError
 
 # The option types a page has a field for. The rest (a measurement or a channel of another
-# device, a method, a list of groups) come with the pages for Functions and Outputs.
+# device, a method) come with the pages for Functions.
 EDITABLE = {
     "text", "multiline_text", "secret", "integer", "number", "duration", "boolean", "select", "multi_select",
-    "time_of_day", "date", "gpio_pin", "i2c", "spi", "uart", "bluetooth", "code",
+    "time_of_day", "date", "gpio_pin", "i2c", "spi", "uart", "bluetooth", "code", "group_list", "kind", "unit",
 }  # fmt: skip
+# A list's item: its ID, and that it's to be removed
+ITEM_ID, REMOVE = option_tools.ITEM_ID, "remove"
 PREFIX = "option."
 # A field that's on the form says so, so a checkbox that isn't ticked can be told from one that isn't there
 SHOWN = "shown."
@@ -36,6 +39,14 @@ class Choice:
     value: str
     label: str
     selected: bool = False
+
+
+@dataclass
+class Item:
+    """One item of a list: its own fields. A new one has no ID yet: filled in, it's added."""
+
+    id: str | None
+    fields: list["Field"]
 
 
 @dataclass
@@ -61,6 +72,10 @@ class Field:
     buses: list[Choice] = field(default_factory=list)
     # A password or key was typed and the page is shown again without it: it has to be typed again
     retype: bool = False
+    # For a pin: something to say under the list (the board, or that who has each pin isn't known)
+    note: str = ""
+    # For a list: its items, and an empty one at the end to add another
+    items: list[Item] = field(default_factory=list)
 
     @property
     def name(self) -> str:
@@ -75,33 +90,44 @@ def fields(
     may_edit_code: bool = False,
     sys: Path = SYS,
     typed_again: bool = False,
+    pins: Mapping[str, Any] | None = None,
+    device_id: str | None = None,
+    units: Any = None,
+    path: str = "",
 ) -> list[Field]:
     """A field for each option that's shown for these values.
 
     :param typed_again: the whole page is shown again after a save that was refused. What was typed
         into a password or key field isn't sent back, so such a field says to type it again.
+    :param pins: the system's board and pins as the daemon gives them, for options of type gpio_pin.
+        Without them a pin is typed.
+    :param device_id: the device the form is for: a pin it has itself isn't one that's taken
+    :param units: Mycodo's units, for options of type kind and unit
+    :param path: for the options of a list's item: where they are (``values.0.``)
     """
     errors = errors or {}
     shown = option_tools.shown_options(options, values)
     controlling = {option["show_if"]["option"] for option in options if option.get("show_if")}
+    # The units offered depend on the kind chosen: the form is drawn again when it changes
+    controlling |= {option["id"] for option in options if option["type"] == "kind"}
     found = []
     for option in options:
         if option["id"] not in shown:
             continue
         kind, value = option["type"], values.get(option["id"])
         one = Field(
-            id=option["id"],
+            id=path + option["id"],
             type=kind,
             label=str(option.get("label") or _LABELS.get(kind) or option["id"].replace("_", " ").capitalize()),
             help=str(option.get("help", "")),
             value=value,
-            error=_error_for(option["id"], errors),
+            error=None if kind == "group_list" else _error_for(path + option["id"], errors),
             required=bool(option.get("required")),
             advanced=bool(option.get("advanced")),
             section=str(option.get("section", "")),
             editable=kind in EDITABLE and (kind != "code" or may_edit_code),
             declared=option,
-            saved=option["id"] in saved_secrets,
+            saved=not path and option["id"] in saved_secrets,
             controls=option["id"] in controlling,
             retype=typed_again and kind == "secret" and bool(value),
         )
@@ -110,18 +136,93 @@ def fields(
             one.choices = [
                 Choice(str(choice_value), label, choice_value in chosen) for choice_value, label in _choices(option)
             ]
+        elif kind == "kind" and units is not None:
+            listed = sorted(units.kinds.values(), key=lambda one: one.name.lower())
+            one.choices = [Choice(found.key, found.name, found.key == value) for found in listed]
+        elif kind == "unit" and units is not None:
+            measures = next((values.get(other["id"]) for other in options if other["type"] == "kind"), None)
+            try:
+                offered = units.reported_in(str(measures)) if measures else ()
+            except UnitError:
+                offered = ()
+            one.choices = [Choice(key, _unit_label(units, key), key == value) for key in offered]
+            if not measures:
+                one.note = "Choose what it measures first."
+        elif kind == "group_list":
+            saved = [item for item in value or [] if isinstance(item, Mapping)]
+            for index, item in enumerate([*saved, {}]):
+                inner = fields(
+                    option.get("options", []),
+                    item,
+                    errors,
+                    may_edit_code=may_edit_code,
+                    sys=sys,
+                    units=units,
+                    path=f"{path}{option['id']}.{index}.",
+                )
+                one.items.append(Item(item.get(ITEM_ID), inner))
+            # What's wrong with the list as a whole: what's wrong with an item is at its fields
+            one.error = errors.get(path + option["id"])
         elif kind == "i2c":
             current = value if isinstance(value, Mapping) else {}
             one.buses = _buses(current.get("bus"), current.get("path"), sys)
             one.choices = [
                 Choice(address, address, address == current.get("address")) for address in option.get("addresses", [])
             ]
+        elif kind == "gpio_pin" and pins:
+            try:
+                one.choices = _pins(option, value, pins, device_id)
+                board = pins.get("board") or {}
+                board.get("id")
+            except (AttributeError, KeyError, TypeError, ValueError):
+                # Not the list it should be: the pin is typed, as when the daemon isn't running
+                one.choices, board = [], {}
+            if board.get("id") == "generic":
+                one.note = "Mycodo has no description of this board: these are the lines as the system names them."
+            elif not board.get("tested", True):
+                one.note = (
+                    f"{board.get('name', 'This board')}: written from its documentation, and not tried on one yet."
+                )
         found.append(one)
     return found
 
 
+def _pins(option: Mapping[str, Any], value: Any, pins: Mapping[str, Any], device_id: str | None) -> list[Choice]:
+    """The board's pins to choose from, each with its number on the header and who has it."""
+    wants_pwm = option.get("can") == "pwm"
+    chosen = str(value).upper() if value else ""
+    choices, found = [], False
+    for pin in pins["pins"]:
+        if pin.get("reserved"):
+            continue
+        parts = [str(pin["name"])]
+        if pin.get("header"):
+            parts.append(f"pin {pin['header']}")
+        if pin.get("also"):
+            parts.append(str(pin["also"]))
+        if wants_pwm:
+            ready = pin.get("pwm")
+            parts.append(f"{ready} PWM" if ready else "PWM not set up")
+        elif pin.get("pwm"):
+            # Set up for PWM, it's used with PWM only
+            parts.append(f"set up for {pin['pwm']} PWM")
+        if pin.get("holder") and (pin.get("device_id") is None or pin.get("device_id") != device_id):
+            parts.append(f"used by {pin['holder']}")
+        selected = str(pin["name"]).upper() == chosen
+        found = found or selected
+        choices.append(Choice(str(pin["name"]), " · ".join(parts), selected))
+    if chosen and not found:
+        # Saved for another board, or typed before there was a list: kept until another is chosen
+        choices.insert(0, Choice(str(value), f"{value} · not a pin of this board", True))
+    return choices
+
+
 def read(
-    options: Sequence[Mapping[str, Any]], form: FormData, current: Mapping[str, Any], may_edit_code: bool = False
+    options: Sequence[Mapping[str, Any]],
+    form: FormData,
+    current: Mapping[str, Any],
+    may_edit_code: bool = False,
+    path: str = "",
 ) -> dict[str, Any]:
     """The options a posted form says, on top of the saved ones.
 
@@ -131,13 +232,16 @@ def read(
     """
     values = dict(current)
     for option in options:
-        kind, name = option["type"], PREFIX + option["id"]
-        if SHOWN + option["id"] not in form or kind not in EDITABLE or (kind == "code" and not may_edit_code):
+        kind, name = option["type"], PREFIX + path + option["id"]
+        if SHOWN + path + option["id"] not in form or kind not in EDITABLE or (kind == "code" and not may_edit_code):
+            continue
+        if kind == "group_list":
+            values[option["id"]] = _items(option, form, current.get(option["id"]), may_edit_code, path)
             continue
         typed = form.get(name)
         text = typed.strip() if isinstance(typed, str) else ""
         value: Any
-        if kind in ("text", "gpio_pin", "time_of_day", "date"):
+        if kind in ("text", "gpio_pin", "time_of_day", "date", "kind", "unit"):
             value = text or None
         elif kind in ("multiline_text", "code"):
             value = typed if isinstance(typed, str) and typed.strip() else None
@@ -178,6 +282,51 @@ def read(
             value = ({"address": address} | ({"adapter": adapter} if adapter else {})) if address else None
         values[option["id"]] = value
     return values
+
+
+def _items(option: Mapping[str, Any], form: FormData, saved: Any, may_edit_code: bool, path: str) -> list[Any]:
+    """A list's items as the form says: each kept item by its ID, in the form's order, less those to
+    be removed, and the empty one at the end added when something was filled in."""
+    name = PREFIX + path + option["id"]
+    before = {item.get(ITEM_ID): item for item in saved or [] if isinstance(item, Mapping)}
+    places = sorted(
+        {
+            int(key[len(name) + 1 :].split(".", 1)[0])
+            for key in form
+            if key.startswith(name + ".") and key.endswith("." + ITEM_ID)
+        }
+    )
+    defaults = option_tools.to_stored(
+        option_tools.validate(option_tools.build_model("item", option.get("options", []), item=True), {})
+    )
+    found = []
+    for place in places:
+        here = f"{name}.{place}."
+        if here + REMOVE in form:
+            continue
+        typed_id = form.get(here + ITEM_ID)
+        item_id = typed_id if isinstance(typed_id, str) and typed_id in before else None
+        item = read(
+            option.get("options", []),
+            form,
+            dict(before.get(item_id) or {}),
+            may_edit_code,
+            f"{path}{option['id']}.{place}.",
+        )
+        if item_id is None and all(item.get(key) in (None, "", [], defaults.get(key)) for key in item):
+            # The empty one at the end, left empty
+            continue
+        item[ITEM_ID] = item_id
+        found.append(item)
+    return found
+
+
+def _unit_label(units: Any, key: str) -> str:
+    try:
+        unit = units.unit(key)
+    except UnitError:
+        return key
+    return f"{unit.name} ({unit.symbol})" if unit.symbol else str(unit.name)
 
 
 def _error_for(option_id: str, errors: Mapping[str, str]) -> str | None:

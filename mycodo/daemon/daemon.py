@@ -8,20 +8,25 @@ listens what's happening: new values, and devices starting, failing and stopping
 import asyncio
 import contextlib
 import logging
-from datetime import UTC, datetime
+from dataclasses import asdict
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from mycodo import __version__
+from mycodo.boards import BoardError, choose
 from mycodo.config import Config
-from mycodo.daemon.context import DeviceContext
+from mycodo.daemon.context import DeviceContext, DeviceOutputs
 from mycodo.daemon.devicelog import DEVICE_LOGGER, DeviceLog, Line
-from mycodo.daemon.runner import ERROR, STOP_TIMEOUT, STOPPED, InputRunner, Status, reason
+from mycodo.daemon.outputs import UNKNOWN, ChannelState, OutputRunner, Resume
+from mycodo.daemon.runner import ERROR, STOP_TIMEOUT, STOPPED, InputRunner, Runner, Status, in_words, reason
 from mycodo.db import Database, DeviceKind, current_revision, head_revision, upgrade
-from mycodo.hardware.i2c import Buses
+from mycodo.hardware.gpio import Pins
+from mycodo.hardware.i2c import Answers, Buses, ask
 from mycodo.measurements import InfluxDBStore, MeasurementStore, MeasurementWriter, Point
 from mycodo.registry import Registry
 from mycodo.services import DeviceInfo, DeviceService, NotFound
+from mycodo.services.devices import STATE_MEASUREMENTS
 from mycodo.units import load_units
 
 logger = logging.getLogger(__name__)
@@ -31,6 +36,11 @@ EVENT_BACKLOG = 1000
 # Seconds between the daemon's own looks at the database for changes it wasn't told about
 CHECK_INTERVAL = 60.0
 _LAG_INTERVAL = 1.0
+# Seconds between the daemon's notes that it's running: how exactly it's known, after it ended
+# without stopping, when its outputs were last under its control
+RUNNING_FILE_INTERVAL = 30.0
+# Seconds one Output gets to be set to what it stops as, after a daemon that ended without stopping
+STOP_OUTPUT_TIMEOUT = 30.0
 
 Event = dict[str, Any]
 
@@ -49,11 +59,16 @@ class Daemon:
         write_interval: float = 5.0,
         check_interval: float = CHECK_INTERVAL,
         stop_timeout: float = STOP_TIMEOUT,
+        pins: Pins | None = None,
+        running_file: Path | None = None,
     ) -> None:
         """
         :param write_interval: seconds between writes to the store
         :param check_interval: seconds between looks at the database for changes the daemon wasn't told about
         :param stop_timeout: seconds a device being stopped is waited for
+        :param pins: the system's pins, when not the ones of the board it's recognized as
+        :param running_file: a file that's there while the daemon runs: one found at the start says
+            the daemon ended without stopping, so what its outputs were set to isn't known from then
         """
         self.database = database
         self.registry = registry
@@ -62,17 +77,28 @@ class Daemon:
         self.writer = MeasurementWriter(store, pending_file, interval=write_interval)
         # The system's buses: one lock each, shared by the devices on it
         self.buses = Buses()
+        # And its pins: one device has a pin at a time
+        self.pins = pins if pins is not None else Pins(choose(None))
         self.started_at: datetime | None = None
         # How late the loop last ran a timer, in seconds: near zero when the daemon keeps up
         self.loop_delay = 0.0
         self._check_interval = check_interval
         self._stop_timeout = stop_timeout
-        self._runners: dict[str, InputRunner] = {}
+        self._runners: dict[str, Runner] = {}
         # Devices that are active but couldn't be started, with the reason
         self._not_running: dict[str, Status] = {}
         # Devices that were stopped while a call of their module hadn't returned
-        self._stuck: dict[str, InputRunner] = {}
+        self._stuck: dict[str, Runner] = {}
+        self._running_file = running_file
+        # An Output that was stopped while the daemon runs and couldn't set every channel
+        self._unset_outputs = False
         self._measurements: dict[str, tuple[str, ...]] = {}
+        # Whether each measurement the daemon has seen is stored only when it changes, and those of
+        # the running devices, whose last value is what they are now. Read from modules' threads:
+        # the set is replaced, never changed in place.
+        self._on_change: dict[str, bool] = {}
+        self._held: dict[str, tuple[str, ...]] = {}
+        self._holding: frozenset[str] = frozenset()
         # When each device the daemon knows was last changed, to notice a change it wasn't told about
         self._changed_at: dict[str, datetime] = {}
         # None on a listener's queue ends its stream
@@ -99,7 +125,81 @@ class Daemon:
         for where, problems in registry.problems.items():
             logger.warning("A module can't be used: %s: %s", where, "; ".join(str(problem) for problem in problems))
         store = InfluxDBStore(config.influxdb_url, config.influxdb_token, config.influxdb_org, config.influxdb_bucket)
-        return cls(database, registry, store, pending_file=config.pending_measurements)
+        try:
+            board = choose(config.board)
+        except BoardError as error:
+            raise DaemonError(f"[hardware] board in the settings: {error}") from None
+        return cls(
+            database,
+            registry,
+            store,
+            pending_file=config.pending_measurements,
+            pins=Pins(board),
+            running_file=config.data_dir / "running",
+        )
+
+    def pin_states(self) -> dict[str, Any]:
+        """The board and its pins, each with who has it now and whether PWM is set up for it: for the
+        pages to offer. Reads the kernel's list of lines, so it's for a thread."""
+        board = self.pins.board
+        return {
+            "board": {"id": board.id, "name": board.name, "tested": board.tested},
+            "pins": [asdict(state) for state in self.pins.states()],
+        }
+
+    async def stop_outputs(self) -> bool:
+        """Set every active Output to what it stops as, when a daemon ended without doing it.
+
+        A pin stays as it was last set when the process that drove it ends: a relay that was on
+        is still on. systemd runs this after the daemon has ended, however it ended, so nothing
+        stays on that the daemon would have switched off. Nothing is started, and nothing is
+        done when the daemon stopped as it should. Returns whether every Output was set.
+        """
+        if self._running_file is None or not self._running_file.exists():
+            return True
+        logger.warning("The daemon ended without stopping its outputs: setting each to what it stops as")
+        outputs = [
+            device for device in self.devices.all(secrets=True) if device.kind == DeviceKind.OUTPUT and device.enabled
+        ]
+        results = await asyncio.gather(*(self._only_stop(device) for device in outputs))
+        every = all(results)
+        for step in (self.writer.stop, self.store.close):
+            try:
+                await step()
+            except Exception:
+                logger.exception("Couldn't finish %s", step.__qualname__)
+        self.database.close()
+        if every:
+            # What every output is at is known again
+            with contextlib.suppress(OSError):
+                self._running_file.unlink(missing_ok=True)
+        return every
+
+    async def _only_stop(self, device: DeviceInfo) -> bool:
+        """One Output to what it stops as, for stop_outputs()."""
+        module = self.registry.find(device.kind, device.module)
+        try:
+            if module is None or not device.options_valid:
+                raise DaemonError("its module isn't installed, or its options don't fit it")
+            context = DeviceContext(
+                device,
+                module,
+                self.database,
+                self.writer,
+                self.store,
+                self.registry.units,
+                asyncio.get_running_loop(),
+                buses=self.buses,
+                pins=self.pins,
+            )
+            runner = OutputRunner(module, context, stop_timeout=self._stop_timeout)
+            async with asyncio.timeout(STOP_OUTPUT_TIMEOUT):
+                if not await runner.only_stop():
+                    raise DaemonError("its module didn't return, or a channel couldn't be set")
+        except Exception as error:
+            logger.error("%s couldn't be set to what it stops as: %s", device.name, reason(error))
+            return False
+        return True
 
     async def start(self) -> None:
         """Start every active device. Raises DaemonError when the database isn't this version's."""
@@ -120,7 +220,10 @@ class Daemon:
             asyncio.create_task(self._watch_the_loop(), name="loop-delay"),
             asyncio.create_task(self._check_every_interval(), name="check-for-changes"),
         ]
-        for device in self.devices.all(secrets=True):
+        listed = self.devices.all(secrets=True)
+        await self._mark_outputs_not_known(listed)
+        self._tasks.append(asyncio.create_task(self._say_its_running(), name="running-file"))
+        for device in listed:
             # An Action is run by its Function or Input, not on its own
             if device.enabled and device.kind != DeviceKind.ACTION:
                 self._start(device)
@@ -141,7 +244,10 @@ class Daemon:
             await asyncio.gather(*self._tasks, return_exceptions=True)
             self._tasks = []
             runners, self._runners = self._runners, {}
+            held, self._held, self._holding = self._held, {}, frozenset()
             results = await asyncio.gather(*(runner.stop() for runner in runners.values()), return_exceptions=True)
+            for device_id, runner in runners.items():
+                self._not_known_from_now(runner, held.get(device_id, ()))
             owed = list(self._stuck.values())
             self._stuck = {}
             for runner, result in zip(runners.values(), results, strict=True):
@@ -156,6 +262,13 @@ class Daemon:
                 if isinstance(result, BaseException):
                     logger.error("%s didn't stop cleanly: %s", runner.device.name, result)
             logging.getLogger(DEVICE_LOGGER).removeHandler(self.device_log)
+            unset = self._unset_outputs or any(
+                isinstance(runner, OutputRunner) and runner.unset for runner in runners.values()
+            )
+            if self._running_file is not None and not owed and not unset:
+                # Every output was set to what it stops as: what they're at is known
+                with contextlib.suppress(OSError):
+                    self._running_file.unlink(missing_ok=True)
             for step in (self.writer.stop, self.store.close):
                 try:
                     await step()
@@ -181,16 +294,53 @@ class Daemon:
         async with self._lock:
             if self._stopped:
                 return None
+            runner = self._runners.get(device_id)
+            changed: DeviceInfo | None = None
+            if isinstance(runner, OutputRunner):
+                # An Output whose module was set up with what it still has isn't started again,
+                # which would switch it: its names and limits are taken up as it runs
+                try:
+                    changed = self.devices.get(device_id, secrets=True)
+                except NotFound:
+                    changed = None
+                if changed is not None and changed.enabled and not runner.stuck and runner.same_hardware(changed):
+                    runner.refresh(changed)
+                    self._changed_at[device_id] = changed.updated_at
+                    self._measurements[device_id] = tuple(one.id for one in changed.measurements)
+                    self._hold(changed)
+                    return runner.status
             runner = self._runners.pop(device_id, None)
+            held = self._held.get(device_id, ())
+            self._let_go(device_id)
+            # An Output started again while the daemon runs, still driving what it did, carries on as
+            # it was: it isn't switched to what it stops as and starts as in between. One that drives
+            # other hardware now (a pin, a bus address) stops and starts as its channels are set to.
+            keep = (
+                isinstance(runner, OutputRunner)
+                and changed is not None
+                and changed.enabled
+                # Not "not stuck": a switch under way is waited for by stop(keep=True), and a call that
+                # doesn't return ends at its time limit, or leaves the runner not stopped and not resumed
+                and runner.drives_same(changed)
+            )
+            resume = None
             if runner is not None:
                 try:
-                    stopped = await runner.stop()
+                    stopped = await (
+                        runner.stop(keep=True) if keep and isinstance(runner, OutputRunner) else runner.stop()
+                    )
                 except BaseException:
                     # Cut off, as when the daemon is stopping: its teardown() is still owed
                     self._stuck[device_id] = runner
                     raise
                 if not stopped:
                     self._stuck[device_id] = runner
+                elif keep and isinstance(runner, OutputRunner):
+                    resume = runner.kept
+                self._not_known_from_now(runner, held)
+                if isinstance(runner, OutputRunner) and runner.unset:
+                    # A channel that couldn't be set to what it stops as: what it's at isn't known
+                    self._unset_outputs = True
             # A device that was stuck in a call: once the call has returned, its module releases
             # its hardware, whether or not the device is started again
             stuck = self._stuck.get(device_id)
@@ -204,6 +354,7 @@ class Daemon:
             except NotFound:
                 for measurement_id in self._measurements.pop(device_id, ()):
                     self.writer.forget(measurement_id)
+                    self._on_change.pop(measurement_id, None)
                 return None
             self._changed_at[device_id] = device.updated_at
             if not device.enabled or device.kind == DeviceKind.ACTION:
@@ -212,15 +363,81 @@ class Daemon:
                 # Starting it again would put two of them on the same hardware
                 self._cant_run(device, "A call of its module from before it was restarted still hasn't returned")
                 return self._not_running[device_id]
-            self._start(device)
+            self._start(device, resume=resume)
             return self.status_of(device_id)
 
     async def measure(self, device_id: str) -> dict[int, float]:
         """Have a running Input measure now. Raises LookupError when it isn't running."""
         runner = self._runners.get(device_id)
-        if runner is None:
-            raise LookupError("The device isn't running")
+        if not isinstance(runner, InputRunner):
+            raise LookupError("The device isn't running" if runner is None else "Only an Input measures")
         return await runner.measure_now()
+
+    async def switch(
+        self,
+        channel_id: str,
+        state: str | None = None,
+        amount: float | None = None,
+        duration: float | None = None,
+        by: str = "",
+    ) -> ChannelState:
+        """Set an Output's channel. Raises LookupError when its Output isn't running, and what
+        OutputRunner.switch() raises."""
+        runner, number = self._channel(channel_id)
+        return await runner.switch(number, state, amount, duration, by)
+
+    async def hold(self, channel_id: str, hold: str | None, by: str = "") -> ChannelState:
+        """Keep a channel off or on until it's released (None)."""
+        runner, number = self._channel(channel_id)
+        return await runner.hold(number, hold, by)
+
+    def channel_states(self) -> list[ChannelState]:
+        """Every running Output's channels, as they are now."""
+        return [
+            channel
+            for runner in self._runners.values()
+            if isinstance(runner, OutputRunner)
+            for channel in runner.channels.values()
+        ]
+
+    def _channel(self, channel_id: str) -> tuple[OutputRunner, int]:
+        for runner in self._runners.values():
+            if isinstance(runner, OutputRunner):
+                for channel in runner.channels.values():
+                    if channel.id == channel_id:
+                        return runner, channel.number
+        raise LookupError("There's no such channel of an Output that's running")
+
+    def _channel_state(self, channel_id: str) -> str | float | None:
+        """What a channel is at, as a module asks: "on", "off", a duty cycle, or None."""
+        found = next((one for one in self.channel_states() if one.id == channel_id), None)
+        if found is None or found.on is None:
+            return None
+        if found.type == "on_off" or not found.on or found.amount is None:
+            return found.state
+        return found.amount
+
+    def _blocked(self, channel: ChannelState) -> str | None:
+        """Why a channel can't go on now: something it's never on together with is on, or went off
+        too short a time ago. Either of the two can name the other."""
+        now = asyncio.get_running_loop().time()
+        mine = set(channel.settings.get("interlock") or ())
+        for other in self.channel_states():
+            theirs = set(other.settings.get("interlock") or ())
+            if other.id == channel.id or not (other.id in mine or channel.id in theirs):
+                continue
+            if other.on or other.going_on:
+                return f"{channel.label} isn't switched on while {other.label} is on: they're never on together"
+            wait = max(
+                channel.settings.get("interlock_wait") or 0.0 if other.id in mine else 0.0,
+                other.settings.get("interlock_wait") or 0.0 if channel.id in theirs else 0.0,
+            )
+            if other.off_at is not None and (left := other.off_at + wait - now) > 0:
+                return (
+                    f"{channel.label} isn't switched on for another {in_words(left)}: {other.label} went off "
+                    "only just, and they're never on together"
+                )
+        return None
 
     def status_of(self, device_id: str) -> Status | None:
         """How an active device is doing, or None for one that isn't active."""
@@ -251,6 +468,22 @@ class Daemon:
         found = {measurement_id: self.writer.latest(measurement_id) for measurement_id in measurement_ids}
         return {measurement_id: point for measurement_id, point in found.items() if point is not None}
 
+    def bus_answers(self, bus: int, path: str | None = None) -> tuple[Answers, dict[int, list[str]]]:
+        """What answers on an I2C bus, and the IDs of Mycodo's devices that are reading an address of it
+        now, which isn't asked. One in error is: whether it answers is what one wants to know then.
+        Waits for the bus: not on the loop. Raises ModuleError saying what's in the way."""
+        reading = [
+            (on, address, device_id)
+            for device_id, runner in list(self._runners.items())
+            for on, address in runner.reading()
+        ]
+        found = ask(self.buses, bus, path, [(on, address) for on, address, _ in reading])
+        users: dict[int, list[str]] = {}
+        for on, address, device_id in reading:
+            if on == found.bus:
+                users.setdefault(address, []).append(device_id)
+        return found, users
+
     def subscribe(self) -> "asyncio.Queue[Event | None]":
         """A queue that gets every event from now on, and None when the stream ends. Give it back to unsubscribe()."""
         queue: asyncio.Queue[Event | None] = asyncio.Queue(maxsize=EVENT_BACKLOG)
@@ -263,7 +496,11 @@ class Daemon:
     def unsubscribe(self, queue: "asyncio.Queue[Event | None]") -> None:
         self._listeners.discard(queue)
 
-    def _start(self, device: DeviceInfo) -> None:
+    def _start(self, device: DeviceInfo, resume: Resume | None = None) -> None:
+        """
+        :param resume: for an Output started again while the daemon runs, still driving what it did: its
+            channels as they were, which it carries on as
+        """
         self._measurements[device.id] = tuple(measurement.id for measurement in device.measurements)
         self._changed_at[device.id] = device.updated_at
         module = self.registry.find(device.kind, device.module)
@@ -273,7 +510,7 @@ class Daemon:
         if not device.options_valid:
             self._cant_run(device, "Its saved options don't fit the module any more: save the device's options again")
             return
-        if device.kind != DeviceKind.INPUT:
+        if device.kind not in (DeviceKind.INPUT, DeviceKind.OUTPUT):
             self._cant_run(device, f"Devices of kind {device.kind} aren't run by this version of Mycodo yet")
             return
         try:
@@ -287,14 +524,72 @@ class Daemon:
                 asyncio.get_running_loop(),
                 on_stored=lambda points, device_id=device.id: self._publish_points(device_id, points),  # type: ignore[misc]
                 buses=self.buses,
+                pins=self.pins,
+                on_change=self._is_on_change,
+                holds=lambda measurement_id: measurement_id in self._holding,
+                outputs=lambda made, device=device: DeviceOutputs(  # type: ignore[misc]
+                    self.switch,
+                    self._channel_state,
+                    asyncio.get_running_loop(),
+                    f"the {device.kind} {device.name}",
+                    made.log,
+                ),
             )
         except Exception as error:
             self._cant_run(device, reason(error))
             return
-        runner = InputRunner(module, context, on_change=self._publish_status, stop_timeout=self._stop_timeout)
+        runner: Runner
+        if device.kind == DeviceKind.OUTPUT:
+            runner = OutputRunner(
+                module,
+                context,
+                on_change=self._publish_status,
+                on_channel=self._publish_channel,
+                blocked=self._blocked,
+                resume=resume,
+                stop_timeout=self._stop_timeout,
+            )
+        else:
+            runner = InputRunner(module, context, on_change=self._publish_status, stop_timeout=self._stop_timeout)
         self._runners[device.id] = runner
+        self._hold(device)
         runner.start()
         self._publish_status(device.id, runner.status)
+
+    def _hold(self, device: DeviceInfo) -> None:
+        """A running device: its measurements stored when they change hold their last value."""
+        for measurement in device.measurements:
+            self._on_change[measurement.id] = measurement.on_change
+        self._held[device.id] = tuple(one.id for one in device.measurements if one.on_change)
+        self._holding = frozenset(one for ids in self._held.values() for one in ids)
+
+    def _not_known_from_now(self, runner: Runner, measurement_ids: tuple[str, ...]) -> None:
+        """An Input stored only when it changes, stopped: what it's at isn't known from now, and its
+        last value doesn't hold across the time it's not running. An Output's state is what it was
+        set to stop as, or its own not known point."""
+        if not isinstance(runner, InputRunner):
+            return
+        now = datetime.now(UTC)
+        for measurement_id in measurement_ids:
+            self.writer.add(Point(measurement_id, now, UNKNOWN))
+
+    def _let_go(self, device_id: str) -> None:
+        """A device that isn't running: what it last stored isn't known to be so now."""
+        if self._held.pop(device_id, None) is not None:
+            self._holding = frozenset(one for ids in self._held.values() for one in ids)
+
+    def _is_on_change(self, measurement_id: str) -> bool:
+        """Whether a measurement is stored only when it changes. From a module's thread: a measurement
+        of a device the daemon hasn't started is looked up in the database."""
+        known = self._on_change.get(measurement_id)
+        if known is None:
+            try:
+                device = self.devices.device_of_measurement(measurement_id)
+            except NotFound:
+                return False
+            known = next((one.on_change for one in device.measurements if one.id == measurement_id), False)
+            self._on_change[measurement_id] = known
+        return known
 
     def _cant_run(self, device: DeviceInfo, problem: str) -> None:
         self._not_running[device.id] = Status(state=ERROR, message=problem, errors=1)
@@ -309,9 +604,7 @@ class Daemon:
         """
         listed = await asyncio.to_thread(self.devices.all)
         wanted = {
-            device.id: device.updated_at
-            for device in listed
-            if device.enabled and device.kind != DeviceKind.ACTION
+            device.id: device.updated_at for device in listed if device.enabled and device.kind != DeviceKind.ACTION
         }
         known = set(self._runners) | set(self._not_running)
         changed = [device_id for device_id in known if device_id not in wanted]
@@ -339,6 +632,63 @@ class Daemon:
         if status.state == STOPPED and device_id in self._runners:
             return
         self._publish({"type": "status", "device": device_id} | status.as_dict())
+
+    def _publish_channel(self, channel: ChannelState) -> None:
+        self._publish({"type": "channel"} | channel.as_dict())
+
+    async def _mark_outputs_not_known(self, listed: list[DeviceInfo]) -> None:
+        """When the daemon ended without stopping: a point that says the channels it left on aren't
+        known from then. They may have been switched by hand, or lost power. Before the outputs start,
+        which sets each to what it starts as."""
+        recorded = {
+            channel.id: measurement.id
+            for device in listed
+            if device.kind == DeviceKind.OUTPUT
+            for channel in device.channels
+            for measurement in device.measurements
+            if measurement.channel == channel.number
+            and measurement.kind == STATE_MEASUREMENTS.get(channel.type, ("",))[0]
+        }
+        ended_badly, last_alive = False, None
+        if self._running_file is not None:
+            with contextlib.suppress(OSError):
+                last_alive = datetime.fromtimestamp(self._running_file.stat().st_mtime, UTC)
+                ended_badly = True
+        if not ended_badly or not recorded:
+            return
+        try:
+            last = await self.store.last(list(recorded.values()))
+        except Exception as error:
+            logger.warning(
+                "What the outputs were set to before couldn't be read (%s): what isn't known isn't marked",
+                reason(error),
+            )
+            return
+        for measurement_id in recorded.values():
+            point = last.get(measurement_id)
+            if point is None or point.value < 0:
+                continue
+            if point.value > 0 and last_alive is not None:
+                # Not known from when the daemon was last seen running, or from right after the
+                # channel's own last point where that's later
+                at = max(last_alive, point.time + timedelta(milliseconds=1))
+                if at >= datetime.now(UTC):
+                    # The clock is behind what was recorded: a Pi without a clock of its own, before
+                    # it's set. A point now would be older than the one it says isn't true any more.
+                    logger.warning("The clock is behind the last record: what the outputs were isn't marked")
+                    continue
+                self.writer.add(Point(measurement_id, at, UNKNOWN))
+
+    async def _say_its_running(self) -> None:
+        """Keep the file that says the daemon runs, with the time it was last seen to."""
+        if self._running_file is None:
+            return
+        while True:
+            try:
+                self._running_file.touch()
+            except OSError as error:
+                logger.warning("%s couldn't be written: %s", self._running_file, error)
+            await asyncio.sleep(RUNNING_FILE_INTERVAL)
 
     def _publish_points(self, device_id: str, points: list[Point]) -> None:
         self._publish(

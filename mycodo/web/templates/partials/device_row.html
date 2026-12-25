@@ -1,13 +1,19 @@
-<tr id="device-{{ row.device.id }}" data-device="{{ row.device.id }}" data-on="status measurements" hx-get="/{{ kind.path }}/{{ row.device.id }}/row" hx-trigger="refresh" data-every="60" hx-swap="outerHTML">
+<tr id="device-{{ row.device.id }}" data-device="{{ row.device.id }}" data-on="status measurements channel" hx-get="/{{ kind.path }}/{{ row.device.id }}/row" hx-trigger="refresh" data-every="60" hx-swap="outerHTML">
   <td>
     <a href="/{{ kind.path }}/{{ row.device.id }}">{{ row.device.name }}</a>
     <div class="muted small">{{ row.module.name if row.module else row.device.module }}</div>
   </td>
   <td>{% include "partials/state_tag.html" %}{% if row.message %}<div class="small bad-text">{{ row.message }}</div>{% endif %}</td>
   <td class="values">
-    {% for value in row.values if value.measurement.enabled %}
-    <span class="value"><span class="muted">{{ value.name }}</span> {% if value.text %}<b>{{ value.text }}</b> {{ value.symbol }}{% else %}–{% endif %}</span>
+    {% if kind.key == "output" %}
+    {% for view in row.channels %}
+    <span class="value">{% if row.channels|length > 1 %}<span class="muted">{{ view.name }}</span> {% endif %}<b class="{{ 'good-text' if view.state == 'on' else '' }}">{{ {"on": _("On"), "off": _("Off")}.get(view.state, "–") }}</b>{% if view.state == "on" and view.channel.type == "pwm" and view.live and view.live.get("amount") is not none %} {{ view.live.get("amount")|plain }} %{% endif %}{% if view.live and view.live.get("hold") %} <span class="muted small">{{ _("held") }}</span>{% endif %}</span>
     {% endfor %}
+    {% else %}
+    {% for value in row.values if value.measurement.enabled %}
+    <span class="value{% if value.old %} old{% endif %}"{% if value.old %} title="{{ _('Measured %(when)s', when=value.time|clock) }}"{% endif %}><span class="muted">{{ value.name }}</span> {% if value.text %}<b>{{ value.text }}</b> {{ value.symbol }}{% if value.old %} <span class="tag inactive">{{ _("old") }}</span>{% endif %}{% else %}–{% endif %}</span>
+    {% endfor %}
+    {% endif %}
   </td>
   <td class="actions">
     {% if may_run %}

@@ -17,6 +17,13 @@ class Measurement(TypedDict, total=False):
     name: str
     # False for a measurement that isn't recorded unless the user turns it on
     enabled: bool
+    # True for one stored only when it changes (a switch): it holds until the next value, so it's read
+    # from its last point, however old, rather than taken as missing. For a state in bool or percent:
+    # a negative value says it isn't known from then.
+    on_change: bool
+    # The lowest and highest value the sensor can give, in its unit, from its datasheet: [-40, 125],
+    # with None for no limit. One outside isn't a measurement: it's a failed read, and isn't stored.
+    range: list[float | None]
 
 
 class Channel(TypedDict, total=False):
@@ -58,6 +65,8 @@ class Option(TypedDict, total=False):
     types: list[str]
     of: str
     addresses: list[str]
+    # For a gpio_pin: "pwm" to offer the pins PWM is set up for first
+    can: str
     options: list["Option"]
     min_items: int
     max_items: int
@@ -105,6 +114,10 @@ class InputModule(_Module, total=False):
     measurements: Required[list[Measurement]]
     # True for an Input that waits for events in listen() and isn't asked to measure()
     listens: bool
+    # The id of a group_list option whose items are measurements the user chooses: each item has a
+    # kind (type kind), a unit (type unit) and optionally a name. Its measurement has the item's ID,
+    # and a channel number of its own: ``{number for number, m in self.measurements.items() if m.id == item.id}``
+    measurements_from: str
 
 
 class OutputModule(_Module, total=False):

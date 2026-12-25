@@ -19,7 +19,7 @@ MODULE: InputModule = {
     "period": 15,
     "measurements": [
         {"channel": 0, "kind": "temperature", "unit": "celsius", "name": "Object"},
-        {"channel": 1, "kind": "temperature", "unit": "celsius", "name": "Die"},
+        {"channel": 1, "kind": "temperature", "unit": "celsius", "name": "Die", "range": [-40, 125]},
     ],
     "options": [
         {

@@ -69,7 +69,29 @@ def test_a_complete_declaration_has_no_problems(declaration):
         ),
         (INPUT, {"measurements": [{"channel": 0, "kind": "temperature", "unit": "celsius", "calculated": True}]},
          "measurements[0]", "optionally name, enabled"),
+        (INPUT, {"measurements": [{"channel": 0, "kind": "gpio_state", "unit": "bool", "on_change": "yes"}]},
+         "measurements[0]", "on_change is True or False"),
+        (INPUT, {"measurements": [{"channel": 0, "kind": "temperature", "unit": "celsius", "on_change": True}]},
+         "measurements[0]", "on_change is for a state, in bool or percent"),
+        *(
+            (INPUT, {"measurements": [{"channel": 0, "kind": "temperature", "unit": "celsius", "range": bad}]},
+             "measurements[0]", "range is the lowest and highest value")
+            for bad in ([125, -40], [1, 1], [0], "0-100", [None, None], [0, "100"], [0, float("nan")], [True, 5])
+        ),
         (INPUT, {"options": [{"id": "x", "type": "slider", "label": "X"}]}, "options.x", "Unknown option type"),
+        (INPUT, {"measurements_from": "values"}, "measurements_from", "names a group_list option"),
+        (
+            INPUT,
+            {
+                "measurements_from": "values",
+                "options": [{"id": "values", "type": "group_list", "label": "V", "options": [
+                    {"id": "kind", "type": "kind", "label": "K"}]}],
+            },
+            "measurements_from",
+            "an option kind of type kind and unit of type unit",
+        ),
+        (INPUT, {"options": [{"id": "rows", "type": "group_list", "label": "R", "options": [
+            {"id": "id", "type": "text", "label": "I"}]}]}, "options.rows.options.id", "the item's own"),
         (INPUT, {"options": [{"id": "x", "type": "integer", "label": "X", "min": 1, "default": 0}]}, "options.x",
          "default isn't a value this option accepts"),
         (INPUT, {"options": [{"id": "x", "type": "i2c", "default": "0x76"}]}, "options.x", "default isn't a value"),
@@ -164,7 +186,11 @@ def test_the_registry_has_the_modules_that_come_with_mycodo():
     assert registry.problems == {}
     cpu_load = registry.get("input", "system_cpu_load")
     assert (cpu_load.source, cpu_load.name) == ("builtin", "CPU load")
-    assert cpu_load in registry.all("input") and registry.all("output") == []
+    assert cpu_load in registry.all("input")
+    outputs = [module.id for module in registry.all("output")]
+    assert "gpio_on_off" in outputs and "kasa_plug" in outputs and "mqtt_on_off" in outputs
+    # A file of what modules share, named with _, isn't a module
+    assert not any(module.startswith("_") for module in outputs)
 
 
 def test_the_registry_loads_a_folder_and_keeps_what_is_wrong_with_the_rest(write_module, tmp_path):

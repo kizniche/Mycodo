@@ -69,8 +69,21 @@ def test_an_output_gets_its_channels_with_their_options(devices):
         (0, "Relay", {"startup": "off"}),
         (1, "", {"startup": "off"}),
     ]
-    assert [(m.channel, m.kind, m.storage_unit) for m in relays.measurements] == [(0, "duration_time", "second")]
+    # What each channel is set to is recorded, beside what the module declares: 1 and 0 for a
+    # channel that's on or off, the duty cycle for a PWM one
+    assert [(m.channel, m.kind, m.storage_unit) for m in relays.measurements] == [
+        (0, "duration_time", "second"),
+        (0, "boolean", "bool"),
+        (1, "duty_cycle", "percent"),
+    ]
+    assert [(c.type, c.settings["startup"], c.settings["max_on"]) for c in relays.channels] == [
+        ("on_off", "off", 0.0),
+        ("pwm", "off", 0.0),
+    ]
     assert relays.period is None
+    # An Input's channels have neither
+    sensor = devices.add("input", "test_sensor")
+    assert {(c.type, c.settings) for c in sensor.channels} == {("", None)}
 
 
 def test_devices_are_listed_in_the_order_they_were_added(devices):
@@ -278,7 +291,9 @@ def test_deleting_with_its_uses_cleared_empties_those_options(database, devices,
     regulator = devices.get(regulator.id)
     assert regulator.options["measurement"] is None
     assert regulator.options["also_watch"] == []
-    assert regulator.options["conditions"] == [{"measurement": None, "above": 80.0}]
+    (condition,) = regulator.options["conditions"]
+    # The item keeps its own ID, given when it was saved
+    assert condition.pop("id") and condition == {"measurement": None, "above": 80.0}
     # Its required measurement is gone: it's deactivated, not left running on nothing
     assert regulator.enabled is False
     assert references(database) == []
@@ -778,3 +793,86 @@ def test_the_device_of_a_measurement_and_one_group(devices, chamber):
     assert devices.group(tent.id) == tent
     with pytest.raises(NotFound, match="There's no such group"):
         devices.group("no-such-group")
+
+
+def test_a_channels_name_its_modules_options_and_mycodos_own_settings(devices):
+    relays = devices.add("output", "test_relays")
+    relay, dimmer = relays.channels
+    other = devices.add("output", "test_relays").channels[0]
+    before = relays.updated_at
+    changed = devices.update_channel(
+        relay.id,
+        name="  Heater ",
+        settings={"startup": "on", "shutdown": "keep", "min_on": 30, "min_off": 60, "max_on": 3600},
+    )
+    heater = changed.channels[0]
+    assert heater.name == "Heater" and heater.options == {"startup": "off"}
+    assert heater.settings == {
+        "startup": "on",
+        "shutdown": "keep",
+        "min_on": 30.0,
+        "min_off": 60.0,
+        "max_on": 3600.0,
+        "interlock": [],
+        "interlock_wait": 0.0,
+    }
+    # The daemon takes these up without starting the device again, which would switch it
+    assert changed.updated_at == before
+    # Only what's given changes
+    kept = devices.update_channel(relay.id, settings={"interlock": [other.id, other.id], "interlock_wait": 5})
+    assert kept.channels[0].settings["min_on"] == 30.0 and kept.channels[0].settings["interlock"] == [other.id]
+    # The module's own options for the channel are checked like a device's, and change the device
+    changed = devices.update_channel(relay.id, options={"startup": "on"})
+    assert changed.channels[0].options == {"startup": "on"} and changed.updated_at > before
+    assert changed.channels[0].settings["startup"] == "on"
+    with pytest.raises(InvalidOptions):
+        devices.update_channel(relay.id, options={"startup": "sideways"})
+    # A PWM channel can start and stop at a duty cycle
+    assert (
+        devices.update_channel(dimmer.id, settings={"startup": 40, "shutdown": 0}).channels[1].settings["startup"]
+        == 40.0
+    )
+    assert devices.device_of_channel(dimmer.id).id == relays.id
+
+
+@pytest.mark.parametrize(
+    "settings, problem",
+    [
+        ({"startup": "keep"}, "startup is one of off, on"),
+        # Not as it was before: how long the system was off isn't known
+        ({"startup": "last"}, "startup is one of off, on"),
+        ({"shutdown": "last"}, "shutdown is one of off, on, keep"),
+        ({"startup": 40}, "startup is one of off, on"),
+        ({"min_on": -1}, "The shortest time on is from 0 to 604800 seconds"),
+        ({"min_off": "soon"}, "The shortest time off is a number of seconds"),
+        ({"max_on": float("inf")}, "The longest time on is a number of seconds"),
+        ({"min_on": 60, "max_on": 30}, "The longest time on can't be shorter than the shortest time on"),
+        ({"interlock": "all"}, "interlock is a list of channels"),
+        ({"interlock": ["no-such-channel"]}, "can only be kept from being on together with channels of Outputs"),
+        ({"colour": "red"}, "A channel has no setting called colour"),
+    ],
+)
+def test_what_a_channels_settings_cant_be(devices, settings, problem):
+    relay = devices.add("output", "test_relays").channels[0]
+    with pytest.raises(ServiceError, match=problem):
+        devices.update_channel(relay.id, settings=settings)
+    assert devices.device_of_channel(relay.id).channels[0].settings["min_on"] == 0.0
+
+
+def test_what_else_a_channel_cant_be(devices):
+    relays = devices.add("output", "test_relays")
+    relay, dimmer = relays.channels
+    sensor = devices.add("input", "test_sensor")
+    with pytest.raises(ServiceError, match="can't be kept from being on together with itself"):
+        devices.update_channel(relay.id, settings={"interlock": [relay.id]})
+    with pytest.raises(ServiceError, match="with channels of Outputs"):
+        devices.update_channel(relay.id, settings={"interlock": [sensor.channels[0].id]})
+    with pytest.raises(ServiceError, match="startup is one of off, on, or a duty cycle from 0 to 100"):
+        devices.update_channel(dimmer.id, settings={"startup": 140})
+    with pytest.raises(NotAllowed, match="Only an Output's channel has these settings"):
+        devices.update_channel(sensor.channels[0].id, settings={"min_on": 5})
+    with pytest.raises(ServiceError, match="A channel's name has at most 100 characters"):
+        devices.update_channel(relay.id, name="x" * 101)
+    for call in (devices.update_channel, devices.device_of_channel):
+        with pytest.raises(NotFound, match="There's no such channel"):
+            call("no-such-channel")

@@ -1,0 +1,54 @@
+{# An Output's channels: what each is at, and switching and holding it. Drawn again when the daemon
+   says a channel changed, and in answer to a switch or a hold. #}
+{%- set states = {"on": _("On"), "off": _("Off"), "unknown": _("Not known")} -%}
+{% if channel_problem %}<p class="error" role="alert">{{ channel_problem }}</p>{% endif %}
+<p class="behind-note muted" role="status">{{ _("What's shown may be behind: it's brought up to date once what you typed is sent or cleared.") }}</p>
+{% if not device.enabled %}<p class="muted">{{ _("Activate the Output to switch its channels.") }}</p>{% endif %}
+{% for view in channels %}
+{% set live = view.live or {} %}
+{% set where = "/" ~ kind.path ~ "/" ~ device.id ~ "/channels/" ~ view.channel.id %}
+<div class="channel" id="channel-{{ view.channel.id }}">
+  <div class="state-line">
+    <b>{{ view.name }}</b>
+    {% if device.enabled %}<span class="tag {{ 'running' if view.state == 'on' else 'inactive' }}">{{ states.get(view.state, view.state) }}{% if view.state == "on" and live.get("amount") is not none and view.channel.type == "pwm" %} {{ live.get("amount")|plain }} %{% endif %}</span>{% endif %}
+    {% if live.get("hold") %}<span class="tag starting">{{ _("Held %(state)s by %(who)s", state=states.get(live.get("hold"), live.get("hold"))|lower, who=live.get("hold_by") or _("a user")) }}</span>{% endif %}
+  </div>
+  {% if view.live %}
+  <p class="muted small">
+    {% if live.get("since") %}{{ _("Since") }} <time datetime="{{ live.get('since') }}">{{ live.get("since")|clock }}</time>{% endif -%}
+    {% if live.get("by") %}, {{ _("by %(who)s", who=live.get("by")) }}{% endif -%}
+    {% if live.get("until") %}. {{ _("Off at") }} <time datetime="{{ live.get('until') }}">{{ live.get("until")|clock }}</time>{% endif %}
+  </p>
+  {% endif %}
+  {% if live.get("problem") %}<p class="error small" role="alert">{{ live.get("problem") }}</p>{% endif %}
+  {% if may_run and device.enabled and view.live %}
+  <div class="bar controls">
+    {% if not live.get("hold") %}
+    <form method="post" action="{{ where }}/set" hx-post="{{ where }}/set" hx-target="#channels" hx-swap="innerHTML">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button type="submit" name="state" value="on"{% if view.state == "on" %} class="primary"{% endif %}>{{ _("On") }}</button>
+      <button type="submit" name="state" value="off"{% if view.state == "off" %} class="primary"{% endif %}>{{ _("Off") }}</button>
+    </form>
+    <form method="post" action="{{ where }}/set" hx-post="{{ where }}/set" hx-target="#channels" hx-swap="innerHTML" class="inline-field">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="state" value="on">
+      {% if view.channel.type == "pwm" %}
+      <label class="with-unit">{{ _("At") }} <input name="amount" value="{{ (live.get('amount') or 50)|plain }}" inputmode="decimal" size="4" aria-label="{{ _('Duty cycle') }}" autocomplete="off"> %</label>
+      {% endif %}
+      <label class="with-unit">{{ _("for") }} <input name="duration" inputmode="decimal" size="5" aria-label="{{ _('Seconds on') }}" autocomplete="off"> {{ _("seconds") }}</label>
+      <button type="submit">{{ _("Set") if view.channel.type == "pwm" else _("On for that long") }}</button>
+    </form>
+    {% endif %}
+    <form method="post" action="{{ where }}/hold" hx-post="{{ where }}/hold" hx-target="#channels" hx-swap="innerHTML">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      {% if live.get("hold") %}
+      <button type="submit" name="hold" value="">{{ _("Release") }}</button>
+      {% else %}
+      <button type="submit" name="hold" value="off" title="{{ _('Kept off, and nothing switches it, until it is released') }}">{{ _("Hold off") }}</button>
+      <button type="submit" name="hold" value="on" title="{{ _('Kept on, and nothing switches it, until it is released or its longest time on is over') }}">{{ _("Hold on") }}</button>
+      {% endif %}
+    </form>
+  </div>
+  {% endif %}
+</div>
+{% endfor %}

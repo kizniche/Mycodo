@@ -22,11 +22,18 @@
     </form>
     {# A refusal (400 to 409) is shown where the values would be. htmx looks for the narrowest match first,
        so this is found before the page's rule that an error is never put into a page. #}
-    {% if device.enabled %}<button type="button" hx-post="{{ here }}/measure" hx-target="#measured" hx-swap="innerHTML" hx-status:40x="swap:innerHTML" hx-disable="this">{{ _("Measure now") }}</button>{% endif %}
+    {% if device.enabled and kind.key == "input" %}<button type="button" hx-post="{{ here }}/measure" hx-target="#measured" hx-swap="innerHTML" hx-status:40x="swap:innerHTML" hx-disable="this">{{ _("Measure now") }}</button>{% endif %}
   </div>
   <div id="measured" aria-live="polite"></div>
   {% endif %}
 </section>
+
+{% if kind.key == "output" %}
+<section class="card" data-live>
+  <h2>{{ _("Channels") }}</h2>
+  <div id="channels" data-device="{{ device.id }}" data-on="channel status" hx-get="{{ here }}/channels" hx-trigger="refresh" data-every="60" hx-swap="innerHTML">{% with channels=row.channels %}{% include "partials/channels.html" %}{% endwith %}</div>
+</section>
+{% endif %}
 
 <form class="card form" method="post" action="{{ here }}" id="settings">
   <h2>{{ _("Settings") }}</h2>
@@ -60,9 +67,9 @@
       {% if periodic %}
       <div class="field{% if errors.get('start_offset') %} invalid{% endif %}">
         <label>{{ _("Wait before the first measurement") }}
-          <span class="with-unit"><input name="start_offset" value="{{ typed.get('start_offset', '' if device.start_offset is none else device.start_offset|plain) }}" inputmode="decimal" autocomplete="off"> <span class="muted">{{ _("seconds") }}</span></span>
+          <span class="with-unit"><input name="start_offset" value="{{ typed.get('start_offset', '' if device.start_offset is none else device.start_offset|plain) }}" placeholder="{{ _("automatic") }}" inputmode="decimal" autocomplete="off"> <span class="muted">{{ _("seconds") }}</span></span>
         </label>
-        <span class="help">{{ _("After the device starts. Spreads out devices that would otherwise all measure at the same moment.") }}</span>
+        <span class="help">{{ _("After the device starts. Left empty, a few seconds at most, different for each device, so they don't all measure at the same moment.") }}</span>
         {% if errors.get("start_offset") %}<span class="error" role="alert">{{ errors.get("start_offset") }}</span>{% endif %}
       </div>
       {% endif %}
@@ -70,6 +77,8 @@
     {% if may_edit %}<div class="bar"><button type="submit" class="primary">{{ _("Save") }}</button></div>{% endif %}
   </fieldset>
 </form>
+
+{% if kind.key == "output" %}{% include "partials/channel_settings.html" %}{% endif %}
 
 {% if row.values %}
 <form class="card flush" method="post" action="{{ here }}/measurements" id="measurements">

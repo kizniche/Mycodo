@@ -11,6 +11,34 @@
     <span class="help">{{ _("Your role can't change code.") if f.type == "code" else _("Can't be changed on this page yet.") }}</span>
   {% elif f.type == "boolean" %}
     <label class="check"><input type="checkbox" name="{{ f.name }}" value="1"{% if f.value %} checked{% endif %}{{ redraw(f) }}> {{ f.label }}</label>
+  {% elif f.type == "gpio_pin" and f.choices %}
+    <label>{{ f.label }}{% if f.required %} <span class="needed">*</span>{% endif %}
+      <select name="{{ f.name }}"{{ redraw(f) }}>
+        <option value="">{{ _("Choose a pin") }}</option>
+        {% for choice in f.choices %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
+      </select>
+    </label>
+    {% if f.note %}<span class="help">{{ f.note }}</span>{% endif %}
+  {% elif f.type == "group_list" %}
+    <span class="label">{{ f.label }}{% if f.required %} <span class="needed">*</span>{% endif %}</span>
+    <div class="items">
+      {% for item in f.items %}
+      <fieldset class="item{% if not item.id %} new{% endif %}">
+        <input type="hidden" name="{{ f.name }}.{{ loop.index0 }}.id" value="{{ item.id or '' }}">
+        {% if not item.id %}<legend>{{ _("Add one") }}</legend>{% endif %}
+        {% for sub in item.fields %}{{ one(sub) }}{% endfor %}
+        {% if item.id %}<label class="check"><input type="checkbox" name="{{ f.name }}.{{ loop.index0 }}.remove" value="1"> {{ _("Remove") }}</label>{% endif %}
+      </fieldset>
+      {% endfor %}
+    </div>
+  {% elif f.type in ("kind", "unit") %}
+    <label>{{ f.label }}{% if f.required %} <span class="needed">*</span>{% endif %}
+      <select name="{{ f.name }}"{{ redraw(f) }}>
+        <option value=""></option>
+        {% for choice in f.choices %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
+      </select>
+    </label>
+    {% if f.note %}<span class="help">{{ f.note }}</span>{% endif %}
   {% elif f.type in ("select",) %}
     <label>{{ f.label }}{% if f.required %} <span class="needed">*</span>{% endif %}
       <select name="{{ f.name }}"{{ redraw(f) }}>
@@ -66,6 +94,12 @@
         {% endif %}
       </label>
     </div>
+    {% if f.buses and may_run and "." not in f.id %}
+    <div>
+      <button type="button" hx-post="/{{ kind.path }}/{{ device.id }}/bus/{{ f.id }}" hx-include="closest form" hx-target="next .answers" hx-swap="innerHTML" hx-disable="this">{{ _("See what answers") }}</button>
+      <div class="answers" aria-live="polite"></div>
+    </div>
+    {% endif %}
     {% if not f.buses %}<span class="help">{{ _("This computer shows no I2C bus. On a Raspberry Pi, turn I2C on with raspi-config.") }}</span>{% endif %}
   {% elif f.type == "spi" %}
     {% set v = f.value or {} %}

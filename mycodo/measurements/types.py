@@ -94,9 +94,11 @@ class MeasurementStore(Protocol):
     async def last(self, measurement_ids: list[str], since: datetime | None = None) -> dict[str, Point]:
         """The newest point of each measurement that has one, not older than ``since``."""
 
-    async def range(
-        self, measurement_id: str, start: datetime, end: datetime, limit: int | None = None
-    ) -> list[Point]:
+    async def before(self, measurement_id: str, time: datetime) -> Point | None:
+        """The newest point before ``time``: what a measurement stored only when it changes was at
+        that time."""
+
+    async def range(self, measurement_id: str, start: datetime, end: datetime, limit: int | None = None) -> list[Point]:
         """The points from ``start`` up to, not including, ``end``, oldest first."""
 
     async def aggregate(

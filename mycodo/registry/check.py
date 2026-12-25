@@ -1,5 +1,6 @@
 """Checking a module's declaration: everything wrong with it, each with where and what to change."""
 
+import math
 import re
 from collections.abc import Mapping
 from typing import Any
@@ -13,6 +14,8 @@ MODULE_ID = re.compile("[a-z0-9][a-z0-9_]*")
 METHOD_NAME = re.compile("[a-z][a-z0-9_]*")
 INTERFACES = {"i2c", "spi", "uart", "gpio", "1wire", "bluetooth", "network", "usb", "none"}
 CHANNEL_TYPES = {"on_off", "pwm", "amount"}
+# Units of a measurement stored only when it changes: never negative, so -1 can say "not known"
+ON_CHANGE_UNITS = {"bool", "percent"}
 ACTION_PARENTS = {"function", "input"}
 
 _COMMON = {
@@ -20,7 +23,7 @@ _COMMON = {
     "options", "channel_options", "commands", "options_version", "requires_api", "period",
 }  # fmt: skip
 _BY_KIND = {
-    "input": {"measurements", "listens"},
+    "input": {"measurements", "listens", "measurements_from"},
     "output": {"channels", "measurements"},
     "function": {"measurements", "actions"},
     "action": {"applies_to"},
@@ -84,7 +87,11 @@ def check_declaration(declaration: Any, units: Units) -> list[Problem]:
     if kind == "input":
         if not isinstance(declaration.get("listens", False), bool):
             problem("listens", "listens is True or False")
-        problems += _check_measurements(declaration.get("measurements"), units, required=True)
+        listed = declaration.get("measurements_from")
+        if listed is not None:
+            problems += _check_listed(listed, declaration.get("options", []))
+        # Measurements the user lists take the place of declared ones
+        problems += _check_measurements(declaration.get("measurements", []), units, required=listed is None)
     elif kind == "output":
         channels = _check_channels(declaration.get("channels"), problems)
         problems += _check_measurements(declaration.get("measurements", []), units, channels=channels)
@@ -164,6 +171,39 @@ def _check_channels(channels: Any, problems: list[Problem]) -> set[int]:
     return numbers
 
 
+def _is_range(given: Any) -> bool:
+    if not isinstance(given, list | tuple) or len(given) != 2:
+        return False
+    for end in given:
+        if end is not None and (isinstance(end, bool) or not isinstance(end, int | float) or not math.isfinite(end)):
+            return False
+    low, high = given
+    return (low is not None or high is not None) and (low is None or high is None or low < high)
+
+
+def _check_listed(listed: Any, options: Any) -> list[Problem]:
+    """measurements_from names a group_list whose items say a kind and a unit: each item is a measurement."""
+    target = (
+        next(
+            (one for one in options if isinstance(one, Mapping) and one.get("id") == listed),
+            None,
+        )
+        if isinstance(options, list)
+        else None
+    )
+    if not isinstance(listed, str) or target is None or target.get("type") != "group_list":
+        return [Problem("measurements_from", "measurements_from names a group_list option of the module")]
+    inside = {one.get("id"): one.get("type") for one in target.get("options", []) if isinstance(one, Mapping)}
+    if inside.get("kind") != "kind" or inside.get("unit") != "unit":
+        return [
+            Problem(
+                "measurements_from",
+                "The items of the list measurements_from names have an option kind of type kind and unit of type unit",
+            )
+        ]
+    return []
+
+
 def _check_measurements(
     measurements: Any, units: Units, required: bool = False, channels: set[int] | None = None
 ) -> list[Problem]:
@@ -200,9 +240,26 @@ def _check_measurements(
             dimension = units.dimensions.get(kind.dimension or "")
             if dimension is not None and not units.convertible(measurement["unit"], dimension.storage_unit):
                 problems.append(
-                    Problem(where, f"{measurement['kind']} isn't measured in {measurement['unit']}. Its units: "
-                                   f"{', '.join(dimension.units)}")  # fmt: skip
+                    Problem(
+                        where,
+                        f"{measurement['kind']} isn't measured in {measurement['unit']}. Its units: "
+                        f"{', '.join(dimension.units)}",
+                    )  # fmt: skip
                 )
-        if set(measurement) - {"channel", "kind", "unit", "name", "enabled"}:
-            problems.append(Problem(where, "A measurement has a channel, a kind, a unit, and optionally name, enabled"))
+        if set(measurement) - {"channel", "kind", "unit", "name", "enabled", "on_change", "range"}:
+            problems.append(
+                Problem(
+                    where, "A measurement has a channel, a kind, a unit, and optionally name, enabled, on_change, range"
+                )
+            )
+        if "range" in measurement and not _is_range(measurement["range"]):
+            problems.append(
+                Problem(where, "range is the lowest and highest value it can have: [-40, 125], or None for no limit")
+            )
+        for flag in ("enabled", "on_change"):
+            if flag in measurement and not isinstance(measurement[flag], bool):
+                problems.append(Problem(where, f"{flag} is True or False"))
+        if measurement.get("on_change") is True and measurement.get("unit") not in ON_CHANGE_UNITS:
+            # A negative value of one stored when it changes says it isn't known from then
+            problems.append(Problem(where, "on_change is for a state, in bool or percent, which is never negative"))
     return problems

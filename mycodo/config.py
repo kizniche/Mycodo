@@ -17,8 +17,13 @@
     https_port = 443
     nginx_site = true
 
-Anything left out has the value shown here. The file holds the InfluxDB token, so only root and
-the mycodo user can read it.
+    [hardware]
+    board = "raspberry_pi_4"
+
+Anything left out has the value shown here, except the board, which is recognized by itself:
+naming one (a file of mycodo/boards, or "none") is for a system that isn't recognized right.
+
+The file holds the InfluxDB token, so only root and the mycodo user can read it.
 """
 
 import os
@@ -34,6 +39,7 @@ _KEYS = {
     "paths": {"data", "run"},
     "influxdb": {"url", "org", "bucket", "token"},
     "web": {"http_port", "https_port", "nginx_site", "keep_nginx_default"},
+    "hardware": {"board"},
 }
 # The settings that are numbers, and the ones that are true or false. Every other one is text.
 _PORTS = {"http_port", "https_port"}
@@ -60,6 +66,8 @@ class Config:
     # True where the user chose to keep the site nginx was installed with on port 80: the installer
     # doesn't ask again
     web_keep_nginx_default: bool = False
+    # The board whose pins this system has, when not the one it's recognized as
+    board: str | None = None
 
     @property
     def database(self) -> Path:
@@ -121,6 +129,7 @@ def load(path: Path | None = None) -> Config:
             elif not isinstance(value, str) or not value:
                 raise ConfigError(f'{file}: {key} in [{section}] is text, such as {key} = "..."')
     paths, influxdb, web = data.get("paths", {}), data.get("influxdb", {}), data.get("web", {})
+    hardware = data.get("hardware", {})
     default = Config()
     return Config(
         data_dir=Path(paths.get("data", default.data_dir)),
@@ -133,4 +142,5 @@ def load(path: Path | None = None) -> Config:
         web_https_port=web.get("https_port", default.web_https_port),
         web_nginx_site=web.get("nginx_site", default.web_nginx_site),
         web_keep_nginx_default=web.get("keep_nginx_default", default.web_keep_nginx_default),
+        board=hardware.get("board"),
     )

@@ -12,8 +12,9 @@ import asyncio
 import contextlib
 import json
 import logging
+import math
 import time
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -24,6 +25,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import FormData
 
 from mycodo.db import Permission
+from mycodo.hardware.i2c import identity
 from mycodo.registry import InvalidOptions, LoadedModule, Registry
 from mycodo.services import (
     DeviceInfo,
@@ -35,8 +37,10 @@ from mycodo.services import (
     MeasurementInfo,
     ServiceError,
 )
+from mycodo.services.devices import ChannelInfo
 from mycodo.units import UnitError, Units
 from mycodo.web import forms
+from mycodo.web.ages import age_of, is_old
 from mycodo.web.daemon import DaemonClient, DaemonDown, DaemonRefused
 
 logger = logging.getLogger("mycodo.web")
@@ -58,7 +62,7 @@ class Kind:
     singular: str
 
 
-KINDS = (Kind("input", "inputs", "Inputs", "Input"),)
+KINDS = (Kind("input", "inputs", "Inputs", "Input"), Kind("output", "outputs", "Outputs", "Output"))
 
 
 @dataclass(frozen=True)
@@ -87,6 +91,8 @@ class Value:
     symbol: str
     text: str = ""
     time: str = ""
+    # It was measured too long ago to be what it is now
+    old: bool = False
 
 
 @dataclass
@@ -100,6 +106,25 @@ class Row:
     message: str = ""
     errors: int = 0
     values: list[Value] = field(default_factory=list)
+    # An Output's channels, each with what the daemon says it's at
+    channels: list["ChannelView"] = field(default_factory=list)
+
+
+@dataclass
+class ChannelView:
+    """An Output's channel as a page shows it: its settings, and what it's at now."""
+
+    channel: ChannelInfo
+    # The daemon's: state, amount, since, until, by, hold, hold_by, reported, problem. None when it isn't running it.
+    live: Mapping[str, Any] | None
+
+    @property
+    def name(self) -> str:
+        return self.channel.name or f"Channel {self.channel.number}"
+
+    @property
+    def state(self) -> str:
+        return str(self.live.get("state", "unknown")) if self.live else "unknown"
 
 
 @dataclass
@@ -129,8 +154,14 @@ def number(value: float) -> str:
     return f"{value:.3g}" if value else "0"
 
 
-def shown_values(units: Units, device: DeviceInfo, latest: Mapping[str, Mapping[str, Any]]) -> list[Value]:
-    """Each measurement of a device with its newest value, in the unit it's shown in."""
+def shown_values(
+    units: Units, device: DeviceInfo, latest: Mapping[str, Mapping[str, Any]], state: str = "running"
+) -> list[Value]:
+    """Each measurement of a device with its newest value, in the unit it's shown in, and whether
+    that's old.
+
+    :param state: how the device is doing, as the daemon says
+    """
     found = []
     for measurement in device.measurements:
         unit = measurement.display_unit or measurement.storage_unit
@@ -144,6 +175,9 @@ def shown_values(units: Units, device: DeviceInfo, latest: Mapping[str, Mapping[
             symbol = unit
         value = Value(measurement, measurement.name or kind_name, kind_name, unit, symbol)
         point = latest.get(measurement.id)
+        if point is not None and measurement.on_change and float(point["value"]) < 0:
+            # Not known from then on, and not a value to show
+            point = None
         if point is not None:
             try:
                 value.text = number(units.convert(float(point["value"]), measurement.storage_unit, unit))
@@ -151,6 +185,8 @@ def shown_values(units: Units, device: DeviceInfo, latest: Mapping[str, Mapping[
                 value.text = number(float(point["value"]))
                 value.symbol = measurement.storage_unit
             value.time = str(point.get("time", ""))
+            with contextlib.suppress(ValueError, TypeError):
+                value.old = is_old(age_of(value.time), state, device.period, measurement.on_change)
         found.append(value)
     return found
 
@@ -216,7 +252,7 @@ async def _relay(daemon: DaemonClient, request: Request, still_allowed: Callable
                 # The daemon stopped or isn't running: said, and the browser asks again later
                 yield 'event: daemon\ndata: {"running": false}\n\n'
                 return
-            if event.get("type") in ("status", "measurements", "log") and event.get("device"):
+            if event.get("type") in ("status", "measurements", "log", "channel") and event.get("device"):
                 yield f"event: {event['type']}\ndata: {json.dumps({'device': event['device']})}\n\n"
     finally:
         reader.cancel()
@@ -241,34 +277,64 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
             raise site.refused(f"There's no such {kind.singular}", 404)
         return device
 
+    async def pins_for(options: Sequence[Mapping[str, Any]]) -> Mapping[str, Any] | None:
+        """The system's pins, for a module that has a pin to choose: from the daemon, which knows who
+        has each. None without such an option, and when the daemon isn't running: a pin is typed then."""
+        if not any(option["type"] == "gpio_pin" for option in options):
+            return None
+        return await daemon.pins()
+
     async def row(device: DeviceInfo, with_values: bool = True) -> Row:
         module = registry.find(device.kind, device.module)
+        channels = await channel_views(device)
         if not device.enabled:
-            return Row(device, module, "inactive", values=shown_values(registry.units, device, {}))
+            return Row(device, module, "inactive", values=shown_values(registry.units, device, {}), channels=channels)
         status = await daemon.device(device.id)
         latest = await daemon.latest([one.id for one in device.measurements]) if with_values else {}
-        values = shown_values(registry.units, device, latest)
+        values = shown_values(registry.units, device, latest, status["state"] if status else "unknown")
         if status is None:
             # Active, and the daemon doesn't know it: the daemon isn't running, or hasn't taken it up yet
-            return Row(device, module, "unknown", values=values)
-        return Row(device, module, status["state"], status.get("message", ""), status.get("errors", 0), values)
+            return Row(device, module, "unknown", values=values, channels=channels)
+        return Row(
+            device, module, status["state"], status.get("message", ""), status.get("errors", 0), values, channels
+        )
+
+    async def channel_views(
+        device: DeviceInfo, live: Mapping[str, Mapping[str, Any]] | None = None
+    ) -> list[ChannelView]:
+        """An Output's channels with what the daemon says each is at. Nothing for another kind."""
+        if kind.key != "output":
+            return []
+        if live is None:
+            live = await daemon.channels() if device.enabled else {}
+        return [ChannelView(channel, live.get(channel.id)) for channel in device.channels]
 
     async def rows(listed: list[DeviceInfo]) -> list[Row]:
         states = await daemon.devices()
+        live = await daemon.channels() if kind.key == "output" else {}
         wanted = [one.id for device in listed if device.enabled for one in device.measurements]
         latest = await daemon.latest(wanted)
         found = []
         for device in listed:
             module = registry.find(device.kind, device.module)
-            values = shown_values(registry.units, device, latest)
             status = states.get(device.id)
+            values = shown_values(registry.units, device, latest, status["state"] if status else "unknown")
+            channels = await channel_views(device, live if device.enabled else {})
             if not device.enabled:
-                found.append(Row(device, module, "inactive", values=values))
+                found.append(Row(device, module, "inactive", values=values, channels=channels))
             elif status is None:
-                found.append(Row(device, module, "unknown", values=values))
+                found.append(Row(device, module, "unknown", values=values, channels=channels))
             else:
                 found.append(
-                    Row(device, module, status["state"], status.get("message", ""), status.get("errors", 0), values)
+                    Row(
+                        device,
+                        module,
+                        status["state"],
+                        status.get("message", ""),
+                        status.get("errors", 0),
+                        values,
+                        channels,
+                    )
                 )
         return found
 
@@ -404,6 +470,9 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
                 device.saved_secrets,
                 login.user.may(Permission.EDIT_CODE),
                 typed_again=typed is not None,
+                pins=await pins_for(module.options),
+                device_id=device.id,
+                units=registry.units,
             )
             if module is not None
             else []
@@ -431,6 +500,7 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
                 problem=problem,
                 note=note,
                 may_logs=login.user.may(Permission.VIEW_LOGS),
+                others=await run_in_threadpool(other_channels, device) if kind.key == "output" else [],
                 lines=await daemon.log(device.id) if login.user.may(Permission.VIEW_LOGS) else [],
             ),
         )
@@ -510,7 +580,16 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
         found = []
         if module is not None:
             values = forms.read(module.options, form, device.options, may_code)
-            found = forms.fields(module.options, values, None, device.saved_secrets, may_code)
+            found = forms.fields(
+                module.options,
+                values,
+                None,
+                device.saved_secrets,
+                may_code,
+                pins=await pins_for(module.options),
+                device_id=device.id,
+                units=registry.units,
+            )
         return site.page(request, "partials/option_fields.html", login, **context(login, fields=found, device=device))
 
     @app.post(base + "/{device_id}/measurements")
@@ -574,6 +653,53 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
             measured = _measured(registry.units, device, values)
         return site.page(request, "partials/measured.html", login, **context(login, problem=problem, measured=measured))
 
+    @app.post(base + "/{device_id}/bus/{option_id}", response_class=HTMLResponse)
+    async def bus(request: Request, device_id: str, option_id: str) -> Response:
+        """What answers on the I2C bus that's chosen in the form, saved or not."""
+        login = await run_in_threadpool(site.logged_in, request, Permission.EDIT_CONTROLLERS)
+        form = await request.form()
+        site.checked(request, login, _text(form, "csrf"))
+        device = await run_in_threadpool(find, device_id)
+        module = registry.find(device.kind, device.module)
+        options = [one for one in module.options if one["id"] == option_id] if module is not None else []
+        if not options or options[0]["type"] != "i2c":
+            raise site.refused("There's no such option", 404)
+        saved: Any = device.options.get(option_id)
+        chosen: Mapping[str, Any] = forms.read(options, form, device.options).get(option_id) or {}
+        number, address = chosen.get("bus"), str(chosen.get("address") or "")
+        # The bus the device was set up on is followed by what it is, under whatever number
+        path = chosen.get("path")
+        if not path and isinstance(saved, Mapping) and saved.get("bus") == number:
+            path = saved.get("path")
+        problem, found = "", None
+        if not isinstance(number, int) or number < 0:
+            problem = "Choose a bus first."
+        else:
+            try:
+                found = await daemon.bus(number, path)
+            except DaemonDown:
+                problem = "The daemon isn't running, so nothing can be asked."
+            except DaemonRefused as error:
+                problem = str(error)
+        users = await run_in_threadpool(on_bus, found["bus"]) if found else {}
+        more = context(login, problem=problem, found=found, address=address, users=users, device=device)
+        return site.page(request, "partials/bus.html", login, **more)
+
+    def on_bus(number: int) -> dict[str, list[DeviceInfo]]:
+        """Mycodo's own devices on a bus, by address."""
+        users: dict[str, list[DeviceInfo]] = {}
+        here = identity(number)
+        for one in devices.all():
+            module = registry.find(one.kind, one.module)
+            for option in module.options if module is not None else []:
+                value = one.options.get(option["id"]) if option["type"] == "i2c" else None
+                if not isinstance(value, Mapping) or not value.get("address"):
+                    continue
+                # A device follows its bus by what it is, whatever number it was saved with
+                if value["path"] == here if value.get("path") else value.get("bus") == number:
+                    users.setdefault(str(value["address"]), []).append(one)
+        return users
+
     @app.get(base + "/{device_id}/delete", response_class=HTMLResponse)
     async def delete_page(request: Request, device_id: str) -> Response:
         login = await run_in_threadpool(site.logged_in, request, Permission.EDIT_SETTINGS)
@@ -597,6 +723,139 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
             return page
         await daemon.reload(device.id)
         return RedirectResponse(base, 303)
+
+    # An Output's channels: switched, held, and set up
+
+    def other_channels(device: DeviceInfo) -> list[tuple[str, str, list[str]]]:
+        """Every Output's channels, for "never on together with": ID, what it's called, and the channels it
+        says it's never on together with itself (either side saying so is enough)."""
+        found = []
+        for other in devices.all("output"):
+            for channel in other.channels:
+                label = (
+                    f"{other.name}: {channel.name or f'channel {channel.number}'}"
+                    if len(other.channels) > 1
+                    else other.name
+                )
+                found.append((channel.id, label, list((channel.settings or {}).get("interlock", []))))
+        return found
+
+    def own_channel(device: DeviceInfo, channel_id: str) -> ChannelInfo:
+        found = next((channel for channel in device.channels if channel.id == channel_id), None)
+        if found is None:
+            raise site.refused("There's no such channel", 404)
+        return found
+
+    async def channels_answer(
+        request: Request, login: LoginInfo, device: DeviceInfo, problem: str = "", note: str = ""
+    ) -> Response:
+        """After a switch or a hold: the channels again where the page asked for them. A form sent without the
+        page's script goes back to the page, so reloading it sends nothing again; the page itself only when
+        there's a problem to show."""
+        if not request.headers.get("HX-Request") and not problem:
+            return RedirectResponse(f"{base}/{device.id}#channels", 303)
+        if request.headers.get("HX-Request"):
+            views = await channel_views(device)
+            return site.page(
+                request,
+                "partials/channels.html",
+                login,
+                **context(login, device=device, channels=views, channel_problem=problem),
+            )
+        return await device_page(request, login, device, 409 if problem else 200, problem=problem, note=note)
+
+    if kind.key == "output":
+
+        @app.get(base + "/{device_id}/channels", response_class=HTMLResponse)
+        async def channels_part(request: Request, device_id: str) -> Response:
+            login = await run_in_threadpool(may_see, request)
+            device = await run_in_threadpool(find_for_part, device_id)
+            if device is None:
+                return gone(request, login)
+            views = await channel_views(device)
+            return site.page(request, "partials/channels.html", login, **context(login, device=device, channels=views))
+
+        @app.post(base + "/{device_id}/channels/{channel_id}/set", response_class=HTMLResponse)
+        async def switch(request: Request, device_id: str, channel_id: str) -> Response:
+            login = await run_in_threadpool(site.logged_in, request, Permission.EDIT_CONTROLLERS)
+            form = await request.form()
+            site.checked(request, login, _text(form, "csrf"))
+            device = await run_in_threadpool(find, device_id)
+            own_channel(device, channel_id)
+            asked: dict[str, Any] = {"state": _text(form, "state") or None}
+            problem = ""
+            for name in ("amount", "duration"):
+                typed = _text(form, name)
+                if typed:
+                    try:
+                        asked[name] = float(typed)
+                    except ValueError:
+                        problem = "A duty cycle and a time are numbers"
+                    else:
+                        if not math.isfinite(asked[name]):
+                            problem = "A duty cycle and a time are numbers"
+            if not problem:
+                try:
+                    await daemon.switch(channel_id, by=f"the user {login.user.name}", **asked)
+                except DaemonDown:
+                    problem = "The daemon isn't running, so nothing can be switched."
+                except DaemonRefused as error:
+                    problem = str(error)
+            return await channels_answer(request, login, device, problem)
+
+        @app.post(base + "/{device_id}/channels/{channel_id}/hold", response_class=HTMLResponse)
+        async def hold(request: Request, device_id: str, channel_id: str) -> Response:
+            login = await run_in_threadpool(site.logged_in, request, Permission.EDIT_CONTROLLERS)
+            form = await request.form()
+            site.checked(request, login, _text(form, "csrf"))
+            device = await run_in_threadpool(find, device_id)
+            own_channel(device, channel_id)
+            wanted = _text(form, "hold") or None
+            problem = ""
+            try:
+                await daemon.hold(channel_id, wanted, by=f"the user {login.user.name}")
+            except DaemonDown:
+                problem = "The daemon isn't running, so nothing can be held."
+            except DaemonRefused as error:
+                problem = str(error)
+            return await channels_answer(request, login, device, problem)
+
+        @app.post(base + "/{device_id}/channels/{channel_id}/settings", response_class=HTMLResponse)
+        async def channel_settings(request: Request, device_id: str, channel_id: str) -> Response:
+            login = await run_in_threadpool(site.logged_in, request, Permission.EDIT_SETTINGS)
+            form = await request.form()
+            site.checked(request, login, _text(form, "csrf"))
+            device = await run_in_threadpool(find, device_id)
+            channel = own_channel(device, channel_id)
+            settings: dict[str, Any] = {}
+            problem = ""
+            for name in ("startup", "shutdown"):
+                typed = _text(form, name)
+                if typed == "duty":
+                    try:
+                        settings[name] = float(_text(form, f"{name}_duty"))
+                    except ValueError:
+                        problem = "A duty cycle is a number from 0 to 100"
+                elif typed:
+                    settings[name] = typed
+            for name in ("min_on", "min_off", "max_on", "interlock_wait"):
+                typed = _text(form, name)
+                try:
+                    settings[name] = float(typed) if typed else 0.0
+                except ValueError:
+                    problem = "A time is a number of seconds"
+            settings["interlock"] = [one for one in form.getlist("interlock") if isinstance(one, str) and one]
+            if problem:
+                return await device_page(request, login, device, 400, problem=f"Not saved: {problem}")
+            try:
+                # A form without the name field leaves the name as it is
+                named: dict[str, Any] = {"name": _text(form, "name")} if "name" in form else {}
+                await run_in_threadpool(lambda: devices.update_channel(channel.id, settings=settings, **named))
+            except ServiceError as error:
+                return await device_page(request, login, device, 400, problem=f"Not saved: {error}")
+            # Taken up as the Output runs: nothing is switched
+            await daemon.reload(device.id)
+            return RedirectResponse(f"{base}/{device.id}?saved=1#channel-{channel.id}", 303)
 
     # The parts of those pages that keep themselves up to date
 

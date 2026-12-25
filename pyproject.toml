@@ -18,12 +18,16 @@ classifiers = [
 ]
 # Mycodo 9's dependencies are added with the code that uses them (plan milestone 1)
 dependencies = [
+    "aiomqtt>=2.5",
     "alembic>=1.16",
     "argon2-cffi>=23.1",
     "fastapi>=0.115",
+    # libgpiod's own bindings, which are for Linux: pins aren't there on anything else
+    "gpiod>=2.2; sys_platform == 'linux'",
     "httpx>=0.28",
     "jinja2>=3.1",
     "pydantic>=2.12",
+    "python-kasa>=0.13",
     "python-multipart>=0.0.18",
     "smbus2>=0.5",
     "sqlalchemy>=2.1",
@@ -70,6 +74,11 @@ files = ["mycodo"]
 strict = true
 # Mycodo runs on Linux, wherever it is developed
 platform = "linux"
+
+[[tool.mypy.overrides]]
+# Not installed where Mycodo is developed on something other than Linux
+module = ["gpiod", "gpiod.*"]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

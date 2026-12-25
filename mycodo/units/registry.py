@@ -52,6 +52,15 @@ class Units:
         except KeyError:
             raise UnitError(f"Unknown kind of measurement: {key}") from None
 
+    def reported_in(self, kind: str) -> tuple[str, ...]:
+        """The units a measurement of a kind can be reported in: its own, or its dimension's, or any
+        for a kind that has neither. Raises UnitError for an unknown kind."""
+        found = self.kind(kind)
+        if found.units:
+            return found.units
+        dimension = self.dimensions.get(found.dimension or "")
+        return dimension.units if dimension is not None else tuple(self.units)
+
     def conversion(self, from_unit: str, to_unit: str) -> Conversion:
         """The conversion from one unit to another. Raises UnitError when there is none."""
         found = self._found.get((from_unit, to_unit))

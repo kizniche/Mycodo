@@ -88,10 +88,16 @@ class MeasurementWriter:
         self._pending.append(point)
         self._unsaved = min(self._unsaved + 1, len(self._pending))
 
-    def latest(self, measurement_id: str, max_age: timedelta | None = None) -> Point | None:
-        """The newest value handed over for a measurement since the start, if it's not older than ``max_age``."""
+    def latest(self, measurement_id: str, max_age: timedelta | None = None, holds: bool = False) -> Point | None:
+        """The newest value handed over for a measurement since the start, if it's not older than ``max_age``.
+
+        :param holds: the value holds until the next one (a measurement stored when it changes, whose
+            device is running): its age doesn't matter, and a negative one says it isn't known
+        """
         point = self._latest.get(measurement_id)
-        if point is None or (max_age is not None and datetime.now(UTC) - point.time > max_age):
+        if holds and point is not None and point.value < 0:
+            return None
+        if point is None or (not holds and max_age is not None and datetime.now(UTC) - point.time > max_age):
             return None
         return point
 

@@ -2,9 +2,12 @@
   {% if row.errors and row.state != "inactive" %}<span class="muted small">{{ ngettext("%(num)d failure since it started", "%(num)d failures since it started", row.errors) }}</span>{% endif %}
 </p>
 {% if row.message %}<p class="error" role="alert">{{ row.message }}</p>{% endif %}
+{# An Output's channels have a card of their own #}
+{% if kind.key != "output" %}
 <dl class="facts values-list">
   {% for value in row.values if value.measurement.enabled %}
   <dt>{{ value.name }}</dt>
-  <dd>{% if value.text %}<b>{{ value.text }}</b> {{ value.symbol }} <time class="muted small" datetime="{{ value.time }}">{{ value.time|clock }}</time>{% else %}<span class="muted">{{ _("no value yet") }}</span>{% endif %}</dd>
+  <dd{% if value.old %} class="old"{% endif %}>{% if value.text %}<b>{{ value.text }}</b> {{ value.symbol }}{% if value.old %} <span class="tag inactive">{{ _("old") }}</span>{% endif %} <time class="muted small" datetime="{{ value.time }}">{{ value.time|clock }}</time>{% else %}<span class="muted">{{ _("no value yet") }}</span>{% endif %}</dd>
   {% endfor %}
 </dl>
+{% endif %}

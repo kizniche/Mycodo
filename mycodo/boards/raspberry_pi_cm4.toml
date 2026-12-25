@@ -1,0 +1,26 @@
+# On the Compute Module 4 IO Board, whose 40-pin header is the Raspberry Pi's. Run on one: lines, hardware PWM on GPIO18 and the kernel's software PWM.
+name = "Raspberry Pi Compute Module 4"
+compatible = ["raspberrypi,4-compute-module"]
+gpio_chip = "pinctrl-bcm2711"
+# The chip's node in the device tree, by which a software PWM says whose line it is on
+gpio_node = "proc/device-tree/soc/gpio@7e200000"
+# The model filters of the firmware's config.txt it reads, from Raspberry Pi's table
+filters = ["pi4", "cm4"]
+pins = "raspberry_pi_40pin"
+tested = true
+
+# The hardware PWM: two channels, each of which can come out of one of two pins. On a board with
+# the analogue audio jack, that output uses both channels: PWM and analogue audio don't mix. "function" is the
+# pin function that selects it, as the firmware's pwm overlay takes it (4 is Alt0, 2 is Alt5).
+[pwm]
+compatible = "brcm,bcm2835-pwm"
+# Its address, as its device tree node's reg begins: there can be a second controller of this kind
+reg = 0x7e20c000
+# Where the device tree lists the pins the PWM comes out of now
+routed = "proc/device-tree/soc/gpio@7e200000/pwm_pins/brcm,pins"
+
+[pwm.pins]
+GPIO12 = { channel = 0, function = 4 }
+GPIO13 = { channel = 1, function = 4 }
+GPIO18 = { channel = 0, function = 2 }
+GPIO19 = { channel = 1, function = 2 }

@@ -1,0 +1,66 @@
+{# Mycodo's own settings for each channel of an Output: the same for every output, whatever its module. #}
+{% for view in row.channels %}
+{% set settings = view.channel.settings or {} %}
+{% set where = "/" ~ kind.path ~ "/" ~ device.id ~ "/channels/" ~ view.channel.id %}
+<form class="card form" method="post" action="{{ where }}/settings" id="settings-{{ view.channel.id }}">
+  <h2>{{ _("Channel %(number)s", number=view.channel.number) }}{% if view.channel.name %}: {{ view.channel.name }}{% endif %}</h2>
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <fieldset{% if not may_edit %} disabled{% endif %}>
+    <div class="field"><label>{{ _("Name") }}<input name="name" value="{{ view.channel.name }}" maxlength="100" placeholder="{{ _('Channel %(number)s', number=view.channel.number) }}" autocomplete="off"></label></div>
+    {% for name, label, choices in (
+      ("startup", _("When Mycodo starts"), [("off", _("Off")), ("on", _("On"))]),
+      ("shutdown", _("When Mycodo stops"), [("off", _("Off")), ("on", _("On")), ("keep", _("Left as it is"))]),
+    ) %}
+    {% set value = settings.get(name, "off") %}
+    <div class="field">
+      <label>{{ label }}
+        <span class="with-unit">
+          <select name="{{ name }}">
+            {% for choice, shown in choices %}<option value="{{ choice }}"{% if value == choice %} selected{% endif %}>{{ shown }}</option>{% endfor %}
+            {% if view.channel.type == "pwm" %}<option value="duty"{% if value is number %} selected{% endif %}>{{ _("At a duty cycle") }}</option>{% endif %}
+          </select>
+          {% if view.channel.type == "pwm" %}<input name="{{ name }}_duty" value="{{ value|plain if value is number else '' }}" inputmode="decimal" size="4" aria-label="{{ _('Duty cycle') }}" autocomplete="off"> %{% endif %}
+        </span>
+      </label>
+      {% if name == "startup" %}<span class="help">{{ _("Every time Mycodo starts, whatever the channel was before: how long the system was off isn't known. Saving the Output's settings doesn't: it carries on as it was, unless its pin or bus address changed. A network address or topic counts as the same device.") }}</span>{% endif %}
+    </div>
+    {% endfor %}
+    <details class="advanced"{% if settings.get("min_on") or settings.get("min_off") or settings.get("max_on") or settings.get("interlock") %} open{% endif %}>
+      <summary>{{ _("Limits") }}</summary>
+      {% for name, label, help in (
+        ("min_on", _("Shortest time on"), _("Once on, it goes off no sooner, whoever asks.")),
+        ("min_off", _("Shortest time off"), _("Once off, it goes on no sooner, whoever asks.")),
+        ("max_on", _("Longest time on"), _("It goes off after this long, whoever switched it on.")),
+      ) %}
+      <div class="field">
+        <label>{{ label }}<span class="with-unit"><input name="{{ name }}" value="{{ settings.get(name)|plain if settings.get(name) else '' }}" inputmode="decimal" placeholder="{{ _('no limit') }}" autocomplete="off"> <span class="muted">{{ _("seconds") }}</span></span></label>
+        <span class="help">{{ help }}</span>
+      </div>
+      {% endfor %}
+      {% set others = others|rejectattr(0, "equalto", view.channel.id)|list %}
+      {% if others %}
+      <div class="field">
+        <span class="label">{{ _("Never on together with") }}</span>
+        <div class="checks">
+          {% set mine = settings.get("interlock", []) %}
+          {% for other_id, other_label, theirs in others %}
+          {% if view.channel.id in theirs and other_id not in mine %}
+          {# Said on the other channel: it holds here too, and is changed there #}
+          <label class="check"><input type="checkbox" checked disabled> {{ other_label }} <span class="muted small">{{ _("(set on that channel)") }}</span></label>
+          {% else %}
+          <label class="check"><input type="checkbox" name="interlock" value="{{ other_id }}"{% if other_id in mine %} checked{% endif %}> {{ other_label }}</label>
+          {% endif %}
+          {% endfor %}
+        </div>
+        <span class="help">{{ _("Kept by Mycodo, not by the wiring: for anything that matters, a relay that can't do both is safer.") }}</span>
+      </div>
+      <div class="field">
+        <label>{{ _("And off for at least") }}<span class="with-unit"><input name="interlock_wait" value="{{ settings.get('interlock_wait')|plain if settings.get('interlock_wait') else '' }}" inputmode="decimal" placeholder="0" autocomplete="off"> <span class="muted">{{ _("seconds") }}</span></span></label>
+        <span class="help">{{ _("How long the other has to be off before this one goes on.") }}</span>
+      </div>
+      {% endif %}
+    </details>
+    {% if may_edit %}<div class="bar"><button type="submit" class="primary">{{ _("Save") }}</button></div>{% endif %}
+  </fieldset>
+</form>
+{% endfor %}

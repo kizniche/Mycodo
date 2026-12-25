@@ -82,6 +82,10 @@ Group={USER}
 ExecStart={CURRENT}/venv/bin/mycodo-daemon
 # What a library keeps for itself goes where the daemon may write
 Environment=HOME={DATA} XDG_CACHE_HOME={CACHE}
+# After the daemon has ended, however it ended: a pin stays as it was last set, so every Output is
+# set to what it stops as if the daemon didn't get to it. Nothing is done after a stop as it should be.
+# (- : what it can't set is in the log, and isn't the service failing)
+ExecStopPost=-{CURRENT}/venv/bin/mycodo-daemon --stop-outputs
 Restart=on-failure
 RestartSec=5
 # The daemon tells systemd it's alive every 15 seconds: one that hangs is restarted

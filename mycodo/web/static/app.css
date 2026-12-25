@@ -104,6 +104,8 @@ table.list thead th { border-top: 0; }
 table.list td.actions { text-align: right; white-space: nowrap; }
 .values { display: flex; flex-wrap: wrap; gap: 2px 16px; }
 .value { white-space: nowrap; }
+/* Measured too long ago to be what it is now */
+.old b { color: var(--muted); font-weight: normal; }
 .values-list dd b, .value b { font-family: var(--mono); }
 .state-line { display: flex; align-items: center; gap: 8px; }
 .tag.inactive, .tag.stopped, .tag.unknown { color: var(--muted); }
@@ -175,3 +177,20 @@ table.api-fields { width: 100%; table-layout: fixed; }
 table.api-fields td { vertical-align: top; overflow-wrap: anywhere; }
 table.api-fields td:first-child { width: 10.5rem; }
 table.api-fields td:nth-child(2) { width: 9.5rem; }
+/* An Output's channels */
+.channel { padding: 10px 0; border-top: 1px solid var(--line); }
+/* A list option's items, each a group of fields */
+.items { display: grid; gap: var(--gap); }
+.items .item { border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; }
+.items .item.new { border-style: dashed; }
+.items legend { padding: 0 4px; color: var(--muted); }
+.channel:first-of-type { border-top: 0; padding-top: 0; }
+.channel .controls { margin-top: 6px; }
+/* Shown by the script while a part waits to be drawn again for someone typing in it */
+.behind-note { display: none; }
+[data-behind] .behind-note { display: block; }
+.inline-field { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.inline-field label { display: inline-flex; align-items: center; gap: 6px; margin: 0; }
+.inline-field input { width: 5.5em; }
+.good-text { color: var(--good); }
+.checks { display: flex; flex-direction: column; gap: 4px; }

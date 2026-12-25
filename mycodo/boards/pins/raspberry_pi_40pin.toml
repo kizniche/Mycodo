@@ -1,0 +1,160 @@
+# The 40-pin header every Raspberry Pi since the B+ has. A pin's line on the GPIO chip is its
+# GPIO number on all of them.
+
+[[pin]]
+name = "GPIO0"
+line = 0
+header = 27
+also = "ID EEPROM of a HAT"
+reserved = true
+
+[[pin]]
+name = "GPIO1"
+line = 1
+header = 28
+also = "ID EEPROM of a HAT"
+reserved = true
+
+[[pin]]
+name = "GPIO2"
+line = 2
+header = 3
+also = "I2C1 SDA"
+
+[[pin]]
+name = "GPIO3"
+line = 3
+header = 5
+also = "I2C1 SCL"
+
+[[pin]]
+name = "GPIO4"
+line = 4
+header = 7
+also = "1-Wire, where it's turned on"
+
+[[pin]]
+name = "GPIO5"
+line = 5
+header = 29
+
+[[pin]]
+name = "GPIO6"
+line = 6
+header = 31
+
+[[pin]]
+name = "GPIO7"
+line = 7
+header = 26
+also = "SPI0 CE1"
+
+[[pin]]
+name = "GPIO8"
+line = 8
+header = 24
+also = "SPI0 CE0"
+
+[[pin]]
+name = "GPIO9"
+line = 9
+header = 21
+also = "SPI0 MISO"
+
+[[pin]]
+name = "GPIO10"
+line = 10
+header = 19
+also = "SPI0 MOSI"
+
+[[pin]]
+name = "GPIO11"
+line = 11
+header = 23
+also = "SPI0 SCLK"
+
+[[pin]]
+name = "GPIO12"
+line = 12
+header = 32
+
+[[pin]]
+name = "GPIO13"
+line = 13
+header = 33
+
+[[pin]]
+name = "GPIO14"
+line = 14
+header = 8
+also = "UART TXD"
+
+[[pin]]
+name = "GPIO15"
+line = 15
+header = 10
+also = "UART RXD"
+
+[[pin]]
+name = "GPIO16"
+line = 16
+header = 36
+
+[[pin]]
+name = "GPIO17"
+line = 17
+header = 11
+
+[[pin]]
+name = "GPIO18"
+line = 18
+header = 12
+also = "I2S clock"
+
+[[pin]]
+name = "GPIO19"
+line = 19
+header = 35
+also = "I2S frame"
+
+[[pin]]
+name = "GPIO20"
+line = 20
+header = 38
+also = "I2S data in"
+
+[[pin]]
+name = "GPIO21"
+line = 21
+header = 40
+also = "I2S data out"
+
+[[pin]]
+name = "GPIO22"
+line = 22
+header = 15
+
+[[pin]]
+name = "GPIO23"
+line = 23
+header = 16
+
+[[pin]]
+name = "GPIO24"
+line = 24
+header = 18
+
+[[pin]]
+name = "GPIO25"
+line = 25
+header = 22
+
+[[pin]]
+name = "GPIO26"
+line = 26
+header = 37
+
+[[pin]]
+name = "GPIO27"
+line = 27
+header = 13

@@ -7,6 +7,7 @@ module's saved state in the database, and answers for other devices' latest valu
 
 import asyncio
 import concurrent.futures
+import contextlib
 import logging
 import math
 import threading
@@ -17,10 +18,12 @@ from typing import Any
 
 from sqlalchemy import delete, select
 
+from mycodo.boards import choose
 from mycodo.db import Database, DeviceState
 from mycodo.expressions import Expression, ExpressionError
+from mycodo.hardware.gpio import InputPin, OutputPin, Pins, PwmPin
 from mycodo.hardware.i2c import Buses, Device
-from mycodo.measurements import Function, MeasurementStore, MeasurementWriter, Point, StoreError
+from mycodo.measurements import MeasurementStore, MeasurementWriter, Point, StoreError, read_values
 from mycodo.module import ModuleError
 from mycodo.registry import InvalidOptions, LoadedModule
 from mycodo.registry import options as option_tools
@@ -74,9 +77,7 @@ class SavedState(MutableMapping[str, Any]):
         if key not in self._values:
             raise KeyError(key)
         with self._database.write() as session:
-            session.execute(
-                delete(DeviceState).where(DeviceState.device_id == self._device_id, DeviceState.key == key)
-            )
+            session.execute(delete(DeviceState).where(DeviceState.device_id == self._device_id, DeviceState.key == key))
         del self._values[key]
 
     def __iter__(self) -> Iterator[str]:
@@ -87,7 +88,7 @@ class SavedState(MutableMapping[str, Any]):
 
 
 class DeviceBus:
-    """The buses of one device, from its options."""
+    """The buses and pins of one device, from its options."""
 
     def __init__(
         self,
@@ -95,11 +96,21 @@ class DeviceBus:
         system: Buses,
         log: logging.Logger | logging.LoggerAdapter[logging.Logger],
         on_the_loop: Callable[[], bool],
+        pins: Pins | None = None,
+        owner: tuple[str, str] = ("", "a device"),
+        stopping: Callable[[], bool] | None = None,
     ) -> None:
+        """
+        :param pins: the system's pins, shared by every device
+        :param owner: the device's ID and what it's called: whoever asks for one of its pins is told
+        :param stopping: says whether the device is being stopped: a wait for a pin's edges ends then
+        """
         self._options = options
         self._system, self._log = system, log
         self._on_the_loop = on_the_loop
         self._devices: dict[tuple[int, int, str | None], Device] = {}
+        self._pins, self._owner, self._stopping = pins, owner, stopping
+        self._held: list[InputPin | OutputPin | PwmPin] = []
 
     def i2c(self, option: Any = None) -> Device:
         if self._on_the_loop():
@@ -121,18 +132,136 @@ class DeviceBus:
         self._devices[key].find()
         return self._devices[key]
 
+    def addresses(self) -> list[tuple[int, int]]:
+        """The I2C buses and addresses the module has asked for. From any thread."""
+        return [(device.bus, device.address) for device in list(self._devices.values())]
+
+    def output_pin(self, option: Any = None, active_low: bool = False, on: bool | None = None) -> OutputPin:
+        pin = self._system_pins().output(self._pin_name(option), self._owner, active_low=active_low, on=on)
+        self._held.append(pin)
+        return pin
+
+    def input_pin(
+        self,
+        option: Any = None,
+        pull: str | None = None,
+        debounce: float | None = None,
+        active_low: bool = False,
+        edges: bool = False,
+    ) -> InputPin:
+        pin = self._system_pins().input(
+            self._pin_name(option),
+            self._owner,
+            pull=pull,
+            debounce=debounce,
+            active_low=active_low,
+            edges=edges,
+            stopping=self._stopping,
+            on_the_loop=self._on_the_loop,
+        )
+        self._held.append(pin)
+        return pin
+
+    def pwm(self, option: Any = None) -> PwmPin:
+        pin = self._system_pins().pwm(self._pin_name(option), self._owner)
+        self._held.append(pin)
+        return pin
+
+    def _system_pins(self) -> Pins:
+        if self._pins is None:
+            self._pins = Pins(choose(None))
+        return self._pins
+
+    def _pin_name(self, option: Any) -> str:
+        value = option if option is not None else getattr(self._options, "pin", None)
+        if not value or not isinstance(value, str):
+            raise ModuleError(
+                "A pin needs an option of type gpio_pin with a pin chosen: the one with the id pin, or the "
+                "one that's given"
+            )
+        return value
+
     def close(self) -> None:
         """The device has stopped: what its module still holds can't be used any more."""
         for device in self._devices.values():
             device.close()
         self._devices = {}
+        for pin in self._held:
+            try:
+                pin.close()
+            except Exception as error:
+                self._log.warning("Letting go of %s: %s", pin.name, error)
+        self._held = []
+        if self._pins is not None:
+            self._pins.release(self._owner[0])
 
     def _moved(self, asked: int, now: int, path: str) -> None:
         self._log.warning("I2C bus %s has the number %s now (%s): using it", asked, now, path)
 
 
+# Seconds a module waits for a channel to be switched before it's told it wasn't
+OUTPUT_TIMEOUT = 30.0
+
+
+class DeviceOutputs:
+    """Switching other devices' output channels, for one device: ``self.outputs`` in a module."""
+
+    def __init__(
+        self,
+        switch: Callable[..., Any],
+        state: Callable[[str], str | float | None],
+        loop: asyncio.AbstractEventLoop,
+        by: str,
+        log: logging.Logger | logging.LoggerAdapter[logging.Logger],
+    ) -> None:
+        """
+        :param switch: the daemon's coroutine that sets a channel, by the channel's ID
+        :param state: what a channel is at, by its ID
+        :param by: what the device is called where a channel says what switched it
+        """
+        self._switch, self._state, self._loop, self._by, self._log = switch, state, loop, by, log
+
+    def set(
+        self, channel: Any, state: str | None = None, amount: float | None = None, duration: float | None = None
+    ) -> None:
+        asked = self._switch(_channel_id(channel), state=state, amount=amount, duration=duration, by=self._by)
+        try:
+            on_the_loop = asyncio.get_running_loop() is self._loop
+        except RuntimeError:
+            on_the_loop = False
+        if on_the_loop:
+            # From an async def method, which can't wait here: done in a moment, and what goes wrong
+            # is the device's log line
+            task = self._loop.create_task(asked)
+            task.add_done_callback(self._seen)
+            return
+        waiting = asyncio.run_coroutine_threadsafe(asked, self._loop)
+        try:
+            waiting.result(OUTPUT_TIMEOUT)
+        except concurrent.futures.TimeoutError:
+            waiting.cancel()
+            raise ModuleError(f"The channel wasn't switched in {OUTPUT_TIMEOUT:g} seconds") from None
+        except LookupError as error:
+            raise ModuleError(str(error)) from None
+
+    def off(self, channel: Any) -> None:
+        self.set(channel, "off")
+
+    def state(self, channel: Any) -> str | float | None:
+        return self._state(_channel_id(channel))
+
+    def _seen(self, task: "asyncio.Task[Any]") -> None:
+        if not task.cancelled() and task.exception() is not None:
+            self._log.error("A channel wasn't switched: %s", task.exception())
+
+
+def _channel_id(channel: Any) -> str:
+    """The ID in an option of type channel, or the ID itself."""
+    return str(getattr(channel, "channel", channel))
+
+
 class NoOutputs:
-    """Outputs aren't run by the daemon yet."""
+    """For a device that runs without a daemon to switch through."""
 
     def set(
         self, channel: Any, state: str | None = None, amount: float | None = None, duration: float | None = None
@@ -176,11 +305,20 @@ class DeviceContext:
         loop: asyncio.AbstractEventLoop,
         on_stored: Callable[[list[Point]], None] | None = None,
         buses: Buses | None = None,
+        pins: Pins | None = None,
+        outputs: Callable[[Any], Any] | None = None,
+        on_change: Callable[[str], bool] | None = None,
+        holds: Callable[[str], bool] | None = None,
     ) -> None:
         """
         :param device: the device with its passwords and keys, as the service gives it with ``secrets=True``
+        :param on_change: says whether a measurement is stored only when it changes, so its value
+            holds until the next point
+        :param holds: says whether such a measurement's device is running, so its last value is
+            what it is now, however old
         :param on_stored: told the points of every store(), on the daemon's loop, for its event stream
         :param buses: the system's buses, shared by every device, so two on one bus take turns
+        :param outputs: makes what the module switches other devices' channels with, given this context
         """
         self.device = device
         self.options = module.validate(device.options)
@@ -199,14 +337,29 @@ class DeviceContext:
         logger.setLevel(logging.DEBUG if device.log_level == "debug" else logging.INFO)
         self.log: logging.Logger | logging.LoggerAdapter[logging.Logger] = _Named(logger, {"device": device.name})
         self.state: MutableMapping[str, Any] = SavedState(database, device.id)
-        self.outputs = NoOutputs()
         self.units = units
         self._loop = loop
-        self.bus = DeviceBus(self.options, buses or Buses(), self.log, self._on_the_loop)
+        self.bus = DeviceBus(
+            self.options,
+            buses or Buses(),
+            self.log,
+            self._on_the_loop,
+            pins,
+            (device.id, device.name),
+            # Looked up when it's asked: the device's stop is made further down
+            lambda: self._stop.is_set(),
+        )
         self._writer = writer
         self._store = store
         self._stop = threading.Event()
         self._on_stored = on_stored
+        self._is_on_change = on_change or (lambda measurement_id: False)
+        # Told what a module says is wrong while it runs, on the loop: its runner's
+        self.on_problem: Callable[[str], None] | None = None
+        # Told, for each channel a module stored a value of, what's wrong with it ("": nothing)
+        self.on_refused: Callable[[dict[int, str]], None] | None = None
+        self._holds = holds or (lambda measurement_id: False)
+        self.outputs: Any = outputs(self) if outputs is not None else NoOutputs()
         # Each recorded measurement's way from the value the module reports to the value that's stored
         self._steps: dict[int, list[Callable[[float], float]]] = {}
         for number, measurement in self.measurements.items():
@@ -244,8 +397,12 @@ class DeviceContext:
 
     def latest(self, measurement: Any, max_age: timedelta | float | None = None) -> float | None:
         age = timedelta(seconds=max_age) if isinstance(max_age, int | float) else max_age
-        point = self._writer.latest(_measurement_id(measurement), age)
-        return None if point is None else point.value
+        measurement_id = _measurement_id(measurement)
+        point = self._writer.latest(measurement_id, age, holds=self._holds(measurement_id))
+        if point is None or (point.value < 0 and self._is_on_change(measurement_id)):
+            # Stored when it changes, and negative: from then on what it's at isn't known
+            return None
+        return point.value
 
     def history(
         self, measurement: Any, since: datetime, until: datetime | None = None, every: timedelta | None = None
@@ -253,10 +410,10 @@ class DeviceContext:
         if self._on_the_loop():
             raise ModuleError("history() waits for the store, so it's for a plain def method, not an async def one")
         measurement_id, end = _measurement_id(measurement), until or datetime.now(UTC)
-        if every is None:
-            request = self._store.range(measurement_id, since, end)
-        else:
-            request = self._store.aggregate(measurement_id, since, end, every, Function.MEAN)
+        # One stored when it changes starts from its last point before ``since``: what it was then
+        request = read_values(
+            self._store, measurement_id, since, end, every=every, on_change=self._is_on_change(measurement_id)
+        )
         asked = asyncio.run_coroutine_threadsafe(request, self._loop)
         try:
             points = asked.result(HISTORY_TIMEOUT)
@@ -268,13 +425,28 @@ class DeviceContext:
         return [(point.time, point.value) for point in points]
 
     def store(self, values: Mapping[int, float], time: datetime | None = None) -> None:
-        """Record values by channel: skipped when the measurement isn't recorded or the value isn't a number."""
+        """A module's own store(): what a sensor can't have measured is told to its runner, which shows it."""
+        refused = self.take(values, time)
+        told = self.on_refused
+        if told is None:
+            return
+        said = {number: refused.get(number, "") for number in values}
+        if self._on_the_loop():
+            told(said)
+        else:
+            self._loop.call_soon_threadsafe(told, said)
+
+    def take(self, values: Mapping[int, float], time: datetime | None = None) -> dict[int, str]:
+        """Record values by channel: skipped when the measurement isn't recorded or the value isn't a number.
+        Returns the channels whose value is outside what its measurement can be, with what's wrong:
+        those aren't recorded either."""
         if time is None:
             time = datetime.now(UTC)
         elif not isinstance(time, datetime) or time.utcoffset() is None:
             # Said here, to the module: the writer would refuse it later, where nobody is told
             raise ModuleError("The time given to store() needs a time zone: datetime.now(UTC), not datetime.now()")
         points = []
+        refused: dict[int, str] = {}
         for number, value in values.items():
             measurement = self.measurements.get(number)
             if measurement is None or value is None:
@@ -282,6 +454,9 @@ class DeviceContext:
                 continue
             try:
                 converted = float(value)
+                if impossible := self._outside(measurement, converted):
+                    refused[number] = impossible
+                    continue
                 for step in self._steps[number]:
                     converted = step(converted)
                 if not math.isfinite(converted):
@@ -290,13 +465,40 @@ class DeviceContext:
                 self.log.warning("Channel %s: the value %r wasn't stored: %s", number, value, error)
                 continue
             points.append(Point(measurement.id, time, converted))
-        if not points:
-            return
-        if self._on_the_loop():
+        if points and self._on_the_loop():
             self._deliver(points)
-        else:
+        elif points:
             # From a module's thread: the writer belongs to the daemon's loop
             self._loop.call_soon_threadsafe(self._deliver_later, points)
+        return refused
+
+    def _outside(self, measurement: MeasurementInfo, value: float) -> str:
+        """What's wrong with a value the sensor can't have measured, or nothing."""
+        low, high = measurement.range or (None, None)
+        if not ((low is not None and value < low) or (high is not None and value > high)):
+            return ""
+        name, symbol = measurement.name or self.units.kind(measurement.kind).name, measurement.source_unit
+        with contextlib.suppress(UnitError):
+            symbol = self.units.unit(measurement.source_unit).symbol
+        if low is None or high is None:
+            can = f"{high:g} {symbol} at most" if low is None else f"{low:g} {symbol} at least"
+        else:
+            can = f"{low:g} to {high:g} {symbol}"
+        return f"{name}: {value:g} {symbol} isn't a value it can have ({can}), so it isn't stored"
+
+    def record(self, measurement_id: str, value: float, time: datetime | None = None) -> None:
+        """Record one value of one of the device's measurements as it is: for what Mycodo records
+        itself, such as what a channel is set to. On the daemon's loop."""
+        self._deliver([Point(measurement_id, time or datetime.now(UTC), float(value))])
+
+    def renamed(self, device: DeviceInfo) -> None:
+        """The device has another name or log level: its log lines say so from now on."""
+        self.device = device
+        logging.getLogger(f"mycodo.device.{device.id}").setLevel(
+            logging.DEBUG if device.log_level == "debug" else logging.INFO
+        )
+        if isinstance(self.log, logging.LoggerAdapter) and isinstance(self.log.extra, dict):
+            self.log.extra["device"] = device.name
 
     def _deliver(self, points: list[Point]) -> None:
         for point in points:
@@ -313,6 +515,15 @@ class DeviceContext:
 
     def run_actions(self, values: Mapping[str, Any]) -> list[str]:
         return []
+
+    def problem(self, message: str) -> None:
+        told = self.on_problem
+        if told is None:
+            return
+        if self._on_the_loop():
+            told(str(message))
+        else:
+            self._loop.call_soon_threadsafe(told, str(message))
 
 
 def _channel_options(module: LoadedModule, channel: Any) -> Any:

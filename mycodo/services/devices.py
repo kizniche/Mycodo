@@ -29,7 +29,7 @@ from mycodo.db import (
     Reference,
     Widget,
 )
-from mycodo.db.base import utcnow
+from mycodo.db.base import new_id, utcnow
 from mycodo.hardware.i2c import SYS
 from mycodo.hardware.i2c import buses as i2c_buses
 from mycodo.hardware.i2c import identity as bus_identity
@@ -86,7 +86,12 @@ class ChannelInfo:
     id: str
     number: int
     name: str
+    # The options its module declares for each channel
     options: dict[str, Any]
+    # on_off, pwm or amount for an Output's channel, as the module declares it. Empty for the others.
+    type: str = ""
+    # Mycodo's own settings for an Output's channel: what it starts and stops as, its limits
+    settings: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,6 +108,10 @@ class MeasurementInfo:
     enabled: bool
     # A change applied to each value before it's stored: {"type": "linear", ...} or {"type": "equation", ...}
     transform: dict[str, Any] | None = None
+    # Stored only when it changes (a switch, an Output's state): its value holds until the next one
+    on_change: bool = False
+    # The lowest and highest value it can have, in the unit the module reports (None: no limit)
+    range: tuple[float | None, float | None] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,6 +165,45 @@ _LIST_ITEM = re.compile(r"(.*)\.(\d+)")
 MEASUREMENT_NAME_MAX = 100
 NAME_MAX = 100
 # The kinds of device that have a list of their own, with an order and groups
+# A channel's settings that are Mycodo's own, the same for every output: kept in the channel's
+# options under this key, beside the ones its module declares
+CHANNEL_SETTINGS: Final = "mycodo"
+# What a channel is set to when its device starts and when it stops. A PWM channel can have a duty
+# cycle for either. "keep" leaves it as it is when it stops. There's no "as it was" at the start:
+# how long the system was off isn't known, so switching something on because
+# it was on then can be dangerous. Functions set what they need once they run.
+STARTUP_STATES: Final = ("off", "on")
+SHUTDOWN_STATES: Final = ("off", "on", "keep")
+# Seconds the limits can be at most: a week
+LIMIT_MAX: Final = 7 * 86400.0
+CHANNEL_DEFAULTS: Final[Mapping[str, Any]] = {
+    "startup": "off",
+    "shutdown": "off",
+    # Seconds it stays on at least, stays off at least, and stays on at most. 0 is no limit.
+    "min_on": 0.0,
+    "min_off": 0.0,
+    "max_on": 0.0,
+    # The IDs of channels it's never on together with, and the seconds it waits after one of them went off
+    "interlock": (),
+    "interlock_wait": 0.0,
+}
+# The measurement Mycodo records a channel's state in, by the channel's type: a kind and the unit its
+# values are in. 1 and 0 for on and off, the duty cycle for PWM, and a negative value for "not known".
+STATE_MEASUREMENTS: Final[Mapping[str, tuple[str, str]]] = {
+    "on_off": ("boolean", "bool"),
+    "pwm": ("duty_cycle", "percent"),
+}
+
+
+def channel_settings(stored: Mapping[str, Any]) -> dict[str, Any]:
+    """A channel's own settings from what's saved, with the defaults for what isn't."""
+    saved = stored.get(CHANNEL_SETTINGS)
+    saved = saved if isinstance(saved, Mapping) else {}
+    settings = {key: saved.get(key, default) for key, default in CHANNEL_DEFAULTS.items()}
+    settings["interlock"] = [str(one) for one in settings["interlock"] or ()]
+    return settings
+
+
 GROUPED_KINDS = (DeviceKind.INPUT, DeviceKind.OUTPUT, DeviceKind.FUNCTION)
 # The shortest time between two runs of a device. Shorter than this, a device keeps the daemon,
 # InfluxDB and every open page busy with itself.
@@ -250,6 +298,21 @@ class DeviceService:
                         position=index,
                     )
                 )
+            if kind == DeviceKind.OUTPUT:
+                # What a channel is set to is recorded, whatever the module: Mycodo adds the measurement
+                # for the channel's type where the module doesn't declare one of that kind for the channel
+                for declared in declaration.get("channels", []):
+                    channel = channels[declared["channel"]]
+                    state = STATE_MEASUREMENTS.get(declared["type"])
+                    if state is not None and not any(one.kind == state[0] for one in channel.measurements):
+                        channel.measurements.append(
+                            Measurement(
+                                device=device,
+                                kind=state[0],
+                                source_unit=state[1],
+                                position=len(device.measurements),
+                            )
+                        )
             device.channels = [channels[number] for number in sorted(channels)]
             session.flush()
             self._set_options(session, device, module, options or {}, edit_code)
@@ -354,6 +417,110 @@ class DeviceService:
             self._change_measurement(measurement, given)
             session.flush()
             return self._info(measurement.device, secrets=False)
+
+    def device_of_channel(self, channel_id: str) -> DeviceInfo:
+        """The device a channel belongs to."""
+        with self._database.read() as session:
+            channel = session.get(Channel, channel_id)
+            if channel is None:
+                raise NotFound("There's no such channel")
+            return self._info(channel.device, secrets=False)
+
+    def update_channel(
+        self,
+        channel_id: str,
+        *,
+        name: str | _Unset = UNSET,
+        options: Mapping[str, Any] | _Unset = UNSET,
+        settings: Mapping[str, Any] | _Unset = UNSET,
+    ) -> DeviceInfo:
+        """Change what's given of a channel. Returns its device.
+
+        ``options`` are all of the options its module declares for a channel. ``settings`` are
+        the ones of Mycodo's own that change (what the channel starts and stops as, its limits,
+        what it's never on together with), for an Output's channel.
+
+        The device counts as changed only when ``options`` are given: the daemon takes a name
+        and Mycodo's own settings up without starting the device again, which would switch it.
+        """
+        with self._database.write() as session:
+            channel = session.get(Channel, channel_id)
+            if channel is None:
+                raise NotFound("There's no such channel")
+            device = channel.device
+            stored = dict(channel.options)
+            if not isinstance(name, _Unset):
+                if not isinstance(name, str) or len(name.strip()) > NAME_MAX:
+                    raise ServiceError(f"A channel's name has at most {NAME_MAX} characters")
+                channel.name = name.strip()
+            if not isinstance(options, _Unset):
+                module = self._registry.find(device.kind, device.module)
+                if module is None:
+                    raise NotAllowed(f"The module {device.module} isn't installed, so the channel can't be changed")
+                checked = option_tools.to_stored(option_tools.validate(module.channel_options_model, dict(options)))
+                stored = checked | ({CHANNEL_SETTINGS: stored[CHANNEL_SETTINGS]} if CHANNEL_SETTINGS in stored else {})
+                device.updated_at = utcnow()
+            if not isinstance(settings, _Unset):
+                if device.kind != DeviceKind.OUTPUT:
+                    raise NotAllowed("Only an Output's channel has these settings")
+                module = self._registry.find(device.kind, device.module)
+                declared = module.declaration.get("channels", []) if module is not None else []
+                kind = next((one["type"] for one in declared if one["channel"] == channel.number), "")
+                merged = channel_settings(stored) | dict(settings)
+                stored[CHANNEL_SETTINGS] = self._checked_settings(session, channel, kind, merged)
+            channel.options = stored
+            session.flush()
+            return self._info(device, secrets=False)
+
+    @staticmethod
+    def _checked_settings(session: Session, channel: Channel, kind: str, given: Mapping[str, Any]) -> dict[str, Any]:
+        unknown = set(given) - set(CHANNEL_DEFAULTS)
+        if unknown:
+            raise ServiceError(f"A channel has no setting called {sorted(unknown)[0]}")
+        settings: dict[str, Any] = {}
+        for key, states in (("startup", STARTUP_STATES), ("shutdown", SHUTDOWN_STATES)):
+            value = given[key]
+            if isinstance(value, str):
+                if value not in states:
+                    raise ServiceError(f"{key} is one of {', '.join(states)}" + (", or a duty cycle" * (kind == "pwm")))
+            elif (
+                kind != "pwm" or isinstance(value, bool) or not isinstance(value, int | float) or not 0 <= value <= 100
+            ):
+                wanted = f"one of {', '.join(states)}"
+                raise ServiceError(
+                    f"{key} is {wanted}, or a duty cycle from 0 to 100" if kind == "pwm" else f"{key} is {wanted}"
+                )
+            else:
+                value = float(value)
+            settings[key] = value
+        for key, label in (
+            ("min_on", "The shortest time on"),
+            ("min_off", "The shortest time off"),
+            ("max_on", "The longest time on"),
+            ("interlock_wait", "The wait after the other went off"),
+        ):
+            value = given[key]
+            if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+                raise ServiceError(f"{label} is a number of seconds")
+            if not 0 <= value <= LIMIT_MAX:
+                raise ServiceError(f"{label} is from 0 to {LIMIT_MAX:g} seconds (a week)")
+            settings[key] = float(value)
+        if settings["max_on"] and settings["max_on"] < settings["min_on"]:
+            raise ServiceError("The longest time on can't be shorter than the shortest time on")
+        others = given["interlock"]
+        if isinstance(others, str) or not isinstance(others, list | tuple):
+            raise ServiceError("interlock is a list of channels")
+        interlock: list[str] = []
+        for other_id in others:
+            other = session.get(Channel, str(other_id))
+            if other is None or other.device.kind != DeviceKind.OUTPUT:
+                raise ServiceError("A channel can only be kept from being on together with channels of Outputs")
+            if other.id == channel.id:
+                raise ServiceError("A channel can't be kept from being on together with itself")
+            if other.id not in interlock:
+                interlock.append(other.id)
+        settings["interlock"] = interlock
+        return settings
 
     def update_measurements(self, device_id: str, changes: Mapping[str, Mapping[str, Any]]) -> DeviceInfo:
         """Change several measurements of a device, all of them or none: by measurement ID, the ``name``,
@@ -605,6 +772,31 @@ class DeviceService:
             message = f"The module's check of the options failed: {type(error).__name__}: {error}"
             raise InvalidOptions({"options": message}) from None
         stored = option_tools.to_stored(validated)
+        # An item of a list gets its own ID when it's first saved, and keeps it. An ID that isn't one of
+        # this device's saved items for the list, or is given twice, isn't taken: the item is new. An
+        # item that measures something else now is a new series, with a new ID.
+        listed = module.declaration.get("measurements_from")
+        for declared in module.options:
+            if declared["type"] != "group_list":
+                continue
+            saved = {
+                str(item.get(option_tools.ITEM_ID)): item
+                for item in before.get(declared["id"]) or []
+                if isinstance(item, Mapping) and item.get(option_tools.ITEM_ID)
+            }
+            seen: set[str] = set()
+            for item in stored.get(declared["id"]) or []:
+                if not isinstance(item, dict):
+                    continue
+                given = item.get(option_tools.ITEM_ID)
+                earlier = saved.get(str(given)) if given else None
+                if (
+                    earlier is None
+                    or given in seen
+                    or (declared["id"] == listed and earlier.get("kind") != item.get("kind"))
+                ):
+                    item[option_tools.ITEM_ID] = new_id()
+                seen.add(str(item[option_tools.ITEM_ID]))
         self._name_buses(module.options, stored, [before])
         if not edit_code:
             defaults = option_tools.to_stored(module.validate({}))
@@ -624,6 +816,7 @@ class DeviceService:
         if errors:
             raise InvalidOptions(errors)
         device.options = stored
+        self._listed_measurements(session, device, module, stored)
         # The rows are changed in place: replacing them all would add the new ones before the
         # old ones are gone, and an option has one row
         rows = {row.option: row for row in device.references}
@@ -637,6 +830,64 @@ class DeviceService:
                 device.references.append(rows[option])
             for target in ("device", "channel", "measurement", "method"):
                 setattr(rows[option], f"to_{target}_id", reference.id if target == reference.target else None)
+
+    def _listed_measurements(
+        self, session: Session, device: Device, module: LoadedModule, stored: Mapping[str, Any]
+    ) -> None:
+        """A module whose measurements the user lists: a measurement for each item of the list, with the
+        item's ID and kind, unit and name. One whose item is gone goes with it, and its channel (its
+        values stay in the store); a new one gets a channel of its own, after the device's others.
+        """
+        listed = module.declaration.get("measurements_from")
+        if not listed:
+            return
+        units = self._registry.units
+        items = [item for item in stored.get(listed) or [] if isinstance(item, Mapping)]
+        errors: dict[str, str] = {}
+        for index, item in enumerate(items):
+            kind, unit = item.get("kind"), item.get("unit")
+            try:
+                allowed = units.reported_in(str(kind))
+            except UnitError:
+                errors[f"{listed}.{index}.kind"] = "Choose a kind of measurement"
+                continue
+            if unit not in allowed:
+                errors[f"{listed}.{index}.unit"] = (
+                    f"{units.kind(str(kind)).name} is measured in {', '.join(allowed)}" if allowed else "Choose a unit"
+                )
+        if errors:
+            raise InvalidOptions(errors)
+        wanted = {str(item[option_tools.ITEM_ID]): (index, item) for index, item in enumerate(items)}
+        gone = [measurement for measurement in device.measurements if measurement.id not in wanted]
+        for measurement in gone:
+            channel = measurement.channel
+            session.delete(measurement)
+            if channel is not None and all(other in gone for other in channel.measurements):
+                session.delete(channel)
+        session.flush()
+        session.refresh(device)
+        existing = {measurement.id: measurement for measurement in device.measurements}
+        defaults = option_tools.to_stored(option_tools.validate(module.channel_options_model, {}))
+        taken = {channel.number for channel in device.channels}
+        for measurement_id, (index, item) in wanted.items():
+            kind, unit, name = str(item["kind"]), str(item["unit"]), str(item.get("name") or "")
+            found = existing.get(measurement_id)
+            if found is None:
+                number = max(taken, default=-1) + 1
+                taken.add(number)
+                channel = Channel(number=number, options=dict(defaults))
+                device.channels.append(channel)
+                channel.measurements.append(
+                    Measurement(
+                        id=measurement_id, device=device, kind=kind, source_unit=unit, name=name, position=index
+                    )
+                )
+                continue
+            if found.kind != kind:
+                # Another kind: the unit it was shown in may not be one of its units
+                found.display_unit = None
+            found.kind, found.source_unit = kind, unit
+            found.name, found.position = name, index
 
     def _name_buses(self, declared: Any, stored: dict[str, Any], before: list[Mapping[str, Any]]) -> None:
         """Put what each I2C bus is beside its number, so the daemon finds the bus when its number changes.
@@ -805,6 +1056,24 @@ class DeviceService:
                     if not secrets:
                         options[option["id"]] = None
         numbers = {channel.id: channel.number for channel in device.channels}
+        types: dict[int, str] = {}
+        if module is not None and device.kind == DeviceKind.OUTPUT:
+            types = {one["channel"]: one["type"] for one in module.declaration.get("channels", [])}
+        ranges = {
+            (one["channel"], one["kind"], one["unit"]): (one["range"][0], one["range"][1])
+            for one in (module.declaration.get("measurements", []) if module is not None else [])
+            if one.get("range")
+        }
+        # What's stored only when it changes: an Output channel's state, and what the module says is so
+        changing = {
+            (number, STATE_MEASUREMENTS[kind][0]) for number, kind in types.items() if kind in STATE_MEASUREMENTS
+        }
+        if module is not None:
+            changing |= {
+                (one["channel"], one["kind"])
+                for one in module.declaration.get("measurements", [])
+                if one.get("on_change")
+            }
         return DeviceInfo(
             id=device.id,
             kind=device.kind,
@@ -823,7 +1092,14 @@ class DeviceService:
             saved_secrets=tuple(saved_secrets),
             options_version=device.module_options_version,
             channels=tuple(
-                ChannelInfo(channel.id, channel.number, channel.name, copy.deepcopy(channel.options))
+                ChannelInfo(
+                    channel.id,
+                    channel.number,
+                    channel.name,
+                    {key: copy.deepcopy(value) for key, value in channel.options.items() if key != CHANNEL_SETTINGS},
+                    types.get(channel.number, ""),
+                    channel_settings(channel.options) if device.kind == DeviceKind.OUTPUT else None,
+                )
                 for channel in device.channels
             ),
             measurements=tuple(
@@ -837,8 +1113,12 @@ class DeviceService:
                     name=measurement.name,
                     enabled=measurement.enabled,
                     transform=copy.deepcopy(measurement.transform),
+                    on_change=(numbers.get(measurement.channel_id or ""), measurement.kind) in changing,
+                    range=ranges.get(
+                        (numbers.get(measurement.channel_id or ""), measurement.kind, measurement.source_unit)
+                    ),
                 )
-                for measurement in device.measurements
+                for measurement in sorted(device.measurements, key=lambda one: one.position)
             ),
             created_at=device.created_at,
             updated_at=device.updated_at,

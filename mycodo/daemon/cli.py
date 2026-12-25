@@ -115,6 +115,31 @@ async def run(config: Config) -> None:
         _close(listener, config.daemon_socket)
 
 
+async def stop_outputs(config: Config) -> bool:
+    """After the daemon has ended: its outputs to what they stop as, if it didn't get to it itself."""
+    if not (config.data_dir / "running").exists():
+        # It stopped as it should. Nothing is loaded for that.
+        return True
+    if _answers(config.daemon_socket):
+        # Run by hand while the daemon runs: the outputs are the daemon's
+        logger.error("The daemon is running: its outputs are its own. This is for after it has ended")
+        return False
+    return await Daemon.from_config(config).stop_outputs()
+
+
+def _answers(path: Path) -> bool:
+    """Whether a daemon listens on its socket: one left by a daemon that ended doesn't answer."""
+    probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    probe.settimeout(1.0)
+    try:
+        probe.connect(str(path))
+    except OSError:
+        return False
+    finally:
+        probe.close()
+    return True
+
+
 def _close(listener: socket.socket, path: Path) -> None:
     listener.close()
     with contextlib.suppress(OSError):
@@ -144,6 +169,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="mycodo-daemon", description="Runs Mycodo's devices.")
     parser.add_argument("--version", action="version", version=f"Mycodo {__version__}")
     parser.add_argument("--config", type=Path, help="the settings file (default: /etc/mycodo/mycodo.toml)")
+    parser.add_argument(
+        "--stop-outputs",
+        action="store_true",
+        help="set every Output to what it stops as, if the daemon ended without doing it, and leave: "
+        "run by systemd after the daemon has ended",
+    )
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s", stream=sys.stderr)
     # When systemd's watchdog ends a daemon that hangs, every thread's place is in the log: it names the module
@@ -155,6 +186,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     # And several for every look at the database's version
     logging.getLogger("alembic").setLevel(logging.WARNING)
     try:
+        if args.stop_outputs:
+            return _leave(0 if asyncio.run(stop_outputs(load(args.config))) else 1)
         asyncio.run(run(load(args.config)))
     except (ConfigError, DaemonError) as error:
         logger.error("%s", error)

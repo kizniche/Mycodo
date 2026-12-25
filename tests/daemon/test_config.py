@@ -120,3 +120,15 @@ def test_a_default_site_of_nginx_that_the_user_keeps_is_remembered(tmp_path):
     file = tmp_path / "mycodo.toml"
     file.write_text("[web]\nkeep_nginx_default = true\n", encoding="utf-8")
     assert load(file).web_keep_nginx_default
+
+
+def test_the_settings_can_name_the_board(tmp_path):
+    from mycodo.config import Config
+
+    assert Config().board is None
+    file = tmp_path / "mycodo.toml"
+    file.write_text('[hardware]\nboard = "raspberry_pi_4"\n', encoding="utf-8")
+    assert load(file).board == "raspberry_pi_4"
+    file.write_text("[hardware]\npins = 40\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="unknown setting pins in \\[hardware\\]. Its settings: board"):
+        load(file)

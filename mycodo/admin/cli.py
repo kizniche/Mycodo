@@ -112,6 +112,28 @@ def build_parser() -> argparse.ArgumentParser:
         "one line. Every login of the user ends.",
     )
     reset.add_argument("name", help="the user's name")
+
+    hardware = commands.add_parser(
+        "hardware",
+        help="set up what the firmware gives the pins: PWM, and a pin's level at boot",
+        description="Changes the Raspberry Pi firmware's config.txt after asking, with a copy of it kept. "
+        "A change counts after the next restart of the system.",
+    )
+    hardware_commands = hardware.add_subparsers(dest="hardware_command", metavar="command", required=True)
+    hardware_commands.add_parser("show", help="the board, and what config.txt sets up for its pins")
+    pwm = hardware_commands.add_parser("pwm", help="set up PWM for a pin, or take it away")
+    pwm.add_argument("pin", help="the pin, as Mycodo names it: GPIO18")
+    pwm.add_argument("--remove", action="store_true", help="take PWM away from the pin")
+    pwm.add_argument("--yes", action="store_true", help="don't ask: for a script")
+    level = hardware_commands.add_parser(
+        "pin",
+        help="have the firmware make a pin an output at a level when the system starts",
+        description="For a relay that would switch on before Mycodo runs: the firmware drives the pin to the "
+        "level that's off, a few seconds after power comes.",
+    )
+    level.add_argument("pin", help="the pin, as Mycodo names it: GPIO17")
+    level.add_argument("--boot", required=True, choices=["high", "low", "none"], help="its level at boot, or none")
+    level.add_argument("--yes", action="store_true", help="don't ask: for a script")
     return parser
 
 
@@ -144,7 +166,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     if args.command == "module":
         return check_modules(args.files)
-    if args.command in ("install", "uninstall", "status", "service", "user"):
+    if args.command in ("install", "uninstall", "status", "service", "user", "hardware"):
         return _system_command(args)
     parser.print_help()
     return 2
@@ -191,6 +213,15 @@ def _system_command(args: argparse.Namespace) -> int:
             install.uninstall(system, purge=args.purge)
         elif args.command == "status":
             return status.status(system)
+        elif args.command == "hardware":
+            from mycodo.admin import hardware
+
+            if args.hardware_command == "show":
+                hardware.show(system)
+            elif args.hardware_command == "pwm":
+                hardware.pwm(system, args.pin, remove=args.remove, yes=args.yes)
+            else:
+                hardware.pin(system, args.pin, args.boot, yes=args.yes)
         elif args.command == "user":
             # Mycodo's own environment: this one isn't run before there is one
             from mycodo.admin import users

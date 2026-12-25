@@ -69,6 +69,7 @@ SECURITY_HEADERS = {
 # The side menu. Each page says which permission it needs; None means every user who's logged in.
 MENU: list[dict[str, Any]] = [
     {"id": "inputs", "label": "Inputs", "href": "/inputs", "icon": "chip", "needs": Permission.VIEW_SETTINGS},
+    {"id": "outputs", "label": "Outputs", "href": "/outputs", "icon": "switch", "needs": Permission.VIEW_SETTINGS},
     {"id": "system", "label": "System", "href": "/system", "icon": "gauge", "needs": Permission.VIEW_SETTINGS},
 ]
 
