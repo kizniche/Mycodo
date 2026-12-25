@@ -1038,7 +1038,10 @@ class OutputRunner(Runner):
             if number != channel.timer_number:
                 # Switched while this waited for its turn: the switch said what happens next
                 return
-            if self._stopped or self._closing or not (channel.on or channel.overdue):
+            if self._stopped or self._closing:
+                # Its time stays noted: the Output that's started in its place sees that it's over
+                return
+            if not (channel.on or channel.overdue):
                 channel.until = None
                 return
             if not self._ready:

@@ -340,6 +340,9 @@ class Sharing:
         if share.demand.controlled(now):
             # A Function took it over in that moment: it's switched to what that wants
             return
+        if want.on and share.type == "pwm" and channel.on:
+            # What it went to: "on" is the last duty cycle it had when its turn came, not when it was asked
+            want = Want(True, channel.amount)
         if lasts is not None and channel.timer is not None:
             # Its Output's own timer says when it ends. When that has run out, it's over here too.
             lasts = max(min(lasts, channel.timer.when() - now - JUST_BEFORE), 0.0)

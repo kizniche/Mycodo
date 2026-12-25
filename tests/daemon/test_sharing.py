@@ -743,6 +743,49 @@ async def test_what_was_asked_for_before_is_wanted_again_after_a_lost_answer(dae
     assert state_of(daemon, fan, 2).amount == 30
 
 
+async def test_an_off_that_waited_comes_due_while_the_settings_are_saved(daemon, devices, valves):
+    pump = add(devices, "Pump", settings={0: {"min_on": 0.1}})
+    await daemon.start()
+    await running(daemon, pump)
+    channel = pump.channels[0].id
+    await daemon.switch(channel, "on", by="the user kyle")
+    await daemon.switch(channel, "off", by="the user kyle")
+    assert state_of(daemon, pump).state == "on" and state_of(daemon, pump).until is not None
+    calls = len(sets(valves, 0))
+    # Its shortest time on is over while another channel is switched, so its off waits for its turn, and
+    # the settings are saved before that comes
+    valves.delay = 0.4
+    slow = asyncio.create_task(daemon.switch(pump.channels[1].id, "on", by="the user ann"))
+    await asyncio.sleep(0.2)
+    devices.update(pump.id, options={"address": "2"})
+    saving = asyncio.create_task(daemon.reload(pump.id))
+    await slow
+    valves.delay = 0
+    await saving
+    await at(daemon, pump, "off")
+    # Switched off, with no "on" sent on the way
+    assert {call[1] for call in sets(valves, 0)[calls:]} == {"off"}
+
+
+async def test_on_without_a_number_is_what_the_channel_went_to(daemon, devices, valves):
+    fan = add(devices, "Fan")
+    await daemon.start()
+    await running(daemon, fan)
+    channel = fan.channels[2].id
+    await daemon.switch(channel, amount=100, by="the user ann")
+    await daemon.switch(channel, "off", by="the user ann")
+    # Its turn comes after another's, who sets it to 30: on is at that, and that's what is wanted from then
+    await asyncio.gather(
+        daemon.switch(channel, amount=30, by="the user ann"), daemon.switch(channel, "on", by="the user kyle")
+    )
+    assert (state_of(daemon, fan, 2).amount, wanted(daemon, fan, 2)["amount"]) == (30, 30)
+    # Whatever happens next, it isn't sent to 100
+    daemon.sharing.ask(channel, "a", "A", True, 50, lasts=0.05)
+    await eventually(lambda: valves.hardware[2] == 50)
+    await eventually(lambda: valves.hardware[2] != 50)
+    assert valves.hardware[2] in (0, 30)
+
+
 @pytest.mark.parametrize("seed", range(8))
 async def test_whatever_is_asked_of_hardware_that_fails(daemon, devices, valves, soon, monkeypatch, seed):
     """Everything that can be asked of an Output, at random, while its module fails at random. No channel
@@ -930,8 +973,9 @@ async def test_whatever_is_asked_of_hardware_that_fails(daemon, devices, valves,
     if seed % 2:
         # What failed is over as soon as the hardware says that it's at what it should be
         await running(daemon, pump)
+    # At rest is also: its Output isn't about to be started once more, after a start that failed
     try:
-        await eventually(lambda: not not_at_rest())
+        await eventually(lambda: daemon._runners[pump.id]._started and not not_at_rest())
     except AssertionError:
         pytest.fail(not_at_rest())
     calls = len(sets(valves))
