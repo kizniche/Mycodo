@@ -1,0 +1,309 @@
+"""What one output channel should be at, from everything that wants something of it.
+
+A Function asks for an output for as long as it needs it, instead of sending "on" and later "off":
+one that stops or fails leaves nothing on behind it. Here is who asks, and which of it counts. What
+is switched, and when it can be, is the Output's (outputs.py): limits, interlocks, hardware that
+doesn't answer.
+
+What counts, the first that applies:
+
+1. Its longest time on is over: off, for a rest time or until a user says so.
+2. A manual override: a user's, over the Functions, for a time or until it's given back.
+3. "Keep off": a rule's, whoever asks. An override given in spite of it comes before it.
+4. The Functions, in the user's order where there's one. The others together: on while any asks, at
+   the highest duty cycle.
+5. What a user switched by hand, where no Function controls the channel.
+6. The channel's default state.
+
+Two kinds of Functions ask. Some **control** their channels as long as they work: a PID that doesn't
+ask means off. Others switch through Actions, and count only while they ask for something.
+
+Nothing here waits, reads a clock or touches hardware: every time is given, in seconds on a clock
+that isn't set.
+"""
+
+from collections.abc import Iterable
+from dataclasses import dataclass, replace
+
+# Where a decision comes from
+LIMIT, OVERRIDE, KEEP_OFF, ASKED, HAND, DEFAULT = "limit", "override", "keep_off", "asked", "hand", "default"
+# A Function that controls the channel and can't know yet what it wants: no measurement yet, or the
+# clock isn't right
+WAITING = "waiting"
+
+
+@dataclass(frozen=True)
+class Want:
+    """On or off, and the duty cycle where the channel has one."""
+
+    on: bool
+    amount: float | None = None
+
+
+OFF = Want(False)
+
+
+@dataclass(frozen=True)
+class Decision:
+    """What the channel should be at.
+
+    ``want`` is None to leave it as it is. ``by`` names what it comes from, for the page and the log.
+    ``until`` is when it goes off by itself, if nothing changes: a device that can time itself is told.
+    ``again`` is when to decide again, though nothing may have changed then.
+    """
+
+    want: Want | None
+    source: str
+    by: tuple[str, ...] = ()
+    until: float | None = None
+    again: float | None = None
+
+
+@dataclass(frozen=True)
+class _Ask:
+    name: str
+    want: Want
+    # Which came last: two can be asked in the same instant
+    number: int
+    ends: float | None = None
+    # For as long as a rule's condition holds, not until the next Action
+    holds: bool = False
+
+    def live(self, now: float) -> bool:
+        return self.ends is None or now < self.ends
+
+
+@dataclass(frozen=True)
+class Override:
+    want: Want
+    by: str
+    ends: float | None = None
+    # The user was told that something keeps the channel off, and wants it anyway
+    despite_keep_off: bool = False
+
+
+class Demand:
+    """Everything that wants something of one channel. Functions are known by their device's ID."""
+
+    def __init__(self, default: Want = OFF, order: Iterable[str] = (), rest: float | None = None) -> None:
+        """
+        :param default: what the channel is at when nothing controls it
+        :param order: the Functions a user put in an order, the first one first
+        :param rest: seconds it stays off after its longest time on, before what's asked for counts
+            again. None: until a user says so.
+        """
+        self.default, self.order, self.rest = default, tuple(order), rest
+        # The Functions that control it, by ID: their name, and whether they know yet what they want
+        self._controllers: dict[str, tuple[str, bool]] = {}
+        # One request for each Function
+        self._asks: dict[str, _Ask] = {}
+        # Why each of them keeps it off, by the Function's ID
+        self._keep_off: dict[str, tuple[str, str]] = {}
+        self._hand: _Ask | None = None
+        self.override: Override | None = None
+        # Off since its longest time on was over: until then, or None until a user says so
+        self._limited = False
+        self._limited_until: float | None = None
+        self._number = 0
+
+    # Functions
+
+    def control(self, function: str, name: str, knows: bool = True) -> None:
+        """A Function that controls the channel works, from when it's activated.
+
+        :param knows: False while it can't know what it wants: the channel stays as it is, unless
+            another Function decides
+        """
+        self._controllers[function] = (name, knows)
+        # What was switched by hand before gives way, and doesn't come back afterwards
+        self._hand = None
+
+    def ask(
+        self,
+        function: str,
+        name: str,
+        want: Want,
+        now: float,
+        lasts: float | None = None,
+        holds: bool = False,
+    ) -> None:
+        """Make a Function's request, or change the one it has.
+
+        :param lasts: seconds from now. None: until it asks for something else.
+        :param holds: for a rule, as long as its condition is true
+        """
+        self._number += 1
+        ends = None if lasts is None else now + lasts
+        self._asks[function] = _Ask(name, want, self._number, ends, holds)
+        if ends is None and not holds and function not in self._controllers:
+            # Of what Actions ask without an end, the last one counts: the ones before it are over
+            self._hand = None
+            self._asks = {
+                other: ask
+                for other, ask in self._asks.items()
+                if other == function or other in self._controllers or ask.holds or ask.ends is not None
+            }
+
+    def withdraw(self, function: str) -> None:
+        """A Function doesn't ask any more. One that controls the channel still does: it's off."""
+        self._asks.pop(function, None)
+
+    def lapse(self, function: str, at: float) -> None:
+        """End a Function's request at a time, unless it asks again before: one that's started again
+        with other settings has a moment to say what it wants now."""
+        ask = self._asks.get(function)
+        if ask is not None and (ask.ends is None or ask.ends > at):
+            self._asks[function] = replace(ask, ends=at)
+
+    def keep_off(self, function: str, name: str, why: str) -> None:
+        """Keep the channel off whoever asks, until ``free()``."""
+        self._keep_off[function] = (name, why)
+
+    def free(self, function: str) -> None:
+        """A rule knows that its reason to keep the channel off is over."""
+        self._keep_off.pop(function, None)
+
+    def leave(self, function: str, failed: bool = False) -> None:
+        """A Function doesn't work any more: deactivated, paused or failed.
+
+        :param failed: it stays activated. What it keeps off stays off: whether its reason is over
+            isn't known.
+        """
+        self._controllers.pop(function, None)
+        self._asks.pop(function, None)
+        if not failed:
+            self._keep_off.pop(function, None)
+
+    # Users
+
+    def controlled(self, now: float) -> bool:
+        """Whether a switch by hand would be switched back: then it's a manual override, and the user
+        is asked for how long."""
+        return bool(self._controllers) or any(ask.holds and ask.live(now) for ask in self._asks.values())
+
+    def switch(self, want: Want, by: str, now: float, lasts: float | None = None) -> None:
+        """A user switches a channel that no Function controls. It takes the place of what Actions
+        asked for, and ends a rest."""
+        if self.controlled(now):
+            raise ValueError("A Function controls this channel: a manual override switches it")
+        self._number += 1
+        self._asks = {function: ask for function, ask in self._asks.items() if ask.holds}
+        self._hand = _Ask(by, want, self._number, None if lasts is None else now + lasts)
+        if want.on:
+            self.end_limit()
+
+    def take_over(
+        self, want: Want, by: str, now: float, lasts: float | None = None, despite_keep_off: bool = False
+    ) -> None:
+        """Start a manual override, or change it."""
+        self.override = Override(want, by, None if lasts is None else now + lasts, despite_keep_off)
+        if want.on:
+            self.end_limit()
+
+    def give_back(self) -> None:
+        self.override = None
+
+    # The longest time on
+
+    def ran_out(self, now: float) -> None:
+        """The channel's longest time on is over."""
+        self._limited = True
+        self._limited_until = None if self.rest is None else now + self.rest
+        if self._hand is not None:
+            # On by hand isn't asked for again after a rest
+            self._hand = None
+
+    def end_limit(self) -> None:
+        """A user says it can go on again."""
+        self._limited, self._limited_until = False, None
+
+    @property
+    def stays_off(self) -> bool:
+        """Off since its longest time on, until a user says so."""
+        return self._limited and self._limited_until is None
+
+    # What counts
+
+    def kept_off_by(self) -> list[tuple[str, str]]:
+        """What keeps the channel off, each with why: a user who overrides it is told first."""
+        return list(self._keep_off.values())
+
+    def asking(self, now: float) -> list[str]:
+        """The names of all that ask for it to be on, whether they get it or not."""
+        return [ask.name for ask in self._asks.values() if ask.want.on and ask.live(now)]
+
+    def decide(self, now: float) -> Decision:
+        decision = self._decide(now)
+        times = [ask.ends for ask in self._asks.values()]
+        times += [
+            self._hand.ends if self._hand else None,
+            self.override.ends if self.override else None,
+            self._limited_until if self._limited else None,
+        ]
+        again = min((time for time in times if time is not None and time > now), default=None)
+        until = None
+        if decision.want is not None and decision.want.on:
+            # When it changes first, if that's to off. Another duty cycle is told when its time comes.
+            for time in sorted({time for time in times if time is not None and time > now}):
+                then = self._decide(time).want
+                if then is not None and then != decision.want:
+                    until = None if then.on else time
+                    break
+        return replace(decision, until=until, again=again)
+
+    def _decide(self, now: float) -> Decision:
+        if self._limited and (self._limited_until is None or now < self._limited_until):
+            return Decision(OFF, LIMIT)
+        override = self.override
+        if override is not None and override.ends is not None and now >= override.ends:
+            override = None
+        if override is not None and (not self._keep_off or not override.want.on or override.despite_keep_off):
+            return Decision(override.want, OVERRIDE, (override.by,))
+        if self._keep_off:
+            return Decision(OFF, KEEP_OFF, tuple(name for name, _ in self._keep_off.values()))
+        asks = {function: ask for function, ask in self._asks.items() if ask.live(now)}
+        for function in self.order:
+            if (decided := self._alone(function, asks)) is not None:
+                return decided
+        others = {function: ask for function, ask in asks.items() if function not in self.order}
+        if (decided := self._together(others)) is not None:
+            return decided
+        waiting = tuple(name for name, knows in self._controllers.values() if not knows)
+        if waiting:
+            return Decision(None, WAITING, waiting)
+        if self._hand is not None:
+            # On for a time is off afterwards, whatever the default state: that's what was asked
+            return Decision(self._hand.want if self._hand.live(now) else OFF, HAND, (self._hand.name,))
+        return Decision(self.default, DEFAULT)
+
+    def _alone(self, function: str, asks: dict[str, _Ask]) -> Decision | None:
+        """What a Function in the order decides, or None when it leaves it to the next."""
+        ask = asks.get(function)
+        if ask is not None:
+            return Decision(ask.want, ASKED, (ask.name,))
+        name, knows = self._controllers.get(function, ("", False))
+        return Decision(OFF, ASKED, (name,)) if knows else None
+
+    def _together(self, asks: dict[str, _Ask]) -> Decision | None:
+        """What the Functions that aren't in the order decide, or None when none of them has a say."""
+        actions = {function: ask for function, ask in asks.items() if not ask.holds and not self._in(function)}
+        # Off for a time comes before an "on" without an end that was asked for earlier
+        off_since = max((ask.number for ask in actions.values() if not ask.want.on and ask.ends is not None), default=0)
+        on = [
+            ask
+            for function, ask in asks.items()
+            if ask.want.on and not (function in actions and ask.ends is None and ask.number < off_since)
+        ]
+        if on:
+            highest = max((ask.want.amount for ask in on if ask.want.amount is not None), default=None)
+            return Decision(Want(True, highest), ASKED, tuple(ask.name for ask in on))
+        off = [ask.name for ask in asks.values() if not ask.want.on]
+        off += [
+            name
+            for function, (name, knows) in self._controllers.items()
+            if knows and function not in self.order and function not in asks
+        ]
+        return Decision(OFF, ASKED, tuple(off)) if off else None
+
+    def _in(self, function: str) -> bool:
+        return function in self._controllers
