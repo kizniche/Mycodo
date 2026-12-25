@@ -34,7 +34,7 @@ from mycodo.measurements import InfluxDBStore, MeasurementStore, MeasurementWrit
 from mycodo.registry import Registry
 from mycodo.services import DeviceInfo, DeviceService, NotFound
 from mycodo.services.devices import RUN_KEY, STATE_MEASUREMENTS
-from mycodo.units import load_units
+from mycodo.units.database import load_units
 
 logger = logging.getLogger(__name__)
 

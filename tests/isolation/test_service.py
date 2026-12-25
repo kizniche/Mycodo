@@ -1,0 +1,160 @@
+"""The service as systemd runs it, with a user ID for each copy: what test_host.py can't show.
+
+It needs a system it's set up on. MYCODO_TEST_MODULES_SOCKET is the path of its socket, and whoever runs
+the tests is the one who may connect to it.
+"""
+
+import os
+import socket
+import time
+
+import pytest
+
+from tests.isolation.clients import Guest, Service
+
+SOCKET = os.environ.get("MYCODO_TEST_MODULES_SOCKET")
+pytestmark = pytest.mark.skipif(not SOCKET, reason="The service for modules isn't set up here")
+
+DEVICE, OTHER = "0b2f7a4e-5c1d-4e8a-9f3b-2d6c8e1a7b90", "1c3f7a4e-5c1d-4e8a-9f3b-2d6c8e1a7b91"
+# Runs a line, and says what kept it from it
+TRY = "try:\n    {}\n    said = 'done'\nexcept (OSError, MemoryError) as error:\n    said = type(error).__name__"
+REFUSED = ("PermissionError", "FileNotFoundError", "ProcessLookupError")
+
+
+@pytest.fixture
+def connect():
+    connected = []
+
+    def connect():
+        connection = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        connection.settimeout(20)
+        connection.connect(SOCKET)
+        connected.append(Service(connection))
+        return connected[-1]
+
+    yield connect
+    for service in connected:
+        if service.connection.fileno() >= 0:
+            for key in (DEVICE, OTHER):
+                service.do("forget", key=key)
+            service.connection.close()
+
+
+@pytest.fixture
+def service(connect):
+    return connect()
+
+
+def attempt(guest, line):
+    return guest.do(TRY.format(line))
+
+
+def test_each_has_a_user_of_its_own_and_no_rights(service):
+    guests = [service.start(DEVICE), service.start(OTHER), service.start()]
+    for guest in guests:
+        assert guest.do("said = os.getresuid() + os.getresgid()") == str((guest.uid,) * 6)
+        status = guest.do("said = open('/proc/self/status').read()")
+        rights = dict(line.split(":\t") for line in status.splitlines() if line.startswith(("Cap", "NoNew")))
+        del rights["CapBnd"]
+        assert rights.pop("NoNewPrivs") == "1" and set(rights.values()) == {"0" * 16}
+    assert len({guest.uid for guest in guests}) == 3
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "os.setuid(0)",
+        "os.setresuid(-1, 70001, -1)",
+        "os.setgroups([0])",
+        "os.listdir('/etc/mycodo')",
+        "os.listdir('/var/lib/mycodo')",
+        "os.listdir('/run/mycodo')",
+        "os.listdir('/home/' + 'kiz')",
+        "os.listdir('/root')",
+        "open('/etc/shadow').read()",
+        "open('/proc/self/oom_score_adj', 'w').write('-900')",
+        "os.listdir('../../devices')",
+        "open('../../ids.json').read()",
+        "open('../../ids.json', 'w')",
+        "os.rename('../../ids.json', 'mine')",
+        "__import__('socket').socket(1, 5).connect(" + repr(SOCKET) + ")",
+    ],
+)
+def test_whats_not_a_modules_is_refused(service, line):
+    assert attempt(service.start(DEVICE), line) in REFUSED
+
+
+def test_the_systems_folders_cant_be_written(service):
+    guest = service.start(DEVICE)
+    for folder in ("/etc", "/usr", "/var/lib", "/run", "/opt"):
+        assert attempt(guest, f"open('{folder}/mycodo-was-here', 'w')") in ("OSError", "PermissionError"), folder
+
+
+def test_one_cant_reach_another(service):
+    one, other = service.start(DEVICE), service.start(OTHER)
+    pid, folder = other.do("open('mine', 'w').write('x'); said = f'{os.getpid()} {os.getcwd()}'").split()
+    for line in (
+        f"os.kill({pid}, 9)",
+        f"os.kill({pid}, 0)",
+        f"open('/proc/{pid}/mem', 'rb')",
+        f"os.listdir('/proc/{pid}/fd')",
+        f"open('/proc/{pid}/cmdline').read()",
+        f"open('{folder}/mine').read()",
+        f"os.listdir('{folder}')",
+        "os.kill(os.getppid(), 9)",
+    ):
+        assert attempt(one, line) in REFUSED, line
+    seen = one.do(
+        "said = [open(f'/proc/{pid}/status').read().split('Uid:')[1].split()[0]"
+        " for pid in os.listdir('/proc') if pid.isdigit()]"
+    )
+    assert set(eval(seen)) == {str(one.uid)}
+    assert other.do("said = 1") == "1"
+
+
+def test_the_shared_folders_are_small_and_cleaned_up(service):
+    guest = service.start(DEVICE)
+    for folder in ("/tmp", "/var/tmp", "/dev/shm"):
+        assert attempt(guest, f"open('{folder}/left', 'wb').write(bytes(64 * 2**20))") == "OSError"
+    service.do("end", copy=guest.number)
+    other = service.start(OTHER)
+    # The cleaning comes after the answer: the ID isn't used before it's done, and this has another
+    again = service.start(DEVICE)
+    for folder in ("/tmp", "/var/tmp", "/dev/shm"):
+        assert again.do(f"said = os.path.exists('{folder}/left')") == "False"
+    assert other.do("said = 1") == "1"
+
+
+def test_the_number_of_processes_has_a_limit_that_isnt_shared(service):
+    guest, other = service.start(DEVICE), service.start(OTHER)
+    started = guest.do(
+        "said = 0\ntry:\n    while said < 500:\n        subprocess.Popen(['sleep', '60']); said += 1\n"
+        "except OSError:\n    pass"
+    )
+    assert 40 < int(started) < 64
+    assert int(other.do("said = subprocess.Popen(['sleep', '60']).pid"))
+    began = time.monotonic()
+    service.do("end", copy=guest.number)
+    assert time.monotonic() - began < 2
+
+
+def test_a_process_that_leaves_its_session_is_ended_too(service):
+    guest = service.start(DEVICE)
+    guest.do("said = subprocess.Popen(['setsid', '--fork', 'sleep', '61']).wait()")
+    counted = "said = subprocess.run(['pgrep', '-cx', 'sleep'], capture_output=True, text=True).stdout.strip()"
+    assert guest.do(counted) == "1"
+    service.do("end", copy=guest.number)
+    assert service.start(DEVICE).do(counted) == "0"
+
+
+def test_one_that_wont_be_told_ends_with_the_connection(connect):
+    service = connect()
+    guest = service.start(DEVICE)
+    guest.do("open('kept', 'w').write('x')")
+    guest.send(Guest.doing("subprocess.Popen(['sh', '-c', 'trap \"\" TERM HUP; sleep 60']); time.sleep(60)"))
+    began = time.monotonic()
+    service.connection.close()
+    assert guest.is_gone() and time.monotonic() - began < 2
+    # The next connection starts the service again, with every device's ID and folder as they were
+    again = connect().start(DEVICE)
+    assert again.uid == guest.uid and again.do("said = os.listdir('.')") == "['kept']"

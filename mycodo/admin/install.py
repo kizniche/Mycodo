@@ -45,6 +45,7 @@ from mycodo.admin.system import (
     OPERATOR_TOKEN,
     OPT,
     RELEASES,
+    RUN,
     UNITS,
     USER,
     WEB_RUN,
@@ -801,7 +802,7 @@ def uninstall(system: System, purge: bool = False, say: Say = say_aloud) -> None
             command.unlink()
         say("Removing /opt/mycodo")
         shutil.rmtree(system.path(OPT), ignore_errors=True)
-        for folder in ("/run/mycodo", WEB_RUN, ADMIN_CACHE):
+        for folder in (RUN, WEB_RUN, ADMIN_CACHE):
             shutil.rmtree(system.path(folder), ignore_errors=True)
         if not purge:
             say(f"Kept: {DATA} and {ETC}. To remove them too: mycodo-admin uninstall --purge")

@@ -30,6 +30,8 @@ CONFIG = "/etc/mycodo/mycodo.toml"
 OPERATOR_TOKEN = "/etc/mycodo/influxdb-operator-token"
 DATA = "/var/lib/mycodo"
 CACHE = "/var/cache/mycodo"
+# The daemon's own socket is in it
+RUN = "/run/mycodo"
 # What the admin tool downloads to build releases from. Root's own: the service can't change
 # what's installed from it.
 ADMIN_CACHE = "/var/cache/mycodo-admin"

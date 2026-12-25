@@ -43,6 +43,7 @@ Issues = "https://github.com/kizniche/Mycodo/issues"
 [project.scripts]
 mycodo-admin = "mycodo.admin.cli:main"
 mycodo-daemon = "mycodo.daemon.cli:main"
+mycodo-modules = "mycodo.isolation.host:main"
 mycodo-web = "mycodo.web.cli:main"
 
 [dependency-groups]

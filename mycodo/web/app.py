@@ -36,7 +36,7 @@ from mycodo.measurements import InfluxDBStore, MeasurementStore
 from mycodo.registry import Registry
 from mycodo.services import DeviceService, LoginInfo, ServiceError, UserInfo, UserService
 from mycodo.services.users import DENSITIES, NAME_MAX, THEMES
-from mycodo.units import load_units
+from mycodo.units.database import load_units
 from mycodo.web import account as account_pages
 from mycodo.web import devices as device_pages
 from mycodo.web.api import create_api

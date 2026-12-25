@@ -7,7 +7,6 @@ unit never touches stored data.
 """
 
 from mycodo.units.builtin import DIMENSIONS, KINDS, UNITS
-from mycodo.units.database import load_units
 from mycodo.units.registry import Units
 from mycodo.units.types import Conversion, Dimension, Kind, Unit, UnitError
 
@@ -21,5 +20,4 @@ __all__ = [
     "Unit",
     "UnitError",
     "Units",
-    "load_units",
 ]
