@@ -495,7 +495,9 @@ def page_export():
                            form_export_measurements=form_export_measurements,
                            form_export_settings=form_export_settings,
                            form_import_settings=form_import_settings,
-                           permission_edit_users=utils_general.user_has_permission('edit_users', silent=True),
+                           permission_settings=(
+                               utils_general.user_has_permission('edit_controllers', silent=True) and
+                               utils_general.user_has_permission('edit_users', silent=True)),
                            choices_function=choices_function,
                            choices_input=choices_input,
                            choices_output=choices_output)

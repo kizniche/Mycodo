@@ -43,7 +43,8 @@ class LogTail(Resource):
     @flask_login.login_required
     def get(self, log_type, last_lines):
         """Tail the last lines of a log."""
-        if not utils_general.user_has_permission('edit_controllers'):
+        if not (utils_general.user_has_permission('edit_controllers', silent=True) and
+                utils_general.user_has_permission('view_logs', silent=True)):
             abort(403)
         try:
             if log_type == 'login':

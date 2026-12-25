@@ -254,9 +254,14 @@ def import_archive(monkeypatch, tmp_path, data):
     return told.call_args.args[0]
 
 
-def test_an_export_can_be_imported_again(tagged, monkeypatch):
+@pytest.mark.parametrize('end', ['photo.jpg', 'a\\b.jpg'])
+def test_an_export_can_be_imported_again(tagged, monkeypatch, end):
+    """Also with a backslash in a name, which Mycodo kept before 8.20.2."""
     note, attachments, tmp_path = tagged
-    unique_id, name = note.unique_id, note.files
+    unique_id, name = note.unique_id, f'{note.unique_id}_{end}'
+    (attachments / note.files).rename(attachments / name)
+    note.files = name
+    note.save()
     _, _, data = exported(Notes.query)
     note.delete()
     (attachments / name).unlink()
@@ -271,29 +276,36 @@ def test_an_export_can_be_imported_again(tagged, monkeypatch):
 GOOD_ID = 'a4d2b1c8-1f3e-4d5a-9b6c-7d8e9f0a1b2c'
 
 
-@pytest.mark.parametrize('unique_id, files', [
-    ('../outside', 'x'),
-    ('*', 'x'),
-    ('', ''),
-    (GOOD_ID, '../outside.txt'),
-    (GOOD_ID, '/etc/hostname'),
-    (GOOD_ID, f'{GOOD_ID}_photo.jpg,..\\..\\outside.txt'),
-    (GOOD_ID, '..'),
+OTHER_ID = 'b4d2b1c8-1f3e-4d5a-9b6c-7d8e9f0a1b2c'
+TIME = '2026-01-01 00:00:00'
+
+
+@pytest.mark.parametrize('unique_id, time, tags, files', [
+    ('../outside', TIME, 'id,Tag', 'x'),
+    ('*', TIME, 'id,Tag', 'x'),
+    ('', TIME, 'id,Tag', ''),
+    (GOOD_ID, TIME, 'id,Tag', '../outside.txt'),
+    (GOOD_ID, TIME, 'id,Tag', f'{GOOD_ID}_/../../outside.txt'),
+    (GOOD_ID, TIME, 'id,Tag', '/etc/hostname'),
+    (GOOD_ID, TIME, 'id,Tag', '..'),
+    (GOOD_ID, TIME, 'id,Tag', f'{GOOD_ID}_photo.jpg,{OTHER_ID}_photo.jpg'),
+    (GOOD_ID, 'yesterday', 'id,Tag', ''),
+    (GOOD_ID, TIME, 'a tag without its name', ''),
 ])
-def test_import_refuses_ids_and_files_mycodo_never_makes(note, monkeypatch, unique_id, files):
+def test_import_refuses_what_mycodo_never_makes(note, monkeypatch, unique_id, time, tags, files):
     """One bad note, and none of the file's notes are imported."""
     _, attachments, tmp_path = note
     text = io.StringIO()
     writer = csv.writer(text)
     writer.writerow(['ID', 'UUID', 'Time', 'Name', 'Note', 'Tags', 'Files'])
-    writer.writerow([1, 'b4d2b1c8-1f3e-4d5a-9b6c-7d8e9f0a1b2c', '2026-01-01 00:00:00', 'Good', 'text', 'id,Tag', ''])
-    writer.writerow([2, unique_id, '2026-01-01 00:00:00', 'Bad', 'text', 'id,Tag', files])
+    writer.writerow([1, OTHER_ID, TIME, 'Good', 'text', 'id,Tag', ''])
+    writer.writerow([2, unique_id, time, 'Bad', 'text', tags, files])
     data = io.BytesIO()
     with zipfile.ZipFile(data, 'w') as archive:
         archive.writestr('x_notes_exported.csv', text.getvalue())
 
     errors = import_archive(monkeypatch, tmp_path, data.getvalue())
 
-    assert len(errors) == 1 and 'Invalid' in errors[0]
+    assert len(errors) == 1 and errors[0].startswith('Exception: ')
     assert [n.name for n in Notes.query.all()] == ['Note']
     assert len(list(attachments.iterdir())) == 1

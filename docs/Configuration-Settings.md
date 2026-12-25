@@ -503,14 +503,20 @@ Roles define the permissions of each user. There are 4 default roles that determ
 </tbody>
 </table>
 
-The `Edit Users` permission protects the editing of users and roles. Exporting and importing the Mycodo settings, downloading and restoring a backup, and deleting the settings database need it as well, because they include every user account.
+The `Edit Users` permission protects the editing of users and roles. These need it as well, in addition to the permission for their page:
+
+- Exporting and importing the Mycodo settings, downloading and restoring a backup, and deleting the settings database, because they include every user account.
+- Changing the mail server in the Alert Settings, because password reset codes are sent through it.
+- Changing the Custom Layout in the General Settings, because a layout can run code.
 
 The `Edit Controllers` permission protects the editing of Conditionals, Graphs, LCDs, Methods, PIDs, Outputs, and Inputs.
 
 !!! warning
     A user with the `Edit Controllers` permission can run any code on the system Mycodo is installed on, by importing custom modules or with the Inputs, Outputs and Functions that run Python code or commands. Only give it, or the Editor role, to people you trust with the whole system.
 
-The `View Logs` permission protects viewing and downloading the logs.
+The `View Logs` permission protects viewing and downloading the logs. Reading them with the API needs Edit Controllers as well.
+
+The `View Camera` permission protects viewing camera images and streams.
 
 The `View Stats` permission protects the viewing of usage statistics and the System Information and Energy Usage pages.
 
@@ -545,7 +551,7 @@ pigpiod is required if you wish to use PWM Outputs, as well as PWM, RPM, DHT22, 
 
 Page\: `[Gear Icon] -> Configure -> Alerts`
 
-Alert settings set up the credentials for sending email notifications.
+Alert settings set up the credentials for sending email notifications. Changing them needs the Edit Users permission as well as Edit Settings, because password reset codes are sent through this mail server.
 
 <table>
 <thead>
@@ -686,7 +692,7 @@ Sometimes issues arise in the system as a result of incompatible configurations,
 </tr>
 <tr>
 <td>Delete Settings Database</td>
-<td>Delete the mycodo.db settings database (WARNING: This will delete all settings and users).</td>
+<td>Needs the Edit Users permission. Delete the mycodo.db settings database (WARNING: This will delete all settings and users).</td>
 </tr>
 <tr>
 <td>Delete File: .dependency</td>

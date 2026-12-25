@@ -54,12 +54,18 @@ def settings_alerts():
         if not utils_general.user_has_permission('edit_settings'):
             return redirect(url_for('routes_general.home'))
 
+        # Password reset codes are sent through this mail server
+        if (not form_email_alert.send_test.data and
+                not utils_general.user_has_permission('edit_users')):
+            return redirect(url_for('routes_settings.settings_alerts'))
+
         form_name = request.form['form-name']
         if form_name == 'EmailAlert':
             utils_settings.settings_alert_mod(form_email_alert)
         return redirect(url_for('routes_settings.settings_alerts'))
 
     return render_template('settings/alerts.html',
+                           permission_edit_users=utils_general.user_has_permission('edit_users', silent=True),
                            smtp=smtp,
                            form_email_alert=form_email_alert)
 
@@ -110,6 +116,7 @@ def settings_general():
             flash(each_success, "success")
 
     return render_template('settings/general.html',
+                           permission_edit_users=utils_general.user_has_permission('edit_users', silent=True),
                            form_settings_general=form_settings_general,
                            report_path=os.path.normpath(USAGE_REPORTS_PATH))
 

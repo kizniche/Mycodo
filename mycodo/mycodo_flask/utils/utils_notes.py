@@ -45,7 +45,7 @@ def attachment_name(note_id, name):
 def is_plain_file_name(name):
     """Whether a name from a file or the database is only a file's name, without any folder."""
     return (bool(name) and name not in ('.', '..') and '\0' not in name and
-            name == os.path.basename(name.replace('\\', '/')))
+            name == os.path.basename(name))
 
 
 def is_uuid(value):
@@ -541,9 +541,16 @@ def import_notes(form):
                         for line in lines:
                             if not is_uuid(line['UUID']):
                                 raise ValueError(f"Invalid note UUID: {line['UUID']}")
-                            for each_file_name in (line['Files'] or '').split(','):
-                                if each_file_name and not is_plain_file_name(each_file_name):
+                            line['Files'] = line['Files'] or ''
+                            for each_file_name in line['Files'].split(','):
+                                # Mycodo names attachments {note ID}_{name}
+                                if each_file_name and not (
+                                        is_plain_file_name(each_file_name) and
+                                        each_file_name.startswith(f"{line['UUID']}_")):
                                     raise ValueError(f"Invalid attachment name: {each_file_name}")
+                            datetime.strptime(line['Time'] or '', '%Y-%m-%d %H:%M:%S')
+                            if not all(',' in each_tag for each_tag in (line['Tags'] or '').split(';')):
+                                raise ValueError(f"Invalid tags: {line['Tags']}")
 
                         for line in lines:
                             if not Notes.query.filter(Notes.unique_id == line['UUID']).count():
