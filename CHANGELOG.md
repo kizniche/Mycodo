@@ -8,7 +8,8 @@
  - Fix users without the Edit Users permission being able to replace or read every user account with a settings export or import, a backup download or restore, or by deleting the settings database: these need Edit Users as well, which only the Admin role has by default. This includes the API's settings export
  - Fix users without the Edit Users permission being able to change the mail server that password reset codes are sent through, and the Custom Layout, which can run code: these need Edit Users as well
  - Fix a notes import with a damaged row stopping after some of its notes were saved: the file is checked first
- - Fix a notes export failing when an attachment's file is missing
+ - Fix a notes export failing when an attachment's file is missing: the file is left out, with a message
+ - Fix two notes exports in the same second being able to break each other
  - Fix three built-in unit conversions: hours to days gave wrong values, and Kelvin to Fahrenheit and GB to MB failed ([#1735](https://github.com/kizniche/Mycodo/pull/1735))
 
 

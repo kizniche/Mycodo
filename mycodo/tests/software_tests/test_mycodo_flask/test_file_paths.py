@@ -273,6 +273,24 @@ def test_an_export_can_be_imported_again(tagged, monkeypatch, end):
     assert (attachments / name).read_text() == 'photo'
 
 
+def test_an_export_without_a_missing_file_can_be_imported(tagged, monkeypatch):
+    """Before 8.20.2 a name could have a comma: the note lists it as two files, and neither exists."""
+    note, attachments, tmp_path = tagged
+    unique_id, photo = note.unique_id, note.files
+    (attachments / f'{unique_id}_a, b.jpg').write_text('comma')
+    note.files = f'{photo},{unique_id}_a, b.jpg'
+    note.save()
+    with mock.patch.object(utils_notes, 'flash') as told:
+        _, _, data = exported(Notes.query)
+    note.delete()
+    (attachments / photo).unlink()
+
+    assert "weren't found" in told.call_args.args[0]
+    assert import_archive(monkeypatch, tmp_path, data.getvalue()) == []
+    assert Notes.query.filter(Notes.unique_id == unique_id).one().files == photo
+    assert (attachments / photo).read_text() == 'photo'
+
+
 GOOD_ID = 'a4d2b1c8-1f3e-4d5a-9b6c-7d8e9f0a1b2c'
 
 

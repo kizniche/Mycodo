@@ -424,7 +424,8 @@ def export_notes(form):
     :return:
     """
     error = []
-    attach_files = []
+    attach_files = {}  # {name: path}
+    files_missing = False
 
     error, notes = notes_filter(error, form)
 
@@ -433,47 +434,52 @@ def export_notes(form):
 
     date_time_now = datetime.now().strftime("%Y-%m-%d--%H-%M-%S")
     file_name = '{time}_{host}_notes_exported.csv'.format(time=date_time_now, host=socket.gethostname())
-    full_path_csv = os.path.join('/var/tmp/', file_name)
 
-    with open(full_path_csv, mode='w') as csv_file:
-        cw = csv.writer(csv_file, delimiter=',', quotechar='"', quoting=csv.QUOTE_MINIMAL)
-        cw.writerow(['ID', 'UUID', 'Time', 'Name', 'Note', 'Tags', 'Files'])
-        for each_note in notes:
-            tags = {}
-            list_tag_id_names = []
-            for each_tag_id in each_note.tags.split(','):
-                tag_name = NoteTags.query.filter(
-                    NoteTags.unique_id == each_tag_id).first().name
-                tags[each_tag_id] = tag_name
-                list_tag_id_names.append('{},{}'.format(each_tag_id, tag_name))
+    csv_file = io.StringIO()
+    cw = csv.writer(csv_file, delimiter=',', quotechar='"', quoting=csv.QUOTE_MINIMAL)
+    cw.writerow(['ID', 'UUID', 'Time', 'Name', 'Note', 'Tags', 'Files'])
+    for each_note in notes:
+        tags = {}
+        list_tag_id_names = []
+        for each_tag_id in each_note.tags.split(','):
+            tag_name = NoteTags.query.filter(
+                NoteTags.unique_id == each_tag_id).first().name
+            tags[each_tag_id] = tag_name
+            list_tag_id_names.append('{},{}'.format(each_tag_id, tag_name))
 
-            cw.writerow([each_note.id,
-                         each_note.unique_id,
-                         each_note.date_time.strftime("%Y-%m-%d %H:%M:%S"),
-                         each_note.name,
-                         each_note.note,
-                         ';'.join(list_tag_id_names),
-                         each_note.files])
-            if each_note.files:
-                attach_files.append(each_note.files.split(','))
+        # Only files inside the attachment directory. The CSV file lists only the exported
+        # files: before 8.20.2 a name could have a comma, which reads as two names here
+        note_files = []
+        for each_file in (each_note.files or '').split(','):
+            path_attachment = None
+            if is_plain_file_name(each_file):
+                path_attachment = path_in_directory(PATH_NOTE_ATTACHMENTS, each_file)
+            if path_attachment and os.path.isfile(path_attachment):
+                attach_files[each_file] = path_attachment
+                note_files.append(each_file)
+            elif each_file:
+                files_missing = True
+                logger.error(f"Note attachment not exported, file not found: {each_file}")
+
+        cw.writerow([each_note.id,
+                     each_note.unique_id,
+                     each_note.date_time.strftime("%Y-%m-%d %H:%M:%S"),
+                     each_note.name,
+                     each_note.note,
+                     ';'.join(list_tag_id_names),
+                     ','.join(note_files)])
+
+    if files_missing:
+        flash("Some attachments weren't found, so they aren't in the export. "
+              "The Web Log has their names.", "warning")
 
     # Zip csv file and attachments
     data = io.BytesIO()
     with zipfile.ZipFile(data, mode='w') as z:
-        z.write(full_path_csv, file_name)
-        for each_file_set in attach_files:
-            for each_file in each_file_set:
-                # Only files inside the attachment directory
-                path_attachment = None
-                if is_plain_file_name(each_file):
-                    path_attachment = path_in_directory(PATH_NOTE_ATTACHMENTS, each_file)
-                if not path_attachment or not os.path.isfile(path_attachment):
-                    logger.error(f"Note attachment not exported, file not found: {each_file}")
-                    continue
-                z.write(path_attachment, os.path.join('/attachments', each_file))
+        z.writestr(file_name, csv_file.getvalue())
+        for each_file, path_attachment in attach_files.items():
+            z.write(path_attachment, os.path.join('/attachments', each_file))
     data.seek(0)
-
-    os.remove(full_path_csv)
 
     if not error:
         return notes, data
