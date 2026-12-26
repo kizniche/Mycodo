@@ -687,6 +687,8 @@ class ModuleLibraries(Base):
     conflict: Mapped[bool] = mapped_column(default=False)
     # Why it has none that it can use, for its page
     problem: Mapped[str] = mapped_column(default="")
+    # It names a library of the system's, so what's installed for it goes with the versions the system has
+    system: Mapped[bool] = mapped_column(default=False)
 
 
 class Setting(Base):

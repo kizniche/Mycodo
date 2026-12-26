@@ -312,7 +312,8 @@ class UserFiles:
 
     async def check_options(self, module: LoadedModule, options: BaseModel) -> None:
         """Have a module look at its options with its validate(). Raises what that raises, and NotDone."""
-        async with self._module(module, "The module's check of its options") as line:
+        # Whoever saves options doesn't wait for minutes: they're told that the libraries are being installed
+        async with self._module(module, "The module's check of its options", wait=False) as line:
             await line.ask(do="check", options=option_tools.finished(options))
 
     async def upgrade_options(self, module: LoadedModule, version: int, options: Mapping[str, Any]) -> Any:
@@ -322,14 +323,17 @@ class UserFiles:
             return await line.ask(do="check", options=dict(options), version=version)
 
     @contextlib.asynccontextmanager
-    async def _module(self, module: LoadedModule, what: str) -> AsyncIterator[_Line]:
-        """A process that has a module's class."""
+    async def _module(self, module: LoadedModule, what: str, wait: bool = True) -> AsyncIterator[_Line]:
+        """A process that has a module's class.
+
+        :param wait: also while the module's libraries are installed, which can be minutes
+        """
         assert module.path is not None
         environment = None
         if self._libraries is not None:
             # Its check can use its libraries, as the module does
             try:
-                environment = await self._libraries.environment_of((module.kind, module.id))
+                environment = await self._libraries.environment_of((module.kind, module.id), wait=wait)
             except ModuleError as error:
                 raise NotDone(str(error)) from None
         async with self._process(CHECK_TIMEOUT, what, environment) as line:

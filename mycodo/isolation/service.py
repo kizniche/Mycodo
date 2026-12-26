@@ -25,6 +25,8 @@ SOCKET = MODULES_SOCKET
 MOST = 65536
 # Seconds an order can take. Ending a process waits until nothing it started is left.
 ORDER_TIMEOUT = 30.0
+# Seconds for looking at all the files of an environment that was built, which the service gives up before
+SEAL_TIMEOUT = 660.0
 # A service that ends sooner than this after it was connected to is waited for, longer each time
 SHORT_LIFE, WAIT_MOST = 60.0, 60.0
 ENDED = "The service that runs users' modules ended"
@@ -32,6 +34,10 @@ ENDED = "The service that runs users' modules ended"
 
 class ServiceError(ModuleError):
     """The service can't be reached, or can't do it, with why."""
+
+
+class Refused(ServiceError):
+    """The service was asked, and says it won't do that, with why. Asking again gets the same answer."""
 
 
 @dataclass(eq=False)
@@ -93,8 +99,15 @@ class Modules:
         told which libraries on its connection, and ``seal`` makes what it built one to start modules with."""
         return await self._started("build", {"environment": environment}, None)
 
-    async def seal(self, environment: str) -> None:
-        await (await self._connected()).order("seal", environment=environment)
+    async def seal(self, environment: str, like: str | None = None) -> None:
+        """Make what was built an environment to start modules with. Refused when what's in it can't be let
+        stand: a link that leads out of it, or anything that isn't a file or a folder of its own.
+
+        :param like: the environment before it. Refused then too when a file of a library that both have in
+            the same version isn't the same in both.
+        """
+        given = {"environment": environment} if like is None else {"environment": environment, "like": like}
+        await (await self._connected()).order_within(SEAL_TIMEOUT, "seal", given)
 
     async def forget_environment(self, environment: str) -> None:
         """Remove an environment. Raises ServiceError while a module runs with it."""
@@ -218,6 +231,14 @@ class _Connection:
 
     async def order(self, do: str, **given: Any) -> tuple[dict[str, Any], socket.socket | None]:
         """Have the service do something. Returns its answer, with the connection that came with it."""
+        return await self.order_within(ORDER_TIMEOUT, do, given)
+
+    async def order_within(
+        self, within: float, do: str, given: Mapping[str, Any]
+    ) -> tuple[dict[str, Any], socket.socket | None]:
+        """
+        :param within: the seconds it has to answer
+        """
         number = next(self._numbers)
         packed = json.dumps({"id": number, "do": do, **given}).encode("ascii")
         if len(packed) > MOST:
@@ -227,7 +248,7 @@ class _Connection:
         answer.add_done_callback(lambda one: one.cancelled() or one.exception())
         self._answers[number] = answer
         try:
-            async with asyncio.timeout(ORDER_TIMEOUT):
+            async with asyncio.timeout(within):
                 async with self._sending:
                     if self.lost:
                         raise ServiceError(ENDED)
@@ -244,7 +265,7 @@ class _Connection:
         finally:
             self._answers.pop(number, None)
         if "refused" in said:
-            raise ServiceError(str(said["refused"]))
+            raise Refused(str(said["refused"]))
         return said, handed
 
     def has(self, number: int, connection: socket.socket) -> Process:

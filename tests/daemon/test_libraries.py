@@ -4,6 +4,7 @@
 tests have it and a stand-in for the program that installs."""
 
 import asyncio
+import contextlib
 import os
 import re
 import sys
@@ -16,7 +17,7 @@ from sqlalchemy import select
 from mycodo.daemon import libraries as deciding
 from mycodo.daemon.api import create_app as create_api
 from mycodo.daemon.daemon import Daemon
-from mycodo.daemon.libraries import TYPED, DontFit, Libraries, LibrariesError
+from mycodo.daemon.libraries import TYPED, DontFit, Installing, Libraries, LibrariesError, Unusable
 from mycodo.daemon.runner import ERROR
 from mycodo.db import Environment, ModuleLibraries, Setting
 from mycodo.isolation.libraries import LibraryError, python_version
@@ -28,7 +29,7 @@ from tests.isolation.packages import served, wheel
 
 from ..helpers import eventually
 from .test_apart import service  # noqa: F401
-from .test_files import activated, begin, measures, were_read  # noqa: F401
+from .test_files import begin, measures, were_read  # noqa: F401
 
 pytestmark = [
     pytest.mark.anyio,
@@ -95,8 +96,19 @@ async def both(start):
 def module(*libraries, own=False):
     """What a module declares that needs these."""
     found = [re.fullmatch(r"([a-z-]+)(.*)", one).groups() for one in libraries]
-    declared = {"dependencies": [{"pip": name, "version": versions, "imports": name} for name, versions in found]}
+    declared = {
+        "dependencies": [
+            {"pip": name, "version": versions, "imports": name.replace("-", "_")} for name, versions in found
+        ]
+    }
     return {**declared, "environment": "own"} if own else declared
+
+
+async def need(both, key, declared):
+    """A module is there, and a device of it is to be started: its libraries are installed, if they can be."""
+    await both.libraries.look_after(key, declared)
+    with contextlib.suppress(LibrariesError):
+        await both.libraries.environment_of(key)
 
 
 def builds(database):
@@ -107,8 +119,8 @@ def builds(database):
 
 
 async def test_a_module_without_libraries_has_no_environment(both, database):
-    await both.libraries.look_after(A, {})
-    await both.libraries.look_after(B, {"dependencies": [{"apt": "i2c-tools"}]})
+    await need(both, A, {})
+    await need(both, B, {"dependencies": [{"apt": "i2c-tools"}]})
     assert await both.libraries.environment_of(A) is None
     assert await both.libraries.environment_of(B) is None
     # One that was never heard of
@@ -117,9 +129,9 @@ async def test_a_module_without_libraries_has_no_environment(both, database):
 
 
 async def test_modules_share_one_environment_and_what_they_have_stays(both, database, installs):
-    await both.libraries.look_after(A, module("one==1.5"))
+    await need(both, A, module("one==1.5"))
     assert await both.libraries.environment_of(A) == "shared-1"
-    await both.libraries.look_after(B, module("two"))
+    await need(both, B, module("two"))
     # Built beside the first, which nothing runs with and is gone
     assert await both.libraries.environment_of(A) == await both.libraries.environment_of(B) == "shared-2"
     assert await both.environments() == ({"shared-2": ["one==1.5", "two==1.0"]}, ["shared-2"])
@@ -141,39 +153,38 @@ async def test_modules_share_one_environment_and_what_they_have_stays(both, data
         "environment": "shared-2",
         "doesnt_fit_shared": False,
         "problem": "",
+        "uses_system": False,
         "pending": False,
     }
     # One that needs what's there: nothing is built
-    await both.libraries.look_after(C, module("one>=1", "two"))
+    await need(both, C, module("one>=1", "two"))
     assert await both.libraries.environment_of(C) == "shared-2" and builds(database) == 2
     # It needs less, and one that needs nothing any more
-    await both.libraries.look_after(C, module("two"))
-    await both.libraries.look_after(B, {})
+    await need(both, C, module("two"))
+    await need(both, B, {})
     assert await both.libraries.environment_of(B) is None and (await both.of(B))["needs"] == []
     assert await both.environments() == ({"shared-2": ["one==1.5", "two==1.0"]}, ["shared-2"])
 
 
 async def test_at_each_start_everything_is_as_it_was(start, database, monkeypatch):
     both = await start()
-    await both.libraries.look_after(A, module("one==1.5"))
-    await both.libraries.look_after(B, module("two", own=True))
+    await need(both, A, module("one==1.5"))
+    await need(both, B, module("two", own=True))
     before = await both.environments()
     for _ in range(2):
         both = await start()
         both.libraries.begin()
         # Nothing is looked up for a module that needs what it needed: that would take a network
         monkeypatch.setattr(both.libraries, "_find", None)
-        await asyncio.gather(
-            both.libraries.look_after(A, module("one==1.5")), both.libraries.look_after(B, module("two", own=True))
-        )
+        await asyncio.gather(need(both, A, module("one==1.5")), need(both, B, module("two", own=True)))
         assert await both.environments() == before
         assert before == ({"shared-1": ["one==1.5"], "own-2": ["two==1.0"]}, ["own-2", "shared-1"])
     assert builds(database) == 2
 
 
 async def test_a_module_that_doesnt_fit_gets_its_own_and_the_others_keep_theirs(both, database):
-    await both.libraries.look_after(A, module("one==1.0", "two"))
-    await both.libraries.look_after(B, module("one==2.0"))
+    await need(both, A, module("one==1.0", "two"))
+    await need(both, B, module("one==2.0"))
     assert await both.libraries.environment_of(A) == "shared-1"
     assert await both.libraries.environment_of(B) == "own-2"
     assert (await both.of(B))["doesnt_fit_shared"] and not (await both.of(B))["chose_own"]
@@ -182,8 +193,8 @@ async def test_a_module_that_doesnt_fit_gets_its_own_and_the_others_keep_theirs(
         ["own-2", "shared-1"],
     )
     # The other one doesn't need that any more. The one with its own stays where it is: it didn't change.
-    await both.libraries.look_after(A, module("two"))
-    await both.libraries.look_after(B, module("one==2.0"))
+    await need(both, A, module("two"))
+    await need(both, B, module("one==2.0"))
     assert await both.libraries.environment_of(B) == "own-2" and builds(database) == 2
     # Until a user asks: it fits now, and what the other has stays
     await both.libraries.choose(B, module("one==2.0"), own=False)
@@ -193,26 +204,26 @@ async def test_a_module_that_doesnt_fit_gets_its_own_and_the_others_keep_theirs(
 
 
 async def test_one_with_its_own_for_not_fitting_goes_back_when_it_changes_and_fits(both, database):
-    await both.libraries.look_after(A, module("one==1.0"))
-    await both.libraries.look_after(B, module("one==2.0"))
+    await need(both, A, module("one==1.0"))
+    await need(both, B, module("one==2.0"))
     assert await both.libraries.environment_of(B) == "own-2"
     # A user asks for the shared one, and it doesn't fit: it keeps what it has
     with pytest.raises(DontFit, match="doesn't fit with what the other modules use.*No solution found"):
         await both.libraries.choose(B, module("one==2.0"), own=False)
     assert await both.libraries.environment_of(B) == "own-2" and (await both.of(B))["doesnt_fit_shared"]
     # It changes, and still doesn't fit: its own again, and the others' untouched
-    await both.libraries.look_after(B, module("one==3.0"))
+    await need(both, B, module("one==3.0"))
     assert await both.libraries.environment_of(B) == "own-3"
     assert await both.environments() == ({"shared-1": ["one==1.0"], "own-3": ["one==3.0"]}, ["own-3", "shared-1"])
-    await both.libraries.look_after(B, module("one>=1"))
+    await need(both, B, module("one>=1"))
     assert await both.libraries.environment_of(B) == "shared-1" and not (await both.of(B))["doesnt_fit_shared"]
     assert await both.environments() == ({"shared-1": ["one==1.0"]}, ["shared-1"])
     assert builds(database) == 3
 
 
 async def test_its_own_because_its_file_or_a_user_says_so(both, database):
-    await both.libraries.look_after(A, module("one"))
-    await both.libraries.look_after(B, module("one", own=True))
+    await need(both, A, module("one"))
+    await need(both, B, module("one", own=True))
     assert await both.libraries.environment_of(A) == "shared-1"
     assert await both.libraries.environment_of(B) == "own-2"
     assert not (await both.of(B))["doesnt_fit_shared"]
@@ -222,21 +233,21 @@ async def test_its_own_because_its_file_or_a_user_says_so(both, database):
     await both.libraries.choose(A, module("one"), own=True)
     assert await both.libraries.environment_of(A) == "own-3" and (await both.of(A))["chose_own"]
     assert await both.environments() == ({"own-2": ["one==1.0"], "own-3": ["one==1.0"]}, ["own-2", "own-3"])
-    await both.libraries.look_after(A, module("one"))
+    await need(both, A, module("one"))
     assert await both.libraries.environment_of(A) == "own-3"
-    await both.libraries.look_after(A, module("one", "two"))
+    await need(both, A, module("one", "two"))
     assert await both.libraries.environment_of(A) == "own-4" and (await both.of(A))["chose_own"]
     await both.libraries.choose(A, module("one", "two"), own=False)
     assert await both.libraries.environment_of(A) == "shared-5" and not (await both.of(A))["chose_own"]
     # The file doesn't ask for its own any more
-    await both.libraries.look_after(B, module("one"))
+    await need(both, B, module("one"))
     assert await both.libraries.environment_of(B) == "shared-5"
     assert await both.environments() == ({"shared-5": ["one==1.0", "two==1.0"]}, ["shared-5"])
 
 
 async def test_what_is_typed_in_counts_as_one_module(start):
     both = await start()
-    await both.libraries.look_after(A, module("one==1.0"))
+    await need(both, A, module("one==1.0"))
     await both.libraries.set_typed(["two", "Three >= 2"])
     assert await both.libraries.environment_of(TYPED) == "shared-2"
     assert (await both.of(TYPED))["needs"] == ["three>=2", "two"]
@@ -257,16 +268,16 @@ async def test_what_is_typed_in_counts_as_one_module(start):
 
 
 async def test_libraries_that_cant_be_had_say_why_and_are_tried_again(both, database, monkeypatch):
-    await both.libraries.look_after(A, module("one"))
-    await both.libraries.look_after(B, module("two", "breaks"))
+    await need(both, A, module("one"))
+    await need(both, B, module("two", "breaks"))
     with pytest.raises(LibrariesError, match="Failed to build `breaks`(.|\n)*the last line"):
         await both.libraries.environment_of(B)
     about = await both.of(B)
     assert about["environment"] is None and len(about["problem"]) <= deciding.WHY_MOST
-    await both.libraries.look_after(C, module("nothing-fits"))
+    await need(both, C, module("nothing-fits"))
     with pytest.raises(LibrariesError, match="No solution found"):
         await both.libraries.environment_of(C)
-    await both.libraries.look_after(C, {"dependencies": [{"pip": "one", "version": "1.2"}]})
+    await need(both, C, {"dependencies": [{"pip": "one", "version": "1.2"}]})
     with pytest.raises(LibrariesError, match="says how it compares"):
         await both.libraries.environment_of(C)
     # The others have theirs, and nothing is left of what failed
@@ -288,9 +299,141 @@ async def test_libraries_that_cant_be_had_say_why_and_are_tried_again(both, data
     with pytest.raises(LibrariesError, match="isn't there"):
         await both.libraries.try_again(("input", "unknown"))
     # It changes, and can be had
-    await both.libraries.look_after(B, module("two"))
+    await need(both, B, module("two"))
     assert await both.libraries.environment_of(B) == await both.libraries.environment_of(A)
     assert (await both.of(B))["problem"] == ""
+
+
+async def test_nothing_is_installed_for_a_module_until_its_needed(both, database, monkeypatch):
+    await both.libraries.look_after(A, module("one", "sleeps==1.5"))
+    await both.libraries.look_after(B, module("breaks"))
+    assert builds(database) == 0 and (await both.libraries.overview())["modules"] == []
+    assert await both.environments() == ({}, [])
+    # Someone who can't wait for minutes is told so, and it goes on
+    monkeypatch.setattr(deciding, "SHORT_WAIT", 0.3)
+    for _ in range(2):
+        with pytest.raises(Installing, match="are being installed"):
+            await both.libraries.environment_of(A, wait=False)
+    assert (await both.of(A))["pending"]
+    assert await both.libraries.environment_of(A) == "shared-1"
+    assert await both.libraries.environment_of(A, wait=False) == "shared-1"
+    assert builds(database) == 1
+    # Once it has some, a change of its file is installed when it's read
+    await both.libraries.look_after(A, module("one", "two"))
+    assert (await both.environments())[0] == {"shared-2": ["one==1.0", "two==1.0"]}
+
+
+async def test_a_new_shared_one_is_tried_before_anyone_has_it(both, database, monkeypatch):
+    monkeypatch.setattr(deciding, "TRY_TIMEOUT", 1.5)
+    await need(both, A, module("one"))
+    # A library whose file that's run when it's found takes long: for every module that would share it
+    await need(both, B, module("slow-pth==30"))
+    assert await both.libraries.environment_of(A) == "shared-1"
+    assert (await both.of(B))["environment"] == "own-3" and (await both.of(B))["doesnt_fit_shared"]
+    # One that breaks what another module imports, without changing a file of it
+    await need(both, C, module("shadows-one"))
+    assert (await both.of(C))["environment"] == "own-5" and (await both.of(C))["doesnt_fit_shared"]
+    assert await both.environments() == (
+        {"shared-1": ["one==1.0"], "own-3": ["slow-pth==30"], "own-5": ["shadows-one==1.0"]},
+        ["own-3", "own-5", "shared-1"],
+    )
+    # A user asks for the shared one, and is told why not
+    with pytest.raises(Unusable, match="doesn't fit with what the other modules use.*import one: RuntimeError"):
+        await both.libraries.choose(C, module("shadows-one"), own=False)
+    with pytest.raises(Unusable, match="Loading them didn't finish in 2 seconds"):
+        await both.libraries.choose(B, module("slow-pth==30"), own=False)
+    assert await both.libraries.environment_of(A) == "shared-1" and builds(database) == 7
+    # What a library prints when it's found doesn't count as an answer
+    await need(both, ("input", "d"), module("with-pth"))
+    assert await both.libraries.environment_of(("input", "d")) == await both.libraries.environment_of(A) == "shared-8"
+
+
+async def test_a_library_cant_change_what_another_module_has(both, database, installs, monkeypatch):
+    await need(both, A, module("one==1.5"))
+    # It writes into a file of the library that the other module uses
+    await need(both, B, module("overwrites"))
+    assert await both.libraries.environment_of(A) == "shared-1"
+    assert (await both.of(B))["environment"] == "own-3" and (await both.of(B))["doesnt_fit_shared"]
+    assert (installs.state / "environments/shared-1/venv").is_dir()
+    with pytest.raises(Unusable, match="a file of a library that other modules have already isn't what it was"):
+        await both.libraries.choose(B, module("overwrites"), own=False)
+    # What can't be let stand anywhere is said on the module, and nothing is left of it
+    await need(both, C, module("leaves-a-link"))
+    with pytest.raises(LibrariesError, match="couldn't be installed.*a link that leads out of where"):
+        await both.libraries.environment_of(C)
+    assert await both.environments() == (
+        {"shared-1": ["one==1.5"], "own-3": ["overwrites==1.0"]},
+        ["own-3", "shared-1"],
+    )
+
+    # Versions that come back other than they're kept aren't taken
+    asked = both.libraries._ask
+
+    async def another(process, message, *more, **named):
+        said = await asked(process, message, *more, **named)
+        if message["do"] == "resolve":
+            said["pins"] = [one.replace("one==1.5", "one==9.9") for one in said["pins"]]
+        return said
+
+    monkeypatch.setattr(both.libraries, "_ask", another)
+    await need(both, ("input", "d"), module("one", "two"))
+    with pytest.raises(LibrariesError, match="one==1.5 is kept, and what was found has one==9.9"):
+        await both.libraries.environment_of(("input", "d"))
+    assert await both.libraries.environment_of(A) == "shared-1"
+
+
+async def test_a_module_with_a_library_of_the_systems_keeps_the_systems_versions(both, database, monkeypatch):
+    asked, sent = both.libraries._ask, []
+
+    async def noted(process, message, *more, **named):
+        sent.append(message)
+        return await asked(process, message, *more, **named)
+
+    monkeypatch.setattr(both.libraries, "_ask", noted)
+    plain, camera = module("one"), module("two")
+    camera["dependencies"].append({"apt": "python3-picamera2"})
+    await need(both, A, plain)
+    assert [one["system"] for one in sent if one["do"] == "resolve"] == [False]
+    await need(both, B, camera)
+    assert (await both.of(B))["uses_system"] and not (await both.of(A))["uses_system"]
+    # For all that share with it, from then on
+    assert [one["system"] for one in sent if one["do"] == "resolve"] == [False, True]
+    await need(both, C, module("three"))
+    assert [one["system"] for one in sent if one["do"] == "resolve"][-1] is True
+    # It names none any more: that's a change of the module, and nothing has to be built for it
+    built = builds(database)
+    await need(both, B, module("two"))
+    assert not (await both.of(B))["uses_system"] and builds(database) == built
+
+
+async def test_versions_are_found_afresh_when_a_user_asks(both, database):
+    await need(both, A, module("one==1.5", "two"))
+    await need(both, A, module("one>=1", "two"))
+    await need(both, B, module("three", own=True))
+    # As it was first built, though something newer would do
+    assert await both.environments() == ({"shared-1": ["one==1.5", "two==1.0"], "own-2": ["three==1.0"]}, ANY)
+    assert await both.libraries.update("shared-1") == [A]
+    assert await both.libraries.environment_of(A) == "shared-3"
+    assert await both.environments() == ({"shared-3": ["one==1.0", "two==1.0"], "own-2": ["three==1.0"]}, ANY)
+    # Nothing newer: nothing is built, and nobody moves
+    assert await both.libraries.update("shared-3") == [] and await both.libraries.update("own-2") == []
+    assert builds(database) == 3
+    with pytest.raises(LookupError, match="no environment shared-1"):
+        await both.libraries.update("shared-1")
+    # What can't be found or built leaves everything as it is
+    with database.write() as session:
+        session.get(ModuleLibraries, B).needs = ["three", "breaks"]
+    with pytest.raises(LibrariesError, match="Failed to build `breaks`"):
+        await both.libraries.update("own-2")
+    assert await both.libraries.environment_of(B) == "own-2"
+
+
+class _Any:
+    def __eq__(self, other):
+        return True
+
+
+ANY = _Any()
 
 
 def set_rows(database, **changes):
@@ -303,9 +446,9 @@ def set_rows(database, **changes):
 
 async def test_for_another_python_the_same_versions_are_installed_again(start, database, installs):
     both = await start()
-    await both.libraries.look_after(A, module("one==1.5"))
-    await both.libraries.look_after(B, module("two", own=True))
-    await both.libraries.look_after(C, module("three", own=True))
+    await need(both, A, module("one==1.5"))
+    await need(both, B, module("two", own=True))
+    await need(both, C, module("three", own=True))
     folder = installs.state / "environments/shared-1"
     first = folder.stat().st_ctime_ns
     # As after an upgrade of the system: built for a Python that isn't this one
@@ -313,9 +456,9 @@ async def test_for_another_python_the_same_versions_are_installed_again(start, d
     both = await start()
     assert not (await both.libraries.overview())["environments"][0]["ready"]
     await asyncio.gather(
-        both.libraries.look_after(A, module("one==1.5")),
-        both.libraries.look_after(B, module("two", own=True)),
-        both.libraries.look_after(C, module("three", own=True)),
+        need(both, A, module("one==1.5")),
+        need(both, B, module("two", own=True)),
+        need(both, C, module("three", own=True)),
     )
     assert await both.libraries.environment_of(A) == "shared-1" and folder.stat().st_ctime_ns != first
     assert (await both.libraries.overview())["environments"][0]["ready"]
@@ -333,7 +476,7 @@ async def test_for_another_python_the_same_versions_are_installed_again(start, d
 
 
 async def test_an_environment_thats_gone_is_built_again(both, database, installs):
-    await both.libraries.look_after(A, module("one==1.5"))
+    await need(both, A, module("one==1.5"))
     await both.modules.forget_environment("shared-1")
     assert not (installs.state / "environments/shared-1").exists()
     # What a start of the module does when the service has none for it
@@ -346,11 +489,11 @@ async def test_an_environment_thats_gone_is_built_again(both, database, installs
 
 async def test_while_the_service_cant_be_asked_nothing_is_changed(start, database, installs, monkeypatch):
     both = await start()
-    await both.libraries.look_after(A, module("one==1.5"))
+    await need(both, A, module("one==1.5"))
     both = await start()
     there = installs.path.rename(installs.path.with_name("away"))
-    await both.libraries.look_after(A, module("one==1.5"))
-    await both.libraries.look_after(B, module("two"))
+    await need(both, A, module("one==1.5"))
+    await need(both, B, module("two"))
     for key in (A, B):
         with pytest.raises(LibrariesError, match="couldn't be looked at. The service that runs users' modules"):
             await both.libraries.environment_of(key)
@@ -368,16 +511,16 @@ async def test_while_the_service_cant_be_asked_nothing_is_changed(start, databas
 
 
 async def test_whoever_starts_a_module_waits_for_its_libraries(both):
-    looked = both.libraries.look_after(A, module("sleeps==0.7", "one"))
+    looked = both.libraries.look_after(A, module("sleeps==0.7", "one"), now=True)
     began = time.monotonic()
     assert (await both.of(A))["pending"]
     assert await both.libraries.environment_of(A) == "shared-1" and time.monotonic() - began > 0.6
     await looked
     # Several at once: one after the other, each with what the one before left
     await asyncio.gather(
-        both.libraries.look_after(B, module("two")),
-        both.libraries.look_after(C, module("one==2.0")),
-        both.libraries.look_after(A, module("one")),
+        need(both, B, module("two")),
+        need(both, C, module("one==2.0")),
+        need(both, A, module("one")),
     )
     assert await both.libraries.environment_of(B) == await both.libraries.environment_of(A)
     assert (await both.of(C))["doesnt_fit_shared"]
@@ -385,30 +528,30 @@ async def test_whoever_starts_a_module_waits_for_its_libraries(both):
 
 async def test_stopping_doesnt_wait_for_what_is_being_installed(start, database):
     both = await start()
-    await both.libraries.look_after(A, module("one"))
-    both.libraries.look_after(B, module("sleeps==60"))
+    await need(both, A, module("one"))
+    both.libraries.look_after(B, module("sleeps==60"), now=True)
     await asyncio.sleep(0.5)
     began = time.monotonic()
     await both.libraries.close()
     assert time.monotonic() - began < 5
     both = await start()
-    await both.libraries.look_after(A, module("one"))
+    await need(both, A, module("one"))
     # Nothing of it is left, and it's installed when it's looked after again
     assert await both.environments() == ({"shared-1": ["one==1.0"]}, ["shared-1"])
-    await both.libraries.look_after(B, module("two"))
+    await need(both, B, module("two"))
     assert await both.libraries.environment_of(B) == "shared-3"
 
 
 async def test_a_module_thats_gone_keeps_no_libraries(start, database):
     both = await start()
-    await both.libraries.look_after(A, module("one==1.0"))
-    await both.libraries.look_after(B, module("two", own=True))
-    await both.libraries.look_after(C, module("three"))
+    await need(both, A, module("one==1.0"))
+    await need(both, B, module("two", own=True))
+    await need(both, C, module("three"))
     both = await start()
-    await both.libraries.look_after(A, module("one==1.0"))
+    await need(both, A, module("one==1.0"))
     # A file couldn't be used, and can be one of those: they keep what they have, and it isn't changed for others
     await both.libraries.all_are_known(gone_for_sure=False)
-    await both.libraries.look_after(("input", "new"), module("three==2.0"))
+    await need(both, ("input", "new"), module("three==2.0"))
     assert (await both.of(("input", "new")))["doesnt_fit_shared"]
     assert await both.libraries.environment_of(B) == "own-2" and await both.libraries.environment_of(C) == "shared-3"
     await both.libraries.all_are_known(gone_for_sure=True)
@@ -442,6 +585,23 @@ class Uses(Input):
         self.log.info(f"Its Python is in {{sys.prefix}}")
     def measure(self): return {{0: float(self.library.VERSION)}}
 """
+
+
+async def activated(daemon, module, **options):
+    """A device of a module, added and active. While the module's libraries are installed it can't be added:
+    that's said, and it's tried again."""
+    until = time.monotonic() + 120
+    while True:
+        try:
+            device = await asyncio.to_thread(daemon.devices.add, "input", module, options=options)
+            break
+        except CantCheck as error:
+            assert "are being installed" in str(error) and time.monotonic() < until, error
+            await asyncio.sleep(0.2)
+    await asyncio.to_thread(daemon.devices.update, device.id, enabled=True)
+    await daemon.reload(device.id)
+    await eventually(lambda: (status := daemon.status_of(device.id)) is not None and status.last_values, 120)
+    return device
 
 
 @pytest.fixture
@@ -570,6 +730,21 @@ async def test_libraries_over_the_control_api(begin, uses, installs, database):
         assert status == 200 and modules["input", "uses"]["problem"] == ""
         assert (await post("modules/input/unknown/again"))[0] == 404
 
+        # The versions of an environment found afresh, when a user asks: what no module needs any more goes,
+        # and the devices of its modules run with the new one
+        shared = modules["input", "uses"]["environment"]
+        status, modules = await post(f"environments/{shared}/update")
+        assert status == 200
+        after = modules["input", "uses"]["environment"]
+        assert modules["input", "other"]["environment"] == after
+        has = {one["name"]: one["libraries"] for one in (await daemon.libraries.overview())["environments"]}
+        assert has[after] == ["one==1.5", "two==2.5"]
+        await measures(daemon, device)
+        assert daemon.status_of(device.id).last_values == {0: 1.5}
+        assert f"environments/{after}/venv" in said_by(daemon, device)
+        status, why = await post("environments/shared-1/update")
+        assert status == 404 and "no environment shared-1" in why
+
         # Where they're fetched from
         index = {
             "default": "https://example.com/simple",
@@ -608,9 +783,11 @@ async def test_with_the_service_as_systemd_runs_it_and_uv_itself(database, store
     packages.mkdir()
     for version in ("1.0", "2.0"):
         wheel(packages, "plain-library", version)
+    wheel(packages, "second-library", "1.0")
     uses("uses", "plain-library", ">=1")
     uses("other", "plain-library", "==1.0")
     uses("third", "plain-library")
+    uses("fourth", "second-library")
 
     async def started():
         daemon = Daemon(database, Registry(), store, modules_socket=path, user_files=tmp_path / "mine")
@@ -625,13 +802,20 @@ async def test_with_the_service_as_systemd_runs_it_and_uv_itself(database, store
             if not (await daemon.libraries.overview())["can_install"]:
                 pytest.skip("The service has no uv")
             await were_read(daemon)
-            devices = {name: await activated(daemon, name) for name in ("uses", "other", "third")}
+            # Nothing is installed before a device needs it
+            assert (await daemon.libraries.overview())["environments"] == []
+            devices = {name: await activated(daemon, name) for name in ("uses", "other", "third", "fourth")}
             values = {name: daemon.status_of(device.id).last_values[0] for name, device in devices.items()}
-            # Whichever was read first decided the version that's shared. One of them can't have that one.
+            # The first one needed decided the version that's shared. One of them can't have that one.
             overview = await daemon.libraries.overview()
             has = {one["id"]: one for one in overview["modules"]}
-            assert values["other"] == 1.0 and sorted(values.values()) in ([1.0, 1.0, 1.0], [1.0, 2.0, 2.0])
-            assert has["other"]["doesnt_fit_shared"] == (values["uses"] == 2.0)
+            assert values == {"uses": 2.0, "other": 1.0, "third": 2.0, "fourth": 1.0}
+            assert has["other"]["doesnt_fit_shared"] and not has["other"]["environment"].startswith("shared")
+            # The last one brought a library into the shared one: that was built beside the one there was,
+            # compared with it and tried, and the others have it from then on
+            assert has["uses"]["environment"] == has["third"]["environment"] == has["fourth"]["environment"]
+            shared = next(one for one in overview["environments"] if one["shared"])
+            assert shared["libraries"] == ["plain-library==2.0", "second-library==1.0"]
             assert all(one["ready"] for one in overview["environments"])
             before = {one["name"]: one["libraries"] for one in overview["environments"]}
 

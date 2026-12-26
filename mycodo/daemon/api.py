@@ -19,7 +19,7 @@ from starlette.responses import Response, StreamingResponse
 from starlette.routing import Route
 
 from mycodo.daemon.daemon import Daemon
-from mycodo.daemon.libraries import DontFit, LibrariesError, NoLibraries
+from mycodo.daemon.libraries import DontFit, LibrariesError, NoLibraries, Unusable
 from mycodo.daemon.outputs import Refused
 from mycodo.daemon.runner import reason
 from mycodo.isolation.libraries import LibraryError
@@ -153,7 +153,8 @@ def create_app(daemon: Daemon) -> Starlette:
             return _error(404, str(error))
         except NoLibraries as error:
             return _error(404, str(error))
-        except DontFit as error:
+        except (DontFit, Unusable) as error:
+            # Nothing is wrong: what was asked for can't be, and what there was stays
             return _error(409, str(error))
         except LibraryError as error:
             return _error(400, str(error))
@@ -183,6 +184,12 @@ def create_app(daemon: Daemon) -> Starlette:
             if not isinstance(asked.get("own"), bool):
                 raise LibraryError("own is true for libraries of its own, and false for the shared ones")
             await daemon.choose_libraries(request.path_params["kind"], request.path_params["module"], asked["own"])
+
+        return await _libraries(request, do)
+
+    async def libraries_update(request: Request) -> Response:
+        async def do(asked: dict[str, Any]) -> None:
+            await daemon.update_libraries(request.path_params["name"])
 
         return await _libraries(request, do)
 
@@ -312,6 +319,7 @@ def create_app(daemon: Daemon) -> Starlette:
             Route("/libraries/index", libraries_index, methods=["POST"]),
             Route("/libraries/modules/{kind}/{module}/choice", libraries_choice, methods=["POST"]),
             Route("/libraries/modules/{kind}/{module}/again", libraries_again, methods=["POST"]),
+            Route("/libraries/environments/{name}/update", libraries_update, methods=["POST"]),
             Route("/channels", channels),
             Route("/channels/{channel_id}/set", switch, methods=["POST"]),
             Route("/channels/{channel_id}/hold", hold, methods=["POST"]),

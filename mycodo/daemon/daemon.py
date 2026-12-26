@@ -30,7 +30,7 @@ from mycodo.daemon.context import DeviceContext, DeviceOutputs, SavedState
 from mycodo.daemon.devicelog import DEVICE_LOGGER, DeviceLog, Line
 from mycodo.daemon.files import NotDone, UserFiles
 from mycodo.daemon.functions import CARRY_ON_FOR, FunctionOutputs, FunctionRunner
-from mycodo.daemon.libraries import Libraries, NoLibraries
+from mycodo.daemon.libraries import TYPED, Libraries, NoLibraries
 from mycodo.daemon.outputs import (
     OFF,
     ON,
@@ -1034,6 +1034,17 @@ class Daemon:
         with them. Raises LibraryError and LibrariesError: what there was stays as it is then."""
         await self._libraries().set_typed(libraries)
         await self._start_again([one for one in self.registry.all() if one.source == "builtin" and one.isolated])
+
+    async def update_libraries(self, name: str) -> None:
+        """Find the newest versions that fit for one environment, and start the devices of its modules again
+        when it has others then. Raises LibrariesError: nothing has changed then."""
+        moved = set(await self._libraries().update(name))
+        typed = TYPED in moved
+        await self._start_again(
+            one
+            for one in self.registry.all()
+            if (one.kind, one.id) in moved or (typed and one.source == "builtin" and one.isolated)
+        )
 
     async def _start_again(self, modules: Iterable[LoadedModule]) -> None:
         """Start the active devices of modules again: a process has the libraries it was started with."""

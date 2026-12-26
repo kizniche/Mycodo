@@ -16,6 +16,7 @@ checks what a module declares and what a user sets, and the values arrive finish
 import asyncio
 import contextlib
 import functools
+import importlib
 import io
 import itertools
 import json
@@ -153,6 +154,7 @@ class Guest:
             # The others are the module's own code, in its thread
             work = {
                 "load": self._load,
+                "try": self._try,
                 "use": self._use,
                 "check": self._check,
                 "options": self._options,
@@ -185,6 +187,21 @@ class Guest:
             self._send({"done": number, "error": wire.error_out(error)})
 
     # What's asked of the module
+
+    def _try(self, message: Mapping[str, Any]) -> dict[str, Any]:
+        """Import what modules name as the libraries they use, to see that an environment can be used before
+        any of them is started with it. Finding the libraries has run already what they run when they're found."""
+        if self.unusable:
+            raise ModuleError(self.unusable)
+        names = message["imports"]
+        for name in names:
+            if not isinstance(name, str) or not all(part.isidentifier() for part in name.split(".")):
+                raise ModuleError(f"{str(name)[:100]!r} isn't the name of something to import")
+            try:
+                importlib.import_module(name)
+            except BaseException as error:
+                raise ModuleError(f"import {name}: {type(error).__name__}: {error}") from None
+        return {"imported": len(names)}
 
     def _load(self, message: Mapping[str, Any]) -> dict[str, Any]:
         """Run the module's file. Returns what it declares, for the daemon to check."""

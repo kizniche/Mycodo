@@ -571,6 +571,38 @@ def test_it_has_its_own_libraries_and_none_of_mycodos(process, with_libraries, t
     assert "found by a .pth file" in process.lines()
 
 
+def test_what_modules_import_is_tried_in_a_process_that_has_the_libraries(with_libraries, tmp_path):
+    packages = libraries.site_packages(environment(tmp_path))
+    (packages / "works.py").write_text("print('imported')")
+    (packages / "inside").mkdir()
+    (packages / "inside/__init__.py").write_text("")
+    (packages / "inside/part.py").write_text("")
+    (packages / "fails.py").write_text("raise RuntimeError('A part of it is not there')")
+    (packages / "leaves.py").write_text("import sys; sys.exit(3)")
+    process = with_libraries()
+    assert process.do("try", imports=["works", "inside.part", "json"]) == {"imported": 3}
+    assert process.do("try", imports=[]) == {"imported": 0}
+    for names, why in (
+        (["works", "fails"], "import fails: RuntimeError: A part of it is not there"),
+        (["isnt_there"], "import isnt_there: ModuleNotFoundError"),
+        (["leaves"], "import leaves: SystemExit: 3"),
+        (["os; import sys"], "isn't the name of something to import"),
+        ([7], "isn't the name of something to import"),
+    ):
+        with pytest.raises(ModuleError, match=why):
+            process.do("try", imports=names)
+    assert "imported" in process.lines()
+
+
+def test_one_that_cant_be_used_says_so_when_its_tried(tmp_path):
+    process = Process(str(tmp_path / "not-there"))
+    try:
+        with pytest.raises(ModuleError, match="aren't for Python"):
+            process.do("try", imports=["json"])
+    finally:
+        process.close()
+
+
 STARTS_PYTHON = """
     import os, subprocess, sys
     class Tried(Input):

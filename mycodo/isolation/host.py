@@ -31,7 +31,15 @@ from typing import Any, NoReturn
 
 from mycodo.admin.system import MODULES_DEVICE_IDS, MODULES_FIRST_ID, MODULES_SHORT_IDS
 from mycodo.isolation.fence import LEAST, SHARED, Fence, FenceError, Limits, Room, clean, report
-from mycodo.isolation.libraries import LibraryError, environment_name, python_version, seal, serve
+from mycodo.isolation.libraries import (
+    SEAL_REFUSALS,
+    LibraryError,
+    SealError,
+    environment_name,
+    python_version,
+    seal,
+    serve,
+)
 
 logger = logging.getLogger("mycodo.modules")
 
@@ -43,6 +51,8 @@ ORDER_MOST, SEND_TIMEOUT = 65536, 10.0
 # Seconds between two looks at whether a group has ended, at first and later, and the most that cleaning
 # up can take
 LOOK, SELDOM, CLEAN_MOST = 0.005, 0.25, 60.0
+# Seconds for looking at every file of an environment that was built, and comparing with the one before
+SEAL_MOST = 600.0
 # An environment has a user ID like a device, under its name with this before it: no device's ID has a /
 ENVIRONMENT = "environment/"
 # What a copy that installs libraries is kept to: a compiler takes more than a module, and a library can
@@ -174,6 +184,8 @@ class Cleaning:
     then: Callable[[bool], None]
     # What ``then`` is told is whether the copy said it's done, and not whether the folder is gone
     says: bool = False
+    # What the copy ended with, once it has
+    code: int = 0
 
 
 @dataclass
@@ -705,8 +717,9 @@ class Host:
         """An environment is built: end what's left of the copy that built it, and make it one that modules
         can be started with."""
         name = environment_name(order["environment"])
+        like = environment_name(order["like"]) if order.get("like") is not None else None
         self._end_the_build(name)
-        self._in_turn(ENVIRONMENT + name, number, lambda: self._seal_now(number, name))
+        self._in_turn(ENVIRONMENT + name, number, lambda: self._seal_now(number, name, like))
 
     def _end_the_build(self, name: str) -> None:
         self._wanted.pop(ENVIRONMENT + name, None)
@@ -714,15 +727,19 @@ class Host:
             if copy.builds == name:
                 self._tell_to_end(copy)
 
-    def _seal_now(self, number: int, name: str) -> None:
+    def _seal_now(self, number: int, name: str, like: str | None = None) -> None:
         key = ENVIRONMENT + name
         uid, folder = self._ids.known(key), self._state / "environments" / name
         if uid is None or not folder.exists():
             raise Refused(f"There's no environment {name} to make ready")
+        # One that modules run with: what it has is what the new one has to have of the same libraries
+        before = self._ready(like) if like is not None else None
+        helper: list[Cleaning] = []
 
         def sealed(worked: bool) -> None:
             if not worked:
-                raise Refused(f"The environment {name} couldn't be made ready: see the service's log")
+                why = SEAL_REFUSALS.get(helper[0].code if helper else 0, "see the service's log")
+                raise Refused(f"What was installed can't be used: {why}")
             _write_whole(self._marker(name), python_version())
             self._answer(number)
             self._free(key)
@@ -733,11 +750,23 @@ class Host:
         # Nothing else runs with its ID now: the copy that built it is gone, with all it started
 
         def do() -> None:
-            seal(folder)
+            try:
+                seal(folder, before)
+            except SealError as error:
+                # To the service's log, with the file it's about
+                print(f"The environment {name} isn't made ready: {error}", file=sys.stderr, flush=True)
+                os._exit(error.code)
             os._exit(0)
 
-        self._help(
-            uid, do, None, lambda worked: self._try(number, lambda: sealed(worked), lambda: self._free(key)), True
+        helper.append(
+            self._help(
+                uid,
+                do,
+                None,
+                lambda worked: self._try(number, lambda: sealed(worked), lambda: self._free(key)),
+                says=True,
+                most=SEAL_MOST,
+            )
         )
 
     def _remove(self, name: str, number: int | None) -> None:
@@ -1344,18 +1373,26 @@ class Host:
         self._help(uid, lambda: clean(uid, folder, self._shared), folder, then)
 
     def _help(
-        self, uid: int, do: Callable[[], None], folder: Path | None, then: Callable[[bool], None], says: bool = False
-    ) -> None:
+        self,
+        uid: int,
+        do: Callable[[], None],
+        folder: Path | None,
+        then: Callable[[bool], None],
+        says: bool = False,
+        most: float = CLEAN_MOST,
+    ) -> Cleaning:
         """Have a copy with an ID do what only that ID can, and then go on.
 
         :param says: ``do`` ends the copy itself when it's done (with 0), and ``then`` is told whether it did
+        :param most: the seconds it has
         """
         self._number += 1
         name = f"copy-{self._number}"
         pid, handle = self._copy(name, uid, Limits(), do)
-        cleaning = Cleaning(uid, pid, handle, time.monotonic() + CLEAN_MOST, folder, then, says)
+        cleaning = Cleaning(uid, pid, handle, time.monotonic() + most, folder, then, says)
         self._cleaning.append(cleaning)
         self._events.register(cleaning.handle, selectors.EVENT_READ, lambda: self._cleaned(cleaning, name))
+        return cleaning
 
     def _cleaned(self, cleaning: Cleaning, name: str) -> None:
         self._events.unregister(cleaning.handle)
@@ -1363,7 +1400,8 @@ class Host:
         _, status = os.waitpid(cleaning.pid, 0)
         self._fence.is_empty(name)
         self._cleaning.remove(cleaning)
-        is_clean = not cleaning.says or os.waitstatus_to_exitcode(status) == 0
+        cleaning.code = os.waitstatus_to_exitcode(status)
+        is_clean = not cleaning.says or cleaning.code == 0
         if cleaning.folder is not None:
             try:
                 cleaning.folder.rmdir()

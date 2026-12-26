@@ -15,11 +15,20 @@ versions go into which, and the database keeps that:
 - A module with its own only because it didn't fit goes back to the shared one when it changes itself and
   fits then. A module moves only when it changes itself or a user asks, never because another one did.
 
+Libraries are installed when a module is first needed: when a device of it is to be started, or its options
+are to be checked. A file that no device uses has nothing installed for it.
+
+Before modules move to a new shared environment, it's tried: a process that has it imports what the modules
+that are there name as theirs. With E as the one before, the service also refuses one in which a file of a
+library that E has in the same version is another. If either fails, the module that brought the change gets
+its own, and the others keep what they have.
+
 On the daemon's loop only.
 """
 
 import asyncio
 import contextlib
+import dataclasses
 import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -29,8 +38,8 @@ from sqlalchemy import select
 
 from mycodo.db import Database, Environment, ModuleLibraries, Setting
 from mycodo.isolation import wire
-from mycodo.isolation.libraries import LibraryError, needs_of, pin, requirement
-from mycodo.isolation.service import Modules, Process, ServiceError
+from mycodo.isolation.libraries import LibraryError, name_of, needs_of, pin, requirement
+from mycodo.isolation.service import Modules, Process, Refused, ServiceError
 from mycodo.module import ModuleError
 from mycodo.text import sound
 
@@ -45,6 +54,10 @@ TYPED: Key = ("code", "typed")
 KNOWN: Key = ("libraries", "known")
 # Seconds that finding versions and building an environment can take: a small computer compiles for long
 FIND_TIMEOUT, BUILD_TIMEOUT = 900.0, 3600.0
+# Seconds that a process has to find the libraries of a new shared environment and import what modules use
+TRY_TIMEOUT = 30.0
+# Seconds that a check of options waits for libraries, before it says that they're being installed
+SHORT_WAIT = 3.0
 # The settings: where libraries are fetched from when that isn't PyPI, and the number the last environment has
 INDEX, LAST = "libraries.index", "libraries.last"
 # Characters of a reason that are kept for a module's page: all that the service keeps of what uv said
@@ -65,6 +78,18 @@ class DontFit(LibrariesError):
     """There are no versions that fit all that's needed together."""
 
 
+class Unusable(LibrariesError):
+    """What was installed can't be used by the modules it's for, or can't be let stand."""
+
+
+class NoSuchEnvironment(LibrariesError, LookupError):
+    """No module has an environment of that name."""
+
+
+class Installing(LibrariesError):
+    """A module's libraries are being installed, and whoever asked doesn't wait for that."""
+
+
 @dataclass(frozen=True)
 class Has:
     """What's kept for a module."""
@@ -74,6 +99,8 @@ class Has:
     environment: str | None = None
     conflict: bool = False
     problem: str = ""
+    # It uses a library of the system's (an apt dependency), so the versions the system has hold for it
+    system: bool = False
 
 
 @dataclass(frozen=True)
@@ -127,6 +154,25 @@ def checked_index(given: Any) -> dict[str, Any]:
     return index
 
 
+def uses_system(declaration: Mapping[str, Any]) -> bool:
+    """Whether a module names a library of the system's (an apt dependency)."""
+    return any(isinstance(one, Mapping) and "apt" in one for one in declaration.get("dependencies", ()))
+
+
+def imports_of(declaration: Mapping[str, Any]) -> tuple[str, ...]:
+    """What a module says it imports of its libraries: names that can be imported, and nothing else."""
+    named = (one.get("imports") for one in declaration.get("dependencies", ()) if isinstance(one, Mapping))
+    return tuple(
+        sorted(
+            {
+                name
+                for name in named
+                if isinstance(name, str) and len(name) <= 200 and all(part.isidentifier() for part in name.split("."))
+            }
+        )
+    )
+
+
 class Libraries:
     def __init__(self, database: Database, modules: Modules) -> None:
         self._database, self._modules = database, modules
@@ -149,6 +195,10 @@ class Libraries:
         # Modules whose libraries couldn't be decided, as the service couldn't be asked, with why: nothing is
         # kept of that, and it's tried again whenever one of them is to be started
         self._undecided: dict[Key, str] = {}
+        # Modules that have nothing installed yet, as nothing needed them so far
+        self._waiting: set[Key] = set()
+        # What each module that's there names as the libraries it imports
+        self._imports: dict[Key, tuple[str, ...]] = {}
         self._closed = False
 
     # For the daemon
@@ -164,16 +214,23 @@ class Libraries:
         self._again[TYPED] = lambda: self._decide(TYPED, self._settle_typed)
         self._again[TYPED]()
 
-    def look_after(self, key: Key, declaration: Mapping[str, Any]) -> "asyncio.Future[None]":
-        """A module is there, new, changed or as it was: have the libraries ready that it declares. Returns
-        what's done when they are, or when it's known why not: ``environment_of`` says which."""
-        self._again[key] = lambda: self.look_after(key, declaration)
+    def look_after(self, key: Key, declaration: Mapping[str, Any], now: bool = False) -> "asyncio.Future[None]":
+        """A module is there, new, changed or as it was. One that has libraries already has them ready after
+        this, as it declares them now. One that never had any gets them when it's first needed.
+
+        :param now: it's needed: its libraries are installed in any case
+
+        Returns what's done when that is, or when it's known why not: ``environment_of`` says which.
+        """
+        self._again[key] = lambda: self.look_after(key, declaration, now=True)
+        self._imports[key] = imports_of(declaration)
         try:
             needs, own = needs_of(declaration)
         except LibraryError as error:
             why = f"Its dependencies: {error}"
             return self._decide(key, lambda: self._note(key, None, why))
-        return self._decide(key, lambda: self._settle(key, needs, own))
+        system = uses_system(declaration)
+        return self._decide(key, lambda: self._settle(key, needs, own, system, lazy=not now))
 
     def all_are_known(self, gone_for_sure: bool) -> "asyncio.Future[None]":
         """Every file of the users was read, so the modules that were looked after are all there are.
@@ -189,16 +246,29 @@ class Libraries:
 
         return self._decide(KNOWN, forget)
 
-    async def environment_of(self, key: Key) -> str | None:
-        """The environment a module is started with. None: it needs none. Waits while that's being decided.
-        Raises LibrariesError when its libraries can't be had: that's tried again here, after a while."""
+    async def environment_of(self, key: Key, wait: bool = True) -> str | None:
+        """The environment a module is started with. None: it needs none. Its libraries are installed now if
+        they never were, and this waits for that. Raises LibrariesError when they can't be had: that's tried
+        again here, after a while.
+
+        :param wait: False: for someone who can't wait for minutes. Raises Installing when it takes longer.
+        """
+        try:
+            async with asyncio.timeout(None if wait else SHORT_WAIT):
+                return await self._environment_of(key)
+        except TimeoutError:
+            raise Installing("Its libraries are being installed: this can be done once they are") from None
+
+    async def _environment_of(self, key: Key) -> str | None:
         if (pending := self._pending.get(key)) is not None:
             await asyncio.shield(pending)
         has = (await self._state()).modules.get(key)
         long_ago = asyncio.get_running_loop().time() - self._decided_at.get(key, 0.0) >= AGAIN_AFTER
-        if key in self._again and (key in self._undecided or (has is not None and has.problem and long_ago)):
+        unsettled = key in self._waiting or key in self._undecided or (has is not None and has.problem and long_ago)
+        if key in self._again and unsettled:
             self._not_again.clear()
-            await self._again[key]()
+            # Whoever asked can stop waiting: it goes on all the same
+            await asyncio.shield(self._again[key]())
             has = (await self._state()).modules.get(key)
         if key in self._undecided:
             raise LibrariesError(f"Its libraries couldn't be looked at. {self._undecided[key]}")
@@ -231,13 +301,41 @@ class Libraries:
         needs, asks = needs_of(declaration)
         if not own and asks:
             raise LibrariesError("The module's file asks for libraries of its own, so it has them")
-        await self._decide(key, lambda: self._settle(key, needs, own, chosen="own" if own else "shared"), raises=True)
+        system, chosen = uses_system(declaration), "own" if own else "shared"
+        await self._decide(key, lambda: self._settle(key, needs, own, system, chosen=chosen), raises=True)
 
     async def set_typed(self, libraries: Sequence[str]) -> None:
         """The libraries for the Python that's typed into Mycodo. Raises LibraryError for what isn't one, and
         LibrariesError when they can't be had: what there was stays as it is then."""
         needs = sorted({requirement(one) for one in libraries})
-        await self._decide(TYPED, lambda: self._settle(TYPED, needs, False, strict=True), raises=True)
+        await self._decide(TYPED, lambda: self._settle(TYPED, needs, False, False, strict=True), raises=True)
+
+    async def update(self, name: str) -> list[Key]:
+        """Find the versions for an environment afresh, as a user asks: the newest that fit what its modules
+        need, where it had the ones from when it was first built. Built beside it, tried, and only then do its
+        modules have it. Returns the modules whose libraries are others now. Raises LibrariesError: nothing has
+        changed then.
+        """
+        moved: list[Key] = []
+
+        async def update() -> None:
+            state, about = await self._state(), await self._service()
+            built = state.environments.get(name)
+            its = {key: has for key, has in state.modules.items() if has.environment == name}
+            if built is None or not its:
+                raise NoSuchEnvironment(f"There's no environment {name} that a module has")
+            needs = sorted({one for has in its.values() for one in has.needs})
+            pins = await self._find(needs, (), state.index, any(has.system for has in its.values()))
+            if set(pins) == set(built.pins) and self._is_ready(built, about):
+                return
+            imports = sorted({one for key in its for one in self._imports.get(key, ())})
+            # What stays in the same version has the same files, as for any change of a shared one
+            new = await self._build(pins, built.shared, state.index, about["python"], like=name, imports=imports)
+            await self._in_database(_move_all, self._database, name, new)
+            moved.extend(its)
+
+        await self._decide(("libraries", name), update, raises=True)
+        return moved
 
     async def set_index(self, given: Any) -> dict[str, Any]:
         """Where libraries are fetched from, from now on: what's installed stays as it is. Raises LibraryError."""
@@ -260,6 +358,8 @@ class Libraries:
             "can_install": bool(about["uv"]),
             "problem": about.get("problem", ""),
             "index": dict(state.index),
+            # Those that nothing has any more, and that are there until what still runs with them has ended
+            "old": sorted(self._retired & ready),
             "environments": [
                 {
                     "name": built.name,
@@ -283,6 +383,7 @@ class Libraries:
                     "environment": has.environment,
                     "doesnt_fit_shared": has.conflict,
                     "problem": has.problem,
+                    "uses_system": has.system,
                     "pending": (kind, module_id) in self._pending,
                 }
                 for (kind, module_id), has in sorted(everyone.items())
@@ -368,42 +469,58 @@ class Libraries:
     # Deciding
 
     async def _settle(
-        self, key: Key, needs: list[str], own: bool, chosen: str | None = None, strict: bool = False
+        self,
+        key: Key,
+        needs: list[str],
+        own: bool,
+        system: bool,
+        chosen: str | None = None,
+        strict: bool = False,
+        lazy: bool = False,
     ) -> None:
         """
         :param own: the module's file asks for an environment of its own
+        :param system: it uses a library of the system's, whose versions hold for what's installed for it
         :param chosen: what a user just chose for it, ``own`` or ``shared``
         :param strict: when its libraries can't be had, nothing is changed and the reason is raised. Else the
             reason is kept for the module's page, and the module isn't started until it's tried again.
+        :param lazy: nothing is installed for a module that never had anything: that waits until it's needed
 
         A module that needs what it needed, and has it, is never looked up anywhere: that takes no network.
         Raises ServiceError when the service can't be asked: nothing is kept of that.
         """
         state = await self._state()
+        known = key in state.modules
         has = state.modules.get(key, Has())
         choice = has.choice if chosen is None else ("own" if chosen == "own" else None)
         wants_own = own or choice == "own"
         if not needs:
             # Nothing to install: it runs with Python's own library, as a module with none always has
+            self._waiting.discard(key)
             await self._keep(key, Has((), choice), has)
             return
+        if lazy and not known:
+            self._waiting.add(key)
+            return
+        self._waiting.discard(key)
         try:
             about = await self._service()
             current = state.environments.get(has.environment or "")
             usable = current is not None and self._is_ready(current, about)
             # With a problem too: what's kept then is what it had before, which its environment has
-            if current is not None and tuple(needs) == has.needs:
+            if current is not None and tuple(needs) == has.needs and system == has.system:
                 stays_for_conflict = has.conflict and chosen is None
                 if current.shared != wants_own or (not current.shared and not wants_own and stays_for_conflict):
                     if not usable:
                         # The same versions again: the system's Python is another now, or what was built is gone
                         await self._build_again(state, current, about)
-                    await self._keep(key, Has(has.needs, choice, has.environment, has.conflict), has)
+                    await self._keep(key, Has(has.needs, choice, has.environment, has.conflict, "", system), has)
                     return
+            wanted = Has(tuple(needs), choice, None, False, "", system)
             if wants_own:
-                await self._give_its_own(key, needs, choice, has, conflict=False)
+                await self._give_its_own(key, wanted, has, conflict=False)
             else:
-                await self._share(state, key, needs, choice, has, falls_back=chosen is None, about=about)
+                await self._share(state, key, wanted, has, falls_back=chosen is None, about=about)
         except LibrariesError as error:
             if strict or chosen is not None:
                 raise
@@ -413,62 +530,59 @@ class Libraries:
         """What's typed into Mycodo, with the libraries it has: only built again where that's needed."""
         has = (await self._state()).modules.get(TYPED)
         if has is not None:
-            await self._settle(TYPED, list(has.needs), False)
+            await self._settle(TYPED, list(has.needs), False, False)
 
     async def _share(
-        self,
-        state: State,
-        key: Key,
-        needs: list[str],
-        choice: str | None,
-        has: Has,
-        falls_back: bool,
-        about: Mapping[str, Any],
+        self, state: State, key: Key, wanted: Has, has: Has, falls_back: bool, about: Mapping[str, Any]
     ) -> None:
         """Put a module's libraries into the shared environment, beside what the others there have.
 
+        :param wanted: what it needs, and what's chosen for it
+        :param has: what's kept for it now
         :param falls_back: when they don't fit, the module gets an environment of its own. Else that's raised.
         """
         shared = next((built for built in state.environments.values() if built.shared), None)
         if shared is not None and not self._is_ready(shared, about):
             await self._build_again(state, shared, about)
-        # Also of modules that aren't there now, or that can't be started: until it's known that they're gone
-        others = sorted(
-            {
-                one
-                for other, theirs in state.modules.items()
-                if other != key and shared is not None and theirs.environment == shared.name
-                for one in theirs.needs
-            }
-        )
-        everything = sorted({*others, *needs})
+        # Also modules that aren't there now, or that can't be started: until it's known that they're gone
+        theirs = {
+            other: one
+            for other, one in state.modules.items()
+            if other != key and shared is not None and one.environment == shared.name
+        }
+        others = sorted({need for one in theirs.values() for need in one.needs})
+        everything = sorted({*others, *wanted.needs})
+        system = wanted.system or any(one.system for one in theirs.values())
         try:
             try:
                 # Every version as it is, where that fits
-                pins = await self._find(everything, shared.pins if shared is not None else (), state.index)
+                pins = await self._find(everything, shared.pins if shared is not None else (), state.index, system)
             except DontFit:
                 if shared is None:
                     raise
                 # What the others have stays exactly as it is. What nobody else needs can change or go.
-                kept = await self._find(others, shared.pins, state.index) if others else []
-                pins = await self._find(everything, kept, state.index)
-        except DontFit as error:
+                kept = await self._find(others, shared.pins, state.index, system) if others else []
+                pins = await self._find(everything, kept, state.index, system, all_kept=True)
+            if shared is not None and set(pins) <= set(shared.pins):
+                # All there already
+                await self._keep(key, dataclasses.replace(wanted, environment=shared.name), has)
+                return
+            imports = sorted({one for other in theirs for one in self._imports.get(other, ())})
+            before = shared.name if shared is not None else None
+            name = await self._build(pins, True, state.index, about["python"], like=before, imports=imports)
+        except (DontFit, Unusable) as error:
             if not others:
                 # Nothing of anyone else's is in the way
                 raise
             if not falls_back:
-                raise DontFit(f"What it needs doesn't fit with what the other modules use: {error}") from None
+                raise type(error)(f"What it needs doesn't fit with what the other modules use: {error}") from None
             logger.info("%s %s gets libraries of its own: %s", *key, error)
-            await self._give_its_own(key, needs, choice, has, conflict=True)
+            await self._give_its_own(key, wanted, has, conflict=True)
             return
-        if shared is not None and set(pins) <= set(shared.pins):
-            # All there already
-            await self._keep(key, Has(tuple(needs), choice, shared.name, False), has)
-            return
-        name = await self._build(pins, shared=True, index=state.index, python=about["python"])
-        await self._in_database(_move_to_shared, self._database, key, Has(tuple(needs), choice, name, False), name)
+        moved = dataclasses.replace(wanted, environment=name)
+        await self._in_database(_move_to_shared, self._database, key, moved, name)
 
-    async def _give_its_own(self, key: Key, needs: list[str], choice: str | None, has: Has, conflict: bool) -> None:
+    async def _give_its_own(self, key: Key, wanted: Has, has: Has, conflict: bool) -> None:
         """Have an environment that only this module has: the one it has, when that still fits, or a new one.
         The versions it has in one of its own stay where they still fit."""
         state = await self._state()
@@ -478,17 +592,17 @@ class Libraries:
             own = None
         kept = list(own.pins) if own is not None else []
         try:
-            pins = await self._find(needs, kept, state.index)
+            pins = await self._find(wanted.needs, kept, state.index, wanted.system)
         except DontFit:
             if not kept:
                 raise
             # It changed what it needs, so its own versions can change
-            pins = await self._find(needs, [], state.index)
+            pins = await self._find(wanted.needs, [], state.index, wanted.system)
         if own is not None and set(pins) == set(own.pins) and self._is_ready(own, about):
             name = own.name
         else:
-            name = await self._build(pins, shared=False, index=state.index, python=about["python"])
-        await self._keep(key, Has(tuple(needs), choice, name, conflict), has)
+            name = await self._build(pins, False, state.index, about["python"])
+        await self._keep(key, dataclasses.replace(wanted, environment=name, conflict=conflict), has)
 
     async def _note(self, key: Key, has: Has | None, problem: str) -> None:
         """Keep why a module's libraries can't be had. It isn't started until that's tried again. What it had
@@ -496,7 +610,7 @@ class Libraries:
         if has is None:
             has = (await self._state()).modules.get(key, Has())
         logger.warning("The libraries of %s %s can't be had: %s", *key, problem)
-        await self._keep(key, Has(has.needs, has.choice, has.environment, has.conflict, problem), None)
+        await self._keep(key, dataclasses.replace(has, problem=problem), None)
 
     # The service's part
 
@@ -512,39 +626,101 @@ class Libraries:
     def _is_ready(built: Built, about: Mapping[str, Any]) -> bool:
         return built.name in about["environments"] and built.python == about["python"]
 
-    async def _find(self, needs: Sequence[str], kept: Sequence[str], index: Mapping[str, Any]) -> list[str]:
-        """The exact versions that fit what's needed, with those that are kept as they are. Raises DontFit."""
+    async def _find(
+        self,
+        needs: Sequence[str],
+        kept: Sequence[str],
+        index: Mapping[str, Any],
+        system: bool,
+        all_kept: bool = False,
+    ) -> list[str]:
+        """The exact versions that fit what's needed, with those that are kept as they are. Raises DontFit.
+
+        :param system: the versions the system has installed for Python are kept too
+        :param all_kept: everything that's kept is needed, and has to be among what's found
+
+        What comes back is checked: it's from a process in which the libraries' own code can have run.
+        """
         if not needs:
             return []
         process = await self._modules.finding()
+        asked = {"do": "resolve", "requirements": list(needs), "constraints": list(kept), "index": dict(index)}
         try:
-            said = await self._ask(
-                process,
-                {"do": "resolve", "requirements": list(needs), "constraints": list(kept), "index": dict(index)},
-                FIND_TIMEOUT,
-                "Finding the versions that fit",
-            )
+            said = await self._ask(process, {**asked, "system": system}, FIND_TIMEOUT, "Finding the versions that fit")
         finally:
             await self._end(process)
         if "pins" not in said:
             why = sound(str(said.get("failed", "It said nothing")))
+            if system:
+                why = f"(The versions the system has are kept, as a library of the system's is used.) {why}"
             # As uv says it when nothing fits: anything else is a failure, such as no network
             raise (DontFit if "no solution found" in why.lower() else LibrariesError)(why)
         try:
-            return sorted({pin(one) for one in said["pins"]})
+            pins = sorted({pin(one) for one in said["pins"]})
         except (LibraryError, TypeError) as error:
             raise LibrariesError(f"What was found isn't a list of versions: {error}") from None
+        found = {name_of(one): one for one in pins}
+        if len(found) != len(pins):
+            raise LibrariesError("What was found has a library in two versions")
+        for one in kept:
+            has = found.get(name_of(one))
+            if has is None and all_kept:
+                # Building this would take from a module what it runs with
+                raise DontFit(f"{one} is kept, and what was found has nothing of it")
+            if has is not None and has != one:
+                # Not an answer to what was asked
+                raise LibrariesError(f"{one} is kept, and what was found has {has}")
+        return pins
 
-    async def _build(self, pins: Sequence[str], shared: bool, index: Mapping[str, Any], python: str) -> str:
-        """Build an environment beside those there are. Returns its name. Nothing uses it yet."""
+    async def _build(
+        self,
+        pins: Sequence[str],
+        shared: bool,
+        index: Mapping[str, Any],
+        python: str,
+        like: str | None = None,
+        imports: Sequence[str] = (),
+    ) -> str:
+        """Build an environment beside those there are. Returns its name. Nothing uses it yet.
+
+        :param like: the environment it takes the place of: what both have of a library has to be the same files
+        :param imports: what the modules that will have it import, which is tried before it's said to be built
+
+        Raises Unusable when it was built and can't be used.
+        """
         name = await self._in_database(_add, self._database, shared, list(pins))
         try:
-            await self._build_as(name, pins, index)
+            await self._build_as(name, pins, index, like)
+            if imports:
+                await self._try(name, imports)
         except BaseException:
             await asyncio.shield(self._give_up(name))
+            # Whatever the service has of it goes at the next tidying
+            self._retired.add(name)
             raise
         await self._in_database(_built_for, self._database, name, python)
         return name
+
+    async def _try(self, name: str, imports: Sequence[str]) -> None:
+        """See that an environment can be used: a process that has it finds its libraries, which runs what
+        they run when they're found, and imports what modules import. Raises Unusable."""
+        process = await self._modules.start(environment=name)
+        try:
+            said = await self._ask(
+                process,
+                {"id": 1, "do": "try", "imports": list(imports)},
+                TRY_TIMEOUT,
+                "Loading them",
+                answers=lambda said: said.get("done") == 1,
+            )
+        except LibrariesError as error:
+            raise Unusable(f"With them, what modules use can't be loaded. {error}") from None
+        finally:
+            await self._end(process)
+        if "error" in said:
+            failed = said["error"]
+            why = sound(str(failed.get("text", failed) if isinstance(failed, Mapping) else failed))
+            raise Unusable(f"With them, what modules use can't be loaded. {why}")
 
     async def _build_again(self, state: State, built: Built, about: Mapping[str, Any]) -> None:
         """The same versions under the same name, where what was built can't be used any more."""
@@ -568,7 +744,9 @@ class Libraries:
         await self._in_database(_built_for, self._database, built.name, about["python"])
         self._about = None
 
-    async def _build_as(self, name: str, pins: Sequence[str], index: Mapping[str, Any]) -> None:
+    async def _build_as(
+        self, name: str, pins: Sequence[str], index: Mapping[str, Any], like: str | None = None
+    ) -> None:
         process = await self._modules.building(name)
         try:
             said = await self._ask(
@@ -576,7 +754,11 @@ class Libraries:
             )
             if said.get("built") is not True:
                 raise LibrariesError(sound(str(said.get("failed", "It said nothing"))))
-            await self._modules.seal(name)
+            try:
+                await self._modules.seal(name, like)
+            except Refused as error:
+                # It looked at what's there, and won't have modules run with it
+                raise Unusable(str(error)) from None
         except BaseException:
             with contextlib.suppress(ServiceError):
                 await asyncio.shield(self._modules.forget_environment(name))
@@ -594,18 +776,32 @@ class Libraries:
             await asyncio.shield(self._modules.end(process))
 
     @staticmethod
-    async def _ask(process: Process, message: Mapping[str, Any], seconds: float, what: str) -> dict[str, Any]:
-        """One thing asked of a process that installs libraries, and its answer."""
+    async def _ask(
+        process: Process,
+        message: Mapping[str, Any],
+        seconds: float,
+        what: str,
+        answers: Callable[[Mapping[str, Any]], bool] = lambda said: True,
+    ) -> dict[str, Any]:
+        """One thing asked of a process that has to do with libraries, and its answer.
+
+        :param answers: whether a message from it is the answer. The others are passed over, such as what a
+            library printed.
+        """
         writer: asyncio.StreamWriter | None = None
         try:
             async with asyncio.timeout(seconds):
                 reader, writer = await asyncio.open_unix_connection(sock=process.connection)
                 writer.write(wire.pack(message, wire.MOST_TO_A_MODULE))
                 await writer.drain()
-                header = await reader.readexactly(wire.HEADER.size)
-                return wire.unpack(await reader.readexactly(wire.length(header)))
+                while True:
+                    header = await reader.readexactly(wire.HEADER.size)
+                    said = wire.unpack(await reader.readexactly(wire.length(header)))
+                    if answers(said):
+                        return said
         except TimeoutError:
-            raise LibrariesError(f"{what} didn't finish in {seconds / 60:.0f} minutes") from None
+            took = f"{seconds / 60:.0f} minutes" if seconds >= 120 else f"{seconds:.0f} seconds"
+            raise LibrariesError(f"{what} didn't finish in {took}") from None
         except (asyncio.IncompleteReadError, OSError):
             # The service says why it ended it, such as a disk that's nearly full
             why = ""
@@ -655,7 +851,12 @@ def _read(database: Database) -> State:
     with database.read() as session:
         modules = {
             (row.kind, row.module_id): Has(
-                tuple(row.needs or ()), row.choice, row.environment, bool(row.conflict), row.problem or ""
+                tuple(row.needs or ()),
+                row.choice,
+                row.environment,
+                bool(row.conflict),
+                row.problem or "",
+                bool(row.system),
             )
             for row in session.scalars(select(ModuleLibraries))
         }
@@ -687,7 +888,7 @@ def _set(session: Any, key: Key, has: Has) -> None:
         row = ModuleLibraries(kind=key[0], module_id=key[1])
         session.add(row)
     row.needs, row.choice, row.environment = list(has.needs), has.choice, has.environment
-    row.conflict, row.problem = has.conflict, has.problem
+    row.conflict, row.problem, row.system = has.conflict, has.problem, has.system
 
 
 def _add(database: Database, shared: bool, pins: list[str]) -> str:
@@ -722,6 +923,16 @@ def _move_to_shared(database: Database, key: Key, has: Has, name: str) -> None:
             old.shared = False
         new.shared = True
         _set(session, key, has)
+
+
+def _move_all(database: Database, old: str, new: str) -> None:
+    """Every module that has one environment has another from now on, which is what the first was."""
+    with database.write() as session:
+        before, after = session.get(Environment, old), session.get(Environment, new)
+        assert before is not None and after is not None
+        for row in session.scalars(select(ModuleLibraries).where(ModuleLibraries.environment == old)):
+            row.environment = new
+        after.shared, before.shared = before.shared, False
 
 
 def _remove(database: Database, name: str) -> None:

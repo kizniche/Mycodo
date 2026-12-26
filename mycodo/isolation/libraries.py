@@ -10,10 +10,14 @@ Nothing but Python's own library is used here. It runs in copies, and the daemon
 """
 
 import contextlib
+import csv
+import filecmp
+import importlib.metadata
 import os
 import re
 import site
 import socket
+import stat
 import subprocess
 import sys
 from collections.abc import Mapping, Sequence
@@ -41,6 +45,24 @@ _REQUIREMENT = re.compile(
 )
 _PIN = re.compile(rf"(?P<name>{_NAME})==(?P<version>[A-Za-z0-9][A-Za-z0-9.!+_-]*)")
 _SEPARATORS = re.compile(r"[-_.]+")
+
+
+class SealError(Exception):
+    """What was built can't be made an environment that modules run with. ``code`` is what the copy that
+    looked ends with, which is all the service gets of it: see SEAL_REFUSALS."""
+
+    def __init__(self, code: int, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+# What the service says for each, to whoever asked for the libraries
+SEAL_REFUSALS = {
+    3: "one of the libraries left a link that leads out of where they're installed",
+    4: "one of the libraries left something that's neither a file nor a folder",
+    5: "one of the libraries left a file that belongs to someone else",
+    6: "a file of a library that other modules have already isn't what it was: another library changed it",
+}
 
 
 class LibraryError(ValueError):
@@ -158,12 +180,19 @@ def use(environment: Path | None) -> None:
     os.environ["PATH"] = f"{environment / 'bin'}{os.pathsep}{os.environ.get('PATH', os.defpath)}"
 
 
-def seal(folder: Path) -> None:
+def seal(folder: Path, before: Path | None = None) -> None:
     """In a copy with the environment's ID, when nothing else runs with it any more: remove what the build
-    worked with, and let everyone read the environment and nobody write it.
+    worked with, look at what's there, and let everyone read the environment and nobody write it.
 
-    A file that would run as its owner (setuid) is none after this. Links are left: whoever follows one
-    reads with their own rights.
+    What's there is the environment's own files and folders, and links that stay inside it. A link that leads
+    out of it would be written by whoever can write where it leads, and run by every module that has the
+    environment. Only the links to Python itself lead out. A file that would run as its owner (setuid) is none
+    after this.
+
+    :param before: the environment (its ``venv``) that this one takes the place of. What a library has there,
+        it has here when it's here in the same version: another library can't have changed it.
+
+    Raises SealError.
     """
     from mycodo.isolation.fence import empty
 
@@ -171,18 +200,80 @@ def seal(folder: Path) -> None:
     if work.exists():
         empty(work)
         work.rmdir()
+    inside_of, mine, python = os.path.realpath(venv), os.getuid(), os.path.realpath(base_python())
+    programs = os.path.join(inside_of, "bin")
     os.chmod(venv, 0o555)
     for inside, folders, files in os.walk(venv):
-        # A folder is opened before it's walked into: one that's closed would hide what's in it
-        for name in folders:
+        for name in (*folders, *files):
             path = os.path.join(inside, name)
-            if not os.path.islink(path):
+            found = os.lstat(path)
+            if stat.S_ISLNK(found.st_mode):
+                leads_to = os.path.realpath(path)
+                is_python = os.path.realpath(inside) == programs and leads_to == python
+                if not is_python and os.path.commonpath([inside_of, leads_to]) != inside_of:
+                    raise SealError(3, f"{path} is a link to {os.readlink(path)}")
+            elif not (stat.S_ISDIR(found.st_mode) or stat.S_ISREG(found.st_mode)):
+                raise SealError(4, f"{path} is neither a file nor a folder")
+            elif found.st_uid != mine:
+                raise SealError(5, f"{path} belongs to the user {found.st_uid}")
+            elif stat.S_ISDIR(found.st_mode):
+                # A folder is opened before it's walked into: one that's closed would hide what's in it
                 os.chmod(path, 0o555)
-        for name in files:
-            path = os.path.join(inside, name)
-            if not os.path.islink(path):
-                os.chmod(path, 0o555 if os.stat(path, follow_symlinks=False).st_mode & 0o111 else 0o444)
+            else:
+                os.chmod(path, 0o555 if found.st_mode & 0o111 else 0o444)
+    if before is not None:
+        _as_before(site_packages(before), site_packages(venv))
     os.chmod(folder, 0o555)
+
+
+def _as_before(old: Path, new: Path) -> None:
+    """Every file of a library that's in both in the same version is the same in both. Raises SealError.
+
+    Which files a library has is read from what the old one says of itself (its RECORD), which nobody could
+    change since it was made ready. Two libraries can bring the same file: the one installed later wins, and
+    nothing says so.
+    """
+    if not old.is_dir():
+        return
+    for about in sorted(old.glob("*.dist-info")):
+        if not (new / about.name).is_dir():
+            # Not here any more, or in another version
+            continue
+        try:
+            with (about / "RECORD").open(newline="", encoding="utf-8", errors="replace") as record:
+                listed = [row[0] for row in csv.reader(record) if row]
+        except OSError:
+            continue
+        for name in listed:
+            was = old / name
+            # Not what Python or the installer writes beside it, which says where and when
+            if name.endswith(".pyc") or was.parent == about or not was.is_file() or was.is_symlink():
+                continue
+            if old not in was.resolve().parents:
+                continue
+            now = new / name
+            try:
+                same = now.is_file() and not now.is_symlink() and filecmp.cmp(was, now, shallow=False)
+            except OSError:
+                same = False
+            if not same:
+                raise SealError(6, f"{now} of {about.name.removesuffix('.dist-info')} isn't as it is in {old}")
+
+
+def system_pins(folder: Path | None) -> list[str]:
+    """The versions of what the system has installed for Python, each as ``name==version``: for a module that
+    uses a library of the system's, which was made for these."""
+    pins = set()
+    if folder is not None and folder.is_dir():
+        for found in importlib.metadata.distributions(path=[str(folder)]):
+            # One that doesn't say what it is, or in which version, keeps nothing
+            with contextlib.suppress(Exception):
+                name, version = found.metadata["Name"], found.metadata["Version"]
+                if isinstance(name, str) and isinstance(version, str) and version[:1].isdigit():
+                    pins.add(pin(f"{name}=={version}"))
+    # One version of each: a system has one
+    names = [name_of(one) for one in pins]
+    return sorted(one for one in pins if names.count(name_of(one)) == 1)
 
 
 # The program in a copy that finds versions or builds
@@ -236,6 +327,10 @@ def _resolve(message: Mapping[str, Any], uv: Path, work: Path) -> dict[str, Any]
     kept = _listed(message.get("constraints", ()), pin)
     if not needed:
         return {"pins": []}
+    if message.get("system"):
+        # What Debian's libraries were made for. Where another version is kept for other modules, nothing fits,
+        # and that's right: this module can't have both
+        kept = sorted({*kept, *system_pins(system_packages())})
     (work / "requirements.in").write_text("".join(f"{one}\n" for one in needed), encoding="ascii")
     (work / "constraints.txt").write_text("".join(f"{one}\n" for one in kept), encoding="ascii")
     failed = _uv(

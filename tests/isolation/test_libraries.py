@@ -302,6 +302,77 @@ def test_what_a_library_runs_when_its_found_is_in_the_modules_log(service):
 
 
 @linux
+def test_what_cant_be_let_stand_isnt_made_ready(service, tmp_path):
+    for name, library, why in (
+        ("own-1", "leaves-a-link", "a link that leads out of where they're installed"),
+        ("own-2", "leaves-a-pipe", "something that's neither a file nor a folder"),
+    ):
+        said = service.do("build", environment=name).ask(do="build", pins=[f"{library}==1.0"])
+        assert said["built"] is True
+        with pytest.raises(RuntimeError, match=f"What was installed can't be used: one of the libraries left {why}"):
+            service.do("seal", environment=name)
+        with pytest.raises(RuntimeError, match=f"There's no environment {name} that's built"):
+            service.start(DEVICE, environment=name)
+        service.do("forget", environment=name)
+    # A link that stays inside is one that a library can have, as the one to Python is
+    said = service.do("build", environment="own-3").ask(do="build", pins=["one==1.0"])
+    assert said["built"] is True
+    packages = libraries.site_packages(where(tmp_path, "own-3"))
+    (packages / "also_one.py").symlink_to("one.py")
+    (packages / "upwards").symlink_to("../..")
+    service.do("seal", environment="own-3")
+    assert service.do("about")["environments"] == ["own-3"]
+    # Removed here: what tidies up after the tests can't remove a link to a folder from one nobody can write
+    service.do("forget", environment="own-3")
+    until(lambda: not where(tmp_path, "own-3").parent.exists())
+
+
+@linux
+def test_what_another_environment_has_of_a_library_is_what_the_new_one_has(service, tmp_path):
+    built(service, "shared-1", "one==1.5", "two==2.0")
+    # Another version of it, or the library gone: that's what was asked for
+    for name, pins in (("shared-2", ["one==1.7", "two==2.0", "three==1.0"]), ("shared-3", ["two==2.0"])):
+        assert service.do("build", environment=name).ask(do="build", pins=pins)["built"] is True
+        service.do("seal", environment=name, like="shared-1")
+    # The same version, and another library wrote into its file
+    said = service.do("build", environment="shared-4").ask(do="build", pins=["one==1.5", "overwrites==1.0"])
+    assert said["built"] is True
+    with pytest.raises(RuntimeError, match="a file of a library that other modules have already isn't what it was"):
+        service.do("seal", environment="shared-4", like="shared-1")
+    # Its file gone counts as well
+    said = service.do("build", environment="shared-5").ask(do="build", pins=["one==1.5"])
+    assert said["built"] is True
+    (libraries.site_packages(where(tmp_path, "shared-5")) / "one.py").unlink()
+    with pytest.raises(RuntimeError, match="isn't what it was"):
+        service.do("seal", environment="shared-5", like="shared-1")
+    # Compared with one that's ready, and nothing else
+    with pytest.raises(RuntimeError, match="There's no environment shared-4 that's built"):
+        service.do("seal", environment="shared-5", like="shared-4")
+    with pytest.raises(RuntimeError, match="isn't an environment's name"):
+        service.do("seal", environment="shared-5", like="../shared-1")
+    assert service.do("about")["environments"] == ["shared-1", "shared-2", "shared-3"]
+
+
+def test_the_systems_versions(tmp_path):
+    for name, version in (("Some_Lib", "1.24.2"), ("other", "2.0"), ("twice", "1.0"), ("Twice", "2.0")):
+        about = tmp_path / f"{name}-{version}.dist-info"
+        about.mkdir()
+        (about / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n")
+    (tmp_path / "broken-1.0.dist-info").mkdir()
+    (tmp_path / "odd-1.0.dist-info").mkdir()
+    (tmp_path / "odd-1.0.dist-info/METADATA").write_text("Metadata-Version: 2.1\nName: odd\nVersion: not a version\n")
+    # Each written the one way, and nothing that isn't one version of one library
+    assert libraries.system_pins(tmp_path) == ["other==2.0", "some-lib==1.24.2"]
+    assert libraries.system_pins(tmp_path / "nothing") == libraries.system_pins(None) == []
+
+
+@linux
+def test_the_systems_versions_are_kept_for_a_module_that_uses_the_systems(service, tmp_path, monkeypatch):
+    finder = service.do("start", key=None, libraries=True)
+    assert finder.ask(do="resolve", requirements=["one"], constraints=[], system=True) == {"pins": ["one==1.0"]}
+
+
+@linux
 def test_versions_are_found_by_a_copy_that_does_nothing_else(service):
     finder = service.do("start", key=None, libraries=True)
     said = finder.ask(do="resolve", requirements=["One>=1", "two==2.5", "three"], constraints=["one==1.7", "four==4.0"])
