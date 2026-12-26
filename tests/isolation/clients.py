@@ -85,7 +85,11 @@ class Guest:
         return {"do": "call", "method": "do", "fields": {"code": code}}
 
     def is_gone(self):
-        return self.reading.read(1) == b""
+        try:
+            return self.reading.read(1) == b""
+        except ConnectionResetError:
+            # It ended before it had read all it was sent
+            return True
 
 
 class Service:

@@ -432,9 +432,10 @@ async def test_the_time_it_is_made_to_wait_is_not_its_calls(daemon, add, monkeyp
 
 async def test_one_whose_process_keeps_ending_is_started_later_each_time(daemon, add, monkeypatch):
     monkeypatch.setattr(apart, "AGAIN_AFTER", 0.5)
-    ends = "self.state['n'] = self.state.get('n', 0) + 1\nsaid = {0: 212.0}\n"
-    ends += "threading.Timer(0.05, os._exit, [3]).start()"
-    device = await add(measure=ends, period=0.2)
+    # Counts its processes: more than one measurement can fit into the life of one
+    counts = "self.state['n'] = self.state.get('n', 0) + 1"
+    ends = "said = {0: 212.0}\nthreading.Timer(0.05, os._exit, [3]).start()"
+    device = await add(setup=counts, measure=ends, period=0.2)
     context = daemon._runners[device.id]._context
     await eventually(lambda: context.state.get("n") == 3)
     began = time.monotonic()
@@ -446,6 +447,15 @@ async def test_one_whose_process_keeps_ending_is_started_later_each_time(daemon,
     # One that ran for long enough begins anew
     monkeypatch.setattr(apart, "EARLY", 0)
     await eventually(lambda: context.state["n"] >= 7)
+
+
+async def test_one_whose_process_ends_while_its_file_is_read_is_started_later_each_time(daemon, add, monkeypatch):
+    monkeypatch.setattr(apart, "AGAIN_AFTER", 30)
+    device = await add()
+    daemon.registry.get("input", "tried").path.write_text("import os\nos._exit(3)\n")
+    for said in ("ended by itself", "ended by itself", "ended 2 times in a row: the next is started in 30 s"):
+        with pytest.raises(ModuleError, match=said):
+            await daemon.measure(device.id)
 
 
 async def test_what_it_keeps_is_its_own(daemon, add, monkeypatch):

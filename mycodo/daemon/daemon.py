@@ -21,7 +21,6 @@ from mycodo import __version__
 from mycodo.boards import BoardError, choose
 from mycodo.config import Config
 from mycodo.daemon.apart import Apart
-from mycodo.daemon.calling import Calls
 from mycodo.daemon.clock import Clock
 from mycodo.daemon.context import DeviceContext, DeviceOutputs, SavedState
 from mycodo.daemon.devicelog import DEVICE_LOGGER, DeviceLog, Line
@@ -34,7 +33,7 @@ from mycodo.hardware.gpio import Pins
 from mycodo.hardware.i2c import Answers, Buses, ask
 from mycodo.isolation.service import SOCKET, Modules, ServiceError
 from mycodo.measurements import InfluxDBStore, MeasurementStore, MeasurementWriter, Point
-from mycodo.registry import Registry
+from mycodo.registry import LoadedModule, Registry
 from mycodo.services import DeviceInfo, DeviceService, NotFound
 from mycodo.services.devices import RUN_KEY, STATE_MEASUREMENTS
 from mycodo.units.database import load_units
@@ -211,6 +210,8 @@ class Daemon:
         ]
         results = await asyncio.gather(*(self._only_stop(device) for device in outputs))
         every = all(results)
+        if self._modules is not None:
+            self._modules.close()
         for step in (self.writer.stop, self.store.close):
             try:
                 await step()
@@ -229,6 +230,8 @@ class Daemon:
         try:
             if module is None or not device.options_valid:
                 raise DaemonError("its module isn't installed, or its options don't fit it")
+            if module.isolated and self._modules is None:
+                raise DaemonError("modules that aren't Mycodo's own can't be run on this system")
             context = DeviceContext(
                 device,
                 module,
@@ -240,7 +243,7 @@ class Daemon:
                 buses=self.buses,
                 pins=self.pins,
             )
-            runner = OutputRunner(module, context, stop_timeout=self._stop_timeout)
+            runner = OutputRunner(module, context, stop_timeout=self._stop_timeout, calls=self._apart(module, context))
             async with asyncio.timeout(STOP_OUTPUT_TIMEOUT):
                 if not await runner.only_stop():
                     raise DaemonError("its module didn't return, or a channel couldn't be set")
@@ -750,7 +753,7 @@ class Daemon:
             # Code that a user wrote runs in a process of its own, which there isn't yet
             self._cant_run(device, "Functions with code of a user's aren't run by this version yet")
             return
-        if device.kind == DeviceKind.INPUT and module.isolated and self._modules is None:
+        if module.isolated and self._modules is None:
             self._cant_run(device, "Modules that aren't Mycodo's own can't be run on this system")
             return
         if device.kind not in _ORDER:
@@ -777,6 +780,7 @@ class Daemon:
             self._cant_run(device, reason(error))
             return
         runner: Runner
+        apart = self._apart(module, context)
         if device.kind == DeviceKind.OUTPUT:
             self.sharing.restore(device.id, context.state)
             runner = OutputRunner(
@@ -787,8 +791,10 @@ class Daemon:
                 blocked=self._blocked,
                 resume=resume,
                 starts_off=self.sharing.starts_off,
+                wants_off=self.sharing.wants_off,
                 on_longest=self.sharing.ran_out,
                 stop_timeout=self._stop_timeout,
+                calls=apart,
             )
         elif device.kind == DeviceKind.FUNCTION:
             runner = FunctionRunner(
@@ -800,19 +806,20 @@ class Daemon:
                 stop_timeout=self._stop_timeout,
             )
         else:
-            calls: Calls | None = None
-            if module.isolated and self._modules is not None:
-                calls = apart = Apart(module, context, self._modules)
             runner = InputRunner(
-                module, context, on_change=self._publish_status, stop_timeout=self._stop_timeout, calls=calls
+                module, context, on_change=self._publish_status, stop_timeout=self._stop_timeout, calls=apart
             )
-            if calls is not None:
-                apart.on_ended = runner.ended
+        if apart is not None:
+            apart.on_ended = runner.ended
         self._runners[device.id] = runner
         self._left.pop(device.id, None)
         self._hold(device)
         runner.start()
         self._publish_status(device.id, runner.status)
+
+    def _apart(self, module: LoadedModule, context: DeviceContext) -> Apart | None:
+        """A process of its own for a module that runs in one. None for Mycodo's own."""
+        return Apart(module, context, self._modules) if module.isolated and self._modules is not None else None
 
     def _outputs_for(self, device: DeviceInfo, context: DeviceContext) -> FunctionOutputs | DeviceOutputs:
         """What a device switches other devices' channels with: requests for a Function, and one switch at

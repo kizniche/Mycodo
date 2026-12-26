@@ -278,7 +278,7 @@ class Runner:
         """Free the pins and buses the module took and didn't let go of itself: it asks for them again
         when it's set up again. A pin stays at the level it has. Not under a call that's still running."""
         if not self.stuck:
-            self._context.bus.close()
+            self._context.bus.let_go()
 
     async def _tear_down(self) -> None:
         """Let the module release what its setup() opened, if it got that far."""
@@ -294,9 +294,12 @@ class Runner:
         self._ready = False
         self._let_go()
 
-    def ended(self, why: str) -> None:
-        """The module's process ended while nothing was called of it. The next call starts another."""
-        if not self._stopped:
+    def ended(self, why: str, called: bool) -> None:
+        """The module's process ended. The next call starts another.
+
+        :param called: whether something of it was being called: that failed, then
+        """
+        if not self._stopped and not called:
             self._failed(ModuleError(why))
 
     def _failed(self, error: Exception) -> None:

@@ -176,12 +176,12 @@ class Questions:
         _, left = await asyncio.wait(set(self._hardware), timeout=FINISH_TIMEOUT)
         if left:
             return self._loop.create_task(self._finish_late(left))
-        self._context.bus.close()
+        self._context.bus.let_go()
         return None
 
     async def _finish_late(self, left: "set[asyncio.Future[Any]]") -> None:
         await asyncio.wait(left)
-        self._context.bus.close()
+        self._context.bus.let_go()
 
     # What it keeps, and asks of the store
 

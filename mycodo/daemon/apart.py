@@ -19,7 +19,7 @@ from collections import deque
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from mycodo.daemon.calling import BUSY, TookTooLong, seen
+from mycodo.daemon.calling import BUSY, Ended, TookTooLong, seen
 from mycodo.daemon.context import OWN_KEYS, DeviceContext
 from mycodo.daemon.questions import AT_ONCE, Questions
 from mycodo.daemon.runner import in_words
@@ -57,10 +57,6 @@ LINES, LINES_AT_ONCE = 100.0, 500.0
 LONG = 16384
 CHANGED = "Its file has changed since Mycodo read it: restart Mycodo to use it as it is now"
 NOT_THE_SAME = "What it declares has to be the same each time its file is read, and isn't: {}"
-
-
-class Ended(ModuleError):
-    """The module's process ended, with why."""
 
 
 class Allowance:
@@ -112,6 +108,7 @@ class Guest:
         self.on_change_taken: Callable[[], None] | None = None
         # Why it ended, once it has. And what it asked of the hardware that hasn't returned since.
         self.ended: asyncio.Future[str] = self._loop.create_future()
+        self.why = ""
         self.left: asyncio.Future[Any] | None = None
 
     @property
@@ -135,6 +132,9 @@ class Guest:
         """Have it do something. Returns the number that's known by, and what comes of it."""
         number, answer = next(self._numbers), self._loop.create_future()
         answer.add_done_callback(seen)
+        if self.over:
+            answer.set_exception(Ended(self.why or "Its process has ended"))
+            return number, answer
         self._calls[number] = answer
         self.tell({"id": number, **message})
         return number, answer
@@ -267,6 +267,7 @@ class Guest:
     def end(self, why: str) -> "asyncio.Task[None]":
         """End it, with everything it started. The task is done once nothing of it is left."""
         if self._ending is None:
+            self.why = why
             self._ending = self._loop.create_task(self._end(why))
         return self._ending
 
@@ -338,11 +339,14 @@ class _Limit:
 class Apart:
     """A device's module in a process of its own: a new one whenever the last one has ended."""
 
+    can_end = True
+
     def __init__(self, module: LoadedModule, context: DeviceContext, modules: Modules) -> None:
         self._module, self._context, self._modules = module, context, modules
         self.running: asyncio.Future[Any] | None = None
-        # Told when the process ended while nothing was called of it, with why
-        self.on_ended: Callable[[str], None] | None = None
+        # Told when the process ended by itself or for what it did, with why, and whether something was
+        # called of it: whoever called is told too
+        self.on_ended: Callable[[str, bool], None] | None = None
         self._guest: Guest | None = None
         # Calls somebody waits for, who's told when the process ends
         self._waited_for = 0
@@ -362,6 +366,9 @@ class Apart:
 
     def rest(self) -> float:
         return 0.0 if self.is_there else max(0.0, self._again_at - asyncio.get_running_loop().time())
+
+    def hurry(self) -> None:
+        self._again_at = 0.0
 
     async def begin(self) -> bool:
         if self.is_there:
@@ -383,9 +390,11 @@ class Apart:
         try:
             await guest.open()
             await self._load(guest, text)
-        except BaseException:
+        except BaseException as error:
             await asyncio.shield(guest.end("It wasn't loaded"))
             self.running = guest.left or self.running
+            if isinstance(error, Ended):
+                self._ended_early(guest)
             raise
         self._guest = guest
         guest.ended.add_done_callback(lambda ended: self._it_ended(guest, ended.result()))
@@ -457,7 +466,7 @@ class Apart:
     async def _call(self, message: Mapping[str, Any], timeout: float | None, method: str) -> Any:
         guest = self._guest
         if guest is None or guest.over:
-            raise ModuleError("Its process has ended")
+            raise Ended(guest.why if guest is not None and guest.why else "Its process has ended")
         is_async = self.is_async(method)
         if self.stuck and not is_async:
             raise ModuleError(BUSY)
@@ -507,16 +516,19 @@ class Apart:
     def _it_ended(self, guest: Guest, why: str) -> None:
         if guest.left is not None:
             self.running = guest.left
-        if why:
-            # Not one that was ended to start over
-            now = asyncio.get_running_loop().time()
-            self._ends = self._ends + 1 if now - guest.began < EARLY else 1
-            if self._ends > 1:
-                rest = min(AGAIN_MOST, AGAIN_AFTER * 2.0 ** min(self._ends - 2, 20))
-                self._again_at = now + rest
-                why = f"{why} ({self._ends} times in a row: the next is started after {in_words(rest)})"
-        if self._guest is guest and why and not self._waited_for and self.on_ended is not None:
-            self.on_ended(why)
+        # Not one that was ended to start over
+        if why and (rest := self._ended_early(guest)):
+            why = f"{why} ({self._ends} times in a row: the next is started after {in_words(rest)})"
+        if self._guest is guest and why and self.on_ended is not None:
+            self.on_ended(why, self._waited_for > 0)
+
+    def _ended_early(self, guest: Guest) -> float:
+        """Count a process that ended. Returns how long the next one waits."""
+        now = asyncio.get_running_loop().time()
+        self._ends = self._ends + 1 if now - guest.began < EARLY else 1
+        rest = min(AGAIN_MOST, AGAIN_AFTER * 2.0 ** min(self._ends - 2, 20)) if self._ends > 1 else 0.0
+        self._again_at = now + rest
+        return rest
 
     def stop(self) -> None:
         if self._guest is not None:

@@ -422,6 +422,8 @@ class _Hold:
     def __init__(self, owner: tuple[str, str]) -> None:
         self.owner = owner
         self.handle: _Handle | None = None
+        # The device's module ended: the pin stays as it is until the device asks for it again
+        self.left = False
         # The PWM chip and channel, for a pin taken with PWM: two pins can be one channel
         self.channel: tuple[Path, int] | None = None
 
@@ -572,6 +574,13 @@ class Pins:
         hold.handle = handle
         return handle
 
+    def leave(self, device_id: str) -> None:
+        """A device's module ended, and is started again: its pins stay as they are, and nobody else's."""
+        with self._lock:
+            for hold in self._held.values():
+                if hold.owner[0] == device_id and hold.handle is not None:
+                    hold.left = True
+
     def release(self, device_id: str) -> None:
         """A device has stopped: what it still holds is let go of."""
         with self._lock:
@@ -602,9 +611,13 @@ class Pins:
             holder = self._held.get(pin.name)
             if holder is not None and holder.owner[0] != owner[0]:
                 raise PinInUse(f"{pin.name} is used by {holder.owner[1]}: one device has a pin at a time")
-            if holder is not None:
+            if holder is not None and not holder.left:
                 raise PinInUse(f"{pin.name} is taken twice by {owner[1]}: a device asks for a pin once")
             self._held[pin.name] = hold
+        if holder is not None and holder.handle is not None:
+            # The line is let go of for a moment, as when a device is started again
+            with contextlib.suppress(Exception):
+                holder.handle.close()
         return pin, hold
 
     def _let_go(self, name: str, hold: _Hold) -> None:

@@ -199,6 +199,8 @@ class DeviceBus:
         self._devices: dict[tuple[int, int, str | None], Device] = {}
         self._pins, self._owner, self._stopping = pins, owner, stopping
         self._held: list[InputPin | OutputPin | PwmPin] = []
+        # For an Output whose module can end: its pins stay as they are until the next one takes them
+        self.keeps_pins = False
 
     def i2c(self, option: Any = None) -> Device:
         if self._on_the_loop():
@@ -268,6 +270,16 @@ class DeviceBus:
                 "one that's given"
             )
         return value
+
+    def let_go(self) -> None:
+        """The module has ended, or couldn't be set up. It asks again for what it uses."""
+        if not self.keeps_pins or self._pins is None:
+            self.close()
+            return
+        for device in self._devices.values():
+            device.close()
+        self._devices = {}
+        self._pins.leave(self._owner[0])
 
     def close(self) -> None:
         """The device has stopped: what its module still holds can't be used any more."""

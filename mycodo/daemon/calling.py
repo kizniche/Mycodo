@@ -26,9 +26,15 @@ class TookTooLong(ModuleError):
         self.call = call
 
 
+class Ended(ModuleError):
+    """The module's process ended, with why."""
+
+
 class Calls(Protocol):
     """A device's module, wherever it runs."""
 
+    # Whether what it runs in can end by itself
+    can_end: bool
     # The call of the module that holds up the others, or the last one that did
     running: "asyncio.Future[Any] | None"
 
@@ -44,6 +50,9 @@ class Calls(Protocol):
 
     def rest(self) -> float:
         """Seconds until there can be an instance again, after some that ended by themselves."""
+
+    def hurry(self) -> None:
+        """There can be an instance again at once: what waits for one doesn't wait for that time."""
 
     async def begin(self) -> bool:
         """See to it that there's an instance of the module. True when it's a new one, not set up yet."""
@@ -73,6 +82,8 @@ class Here:
     """A module of Mycodo's own, in the daemon. A thread can't be stopped from outside: a call in it that
     takes longer than its time goes on, and nothing else of the module is called until it returns."""
 
+    can_end = False
+
     def __init__(self, module: LoadedModule, context: DeviceContext) -> None:
         self._module, self._context = module, context
         self.instance: Module | None = None
@@ -94,6 +105,9 @@ class Here:
 
     def rest(self) -> float:
         return 0.0
+
+    def hurry(self) -> None:
+        pass
 
     async def begin(self) -> bool:
         if self.instance is not None:

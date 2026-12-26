@@ -1,0 +1,506 @@
+"""Outputs that aren't Mycodo's own: in a process of their own, which can end at any moment."""
+
+import asyncio
+import contextlib
+import logging
+import os
+import shutil
+import signal
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import pytest
+
+from mycodo import boards
+from mycodo.daemon import apart, outputs
+from mycodo.daemon.daemon import Daemon
+from mycodo.daemon.outputs import UNKNOWN, NotKnown, Refused
+from mycodo.daemon.runner import ERROR, RUNNING
+from mycodo.hardware.gpio import Pins
+from mycodo.module import ModuleError
+from mycodo.services import DeviceService
+
+from ..hardware.test_gpio import PlayedChips
+from ..helpers import eventually
+from .test_apart import Service, is_there
+from .test_daemon import FAR_AHEAD, LONG_AGO
+
+pytestmark = [
+    pytest.mark.anyio,
+    pytest.mark.skipif(sys.platform == "win32", reason="A process copies itself on Linux only"),
+]
+
+# Writes each call to a file, and does what another file says when it's called
+VALVES = """
+import asyncio, os, time
+from pathlib import Path
+from mycodo.module import ModuleError, Output
+
+MODULE = {
+    "kind": "output", "id": "apart_valves", "name": "Valves",
+    "channels": [
+        {"channel": 0, "type": "on_off", "name": "Inlet"},
+        {"channel": 1, "type": "on_off", "name": "Drain"},
+        {"channel": 2, "type": "pwm", "name": "Dimmer"},
+        {"channel": 3, "type": "amount", "name": "Pump"},
+    ],
+    "options": [
+        {"id": "folder", "type": "text", "label": "Folder"},
+        {"id": "pin", "type": "gpio_pin", "label": "Pin"},
+        {"id": "note", "type": "text", "label": "Note"},
+    ],
+    "commands": [{"id": "pid", "label": "Pid"}],
+}
+
+class Valves(Output):
+    def _does(self, called, channel=None, state=None, amount=None):
+        folder = Path(self.options.folder)
+        with open(folder / "calls", "a") as calls:
+            calls.write(" ".join(str(one) for one in (called, channel, state, amount) if one is not None) + "\\n")
+        found = {}
+        exec((folder / "does").read_text(), globals() | locals(), found)
+        return found.get("said")
+    def setup(self):
+        if self.options.pin:
+            self.relay = self.bus.output_pin()
+        self._does("setup")
+    def set(self, channel, state=None, amount=None, duration=None):
+        self._does("set", channel, state, amount)
+        if self.options.pin and channel == 0:
+            self.relay.set(state == "on")
+    def get(self, channel): return self._does("get", channel)
+    def teardown(self): self._does("teardown")
+    def pid(self): return os.getpid()
+"""
+
+PLUGS = """
+import asyncio, os
+from mycodo.module import Output
+
+MODULE = {
+    "kind": "output", "id": "apart_plugs", "name": "Plugs",
+    "channels": [{"channel": 0, "type": "on_off", "name": "Heater"}, {"channel": 1, "type": "on_off", "name": "Fan"}],
+}
+
+class Plugs(Output):
+    async def set(self, channel, state=None, amount=None, duration=None):
+        if state == "on":
+            await asyncio.sleep(0.5 if channel else 0.1)
+            if channel:
+                os._exit(3)
+"""
+
+
+class Hardware:
+    """What the module was asked, and what it does when it's asked again."""
+
+    def __init__(self, folder):
+        self.folder = folder
+        folder.mkdir()
+        self.does("")
+
+    def does(self, code):
+        beside = self.folder / "beside"
+        beside.write_text(code)
+        beside.replace(self.folder / "does")
+
+    def ends_once(self, when):
+        """Its process ends the next time this is so, and only then."""
+        done = self.folder / "ended"
+        self.does(f"done = Path({str(done)!r})\nif {when} and not done.exists(): done.touch(); os._exit(3)")
+
+    def calls(self, what="set "):
+        try:
+            lines = (self.folder / "calls").read_text().splitlines()
+        except FileNotFoundError:
+            return []
+        return [line.removeprefix("set ") for line in lines if line.startswith(what)]
+
+    def forget(self):
+        (self.folder / "calls").unlink(missing_ok=True)
+
+
+@pytest.fixture
+def service():
+    folder = Path(tempfile.mkdtemp(prefix="mycodo-"))
+    service = Service(folder)
+    yield service
+    service.close()
+    shutil.rmtree(folder)
+
+
+@pytest.fixture
+def hardware(tmp_path):
+    return Hardware(tmp_path / "hardware")
+
+
+@pytest.fixture
+def chips():
+    return PlayedChips()
+
+
+@pytest.fixture
+def a_daemon(database, registry, store, tmp_path, service, write_module, chips):
+    for name, text in (("apart_valves", VALVES), ("apart_plugs", PLUGS)):
+        registry.add_file(write_module(text, f"{name}.py"))
+    assert registry.problems == {}
+
+    def a_daemon():
+        pins = Pins(boards.boards()["raspberry_pi_cm4"], chips, sys=tmp_path / "sys", root=tmp_path)
+        daemon = Daemon(
+            database,
+            registry,
+            store,
+            write_interval=0.02,
+            stop_timeout=1,
+            pins=pins,
+            modules_socket=service.path,
+            running_file=tmp_path / "running",
+        )
+        daemon.devices = DeviceService(database, registry)
+        return daemon
+
+    return a_daemon
+
+
+@pytest.fixture
+async def daemon(a_daemon):
+    daemon = a_daemon()
+    await daemon.start()
+    yield daemon
+    if not daemon._stopped:
+        await daemon.stop()
+
+
+@pytest.fixture
+def add(daemon, hardware):
+    async def add(settings=None, module="apart_valves", name="Tank", waits=True, **options):
+        if module == "apart_valves":
+            options["folder"] = str(hardware.folder)
+        device = daemon.devices.add("output", module, name=name, options=options)
+        for number, changes in (settings or {}).items():
+            daemon.devices.update_channel(device.channels[number].id, settings=changes)
+        daemon.devices.update(device.id, enabled=True)
+        await daemon.reload(device.id)
+        if waits:
+            await eventually(lambda: daemon.status_of(device.id).state == RUNNING)
+        return daemon.devices.get(device.id)
+
+    return add
+
+
+async def end(daemon, device):
+    """End its process, as a crash does. Returns once the daemon knows."""
+    runner = daemon._runners[device.id]
+    os.kill(int(await daemon.command(device.id, "pid", {})), signal.SIGKILL)
+    await eventually(lambda: runner._gone.is_set() or runner.starts > 1)
+
+
+def state(daemon, device, number=0):
+    return daemon._runners[device.id].channels[number]
+
+
+async def test_its_channels_are_switched_in_its_process(daemon, add, hardware, store):
+    tank = await add({0: {"shutdown": "off"}, 1: {"default": "on", "shutdown": "keep"}, 2: {"shutdown": 10}})
+    assert hardware.calls() == ["0 off", "2 off 0.0", "3 off", "1 on"]
+    pid = int(await daemon.command(tank.id, "pid", {}))
+    assert pid != os.getpid() and is_there(pid)
+    inlet = tank.channels[0].id
+    await daemon.switch(inlet, "on", duration=0.2, by="kyle")
+    assert state(daemon, tank).state == "on"
+    await eventually(lambda: state(daemon, tank).state == "off")
+    hardware.does("raise ModuleError('No water')")
+    with pytest.raises(Exception, match="No water"):
+        await daemon.switch(tank.channels[2].id, amount=30)
+    assert is_there(pid)
+    hardware.does("said = 1 if channel == 1 else 'off'")
+    hardware.forget()
+    await daemon.stop()
+    assert hardware.calls() == ["0 off", "3 off", "2 on 10.0"] and hardware.calls("teardown") == ["teardown"]
+    assert not is_there(pid)
+    kept = await store.range(tank.measurements[1].id, LONG_AGO, FAR_AHEAD)
+    assert [point.value for point in kept] == [1.0]
+
+
+@pytest.mark.parametrize("said", ["float('nan')", "[1]", "{'on': 1}"])
+async def test_an_answer_that_makes_no_sense_is_not_what_it_is_at(daemon, add, hardware, said, caplog):
+    tank = await add()
+    hardware.does(f"said = {said}")
+    assert (await daemon.switch(tank.channels[0].id, "on")).reported is None
+    assert "couldn't be asked what it's at" in caplog.text and daemon.status_of(tank.id).state == RUNNING
+
+
+async def test_after_its_process_ended_each_channel_is_set_to_what_it_was_at(daemon, add, hardware, store):
+    tank = await add({1: {"default": "on"}, 2: {"default": 40}})
+    inlet, drain, dimmer, pump = (channel.id for channel in tank.channels)
+    await daemon.switch(inlet, "on", duration=30, by="kyle")
+    await daemon.hold(drain, "on", by="kyle")
+    await daemon.switch(pump, amount=5)
+    before = {number: state(daemon, tank, number).as_dict() for number in range(3)}
+    hardware.forget()
+    seen = []
+    runner = daemon._runners[tank.id]
+    listening, runner._on_channel = runner._on_channel, lambda channel: (seen.append(channel.state), listening(channel))
+    await end(daemon, tank)
+    await eventually(lambda: daemon.status_of(tank.id).state == RUNNING and runner.starts == 2)
+    # All of them weren't known for a moment, and then as before: the same time on, the same hold
+    assert seen[:4] == ["unknown"] * 4
+    after = {number: state(daemon, tank, number).as_dict() for number in range(3)}
+    left = [abs(time.mktime(time.strptime(one[0]["until"][:19], "%Y-%m-%dT%H:%M:%S"))) for one in (before, after)]
+    assert abs(left[0] - left[1]) <= 1
+    for one in (before, after):
+        del one[0]["until"]
+    different = {
+        name: (before[one][name], after[one][name])
+        for one in after
+        for name in after[one]
+        if before[one][name] != after[one][name]
+    }
+    assert different == {}
+    # An amount was given once
+    await asyncio.sleep(0.2)
+    assert sorted(hardware.calls()) == ["0 on", "1 on", "2 on 40.0"]
+    assert state(daemon, tank, 3).state == "unknown" and "ended" in state(daemon, tank, 3).problem
+    recorded = [point.value for point in await store.range(tank.measurements[1].id, LONG_AGO, FAR_AHEAD)]
+    await eventually(lambda: daemon.writer.pending == 0)
+    recorded = [point.value for point in await store.range(tank.measurements[1].id, LONG_AGO, FAR_AHEAD)]
+    assert recorded == [1.0, UNKNOWN, 1.0]
+
+
+async def test_an_off_its_process_ended_in_is_not_known_and_done_by_the_next(daemon, add, hardware):
+    tank = await add()
+    inlet = tank.channels[0].id
+    await daemon.switch(inlet, "on")
+    hardware.ends_once("called == 'set' and channel == 0")
+    hardware.forget()
+    with pytest.raises(NotKnown, match=r"It isn't known whether Tank: Inlet was switched off: Its process ended"):
+        await daemon.switch(inlet, "off", by="kyle")
+    await eventually(lambda: daemon.status_of(tank.id).state == RUNNING)
+    channel = state(daemon, tank)
+    assert (channel.state, channel.by, channel.problem) == ("off", "kyle", "")
+    # The Output did it, and nothing else asked for it as well
+    await asyncio.sleep(0.3)
+    assert [call for call in hardware.calls() if call.startswith("0")] == ["0 off", "0 off"]
+
+
+async def test_one_that_ends_when_it_switches_on_is_not_tried_again_and_again(daemon, add, hardware, monkeypatch):
+    monkeypatch.setattr(apart, "AGAIN_AFTER", 0.4)
+    monkeypatch.setattr(outputs, "OFF_AGAIN_MOST", 0.1)
+    tank = await add({1: {"default": "on"}})
+    hardware.forget()
+    hardware.does("if called == 'set' and state == 'on': os._exit(3)")
+    await end(daemon, tank)
+    runner = daemon._runners[tank.id]
+    # After 0, 0.4, 0.8 and 1.6 seconds. What should be off is known to be in between.
+    began, off_known = time.monotonic(), 0.0
+    while len(hardware.calls("set 1 on")) < 4 and time.monotonic() - began < 15:
+        off_known += 0.01 * (state(daemon, tank, 0).state == "off")
+        await asyncio.sleep(0.01)
+    assert time.monotonic() - began > 1.1 and off_known > 0.3
+    starts = runner.starts
+    await eventually(lambda: runner.starts > starts and state(daemon, tank, 0).state == "off")
+    await eventually(lambda: "nothing is switched on for another" in daemon.status_of(tank.id).message)
+    assert state(daemon, tank, 1).state == "unknown" and daemon.status_of(tank.id).state == ERROR
+    with pytest.raises(Refused, match="isn't switched on yet: its module's process ended several times in a row"):
+        await daemon.switch(tank.channels[0].id, "on")
+    # Off is done at once all the while
+    await daemon.switch(tank.channels[1].id, "off", by="kyle")
+    hardware.does("")
+    await eventually(lambda: daemon.status_of(tank.id).state == RUNNING)
+    assert state(daemon, tank, 1).state == "off" and runner.starts > 2
+
+
+async def test_what_is_wanted_while_there_is_no_process(daemon, add, hardware, monkeypatch):
+    monkeypatch.setattr(apart, "AGAIN_AFTER", 3)
+    monkeypatch.setattr(apart, "AGAIN_MOST", 3)
+    tank = await add({0: {"default": "on"}, 1: {"default": "on"}, 2: {"default": 50}})
+    inlet, drain, dimmer, _ = (channel.id for channel in tank.channels)
+    pair = await add(name="Pair", pin=None)
+    daemon.devices.update_channel(pair.channels[0].id, settings={"interlocks": [{"channel": inlet, "wait": 0}]})
+    await daemon.reload(pair.id)
+    hardware.does("if called == 'setup': os._exit(3)")
+    await end(daemon, tank)
+    await eventually(lambda: "times in a row" in daemon.status_of(tank.id).message)
+    # On isn't done, and says why. What it's never on together with stays off: it isn't known to be off.
+    with pytest.raises(ModuleError, match=r"Tank isn't running: Its process ended"):
+        await daemon.switch(inlet, "on")
+    with pytest.raises(Refused, match="isn't known whether Tank: Inlet is off|while Tank: Inlet is on"):
+        await daemon.switch(pair.channels[0].id, "on")
+    # Off is kept: by hand, as a hold, and as an override
+    hardware.does("")
+    hardware.forget()
+    began = time.monotonic()
+    with pytest.raises(NotKnown, match="can't be switched off now, and is as soon as its module runs again"):
+        await daemon.switch(inlet, "off", by="kyle")
+    with pytest.raises(NotKnown):
+        await daemon.hold(drain, "off", by="kyle")
+    await daemon.override(dimmer, "off", by="kyle")
+    await eventually(lambda: daemon.status_of(tank.id).state == RUNNING)
+    # And that's done at once, not when the next try was due
+    assert time.monotonic() - began < 2.5
+    assert not [call for call in hardware.calls() if " on" in call]
+    assert [state(daemon, tank, number).state for number in range(3)] == ["off"] * 3
+    assert state(daemon, tank, 1).hold == "off" and state(daemon, tank).by == "kyle"
+    await daemon.switch(pair.channels[0].id, "on")
+
+
+async def test_one_that_could_not_start_yet_keeps_an_off_by_hand(daemon, add, hardware, monkeypatch):
+    monkeypatch.setattr(apart, "AGAIN_AFTER", 1)
+    hardware.does("if called == 'setup': os._exit(3)")
+    tank = await add({0: {"default": "on"}}, waits=False)
+    await eventually(lambda: len(hardware.calls("setup")) >= 2)
+    with pytest.raises(NotKnown):
+        await daemon.switch(tank.channels[0].id, "off", by="kyle")
+    hardware.does("")
+    await eventually(lambda: daemon.status_of(tank.id).state == RUNNING)
+    await asyncio.sleep(0.2)
+    assert state(daemon, tank).state == "off" and "0 on" not in hardware.calls()
+
+
+async def test_what_is_held_off_while_it_starts_again_is_held_off(daemon, add, hardware):
+    tank = await add({0: {"default": "on"}})
+    inlet, drain = tank.channels[0].id, tank.channels[1].id
+    await daemon.override(inlet, "on", by="a user")
+    hardware.does("if called == 'setup': raise OSError('No answer')")
+    daemon.devices.update(tank.id, options={"folder": str(hardware.folder), "note": "another"})
+    await daemon.reload(tank.id)
+    await eventually(lambda: "No answer" in daemon.status_of(tank.id).message)
+    for channel in (inlet, drain):
+        with contextlib.suppress(NotKnown):
+            await daemon.hold(channel, "off", by="kyle")
+    hardware.does("")
+    daemon.devices.update(tank.id, options={"folder": str(hardware.folder), "note": "a third"})
+    await daemon.reload(tank.id)
+    await eventually(lambda: daemon.status_of(tank.id).state == RUNNING)
+    await asyncio.sleep(0.1)
+    for number in (0, 1):
+        assert (state(daemon, tank, number).state, state(daemon, tank, number).hold) == ("off", "off")
+    await daemon.hold(drain, None, by="kyle")
+    assert state(daemon, tank, 1).hold is None
+
+
+async def test_one_whose_setup_fails_is_not_tried_without_end_for_a_channel_that_should_be_off(daemon, add, hardware):
+    ended = hardware.folder / "ended"
+    hardware.does(
+        f"ended = Path({str(ended)!r})\n"
+        "if called == 'set' and channel == 2: ended.touch(); os._exit(3)\n"
+        "if called == 'setup' and ended.exists(): raise OSError('No answer')"
+    )
+    # Its first channel goes on, and then its process ends: from then on it can't be set up
+    tank = await add({0: {"default": "on"}, 2: {"default": 40}}, waits=False)
+    await eventually(lambda: "No answer" in daemon.status_of(tank.id).message)
+    inlet = tank.channels[0].id
+    overriding = asyncio.create_task(daemon.override(inlet, "off", by="kyle"))
+    for _ in range(20):
+        with contextlib.suppress(ModuleError):
+            await daemon.switch(inlet, "off", by="kyle")
+        await asyncio.sleep(0.03)
+    # Once more at once, since it should be off, and then only after a while
+    assert len(hardware.calls("setup")) <= 4
+    overriding.cancel()
+
+
+async def test_a_time_that_runs_out_while_there_is_no_process(daemon, add, hardware, monkeypatch):
+    monkeypatch.setattr(apart, "AGAIN_AFTER", 60)
+    tank = await add({1: {"max_on": 0.8, "after_max_on": 0.5, "default": "on"}})
+    await eventually(lambda: state(daemon, tank, 1).state == "on" and not state(daemon, tank, 1).overdue)
+    inlet = tank.channels[0].id
+    await daemon.switch(inlet, "on", duration=0.7, by="kyle")
+    hardware.does("if called == 'setup': os._exit(3)")
+    await end(daemon, tank)
+    await eventually(lambda: "2 times in a row" in daemon.status_of(tank.id).message)
+    # Nothing would start another for a minute, if nothing had to go off
+    hardware.does("")
+    hardware.forget()
+    await eventually(lambda: state(daemon, tank).state == "off" and state(daemon, tank, 1).state == "off")
+    assert state(daemon, tank).by == "its timer"
+    assert not [call for call in hardware.calls() if call.startswith("0 on")]
+
+
+async def test_its_pin_stays_as_it_is_and_nobody_elses(daemon, add, hardware, chips, monkeypatch):
+    monkeypatch.setattr(apart, "AGAIN_AFTER", 1)
+    tank = await add({0: {"default": "on"}}, pin="GPIO17")
+    line = chips.requests[-1][3]
+    assert line.on and not line.closed
+    hardware.does("if called == 'setup': os._exit(3)")
+    taken = len(chips.requests)
+    await end(daemon, tank)
+    await eventually(lambda: "2 times in a row" in daemon.status_of(tank.id).message)
+    # One process after another took it over, and it's the Output's all the while
+    assert len(chips.requests) > taken and not chips.requests[-1][3].closed
+    with pytest.raises(ModuleError, match="GPIO17 is used by Tank"):
+        daemon.pins.output("GPIO17", ("other", "the output Other"))
+    hardware.does("")
+    await eventually(lambda: daemon.status_of(tank.id).state == RUNNING)
+    assert chips.requests[-1][3].on and [one[3].closed for one in chips.requests].count(False) == 1
+    await daemon.stop()
+    assert all(one[3].closed for one in chips.requests)
+
+
+async def test_it_stops_as_it_should_though_its_process_ended(daemon, add, hardware, monkeypatch, tmp_path):
+    monkeypatch.setattr(apart, "AGAIN_AFTER", 60)
+    tank = await add({0: {"default": "on"}, 1: {"default": "on", "shutdown": "on"}})
+    hardware.does("if called == 'setup': os._exit(3)")
+    await end(daemon, tank)
+    await eventually(lambda: "2 times in a row" in daemon.status_of(tank.id).message)
+    # Once more for what it stops as, though that ends its process the first time
+    hardware.ends_once("called == 'set'")
+    hardware.forget()
+    await daemon.stop()
+    assert hardware.calls() == ["0 off", "0 off", "2 off 0.0", "3 off", "1 on"]
+    assert not (tmp_path / "running").exists()
+
+
+async def test_one_that_cannot_be_stopped_is_tried_when_the_daemon_has_ended(daemon, a_daemon, add, hardware, tmp_path):
+    tank = await add({0: {"default": "on"}})
+    hardware.does("if called == 'set': os._exit(3)")
+    await daemon.stop()
+    # What it's at isn't known: mycodo-daemon --stop-outputs does it, in a process of its own too
+    assert (tmp_path / "running").exists() and tank.id
+    hardware.does("")
+    hardware.forget()
+    again = a_daemon()
+    assert await again.stop_outputs() is True
+    assert hardware.calls() == ["0 off", "1 off", "2 off 0.0", "3 off"] and not (tmp_path / "running").exists()
+
+
+async def test_one_that_hangs_while_it_switches_is_ended_and_carries_on(daemon, add, hardware, monkeypatch):
+    monkeypatch.setattr(outputs, "SWITCH_TIMEOUT", 0.5)
+    tank = await add({1: {"default": "on"}})
+    hardware.does("if called == 'set' and channel == 0 and state == 'on': time.sleep(60)")
+    with pytest.raises(NotKnown, match=r"set\(\) didn't finish in 0.5 seconds, so its process was ended"):
+        await daemon.switch(tank.channels[0].id, "on", duration=5)
+    await eventually(lambda: daemon.status_of(tank.id).state == RUNNING)
+    assert state(daemon, tank).state == "off" and state(daemon, tank, 1).state == "on"
+
+
+async def test_channels_switched_at_the_same_time_when_its_process_ends(daemon, add):
+    plugs = await add(module="apart_plugs", name="Plugs")
+    heater, fan = (channel.id for channel in plugs.channels)
+    results = await asyncio.gather(daemon.switch(heater, "on"), daemon.switch(fan, "on"), return_exceptions=True)
+    assert results[0].on and isinstance(results[1], NotKnown)
+    await eventually(lambda: daemon.status_of(plugs.id).state == RUNNING)
+    assert [state(daemon, plugs, number).state for number in (0, 1)] == ["on", "off"]
+
+
+async def test_other_settings_while_there_is_no_process(daemon, add, hardware, monkeypatch, caplog):
+    caplog.set_level(logging.INFO)
+    monkeypatch.setattr(apart, "AGAIN_AFTER", 60)
+    tank = await add({1: {"default": "on"}})
+    inlet, drain = tank.channels[0].id, tank.channels[1].id
+    await daemon.switch(inlet, "on", by="kyle")
+    hardware.does("if called == 'setup' and self.options.note != 'right': os._exit(3)")
+    await end(daemon, tank)
+    await eventually(lambda: "2 times in a row" in daemon.status_of(tank.id).message)
+    with pytest.raises(NotKnown):
+        await daemon.switch(drain, "off", by="kyle")
+    hardware.forget()
+    options = {"folder": str(hardware.folder), "note": "right"}
+    daemon.devices.update(tank.id, options=options)
+    await daemon.reload(tank.id)
+    await eventually(lambda: daemon.status_of(tank.id).state == RUNNING)
+    await eventually(lambda: state(daemon, tank, 1).state == "off")
+    assert state(daemon, tank).state == "on" and state(daemon, tank).by == "kyle"
+    assert "1 on" not in hardware.calls()

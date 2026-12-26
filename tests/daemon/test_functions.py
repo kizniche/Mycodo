@@ -956,7 +956,7 @@ class Plug(Output):
         Plug.calls.append("blink")
         return "Blinked"
 """
-    plug = registry.add_file(write_module(text, "plug.py"), "custom").cls
+    plug = registry.add_file(write_module(text, "plug.py"), "builtin").cls
     assert registry.problems == {}
     lamp = devices.add("output", "plug", name="Lamp")
     devices.update(lamp.id, enabled=True)
@@ -989,7 +989,7 @@ class Doser(Output):
         Doser.given.append(amount)
 """
     text = text.replace("import Output", "import ModuleError, Output")
-    doser = registry.add_file(write_module(text, "doser.py"), "custom").cls
+    doser = registry.add_file(write_module(text, "doser.py"), "builtin").cls
     assert registry.problems == {}
     acid = devices.add("output", "doser", name="Acid pump")
     devices.update(acid.id, enabled=True)
