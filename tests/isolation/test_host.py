@@ -1,5 +1,6 @@
 """The service that has a process for each module, without other users: see test_service.py for those."""
 
+import json
 import os
 import signal
 import socket
@@ -21,10 +22,17 @@ def begin(tmp_path):
     """Starts the service. With the user IDs that are taken already."""
     started = []
 
-    def begin(*taken, first=70000):
+    def begin(*taken, first=70000, **watch):
         ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         words = [sys.executable, "-m", "tests.isolation.hosting", str(theirs.fileno()), str(tmp_path)]
-        environment = {**os.environ, "MYCODO_FIRST_ID": str(first)}
+        everyone = shared(tmp_path)
+        everyone.mkdir(exist_ok=True)
+        environment = {
+            **os.environ,
+            "MYCODO_FIRST_ID": str(first),
+            "MYCODO_TEST_WATCH": json.dumps(watch),
+            "MYCODO_TEST_SHARED": str(everyone),
+        }
         process = subprocess.Popen([*words, *map(str, taken)], pass_fds=[theirs.fileno()], env=environment)
         theirs.close()
         service = Service(ours)
@@ -44,6 +52,11 @@ def begin(tmp_path):
 @pytest.fixture
 def service(begin):
     return begin()
+
+
+def shared(tmp_path):
+    """The folder that stands in for the ones every module can write in."""
+    return tmp_path.with_name(tmp_path.name + "-everyone")
 
 
 def is_there(pid):
@@ -319,3 +332,165 @@ def test_nothing_but_pythons_own_libraries_is_loaded():
     code += "; print(*{name.partition('.')[0] for name in set(sys.modules) - before})"
     loaded = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout.split()
     assert set(loaded) - sys.stdlib_module_names == {"mycodo"}
+
+
+# Looks often, so that a test doesn't wait
+OFTEN = {"every": 0.1, "folders": 0.2}
+WRITES = "open({!r}, 'wb').write(bytes({}))"
+# Goes on writing, 4 MB a second
+KEEPS_WRITING = """
+import threading
+def write():
+    number = 0
+    while True:
+        number += 1
+        with open(f"more-{number}", "wb") as file:
+            file.write(bytes(200_000))
+        time.sleep(0.05)
+threading.Thread(target=write, daemon=True).start()
+"""
+
+
+def test_a_device_with_too_much_in_its_folder_is_ended_and_says_so(begin, tmp_path):
+    service = begin(**OFTEN)
+    guest, other = service.start(DEVICE, folder=2**20), service.start(OTHER, folder=2**20)
+    other.do(WRITES.format("some", 500_000))
+    guest.do("os.mkdir('inside')\n" + WRITES.format("inside/much", 3 * 2**20))
+    why = service.why(guest)
+    assert "in its folder, and 1.0 MB is the most" in why and why.startswith("It had 3.")
+    # What it wrote is the user's, and stays
+    assert (tmp_path / "devices" / str(guest.uid) / "inside/much").stat().st_size == 3 * 2**20
+    # Started again, it has the time until the next look to remove what it doesn't need
+    again = service.start(DEVICE, folder=2**20)
+    again.do("os.unlink('inside/much')")
+    time.sleep(1)
+    # And the one that kept to its limit was never ended
+    assert again.do("said = 1") == "1" and other.do("said = 1") == "1" and not service.ended.get(other.number)
+
+
+def test_a_device_with_too_much_where_everyone_writes_is_ended_and_says_so(begin, tmp_path):
+    service = begin(**OFTEN)
+    guest = service.start(DEVICE, shared=2**20)
+    everyone = shared(tmp_path)
+    guest.do(WRITES.format(str(everyone / "little"), 500_000))
+    time.sleep(0.6)
+    assert guest.do("said = 1") == "1"
+    guest.do(f"os.mkdir({str(everyone / 'mine')!r})\n" + WRITES.format(str(everyone / "mine/much"), 2**20))
+    why = service.why(guest)
+    assert why.startswith("It had 1.") and "in the folders that all modules share" in why
+    assert "where a device can have 1.0 MB" in why
+
+
+def test_with_a_disk_thats_nearly_full_the_one_that_writes_most_is_ended(begin):
+    # Less room than is kept free, from the start
+    service = begin(**OFTEN, keep_free=2 * 10**12)
+    writer, little, idle = service.start(DEVICE), service.start(OTHER), service.start("a-third")
+    writer.do(KEEPS_WRITING)
+    little.do(KEEPS_WRITING.replace("200_000", "20_000"))
+    why = service.why(writer)
+    assert why.startswith("The disk is nearly full") and "this one was writing the most" in why
+    # Then the next that writes, and never one that doesn't
+    assert "The disk is nearly full" in service.why(little)
+    time.sleep(1)
+    assert idle.do("said = 1") == "1" and idle.number not in service.ended
+
+
+def test_a_disk_that_something_else_fills_ends_no_device(begin):
+    service = begin(**OFTEN, keep_free=2 * 10**12)
+    guest = service.start(DEVICE)
+    # A line now and then isn't what fills a disk
+    guest.do(KEEPS_WRITING.replace("200_000", "100").replace("0.05", "0.2"))
+    time.sleep(1.5)
+    assert guest.do("said = 1") == "1" and guest.number not in service.ended
+
+
+def test_what_cant_be_counted_twice_in_a_row_is_ended(begin, tmp_path):
+    service = begin(**OFTEN)
+    guest = service.start(DEVICE)
+    time.sleep(0.5)
+    # From now on no copy can be made, so no count comes back. Counted is only what could be past its limit.
+    (tmp_path / "no-copies").write_text("")
+    guest.do(WRITES.format(str(shared(tmp_path) / "much"), 5 * 2**20))
+    assert "couldn't be counted in 10 seconds, twice in a row" in service.why(guest)
+
+
+def test_a_device_that_writes_little_is_counted_once(begin, tmp_path):
+    """Nothing is counted that can't be past a limit: a count is a process."""
+    service = begin(**OFTEN)
+    guest = service.start(DEVICE)
+    guest.do(WRITES.format("some", 100_000))
+    time.sleep(1.5)
+    # Each copy has a number: the device's, its first count, and the one that's started now
+    assert service.start().number == 3 and guest.do("said = 1") == "1"
+
+
+def test_a_share_is_counted_again_only_when_it_could_be_past(begin, tmp_path):
+    """Devices that keep a little where everyone writes aren't counted every two seconds for it."""
+    service = begin(**OFTEN)
+    guest = service.start(DEVICE, shared=2 * 2**20)
+    guest.do(WRITES.format(str(shared(tmp_path) / "mine"), 2**20))
+    time.sleep(0.6)
+    # Each copy has a number: the device, and the count of its folder when it started. The ones started to
+    # see the number are kept, as one that ends is cleaned up after by a copy too.
+    kept = [service.start()]
+    assert kept[-1].number == 3
+    # Others have enough there now for all of it to be more than one may have: counted, once
+    (tmp_path / "others-have").write_text(str(3 * 2**20))
+    time.sleep(1)
+    kept.append(service.start())
+    assert kept[-1].number == 5
+    # And again when there's more by half of what it has left
+    (tmp_path / "others-have").write_text(str(3 * 2**20 + 600_000))
+    time.sleep(1)
+    kept.append(service.start())
+    assert kept[-1].number == 7 and guest.do("said = 1") == "1" and guest.number not in service.ended
+
+
+def test_whats_counted(tmp_path, monkeypatch):
+    """Every file once, in folders however deep and closed, and no link followed."""
+    from mycodo.isolation import fence
+
+    folder, everyone, outside = tmp_path / "device", tmp_path / "everyone", tmp_path / "outside"
+    for one in (folder, everyone, outside):
+        one.mkdir()
+    (outside / "big").write_bytes(bytes(8 * 2**20))
+    (folder / "one").write_bytes(bytes(2**20))
+    os.link(folder / "one", folder / "again")
+    os.symlink(outside / "big", folder / "link")
+    os.symlink(outside, folder / "folder-link")
+    (folder / "closed").mkdir()
+    (folder / "closed/inside").write_bytes(bytes(2**20))
+    (folder / "closed").chmod(0)
+    (folder / "no-entry").mkdir()
+    (folder / "no-entry/inside").write_bytes(bytes(2**20))
+    (folder / "no-entry").chmod(0o400)
+    # Deeper than a path can be long
+    here = os.open(".", os.O_RDONLY)
+    try:
+        os.chdir(folder)
+        for _ in range(25):
+            os.mkdir("d" * 200)
+            os.chdir("d" * 200)
+        with open("deep", "wb") as file:
+            file.write(bytes(2**20))
+    finally:
+        os.fchdir(here)
+    (everyone / "mine").write_bytes(bytes(2**20))
+    try:
+        found = fence.measure(folder, (everyone, tmp_path / "not-there"))
+    finally:
+        os.fchdir(here)
+        os.close(here)
+    assert 4 * 2**20 <= found["folder"] < 4.5 * 2**20
+    assert 2**20 <= found["shared"] < 1.1 * 2**20
+    # Closed again, as they were
+    assert (folder / "closed").stat().st_mode & 0o777 == 0 and (folder / "no-entry").stat().st_mode & 0o777 == 0o400
+    for name in ("closed", "no-entry"):
+        (folder / name).chmod(0o700)
+    # Only the folders that everyone can write in, when the device's own isn't due
+    here = os.open(".", os.O_RDONLY)
+    try:
+        assert fence.measure(None, (everyone,))["folder"] is None
+    finally:
+        os.fchdir(here)
+        os.close(here)

@@ -114,7 +114,8 @@ def test_one_cant_reach_another(service):
 
 
 def test_the_shared_folders_are_small_and_cleaned_up(service):
-    guest = service.start(DEVICE)
+    # With a share as large as all of it: this is about how much room there is for all
+    guest = service.start(DEVICE, shared=200 * 2**20)
     for folder in ("/tmp", "/var/tmp", "/dev/shm"):
         assert attempt(guest, f"open('{folder}/left', 'wb').write(bytes(64 * 2**20))") == "OSError"
     service.do("end", copy=guest.number)
@@ -124,6 +125,34 @@ def test_the_shared_folders_are_small_and_cleaned_up(service):
     for folder in ("/tmp", "/var/tmp", "/dev/shm"):
         assert again.do(f"said = os.path.exists('{folder}/left')") == "False"
     assert other.do("said = 1") == "1"
+
+
+def test_a_device_has_a_share_of_the_shared_folders_and_no_more(service):
+    """More than its share ends it, within seconds, and frees the room for the others."""
+    guest, other = service.start(DEVICE), service.start(OTHER)
+    assert attempt(other, "open('/tmp/theirs', 'wb').write(bytes(2 * 2**20))") == "done"
+    # In a folder that's closed to everyone else, and to the service
+    guest.do("os.mkdir('/dev/shm/mine', 0o700)")
+    assert attempt(guest, "open('/dev/shm/mine/much', 'wb').write(bytes(3 * 2**20))") == "done"
+    assert attempt(guest, "open('/tmp/more', 'wb').write(bytes(3 * 2**20))") == "done"
+    why = service.why(guest)
+    assert why.startswith("It had 6.") and "/tmp, /var/tmp, /dev/shm" in why and "can have 4.0 MB" in why
+    # Gone with it, and the other's is still there
+    time.sleep(0.5)
+    assert other.do("said = sorted(os.listdir('/tmp') + os.listdir('/dev/shm'))") == "['theirs']"
+    assert other.number not in service.ended
+
+
+def test_a_devices_folder_has_a_limit(service):
+    guest = service.start(DEVICE, folder=2**20)
+    guest.do("os.mkdir('closed')")
+    assert attempt(guest, "open('closed/much', 'wb').write(bytes(3 * 2**20))") == "done"
+    guest.do("os.chmod('closed', 0)")
+    why = service.why(guest)
+    assert why.startswith("It had 3.") and "in its folder, and 1.0 MB is the most" in why
+    # Kept, for the module to deal with when it's started again
+    again = service.start(DEVICE, folder=2**20)
+    assert again.do("os.chmod('closed', 0o700)\nsaid = os.path.getsize('closed/much')") == str(3 * 2**20)
 
 
 def test_memory_that_no_limit_counts_cant_be_had(service):

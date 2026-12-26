@@ -9,10 +9,12 @@ user ID of its own. The service itself isn't root. systemd gives it four rights:
 import contextlib
 import ctypes
 import grp
+import json
 import os
 import pwd
 import resource
 import shutil
+import stat
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -43,6 +45,9 @@ class Limits:
     # Bytes of memory of one process, and of one file
     memory: int = 256 * 1024 * 1024
     file: int = 500 * 1024 * 1024
+    # The service looks at these, of a device: bytes in its folder, and in the folders everyone can write in
+    folder: int = 500 * 1024 * 1024
+    shared: int = 4 * 1024 * 1024
 
 
 class Fence:
@@ -86,6 +91,23 @@ class Fence:
                     if int(first) <= uid < int(first) + int(count):
                         return False
         return True
+
+    def used(self, places: tuple[Path, ...]) -> int:
+        """Bytes that are in use in file systems, by anyone: of the folders everyone can write in."""
+        total = 0
+        for place in places:
+            with contextlib.suppress(OSError):
+                found = os.statvfs(place)
+                total += (found.f_blocks - found.f_bfree) * found.f_frsize
+        return total
+
+    def free(self, folder: Path) -> int | None:
+        """Bytes that can still be written where a folder is. None when that can't be told."""
+        try:
+            found = os.statvfs(folder)
+        except OSError:
+            return None
+        return found.f_bavail * found.f_frsize
 
     def make_folder(self, folder: Path, uid: int) -> None:
         """A folder that only an ID can open. The service itself can't look into it any more."""
@@ -202,3 +224,106 @@ def _remove(entry: "os.DirEntry[str]") -> None:
             shutil.rmtree(entry.path, ignore_errors=True)
         else:
             os.unlink(entry.path)
+
+
+def report(to: int, folder: Path | None, shared: tuple[Path, ...] = SHARED) -> None:
+    """In a copy that has become a device's ID: tell the service what ``measure`` finds, on a pipe."""
+    os.write(to, json.dumps(measure(folder, shared)).encode("ascii"))
+
+
+def measure(folder: Path | None, shared: tuple[Path, ...] = SHARED) -> dict[str, int | None]:
+    """How many bytes the ID of this process has on disk: in its folder (not looked at when None), and of its
+    own in the folders everyone can write in.
+
+    Run by a process that has become the ID: the service can't look into a folder that's closed to others. No
+    link is followed, and a file with several names counts once. Not found: a file that was deleted while a
+    program still has it open.
+    """
+    seen: set[tuple[int, int]] = set()
+    mine = os.getuid()
+    return {
+        "folder": None if folder is None else _size(str(folder), None, seen),
+        "shared": sum(_size(str(place), mine, seen) for place in shared),
+    }
+
+
+def _size(top: str, owner: int | None, seen: set[tuple[int, int]]) -> int:
+    """Bytes of what's in a folder, however deep: of everything, or of what one ID owns.
+
+    It goes into each folder (chdir) and not by a path, which has a longest length that folders in folders can
+    pass. One that's closed to its own user is opened for the count, and closed again.
+    """
+    me, total = os.getuid(), 0
+
+    def enter(name: str, mode: int | None) -> None:
+        if mode is not None:
+            os.chmod(name, mode | 0o500)
+        folder = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fchdir(folder)
+        finally:
+            os.close(folder)
+
+    def look() -> list[tuple[str, int | None]]:
+        """Count what's in the folder this process is in. Returns its folders, each with the rights to give
+        back to it when it had to be opened."""
+        nonlocal total
+        folders = []
+        with os.scandir(".") as entries:
+            for entry in entries:
+                try:
+                    found = entry.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                is_folder = stat.S_ISDIR(found.st_mode)
+                if owner is None or found.st_uid == owner:
+                    if not is_folder and found.st_nlink > 1:
+                        if (found.st_dev, found.st_ino) in seen:
+                            continue
+                        seen.add((found.st_dev, found.st_ino))
+                    total += found.st_blocks * 512
+                if is_folder:
+                    closed = found.st_uid == me and found.st_mode & 0o500 != 0o500
+                    folders.append((entry.name, stat.S_IMODE(found.st_mode) if closed else None))
+        return folders
+
+    def closed_again(name: str, mode: int | None) -> None:
+        if mode is not None:
+            with contextlib.suppress(OSError):
+                os.chmod(name, mode)
+
+    try:
+        found = os.lstat(top)
+    except OSError:
+        return 0
+    if not stat.S_ISDIR(found.st_mode):
+        return 0
+    closed = found.st_uid == me and found.st_mode & 0o500 != 0o500
+    first = stat.S_IMODE(found.st_mode) if closed else None
+    try:
+        enter(top, first)
+        # The folders still to go into, of each folder on the way down, with its name and its rights
+        levels: list[tuple[list[tuple[str, int | None]], str, int | None]] = [(look(), top, first)]
+    except OSError:
+        closed_again(top, first)
+        return 0
+    while levels:
+        waiting, name, mode = levels[-1]
+        if not waiting:
+            levels.pop()
+            if levels:
+                os.chdir("..")
+                closed_again(name, mode)
+            continue
+        inside, rights = waiting.pop()
+        try:
+            enter(inside, rights)
+        except OSError:
+            closed_again(inside, rights)
+            continue
+        try:
+            levels.append((look(), inside, rights))
+        except OSError:
+            levels.append(([], inside, rights))
+    closed_again(top, first)
+    return total
