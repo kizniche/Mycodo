@@ -2,8 +2,10 @@
 
 import asyncio
 import contextlib
+import json
 import logging
 import os
+import random
 import shutil
 import signal
 import sys
@@ -27,6 +29,7 @@ from ..hardware.test_gpio import PlayedChips
 from ..helpers import eventually
 from .test_apart import Service, is_there
 from .test_daemon import FAR_AHEAD, LONG_AGO
+from .test_outputs import never_together
 
 pytestmark = [
     pytest.mark.anyio,
@@ -374,7 +377,7 @@ def noted(tmp_path):
     def noted():
         """The Outputs that are still to be set to what they stop as."""
         file = tmp_path / "unset-outputs"
-        return file.read_text().split() if file.exists() else []
+        return list(json.loads(file.read_text())) if file.exists() else []
 
     return noted
 
@@ -477,7 +480,7 @@ async def test_the_next_daemon_still_knows_what_is_noted(daemon, a_daemon, old, 
     # That one stops as it should
     again = a_daemon()
     await again.start()
-    assert again._unset_outputs == {before.id}
+    assert again._unset_outputs == {before.id: frozenset()}
     await again.stop()
     assert noted() == [before.id] and not (tmp_path / "running").exists()
     hardware.does("")
@@ -491,6 +494,90 @@ async def test_one_that_was_deleted_is_not_noted_any_more(daemon, old, noted):
     daemon.devices.delete(before.id)
     await daemon.reload(before.id)
     assert noted() == []
+
+
+@pytest.mark.parametrize("when", ["active", "deactivated", "no daemon", "no daemon, badly", "deleted"])
+@pytest.mark.parametrize("second", [None, "GPIO5"])
+async def test_a_pin_it_had_that_may_still_be_on_is_said(
+    daemon, a_daemon, add, old, noted, hardware, tmp_path, caplog, when, second
+):
+    said = "GPIO17 may still be on"
+    if when == "active":
+        before = await add(name="Old", note="old", pin="GPIO17", second_pin=second)
+        await daemon.switch(before.channels[0].id, "on", by="kyle")
+        hardware.does("if called == 'set' and channel == 0 and state == 'off': raise OSError('No answer')")
+    else:
+        before = await old(pin="GPIO17", second_pin=second)
+        assert noted() == [before.id] and said not in caplog.text
+    if when.startswith("no daemon"):
+        await daemon.stop()
+    if when == "deleted":
+        daemon.devices.delete(before.id)
+        said = f"GPIO17 and {second} may still be on" if second else said
+    else:
+        daemon.devices.update(before.id, options=before.options | {"pin": "GPIO27"})
+    if when == "no daemon, badly":
+        (tmp_path / "running").touch()
+        assert await a_daemon().stop_outputs() is True
+    elif when == "no daemon":
+        daemon = a_daemon()
+        await daemon.start()
+    else:
+        await daemon.reload(before.id)
+    assert caplog.text.count(said) == 1
+    # A pin it still has is set later
+    assert noted() == ([before.id] if second and when not in ("deleted", "no daemon, badly") else [])
+    await daemon.reload(before.id) if when != "no daemon, badly" else None
+    assert caplog.text.count("may still be on") == 1
+    await daemon.stop() if not daemon._stopped else None
+
+
+async def test_a_pin_it_had_that_is_anothers_by_now_isnt_said(daemon, add, old, noted, caplog):
+    before = await old(pin="GPIO17")
+    await add(name="New", pin="GPIO17")
+    daemon.devices.update(before.id, options=before.options | {"pin": "GPIO27"})
+    await daemon.reload(before.id)
+    assert noted() == [] and "may still be on" not in caplog.text
+
+
+async def test_outputs_deactivated_side_by_side_are_all_noted(daemon, add, noted, hardware):
+    tanks = [await add(name=f"Tank {number}") for number in range(5)]
+    for tank in tanks:
+        await daemon.switch(tank.channels[0].id, "on", by="kyle")
+        daemon.devices.update(tank.id, enabled=False)
+    hardware.does("if called == 'set': raise OSError('No answer')")
+    await asyncio.gather(*(daemon.reload(tank.id) for tank in tanks))
+    assert sorted(noted()) == sorted(tank.id for tank in tanks)
+    hardware.does("")
+    for enabled in (True, False):
+        for tank in tanks:
+            daemon.devices.update(tank.id, enabled=enabled)
+        await asyncio.gather(*(daemon.reload(tank.id) for tank in tanks))
+    assert noted() == []
+
+
+@pytest.mark.parametrize("then", ["deactivate", "stop"])
+@pytest.mark.parametrize("before", ["noted", "on"])
+async def test_one_that_is_stopped_while_its_being_set_up_is_switched_off(
+    daemon, add, old, noted, hardware, tmp_path, before, then
+):
+    if before == "noted":
+        tank = await old(pin="GPIO17")
+    else:
+        tank = await add(pin="GPIO17")
+        await daemon.switch(tank.channels[0].id, "on", by="kyle")
+    hardware.does("if called == 'setup': time.sleep(0.4)")
+    hardware.forget()
+    daemon.devices.update(tank.id, enabled=True, options=tank.options | {"note": "another"})
+    await daemon.reload(tank.id)
+    await eventually(lambda: hardware.calls("setup"))
+    if then == "deactivate":
+        daemon.devices.update(tank.id, enabled=False)
+        await daemon.reload(tank.id)
+    else:
+        await daemon.stop()
+    assert "0 off" in hardware.calls() and len(hardware.calls("setup")) == 1 and hardware.calls("teardown")
+    assert noted() == [] and (tmp_path / "running").exists() == (then == "deactivate")
 
 
 async def test_one_that_can_be_set_up_again_as_it_stops_is_switched_off_then(daemon, add, hardware, tmp_path):
@@ -678,6 +765,115 @@ async def test_a_pump_switched_off_before_its_output_ever_started_stays_off(
     # The others start as they're set to
     assert hardware.calls("set 3") == ["3 off"] and "1 on" in hardware.calls()
     assert (state(daemon, tank, 3).state, state(daemon, tank, 3).by) == ("off", "kyle")
+
+
+@pytest.mark.parametrize("by_hand", [False, True])
+async def test_what_it_is_never_on_together_with_stays_off_until_its_first_off_worked(
+    daemon, add, hardware, change, monkeypatch, by_hand
+):
+    monkeypatch.setattr(outputs, "OFF_AGAIN", 0.05)
+    monkeypatch.setattr(outputs, "OFF_AGAIN_MOST", 0.05)
+    relay = await add(name="Relay")
+    hardware.does("if called == 'setup': raise OSError('No answer')")
+    tank = await add(waits=False)
+    never_together(daemon.devices, relay.channels[1], tank.channels[3])
+    await daemon.reload(relay.id)
+    await eventually(lambda: daemon.status_of(tank.id).next_try_at is not None)
+    if by_hand:
+        with pytest.raises(NotKnown):
+            await daemon.switch(tank.channels[3].id, "off", by="kyle")
+    hardware.does("if channel == 3: raise OSError('No answer')")
+    daemon.devices.update(tank.id, options=tank.options | {"note": "another"})
+    await daemon.reload(tank.id)
+    await eventually(lambda: "3 off" in hardware.calls())
+    await asyncio.sleep(0.1)
+    assert state(daemon, tank, 3).state == "unknown"
+    with pytest.raises(Refused):
+        await daemon.switch(relay.channels[1].id, "on", by="kyle")
+    hardware.does("")
+    await eventually(lambda: state(daemon, tank, 3).state == "off")
+    await daemon.switch(relay.channels[1].id, "on", by="kyle")
+
+
+# What two Outputs switched, in one file and in the order it was done. An answer can be lost before and after.
+AT_RANDOM = """
+import random
+chance = random.random
+def done():
+    with open(folder.parent / "done", "a") as file: file.write(f"{self.options.note} {channel} {state or amount}\\n")
+if called == "setup" and chance() < FAILS: raise OSError("No answer")
+if called == "set":
+    lost = chance() < FAILS
+    if not lost or chance() < 0.5:
+        done()
+    if lost and chance() < 0.3: os._exit(3)
+    if lost: raise OSError("No answer")
+"""
+
+
+@pytest.mark.parametrize("seed", range(6))
+async def test_whatever_fails_two_that_are_never_on_together_never_are(daemon, hardware, monkeypatch, tmp_path, seed):
+    """Two Outputs, each with a relay and a pump that are never on together with the other's: started, stopped
+    and switched at random, while their setup, switching and processes fail at random. All of it can be on
+    before their first start, which Mycodo doesn't know."""
+    chance = random.Random(seed)
+    for name, value in (("OFF_AGAIN", 0.02), ("OFF_AGAIN_MOST", 0.05), ("START_AGAIN", 0.02), ("LAST_START", 0.02)):
+        monkeypatch.setattr(outputs, name, value)
+
+    def switched_on_together(names):
+        """The first time one was switched on while the other was."""
+        on = {(name, channel) for name in names for channel in "03"}
+        for line in (tmp_path / "done").read_text().splitlines() if (tmp_path / "done").exists() else []:
+            name, channel, to = line.split()
+            if name not in names:
+                continue
+            if to in ("off", "0", "0.0"):
+                on.discard((name, channel))
+            elif (names[1 - names.index(name)], channel) in on:
+                return line
+            else:
+                on.add((name, channel))
+        return ""
+
+    for episode in range(6):
+        history, names, tanks = [], (f"a{episode}", f"b{episode}"), []
+        for name in names:
+            options = {"folder": str(hardware.folder), "note": name}
+            tanks.append(daemon.devices.add("output", "apart_valves", name=name, options=options))
+            for channel in tanks[-1].channels:
+                default = {"default": chance.choice(["on", "off"])} if channel.number in (0, 3) else {}
+                daemon.devices.update_channel(channel.id, settings=default)
+        for number in (0, 3):
+            never_together(daemon.devices, tanks[0].channels[number], tanks[1].channels[number])
+        hardware.does(AT_RANDOM.replace("FAILS", chance.choice(["0.3", "0.7", "1.0"])))
+        for tank in tanks:
+            daemon.devices.update(tank.id, enabled=True)
+        await asyncio.gather(*(daemon.reload(tank.id) for tank in tanks))
+        for _ in range(14):
+            tank, number, what = chance.choice(tanks), chance.choice((0, 3)), chance.random()
+            if what < 0.7:
+                to = chance.choice(["on", "off"])
+                history.append((tank.name, number, to))
+                with contextlib.suppress(Exception):
+                    values = {"amount": 5} if number == 3 and to == "on" else {"state": to}
+                    await daemon.switch(tank.channels[number].id, by="kyle", **values)
+            elif what < 0.8:
+                enabled = chance.random() < 0.7
+                history.append((tank.name, "enabled", enabled))
+                daemon.devices.update(tank.id, enabled=enabled)
+                await daemon.reload(tank.id)
+            else:
+                fails = chance.choice(["0.0", "0.3", "0.7", "1.0"])
+                history.append((fails,))
+                hardware.does(AT_RANDOM.replace("FAILS", fails))
+            for one in tanks:
+                if (runner := daemon._runners.get(one.id)) is not None:
+                    runner._retry_interval = 0.02
+            await asyncio.sleep(chance.choice([0, 0, 0.01, 0.05]))
+            assert switched_on_together(names) == "", history
+        for tank in tanks:
+            daemon.devices.update(tank.id, enabled=False)
+        await asyncio.gather(*(daemon.reload(tank.id) for tank in tanks))
 
 
 async def test_what_should_be_off_is_switched_off_though_another_channel_keeps_it_from_starting(daemon, add, hardware):

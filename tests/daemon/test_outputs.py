@@ -1,10 +1,12 @@
 """Outputs in the daemon: what a channel starts and stops as, timers, limits, holds, and the record."""
 
 import asyncio
+import json
 import logging
 import threading
 import time
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import httpx
 import pytest
@@ -825,6 +827,24 @@ async def test_an_output_set_up_again_too_late_starts_as_set(daemon, devices, va
     assert "too long to carry on as it was" in caplog.text
 
 
+async def test_a_note_that_it_runs_isnt_written_after_the_daemon_stopped(daemon, monkeypatch, tmp_path):
+    """The note is written in a thread, which goes on when the daemon stops."""
+    begun, touch = [], Path.touch
+
+    def slow(self, *given, **named):
+        if self.name == "running":
+            begun.append(self)
+            time.sleep(0.2)
+        touch(self, *given, **named)
+
+    monkeypatch.setattr(Path, "touch", slow)
+    await daemon.start()
+    await eventually(lambda: begun)
+    await daemon.stop()
+    await asyncio.sleep(0.3)
+    assert not (tmp_path / "running").exists()
+
+
 async def test_a_channel_that_couldnt_be_set_to_what_it_stops_as_leaves_the_note(daemon, devices, valves, tmp_path):
     tank = add(devices)
     await daemon.start()
@@ -851,8 +871,42 @@ async def test_an_output_deactivated_without_its_shutdown_state_leaves_the_note(
     finally:
         valves.fail = None
     await daemon.stop()
-    assert (tmp_path / "unset-outputs").read_text().split() == [tank.id]
+    assert json.loads((tmp_path / "unset-outputs").read_text()) == {tank.id: []}
     assert not (tmp_path / "running").exists()
+
+
+@pytest.mark.parametrize("works", [True, False])
+@pytest.mark.parametrize("on_the_loop", [False, True])
+async def test_one_deactivated_while_its_being_set_up_is_switched_off(
+    daemon, devices, valves, monkeypatch, on_the_loop, works
+):
+    """With another setting, a moment before."""
+    tank = add(devices)
+    await daemon.start()
+    await running(daemon, tank)
+    await daemon.switch(tank.channels[0].id, "on")
+    begun = []
+
+    def setup(self):
+        begun.append(self)
+        time.sleep(0.3)
+        if not works and len(begun) == 1:
+            raise OSError("No answer")
+
+    async def setup_on_the_loop(self):
+        begun.append(self)
+        await asyncio.sleep(0.3)
+
+    monkeypatch.setattr(valves, "setup", setup_on_the_loop if on_the_loop else setup)
+    devices.update(tank.id, options={"address": "2"})
+    await daemon.reload(tank.id)
+    await eventually(lambda: begun)
+    assert valves.hardware[0] is True
+    devices.update(tank.id, enabled=False)
+    await daemon.reload(tank.id)
+    assert valves.hardware[0] is False and daemon._unset_outputs == {}
+    # On the loop it's ended and begun again
+    assert len(begun) == (1 if works and not on_the_loop else 2)
 
 
 async def test_a_longest_time_on_taken_away_while_on(daemon, devices, valves):

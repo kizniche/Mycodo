@@ -251,6 +251,7 @@ class Runner:
                 # released once it has finished.
                 if self.stuck:
                     self._late_setup = self._calls.running
+                self._let_go()
                 raise
             except Exception:
                 # What it took before it failed is free for the next try

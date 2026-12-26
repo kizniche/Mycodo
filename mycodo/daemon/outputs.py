@@ -532,8 +532,8 @@ class OutputRunner(Runner):
             before = self._resume or Resume({}, asyncio.get_running_loop().time())
             was = before.channels.get(channel.number)
             if was is None or was.on is None:
-                # It was never set, and would start as it's set to
-                off = replace(channel, timer=None, on=False, overdue=1, timer_by=by)
+                # It was never set, and would start as it's set to. What it's at isn't known until the off works.
+                off = replace(channel, timer=None, on=False, unsure=True, overdue=1, timer_by=by)
                 self._resume = replace(before, channels={**before.channels, channel.number: off})
             elif was.on and channel.on:
                 was.until, was.timer_by, was.overdue = channel.until, channel.timer_by, channel.overdue
@@ -1121,8 +1121,8 @@ class OutputRunner(Runner):
         """
         self._closing = True
         self.stopped_at = asyncio.get_running_loop().time()
-        if self._is_gone and self._task is not None:
-            # It's being started again, which can take long
+        if (self._is_gone or not self._ready) and self._task is not None:
+            # It's being started, or started again, which can take long
             self._task.cancel()
             await asyncio.wait({self._task}, timeout=self._stop_timeout)
         if keep:
@@ -1157,6 +1157,10 @@ class OutputRunner(Runner):
         left = [channel for channel in self.channels.values() if channel.settings.get("shutdown", OFF) != "keep"]
         for last in (False, True):
             if (self._is_gone or not self._ready) and any(_is_not_as_it_stops(channel) for channel in left):
+                if self.stuck and self._calls.running is not None:
+                    # A setup() of its start that's still going on: another can't be called meanwhile, and once
+                    # that one has worked there's no need to
+                    await asyncio.wait({self._calls.running}, timeout=self._stop_timeout)
                 try:
                     async with asyncio.timeout(LAST_START):
                         self._calls.hurry()

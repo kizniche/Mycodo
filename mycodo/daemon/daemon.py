@@ -7,7 +7,9 @@ listens what's happening: new values, and devices starting, failing and stopping
 
 import asyncio
 import contextlib
+import json
 import logging
+import threading
 import time
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
@@ -54,7 +56,7 @@ _ORDER = (DeviceKind.OUTPUT, DeviceKind.INPUT, DeviceKind.FUNCTION)
 # Seconds between the daemon's notes that it's running: how exactly it's known, after it ended
 # without stopping, when its outputs were last under its control
 RUNNING_FILE_INTERVAL = 30.0
-# Beside that file: the IDs of deactivated Outputs that couldn't be set to what they stop as
+# Beside that file: the deactivated Outputs that couldn't be set to what they stop as, each with its pins
 UNSET_FILE = "unset-outputs"
 # Seconds one Output gets to be set to what it stops as, after a daemon that ended without stopping
 STOP_OUTPUT_TIMEOUT = 30.0
@@ -126,10 +128,13 @@ class Daemon:
         # Devices that were stopped while a call of their module hadn't returned
         self._stuck: dict[str, Runner] = {}
         self._running_file = running_file
-        # The Outputs that were deactivated, and couldn't be set to what they stop as then. Kept in a file until
-        # they are: what one switches may be on, whether or not the daemon stops as it should.
+        # The Outputs that were deactivated, and couldn't be set to what they stop as then, each with the
+        # pins it had. Kept in a file until they are: what one switches may be on, whether or not the
+        # daemon stops as it should.
+        self._unset_outputs: dict[str, frozenset[str]] = {}
         self._unset_file = running_file.with_name(UNSET_FILE) if running_file is not None else None
-        self._unset_outputs: set[str] = set()
+        # For both files: they're written in threads, which go on when what waits for them is ended
+        self._files_lock = threading.Lock()
         self._measurements: dict[str, tuple[str, ...]] = {}
         # Whether each measurement the daemon has seen is stored only when it changes, and those of
         # the running devices, whose last value is what they are now. Read from modules' threads:
@@ -209,16 +214,17 @@ class Daemon:
         Returns whether every Output was set.
         """
         ended_badly = self._running_file is not None and self._running_file.exists()
-        noted = self._noted_unset()
-        if not ended_badly and not noted:
+        self._unset_outputs = self._noted_unset()
+        if not ended_badly and not self._unset_outputs:
             return True
         if ended_badly:
             logger.warning("The daemon ended without stopping its outputs: setting each to what it stops as")
         devices = self.devices.all(secrets=True)
         outputs = [device for device in devices if device.kind == DeviceKind.OUTPUT]
-        left = [device for device in outputs if not device.enabled and device.id in noted]
         # A pin can be another device's by now
         taken = {pin: device.name for device in devices if device.enabled for pin in self._pins_of(device)}
+        self._give_up_what_changed(outputs, taken)
+        left = [device for device in outputs if not device.enabled and device.id in self._unset_outputs]
         earlier = {device.id: asyncio.create_task(self._only_stop_left(device, taken)) for device in left}
 
         def may_be(device: DeviceInfo) -> list[DeviceInfo]:
@@ -234,8 +240,7 @@ class Daemon:
         results = await asyncio.gather(*(set_active(device) for device in active))
         done = {device_id for device_id, task in earlier.items() if await task}
         done |= {device.id for device, worked in zip(active, results, strict=True) if worked}
-        # Nothing can be done for one that was deleted
-        self._forget_unset(done | set(noted) - {device.id for device in outputs})
+        self._forget_unset(done)
         every = all(results) and done >= set(earlier)
         if self._modules is not None:
             self._modules.close()
@@ -333,7 +338,9 @@ class Daemon:
         self._tasks = [asyncio.create_task(self._watch_the_loop(), name="loop-delay")]
         listed = await self._in_database(lambda: self.devices.all(secrets=True))
         await self._mark_outputs_not_known(listed)
-        self._unset_outputs = set(await asyncio.to_thread(self._noted_unset)) & {device.id for device in listed}
+        self._unset_outputs = await asyncio.to_thread(self._noted_unset)
+        taken = {pin: device.name for device in listed if device.enabled for pin in self._pins_of(device)}
+        await asyncio.to_thread(self._give_up_what_changed, listed, taken)
         await self._read_partners()
         self._tasks.append(asyncio.create_task(self._say_its_running(), name="running-file"))
         await asyncio.to_thread(self.clock.look)
@@ -396,10 +403,14 @@ class Daemon:
         unset = any(runner.unset for runner in outputs.values())
         late = {runner.device.id for runner in owed}
         self._forget_unset({one for one, runner in outputs.items() if not runner.unset and one not in late})
-        if self._running_file is not None and not owed and not unset:
-            # Every output was set to what it stops as: what they're at is known
-            with contextlib.suppress(OSError):
-                self._running_file.unlink(missing_ok=True)
+        if self._running_file is not None:
+            with contextlib.suppress(OSError), self._files_lock:
+                if owed or unset:
+                    # It can be that the daemon didn't run long enough to say so
+                    self._running_file.touch()
+                else:
+                    # Every output was set to what it stops as: what they're at is known
+                    self._running_file.unlink(missing_ok=True)
         for step in (self.writer.stop, self.store.close):
             try:
                 await step()
@@ -506,11 +517,10 @@ class Daemon:
                     self._left[device_id] = runner
                     if runner.unset:
                         # A channel that couldn't be set to what it stops as: what it's at isn't known
-                        if device_id not in self._unset_outputs:
-                            self._unset_outputs.add(device_id)
-                            await asyncio.to_thread(self._note_unset, device_id)
+                        self._unset_outputs[device_id] = frozenset(self._pins_of(runner.device))
+                        await asyncio.to_thread(self._keep_unset)
                     elif stopped and not keep:
-                        await self._was_set(device_id)
+                        await asyncio.to_thread(self._forget_unset, {device_id})
             # A device that was stuck in a call: once the call has returned, its module releases
             # its hardware, whether or not the device is started again
             stuck = self._stuck.get(device_id)
@@ -523,7 +533,8 @@ class Daemon:
                 device = await self._in_database(lambda: self.devices.get(device_id, secrets=True))
             except NotFound:
                 self._left.pop(device_id, None)
-                await self._was_set(device_id)
+                if self._give_up(device_id, None, self._pins_in_use()):
+                    await asyncio.to_thread(self._keep_unset)
                 self.sharing.forget(device_id)
                 self.sharing.leave(device_id)
                 await self._forget_its_files(device_id)
@@ -533,9 +544,12 @@ class Daemon:
                 return None
             self._know(device)
             left = self._left.get(device_id)
-            if left is not None and not left.drives_same(device):
+            other = left is not None and not left.drives_same(device)
+            if other:
                 # Another pin or address now: what the one before was left at says nothing about it
                 del self._left[device_id]
+            if self._give_up(device_id, device, self._pins_in_use(), other):
+                await asyncio.to_thread(self._keep_unset)
             self._changed_at[device_id] = device.updated_at
             if not device.enabled or device.kind == DeviceKind.ACTION:
                 # Also one that couldn't be started any more, and still kept something off
@@ -1059,53 +1073,91 @@ class Daemon:
             return
         while True:
             try:
-                await asyncio.to_thread(self._running_file.touch)
+                await asyncio.to_thread(self._say_so)
             except OSError as error:
                 logger.warning("%s couldn't be written: %s", self._running_file, error)
             await asyncio.sleep(RUNNING_FILE_INTERVAL)
 
-    async def _was_set(self, device_id: str) -> None:
-        """An Output that was noted is at what it stops as now, or was deleted."""
-        if device_id in self._unset_outputs:
-            self._unset_outputs.discard(device_id)
-            await asyncio.to_thread(self._forget_unset, {device_id})
+    def _say_so(self) -> None:
+        with self._files_lock:
+            # Not once it's being stopped, which removes the file
+            if self._running_file is not None and not self._stopped:
+                self._running_file.touch()
 
-    def _note_unset(self, device_id: str) -> None:
-        """Keep that an Output couldn't be set to what it stops as."""
-        if self._unset_file is None:
-            return
-        try:
-            with self._unset_file.open("a", encoding="utf-8") as file:
-                file.write(f"{device_id}\n")
-        except OSError as error:
-            logger.warning("%s couldn't be written: %s", self._unset_file, error)
+    def _pins_in_use(self) -> dict[str, str]:
+        """The pins of the devices that run, each with whose it is."""
+        return {pin: one.device.name for one in self._runners.values() for pin in self._pins_of(one.device)}
 
-    def _noted_unset(self) -> list[str]:
+    def _give_up(
+        self, device_id: str, device: DeviceInfo | None, taken: Mapping[str, str], other: bool = False
+    ) -> bool:
+        """See whether a noted Output still has what it couldn't set. With other settings it can't be set any
+        more, which is said once. Returns whether the note changed.
+
+        :param device: as it is now, or None when it was deleted
+        :param taken: pins that others set by now
+        :param other: it's known to drive something else now, also where it has no pins
+        """
+        pins = self._unset_outputs.get(device_id)
+        if pins is None or (device is not None and self.registry.find(device.kind, device.module) is None):
+            # Which pins it has isn't known while its module isn't installed
+            return False
+        left = pins & self._pins_of(device) if device is not None else frozenset[str]()
+        if device is not None and (left == pins if pins else not other):
+            return False
+        if left:
+            self._unset_outputs[device_id] = left
+        else:
+            del self._unset_outputs[device_id]
+        lost = sorted(pins - left - set(taken))
+        if lost or not pins:
+            why = "its Output was deleted" if device is None else f"{device.name} has other settings now"
+            logging.getLogger(f"{DEVICE_LOGGER}.{device_id}").error(
+                "%s may still be on: it couldn't be switched off before, and %s",
+                " and ".join(lost) if lost else "What an Output switched",
+                why,
+            )
+        return True
+
+    def _give_up_what_changed(self, devices: Iterable[DeviceInfo], taken: Mapping[str, str]) -> None:
+        """The same for all that are noted, after a time in which no daemon ran."""
+        there = {device.id: device for device in devices}
+        if any([self._give_up(device_id, there.get(device_id), taken) for device_id in list(self._unset_outputs)]):
+            self._keep_unset()
+
+    def _noted_unset(self) -> dict[str, frozenset[str]]:
+        """The Outputs a daemon noted, each with its pins."""
         if self._unset_file is None:
-            return []
+            return {}
         try:
-            return self._unset_file.read_text(encoding="utf-8").split()
+            noted = json.loads(self._unset_file.read_text(encoding="utf-8"))
+            return {str(device_id): frozenset(map(str, pins)) for device_id, pins in noted.items()}
         except FileNotFoundError:
-            return []
-        except (OSError, ValueError) as error:
+            return {}
+        except (OSError, ValueError, AttributeError, TypeError) as error:
             logger.warning("%s couldn't be read: %s", self._unset_file, error)
-            return []
+            return {}
 
     def _forget_unset(self, device_ids: set[str]) -> None:
-        """Those are at what they stop as now, or were deleted."""
-        noted = self._noted_unset()
-        if self._unset_file is None or not device_ids & set(noted):
+        """Those are at what they stop as now."""
+        if any([self._unset_outputs.pop(device_id, None) is not None for device_id in device_ids]):
+            self._keep_unset()
+
+    def _keep_unset(self) -> None:
+        """Write down which are noted now. One at a time: Outputs are deactivated side by side."""
+        if self._unset_file is None:
             return
-        left = [device_id for device_id in noted if device_id not in device_ids]
         beside = self._unset_file.with_suffix(".new")
-        try:
-            if left:
-                beside.write_text("".join(f"{device_id}\n" for device_id in left), encoding="utf-8")
-                beside.replace(self._unset_file)
-            else:
-                self._unset_file.unlink()
-        except OSError as error:
-            logger.warning("%s couldn't be written: %s", self._unset_file, error)
+        with self._files_lock:
+            noted = {device_id: sorted(pins) for device_id, pins in self._unset_outputs.copy().items()}
+            try:
+                if noted:
+                    beside.write_text(json.dumps(noted), encoding="utf-8")
+                    beside.replace(self._unset_file)
+                else:
+                    self._unset_file.unlink(missing_ok=True)
+            except OSError as error:
+                logger.warning("%s couldn't be written: %s", self._unset_file, error)
 
     async def _watch_the_clock(self) -> None:
         """Until the clock is right, see whether it is; then keep a note of the time. And see when it
