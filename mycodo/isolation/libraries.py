@@ -27,6 +27,8 @@ from mycodo.isolation import wire
 SYSTEM_PACKAGES = Path("/usr/lib/python3/dist-packages")
 # Characters of what uv said that are kept, from the end
 SAID_MOST = 6000
+# Of more than that, so much of the beginning is kept, and the rest is the end
+SAID_FIRST, SAID_LEFT_OUT = 1500, b"\n[...]\n"
 # Characters of one requirement, and how many there can be
 REQUIREMENT_MOST, REQUIREMENTS_MOST = 200, 500
 
@@ -89,6 +91,24 @@ def pin(text: Any) -> str:
     if not isinstance(text, str) or len(text) > REQUIREMENT_MOST or (found := _PIN.fullmatch(text.strip())) is None:
         raise LibraryError(f"{str(text)[:REQUIREMENT_MOST]!r} isn't a library in one exact version")
     return f"{library_name(found['name'])}=={found['version']}"
+
+
+def needs_of(declaration: Mapping[str, Any]) -> tuple[list[str], bool]:
+    """The libraries a module declares, each written one way, and whether it asks for an environment of its
+    own. Raises LibraryError for what isn't a library."""
+    needs = set()
+    for one in declaration.get("dependencies", ()):
+        if not isinstance(one, Mapping) or "pip" not in one:
+            continue
+        versions = one.get("version", "")
+        if not isinstance(one["pip"], str) or not isinstance(versions, str):
+            raise LibraryError("A library's pip and version are text")
+        if versions.strip() and versions.strip()[0] not in "<>=!~":
+            raise LibraryError(
+                f"The version of {one['pip']} says how it compares, such as >=1.2 or ==1.2.3, not {versions!r}"
+            )
+        needs.add(requirement(f"{one['pip']}{versions}"))
+    return sorted(needs), declaration.get("environment") == "own"
 
 
 def python_version() -> str:
@@ -271,7 +291,7 @@ def _index(index: Mapping[str, Any]) -> list[str]:
 
 
 def _uv(uv: Path, work: Path, arguments: list[str]) -> str | None:
-    """Run uv. Returns None when it worked, else the end of what it said."""
+    """Run uv. Returns None when it worked, else what it said: of much, the beginning and the end."""
     environment = {
         "PATH": os.environ.get("PATH", os.defpath),
         "HOME": str(work),
@@ -298,6 +318,14 @@ def _uv(uv: Path, work: Path, arguments: list[str]) -> str | None:
     if code == 0:
         return None
     with (work / "uv.log").open("rb") as said:
-        said.seek(max(0, os.fstat(said.fileno()).st_size - SAID_MOST))
-        text = said.read().decode("utf-8", errors="replace").strip()
+        size = os.fstat(said.fileno()).st_size
+        # What failed is said first, and why it did is what a compiler said last
+        first = said.read(SAID_FIRST if size > SAID_MOST else SAID_MOST)
+        left = b""
+        if size > SAID_MOST:
+            said.seek(size - (SAID_MOST - SAID_FIRST - len(SAID_LEFT_OUT)))
+            left = said.read()
+    text = first.decode("utf-8", errors="replace").strip()
+    if left:
+        text += SAID_LEFT_OUT.decode() + left.decode("utf-8", errors="replace").strip()
     return text or f"uv ended with {code} and said nothing"

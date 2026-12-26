@@ -18,6 +18,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
+from mycodo.daemon.libraries import Libraries
 from mycodo.isolation import wire
 from mycodo.isolation.service import Modules, Process
 from mycodo.module import ModuleError
@@ -108,13 +109,22 @@ class _Line:
 class UserFiles:
     """The module files in the folder for them, and what's read of them."""
 
-    def __init__(self, registry: Registry, modules: Modules | None, folder: Path | None, kept_in: Path | None) -> None:
+    def __init__(
+        self,
+        registry: Registry,
+        modules: Modules | None,
+        folder: Path | None,
+        kept_in: Path | None,
+        libraries: Libraries | None = None,
+    ) -> None:
         """
         :param modules: the service that has a process for each. None: there's none on this system
         :param folder: where the users' files are
         :param kept_in: the file for what was read of them
+        :param libraries: says which environment has a module's libraries
         """
         self._registry, self._modules, self._folder, self._kept_in = registry, modules, folder, kept_in
+        self._libraries = libraries
         # What's kept of each file from now on, and the ones that are still to be read
         self._read: dict[str, dict[str, Any]] = {}
         self.unread: list[File] = []
@@ -315,7 +325,14 @@ class UserFiles:
     async def _module(self, module: LoadedModule, what: str) -> AsyncIterator[_Line]:
         """A process that has a module's class."""
         assert module.path is not None
-        async with self._process(CHECK_TIMEOUT, what) as line:
+        environment = None
+        if self._libraries is not None:
+            # Its check can use its libraries, as the module does
+            try:
+                environment = await self._libraries.environment_of((module.kind, module.id))
+            except ModuleError as error:
+                raise NotDone(str(error)) from None
+        async with self._process(CHECK_TIMEOUT, what, environment) as line:
             try:
                 text = await asyncio.to_thread(read_file, module.path)
             except ModuleLoadError as error:
@@ -326,14 +343,17 @@ class UserFiles:
             yield line
 
     @contextlib.asynccontextmanager
-    async def _process(self, seconds: float, what: str) -> AsyncIterator[_Line]:
-        """A process for one thing, which has so long for all of it."""
+    async def _process(self, seconds: float, what: str, environment: str | None = None) -> AsyncIterator[_Line]:
+        """A process for one thing, which has so long for all of it.
+
+        :param environment: the one that has the libraries for it
+        """
         if self._modules is None:
             raise NotDone(NOT_HERE)
         if self._closed:
             raise NotDone(STOPPING)
         try:
-            process = await self._modules.start()
+            process = await self._modules.start(environment=environment)
         except ModuleError as error:
             raise NotDone(str(error)) from None
         writer: asyncio.StreamWriter | None = None

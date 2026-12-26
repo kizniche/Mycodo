@@ -646,6 +646,49 @@ class PasswordReset(Base):
     user: Mapped[User] = relationship(back_populates="password_reset")
 
 
+class Environment(Base):
+    """Libraries for users' modules, each in one exact version, that the service for modules builds an
+    environment of (see ``mycodo.isolation.libraries``).
+
+    One is never changed: a change is another one beside it, and this one goes when no module uses it any
+    more. The versions are kept here and not only in what was built, so an upgrade of Mycodo, of the system's
+    Python or a new installation with this database gets the same ones again.
+    """
+
+    __tablename__ = "environment"
+
+    name: Mapped[str] = mapped_column(primary_key=True)
+    # The one that modules share, as long as what they need fits together
+    shared: Mapped[bool]
+    # Each as name==version
+    pins: Mapped[list[str]] = mapped_column(JSON)
+    # The Python it was last built for, as 3.11. Empty: it isn't built yet.
+    python: Mapped[str] = mapped_column(default="")
+
+
+class ModuleLibraries(Base):
+    """The environment a user's module runs with, and how it came to it.
+
+    A module is known by its kind and id, as in the registry. The Python code that's typed into Mycodo
+    counts as one module (kind ``code``, id ``typed``), whose libraries an Admin sets.
+    """
+
+    __tablename__ = "module_libraries"
+
+    kind: Mapped[str] = mapped_column(primary_key=True)
+    module_id: Mapped[str] = mapped_column(primary_key=True)
+    # What it needed when its environment was decided: names with the versions that will do
+    needs: Mapped[list[str]] = mapped_column(JSON, default=list)
+    # "own": a user chose that it has one of its own
+    choice: Mapped[str | None]
+    # None: it needs no library, or has none yet
+    environment: Mapped[str | None] = mapped_column(ForeignKey("environment.name", ondelete="SET NULL"))
+    # It has one of its own only because what it needs didn't fit the shared one
+    conflict: Mapped[bool] = mapped_column(default=False)
+    # Why it has none that it can use, for its page
+    problem: Mapped[str] = mapped_column(default="")
+
+
 class Setting(Base):
     """One of Mycodo's own settings, by its key (ui.force_https, smtp.host).
 

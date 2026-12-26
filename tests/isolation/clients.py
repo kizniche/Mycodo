@@ -2,6 +2,8 @@
 
 import json
 import socket
+import sys
+from pathlib import Path
 
 from mycodo.isolation import wire
 from mycodo.registry import check_declaration
@@ -147,6 +149,16 @@ class Service:
         while guest.number not in self.ended:
             self.read()
         return self.ended[guest.number]
+
+
+def standin(folder):
+    """The stand-in for uv, as a program in a folder."""
+    from tests.isolation import standin_uv  # noqa: PLC0415
+
+    program = folder / "uv"
+    program.write_text(f"#!{sys.executable}\n" + Path(standin_uv.__file__).read_text())
+    program.chmod(0o755)
+    return program
 
 
 def shared(tmp_path):

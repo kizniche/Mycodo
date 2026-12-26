@@ -127,6 +127,8 @@ class Service:
     def __init__(self, folder):
         self.path, self.state = folder / "modules.sock", folder / "state"
         self.state.mkdir()
+        # The program that installs libraries, for a test that has one
+        self.uv = None
         self.processes = []
         self._listening = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         self._listening.bind(str(self.path))
@@ -144,7 +146,8 @@ class Service:
                         return
                 connection.setblocking(True)
                 words = [sys.executable, "-m", "tests.isolation.hosting", str(connection.fileno()), str(self.state)]
-                self.processes.append(subprocess.Popen(words, pass_fds=[connection.fileno()]))
+                environment = {**os.environ, "MYCODO_TEST_UV": str(self.uv or "")}
+                self.processes.append(subprocess.Popen(words, pass_fds=[connection.fileno()], env=environment))
 
     def close(self):
         with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as last:
@@ -166,6 +169,9 @@ def service():
     service = Service(folder)
     yield service
     service.close()
+    # An environment for libraries is closed to writing once it's built
+    for inside, _, _ in os.walk(folder):
+        os.chmod(inside, 0o700)
     shutil.rmtree(folder)
 
 

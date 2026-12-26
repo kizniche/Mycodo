@@ -5,6 +5,7 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
+from mycodo.isolation.libraries import LibraryError, needs_of
 from mycodo.module.base import API_VERSION
 from mycodo.module.loading import Problem
 from mycodo.registry.options import InvalidOptions, build_model, check_options, validate
@@ -22,7 +23,7 @@ ACTION_PARENTS = {"function", "input"}
 
 _COMMON = {
     "kind", "id", "name", "manufacturer", "description", "links", "interfaces", "dependencies",
-    "options", "channel_options", "commands", "options_version", "requires_api", "period",
+    "options", "channel_options", "commands", "options_version", "requires_api", "period", "environment",
 }  # fmt: skip
 _BY_KIND = {
     "input": {"measurements", "listens", "measurements_from"},
@@ -123,6 +124,13 @@ def check_declaration(declaration: Any, units: Units) -> list[Problem]:
         isinstance(dependency, Mapping) and ("pip" in dependency or "apt" in dependency) for dependency in dependencies
     ):
         problem("dependencies", "dependencies is a list of {'pip': name, 'imports': module} or {'apt': name}")
+    else:
+        try:
+            needs_of(declaration)
+        except LibraryError as error:
+            problem("dependencies", str(error))
+    if declaration.get("environment", "shared") not in ("shared", "own"):
+        problem("environment", "environment is 'own' for a module that has its libraries to itself, or 'shared'")
     version = declaration.get("options_version", 1)
     if isinstance(version, bool) or not isinstance(version, int) or version < 1:
         problem("options_version", "options_version is a whole number, 1 or more")

@@ -16,7 +16,7 @@ import pytest
 
 from mycodo.isolation import libraries, wire
 from mycodo.isolation.libraries import LibraryError, environment_name, pin, requirement
-from tests.isolation import standin_uv
+from tests.isolation import clients
 from tests.isolation.packages import source, wheel
 
 linux = pytest.mark.skipif(sys.platform == "win32", reason="A process copies itself on Linux only")
@@ -91,10 +91,7 @@ def test_an_environments_name_can_be_a_folders():
 @pytest.fixture
 def standin(tmp_path_factory):
     """The stand-in for uv, as a program."""
-    program = tmp_path_factory.mktemp("uv") / "uv"
-    program.write_text(f"#!{sys.executable}\n" + Path(standin_uv.__file__).read_text())
-    program.chmod(0o755)
-    return program
+    return clients.standin(tmp_path_factory.mktemp("uv"))
 
 
 @pytest.fixture
@@ -191,8 +188,9 @@ def test_one_thats_built_is_never_changed(service):
 def test_a_build_that_failed_says_why_and_leaves_nothing_in_the_way(service, tmp_path):
     builder = service.do("build", environment="shared-1")
     said = builder.ask(do="build", pins=["one==1.0", "breaks==1.0"])
-    # The end of what uv said, however much that was
-    assert said["failed"].endswith("the last line")
+    # The beginning and the end of what uv said, however much that was
+    assert said["failed"].startswith("error: Failed to build `breaks`") and said["failed"].endswith("the last line")
+    assert "[...]" in said["failed"]
     assert len(said["failed"]) <= libraries.SAID_MOST
     assert "ended by itself" in service.why(builder)
     with pytest.raises(RuntimeError, match="There's no environment shared-1 that's built"):

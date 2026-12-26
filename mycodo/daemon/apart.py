@@ -21,6 +21,7 @@ from typing import Any
 
 from mycodo.daemon.calling import BUSY, Ended, TookTooLong, seen
 from mycodo.daemon.context import OWN_KEYS, DeviceContext
+from mycodo.daemon.libraries import TYPED, Libraries
 from mycodo.daemon.questions import AT_ONCE, Questions
 from mycodo.daemon.runner import in_words
 from mycodo.isolation import wire
@@ -345,8 +346,13 @@ class Apart:
 
     can_end = True
 
-    def __init__(self, module: LoadedModule, context: DeviceContext, modules: Modules) -> None:
-        self._module, self._context, self._modules = module, context, modules
+    def __init__(
+        self, module: LoadedModule, context: DeviceContext, modules: Modules, libraries: Libraries | None = None
+    ) -> None:
+        """
+        :param libraries: says which environment has the module's libraries. None: it has none
+        """
+        self._module, self._context, self._modules, self._libraries = module, context, modules, libraries
         self.running: asyncio.Future[Any] | None = None
         # Told when the process ended by itself or for what it did, with why, and whether something was
         # called of it: whoever called is told too
@@ -390,7 +396,7 @@ class Apart:
         if self._module.path is None:
             raise ModuleError("Modules of installed packages aren't run by this version yet")
         text = await asyncio.to_thread(read_file, self._module.path)
-        process = await self._modules.start(self._context.device.id)
+        process = await self._start()
         self._context.halted = False
         guest = Guest(self._modules, process, self._context)
         try:
@@ -407,6 +413,25 @@ class Apart:
         if self._context.stopping:
             self.stop()
         return True
+
+    async def _start(self) -> Process:
+        """A process with the module's libraries. While they're being installed, it waits for them."""
+        if self._libraries is None:
+            return await self._modules.start(self._context.device.id)
+        # Mycodo's own module that runs what a user typed has the libraries for that
+        key = (self._module.kind, self._module.id) if self._module.source != "builtin" else TYPED
+        if self._libraries.is_waited_for(key):
+            self._context.log.info("It's started once its libraries are installed")
+        environment = await self._libraries.environment_of(key)
+        try:
+            return await self._modules.start(self._context.device.id, environment=environment)
+        except ServiceError:
+            if environment is None:
+                raise
+        # They can be gone from where they were built, or be others by now: looked at, and built again if so
+        self._libraries.doubt(key)
+        environment = await self._libraries.environment_of(key)
+        return await self._modules.start(self._context.device.id, environment=environment)
 
     async def _load(self, guest: Guest, text: str) -> None:
         declared, path = self._module.declaration, str(self._module.path)

@@ -119,6 +119,8 @@ class _Module(TypedDict, total=False):
     requires_api: list[int]
     # Seconds between runs of a new device, for modules that run periodically
     period: float
+    # "own": its libraries are installed for it alone, and not beside those of other modules
+    environment: str
 
 
 class InputModule(_Module, total=False):

@@ -47,12 +47,19 @@ class Process:
 class Modules:
     """The service, from the daemon's side. On the daemon's loop only."""
 
-    def __init__(self, path: Path, devices: Callable[[], Awaitable[Iterable[str]]]) -> None:
+    def __init__(
+        self,
+        path: Path,
+        devices: Callable[[], Awaitable[Iterable[str]]],
+        environments: Callable[[], Awaitable[Iterable[str]]] | None = None,
+    ) -> None:
         """
         :param path: the service's socket
         :param devices: the IDs of all devices there are: the service forgets the others when it's connected to
+        :param environments: the names of all environments for libraries there are, in the same way. None:
+            the service keeps the ones it has
         """
-        self._path, self._devices = path, devices
+        self._path, self._devices, self._environments = path, devices, environments
         self._connection: _Connection | None = None
         self._connecting = asyncio.Lock()
         # How often in a row it ended soon after it was connected to, and when it's tried again
@@ -61,15 +68,46 @@ class Modules:
         self._unwanted: dict[str, asyncio.Task[None]] = {}
         self._closed = False
 
-    async def start(self, key: str | None = None, limits: Mapping[str, int] | None = None) -> Process:
+    async def start(
+        self, key: str | None = None, limits: Mapping[str, int] | None = None, environment: str | None = None
+    ) -> Process:
         """Start a process.
 
         :param key: the device it's for: it has the same user and folder each time. None: for one thing
             that's done and over, with a user that's nobody's
+        :param environment: the one that has its module's libraries
         """
         if key is not None and (before := self._unwanted.get(key)) is not None:
             await asyncio.shield(before)
-        starting = asyncio.ensure_future(self._start(key, limits or {}))
+        given: dict[str, Any] = {"key": key, "limits": dict(limits or {})}
+        if environment is not None:
+            given["environment"] = environment
+        return await self._started("start", given, key)
+
+    async def finding(self) -> Process:
+        """Start a process that finds the versions of libraries that fit together, and does nothing else."""
+        return await self._started("start", {"key": None, "libraries": True}, None)
+
+    async def building(self, environment: str) -> Process:
+        """Start the process that builds an environment, as a user that only this environment has. It's
+        told which libraries on its connection, and ``seal`` makes what it built one to start modules with."""
+        return await self._started("build", {"environment": environment}, None)
+
+    async def seal(self, environment: str) -> None:
+        await (await self._connected()).order("seal", environment=environment)
+
+    async def forget_environment(self, environment: str) -> None:
+        """Remove an environment. Raises ServiceError while a module runs with it."""
+        await (await self._connected()).order("forget", environment=environment)
+
+    async def about(self) -> dict[str, Any]:
+        """The Python that modules run with, whether libraries can be installed, and the environments that
+        are ready."""
+        said, _ = await (await self._connected()).order("about")
+        return said
+
+    async def _started(self, do: str, given: dict[str, Any], key: str | None) -> Process:
+        starting = asyncio.ensure_future(self._start(do, given))
         try:
             return await asyncio.shield(starting)
         except asyncio.CancelledError:
@@ -80,9 +118,9 @@ class Modules:
                 ending.add_done_callback(lambda _: self._unwanted.pop(key, None))
             raise
 
-    async def _start(self, key: str | None, limits: Mapping[str, int]) -> Process:
+    async def _start(self, do: str, given: dict[str, Any]) -> Process:
         service = await self._connected()
-        said, handed = await service.order("start", key=key, limits=dict(limits))
+        said, handed = await service.order(do, **given)
         assert handed is not None
         return service.has(int(said["copy"]), handed)
 
@@ -155,7 +193,8 @@ class Modules:
 
     async def _say_which_there_are(self, service: "_Connection") -> None:
         try:
-            await service.order("only", keys=list(await self._devices()))
+            known = {} if self._environments is None else {"environments": list(await self._environments())}
+            await service.order("only", keys=list(await self._devices()), **known)
         except ServiceError as error:
             if service.lost:
                 raise

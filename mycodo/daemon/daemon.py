@@ -11,7 +11,7 @@ import json
 import logging
 import threading
 import time
-from collections.abc import Callable, Coroutine, Iterable, Iterator, Mapping
+from collections.abc import Callable, Coroutine, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
@@ -30,6 +30,7 @@ from mycodo.daemon.context import DeviceContext, DeviceOutputs, SavedState
 from mycodo.daemon.devicelog import DEVICE_LOGGER, DeviceLog, Line
 from mycodo.daemon.files import NotDone, UserFiles
 from mycodo.daemon.functions import CARRY_ON_FOR, FunctionOutputs, FunctionRunner
+from mycodo.daemon.libraries import Libraries, NoLibraries
 from mycodo.daemon.outputs import (
     OFF,
     ON,
@@ -130,9 +131,14 @@ class Daemon:
         self.database = database
         self.registry = registry
         self.store = store
-        self._modules = Modules(modules_socket, self._device_ids) if modules_socket is not None else None
-        # The users' module files: read in processes of their own, which their check of options is done in too
-        self.files = UserFiles(registry, self._modules, user_files, kept_modules)
+        self._modules = (
+            Modules(modules_socket, self._device_ids, self._environments) if modules_socket is not None else None
+        )
+        # Which libraries each of the users' modules runs with
+        self.libraries = (
+            Libraries(database, self._modules) if self._modules is not None else None
+        )  # The users' module files: read in processes of their own, which their check of options is done in too
+        self.files = UserFiles(registry, self._modules, user_files, kept_modules, self.libraries)
         self._reading: asyncio.Task[None] | None = None
         self.devices = DeviceService(database, registry, checks=_Checks(self))
         self.writer = MeasurementWriter(store, pending_file, interval=write_interval)
@@ -374,6 +380,9 @@ class Daemon:
             )
         self._loop = asyncio.get_running_loop()
         await asyncio.to_thread(self.files.take_known)
+        if self.libraries is not None:
+            self.libraries.begin()
+        self._look_after_libraries(self.registry.all())
         self._say_converted(await self._in_database(self.devices.upgrade_options))
         self.started_at = datetime.now(UTC)
         logging.getLogger(DEVICE_LOGGER).addHandler(self.device_log)
@@ -412,6 +421,9 @@ class Daemon:
         self._stopped = True
         # That can be a device whose options its module is converting: the Outputs aren't kept waiting for it
         self.files.close()
+        if self.libraries is not None:
+            # Whatever waits for libraries waits no longer: what was being installed is installed at the next start
+            await self.libraries.close()
         for lock in list(self._locks.values()):
             async with lock:
                 pass
@@ -622,6 +634,18 @@ class Daemon:
 
     async def _device_ids(self) -> list[str]:
         return [device.id for device in await self._in_database(self.devices.all)]
+
+    async def _environments(self) -> list[str]:
+        assert self.libraries is not None
+        return await self.libraries.names()
+
+    def _look_after_libraries(self, modules: Iterable[LoadedModule]) -> None:
+        """Have the libraries ready that users' modules declare. Their devices wait for it when they start,
+        and nothing else does."""
+        if self.libraries is not None:
+            for module in modules:
+                if module.source != "builtin":
+                    self.libraries.look_after((module.kind, module.id), module.declaration)
 
     async def _forget_its_files(self, device_id: str) -> None:
         """A device was deleted: what its module wrote in its own folder goes too."""
@@ -934,6 +958,9 @@ class Daemon:
                     # Its file couldn't be used, or there's none: that's what its page says now
                     if self.registry.find(*await self._in_database(self._module_of, device_id)) is None:
                         await self.reload(device_id)
+            if self.libraries is not None and not self._stopped:
+                # A module whose file is gone keeps no libraries. One whose file can't be used keeps them.
+                self.libraries.all_are_known(gone_for_sure=not self.registry.problems)
         except Exception:
             logger.exception("Reading the users' module files failed")
 
@@ -946,6 +973,7 @@ class Daemon:
 
     async def _module_is_there(self, module: LoadedModule) -> None:
         """A user's module was read: what an older version of it saved is converted, and its devices start."""
+        self._look_after_libraries([module])
         its = [one for one in await self._in_database(self.devices.all, module.kind) if one.module == module.id]
         # Those that are active are converted as they're started
         await asyncio.gather(*(self.reload(device.id) for device in its if device.enabled))
@@ -979,6 +1007,40 @@ class Daemon:
         if module.digest != digest:
             raise UnknownModule(f"{module.name} has changed: load the page again")
         await self._look_at(module, module.validate(values))
+
+    def _libraries(self) -> Libraries:
+        if self.libraries is None:
+            raise NoLibraries("Users' modules aren't run on this system, so there are no libraries for them")
+        return self.libraries
+
+    async def choose_libraries(self, kind: str, module_id: str, own: bool) -> None:
+        """A user's choice for one of their modules: libraries of its own, or the ones that modules share. Its
+        devices are started again with them. Raises LookupError, and LibrariesError when that can't be: it has
+        what it had then."""
+        module = self.registry.get(kind, module_id)
+        if module.source == "builtin":
+            raise UnknownModule(f"{module.name} comes with Mycodo, and has Mycodo's libraries")
+        await self._libraries().choose((kind, module_id), module.declaration, own)
+        await self._start_again([module])
+
+    async def try_libraries_again(self, kind: str, module_id: str) -> None:
+        """Try again now to install what a module needs, and start its devices. Raises LookupError."""
+        module = self.registry.get(kind, module_id)
+        await self._libraries().try_again((kind, module_id))
+        await self._start_again([module])
+
+    async def set_typed_libraries(self, libraries: Sequence[str]) -> None:
+        """The libraries for the Python that's typed into Mycodo. The devices that run such are started again
+        with them. Raises LibraryError and LibrariesError: what there was stays as it is then."""
+        await self._libraries().set_typed(libraries)
+        await self._start_again([one for one in self.registry.all() if one.source == "builtin" and one.isolated])
+
+    async def _start_again(self, modules: Iterable[LoadedModule]) -> None:
+        """Start the active devices of modules again: a process has the libraries it was started with."""
+        keys = {(module.kind, module.id) for module in modules}
+        listed = await self._in_database(self.devices.all)
+        its = [device for device in listed if device.enabled and (device.kind, device.module) in keys]
+        await asyncio.gather(*(self.reload(device.id) for device in its))
 
     async def _look_at(self, module: LoadedModule, options: BaseModel) -> None:
         try:
@@ -1080,7 +1142,9 @@ class Daemon:
 
     def _apart(self, module: LoadedModule, context: DeviceContext) -> Apart | None:
         """A process of its own for a module that runs in one. None for Mycodo's own."""
-        return Apart(module, context, self._modules) if module.isolated and self._modules is not None else None
+        if not module.isolated or self._modules is None:
+            return None
+        return Apart(module, context, self._modules, self.libraries)
 
     def _outputs_for(self, device: DeviceInfo, context: DeviceContext) -> FunctionOutputs | DeviceOutputs:
         """What a device switches other devices' channels with: requests for a Function, and one switch at

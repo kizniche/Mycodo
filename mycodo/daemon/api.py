@@ -8,7 +8,7 @@ Settings themselves are read and changed through the service layer, not here.
 
 import asyncio
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
 from starlette.applications import Starlette
@@ -19,8 +19,10 @@ from starlette.responses import Response, StreamingResponse
 from starlette.routing import Route
 
 from mycodo.daemon.daemon import Daemon
+from mycodo.daemon.libraries import DontFit, LibrariesError, NoLibraries
 from mycodo.daemon.outputs import Refused
 from mycodo.daemon.runner import reason
+from mycodo.isolation.libraries import LibraryError
 from mycodo.measurements.types import check_id
 from mycodo.module import ModuleError
 from mycodo.registry import InvalidOptions
@@ -132,6 +134,63 @@ def create_app(daemon: Daemon) -> Starlette:
         except CantCheck as error:
             return _error(502, str(error))
         return JSONResponse({"right": True})
+
+    async def libraries(request: Request) -> Response:
+        """The libraries of users' modules: which each one has, and the versions."""
+        if daemon.libraries is None:
+            return _error(404, "Users' modules aren't run on this system, so there are no libraries for them")
+        return JSONResponse(await daemon.libraries.overview())
+
+    async def _libraries(request: Request, do: Callable[[dict[str, Any]], Awaitable[Any]]) -> Response:
+        """Change something about libraries. It answers once that's done, which can be after minutes of
+        installing, with all there is to know then."""
+        asked = await _asked(request)
+        if isinstance(asked, Response):
+            return asked
+        try:
+            await do(asked)
+        except LookupError as error:
+            return _error(404, str(error))
+        except NoLibraries as error:
+            return _error(404, str(error))
+        except DontFit as error:
+            return _error(409, str(error))
+        except LibraryError as error:
+            return _error(400, str(error))
+        except LibrariesError as error:
+            return _error(502, str(error))
+        return await libraries(request)
+
+    async def typed_libraries(request: Request) -> Response:
+        async def do(asked: dict[str, Any]) -> None:
+            given = asked.get("libraries")
+            if not isinstance(given, list):
+                raise LibraryError("libraries is a list of names, each with the versions that will do")
+            await daemon.set_typed_libraries(given)
+
+        return await _libraries(request, do)
+
+    async def libraries_index(request: Request) -> Response:
+        async def do(asked: dict[str, Any]) -> None:
+            if daemon.libraries is None:
+                raise NoLibraries("Users' modules aren't run on this system, so there are no libraries for them")
+            await daemon.libraries.set_index(asked)
+
+        return await _libraries(request, do)
+
+    async def libraries_choice(request: Request) -> Response:
+        async def do(asked: dict[str, Any]) -> None:
+            if not isinstance(asked.get("own"), bool):
+                raise LibraryError("own is true for libraries of its own, and false for the shared ones")
+            await daemon.choose_libraries(request.path_params["kind"], request.path_params["module"], asked["own"])
+
+        return await _libraries(request, do)
+
+    async def libraries_again(request: Request) -> Response:
+        async def do(asked: dict[str, Any]) -> None:
+            await daemon.try_libraries_again(request.path_params["kind"], request.path_params["module"])
+
+        return await _libraries(request, do)
 
     async def channels(request: Request) -> Response:
         """Every running Output's channels: what each is set to, since when, by what."""
@@ -248,6 +307,11 @@ def create_app(daemon: Daemon) -> Starlette:
             Route("/pins", pins),
             Route("/i2c/{bus:int}/ask", bus, methods=["POST"]),
             Route("/modules/check", check, methods=["POST"]),
+            Route("/libraries", libraries),
+            Route("/libraries/typed", typed_libraries, methods=["POST"]),
+            Route("/libraries/index", libraries_index, methods=["POST"]),
+            Route("/libraries/modules/{kind}/{module}/choice", libraries_choice, methods=["POST"]),
+            Route("/libraries/modules/{kind}/{module}/again", libraries_again, methods=["POST"]),
             Route("/channels", channels),
             Route("/channels/{channel_id}/set", switch, methods=["POST"]),
             Route("/channels/{channel_id}/hold", hold, methods=["POST"]),
