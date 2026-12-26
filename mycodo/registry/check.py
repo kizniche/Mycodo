@@ -8,6 +8,7 @@ from typing import Any
 from mycodo.module.base import API_VERSION
 from mycodo.module.loading import Problem
 from mycodo.registry.options import InvalidOptions, build_model, check_options, validate
+from mycodo.text import is_sound
 from mycodo.units import UnitError, Units
 
 KINDS = ("input", "output", "function", "action")
@@ -58,12 +59,30 @@ def _too_much(declaration: Any) -> str:
     return ""
 
 
+def _sound(declaration: Any) -> bool:
+    """Whether every text in a declaration can be shown. Its depth and size were looked at before."""
+    waiting = [declaration]
+    while waiting:
+        value = waiting.pop()
+        if isinstance(value, str):
+            if not is_sound(value):
+                return False
+        elif isinstance(value, Mapping):
+            waiting += [*value, *value.values()]
+        elif isinstance(value, list | tuple):
+            waiting += value
+    return True
+
+
 def check_declaration(declaration: Any, units: Units) -> list[Problem]:
     """Everything wrong with a module's MODULE dict. An empty list means it can be used."""
     if not isinstance(declaration, Mapping):
         return [Problem("MODULE", "MODULE is a dict: MODULE = {'kind': 'input', 'id': ..., 'name': ...}")]
     if too_much := _too_much(declaration):
         return [Problem("MODULE", too_much)]
+    if not _sound(declaration):
+        # Not said with the text itself: that couldn't be shown either
+        return [Problem("MODULE", "A text in it has half a character (a lone surrogate), which can't be shown")]
     kind = declaration.get("kind")
     if kind not in KINDS:
         return [Problem("kind", f"kind is one of {', '.join(KINDS)}, not {kind!r}")]
@@ -84,8 +103,11 @@ def check_declaration(declaration: Any, units: Units) -> list[Problem]:
     for field in ("manufacturer", "description"):
         if field in declaration and not isinstance(declaration[field], str):
             problem(field, "This is text")
-    if not isinstance(declaration.get("links", {}), Mapping):
-        problem("links", "links is a dict, such as {'datasheet': 'https://...'}")
+    links = declaration.get("links", {})
+    if not isinstance(links, Mapping) or not all(
+        isinstance(label, str) and (isinstance(link, str) or _texts(link)) for label, link in links.items()
+    ):
+        problem("links", "links is a dict of addresses, or lists of them, such as {'datasheet': 'https://...'}")
     interfaces = declaration.get("interfaces", [])
     if not _texts(interfaces) or not set(interfaces) <= INTERFACES:
         problem("interfaces", f"interfaces is a list that can hold: {', '.join(sorted(INTERFACES))}")

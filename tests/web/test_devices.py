@@ -855,3 +855,20 @@ def test_a_pin_is_chosen_from_a_list_when_the_daemon_gives_one(client, daemon, w
     daemon.pin_list = None
     page = client.get(f"/inputs/{device.id}").text
     assert '<select name="option.pin"' not in page and 'name="option.pin" value="GPIO27"' in page
+
+
+def test_half_a_character_doesnt_fail_a_page(client, daemon):
+    """A module's words can have one (a lone surrogate), and so can what's sent to the API."""
+    from markupsafe import Markup
+
+    from mycodo.web.app import _shown
+
+    assert _shown("a\ud800b") == "a?b" and _shown(5) == 5 and _shown("°C") == "°C"
+    assert isinstance(_shown(Markup("<b>\udfff</b>")), Markup) and _shown(Markup("<b>\udfff</b>")) == "<b>?</b>"
+    device = client.devices.add("input", "gauge", name="Gauge", options={"label": "Tank"})
+    client.devices.update(device.id, enabled=True)
+    daemon.states[device.id] = {"state": "error", "message": "It said \ud800 and no more", "errors": 1}
+    for path in ("/inputs", f"/inputs/{device.id}", f"/inputs/{device.id}/state"):
+        page = client.get(path)
+        assert page.status_code == 200, path
+    assert "It said ? and no more" in client.get(f"/inputs/{device.id}/state").text

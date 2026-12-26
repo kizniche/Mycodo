@@ -1,6 +1,7 @@
 """Loading a module: checking what it declares, and pairing its declaration with its class."""
 
 import hashlib
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -118,6 +119,8 @@ def from_what_was_read(
     """A module whose file was run in a process of its own, from what that process said. It can say anything, so
     all of it is checked. Raises ModuleLoadError."""
     where = str(path)
+    be_plain(declaration, where)
+    be_plain(methods, where)
     check(declaration, units, where)
     known = may_be_called(declaration)
     if not isinstance(methods, dict) or not all(
@@ -126,6 +129,35 @@ def from_what_was_read(
         raise ModuleLoadError(where, [Problem("class", "Its process didn't say which methods its class has")])
     read = _module(MappingProxyType(dict(declaration)), None, dict(methods), source, path)
     return replace(read, digest=digest)
+
+
+def be_plain(sent: Any, where: str) -> None:
+    """Raises ModuleLoadError for what a process said about a file that isn't plain data. Whatever it is, it isn't
+    kept or shown."""
+    if odd := _not_plain(sent):
+        raise ModuleLoadError(where, [Problem("MODULE", f"Its process sent what isn't plain data: {odd}")])
+
+
+def _not_plain(sent: Any) -> str:
+    """What in it isn't plain data, or nothing. Plain is what a file of JSON holds: text, whole and finite numbers,
+    True and False, None, lists, and dicts whose keys are text."""
+    waiting = [sent]
+    while waiting:
+        value = waiting.pop()
+        if value is None or type(value) in (bool, int, str):
+            continue
+        if type(value) is float:
+            if not math.isfinite(value):
+                return "a number that isn't one"
+        elif type(value) is list:
+            waiting += value
+        elif type(value) is dict:
+            if not all(type(key) is str for key in value):
+                return "a name that isn't text"
+            waiting += value.values()
+        else:
+            return f"a value of the kind {type(value).__name__}"
+    return ""
 
 
 def check(declaration: Any, units: Units, where: str) -> None:

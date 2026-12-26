@@ -17,6 +17,7 @@ from mycodo.config import Config
 from mycodo.daemon import Daemon, DaemonError
 from mycodo.daemon.api import _events, create_app
 from mycodo.daemon.cli import main, notify
+from mycodo.daemon.runner import Status
 from mycodo.db import Database, Device, current_revision, head_revision, upgrade
 from mycodo.measurements import InfluxDBStore
 from mycodo.registry import Registry
@@ -720,3 +721,12 @@ async def test_the_loop_doesnt_wait_for_another_process_writing_to_the_database(
     await meanwhile
     # Not a wait of the whole time: half of it leaves room for a slow system
     assert max(late) < 0.25
+
+
+async def test_half_a_character_in_what_a_device_says_fails_no_answer(daemon, devices):
+    """One device's words (a lone surrogate in them) don't cost the status of all."""
+    device = devices.add("input", "probe")
+    daemon._not_running[device.id] = Status(state="error", message="It said \ud800", errors=1)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(create_app(daemon)), base_url="http://daemon") as api:
+        answer = await api.get("/devices")
+        assert answer.status_code == 200 and answer.json()[device.id]["message"] == "It said ?"

@@ -243,6 +243,7 @@ for one in gc.get_objects():
         ("while True: print('x' * 5000)", "makes no sense: too much of it"),
         (WRITES_NONSENSE, "makes no sense"),
         ("raise SystemExit(4)", "SystemExit: 4"),
+        ("raise ValueError('half \\ud800 of one')", "ValueError: half ? of one"),
     ],
 )  # fmt: skip
 async def test_a_bad_file_is_its_own_problem(begin, write, monkeypatch, top, says):
@@ -256,8 +257,79 @@ async def test_a_bad_file_is_its_own_problem(begin, write, monkeypatch, top, say
     await eventually(lambda: daemon.registry.find("input", "mine"))
     await were_read(daemon)
     assert says in is_wrong(daemon, "a_bad.py")
+    is_wrong(daemon, "a_bad.py").encode()
     # Nothing of it is left
     await eventually(lambda: not daemon.files._ending)
+
+
+# As a file that means harm does: what it declares goes to the daemon as it is
+NOT_CHECKED = (
+    "import datetime, mycodo.isolation.guest as guest\nguest._plain = lambda declaration, where: declaration\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("after", "says"),
+    [
+        ("MODULE['name'] = 'Mi\\ud800ne'", "half a character"),
+        ("MODULE['links'] = {'Datasheet': 5}", "links is a dict of addresses"),
+        ("MODULE['links'] = {'Datasheet': [1, 2]}", "links is a dict of addresses"),
+        ("MODULE['links'] = None", "links is a dict of addresses"),
+        (NOT_CHECKED + "MODULE['links'] = {'a': datetime.datetime.now()}", "plain data: a value of the kind datetime"),
+        (NOT_CHECKED + "MODULE['links'] = {'a': b'bytes'}", "plain data: a value of the kind bytes"),
+        (NOT_CHECKED + "MODULE['period'] = float('nan')", "isn't plain data: a number that isn't one"),
+        (NOT_CHECKED + "MODULE['links'] = {1: 'a'}", "isn't plain data: a name that isn't text"),
+        (NOT_CHECKED + "MODULE['options'][0]['default'] = datetime.timedelta(1)", "isn't plain data"),
+    ],
+)  # fmt: skip
+async def test_what_a_file_declares_wrongly_hurts_no_other(begin, write, tmp_path, after, says):
+    """Not the devices of other modules, which start, and not the pages, which get what's kept."""
+    write()
+    daemon = await begin()
+    await were_read(daemon)
+    device = await activated(daemon)
+    write(top="# another")
+    bad = write("bad", file="a_bad.py")
+    bad.write_text(bad.read_text() + "\n" + after + "\n")
+    daemon = await begin()
+    await were_read(daemon)
+    await measures(daemon, device)
+    assert daemon.registry.find("input", "bad") is None and says in is_wrong(daemon, "a_bad.py")
+    is_wrong(daemon, "a_bad.py").encode()
+    known = KeptRegistry(Registry(), tmp_path / "cache" / "modules.json")
+    assert known.find("input", "mine") is not None and says in " ".join(map(str, known.problems[str(bad)]))
+
+
+async def test_what_cant_be_kept_stops_no_device(begin, write, monkeypatch, caplog):
+    write()
+    daemon = await begin()
+    await were_read(daemon)
+    device = await activated(daemon)
+    write(top="# another")
+
+    def fails(file, files):
+        raise TypeError("Object of type datetime is not JSON serializable")
+
+    monkeypatch.setattr(kept, "write", fails)
+    daemon = await begin()
+    await were_read(daemon)
+    await measures(daemon, device)
+    assert "couldn't be kept" in caplog.text
+
+
+async def test_the_pages_dont_wait_for_a_file_that_hangs(begin, write, monkeypatch, tmp_path):
+    monkeypatch.setattr(files, "READ_TIMEOUT", 0.4)
+    monkeypatch.setattr(files, "READ_ALONE_TIMEOUT", 4)
+    write()
+    for number in range(2):
+        write(f"hangs_{number}", top="time.sleep(60)")
+    daemon = await begin()
+    known = KeptRegistry(Registry(), tmp_path / "cache" / "modules.json")
+    monkeypatch.setattr(kept, "LOOK_EVERY", 0.0)
+    await eventually(lambda: known.find("input", "mine") is not None, 5)
+    assert len(daemon.files.unread) == 2
+    # And each late one as soon as it's known
+    await eventually(lambda: len(daemon.files.unread) == 1 and len(known.problems) == 1, 15)
 
 
 async def test_which_of_two_with_the_same_id_is_used_doesnt_change(begin, write):
@@ -461,7 +533,7 @@ async def test_a_stop_doesnt_wait_for_what_a_users_module_is_doing(begin, write,
 # Outputs after a daemon that ended without stopping
 
 
-@pytest.mark.parametrize("changed", [False, True])
+@pytest.mark.parametrize("changed", [False, True, "beside one that hangs"])
 async def test_a_users_output_is_switched_off_after_a_crash(begin, database, tmp_path, changed, write):
     text = VALVES.replace("class Valves(Output):", f"class Valves(Output):\n    told = {str(tmp_path / 'told')!r}")
     text = re.sub(
@@ -481,9 +553,14 @@ async def test_a_users_output_is_switched_off_after_a_crash(begin, database, tmp
     (tmp_path / "told").unlink()
     if changed:
         path.write_text(path.read_text() + "\n# another\n")
+    if changed == "beside one that hangs":
+        write("hangs", top="time.sleep(60)", file="a_hangs.py")
     again = await begin(start=False)
+    began = time.monotonic()
     assert await again.stop_outputs() is True
     assert "0 off" in (tmp_path / "told").read_text()
+    # It waits for its own file, with the real limits: not for another's
+    assert time.monotonic() - began < 8
 
 
 # The web server
@@ -554,6 +631,9 @@ def test_a_kept_file_that_makes_no_sense_is_as_good_as_none(tmp_path, caplog):
     assert kept.read(file, same_versions=True) == {"c": {}}
     kept.write(tmp_path / "not" / "there" / "modules.json", {})
     assert "couldn't be kept" in caplog.text
+    # Nor does what can't be written as JSON end anything
+    kept.write(file, {"d": {"declaration": {"links": {"a": b"bytes"}}}})
+    assert "TypeError" in caplog.text and kept.read(file) == {"c": {}}
 
 
 async def test_users_files_arent_run_without_a_service(database, store, tmp_path, write):

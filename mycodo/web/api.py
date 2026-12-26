@@ -16,7 +16,8 @@ from typing import Annotated, Any, Literal
 
 from fastapi import FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse as _JSONResponse
+from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
@@ -37,11 +38,20 @@ from mycodo.services import (
     UserInfo,
     UserService,
 )
+from mycodo.text import json_bytes
 from mycodo.web.ages import age_of, is_old
 from mycodo.web.daemon import DaemonClient, DaemonDown, DaemonRefused
 
 # Past values given by one request, unless it asks for fewer, and the most it can ask for
 VALUES_DEFAULT, VALUES_MOST = 1000, 10000
+
+
+class JSONResponse(_JSONResponse):
+    """An answer that can always be sent: a text with half a character in it (see ``mycodo.text``) would make
+    the whole answer fail."""
+
+    def render(self, content: Any) -> bytes:
+        return json_bytes(content)
 
 
 class ApiError(Exception):
@@ -339,6 +349,7 @@ def create_api(
         # Mycodo's version, which the login page's own addresses say too
         openapi_url="/openapi.json",
         responses=_PROBLEMS,
+        default_response_class=JSONResponse,
     )
 
     @api.exception_handler(ApiError)

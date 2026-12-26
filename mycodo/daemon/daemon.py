@@ -248,7 +248,7 @@ class Daemon:
         await asyncio.to_thread(self.files.take_known)
         if self.files.unread:
             # Only the Outputs whose module that is wait for it
-            self._reading = asyncio.create_task(self.files.read_the_rest(), name="users-files")
+            self._reading = asyncio.create_task(self.files.read_the_rest(in_order=False), name="users-files")
         if ended_badly:
             logger.warning("The daemon ended without stopping its outputs: setting each to what it stops as")
         devices = self.devices.all(secrets=True)
@@ -331,8 +331,12 @@ class Daemon:
         """One Output to what it stops as, for stop_outputs()."""
         module = self.registry.find(device.kind, device.module)
         if module is None and self._reading is not None:
-            await asyncio.wait({self._reading}, timeout=READING_TIMEOUT)
-            module = self.registry.find(device.kind, device.module)
+            # For its own file, not for all of them: another's can hang
+            loop = asyncio.get_running_loop()
+            until = loop.time() + READING_TIMEOUT
+            while module is None and not self._reading.done() and (left := until - loop.time()) > 0:
+                await self.files.taken(left)
+                module = self.registry.find(device.kind, device.module)
             if module is not None:
                 device = self.devices.get(device.id, secrets=True)
         try:

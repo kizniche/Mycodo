@@ -31,6 +31,7 @@ from mycodo.registry import LoadedModule
 from mycodo.registry import options as option_tools
 from mycodo.registry.loader import digest
 from mycodo.services.devices import RUN_KEY
+from mycodo.text import sound
 
 # Seconds loading a module's file can take: what it imports at the top is loaded with it
 LOAD_TIMEOUT = 60.0
@@ -204,7 +205,7 @@ class Guest:
                 if "error" in message:
                     answer.set_exception(wire.error_of_a_module(message["error"]))
                 elif "problems" in message:
-                    problems = [Problem(str(field), str(said)) for field, said in message["problems"]]
+                    problems = [Problem(sound(str(field)), sound(str(said))) for field, said in message["problems"]]
                     answer.set_exception(ModuleLoadError(self._context.device.module, problems))
                 else:
                     answer.set_result(message["value"])

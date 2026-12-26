@@ -15,6 +15,7 @@ from typing import Any
 import mycodo.builtin
 from mycodo.module.loading import Problem
 from mycodo.registry.loader import LoadedModule, ModuleLoadError, from_what_was_read, load_file
+from mycodo.text import sound
 from mycodo.units import Units
 
 
@@ -62,7 +63,7 @@ class Registry:
         used: then ``problems`` says why."""
         try:
             if "problems" in read:
-                found = [Problem(str(field), str(message)) for field, message in read["problems"]]
+                found = [Problem(sound(str(field)), sound(str(message))) for field, message in read["problems"]]
                 raise ModuleLoadError(where, found or [Problem("file", "It can't be used")])
             module = from_what_was_read(
                 read.get("declaration"), read.get("methods"), str(read.get("digest", "")), self.units, Path(where)

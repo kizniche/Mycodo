@@ -17,6 +17,7 @@ from typing import Any, NoReturn
 from mycodo.module import Answer, Change, ModuleError, Reading, SetupError
 from mycodo.module.hardware import I2CError, NoAnswer, NoSuchPin, PinError, PinInUse, PwmNotSetUp
 from mycodo.module.values import Values
+from mycodo.text import sound
 
 HEADER = struct.Struct(">I")
 # Bytes of one message from a module's process, and to it: past values of a year can be a long list
@@ -200,9 +201,10 @@ def error_of_a_module(sent: Any) -> Exception:
     """What a call of a module raises in the daemon: its own words for the user, or the mistake in it."""
     if not isinstance(sent, Mapping):
         return WireError("An error that can't be read")
-    # As long as they are when they're sent, whatever was
-    cls, text = _ERRORS.get(str(sent.get("as", ""))), str(sent.get("text", ""))[:SAID_MOST]
+    # As long as they are when they're sent, whatever was, and without half characters: it's logged and shown
+    cls, text = _ERRORS.get(str(sent.get("as", ""))), sound(str(sent.get("text", ""))[:SAID_MOST])
     if cls is not None and issubclass(cls, ModuleError):
         # Not the class itself: what tells them apart is the module's own business
         return ModuleError(text)
-    return ModuleFault(f"{str(sent.get('name', 'Error'))[:100]}: {text}", str(sent.get("trace", ""))[-TRACE_MOST:])
+    name, trace = sound(str(sent.get("name", "Error"))[:100]), sound(str(sent.get("trace", ""))[-TRACE_MOST:])
+    return ModuleFault(f"{name}: {text}", trace)

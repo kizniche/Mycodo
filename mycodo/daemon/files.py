@@ -24,8 +24,9 @@ from mycodo.module import ModuleError
 from mycodo.module.loading import ModuleLoadError, Problem, read_file
 from mycodo.registry import LoadedModule, Registry, kept
 from mycodo.registry import options as option_tools
-from mycodo.registry.loader import check, digest
+from mycodo.registry.loader import be_plain, check, digest
 from mycodo.registry.registry import module_files
+from mycodo.text import sound
 
 logger = logging.getLogger(__name__)
 
@@ -119,6 +120,8 @@ class UserFiles:
         self.unread: list[File] = []
         # The ends of processes, which go on when nobody waits any more
         self._ending: set[asyncio.Task[None]] = set()
+        # Set when a file was read, and when reading is over: for who waits for one of them
+        self._took = asyncio.Event()
         # The time that each process in use has, and how many convert options at once
         self._limits: set[asyncio.Timeout] = set()
         self._closed = False
@@ -159,17 +162,27 @@ class UserFiles:
         if not self.unread:
             self._keep()
 
-    async def read_the_rest(self, added: Callable[[LoadedModule], Awaitable[None]] | None = None) -> None:
+    async def read_the_rest(
+        self, added: Callable[[LoadedModule], Awaitable[None]] | None = None, in_order: bool = True
+    ) -> None:
         """Read the files that are new or have changed.
 
         :param added: called for each module as soon as it's there. The others don't wait for what it does
+        :param in_order: take them in the order of their paths, so which of two new ones with the same id is used
+            doesn't depend on which was read sooner. Each waits for those before it then, also for one that
+            hangs. False: each as soon as it's read
         """
         files, room = list(self.unread), asyncio.Semaphore(AT_ONCE)
         telling: list[asyncio.Task[None]] = []
+        stopped = False
 
-        async def one(file: File) -> dict[str, Any]:
+        async def one(file: File) -> tuple[File, dict[str, Any] | None]:
             async with room:
-                return await self._read_file(file, READ_TIMEOUT)
+                try:
+                    return file, await self._read_file(file, READ_TIMEOUT)
+                except NotDone:
+                    # Once more, alone, when the others are done
+                    return file, None
 
         async def tell(module: LoadedModule) -> None:
             assert added is not None
@@ -178,36 +191,61 @@ class UserFiles:
             except Exception:
                 logger.exception("The devices of %s couldn't be started", module.name)
 
-        def take(file: File, read: dict[str, Any]) -> None:
-            module = self._add(file.where, read)
+        async def take(file: File, read: dict[str, Any]) -> None:
+            # Its models are built in a thread: a long list of options takes a while on a small computer
+            module = await asyncio.to_thread(self._add, file.where, read)
             self.unread.remove(file)
+            self._wake()
             if module is not None and added is not None:
                 telling.append(asyncio.create_task(tell(module), name=f"added-{module.id}"))
+
+        async def keep() -> None:
+            try:
+                await asyncio.to_thread(self._keep)
+            except Exception:
+                # Never a reason for a device not to be started
+                logger.exception("What was read of the users' module files couldn't be kept")
 
         reading = [asyncio.create_task(one(file), name=f"read-{file.path.name}") for file in files]
         try:
             late = []
-            # Taken in their order: which of two with the same id is used doesn't depend on which was quicker
-            for file, task in zip(files, reading, strict=True):
-                try:
-                    read = await task
-                except NotDone:
+            for task in reading if in_order else asyncio.as_completed(reading):
+                file, read = await task
+                if read is None:
                     late.append(file)
                 else:
-                    take(file, read)
+                    await take(file, read)
+            if files:
+                # Now, and not after the late ones: the pages don't wait minutes for a file that hangs
+                await keep()
             for file in late:
                 try:
                     read = await self._read_file(file, READ_ALONE_TIMEOUT)
                 except NotDone as error:
-                    read = _wrong([Problem("file", str(error))])
-                take(file, read)
-            if files:
-                await asyncio.to_thread(self._keep)
+                    read = _wrong([Problem("file", sound(str(error)))])
+                await take(file, read)
+                await keep()
             await asyncio.gather(*telling)
+        except asyncio.CancelledError:
+            stopped = True
+            raise
         finally:
-            for one_task in (*reading, *telling):
+            # Only a stop ends the starting of devices. Whatever else went wrong here isn't theirs.
+            for one_task in (*reading, *telling) if stopped else reading:
                 one_task.cancel()
+            self._wake()
             await asyncio.gather(*reading, *telling, return_exceptions=True)
+
+    def _wake(self) -> None:
+        self._took.set()
+        self._took = asyncio.Event()
+
+    async def taken(self, seconds: float) -> None:
+        """Wait until another file was read or reading is over, this long at most."""
+        took = self._took
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(seconds):
+                await took.wait()
 
     async def _read_file(self, file: File, seconds: float) -> dict[str, Any]:
         """What's to be kept of a file: what it declares and its class's methods, or what's wrong with it."""
@@ -220,16 +258,19 @@ class UserFiles:
             raise
         except Exception as error:
             # A mistake in its code that isn't the file's own way to fail
-            return _wrong([Problem("file", f"The file fails when it's loaded: {error}")])
+            return _wrong([Problem("file", sound(f"The file fails when it's loaded: {error}"))])
         return {"digest": file.digest, "declaration": declaration, "methods": methods}
 
     async def _load(self, line: _Line, file: File) -> tuple[Any, Any]:
         said = await line.ask(do="load", text=file.text, path=file.where)
         declaration = said.get("declaration") if isinstance(said, dict) else None
         # Its class is only looked for in what's right
+        be_plain(declaration, file.where)
         await asyncio.to_thread(check, declaration, self._registry.units, file.where)
         said = await line.ask(do="use")
-        return declaration, said.get("methods") if isinstance(said, dict) else None
+        methods = said.get("methods") if isinstance(said, dict) else None
+        be_plain(methods, file.where)
+        return declaration, methods
 
     def _add(self, where: str, read: dict[str, Any]) -> LoadedModule | None:
         module = self._registry.add_read(where, read)
@@ -239,12 +280,13 @@ class UserFiles:
         return module
 
     def _keep(self) -> None:
-        for where, read in self._read.items():
+        known = dict(self._read)
+        for where, read in known.items():
             if "problems" in read:
                 said = "; ".join(f"{field}: {message}" for field, message in read["problems"])
                 logger.warning("A module can't be used: %s: %s", where, said)
-        if self._kept_in is not None and (self._read or self._kept_in.exists()):
-            kept.write(self._kept_in, self._read)
+        if self._kept_in is not None and (known or self._kept_in.exists()):
+            kept.write(self._kept_in, known)
 
     # What a module does with options itself
 
@@ -319,7 +361,8 @@ def _wrong(problems: list[Problem]) -> dict[str, Any]:
 
 def _problems(sent: Any) -> list[Problem]:
     try:
-        found = [Problem(str(field)[:200], str(message)[: wire.SAID_MOST]) for field, message in sent][:100]
+        found = [Problem(sound(str(field)[:200]), sound(str(message)[: wire.SAID_MOST])) for field, message in sent]
+        found = found[:100]
     except (TypeError, ValueError):
         found = []
     return found or [Problem("file", "It can't be used, and its process didn't say why")]

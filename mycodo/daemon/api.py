@@ -14,7 +14,8 @@ from typing import Any
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
-from starlette.responses import JSONResponse, Response, StreamingResponse
+from starlette.responses import JSONResponse as _JSONResponse
+from starlette.responses import Response, StreamingResponse
 from starlette.routing import Route
 
 from mycodo.daemon.daemon import Daemon
@@ -24,9 +25,18 @@ from mycodo.measurements.types import check_id
 from mycodo.module import ModuleError
 from mycodo.registry import InvalidOptions
 from mycodo.services.devices import CantCheck
+from mycodo.text import json_bytes
 
 # Seconds between comment lines on an idle event stream, which keep the connection open
 KEEPALIVE = 15.0
+
+
+class JSONResponse(_JSONResponse):
+    """An answer that can always be sent: what a module says can have half a character in it (see
+    ``mycodo.text``), which would make the whole answer fail, also for the devices of other modules."""
+
+    def render(self, content: Any) -> bytes:
+        return json_bytes(content)
 
 
 def create_app(daemon: Daemon) -> Starlette:

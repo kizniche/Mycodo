@@ -55,8 +55,11 @@ def write(file: Path, files: Mapping[str, Mapping[str, Any]]) -> None:
         file.parent.mkdir(exist_ok=True)
         beside.write_text(json.dumps(kept), encoding="utf-8")
         beside.replace(file)
-    except (OSError, ValueError) as error:
-        logger.warning("What's known of users' modules couldn't be kept in %s: %s", file, error)
+    except Exception as error:
+        # Whatever it is: nothing waits for this file, and nothing ends for want of it
+        logger.warning(
+            "What's known of users' modules couldn't be kept in %s: %s: %s", file, type(error).__name__, error
+        )
 
 
 class KeptRegistry(Registry):
