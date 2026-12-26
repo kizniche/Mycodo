@@ -108,6 +108,8 @@ class Row:
     values: list[Value] = field(default_factory=list)
     # An Output's channels, each with what the daemon says it's at
     channels: list["ChannelView"] = field(default_factory=list)
+    # When an Output that couldn't be set up is tried again
+    next_try: str | None = None
 
 
 @dataclass
@@ -296,7 +298,14 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
             # Active, and the daemon doesn't know it: the daemon isn't running, or hasn't taken it up yet
             return Row(device, module, "unknown", values=values, channels=channels)
         return Row(
-            device, module, status["state"], status.get("message", ""), status.get("errors", 0), values, channels
+            device,
+            module,
+            status["state"],
+            status.get("message", ""),
+            status.get("errors", 0),
+            values,
+            channels,
+            status.get("next_try_at"),
         )
 
     async def channel_views(
@@ -334,6 +343,7 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
                         status.get("errors", 0),
                         values,
                         channels,
+                        status.get("next_try_at"),
                     )
                 )
         return found

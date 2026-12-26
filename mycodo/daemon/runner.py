@@ -15,7 +15,7 @@ import math
 import zlib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from mycodo.daemon.calling import Calls, Here, TookTooLong
@@ -66,6 +66,8 @@ class Status:
     note: str = ""
     waits_for_clock: bool = False
     last_run_at: datetime | None = None
+    # When an Output that couldn't be set up is tried again
+    next_try_at: datetime | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -74,6 +76,7 @@ class Status:
             "note": self.note,
             "waits_for_clock": self.waits_for_clock,
             "last_run_at": self.last_run_at.isoformat() if self.last_run_at else None,
+            "next_try_at": self.next_try_at.isoformat() if self.next_try_at else None,
             "state": self.state,
             "message": self.message,
             "errors": self.errors,
@@ -300,7 +303,9 @@ class Runner:
         :param called: whether something of it was being called: that failed, then
         """
         if not self._stopped and not called:
-            self._failed(ModuleError(why))
+            rest = self._calls.rest()
+            later = f": the next is started after {in_words(rest)}" if rest > 0 else ""
+            self._failed(ModuleError(why + later))
 
     def _failed(self, error: Exception) -> None:
         self.status.errors += 1
@@ -350,9 +355,17 @@ class Runner:
         else:
             self._set(RUNNING)
 
+    def _next_try(self, seconds: float) -> None:
+        """Say when it's tried again."""
+        self.status.next_try_at = datetime.now(UTC) + timedelta(seconds=seconds)
+        if self._on_change is not None:
+            self._on_change(self.device.id, self.status)
+
     def _set(self, state: str, message: str = "") -> None:
         changed = (self.status.state, self.status.message) != (state, message)
         self.status.state, self.status.message = state, message
+        if state != ERROR:
+            self.status.next_try_at = None
         if changed and self._on_change is not None:
             self._on_change(self.device.id, self.status)
 

@@ -205,8 +205,15 @@ class Daemon:
         if self._running_file is None or not self._running_file.exists():
             return True
         logger.warning("The daemon ended without stopping its outputs: setting each to what it stops as")
+        try:
+            # Outputs that were deactivated, and couldn't be set to what they stop as then
+            unset = self._running_file.read_text(encoding="utf-8").split()
+        except (OSError, ValueError):
+            unset = []
         outputs = [
-            device for device in self.devices.all(secrets=True) if device.kind == DeviceKind.OUTPUT and device.enabled
+            device
+            for device in self.devices.all(secrets=True)
+            if device.kind == DeviceKind.OUTPUT and (device.enabled or device.id in unset)
         ]
         results = await asyncio.gather(*(self._only_stop(device) for device in outputs))
         every = all(results)
@@ -442,6 +449,7 @@ class Daemon:
                     if runner.unset:
                         # A channel that couldn't be set to what it stops as: what it's at isn't known
                         self._unset_outputs = True
+                        await asyncio.to_thread(self._note_unset, device_id)
             # A device that was stuck in a call: once the call has returned, its module releases
             # its hardware, whether or not the device is started again
             stuck = self._stuck.get(device_id)
@@ -992,6 +1000,16 @@ class Daemon:
             except OSError as error:
                 logger.warning("%s couldn't be written: %s", self._running_file, error)
             await asyncio.sleep(RUNNING_FILE_INTERVAL)
+
+    def _note_unset(self, device_id: str) -> None:
+        """Keep in that file that an Output couldn't be set to what it stops as, for stop_outputs()."""
+        if self._running_file is None:
+            return
+        try:
+            with self._running_file.open("a", encoding="utf-8") as file:
+                file.write(f"{device_id}\n")
+        except OSError as error:
+            logger.warning("%s couldn't be written: %s", self._running_file, error)
 
     async def _watch_the_clock(self) -> None:
         """Until the clock is right, see whether it is; then keep a note of the time. And see when it

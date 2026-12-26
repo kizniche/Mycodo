@@ -517,8 +517,8 @@ class Apart:
         if guest.left is not None:
             self.running = guest.left
         # Not one that was ended to start over
-        if why and (rest := self._ended_early(guest)):
-            why = f"{why} ({self._ends} times in a row: the next is started after {in_words(rest)})"
+        if why and self._ended_early(guest):
+            why = f"{why} ({self._ends} times in a row)"
         if self._guest is guest and why and self.on_ended is not None:
             self.on_ended(why, self._waited_for > 0)
 

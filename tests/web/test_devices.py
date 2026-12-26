@@ -391,9 +391,11 @@ def test_how_a_device_is_doing_and_its_newest_values(client, daemon):
 
     # A device in error says why, on the list and on its page
     daemon.states[device.id] = RUNNING | {"state": "error", "message": "Nothing answers at 0x49 on bus 1", "errors": 3}
+    daemon.states[device.id]["next_try_at"] = "2026-12-20T08:00:30+00:00"
     assert "Nothing answers at 0x49 on bus 1" in client.get("/inputs").text
     state = client.get(f"/inputs/{device.id}/state").text
     assert ">Error<" in state and "3 failures since it started" in state and 'role="alert"' in state
+    assert 'Tried again at <time datetime="2026-12-20T08:00:30+00:00">08:00:30 UTC</time>' in state
 
     # A measurement shown in another unit, named, or not recorded
     changed = {

@@ -269,6 +269,99 @@ async def test_after_its_process_ended_each_channel_is_set_to_what_it_was_at(dae
     assert recorded == [1.0, UNKNOWN, 1.0]
 
 
+async def test_a_pump_that_should_be_off_after_its_process_ended_is_switched_off(daemon, add, hardware, monkeypatch):
+    monkeypatch.setattr(apart, "AGAIN_AFTER", 60)
+    tank = await add({3: {"max_on": 0.8, "after_max_on": "stay_off"}})
+    pump = tank.channels[3].id
+
+    async def goes_off():
+        await eventually(lambda: state(daemon, tank, 3).state == "off" and not state(daemon, tank, 3).overdue)
+        assert hardware.calls()[-1] == "3 off"
+        # It's given only when it's asked for
+        assert "3 on 5.0" not in hardware.calls()
+        await eventually(lambda: daemon.status_of(tank.id).state == RUNNING)
+        # Its next end counts as the first, and it can go on at once
+        daemon._runners[tank.id]._calls._ends = daemon._runners[tank.id]._ons_at = 0
+
+    async def given_and_gone():
+        await daemon.hold(pump, None)
+        hardware.does("")
+        await daemon.switch(pump, amount=5)
+        hardware.does("if called == 'setup': os._exit(3)")
+        await end(daemon, tank)
+        await eventually(lambda: "2 times in a row" in daemon.status_of(tank.id).message)
+        hardware.does("")
+        hardware.forget()
+
+    # Switched off by hand, held off, and its longest time on over, all while there's no process
+    await given_and_gone()
+    with pytest.raises(NotKnown):
+        await daemon.switch(pump, "off", by="kyle")
+    await goes_off()
+    await given_and_gone()
+    with pytest.raises(NotKnown):
+        await daemon.hold(pump, "off", by="kyle")
+    await goes_off()
+    assert state(daemon, tank, 3).hold == "off"
+    await given_and_gone()
+    await goes_off()
+    # And its process ends in the switch off itself
+    await daemon.switch(pump, amount=5)
+    hardware.forget()
+    hardware.ends_once("called == 'set' and channel == 3")
+    with pytest.raises(NotKnown):
+        await daemon.switch(pump, "off", by="kyle")
+    await goes_off()
+
+
+@pytest.mark.parametrize("fails", ["os._exit(3)", "raise OSError('No answer')"])
+@pytest.mark.parametrize("then", ["stop", "deactivate"])
+async def test_what_was_on_is_not_forgotten_when_it_cannot_be_set_up_with_other_settings(
+    daemon, a_daemon, add, hardware, tmp_path, fails, then
+):
+    tank = await add()
+    await daemon.switch(tank.channels[0].id, "on", by="kyle")
+    hardware.does(f"if called == 'setup': {fails}")
+    daemon.devices.update(tank.id, options={"folder": str(hardware.folder), "note": "another"})
+    await daemon.reload(tank.id)
+    await eventually(lambda: daemon.status_of(tank.id).next_try_at is not None)
+    if then == "deactivate":
+        daemon.devices.update(tank.id, enabled=False)
+        hardware.forget()
+        await daemon.reload(tank.id)
+        # It was tried once more
+        assert hardware.calls("setup")
+    await daemon.stop()
+    assert (tmp_path / "running").exists() and not hardware.calls("0 off")
+    hardware.does("")
+    hardware.forget()
+    assert await a_daemon().stop_outputs() is True
+    assert "0 off" in hardware.calls() and not (tmp_path / "running").exists()
+
+
+async def test_one_that_can_be_set_up_again_as_it_stops_is_switched_off_then(daemon, add, hardware, tmp_path):
+    tank = await add()
+    await daemon.switch(tank.channels[0].id, "on", by="kyle")
+    hardware.does("if called == 'setup': raise OSError('No answer')")
+    daemon.devices.update(tank.id, options={"folder": str(hardware.folder), "note": "another"})
+    await daemon.reload(tank.id)
+    await eventually(lambda: daemon.status_of(tank.id).next_try_at is not None)
+    hardware.does("")
+    hardware.forget()
+    await daemon.stop()
+    assert "0 off" in hardware.calls() and not (tmp_path / "running").exists()
+
+
+async def test_the_first_switch_on_that_ended_its_process_can_have_been_done(daemon, add, hardware, tmp_path):
+    hardware.does("if called == 'set' and state == 'on': os._exit(3)")
+    others = {number: {"shutdown": "keep"} for number in (1, 2, 3)}
+    tank = await add({0: {"default": "on"}, **others}, waits=False)
+    await eventually(lambda: "times in a row" in daemon.status_of(tank.id).message)
+    hardware.forget()
+    await daemon.stop()
+    assert "0 off" in hardware.calls() and not (tmp_path / "running").exists()
+
+
 async def test_an_off_its_process_ended_in_is_not_known_and_done_by_the_next(daemon, add, hardware):
     tank = await add()
     inlet = tank.channels[0].id

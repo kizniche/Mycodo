@@ -324,8 +324,11 @@ async def test_stopping_lets_it_finish_and_ends_one_that_does_not(daemon, add, c
     quick = await add(measure="time.sleep(0.3)", teardown="print('Torn down after a measurement')")
     hangs = await add(measure="self.state['pid'] = os.getpid()\nwhile True: pass", teardown="print('Never')")
     runners = [daemon._runners[device.id] for device in (listens, quick, hangs)]
-    asked = [asyncio.create_task(daemon.measure(device.id)) for device in (quick, hangs)]
-    await eventually(lambda: all(runner.stuck for runner in runners) and "pid" in runners[2]._context.state)
+    # The one that ends by itself last, or it could be over before the other has begun
+    asked = [asyncio.create_task(daemon.measure(hangs.id))]
+    await eventually(lambda: "pid" in runners[2]._context.state)
+    asked.append(asyncio.create_task(daemon.measure(quick.id)))
+    await eventually(lambda: all(runner.stuck for runner in runners))
     began = time.monotonic()
     await daemon.stop()
     assert time.monotonic() - began < 5 and [runner.status.state for runner in runners] == [STOPPED] * 3
@@ -439,7 +442,7 @@ async def test_one_whose_process_keeps_ending_is_started_later_each_time(daemon,
     context = daemon._runners[device.id]._context
     await eventually(lambda: context.state.get("n") == 3)
     began = time.monotonic()
-    await eventually(lambda: "3 times in a row: the next is started after 1 s" in daemon.status_of(device.id).message)
+    await eventually(lambda: "3 times in a row): the next is started after 1 s" in daemon.status_of(device.id).message)
     with pytest.raises(ModuleError, match="Its process ended 3 times in a row: the next is started in 1 s"):
         await do(daemon, device, "")
     await eventually(lambda: context.state["n"] == 4)
