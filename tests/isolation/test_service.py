@@ -73,7 +73,7 @@ def test_each_has_a_user_of_its_own_and_no_rights(service):
         "os.listdir('/home/' + 'kiz')",
         "os.listdir('/root')",
         "open('/etc/shadow').read()",
-        "open('/proc/self/oom_score_adj', 'w').write('-900')",
+        "with open('/proc/self/oom_score_adj', 'w') as file: file.write('-900')",
         "os.listdir('../../devices')",
         "open('../../ids.json').read()",
         "open('../../ids.json', 'w')",
@@ -149,10 +149,74 @@ def test_a_devices_folder_has_a_limit(service):
     assert attempt(guest, "open('closed/much', 'wb').write(bytes(3 * 2**20))") == "done"
     guest.do("os.chmod('closed', 0)")
     why = service.why(guest)
-    assert why.startswith("It had 3.") and "in its folder, and 1.0 MB is the most" in why
+    assert why.startswith("It had 3.") and "1.0 MB is the most" in why
     # Kept, for the module to deal with when it's started again
     again = service.start(DEVICE, folder=2**20)
     assert again.do("os.chmod('closed', 0o700)\nsaid = os.path.getsize('closed/much')") == str(3 * 2**20)
+    # If it writes more then, it's ended within seconds, and not started again
+    assert attempt(again, "open('more', 'wb').write(bytes(2 * 2**20))") == "done"
+    assert "was started again to remove what it doesn't need, and wrote more" in service.why(again)
+    with pytest.raises(RuntimeError, match="So it isn't started until there's less in /var/lib/.*/devices/"):
+        service.start(DEVICE, folder=2**20)
+
+
+def test_a_file_thats_deleted_and_still_open_counts(service):
+    """The copy that counts looks at what the device's processes have open: it has the device's user ID."""
+    guest = service.start(DEVICE, folder=2**20)
+    assert guest.do("said = os.environ['TMPDIR'] == os.getcwd()") == "True"
+    guest.do(
+        "import builtins, tempfile\nbuiltins.kept = tempfile.TemporaryFile()\n"
+        "kept.write(bytes(3 * 2**20))\nkept.flush()"
+    )
+    # Also of a program it started
+    guest.do("subprocess.Popen(['sleep', '60'])")
+    why = service.why(guest)
+    assert why.startswith("It had 3.") and "1.0 MB is the most" in why
+
+
+def test_one_with_a_process_that_cant_be_looked_at_is_ended(service):
+    guest = service.start(DEVICE, folder=2**20)
+    guest.do("import ctypes\nctypes.CDLL(None).prctl(4, 0, 0, 0, 0)")
+    assert attempt(guest, "open('much', 'wb').write(bytes(3 * 2**20))") == "done"
+    assert "One of its processes can't be looked at, twice in a row" in service.why(guest)
+
+
+def test_a_module_goes_before_mycodo_when_memory_runs_out(service):
+    """It can't make itself one of the last the system ends. No lower than the service itself, also by a
+    program it starts, which the kernel lets write that of its own."""
+    guest = service.start(DEVICE)
+    assert guest.do("said = open('/proc/self/oom_score_adj').read().strip()") == "800"
+    asks = "echo {} > /proc/self/oom_score_adj; cat /proc/self/oom_score_adj"
+    run = "said = subprocess.run(['sh', '-c', {!r}], capture_output=True, text=True).stdout.strip()"
+    for asked in (-900, 0, 299):
+        assert guest.do(run.format(asks.format(asked))) == "800"
+        assert attempt(guest, f"with open('/proc/self/oom_score_adj', 'w') as file: file.write('{asked}')") in REFUSED
+    assert guest.do("said = open('/proc/self/oom_score_adj').read().strip()") == "800"
+
+
+def test_a_crash_writes_nothing_to_the_disk(service):
+    """Neither a file in its folder, nor to a program that collects crashes: the limit 1 keeps both from it."""
+    guest = service.start(DEVICE)
+    assert guest.do("import resource\nsaid = resource.getrlimit(resource.RLIMIT_CORE)") == "(1, 1)"
+    # It can be looked at by its own user, or what it has open couldn't be counted
+    assert guest.do("said = open('/proc/self/status').read().count('\\nUid:')") == "1"
+    assert guest.do("said = len(os.listdir('/proc/self/fd')) > 0") == "True"
+    with pytest.raises(EOFError):
+        guest.do("os.abort()")
+    service.why(guest)
+    again = service.start(DEVICE)
+    assert again.do("said = [name for name in os.listdir('.') if 'core' in name]") == "[]"
+
+
+def test_whats_in_a_folder_another_made_is_removed_too(service):
+    guest, other = service.start(DEVICE), service.start(OTHER)
+    other.do("os.mkdir('/tmp/open')\nos.chmod('/tmp/open', 0o777)")
+    guest.do("os.mkdir('/tmp/open/mine')")
+    assert attempt(guest, "open('/tmp/open/mine/much', 'wb').write(bytes(3 * 2**20))") == "done"
+    assert attempt(guest, "open('/tmp/open/more', 'wb').write(bytes(3 * 2**20))") == "done"
+    assert "in the folders that all modules share" in service.why(guest)
+    time.sleep(0.5)
+    assert other.do("said = (os.listdir('/tmp'), os.listdir('/tmp/open'))") == "(['open'], [])"
 
 
 def test_memory_that_no_limit_counts_cant_be_had(service):

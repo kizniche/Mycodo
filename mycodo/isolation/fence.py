@@ -15,8 +15,10 @@ import pwd
 import resource
 import shutil
 import stat
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
 CGROUPS = Path("/sys/fs/cgroup")
 # The groups that reach hardware, as the installer gives them to the daemon's user
@@ -28,7 +30,20 @@ WEIGHT = 20
 # How soon the system ends a copy when memory runs out, from -1000 to 1000: before everything of Mycodo's
 END_FIRST = 800
 
+# What anything on a disk counts as at least, in bytes: a file without content takes one of the disk's file
+# numbers, which run out too
+LEAST = 4096
+
+
+class Room(NamedTuple):
+    """What a disk can still take: bytes, and files (each needs a number of the disk's, which run out too)."""
+
+    bytes: int
+    files: int
+
+
 _PR_SET_NO_NEW_PRIVS, _PR_CAP_AMBIENT, _PR_CAP_AMBIENT_CLEAR_ALL = 38, 47, 4
+_PR_SET_DUMPABLE = 4
 _CAPABILITY_VERSION_3 = 0x20080522
 
 
@@ -93,21 +108,31 @@ class Fence:
         return True
 
     def used(self, places: tuple[Path, ...]) -> int:
-        """Bytes that are in use in file systems, by anyone: of the folders everyone can write in."""
+        """Bytes that are in use in file systems, by anyone: of the folders everyone can write in. Each file
+        counts as ``LEAST`` more, so this is never less than what counting each device's gives."""
         total = 0
         for place in places:
             with contextlib.suppress(OSError):
                 found = os.statvfs(place)
                 total += (found.f_blocks - found.f_bfree) * found.f_frsize
+                total += (found.f_files - found.f_ffree) * LEAST
         return total
 
-    def free(self, folder: Path) -> int | None:
-        """Bytes that can still be written where a folder is. None when that can't be told."""
+    def free(self, folder: Path) -> Room | None:
+        """The room the disk has that a folder is on. None when that can't be told."""
         try:
             found = os.statvfs(folder)
         except OSError:
             return None
-        return found.f_bavail * found.f_frsize
+        # A file system that doesn't count its files says 0 of 0
+        return Room(found.f_bavail * found.f_frsize, found.f_favail if found.f_files else 2**62)
+
+    def members(self, name: str) -> tuple[int, ...]:
+        """The processes in a group."""
+        try:
+            return tuple(int(one) for one in (self._own / name / "cgroup.procs").read_text(encoding="ascii").split())
+        except (OSError, ValueError):
+            return ()
 
     def make_folder(self, folder: Path, uid: int) -> None:
         """A folder that only an ID can open. The service itself can't look into it any more."""
@@ -141,8 +166,12 @@ class Fence:
             return False
         return True
 
-    def become(self, uid: int, limits: Limits) -> None:
+    def become(self, uid: int, limits: Limits, looked_at: bool = False) -> None:
         """In a copy: change to its ID, give up every right, and take on its limits. No way leads back.
+
+        :param looked_at: whether other processes with the same ID can look at what this one has open. For a
+            device's copy, so that what it has written can be counted. Not for the copy that counts: the
+            device's code could change what it tells.
 
         Raises FenceError when it didn't work: nothing of a user's may be loaded then."""
         with contextlib.suppress(OSError):
@@ -159,6 +188,11 @@ class Fence:
         self._libc.capset(header, nothing)
         self._check(uid)
         set_limits(limits)
+        if looked_at:
+            # After a change of user the kernel lets nobody but root look at a process (/proc/<pid>/fd). The
+            # copy that counts what a device has on disk has to: a file that was deleted and is still open is
+            # only found there. No crash is written for it: see RLIMIT_CORE in set_limits.
+            self._libc.prctl(_PR_SET_DUMPABLE, 1, 0, 0, 0)
 
     @staticmethod
     def _check(uid: int) -> None:
@@ -180,8 +214,10 @@ def set_limits(limits: Limits) -> None:
         (resource.RLIMIT_NPROC, limits.processes),
         # Queues of messages (mq_open) would stay after the copy, where nothing finds them to clean up
         (resource.RLIMIT_MSGQUEUE, 0),
-        # A crash doesn't write the device's passwords to the disk
-        (resource.RLIMIT_CORE, 0),
+        # A crash doesn't write the device's passwords to the disk. 1 and not 0: with 0 the kernel still
+        # hands a crash to a program that collects them (systemd-coredump), with 1 it doesn't, and one byte
+        # is no file either.
+        (resource.RLIMIT_CORE, 1),
     ):
         hardest = resource.getrlimit(what)[1]
         most = most if hardest == resource.RLIM_INFINITY else min(most, hardest)
@@ -201,6 +237,20 @@ def clean(uid: int, folder: Path | None, shared: tuple[Path, ...] = SHARED) -> N
                 with contextlib.suppress(OSError):
                     if entry.stat(follow_symlinks=False).st_uid == uid:
                         _remove(entry)
+        # And what it has in a folder that another made there
+
+        def found(name: str, status: os.stat_result) -> None:
+            if status.st_uid == uid and not stat.S_ISDIR(status.st_mode):
+                with contextlib.suppress(OSError):
+                    os.unlink(name)
+
+        def left(name: str, status: os.stat_result) -> None:
+            if status.st_uid == uid:
+                with contextlib.suppress(OSError):
+                    os.rmdir(name)
+
+        with contextlib.suppress(OSError):
+            _walk(str(place), found, left)
 
 
 def _empty(folder: Path) -> None:
@@ -226,34 +276,115 @@ def _remove(entry: "os.DirEntry[str]") -> None:
             os.unlink(entry.path)
 
 
-def report(to: int, folder: Path | None, shared: tuple[Path, ...] = SHARED) -> None:
+def report(
+    to: int, folder: Path, own: bool, shared: tuple[Path, ...] = SHARED, processes: tuple[int, ...] = ()
+) -> None:
     """In a copy that has become a device's ID: tell the service what ``measure`` finds, on a pipe."""
-    os.write(to, json.dumps(measure(folder, shared)).encode("ascii"))
+    os.write(to, json.dumps(measure(folder, own, shared, processes)).encode("ascii"))
 
 
-def measure(folder: Path | None, shared: tuple[Path, ...] = SHARED) -> dict[str, int | None]:
-    """How many bytes the ID of this process has on disk: in its folder (not looked at when None), and of its
-    own in the folders everyone can write in.
+def measure(
+    folder: Path, own: bool = True, shared: tuple[Path, ...] = SHARED, processes: tuple[int, ...] = ()
+) -> dict[str, int | bool | None]:
+    """How much the ID of this process has on disk: bytes in its folder and how many files and folders that is
+    (None and 0 when ``own`` isn't set: only the rest is looked at), bytes of its own in the folders everyone
+    can write in, and whether one of its processes can't be looked at.
 
     Run by a process that has become the ID: the service can't look into a folder that's closed to others. No
-    link is followed, and a file with several names counts once. Not found: a file that was deleted while a
-    program still has it open.
+    link is followed, and a file with several names counts once. Everything counts as ``LEAST`` bytes at
+    least, so files without content have a limit too. A file that was deleted while a program has it open is
+    still on the disk: those are found in what the device's processes have open.
+
+    :param processes: the device's processes, as the service knows them
     """
     seen: set[tuple[int, int]] = set()
     mine = os.getuid()
-    return {
-        "folder": None if folder is None else _size(str(folder), None, seen),
-        "shared": sum(_size(str(place), mine, seen) for place in shared),
-    }
+    in_folder, files, everyone, hidden = 0, 0, 0, False
+    if own:
+        in_folder, files = _held(str(folder), None, seen)
+    for place in shared:
+        everyone += _held(str(place), mine, seen)[0]
+    try:
+        folders_disk: int | None = os.stat(folder).st_dev
+    except OSError:
+        folders_disk = None
+    shared_disks = set()
+    for place in shared:
+        with contextlib.suppress(OSError):
+            shared_disks.add(os.stat(place).st_dev)
+    for process in processes:
+        if process == os.getpid():
+            continue
+        try:
+            numbers = os.listdir(f"/proc/{process}/fd")
+        except OSError:
+            # Ended meanwhile, or it made itself one that nobody can look at
+            hidden = hidden or _is_there(process)
+            continue
+        for number in numbers:
+            try:
+                found = os.stat(f"/proc/{process}/fd/{number}")
+            except OSError:
+                continue
+            if not stat.S_ISREG(found.st_mode) or found.st_nlink or found.st_uid != mine:
+                continue
+            if (found.st_dev, found.st_ino) in seen:
+                continue
+            seen.add((found.st_dev, found.st_ino))
+            # Where the folder and the shared ones are one disk, as in a test, it's the folder's
+            if found.st_dev == folders_disk:
+                in_folder += max(found.st_blocks * 512, LEAST) if own else 0
+                files += 1 if own else 0
+            elif found.st_dev in shared_disks:
+                everyone += max(found.st_blocks * 512, LEAST)
+    return {"folder": in_folder if own else None, "files": files, "shared": everyone, "hidden": hidden}
 
 
-def _size(top: str, owner: int | None, seen: set[tuple[int, int]]) -> int:
-    """Bytes of what's in a folder, however deep: of everything, or of what one ID owns.
+def _is_there(process: int) -> bool:
+    try:
+        os.kill(process, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        pass
+    return True
+
+
+def _held(top: str, owner: int | None, seen: set[tuple[int, int]]) -> tuple[int, int]:
+    """Bytes of what's in a folder, however deep, and how many files and folders that is: of everything, or of
+    what one ID owns."""
+    total = number = 0
+
+    def found(name: str, status: os.stat_result) -> None:
+        nonlocal total, number
+        if owner is not None and status.st_uid != owner:
+            return
+        if not stat.S_ISDIR(status.st_mode) and status.st_nlink > 1:
+            if (status.st_dev, status.st_ino) in seen:
+                return
+            seen.add((status.st_dev, status.st_ino))
+        total += max(status.st_blocks * 512, LEAST)
+        number += 1
+
+    _walk(top, found)
+    return total, number
+
+
+def _walk(
+    top: str,
+    found: Callable[[str, os.stat_result], None],
+    left: Callable[[str, os.stat_result], None] | None = None,
+) -> None:
+    """Go through all that's in a folder, however deep.
 
     It goes into each folder (chdir) and not by a path, which has a longest length that folders in folders can
-    pass. One that's closed to its own user is opened for the count, and closed again.
+    pass. One that's closed to its own user is opened for it, and closed again. No link is followed.
+
+    :param found: called for everything, with its name, while this process is in the folder that has it
+    :param left: called for a folder that has been gone through, while this process is in the one above
     """
-    me, total = os.getuid(), 0
+    me = os.getuid()
+    Folder = tuple[str, int | None, os.stat_result]
 
     def enter(name: str, mode: int | None) -> None:
         if mode is not None:
@@ -264,66 +395,65 @@ def _size(top: str, owner: int | None, seen: set[tuple[int, int]]) -> int:
         finally:
             os.close(folder)
 
-    def look() -> list[tuple[str, int | None]]:
-        """Count what's in the folder this process is in. Returns its folders, each with the rights to give
-        back to it when it had to be opened."""
-        nonlocal total
+    def closed(status: os.stat_result) -> int | None:
+        """The rights to give back to a folder that has to be opened first. None: it's open."""
+        return stat.S_IMODE(status.st_mode) if status.st_uid == me and status.st_mode & 0o500 != 0o500 else None
+
+    def look() -> list[Folder]:
+        """Tell of what's in the folder this process is in. Returns its folders."""
         folders = []
         with os.scandir(".") as entries:
             for entry in entries:
                 try:
-                    found = entry.stat(follow_symlinks=False)
+                    status = entry.stat(follow_symlinks=False)
                 except OSError:
                     continue
-                is_folder = stat.S_ISDIR(found.st_mode)
-                if owner is None or found.st_uid == owner:
-                    if not is_folder and found.st_nlink > 1:
-                        if (found.st_dev, found.st_ino) in seen:
-                            continue
-                        seen.add((found.st_dev, found.st_ino))
-                    total += found.st_blocks * 512
-                if is_folder:
-                    closed = found.st_uid == me and found.st_mode & 0o500 != 0o500
-                    folders.append((entry.name, stat.S_IMODE(found.st_mode) if closed else None))
+                found(entry.name, status)
+                if stat.S_ISDIR(status.st_mode):
+                    folders.append((entry.name, closed(status), status))
         return folders
 
-    def closed_again(name: str, mode: int | None) -> None:
+    def out_of(name: str, mode: int | None, status: os.stat_result) -> None:
         if mode is not None:
             with contextlib.suppress(OSError):
                 os.chmod(name, mode)
+        if left is not None:
+            left(name, status)
 
     try:
-        found = os.lstat(top)
+        status = os.lstat(top)
     except OSError:
-        return 0
-    if not stat.S_ISDIR(found.st_mode):
-        return 0
-    closed = found.st_uid == me and found.st_mode & 0o500 != 0o500
-    first = stat.S_IMODE(found.st_mode) if closed else None
+        return
+    if not stat.S_ISDIR(status.st_mode):
+        return
+    first = closed(status)
     try:
         enter(top, first)
-        # The folders still to go into, of each folder on the way down, with its name and its rights
-        levels: list[tuple[list[tuple[str, int | None]], str, int | None]] = [(look(), top, first)]
+        # The folders still to go into, of each folder on the way down, and that folder itself
+        levels: list[tuple[list[Folder], Folder]] = [(look(), (top, first, status))]
     except OSError:
-        closed_again(top, first)
-        return 0
+        if first is not None:
+            with contextlib.suppress(OSError):
+                os.chmod(top, first)
+        return
     while levels:
-        waiting, name, mode = levels[-1]
+        waiting, (name, mode, status) = levels[-1]
         if not waiting:
             levels.pop()
             if levels:
                 os.chdir("..")
-                closed_again(name, mode)
+                out_of(name, mode, status)
             continue
-        inside, rights = waiting.pop()
+        inside = waiting.pop()
         try:
-            enter(inside, rights)
+            enter(inside[0], inside[1])
         except OSError:
-            closed_again(inside, rights)
+            out_of(*inside)
             continue
         try:
-            levels.append((look(), inside, rights))
+            levels.append((look(), inside))
         except OSError:
-            levels.append(([], inside, rights))
-    closed_again(top, first)
-    return total
+            levels.append(([], inside))
+    if first is not None:
+        with contextlib.suppress(OSError):
+            os.chmod(top, first)

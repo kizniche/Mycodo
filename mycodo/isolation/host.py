@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any, NoReturn
 
 from mycodo.admin.system import MODULES_DEVICE_IDS, MODULES_FIRST_ID, MODULES_SHORT_IDS
-from mycodo.isolation.fence import SHARED, Fence, FenceError, Limits, clean, report
+from mycodo.isolation.fence import LEAST, SHARED, Fence, FenceError, Limits, Room, clean, report
 
 logger = logging.getLogger("mycodo.modules")
 
@@ -71,11 +71,16 @@ class Watch:
     seldom: float = 300.0
     # Seconds a count can take
     most: float = 10.0
-    # Bytes of the disk that are kept free for Mycodo and its measurements. With less, every folder is counted
-    # at each look, and of the devices that write this many bytes a second or more, the one that writes most
-    # is ended.
+    # Bytes of the disk that are kept free for Mycodo and its measurements, and the number of files it can
+    # still take. With less, every folder is counted at each look (less often once no device is found
+    # writing), and of the devices that write this many bytes a second or more, the one that writes most is
+    # ended.
     keep_free: int = 500 * 1024 * 1024
+    keep_files: int = 10_000
     writing: int = 100 * 1024
+    # Bytes a device that's started to remove what it doesn't need can have more than it had: starting writes
+    # a little
+    more: int = 1024 * 1024
 
 
 @dataclass
@@ -99,14 +104,22 @@ class Copy:
     limits: Limits = field(default_factory=Limits)
     # Why the service ended it, when it did
     why: str = ""
-    # Bytes in its folder at the last count, when that was (when it started, before the first), and the room
-    # the disk had then
-    folder_bytes: int | None = None
+    # Bytes in its folder at the last count, when that was, and the room the disk had then. The first count
+    # is before it starts.
+    folder_bytes: int = 0
     counted_at: float = 0.0
-    free_then: int | None = None
-    # How much more that was than at the count before, and the seconds between the two
+    free_then: Room | None = None
+    # How often it was counted, and how often in a row it hadn't grown
+    counts: int = 1
+    quiet: int = 0
+    # How fast it writes: how much more it had at the last count than at an earlier one, and the seconds
+    # between the two. Not less than half the time between two looks: one file in a moment is no speed.
     grew: int = 0
     grew_in: float = 0.0
+    earlier_bytes: int = 0
+    earlier_at: float = 0.0
+    # The most its folder may have, when that isn't its limit: see ``Past``
+    allowed: int | None = None
     # The same for the folders everyone can write in: its own bytes there, when, and what all had there then
     shared_bytes: int | None = None
     shared_at: float = 0.0
@@ -136,17 +149,37 @@ class Cleaning:
 class Counting:
     """Counting what a device has written, by a copy that has its ID: it tells on a pipe."""
 
-    copy: Copy
     name: str
     pid: int
     handle: int
     result: int
     ends: float
-    # The room the disk had when it began, when the device's own folder is counted too
-    free: int | None
-    folder: bool
-    # What all devices had in the folders everyone can write in
-    used: int
+    then: "Callable[[Found | None], None]"
+
+
+@dataclass(frozen=True)
+class Found:
+    """What a count found."""
+
+    # Bytes in the device's folder, and how many files and folders that is. None: it wasn't counted.
+    folder: int | None
+    files: int
+    # Bytes of its own in the folders everyone can write in
+    shared: int
+    # One of its processes couldn't be looked at
+    hidden: bool
+
+
+@dataclass
+class Past:
+    """A device that had more in its folder than it may when it was started, or that was ended for writing the
+    most when the disk was nearly full. It's started to remove what it doesn't need: it's ended as soon as it
+    has more than it had, and from then on isn't started while it has."""
+
+    # What its folder held when it was first started so. None: not yet.
+    held: int | None = None
+    # For the disk, which holds while that's nearly full
+    disk: bool = False
 
 
 class Ids:
@@ -281,6 +314,11 @@ class Host:
         self._watch, self._shared = watch or Watch(), shared
         self._counting: list[Counting] = []
         self._look_at = self._folders_at = 0.0
+        # Devices that are started only to remove what they don't need
+        self._past: dict[str, Past] = {}
+        # Whether the disk was nearly full at the last look, at how many of the folders' turns in a row no
+        # device was found writing, and whether one was since the last
+        self._nearly_full, self._quiet, self._wrote = False, 0, False
         # The orders that wait for that
         self._later: dict[str, deque[Callable[[], None]]] = {}
         # Copies whose process has ended, until all it started has too
@@ -383,7 +421,7 @@ class Host:
         uid, new = self._ids.of(key)
         folder = self._state / "devices" / str(uid)
         if not new:
-            self._begin(number, key, uid, folder, limits)
+            self._count_and_begin(number, key, uid, folder, limits)
             return
 
         def begin(clean: bool) -> None:
@@ -405,15 +443,36 @@ class Host:
             del self._wanted[key]
         self._free(key)
 
-    def _begin(self, number: int, key: str | None, uid: int, folder: Path, limits: Limits) -> None:
-        """Copy the service for a device, or for one thing. Nothing else has the ID."""
+    def _begin(
+        self,
+        number: int,
+        key: str | None,
+        uid: int,
+        folder: Path,
+        limits: Limits,
+        held: int = 0,
+        free: Room | None = None,
+        allowed: int | None = None,
+    ) -> None:
+        """Copy the service for a device, or for one thing. Nothing else has the ID.
+
+        :param held: bytes its folder has, counted just now. A new one has none.
+        :param free: the room the disk had then
+        :param allowed: the most its folder may have when that isn't its limit: see ``Past``
+        """
         if not folder.exists():
             self._fence.make_folder(folder, uid)
         self._number += 1
-        copy = Copy(self._number, uid, key, folder, number, limits=limits, counted_at=time.monotonic())
+        if free is None:
+            free = self._room()[0]
+        copy = Copy(self._number, uid, key, folder, number, limits=limits)
+        copy.folder_bytes, copy.counted_at, copy.free_then, copy.allowed = held, time.monotonic(), free, allowed
+        copy.earlier_bytes, copy.earlier_at = held, copy.counted_at
         ours, theirs = socket.socketpair()
         with ours, theirs:
-            copy.pid, copy.handle = self._copy(copy.name, uid, limits, lambda: self._be_a_guest(theirs, folder))
+            copy.pid, copy.handle = self._copy(
+                copy.name, uid, limits, lambda: self._be_a_guest(theirs, folder), looked_at=True
+            )
             self._events.register(copy.handle, selectors.EVENT_READ, lambda: self._ended(copy))
             self._copies[copy.number] = copy
             self._answer(number, handed=ours, copy=copy.number, uid=uid)
@@ -466,6 +525,7 @@ class Host:
                 # Its ID isn't given to another while something of it is left
                 raise Refused(f"What it wrote in {folder} can't be removed")
             self._ids.forget(key)
+            self._past.pop(key, None)
             self._answer(number)
             self._free(key)
 
@@ -519,9 +579,14 @@ class Host:
 
     # Copies
 
-    def _copy(self, name: str, uid: int, limits: Limits, do: Callable[[], None]) -> tuple[int, int]:
+    def _copy(
+        self, name: str, uid: int, limits: Limits, do: Callable[[], None], looked_at: bool = False
+    ) -> tuple[int, int]:
         """Copy this process, and have the copy do something as another user. Returns its process ID, and a file
-        descriptor that tells when it ends."""
+        descriptor that tells when it ends.
+
+        :param looked_at: see ``Fence.become``
+        """
         ready, go = os.pipe()
         pid = os.fork()
         if pid == 0:
@@ -531,7 +596,7 @@ class Host:
                 if os.read(ready, 1) == b"1":
                     os.setsid()
                     os.umask(0o077)
-                    self._fence.become(uid, limits)
+                    self._fence.become(uid, limits, looked_at)
                     do()
             except BaseException as error:
                 logger.error("A copy couldn't start: %s: %s", type(error).__name__, error)
@@ -563,29 +628,54 @@ class Host:
             if copy.key is not None and not copy.ended_at and not copy.told_to and not copy.why
         ]
 
+    def _room(self) -> tuple[Room | None, bool]:
+        """The room the disk has that the devices' folders are on, and whether that's too little."""
+        free = self._fence.free(self._state)
+        watch = self._watch
+        return free, free is not None and (free.bytes < watch.keep_free or free.files < watch.keep_files)
+
     def _look_at_the_disk(self) -> None:
         """Count what devices have written, where one could be past a limit: none is counted for nothing."""
         devices = self._devices()
         if not devices:
             return
+        watch = self._watch
         now = time.monotonic()
         used = self._fence.used(self._shared)
-        folders = now >= self._folders_at
-        free, nearly_full = None, False
+        free, nearly_full = self._room()
+        # The devices' own folders have their turn less often. Half a look early: looks aren't on the dot.
+        folders = now >= self._folders_at or (nearly_full and not self._nearly_full)
+        wait = watch.folders
+        if nearly_full and free is not None:
+            if self._end_the_one_that_writes_most(devices, free):
+                self._wrote = True
+            if folders:
+                # Every look while one is found writing. Less and less often while none is: then something
+                # else has filled the disk, which can stay so for days.
+                self._quiet = 0 if self._wrote else min(self._quiet + 1, 8)
+                self._wrote = False
+                wait = min(watch.every * 2**self._quiet, 3 * watch.folders)
+        else:
+            self._quiet, self._wrote = 0, False
+        self._nearly_full = nearly_full
         if folders:
-            free = self._fence.free(self._state)
-            nearly_full = free is not None and free < self._watch.keep_free
-            # Sooner again while there's too little room
-            self._folders_at = now + (self._watch.every if nearly_full else self._watch.folders)
-            if nearly_full and free is not None:
-                self._end_the_one_that_writes_most(devices, free)
+            self._folders_at = now + wait - watch.every / 2
         for copy in devices:
             if copy.counting or copy.why:
                 continue
-            counted = copy.folder_bytes is not None
-            folder = folders and (self._could_be_past(copy, now, free) or (nearly_full and counted))
+            if copy.uncounted:
+                # A count that gave nothing is made again at once: the next that doesn't is the device's end
+                folder = True
+            elif nearly_full:
+                # One that has just started doesn't wait for its turn: how fast it writes takes two counts
+                folder = folders or copy.counts < 2
+            elif copy.allowed is not None:
+                # It's there to remove. Looked at often, and less often while it doesn't write.
+                folder = now - copy.counted_at >= min(watch.every * 2**copy.quiet, watch.folders) - watch.every / 2
+            else:
+                folder = folders and self._could_be_past(copy, now, free)
             if folder or self._share_could_be_past(copy, now, used):
-                self._count(copy, folder, free, used)
+                self._count_running(copy, folder, free, used)
 
     def _share_could_be_past(self, copy: Copy, now: float, used: int) -> bool:
         """Whether a device can have more than its share of the folders everyone can write in: not while all
@@ -596,55 +686,71 @@ class Host:
             return True
         return used - copy.used_then >= (copy.limits.shared - copy.shared_bytes) / 2
 
-    def _could_be_past(self, copy: Copy, now: float, free: int | None) -> bool:
+    def _could_be_past(self, copy: Copy, now: float, free: Room | None) -> bool:
         """Whether a device's folder can have grown past its limit since it was counted: only by as much as
         the disk has lost room. Other things free room meanwhile, so it's counted now and then anyway."""
-        if copy.folder_bytes is None:
-            # Not as it starts: one that was ended for what its folder holds has until then to remove some
-            return now - copy.counted_at >= self._watch.folders
         if now - copy.counted_at >= self._watch.seldom:
             return True
         if free is None or copy.free_then is None:
             return True
-        return copy.free_then - free >= (copy.limits.folder - copy.folder_bytes) / 2
+        # A file without content takes no room but one of the disk's file numbers, and counts as LEAST
+        lost = max(copy.free_then.bytes - free.bytes, (copy.free_then.files - free.files) * LEAST)
+        return lost >= (copy.limits.folder - copy.folder_bytes) / 2
 
-    def _end_the_one_that_writes_most(self, devices: list[Copy], free: int) -> None:
+    def _end_the_one_that_writes_most(self, devices: list[Copy], free: Room) -> bool:
         """The disk is nearly full. Of the devices that are writing now, the one that writes most is ended. If
-        it's something else that fills the disk, none is."""
+        it's something else that fills the disk, none is. Returns whether one was found writing."""
+        watch = self._watch
         writing = [
             copy
             for copy in devices
-            if 0 < copy.grew_in <= 3 * self._watch.folders and copy.grew / copy.grew_in >= self._watch.writing
+            if 0 < copy.grew_in <= 4 * watch.folders and copy.grew / copy.grew_in >= watch.writing
         ]
         if writing:
             most = max(writing, key=lambda copy: copy.grew / copy.grew_in)
+            if most.key is not None:
+                # Started again, it's there to remove
+                self._past.setdefault(most.key, Past()).disk = True
+            if free.bytes < watch.keep_free:
+                room = f"{_mb(free.bytes)} are free, and {_mb(watch.keep_free)} are kept free for Mycodo"
+            else:
+                room = f"it can take {free.files} more files, and room for {watch.keep_files} is kept for Mycodo"
             self._end_for(
                 most,
-                f"The disk is nearly full: {_mb(free)} are free, and {_mb(self._watch.keep_free)} are kept free "
-                f"for Mycodo. Of the users' modules this one was writing the most ({_mb(most.grew)} in "
-                f"{most.grew_in:.0f} seconds), so it was ended.",
+                f"The disk is nearly full: {room}. Of the users' modules this one was writing the most "
+                f"({_mb(most.grew)} in {most.grew_in:.0f} seconds), so it was ended.",
             )
         for copy in devices:
             # Each count is looked at once
             copy.grew, copy.grew_in = 0, 0.0
+        return bool(writing)
 
-    def _count(self, copy: Copy, folder: bool, free: int | None, used: int) -> None:
-        """Have a copy with the device's ID count what it has: the service can't look into its folders."""
+    def _count(
+        self,
+        uid: int,
+        folder: Path,
+        own: bool,
+        processes: tuple[int, ...],
+        then: Callable[[Found | None], None],
+    ) -> None:
+        """Have a copy with a device's ID count what it has: the service can't look into its folders.
+
+        :param own: whether its own folder is counted too, and not only what it has where everyone writes
+        :param processes: the device's processes: what they have open that was deleted is on the disk too
+        :param then: told what was found. None: nothing in time.
+
+        Raises FenceError or OSError when no copy can be made."""
         self._number += 1
         name = f"copy-{self._number}"
         result, tell = os.pipe()
         try:
-            counted = copy.folder if folder else None
-            pid, handle = self._copy(name, copy.uid, Limits(), lambda: report(tell, counted, self._shared))
-        except (FenceError, OSError) as error:
+            pid, handle = self._copy(name, uid, Limits(), lambda: report(tell, folder, own, self._shared, processes))
+        except (FenceError, OSError):
             os.close(result)
-            logger.error("What %s has written can't be counted: %s", copy.key, error)
-            return
+            raise
         finally:
             os.close(tell)
-        copy.counting = True
-        ends = time.monotonic() + self._watch.most
-        counting = Counting(copy, name, pid, handle, result, ends, free, folder, used)
+        counting = Counting(name, pid, handle, result, time.monotonic() + self._watch.most, then)
         self._counting.append(counting)
         self._events.register(handle, selectors.EVENT_READ, lambda: self._counted(counting))
 
@@ -660,44 +766,148 @@ class Host:
             said = b""
         finally:
             os.close(counting.result)
-        copy = counting.copy
+        found: Found | None
+        try:
+            told = json.loads(said)
+            folder = None if told["folder"] is None else int(told["folder"])
+            found = Found(folder, int(told["files"]), int(told["shared"]), bool(told["hidden"]))
+        except (ValueError, TypeError, KeyError):
+            found = None
+        counting.then(found)
+
+    def _count_running(self, copy: Copy, folder: bool, free: Room | None, used: int) -> None:
+        try:
+            self._count(
+                copy.uid,
+                copy.folder,
+                folder,
+                self._fence.members(copy.name),
+                lambda found: self._counted_running(copy, found, free, used),
+            )
+        except (FenceError, OSError) as error:
+            logger.error("What %s has written can't be counted: %s", copy.key, error)
+            return
+        copy.counting = True
+
+    def _counted_running(self, copy: Copy, found: Found | None, free: Room | None, used: int) -> None:
         copy.counting = False
         if copy.ended_at or copy.told_to or copy.why:
             return
-        try:
-            found = json.loads(said)
-            shared = int(found["shared"])
-            folder = int(found["folder"]) if counting.folder else None
-        except (ValueError, TypeError, KeyError):
-            # Once can be a system that's busy. Twice in a row, it's what the device has written.
+        if found is None or found.hidden:
+            # Once can be a system that's busy, or a program that's over the next moment
             copy.uncounted += 1
-            if copy.uncounted >= 2:
-                self._end_for(
-                    copy,
+            if copy.uncounted < 2:
+                return
+            if found is None:
+                why = (
                     f"What it has written couldn't be counted in {self._watch.most:.0f} seconds, twice in a "
-                    "row, so it can't be kept to its limits: there may be too many files",
+                    "row, so it can't be kept to its limits: there may be too many files"
                 )
+            else:
+                why = (
+                    "One of its processes can't be looked at, twice in a row, so the files it has open can't "
+                    "be counted and it can't be kept to its limits. A program does that to itself with "
+                    "prctl(PR_SET_DUMPABLE, 0), as ssh-agent and gpg-agent do."
+                )
+            self._end_for(copy, why)
             return
         copy.uncounted = 0
         now = time.monotonic()
-        copy.shared_bytes, copy.shared_at, copy.used_then = shared, now, counting.used
-        if folder is not None:
-            if copy.folder_bytes is not None:
-                copy.grew, copy.grew_in = folder - copy.folder_bytes, now - copy.counted_at
-            copy.folder_bytes, copy.counted_at, copy.free_then = folder, now, counting.free
-        if shared > copy.limits.shared:
+        copy.shared_bytes, copy.shared_at, copy.used_then = found.shared, now, used
+        if found.folder is not None:
+            copy.quiet = 0 if found.folder > copy.folder_bytes else copy.quiet + 1
+            if now - copy.earlier_at >= self._watch.every / 2:
+                copy.grew, copy.grew_in = found.folder - copy.earlier_bytes, now - copy.earlier_at
+                copy.earlier_bytes, copy.earlier_at = found.folder, now
+            copy.folder_bytes, copy.counted_at, copy.free_then = found.folder, now, free
+            copy.counts += 1
+        if found.shared > copy.limits.shared:
             places = ", ".join(str(place) for place in self._shared)
             self._end_for(
                 copy,
-                f"It had {_mb(shared)} in the folders that all modules share ({places}), where a device can "
-                f"have {_mb(copy.limits.shared)}. What it had there is removed. Its own folder has more room.",
+                f"It had {_mb(found.shared)} in the folders that all modules share ({places}), where a device "
+                f"can have {_mb(copy.limits.shared)}. What it had there is removed. Its own folder has more "
+                "room.",
             )
-        elif folder is not None and folder > copy.limits.folder:
-            self._end_for(
-                copy,
-                f"It had {_mb(folder)} in its folder, and {_mb(copy.limits.folder)} is the most. What's in the "
-                "folder is kept: the module can remove what it doesn't need when it starts.",
+        elif found.folder is not None:
+            self._keep_to_its_folder(copy, found.folder, found.files)
+
+    def _keep_to_its_folder(self, copy: Copy, held: int, files: int) -> None:
+        assert copy.key is not None
+        most = copy.limits.folder
+        if copy.allowed is None:
+            if held > most:
+                self._end_for(
+                    copy,
+                    f"It had {_held(held, files)}, and {_mb(most)} is the most. What's in the folder is kept: "
+                    "started again, the module can remove what it doesn't need. It's ended when it writes more "
+                    "instead.",
+                )
+            return
+        past = self._past.get(copy.key)
+        for_the_disk = past is not None and past.disk
+        if held > copy.allowed:
+            again = "It was started again to remove what it doesn't need, and wrote more"
+            if held > most:
+                why = f"It had {_held(held, files)}, and {_mb(most)} is the most. {again}."
+            else:
+                why = (
+                    "The disk is nearly full, and this module was ended for writing the most. "
+                    f"{again}: it had {_held(held, files)}."
+                )
+            self._end_for(copy, why)
+        elif held <= most and not (for_the_disk and self._nearly_full):
+            # It removed enough, or the disk has room again
+            copy.allowed = None
+            self._past.pop(copy.key, None)
+
+    def _count_and_begin(self, number: int, key: str, uid: int, folder: Path, limits: Limits) -> None:
+        """Start a device that has been there before. What's in its folder is counted first: what it wrote the
+        times before counts too, whether it was ended for it or ended by itself."""
+        if not folder.exists():
+            self._begin(number, key, uid, folder, limits)
+            return
+
+        def counted(found: Found | None) -> None:
+            self._try(
+                number,
+                lambda: self._begin_counted(number, key, uid, folder, limits, found),
+                lambda: self._not_started(key, number),
             )
+
+        self._count(uid, folder, True, (), counted)
+
+    def _begin_counted(
+        self, number: int, key: str, uid: int, folder: Path, limits: Limits, found: Found | None
+    ) -> None:
+        self._still_wanted(key, number)
+        if found is None or found.folder is None:
+            raise Refused(
+                f"What it has in {folder} couldn't be counted in {self._watch.most:.0f} seconds, so it isn't "
+                "started: there may be too many files"
+            )
+        held, watch = found.folder, self._watch
+        free, nearly_full = self._room()
+        past = self._past.get(key)
+        if held <= limits.folder and not (past is not None and past.disk and nearly_full):
+            self._past.pop(key, None)
+            self._begin(number, key, uid, folder, limits, held, free)
+            return
+        # It's started to remove what it doesn't need. What it had the first time is the most it can ever have
+        # (and a little, as starting writes a little), so that starting it again and again adds nothing.
+        if past is None:
+            past = self._past[key] = Past()
+        if past.held is not None and held > past.held + watch.more:
+            if held > limits.folder:
+                why = f"Its folder has {_held(held, found.files)}, and {_mb(limits.folder)} is the most. It"
+            else:
+                why = "The disk is nearly full, and this module was ended for writing the most. It"
+            raise Refused(
+                f"{why} was started again to remove what it doesn't need, and wrote more. So it isn't started "
+                f"until there's less in {folder}" + ("." if held > limits.folder else ", or the disk has room again.")
+            )
+        past.held = held if past.held is None else min(past.held, held)
+        self._begin(number, key, uid, folder, limits, held, free, past.held + watch.more)
 
     def _end_for(self, copy: Copy, why: str) -> None:
         """End a device's copy for what it did. The daemon is told why when it has ended."""
@@ -791,6 +1001,11 @@ def _checked(key: Any) -> str:
     if not isinstance(key, str) or not _KEY.fullmatch(key):
         raise Refused("That isn't a device's ID")
     return key
+
+
+def _held(size: int, files: int) -> str:
+    number = "1 file or folder" if files == 1 else f"{files} files and folders"
+    return f"{_mb(size)} in its folder (in {number}; each counts as {LEAST // 1024} KB at least)"
 
 
 def _mb(size: int) -> str:

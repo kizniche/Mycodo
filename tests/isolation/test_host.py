@@ -276,7 +276,8 @@ def test_the_limits_are_kept(service):
     )
     assert guest.do(refuses.format("x = bytearray(200 * 2**20)")) == "MemoryError"
     assert guest.do(refuses.format("open('big', 'wb').write(bytes(2 * 2**20))")) == "OSError"
-    assert guest.do("import resource; said = resource.getrlimit(resource.RLIMIT_CORE)") == "(0, 0)"
+    # Not 0, with which a crash still goes to a program that collects them
+    assert guest.do("import resource; said = resource.getrlimit(resource.RLIMIT_CORE)") == "(1, 1)"
 
 
 def test_a_copy_has_nothing_of_the_services(service):
@@ -357,15 +358,92 @@ def test_a_device_with_too_much_in_its_folder_is_ended_and_says_so(begin, tmp_pa
     other.do(WRITES.format("some", 500_000))
     guest.do("os.mkdir('inside')\n" + WRITES.format("inside/much", 3 * 2**20))
     why = service.why(guest)
-    assert "in its folder, and 1.0 MB is the most" in why and why.startswith("It had 3.")
+    assert "each counts as 4 KB at least), and 1.0 MB is the most" in why and why.startswith("It had 3.")
     # What it wrote is the user's, and stays
     assert (tmp_path / "devices" / str(guest.uid) / "inside/much").stat().st_size == 3 * 2**20
-    # Started again, it has the time until the next look to remove what it doesn't need
+    # Started again, it's there to remove what it doesn't need
     again = service.start(DEVICE, folder=2**20)
     again.do("os.unlink('inside/much')")
     time.sleep(1)
     # And the one that kept to its limit was never ended
     assert again.do("said = 1") == "1" and other.do("said = 1") == "1" and not service.ended.get(other.number)
+    # With that it's a device like any other again, which is only counted when it could be past its limit
+    again.do(WRITES.format("little", 600_000))
+    time.sleep(1)
+    assert again.do("said = 1") == "1"
+
+
+def test_a_folders_limit_holds_however_often_the_device_is_started(begin, tmp_path):
+    """One that's past its limit is started to remove something. If it writes more, it isn't started again."""
+    service = begin(**OFTEN, more=2**19)
+    guest = service.start(DEVICE, folder=2**20)
+    folder = tmp_path / "devices" / str(guest.uid)
+    guest.do(WRITES.format("first", 3 * 2**20))
+    assert "1.0 MB is the most. What's in the folder is kept" in service.why(guest)
+    # What starting writes is allowed for
+    again = service.start(DEVICE, folder=2**20)
+    again.do(WRITES.format("little", 100_000))
+    time.sleep(1)
+    assert again.do("said = 1") == "1"
+    again.do(WRITES.format("second", 3 * 2**20))
+    why = service.why(again)
+    assert why.startswith("It had 6.") and "was started again to remove what it doesn't need, and wrote more" in why
+    for _ in range(3):
+        with pytest.raises(RuntimeError, match=r"wrote more. So it isn't started until there's less in .*/devices/"):
+            service.start(DEVICE, folder=2**20)
+    assert sorted(one.name for one in folder.iterdir()) == ["first", "little", "second"]
+    # With less than the first time, it's started once more, and with no more than it may have it's as it was
+    (folder / "second").unlink()
+    once_more = service.start(DEVICE, folder=2**20)
+    once_more.do("os.unlink('first')")
+    time.sleep(1)
+    once_more.do(WRITES.format("some", 600_000))
+    time.sleep(1)
+    assert once_more.do("said = 1") == "1" and once_more.number not in service.ended
+
+
+def test_one_that_ends_by_itself_doesnt_get_past_its_limit_either(begin, tmp_path):
+    """What's in a device's folder is counted before each start, whatever ended it the time before."""
+    service = begin(**OFTEN)
+    for _ in range(2):
+        guest = service.start(DEVICE, folder=2**20)
+        with pytest.raises(EOFError):
+            guest.do("number = len(os.listdir('.'))\nopen(f'file-{number}', 'wb').write(bytes(2**21))\nos._exit(3)")
+        service.why(guest)
+    # The second had more than it may when it was started, and more yet when it ended
+    with pytest.raises(RuntimeError, match="So it isn't started until"):
+        service.start(DEVICE, folder=2**20)
+
+
+def test_a_file_thats_deleted_and_still_open_counts(begin):
+    """As Python's own temporary files are: they're in the device's folder, which is where its TMPDIR is."""
+    # A file without a name takes no room that the stand-in for the disk tells of: counted now and then
+    service = begin(**OFTEN, seldom=0.3)
+    guest = service.start(DEVICE, folder=2**20)
+    guest.do(
+        "import builtins, tempfile\nbuiltins.kept = tempfile.TemporaryFile()\n"
+        "kept.write(bytes(3 * 2**20))\nkept.flush()\nsaid = os.listdir('.')"
+    )
+    why = service.why(guest)
+    assert why.startswith("It had 3.") and "1.0 MB is the most" in why
+
+
+def test_one_with_a_process_that_cant_be_looked_at_is_ended(begin):
+    if os.getuid() == 0:
+        pytest.skip("root can look at every process")
+    service = begin(**OFTEN, seldom=0.3)
+    guest = service.start(DEVICE)
+    guest.do("import ctypes\nctypes.CDLL(None).prctl(4, 0, 0, 0, 0)")
+    assert "One of its processes can't be looked at, twice in a row" in service.why(guest)
+
+
+def test_files_without_content_count_too(begin):
+    """Each takes one of the disk's file numbers, of which there aren't without end."""
+    service = begin(**OFTEN, seldom=0.3)
+    guest = service.start(DEVICE, folder=2**20)
+    guest.do("for number in range(400):\n    open(f'empty-{number}', 'w').close()")
+    why = service.why(guest)
+    assert why.startswith("It had 1.6 MB in its folder (in 400 files and folders; each counts as 4 KB at least)")
 
 
 def test_a_device_with_too_much_where_everyone_writes_is_ended_and_says_so(begin, tmp_path):
@@ -381,7 +459,7 @@ def test_a_device_with_too_much_where_everyone_writes_is_ended_and_says_so(begin
     assert "where a device can have 1.0 MB" in why
 
 
-def test_with_a_disk_thats_nearly_full_the_one_that_writes_most_is_ended(begin):
+def test_with_a_disk_thats_nearly_full_the_one_that_writes_most_is_ended(begin, tmp_path):
     # Less room than is kept free, from the start
     service = begin(**OFTEN, keep_free=2 * 10**12)
     writer, little, idle = service.start(DEVICE), service.start(OTHER), service.start("a-third")
@@ -393,13 +471,33 @@ def test_with_a_disk_thats_nearly_full_the_one_that_writes_most_is_ended(begin):
     assert "The disk is nearly full" in service.why(little)
     time.sleep(1)
     assert idle.do("said = 1") == "1" and idle.number not in service.ended
+    # Started again, it's there to remove. What it writes now ends it, for writing the most or for having more
+    # than a little more than it had, whichever is seen first, and with that much more it isn't started.
+    reasons = ("this one was writing the most", "It was started again to remove what it doesn't need, and wrote more")
+    with pytest.raises(RuntimeError, match="until there's less in .*, or the disk has room again"):
+        for _ in range(12):
+            again = service.start(DEVICE)
+            again.do(KEEPS_WRITING)
+            assert any(reason in service.why(again) for reason in reasons)
+    held = sum(one.stat().st_size for one in (tmp_path / "devices" / str(writer.uid)).iterdir())
+    time.sleep(0.5)
+    assert held == sum(one.stat().st_size for one in (tmp_path / "devices" / str(writer.uid)).iterdir())
+
+
+def test_a_disk_that_stays_full_isnt_counted_at_every_look(begin):
+    """When something else has filled the disk, that can be so for days."""
+    service = begin(**OFTEN, keep_free=2 * 10**12)
+    guest = service.start(DEVICE)
+    time.sleep(3)
+    # Each copy has a number: 30 looks, and a count at 2 for how fast it writes, then at 4, 8 and every 6
+    assert service.start().number <= 10 and guest.do("said = 1") == "1"
 
 
 def test_a_disk_that_something_else_fills_ends_no_device(begin):
     service = begin(**OFTEN, keep_free=2 * 10**12)
     guest = service.start(DEVICE)
     # A line now and then isn't what fills a disk
-    guest.do(KEEPS_WRITING.replace("200_000", "100").replace("0.05", "0.2"))
+    guest.do(KEEPS_WRITING.replace("200_000", "100").replace("0.05", "0.5"))
     time.sleep(1.5)
     assert guest.do("said = 1") == "1" and guest.number not in service.ended
 
@@ -414,14 +512,14 @@ def test_what_cant_be_counted_twice_in_a_row_is_ended(begin, tmp_path):
     assert "couldn't be counted in 10 seconds, twice in a row" in service.why(guest)
 
 
-def test_a_device_that_writes_little_is_counted_once(begin, tmp_path):
+def test_a_device_that_writes_little_isnt_counted(begin, tmp_path):
     """Nothing is counted that can't be past a limit: a count is a process."""
     service = begin(**OFTEN)
     guest = service.start(DEVICE)
     guest.do(WRITES.format("some", 100_000))
     time.sleep(1.5)
-    # Each copy has a number: the device's, its first count, and the one that's started now
-    assert service.start().number == 3 and guest.do("said = 1") == "1"
+    # Each copy has a number: the device's, and the one that's started now
+    assert service.start().number == 2 and guest.do("said = 1") == "1"
 
 
 def test_a_share_is_counted_again_only_when_it_could_be_past(begin, tmp_path):
@@ -430,20 +528,20 @@ def test_a_share_is_counted_again_only_when_it_could_be_past(begin, tmp_path):
     guest = service.start(DEVICE, shared=2 * 2**20)
     guest.do(WRITES.format(str(shared(tmp_path) / "mine"), 2**20))
     time.sleep(0.6)
-    # Each copy has a number: the device, and the count of its folder when it started. The ones started to
-    # see the number are kept, as one that ends is cleaned up after by a copy too.
+    # Each copy has a number. The ones started to see the number are kept, as one that ends is cleaned up
+    # after by a copy too.
     kept = [service.start()]
-    assert kept[-1].number == 3
+    assert kept[-1].number == 2
     # Others have enough there now for all of it to be more than one may have: counted, once
     (tmp_path / "others-have").write_text(str(3 * 2**20))
     time.sleep(1)
     kept.append(service.start())
-    assert kept[-1].number == 5
+    assert kept[-1].number == 4
     # And again when there's more by half of what it has left
     (tmp_path / "others-have").write_text(str(3 * 2**20 + 600_000))
     time.sleep(1)
     kept.append(service.start())
-    assert kept[-1].number == 7 and guest.do("said = 1") == "1" and guest.number not in service.ended
+    assert kept[-1].number == 6 and guest.do("said = 1") == "1" and guest.number not in service.ended
 
 
 def test_whats_counted(tmp_path, monkeypatch):
@@ -477,12 +575,14 @@ def test_whats_counted(tmp_path, monkeypatch):
         os.fchdir(here)
     (everyone / "mine").write_bytes(bytes(2**20))
     try:
-        found = fence.measure(folder, (everyone, tmp_path / "not-there"))
+        found = fence.measure(folder, True, (everyone, tmp_path / "not-there"))
     finally:
         os.fchdir(here)
         os.close(here)
     assert 4 * 2**20 <= found["folder"] < 4.5 * 2**20
     assert 2**20 <= found["shared"] < 1.1 * 2**20
+    # A file with two names once, the links themselves, and the folders
+    assert found["files"] == 33 and not found["hidden"]
     # Closed again, as they were
     assert (folder / "closed").stat().st_mode & 0o777 == 0 and (folder / "no-entry").stat().st_mode & 0o777 == 0o400
     for name in ("closed", "no-entry"):
@@ -490,7 +590,49 @@ def test_whats_counted(tmp_path, monkeypatch):
     # Only the folders that everyone can write in, when the device's own isn't due
     here = os.open(".", os.O_RDONLY)
     try:
-        assert fence.measure(None, (everyone,))["folder"] is None
+        assert fence.measure(folder, False, (everyone,))["folder"] is None
     finally:
         os.fchdir(here)
         os.close(here)
+
+
+def test_whats_counted_of_what_processes_have_open(tmp_path):
+    """A file without a name is on the disk as long as a program has it open."""
+    from mycodo.isolation import fence
+
+    folder, everyone = tmp_path / "device", tmp_path / "everyone"
+    folder.mkdir()
+    everyone.mkdir()
+    (folder / "named").write_bytes(bytes(2**20))
+    code = (
+        "import os, sys, tempfile, time\n"
+        "kept = tempfile.TemporaryFile(dir=sys.argv[1])\nkept.write(bytes(2 * 2**20))\nkept.flush()\n"
+        "named = open(os.path.join(sys.argv[1], 'named'))\nagain = os.dup(kept.fileno())\n"
+        "if sys.argv[2] == 'hide':\n    import ctypes\n    ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)\n"
+        "print('ready', flush=True)\ntime.sleep(60)"
+    )
+    here = os.open(".", os.O_RDONLY)
+    seen, hidden = (
+        # Without what the tests keep of what's printed, which is such a file too
+        subprocess.Popen(
+            [sys.executable, "-c", code, str(folder), how],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
+        for how in ("show", "hide")
+    )
+    try:
+        assert seen.stdout.readline() == b"ready\n" and hidden.stdout.readline() == b"ready\n"
+        # Once, though it's open twice, and not the one that has a name: that was counted in the folder
+        found = fence.measure(folder, True, (everyone,), (seen.pid, os.getpid(), 2**22 - 1))
+        assert 3 * 2**20 <= found["folder"] < 3.1 * 2**20 and found["files"] == 2 and not found["hidden"]
+        if os.getuid():
+            assert fence.measure(folder, True, (everyone,), (hidden.pid,))["hidden"]
+    finally:
+        os.fchdir(here)
+        os.close(here)
+        for one in (seen, hidden):
+            one.kill()
+            one.wait()
+            one.stdout.close()

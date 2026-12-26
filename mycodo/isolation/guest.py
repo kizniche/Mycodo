@@ -620,8 +620,9 @@ def run(connection: socket.socket) -> NoReturn:
     # Not for it: whoever stops Mycodo in a terminal stops the daemon. A function rather than SIG_IGN, which
     # the programs a module starts would have too.
     signal.signal(signal.SIGINT, lambda *_: None)
-    # A crash doesn't write the device's passwords to the disk
-    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    # A crash doesn't write the device's passwords to the disk. 1 and not 0: see set_limits() of the fence.
+    with contextlib.suppress(ValueError, OSError):
+        resource.setrlimit(resource.RLIMIT_CORE, (1, 1))
     threading.stack_size(STACK)
     guest = Guest(connection)
     root, device = logging.getLogger(), logging.getLogger("mycodo.device")

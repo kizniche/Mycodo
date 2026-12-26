@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 from mycodo.isolation import guest
-from mycodo.isolation.fence import Fence, FenceError, set_limits
+from mycodo.isolation.fence import Fence, FenceError, Room, set_limits
 from mycodo.isolation.host import FIRST_ID, Host, Watch
 
 # The room a disk has here before anything is written
@@ -51,7 +51,10 @@ class Unfenced(Fence):
 
     def free(self, folder):
         # A disk of its own, which only the devices write to
-        return ROOM - held(folder)
+        return Room(ROOM - held(folder), ROOM)
+
+    def members(self, name):
+        return (self.pids[name],)
 
     def enclose(self, name, pid, limits):
         self.pids[name] = pid
@@ -68,7 +71,7 @@ class Unfenced(Fence):
             return False
         return True
 
-    def become(self, uid, limits):
+    def become(self, uid, limits, looked_at=False):
         if (self.state / "no-copies").exists():
             # A test's way to have no count come back
             raise FenceError("No copy can be made now")
