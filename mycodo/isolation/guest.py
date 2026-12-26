@@ -24,7 +24,6 @@ import os
 import queue
 import resource
 import signal
-import site
 import socket
 import sys
 import threading
@@ -36,7 +35,7 @@ from types import MappingProxyType, ModuleType, SimpleNamespace
 from typing import Any, NoReturn
 
 import mycodo
-from mycodo.isolation import wire
+from mycodo.isolation import libraries, wire
 from mycodo.module import Answer, Change, Function, Module, ModuleError, Reading
 from mycodo.module.hardware import Bytes
 from mycodo.module.loading import (
@@ -73,6 +72,8 @@ class Guest:
         self._methods: dict[str, bool] = {}
         self._instance: Module | None = None
         self.context: GuestContext | None = None
+        # Why no module can be loaded here, when its libraries can't be used
+        self.unusable = ""
 
     # The connection
 
@@ -187,8 +188,9 @@ class Guest:
 
     def _load(self, message: Mapping[str, Any]) -> dict[str, Any]:
         """Run the module's file. Returns what it declares, for the daemon to check."""
-        for folder in message.get("libraries", ()):
-            site.addsitedir(folder)
+        if self.unusable:
+            where = message.get("entry_point") or message["path"]
+            raise ModuleLoadError(where, [Problem("libraries", self.unusable)])
         if "entry_point" in message:
             where = message["entry_point"]
             namespace = run_entry_point(where)
@@ -588,21 +590,6 @@ def _unseen(guest: Guest, failed: threading.ExceptHookArgs) -> None:
     guest.tell("log", logging.ERROR, f"Its thread {name} ended: {_error(failed.exc_value)['text']}", trace)
 
 
-def _keep_only(connection: socket.socket) -> None:
-    """Close everything else that's open: a process that's a copy of another has all that one had, such as
-    the connection the daemon gives its orders on. And nothing is read from or written to a terminal."""
-    kept = connection.fileno()
-    for name in os.listdir("/proc/self/fd"):
-        if int(name) != kept:
-            # The folder that was listed is among them, and closed already
-            with contextlib.suppress(OSError):
-                os.close(int(name))
-    nothing = os.open(os.devnull, os.O_RDWR)
-    for standard in (0, 1, 2):
-        if standard not in (nothing, kept):
-            os.dup2(nothing, standard)
-
-
 def _only_pythons_own_libraries() -> None:
     """Take Mycodo's libraries off the path. What Mycodo has of its own is still found, by its package."""
     mycodos = Path(mycodo.__file__).parents[1]
@@ -613,9 +600,12 @@ def _only_pythons_own_libraries() -> None:
     ]
 
 
-def run(connection: socket.socket) -> NoReturn:
-    """Be a module's process, from here on. Nothing of the module is loaded before this."""
-    _keep_only(connection)
+def run(connection: socket.socket, environment: Path | None = None) -> NoReturn:
+    """Be a module's process, from here on. Nothing of the module is loaded before this.
+
+    :param environment: the one that has the module's libraries
+    """
+    wire.keep_only(connection)
     _only_pythons_own_libraries()
     # Not for it: whoever stops Mycodo in a terminal stops the daemon. A function rather than SIG_IGN, which
     # the programs a module starts would have too.
@@ -631,9 +621,14 @@ def run(connection: socket.socket) -> NoReturn:
     device.setLevel(logging.INFO)
     sys.stdout, sys.stderr = _Printed(guest, logging.INFO), _Printed(guest, logging.WARNING)
     threading.excepthook = functools.partial(_unseen, guest)
+    try:
+        # What a library runs when it's found is the module's code already, and what it prints is in its log
+        libraries.use(environment)
+    except libraries.LibraryError as error:
+        guest.unusable = str(error)
     guest.serve()
 
 
 if __name__ == "__main__":
     # On its own, with the connection's file descriptor: for tests, and where nothing copies itself
-    run(socket.socket(fileno=int(sys.argv[1])))
+    run(socket.socket(fileno=int(sys.argv[1])), Path(sys.argv[2]) if len(sys.argv) > 2 else None)

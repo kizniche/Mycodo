@@ -31,6 +31,7 @@ from typing import Any, NoReturn
 
 from mycodo.admin.system import MODULES_DEVICE_IDS, MODULES_FIRST_ID, MODULES_SHORT_IDS
 from mycodo.isolation.fence import LEAST, SHARED, Fence, FenceError, Limits, Room, clean, report
+from mycodo.isolation.libraries import LibraryError, environment_name, python_version, seal, serve
 
 logger = logging.getLogger("mycodo.modules")
 
@@ -42,6 +43,11 @@ ORDER_MOST, SEND_TIMEOUT = 65536, 10.0
 # Seconds between two looks at whether a group has ended, at first and later, and the most that cleaning
 # up can take
 LOOK, SELDOM, CLEAN_MOST = 0.005, 0.25, 60.0
+# An environment has a user ID like a device, under its name with this before it: no device's ID has a /
+ENVIRONMENT = "environment/"
+# What a copy that installs libraries is kept to: a compiler takes more than a module, and a library can
+# be larger than anything a module writes
+BUILD = Limits(processes=512, memory=4 * 2**30, file=4 * 2**30)
 _KEY = re.compile("[0-9A-Za-z_-]{1,64}")
 _SIGNALS = {
     signal.SIGSEGV: "a segmentation fault",
@@ -140,10 +146,20 @@ class Copy:
     uncounted: int = 0
     # One of its processes couldn't be looked at when it was last counted: what that has open isn't counted
     hidden: bool = False
+    # The environment that has its libraries
+    environment: str | None = None
+    # It installs libraries, and the environment it builds when it does
+    installs: bool = False
+    builds: str | None = None
 
     @property
     def name(self) -> str:
         return f"copy-{self.number}"
+
+    @property
+    def turn(self) -> str | None:
+        """What orders wait their turn for: the device, or the environment it builds."""
+        return self.key if self.builds is None else ENVIRONMENT + self.builds
 
 
 @dataclass
@@ -156,6 +172,8 @@ class Cleaning:
     ends: float
     folder: Path | None
     then: Callable[[bool], None]
+    # What ``then`` is told is whether the copy said it's done, and not whether the folder is gone
+    says: bool = False
 
 
 @dataclass
@@ -267,7 +285,10 @@ class Ids:
         return self._devices.get(key)
 
     def devices(self) -> list[str]:
-        return list(self._devices)
+        return [key for key in self._devices if not key.startswith(ENVIRONMENT)]
+
+    def environments(self) -> list[str]:
+        return [key.removeprefix(ENVIRONMENT) for key in self._devices if key.startswith(ENVIRONMENT)]
 
     def take_short(self) -> int:
         """An ID for a copy that does one thing. Not a device's, which can be among these when the first ID was
@@ -308,19 +329,23 @@ class Host:
         orders: socket.socket,
         state: Path,
         fence: Fence,
-        guest: Callable[[socket.socket], NoReturn],
+        guest: Callable[[socket.socket, Path | None], NoReturn],
         first_id: int = FIRST_ID,
         watch: Watch | None = None,
         shared: tuple[Path, ...] = SHARED,
+        uv: Path | None = None,
     ) -> None:
         """
         :param orders: the daemon's connection
         :param state: the service's folder, which has one for each device
-        :param guest: what a copy does with its connection. It never returns.
+        :param guest: what a copy does with its connection, and the environment that has its libraries. It
+            never returns.
+        :param uv: the program that installs libraries
         """
         self._orders, self._state, self._fence, self._guest = orders, state, fence, guest
+        self._uv = uv
         self._orders.settimeout(SEND_TIMEOUT)
-        for name in ("devices", "short"):
+        for name in ("devices", "short", "environments"):
             # Whoever knows a folder's name can go through these, and nobody can list them
             (state / name).mkdir(mode=0o711, exist_ok=True)
             (state / name).chmod(0o711)
@@ -332,6 +357,8 @@ class Host:
         # The order each device was last started by. It's gone once it was ended or deleted, or ended by itself.
         # A start that waited looks here when its turn comes: what was asked for since may have overtaken it.
         self._wanted: dict[str, int] = {}
+        # The environment a start asked for, by the order's number, until the order is answered
+        self._with: dict[int, str] = {}
         # Devices an order is working on: one at a time, until nothing of its last copy is left
         self._busy: set[str] = set()
         self._cleaning: list[Cleaning] = []
@@ -373,7 +400,7 @@ class Host:
             return LOOK if time.monotonic() - self._ending[-1].ended_at < 1 else SELDOM
         if self._cleaning or self._counting:
             return SELDOM
-        return max(0.0, self._look_at - time.monotonic()) if self._devices() else None
+        return max(0.0, self._look_at - time.monotonic()) if self._devices() or self._installing() else None
 
     # Orders
 
@@ -393,12 +420,20 @@ class Host:
         except (ValueError, TypeError, KeyError, AttributeError) as error:
             logger.error("An order without a number: %s: %s", type(error).__name__, error)
             return
-        orders = {"start": self._start, "end": self._end, "forget": self._forget, "only": self._only}
+        orders = {
+            "start": self._start,
+            "end": self._end,
+            "forget": self._forget,
+            "only": self._only,
+            "build": self._build,
+            "seal": self._seal,
+            "about": self._about,
+        }
         try:
             if order.get("do") not in orders:
                 raise Refused(f"There's no order {order.get('do')}")
             orders[order["do"]](number, order)
-        except (Refused, FenceError) as error:
+        except (Refused, FenceError, LibraryError) as error:
             self._answer(number, refused=str(error))
         except OSError as error:
             self._answer(number, refused=f"The service couldn't do it: {error}")
@@ -412,6 +447,7 @@ class Host:
             if "refused" in said:
                 logger.error("%s", said["refused"])
             return
+        self._with.pop(number, None)
         self._tell({"id": number, **said}, handed)
 
     def _tell(self, message: Mapping[str, Any], handed: socket.socket | None = None) -> None:
@@ -428,9 +464,18 @@ class Host:
     def _start(self, number: int, order: Mapping[str, Any]) -> None:
         """Start a copy: for a device when there's a key, else one that does one thing and ends."""
         limits = Limits(**{name: int(value) for name, value in order.get("limits", {}).items()})
+        if order.get("environment") is not None:
+            # Looked at now, and again when the copy is made: it can be removed while this waits its turn
+            self._ready(environment_name(order["environment"]))
+            self._with[number] = order["environment"]
         if order.get("key") is None:
             uid = self._ids.take_short()
-            self._try(number, lambda: self._start_short(number, uid, limits), lambda: self._ids.give_back(uid))
+            finds = bool(order.get("libraries"))
+            self._try(
+                number,
+                lambda: self._start_short(number, uid, BUILD if finds else limits, finds),
+                lambda: self._ids.give_back(uid),
+            )
             return
         key = _checked(order["key"])
         if key in self._wanted:
@@ -438,13 +483,16 @@ class Host:
         self._wanted[key] = number
         self._in_turn(key, number, lambda: self._start_device(number, key, limits))
 
-    def _start_short(self, number: int, uid: int, limits: Limits) -> None:
+    def _start_short(self, number: int, uid: int, limits: Limits, finds: bool = False) -> None:
+        """
+        :param finds: it finds the versions of libraries that fit together, and runs no module
+        """
         folder = self._state / "short" / str(uid)
 
         def begin(clean: bool) -> None:
             if not clean:
                 raise Refused(f"What was left in {folder} can't be removed")
-            self._begin(number, None, uid, folder, limits)
+            self._begin(number, None, uid, folder, limits, installs=finds)
 
         self._when_empty(uid, folder, number, begin, lambda: self._ids.give_back(uid))
 
@@ -485,13 +533,19 @@ class Host:
         held: int = 0,
         free: Room | None = None,
         allowed: int | None = None,
+        installs: bool = False,
+        builds: str | None = None,
     ) -> None:
         """Copy the service for a device, or for one thing. Nothing else has the ID.
 
         :param held: bytes its folder has, counted just now. A new one has none.
         :param free: the room the disk had then
         :param allowed: the most its folder may have when that isn't its limit: see ``Past``
+        :param installs: it installs libraries, and runs no module
+        :param builds: the environment it builds, in ``folder``
         """
+        environment = self._with.get(number)
+        libraries = None if environment is None else self._ready(environment)
         if not folder.exists():
             self._fence.make_folder(folder, uid)
         self._number += 1
@@ -500,11 +554,19 @@ class Host:
         copy = Copy(self._number, uid, key, folder, number, limits=limits)
         copy.folder_bytes, copy.counted_at, copy.free_then, copy.allowed = held, time.monotonic(), free, allowed
         copy.earlier_bytes, copy.earlier_at = held, copy.counted_at
+        copy.environment, copy.installs, copy.builds = environment, installs, builds
         ours, theirs = socket.socketpair()
         with ours, theirs:
-            copy.pid, copy.handle = self._copy(
-                copy.name, uid, limits, lambda: self._be_a_guest(theirs, folder), looked_at=True
-            )
+            if installs:
+                # What a library runs while it's installed can't look at the program that installs it
+                venv = None if builds is None else folder / "venv"
+                copy.pid, copy.handle = self._copy(
+                    copy.name, uid, limits, lambda: self._be_a_builder(theirs, folder, venv)
+                )
+            else:
+                copy.pid, copy.handle = self._copy(
+                    copy.name, uid, limits, lambda: self._be_a_guest(theirs, folder, libraries), looked_at=True
+                )
             self._events.register(copy.handle, selectors.EVENT_READ, lambda: self._ended(copy))
             self._copies[copy.number] = copy
             self._answer(number, handed=ours, copy=copy.number, uid=uid)
@@ -525,18 +587,27 @@ class Host:
 
     def _no_longer_wanted(self, copy: Copy) -> None:
         # Not a start that was asked for since, which waits for this copy to be gone
-        if copy.key is not None and self._wanted.get(copy.key) == copy.order:
-            del self._wanted[copy.key]
+        if copy.turn is not None and self._wanted.get(copy.turn) == copy.order:
+            del self._wanted[copy.turn]
 
     def _forget(self, number: int, order: Mapping[str, Any]) -> None:
-        self._delete(_checked(order["key"]), number)
+        if "environment" in order:
+            self._remove(environment_name(order["environment"]), number)
+        else:
+            self._delete(_checked(order["key"]), number)
 
     def _only(self, number: int, order: Mapping[str, Any]) -> None:
-        """The devices there are. One that was deleted when the service didn't run is forgotten now."""
+        """The devices there are, and the environments. What was deleted when the service didn't run is
+        forgotten now."""
         there = {_checked(key) for key in order["keys"]}
         for key in self._ids.devices():
             if key not in there:
                 self._delete(key, None)
+        if "environments" in order:
+            kept = {environment_name(name) for name in order["environments"]}
+            for name in self._ids.environments():
+                if name not in kept:
+                    self._remove(name, None)
         self._answer(number)
 
     def _delete(self, key: str, number: int | None) -> None:
@@ -565,6 +636,161 @@ class Host:
             deleted(True)
         else:
             self._when_empty(uid, folder, number, deleted, lambda: self._free(key))
+
+    # Environments
+
+    def _marker(self, name: str) -> Path:
+        """The file that says an environment is built and sealed, with the Python it's for. It's the service's
+        own: nothing that was run while libraries were installed can make one."""
+        return self._state / "environments" / f"{name}.ready"
+
+    def _ready(self, name: str) -> Path:
+        """Where an environment is, when modules can be started with it."""
+        try:
+            built_for = self._marker(name).read_text(encoding="ascii").strip()
+        except FileNotFoundError:
+            raise Refused(f"There's no environment {name} that's built") from None
+        if built_for != python_version():
+            raise Refused(f"The environment {name} is for Python {built_for}, and this is Python {python_version()}")
+        return self._state / "environments" / name / "venv"
+
+    def _about(self, number: int, order: Mapping[str, Any]) -> None:
+        """What the daemon has to know to decide about libraries."""
+        ready = []
+        for name in self._ids.environments():
+            with contextlib.suppress(Refused, OSError):
+                self._ready(name)
+                ready.append(name)
+        self._answer(
+            number,
+            python=python_version(),
+            uv=self._uv is not None and self._uv.is_file(),
+            environments=sorted(ready),
+        )
+
+    def _build(self, number: int, order: Mapping[str, Any]) -> None:
+        """Start the copy that builds an environment, with a user ID that only this environment ever has. The
+        daemon tells the copy which libraries, and orders the seal when it's done."""
+        name = environment_name(order["environment"])
+        key = ENVIRONMENT + name
+        if key in self._wanted:
+            raise Refused(f"The environment {name} is being built already")
+        self._wanted[key] = number
+        self._in_turn(key, number, lambda: self._build_now(number, name))
+
+    def _build_now(self, number: int, name: str) -> None:
+        key = ENVIRONMENT + name
+        self._still_wanted(key, number)
+        folder = self._state / "environments" / name
+        if self._marker(name).exists():
+            if self._ids.known(key) is not None and folder.exists():
+                raise Refused(f"There's an environment {name} already, and one that's built is never changed")
+            # Left over from one that's gone
+            self._marker(name).unlink()
+        uid, new = self._ids.of(key)
+
+        def begin(clean: bool) -> None:
+            if not clean:
+                if new:
+                    self._ids.give_up(key)
+                raise Refused(f"What was left in {folder} can't be removed")
+            self._still_wanted(key, number)
+            if new:
+                self._ids.keep(key)
+            self._begin(number, None, uid, folder, BUILD, installs=True, builds=name)
+
+        self._when_empty(uid, folder, number, begin, lambda: self._not_started(key, number))
+
+    def _seal(self, number: int, order: Mapping[str, Any]) -> None:
+        """An environment is built: end what's left of the copy that built it, and make it one that modules
+        can be started with."""
+        name = environment_name(order["environment"])
+        self._end_the_build(name)
+        self._in_turn(ENVIRONMENT + name, number, lambda: self._seal_now(number, name))
+
+    def _end_the_build(self, name: str) -> None:
+        self._wanted.pop(ENVIRONMENT + name, None)
+        for copy in self._copies.values():
+            if copy.builds == name:
+                self._tell_to_end(copy)
+
+    def _seal_now(self, number: int, name: str) -> None:
+        key = ENVIRONMENT + name
+        uid, folder = self._ids.known(key), self._state / "environments" / name
+        if uid is None or not folder.exists():
+            raise Refused(f"There's no environment {name} to make ready")
+
+        def sealed(worked: bool) -> None:
+            if not worked:
+                raise Refused(f"The environment {name} couldn't be made ready: see the service's log")
+            _write_whole(self._marker(name), python_version())
+            self._answer(number)
+            self._free(key)
+
+        if self._marker(name).exists():
+            sealed(True)
+            return
+        # Nothing else runs with its ID now: the copy that built it is gone, with all it started
+
+        def do() -> None:
+            seal(folder)
+            os._exit(0)
+
+        self._help(
+            uid, do, None, lambda worked: self._try(number, lambda: sealed(worked), lambda: self._free(key)), True
+        )
+
+    def _remove(self, name: str, number: int | None) -> None:
+        """An environment isn't needed any more. Not while a module runs with it."""
+        self._in_use(name)
+        self._end_the_build(name)
+        self._in_turn(ENVIRONMENT + name, number, lambda: self._remove_now(name, number))
+
+    def _in_use(self, name: str) -> None:
+        if any(copy.environment == name for copy in self._copies.values()):
+            raise Refused(f"A module still runs with the environment {name}")
+
+    def _remove_now(self, name: str, number: int | None) -> None:
+        key = ENVIRONMENT + name
+        self._in_use(name)
+        uid, folder = self._ids.known(key), self._state / "environments" / name
+        # From here on no module is started with it
+        self._marker(name).unlink(missing_ok=True)
+
+        def removed(clean: bool) -> None:
+            if not clean:
+                raise Refused(f"What's in {folder} can't be removed")
+            self._ids.forget(key)
+            self._answer(number)
+            self._free(key)
+
+        if uid is None:
+            removed(True)
+        else:
+            self._when_empty(uid, folder, number, removed, lambda: self._free(key))
+
+    def _installing(self) -> list[Copy]:
+        """The copies that install libraries, and that nobody has said to end."""
+        return [
+            copy
+            for copy in self._copies.values()
+            if copy.installs and not copy.ended_at and not copy.told_to and not copy.why
+        ]
+
+    def _look_at_those_that_install(self) -> None:
+        """Libraries aren't installed on a disk that's nearly full: what they need is known only afterwards,
+        and nothing is easier to do again."""
+        installing = self._installing()
+        if not installing:
+            return
+        free, nearly_full = self._room()
+        if nearly_full and free is not None:
+            for copy in installing:
+                self._end_for(
+                    copy,
+                    f"The disk is nearly full ({_mb(free.bytes)} free, and it can take {free.files} more files), "
+                    f"so libraries aren't installed now: {_mb(self._watch.keep_free)} are kept free",
+                )
 
     # One order at a time for a device
 
@@ -1042,18 +1268,27 @@ class Host:
 
     def _end_for(self, copy: Copy, why: str) -> None:
         """End a device's copy for what it did. The daemon is told why when it has ended."""
-        logger.warning("%s is ended: %s", copy.key, why)
+        logger.warning("%s is ended: %s", copy.key or copy.builds or copy.name, why)
         copy.why = why
         self._fence.end(copy.name)
 
-    def _be_a_guest(self, connection: socket.socket, folder: Path) -> None:
+    def _be_a_guest(self, connection: socket.socket, folder: Path, libraries: Path | None) -> None:
+        self._be_on_its_own(folder)
+        os.environ.update(HOME=str(folder), TMPDIR=str(folder), XDG_CACHE_HOME=str(folder / ".cache"))
+        self._guest(connection, libraries)
+
+    def _be_a_builder(self, connection: socket.socket, folder: Path, venv: Path | None) -> None:
+        self._be_on_its_own(folder)
+        serve(connection, self._uv, folder / "work", venv)
+
+    @staticmethod
+    def _be_on_its_own(folder: Path) -> None:
         for number in (signal.SIGTERM, signal.SIGINT):
             signal.signal(number, signal.SIG_DFL)
         kept = {name: os.environ[name] for name in ("PATH", "LANG", "LC_ALL", "TZ") if name in os.environ}
         os.environ.clear()
-        os.environ.update(kept, HOME=str(folder), TMPDIR=str(folder), XDG_CACHE_HOME=str(folder / ".cache"))
+        os.environ.update(kept)
         os.chdir(folder)
-        self._guest(connection)
 
     def _ended(self, copy: Copy) -> None:
         """A copy's own process ended. All it started ends with it."""
@@ -1079,7 +1314,9 @@ class Host:
                 self._answer(number)
             # A device keeps its folder. What it left where everyone can write goes, as its copy did.
             try:
-                self._clean(copy.uid, copy.folder if copy.key is None else None, functools.partial(self._gone, copy))
+                # And one that builds an environment keeps what it built
+                folder = copy.folder if copy.turn is None else None
+                self._clean(copy.uid, folder, functools.partial(self._gone, copy))
             except (FenceError, OSError) as error:
                 logger.error("What %s left can't be removed: %s", copy.key or copy.name, error)
                 self._gone(copy)
@@ -1093,30 +1330,40 @@ class Host:
                     os.kill(counting.pid, signal.SIGKILL)
         if time.monotonic() >= self._look_at:
             self._look_at = time.monotonic() + self._watch.every
+            self._look_at_those_that_install()
             self._look_at_the_disk()
 
     def _gone(self, copy: Copy, clean: bool = True) -> None:
-        if copy.key is None:
+        if copy.turn is None:
             self._ids.give_back(copy.uid)
         else:
-            self._free(copy.key)
+            self._free(copy.turn)
 
     def _clean(self, uid: int, folder: Path | None, then: Callable[[bool], None]) -> None:
         """Remove what an ID left, and then its folder when one is given."""
+        self._help(uid, lambda: clean(uid, folder, self._shared), folder, then)
+
+    def _help(
+        self, uid: int, do: Callable[[], None], folder: Path | None, then: Callable[[bool], None], says: bool = False
+    ) -> None:
+        """Have a copy with an ID do what only that ID can, and then go on.
+
+        :param says: ``do`` ends the copy itself when it's done (with 0), and ``then`` is told whether it did
+        """
         self._number += 1
         name = f"copy-{self._number}"
-        pid, handle = self._copy(name, uid, Limits(), lambda: clean(uid, folder, self._shared))
-        cleaning = Cleaning(uid, pid, handle, time.monotonic() + CLEAN_MOST, folder, then)
+        pid, handle = self._copy(name, uid, Limits(), do)
+        cleaning = Cleaning(uid, pid, handle, time.monotonic() + CLEAN_MOST, folder, then, says)
         self._cleaning.append(cleaning)
         self._events.register(cleaning.handle, selectors.EVENT_READ, lambda: self._cleaned(cleaning, name))
 
     def _cleaned(self, cleaning: Cleaning, name: str) -> None:
         self._events.unregister(cleaning.handle)
         os.close(cleaning.handle)
-        os.waitpid(cleaning.pid, 0)
+        _, status = os.waitpid(cleaning.pid, 0)
         self._fence.is_empty(name)
         self._cleaning.remove(cleaning)
-        is_clean = True
+        is_clean = not cleaning.says or os.waitstatus_to_exitcode(status) == 0
         if cleaning.folder is not None:
             try:
                 cleaning.folder.rmdir()
@@ -1126,6 +1373,21 @@ class Host:
                 logger.error("%s can't be removed: %s", cleaning.folder, error)
                 is_clean = False
         cleaning.then(is_clean)
+
+
+def _write_whole(file: Path, text: str) -> None:
+    """Write a small file so that it's there whole or not at all, also after a power cut."""
+    beside = file.with_name(file.name + ".new")
+    with beside.open("w", encoding="ascii") as written:
+        written.write(text)
+        written.flush()
+        os.fsync(written.fileno())
+    beside.replace(file)
+    folder = os.open(file.parent, os.O_RDONLY)
+    try:
+        os.fsync(folder)
+    finally:
+        os.close(folder)
 
 
 def _checked(key: Any) -> str:
@@ -1174,7 +1436,9 @@ def main() -> int:
     gc.collect()
     gc.freeze()
     first = int(os.environ.get("MYCODO_FIRST_ID", FIRST_ID))
-    Host(orders, Path(os.environ["STATE_DIRECTORY"]), fence, guest.run, first).serve()
+    # The installer puts uv beside the release's environment
+    uv = Path(os.environ.get("MYCODO_UV") or Path(sys.prefix).parent / "uv")
+    Host(orders, Path(os.environ["STATE_DIRECTORY"]), fence, guest.run, first, uv=uv).serve()
     return 0
 
 

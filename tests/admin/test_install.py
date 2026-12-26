@@ -1,6 +1,7 @@
 """mycodo-admin install, uninstall, status and service, on a stand-in system."""
 
 import os
+import stat
 import subprocess
 import sys
 import tomllib
@@ -113,6 +114,8 @@ def test_a_first_install_lays_out_the_installation(system, ready, influx):
     venv = system.path(f"/opt/mycodo/releases/{release}/venv")
     assert system.environments[sync]["UV_PROJECT_ENVIRONMENT"] == str(venv)
     assert system.environments[sync]["UV_PYTHON_DOWNLOADS"] == "never"
+    # And uv itself is in the release, for the libraries of users' modules
+    assert stat.S_IMODE((venv.parent / "uv").stat().st_mode) == 0o755 or sys.platform == "win32"
     assert system.environments[sync]["UV_CACHE_DIR"] == str(system.path("/var/cache/mycodo-admin"))
     assert current(system) == release
     assert os.readlink(system.path("/usr/local/bin/mycodo-admin")) == "/opt/mycodo/current/venv/bin/mycodo-admin"

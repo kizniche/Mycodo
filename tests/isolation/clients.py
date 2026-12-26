@@ -76,6 +76,14 @@ class Guest:
                 return message["value"]
             self.lines.append(message["given"][1])
 
+    def ask(self, **message):
+        """One thing asked of a copy that installs libraries, and its answer."""
+        self.connection.sendall(wire.pack(message))
+        header = self.reading.read(wire.HEADER.size)
+        if not header:
+            raise EOFError
+        return wire.unpack(self.reading.read(wire.length(header)))
+
     def do(self, code):
         """Run a line in the copy. What it puts into ``said`` comes back."""
         return self.call(self.doing(code))
@@ -131,10 +139,16 @@ class Service:
     def refused(self, number):
         return self.answer(number)["refused"]
 
-    def start(self, key=None, **limits):
-        return self.do("start", key=key, limits=limits).load()
+    def start(self, key=None, environment=None, **limits):
+        with_libraries = {} if environment is None else {"environment": environment}
+        return self.do("start", key=key, limits=limits, **with_libraries).load()
 
     def why(self, guest):
         while guest.number not in self.ended:
             self.read()
         return self.ended[guest.number]
+
+
+def shared(tmp_path):
+    """The folder that stands in for the ones every module can write in."""
+    return tmp_path.with_name(tmp_path.name + "-everyone")

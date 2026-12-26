@@ -1,11 +1,9 @@
 """The service that has a process for each module, without other users: see test_service.py for those."""
 
-import json
 import os
 import platform
 import re
 import signal
-import socket
 import subprocess
 import sys
 import threading
@@ -13,53 +11,11 @@ import time
 
 import pytest
 
-from tests.isolation.clients import Guest, Service
+from tests.isolation.clients import Guest, shared
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="A process copies itself on Linux only")
 
 DEVICE, OTHER = "0b2f7a4e-5c1d-4e8a-9f3b-2d6c8e1a7b90", "1c3f7a4e-5c1d-4e8a-9f3b-2d6c8e1a7b91"
-
-
-@pytest.fixture
-def begin(tmp_path):
-    """Starts the service. With the user IDs that are taken already."""
-    started = []
-
-    def begin(*taken, first=70000, **watch):
-        ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
-        words = [sys.executable, "-m", "tests.isolation.hosting", str(theirs.fileno()), str(tmp_path)]
-        everyone = shared(tmp_path)
-        everyone.mkdir(exist_ok=True)
-        environment = {
-            **os.environ,
-            "MYCODO_FIRST_ID": str(first),
-            "MYCODO_TEST_WATCH": json.dumps(watch),
-            "MYCODO_TEST_SHARED": str(everyone),
-        }
-        process = subprocess.Popen([*words, *map(str, taken)], pass_fds=[theirs.fileno()], env=environment)
-        theirs.close()
-        service = Service(ours)
-        service.process = process
-        started.append(service)
-        return service
-
-    yield begin
-    for service in started:
-        service.connection.close()
-        try:
-            service.process.wait(10)
-        finally:
-            service.process.kill()
-
-
-@pytest.fixture
-def service(begin):
-    return begin()
-
-
-def shared(tmp_path):
-    """The folder that stands in for the ones every module can write in."""
-    return tmp_path.with_name(tmp_path.name + "-everyone")
 
 
 def is_there(pid):

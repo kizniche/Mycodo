@@ -8,10 +8,13 @@ the tests is the one who may connect to it.
 import os
 import socket
 import time
+from pathlib import Path
 
 import pytest
 
+from mycodo.isolation.libraries import python_version
 from tests.isolation.clients import Guest, Service
+from tests.isolation.packages import served, source, wheel
 
 SOCKET = os.environ.get("MYCODO_TEST_MODULES_SOCKET")
 pytestmark = pytest.mark.skipif(not SOCKET, reason="The service for modules isn't set up here")
@@ -20,6 +23,7 @@ DEVICE, OTHER = "0b2f7a4e-5c1d-4e8a-9f3b-2d6c8e1a7b90", "1c3f7a4e-5c1d-4e8a-9f3b
 # Runs a line, and says what kept it from it
 TRY = "try:\n    {}\n    said = 'done'\nexcept (OSError, MemoryError) as error:\n    said = type(error).__name__"
 REFUSED = ("PermissionError", "FileNotFoundError", "ProcessLookupError")
+ENVIRONMENTS = ("test-shared", "test-own")
 
 
 @pytest.fixture
@@ -38,6 +42,8 @@ def connect():
         if service.connection.fileno() >= 0:
             for key in (DEVICE, OTHER):
                 service.do("forget", key=key)
+            for name in ENVIRONMENTS:
+                service.do("forget", environment=name)
             service.connection.close()
 
 
@@ -275,3 +281,129 @@ def test_one_that_wont_be_told_ends_with_the_connection(connect):
     # The next connection starts the service again, with every device's ID and folder as they were
     again = connect().start(DEVICE)
     assert again.uid == guest.uid and again.do("said = os.listdir('.')") == "['kept']"
+
+
+# Environments for libraries. These need uv in the service (MYCODO_UV in its unit, or an installed release).
+
+
+def users_processes(uid):
+    """The processes a user ID has, as whoever runs the tests sees them."""
+    found = []
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            if Path(f"/proc/{pid}").stat().st_uid == uid:
+                found.append(pid)
+        except FileNotFoundError:
+            pass
+    return found
+
+
+# What a library tries while it's installed. The last leaves a file where every module can write, and a
+# process in a session of its own.
+WHILE_INSTALLED = [
+    "os.listdir('/etc/mycodo')",
+    "os.listdir('{state}/devices')",
+    "os.listdir('{state}/environments')",
+    "open('{state}/ids.json').read()",
+    "os.kill(1, 0)",
+    "os.setuid(0)",
+    "open('/tmp/left-by-a-build', 'w').close()",
+    "subprocess.Popen(['sleep', '300'], start_new_session=True, stdin=-3, stdout=-3, stderr=-3)",
+]
+
+
+def while_installed(service):
+    """Those lines, with the service's own folder in them."""
+    module = service.start()
+    state = Path(module.do("said = os.getcwd()")).parents[1]
+    service.do("end", copy=module.number)
+    return [line.format(state=state) for line in WHILE_INSTALLED]
+
+
+@pytest.fixture
+def index(service, tmp_path):
+    """Libraries at an address the service can reach: it can't see the test's folder."""
+    wheel(tmp_path, "plain-library", "1.0")
+    wheel(tmp_path, "plain-library", "2.0")
+    source(tmp_path, "built-here", "1.0", while_installed(service))
+    with served(tmp_path) as address:
+        yield {"find_links": [address], "only_these": True}
+
+
+def built(service, name, *pins, index):
+    said = service.do("build", environment=name).ask(do="build", pins=list(pins), index=index)
+    assert said.get("built") is True, said
+    service.do("seal", environment=name)
+    return name
+
+
+def test_an_environment_is_built_by_a_user_of_its_own_with_nothing_else_in_reach(service, index):
+    if not service.do("about")["uv"]:
+        pytest.skip("The service has no uv")
+    built(service, "test-shared", "plain-library==1.0", "built-here==1.0", index=index)
+    module, other = service.start(DEVICE, environment="test-shared"), service.start(OTHER)
+    assert module.do("import plain_library; said = plain_library.VERSION") == "1.0"
+
+    # The library's own code ran as a user that's neither module's, and could do nothing but build
+    builder = int(module.do("import built_here; said = built_here.UID[0]"))
+    assert module.do("import built_here; said = built_here.UID") == str((builder,) * 3)
+    assert builder not in (module.uid, other.uid)
+    tried = eval(module.do("import built_here; said = built_here.TRIED"))  # noqa: S307
+    assert all(tried.pop(line) in REFUSED for line in while_installed(service)[:6]), tried
+    assert set(tried.values()) == {"done"}
+    # What it left is gone: the file, and the process
+    assert module.do("said = os.path.exists('/tmp/left-by-a-build')") == "False"
+    assert users_processes(builder) == []
+
+    # It belongs to that user, and no module can change it
+    where = module.do("import built_here; said = os.path.dirname(built_here.__file__)")
+    assert module.do(f"said = os.stat({where!r}).st_uid") == str(builder)
+    for line in (
+        f"open({where!r} + '/plain_library.py', 'a')",
+        f"open({where!r} + '/more.pth', 'w')",
+        f"os.unlink({where!r} + '/plain_library.py')",
+        f"os.chmod({where!r}, 0o777)",
+        f"os.rename({where!r}, {where!r} + '-away')",
+        f"os.mkdir({where!r} + '/../../../../../mine')",
+    ):
+        assert attempt(module, line) in REFUSED, line
+        assert attempt(other, line) in REFUSED, line
+    # The one without it doesn't have its libraries
+    assert "No module" in other.do("try:\n import plain_library\nexcept ImportError as error:\n said = str(error)")
+
+
+def test_each_environment_has_its_own_versions_and_is_gone_when_its_forgotten(service, index):
+    if not service.do("about")["uv"]:
+        pytest.skip("The service has no uv")
+    built(service, "test-shared", "plain-library==1.0", index=index)
+    built(service, "test-own", "plain-library==2.0", index=index)
+    one = service.start(DEVICE, environment="test-shared")
+    other = service.start(OTHER, environment="test-own")
+    assert one.do("import plain_library; said = plain_library.VERSION") == "1.0"
+    assert other.do("import plain_library; said = plain_library.VERSION") == "2.0"
+    where = other.do("import plain_library; said = os.path.dirname(plain_library.__file__)")
+    # A Python the module starts itself has the same, and nothing of Mycodo's
+    asks = "import plain_library, sys; print(plain_library.VERSION, sys.prefix); import pydantic"
+    ran = other.do(
+        f"done = subprocess.run([__import__('sys').executable, '-c', {asks!r}], capture_output=True, text=True); "
+        "said = done.stdout + done.stderr"
+    )
+    assert ran.splitlines()[0] == f"2.0 {Path(where).parents[2]}"
+    assert "No module named 'pydantic'" in ran
+    # Its libraries come after Python's own and before Debian's, and Mycodo's aren't there, in either
+    system = "/usr/lib/python3/dist-packages"
+    shared = where.replace("test-own", "test-shared")
+    for module, own in ((other, [where]), (one, [shared]), (service.start(), [])):
+        base, *path = eval(module.do("import sys; said = [sys.base_prefix, *sys.path]"))  # noqa: S307
+        assert [folder for folder in path if "site-packages" in folder] == own
+        if base == "/usr":
+            assert path.index(system) == max(map(path.index, (*own, system)))
+            assert path.index(f"/usr/lib/python{python_version()}") < min(map(path.index, (*own, system)))
+
+    with pytest.raises(RuntimeError, match="A module still runs with the environment test-own"):
+        service.do("forget", environment="test-own")
+    service.do("end", copy=other.number)
+    service.do("forget", environment="test-own")
+    assert attempt(one, f"os.stat({where!r})") == "FileNotFoundError"
+    assert "test-own" not in service.do("about")["environments"]
+    assert one.do("import plain_library; said = plain_library.VERSION") == "1.0"

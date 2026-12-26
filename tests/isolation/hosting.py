@@ -89,4 +89,5 @@ if __name__ == "__main__":
     # the ones everyone can write in: never the system's own
     watch = Watch(**json.loads(os.environ.get("MYCODO_TEST_WATCH", "{}")))
     shared = tuple(Path(one) for one in os.environ.get("MYCODO_TEST_SHARED", "").split(":") if one)
-    Host(orders, state, Unfenced(taken, state), guest.run, first, watch, shared).serve()
+    uv = Path(os.environ["MYCODO_TEST_UV"]) if os.environ.get("MYCODO_TEST_UV") else None
+    Host(orders, state, Unfenced(taken, state), guest.run, first, watch, shared, uv).serve()

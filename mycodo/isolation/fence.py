@@ -232,7 +232,7 @@ def clean(uid: int, folder: Path | None, shared: tuple[Path, ...] = SHARED) -> N
     :param folder: emptied when it's given. The folder itself is the service's to remove.
     """
     if folder is not None:
-        _empty(folder)
+        empty(folder)
     for place in shared:
         with contextlib.suppress(OSError):
             for entry in os.scandir(place):
@@ -255,7 +255,8 @@ def clean(uid: int, folder: Path | None, shared: tuple[Path, ...] = SHARED) -> N
             _walk(str(place), found, left)
 
 
-def _empty(folder: Path) -> None:
+def empty(folder: Path) -> None:
+    """Remove all that's in a folder, as far as this process can."""
     with contextlib.suppress(OSError):
         os.chmod(folder, 0o700)
         for entry in os.scandir(folder):

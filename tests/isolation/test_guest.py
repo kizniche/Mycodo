@@ -7,10 +7,11 @@ import sys
 import textwrap
 import time
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 
-from mycodo.isolation import wire
+from mycodo.isolation import libraries, wire
 from mycodo.module import Answer, Change, ModuleError, Reading
 from tests.isolation.clients import finished, to_use
 
@@ -44,13 +45,19 @@ MODULE["commands"] = [
 class Process:
     """A module's process, and what it asked for and said."""
 
-    def __init__(self):
+    def __init__(self, environment=None):
         self.ours, theirs = socket.socketpair()
         self.ours.settimeout(20)
         # And another that it's not to keep, as a copy of the service would have
         other, _ = self.others = socket.socketpair()
         self.process = subprocess.Popen(
-            [sys.executable, "-m", "mycodo.isolation.guest", str(theirs.fileno())],
+            [
+                sys.executable,
+                "-m",
+                "mycodo.isolation.guest",
+                str(theirs.fileno()),
+                *([environment] if environment else []),
+            ],
             pass_fds=[theirs.fileno(), other.fileno()],
         )
         theirs.close()
@@ -93,7 +100,7 @@ class Process:
             raise wire.error_of_a_module(done["error"])
         return done["value"]
 
-    def load(self, code, device=None, libraries=(), **options):
+    def load(self, code, device=None, **options):
         given = {
             "log_level": "info",
             "options": options,
@@ -105,7 +112,7 @@ class Process:
         text = textwrap.dedent(code) if "MODULE = {" in code else INPUT + textwrap.dedent(code)
         if "def calibrate" in code:
             text += COMMAND
-        said = self.do("load", text=text, path="/custom/tried.py", libraries=list(libraries))
+        said = self.do("load", text=text, path="/custom/tried.py")
         if isinstance(said, list):
             return said
         self.declared = said["declaration"]
@@ -524,14 +531,85 @@ def test_an_interrupt_isnt_for_it_but_for_what_it_starts(process):
     assert process.call("measure") == {0: -signal.SIGINT}
 
 
-def test_it_has_its_own_libraries_and_none_of_mycodos(process, tmp_path):
+def environment(tmp_path):
+    """A folder as uv builds one, with no library in it."""
+    venv = tmp_path / "environment"
+    (venv / "bin").mkdir(parents=True)
+    (venv / "bin/python").symlink_to(libraries.base_python())
+    (venv / "pyvenv.cfg").write_text(f"home = {Path(libraries.base_python()).parent}\n")
+    libraries.site_packages(venv).mkdir(parents=True)
+    return venv
+
+
+@pytest.fixture
+def with_libraries(tmp_path):
+    """A module's process that's started with an environment, which a test fills first."""
+    started = []
+
+    def start():
+        started.append(Process(str(tmp_path / "environment")))
+        return started[0]
+
+    yield start
+    for one in started:
+        one.close()
+
+
+def test_it_has_its_own_libraries_and_none_of_mycodos(process, with_libraries, tmp_path):
     needs = "import pydantic\nclass Tried(Input):\n    def measure(self): return {0: pydantic.MINE}"
     ((_, message),) = process.load(needs)
     assert "imports pydantic at the top, which isn't installed" in message
-    # Another version than Mycodo's, also by a .pth file, which some libraries have
+    # Another version than Mycodo's, also by a .pth file, which some libraries have. What such a file runs is
+    # the module's code, and what it prints is in the module's log.
     (tmp_path / "elsewhere/pydantic").mkdir(parents=True)
     (tmp_path / "elsewhere/pydantic/__init__.py").write_text("MINE = 7")
-    (tmp_path / "libraries").mkdir()
-    (tmp_path / "libraries/more.pth").write_text(str(tmp_path / "elsewhere"))
-    process.loaded(needs, libraries=[str(tmp_path / "libraries")])
+    packages = libraries.site_packages(environment(tmp_path))
+    (packages / "more.pth").write_text(f"{tmp_path / 'elsewhere'}\nimport sys; print('found by a .pth file')\n")
+    process = with_libraries()
+    process.loaded(needs)
     assert process.call("measure") == {0: 7}
+    assert "found by a .pth file" in process.lines()
+
+
+STARTS_PYTHON = """
+    import os, subprocess, sys
+    class Tried(Input):
+        def measure(self):
+            asks = "import sys; print(sys.prefix); import mine; print(mine.MINE); import pydantic"
+            done = subprocess.run([sys.executable, "-c", asks], capture_output=True, text=True)
+            print(sys.executable)
+            print(done.stdout + done.stderr)
+            print(os.environ.get("VIRTUAL_ENV"), os.environ["PATH"].split(os.pathsep)[0])
+            return {0: 1.0}
+"""
+
+
+def test_a_python_it_starts_itself_has_its_libraries_and_not_mycodos(with_libraries, tmp_path):
+    venv = environment(tmp_path)
+    (libraries.site_packages(venv) / "mine.py").write_text("MINE = 7")
+    process = with_libraries()
+    process.loaded(STARTS_PYTHON)
+    process.call("measure")
+    its_python, *said, has = process.lines()
+    assert its_python == str(venv / "bin/python")
+    assert said[:2] == [str(venv), "7"]
+    assert "No module named 'pydantic'" in said[-1]
+    assert has == f"{venv} {venv / 'bin'}"
+
+
+def test_without_libraries_of_its_own_the_python_it_starts_isnt_mycodos_either(process):
+    process.loaded(STARTS_PYTHON)
+    process.call("measure")
+    its_python, *said, has = process.lines()
+    assert its_python == libraries.base_python() != sys.executable
+    assert "No module named 'mine'" in said[-1]
+    assert has.startswith("None ")
+
+
+def test_libraries_for_another_python_arent_used(with_libraries, tmp_path):
+    venv = environment(tmp_path)
+    libraries.site_packages(venv).rename(venv / "lib/python2.7")
+    process = with_libraries()
+    ((where, message),) = process.load("class Tried(Input):\n    def measure(self): return {0: 1.0}")
+    assert where == "libraries"
+    assert f"aren't for Python {libraries.python_version()}" in message

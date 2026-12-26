@@ -7,8 +7,11 @@ doesn't have (a time, bytes, keys that aren't text) are written as an object who
 
 import base64
 import binascii
+import contextlib
 import json
 import math
+import os
+import socket
 import struct
 from collections.abc import Mapping, Set
 from datetime import date, datetime, time, timedelta
@@ -208,3 +211,18 @@ def error_of_a_module(sent: Any) -> Exception:
         return ModuleError(text)
     name, trace = sound(str(sent.get("name", "Error"))[:100]), sound(str(sent.get("trace", ""))[-TRACE_MOST:])
     return ModuleFault(f"{name}: {text}", trace)
+
+
+def keep_only(connection: socket.socket) -> None:
+    """Close everything else that's open: a process that's a copy of another has all that one had, such as
+    the connection the daemon gives its orders on. And nothing is read from or written to a terminal."""
+    kept = connection.fileno()
+    for name in os.listdir("/proc/self/fd"):
+        if int(name) != kept:
+            # The folder that was listed is among them, and closed already
+            with contextlib.suppress(OSError):
+                os.close(int(name))
+    nothing = os.open(os.devnull, os.O_RDWR)
+    for standard in (0, 1, 2):
+        if standard not in (nothing, kept):
+            os.dup2(nothing, standard)

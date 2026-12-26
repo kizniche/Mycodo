@@ -440,6 +440,10 @@ def _build_release(system: System, source: Path, uv: str, say: Say) -> Path:
             },
         )  # fmt: skip
         system.run([release / "venv/bin/mycodo-daemon", "--version"])
+        # It installs the libraries of users' modules later, in the service for them, which can't reach
+        # anyone's home. With the release, so each release goes on with the uv it was built with.
+        shutil.copyfile(uv, release / "uv")
+        (release / "uv").chmod(0o755)
         _read_only(release)
     except BaseException:
         # Also when it's interrupted: half a release isn't left to be taken for a whole one
