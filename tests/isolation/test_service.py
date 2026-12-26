@@ -125,6 +125,14 @@ def test_the_shared_folders_are_small_and_cleaned_up(service):
     assert other.do("said = 1") == "1"
 
 
+def test_memory_that_no_limit_counts_cant_be_had(service):
+    guest = service.start(DEVICE)
+    asked = "import ctypes; libc = ctypes.CDLL(None, use_errno=True); said = (libc.{}, ctypes.get_errno())"
+    for call in ("shmget(0, 4096, 0o1600)", "semget(0, 1, 0o1600)", "msgget(0, 0o1600)"):
+        assert guest.do(asked.format(call)) == "(-1, 1)", call
+    assert guest.do(asked.format("mq_open(b'/left', 0o102, 0o600, None)")).startswith("(-1, ")
+
+
 def test_the_number_of_processes_has_a_limit_that_isnt_shared(service):
     guest, other = service.start(DEVICE), service.start(OTHER)
     started = guest.do(

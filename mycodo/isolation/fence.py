@@ -69,10 +69,11 @@ class Fence:
                 (self._own / "cgroup.subtree_control").write_text(f"+{controller}", encoding="ascii")
 
     def is_free(self, uid: int) -> bool:
-        """Whether no user of the system has an ID."""
-        with contextlib.suppress(KeyError):
-            pwd.getpwuid(uid)
-            return False
+        """Whether no user and no group of the system has an ID: a copy gets it as both."""
+        for look in (pwd.getpwuid, grp.getgrgid):
+            with contextlib.suppress(KeyError):
+                look(uid)
+                return False
         for name in ("/etc/subuid", "/etc/subgid"):
             with contextlib.suppress(OSError, ValueError):
                 for line in Path(name).read_text(encoding="utf-8").splitlines():
@@ -150,6 +151,8 @@ def set_limits(limits: Limits) -> None:
         (resource.RLIMIT_DATA, limits.memory),
         (resource.RLIMIT_FSIZE, limits.file),
         (resource.RLIMIT_NPROC, limits.processes),
+        # Queues of messages (mq_open) would stay after the copy, where nothing finds them to clean up
+        (resource.RLIMIT_MSGQUEUE, 0),
         # A crash doesn't write the device's passwords to the disk
         (resource.RLIMIT_CORE, 0),
     ):

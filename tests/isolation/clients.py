@@ -124,6 +124,9 @@ class Service:
             raise RuntimeError(answer["refused"])
         return answer
 
+    def refused(self, number):
+        return self.answer(number)["refused"]
+
     def start(self, key=None, **limits):
         return self.do("start", key=key, limits=limits).load()
 

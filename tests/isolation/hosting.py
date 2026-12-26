@@ -10,7 +10,7 @@ from pathlib import Path
 
 from mycodo.isolation import guest
 from mycodo.isolation.fence import Fence, set_limits
-from mycodo.isolation.host import Host
+from mycodo.isolation.host import FIRST_ID, Host
 
 
 class Unfenced(Fence):
@@ -51,4 +51,6 @@ class Unfenced(Fence):
 
 if __name__ == "__main__":
     orders = socket.socket(fileno=int(sys.argv[1]))
-    Host(orders, Path(sys.argv[2]), Unfenced({int(one) for one in sys.argv[3:]}), guest.run).serve()
+    taken = {int(one) for one in sys.argv[3:]}
+    first = int(os.environ.get("MYCODO_FIRST_ID", FIRST_ID))
+    Host(orders, Path(sys.argv[2]), Unfenced(taken), guest.run, first).serve()

@@ -21,10 +21,11 @@ def begin(tmp_path):
     """Starts the service. With the user IDs that are taken already."""
     started = []
 
-    def begin(*taken):
+    def begin(*taken, first=70000):
         ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         words = [sys.executable, "-m", "tests.isolation.hosting", str(theirs.fileno()), str(tmp_path)]
-        process = subprocess.Popen([*words, *map(str, taken)], pass_fds=[theirs.fileno()])
+        environment = {**os.environ, "MYCODO_FIRST_ID": str(first)}
+        process = subprocess.Popen([*words, *map(str, taken)], pass_fds=[theirs.fileno()], env=environment)
         theirs.close()
         service = Service(ours)
         service.process = process
@@ -78,7 +79,7 @@ def test_an_id_that_is_a_users_by_now_isnt_used(begin):
     first.start(DEVICE)
     first.connection.close()
     first.process.wait(10)
-    with pytest.raises(RuntimeError, match="A user of the system has the user ID 70000"):
+    with pytest.raises(RuntimeError, match="A user or group of the system has the ID 70000"):
         begin(70000).start(DEVICE)
 
 
@@ -141,6 +142,111 @@ def test_forgetting_a_device_removes_what_it_wrote_and_frees_its_id(service, tmp
     service.do("forget", key=DEVICE)
     again = service.start(OTHER)
     assert again.uid == 70000 and again.do("said = os.listdir('.')") == "[]"
+
+
+def test_a_device_that_is_added_again_at_once_starts_anew(service):
+    service.start(DEVICE).do("open('mine', 'w').write('x')")
+    forgotten, started = service.order("forget", key=DEVICE), service.order("start", key=DEVICE)
+    assert service.answer(forgotten) == {"id": forgotten}
+    again = service.answer(started).load()
+    assert again.do("said = os.listdir('.')") == "[]"
+    # Its ID is its own: another device has another
+    assert service.start(OTHER).uid != again.uid
+
+
+def test_a_start_that_waits_is_refused_when_the_device_is_deleted(service, tmp_path):
+    guest = service.start(DEVICE)
+    orders = [("end", {"copy": guest.number}), ("start", {"key": DEVICE}), ("forget", {"key": DEVICE})]
+    ended, started, forgotten = (service.order(do, **given) for do, given in orders)
+    assert "ended or deleted before it could start" in service.refused(started)
+    assert service.answer(ended) == {"id": ended} and service.answer(forgotten) == {"id": forgotten}
+    assert os.listdir(tmp_path / "devices") == []
+    assert service.start(DEVICE).do("said = 1") == "1"
+
+
+def test_only_one_start_can_wait(service):
+    guest = service.start(DEVICE)
+    service.order("end", copy=guest.number)
+    first, second = service.order("start", key=DEVICE), service.order("start", key=DEVICE)
+    assert "running already, or about to" in service.refused(second)
+    again = service.answer(first).load()
+    service.do("end", copy=again.number)
+    # Nothing is left that would start another
+    assert service.start(DEVICE).do("said = 1") == "1"
+
+
+def test_a_new_id_has_nothing_of_another_devices(begin, tmp_path):
+    first = begin()
+    first.start(DEVICE).do("os.mkdir('a'); open('a/secret', 'w').write('x')")
+    first.connection.close()
+    first.process.wait(10)
+    # As after a power cut that took the list
+    (tmp_path / "ids.json").unlink()
+    other = begin().start(OTHER)
+    assert other.uid == 70000 and other.do("said = os.listdir('.')") == "[]"
+
+
+def test_a_list_of_ids_that_cant_be_read_is_said_and_kept(begin, tmp_path):
+    (tmp_path / "ids.json").write_text('{"half')
+    service = begin()
+    with pytest.raises(RuntimeError, match="can't be read"):
+        service.start(DEVICE)
+    assert (tmp_path / "ids.json").read_text() == '{"half'
+    # What has no ID of its own to lose goes on
+    assert service.start().do("said = 1") == "1"
+
+
+def test_short_copies_never_have_a_devices_id(begin):
+    first = begin()
+    assert first.start(DEVICE).uid == 70000
+    first.connection.close()
+    first.process.wait(10)
+    # The first ID is another now, so the short copies' IDs begin where the device's is
+    service = begin(first=65000)
+    assert [service.start().uid, service.start(DEVICE).uid, service.start(OTHER).uid] == [70001, 70000, 65000]
+
+
+@pytest.mark.parametrize(
+    "order",
+    [
+        {"do": "start", "limits": {"colour": 1}},
+        {"do": "start", "limits": {"memory": None}},
+        {"do": "start", "limits": 3},
+        {"do": "end"},
+        {"do": "end", "copy": "x"},
+        {"do": "forget"},
+        {"do": "only", "keys": [1]},
+        {"do": ["start"]},
+        {},
+    ],
+)
+def test_an_order_that_makes_no_sense_is_the_end_of_nothing(service, order):
+    guest = service.start(DEVICE)
+    assert service.refused(service.order(**{"do": None, **order}))
+    service.connection.send(b"[1")
+    service.connection.send(b"[1]")
+    assert guest.do("said = 1") == "1" and service.start(OTHER).do("said = 1") == "1"
+
+
+def test_devices_that_were_deleted_without_it_are_forgotten(begin, tmp_path):
+    first = begin()
+    for key in (DEVICE, OTHER):
+        first.start(key).do("open('mine', 'w').write('x')")
+    first.connection.close()
+    first.process.wait(10)
+    service = begin()
+    service.do("only", keys=[OTHER, "one-that-never-ran"])
+    assert service.start(OTHER).do("said = os.listdir('.')") == "['mine']"
+    # The deleted one's order comes first, as it was asked for first
+    service.do("forget", key=DEVICE)
+    assert os.listdir(tmp_path / "devices") == ["70001"]
+
+
+def test_a_groups_id_isnt_given_either(monkeypatch):
+    from mycodo.isolation import fence
+
+    monkeypatch.setattr(fence.grp, "getgrgid", lambda gid: "a group" if gid == 70000 else {}[gid])
+    assert [fence.Fence().is_free(uid) for uid in (0, 70000, 70001)] == [False, False, True]
 
 
 def test_what_a_service_left_behind_is_removed_before_the_id_is_used(begin, tmp_path):

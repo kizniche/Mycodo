@@ -50,6 +50,10 @@ ProtectHostname=yes
 LockPersonality=yes
 RestrictSUIDSGID=yes
 RestrictNamespaces=yes
+# System V's shared memory, semaphores and queues: no limit counts them, and they'd stay after the module
+PrivateIPC=yes
+SystemCallFilter=~shmget semget msgget
+SystemCallErrorNumber=EPERM
 InaccessiblePaths=-{ETC} -{DATA} -{RUN} -{CACHE} -/var/backups/mycodo
 # Its own, in memory, and small: a module that writes there can't fill the system's disk
 TemporaryFileSystem=/tmp:size=32M,mode=1777 /var/tmp:size=32M,mode=1777 /dev/shm:size=32M,mode=1777
