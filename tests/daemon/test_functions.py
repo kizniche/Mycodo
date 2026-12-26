@@ -701,7 +701,7 @@ async def test_a_function_with_code_of_a_users_isnt_run_in_the_daemon(daemon, de
     cls = registry.add_file(write_module(text, "mine.py"), source).cls
     mine = function(devices, module="mine")
     await daemon.start()
-    assert daemon.status_of(mine.id).state == "error" and "code of a user's" in daemon.status_of(mine.id).message
+    assert daemon.status_of(mine.id).state == "error" and "aren't Mycodo's own" in daemon.status_of(mine.id).message
     assert cls.runs == []
 
 

@@ -565,6 +565,8 @@ def _error(error: BaseException) -> dict[str, Any]:
 
 def _id(value: Any, kind: str) -> str:
     """The ID in an option of type measurement or channel, or the ID itself."""
+    if value is None and kind == "channel":
+        raise ModuleError("No channel is chosen")
     return str(getattr(value, kind, value))
 
 

@@ -1076,6 +1076,7 @@ class OutputRunner(Runner):
         """Take up a device's name, its channels' names and Mycodo's own settings for them, as it runs."""
         self.device = self._context.device = device
         self._context.renamed(device)
+        self._calls.refresh()
         self._describe(device)
         for channel in self.channels.values():
             if channel.overdue:
@@ -1199,6 +1200,39 @@ class OutputRunner(Runner):
             was.settings.get("shutdown", OFF) != "keep" and _is_not_as_it_stops(was)
             for was in self.kept.channels.values()
         )
+
+    def off_for_the_next(self, number: int, by: str, why: str, hold: bool = False) -> NotKnown:
+        """Take note of an off for the one that carries on from this, which can't be started yet. Returns what
+        whoever asked for it is told.
+
+        :param why: why it can't be started
+        :param hold: hold it off too
+        """
+        assert self.kept is not None
+        label, was, now = self._channel(number).label, self.kept.channels[number], asyncio.get_running_loop().time()
+        if hold:
+            was.hold, was.hold_by = OFF, by
+            self._context.state.save(HOLD_KEY + was.id, {"hold": OFF, "by": by}).add_done_callback(
+                self._context.state.written
+            )
+        elif was.hold is not None:
+            raise Refused(f"{label} is held {was.hold} by {was.hold_by or 'a user'}: release it first")
+        if was.on is None:
+            # It was never set, and would start as it's set to. What it's at isn't known until the off works.
+            was.on = False
+            was.unsure = True
+            was.overdue, was.timer_by = 1, by
+        elif was.on and not was.overdue:
+            shortest = was.settings.get("min_on") or 0.0
+            left = was.on_at + shortest - now if was.on_at is not None else 0.0
+            if left > 0 and not hold:
+                was.until, was.timer_by = (
+                    datetime.now(UTC) + timedelta(seconds=left),
+                    f"{by or 'a request'}, once its shortest time on was over",
+                )
+            else:
+                was.overdue, was.timer_by = 1, by
+        return NotKnown(f"{label} can't be switched off now, and is as soon as its Output runs again: {why}")
 
     def wont_go_on(self) -> None:
         """There's no next one to carry on from it after all: the channels that aren't at what they stop as are

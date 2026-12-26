@@ -74,7 +74,9 @@ class Outputs(Protocol):
 
     What a Function sets is its **request**: it counts until the Function asks for something else, or
     doesn't work any more. Several Functions can want something of one channel: it's on while any of
-    them asks for on. An amount (a volume) isn't a request: it's given once. What an Input sets is
+    them asks for on. When runs fail, its requests end, and what a run asks for counts once that run has
+    worked: so ask in every run, or at least again after one that failed. An amount (a volume) isn't a
+    request: it's given once. What an Input sets is
     switched once too, and it's told with a ModuleError when that isn't done.
     """
 

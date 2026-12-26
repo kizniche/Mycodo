@@ -27,7 +27,17 @@ from mycodo.daemon.clock import Clock
 from mycodo.daemon.context import DeviceContext, DeviceOutputs, SavedState
 from mycodo.daemon.devicelog import DEVICE_LOGGER, DeviceLog, Line
 from mycodo.daemon.functions import CARRY_ON_FOR, FunctionOutputs, FunctionRunner
-from mycodo.daemon.outputs import OFF, ON, UNKNOWN, ChannelState, OutputRunner, Refused, Resume, check_duration
+from mycodo.daemon.outputs import (
+    OFF,
+    ON,
+    UNKNOWN,
+    ChannelState,
+    NotKnown,
+    OutputRunner,
+    Refused,
+    Resume,
+    check_duration,
+)
 from mycodo.daemon.runner import ERROR, RUNNING, STOP_TIMEOUT, STOPPED, InputRunner, Runner, Status, in_words, reason
 from mycodo.daemon.sharing import Sharing
 from mycodo.db import Database, DeviceKind, current_revision, head_revision, upgrade
@@ -615,6 +625,8 @@ class Daemon:
         """Set an Output's channel, by hand or for an Input. Raises LookupError when its Output isn't
         running, Refused when a Function controls it (then ``override()`` does it), and what
         OutputRunner.switch() raises."""
+        if duration is None:
+            self._keep_an_off(channel_id, state, amount, by)
         runner, number = self._channel(channel_id)
         if name := self.sharing.controlled_by(channel_id):
             label = runner.channels[number].label
@@ -626,6 +638,8 @@ class Daemon:
     async def hold(self, channel_id: str, hold: str | None, by: str = "") -> ChannelState:
         """Keep a channel off or on until it's released (None). One that a Function controls isn't held
         on: that's a manual override."""
+        if hold == OFF:
+            self._keep_an_off(channel_id, OFF, None, by, hold=True)
         runner, number = self._channel(channel_id)
         name = self.sharing.controlled_by(channel_id)
         if hold == ON and name:
@@ -651,11 +665,18 @@ class Daemon:
 
         :param despite: the Functions that keep it off, which the user was told about and doesn't mind
         """
-        runner, number = self._channel(channel_id)
+        waiting = self._waiting_channel(channel_id)
+        runner, number = waiting or self._channel(channel_id)
         on, wanted = runner.wanted(number, state, amount)
         if duration is not None:
             check_duration(duration)
+        if on and waiting is not None:
+            self._channel(channel_id)
         await self.sharing.take_over(channel_id, on, wanted, by, duration, despite)
+        if self._waiting_channel(channel_id) is not None:
+            # The override is there when it starts
+            why = self._not_running[runner.device.id].message
+            raise NotKnown(f"{runner.channels[number].label} is off as soon as its Output runs again: {why}")
         return runner.channels[number]
 
     async def give_back(self, channel_id: str) -> ChannelState:
@@ -686,8 +707,40 @@ class Daemon:
     def _channel(self, channel_id: str) -> tuple[OutputRunner, int]:
         found = self._running_channel(channel_id)
         if found is None:
+            if waiting := self._waiting_channel(channel_id):
+                runner, number = waiting
+                raise LookupError(
+                    f"{runner.channels[number].label} can't be switched now: its Output isn't running. "
+                    f"{self._not_running[runner.device.id].message}"
+                )
             raise LookupError("There's no such channel of an Output that's running")
         return found
+
+    def _waiting_channel(self, channel_id: str) -> tuple[OutputRunner, int] | None:
+        """A channel of an Output that was to be started again and couldn't be yet: at what it was left at."""
+        for device_id, runner in self._left.items():
+            if device_id in self._not_running and runner.kept is not None:
+                for number, channel in runner.kept.channels.items():
+                    if channel.id == channel_id:
+                        return runner, number
+        return None
+
+    def _keep_an_off(
+        self, channel_id: str, state: str | None, amount: float | None, by: str, hold: bool = False
+    ) -> None:
+        """An off by hand for an Output that couldn't be started again yet is kept, and done when it starts.
+        Raises that it isn't done now. Returns for all else."""
+        found = self._waiting_channel(channel_id)
+        if found is None:
+            return
+        runner, number = found
+        name = self.sharing.controlled_by(channel_id)
+        if runner.wanted(number, state, amount)[0] or (name and not hold):
+            return
+        kept = runner.off_for_the_next(number, by, self._not_running[runner.device.id].message, hold)
+        if runner.kept is not None and (taken := self.sharing.taken(channel_id, False, None, by)) is not None:
+            taken(runner.kept.channels[number])
+        raise kept
 
     def _running_channel(self, channel_id: str) -> tuple[OutputRunner, int] | None:
         for runner in self._runners.values():
@@ -836,10 +889,6 @@ class Daemon:
         if not device.options_valid:
             self._cant_run(device, "Its saved options don't fit the module any more: save the device's options again")
             return
-        if device.kind == DeviceKind.FUNCTION and module.isolated:
-            # Code that a user wrote runs in a process of its own, which there isn't yet
-            self._cant_run(device, "Functions with code of a user's aren't run by this version yet")
-            return
         if module.isolated and self._modules is None:
             self._cant_run(device, "Modules that aren't Mycodo's own can't be run on this system")
             return
@@ -892,6 +941,7 @@ class Daemon:
                 self.clock,
                 on_change=self._publish_status,
                 stop_timeout=self._stop_timeout,
+                calls=apart,
             )
         else:
             runner = InputRunner(

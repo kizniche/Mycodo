@@ -65,6 +65,9 @@ class Calls(Protocol):
     async def run(self, changes: "deque[Change]", timeout: float | None) -> None:
         """A Function's run, with the changes since the last one. Each it took is taken off them."""
 
+    def refresh(self) -> None:
+        """The device's live options or its log level are others now: the module has them from its next call."""
+
     def stop(self) -> None:
         """The device is being stopped: the module is told."""
 
@@ -158,6 +161,10 @@ class Here:
         if not done:
             raise TookTooLong(took_too_long, call)
         return call.result()
+
+    def refresh(self) -> None:
+        # It has the context's own
+        pass
 
     def stop(self) -> None:
         # It looks at ``self.stopping``, which is the context's

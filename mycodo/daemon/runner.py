@@ -238,6 +238,7 @@ class Runner:
         """See to it that the module is set up."""
         if await self._calls.begin():
             self._ready = False
+            self._is_new()
         self._take_late_setup()
         if not self._ready:
             try:
@@ -258,6 +259,9 @@ class Runner:
                 self._let_go()
                 raise
             self._ready = True
+
+    def _is_new(self) -> None:
+        """There's a new instance of the module, which knows nothing of what the one before it did."""
 
     def _take_late_setup(self) -> None:
         """Take note of a setup() that ran past its limit, once it has finished.
@@ -304,9 +308,12 @@ class Runner:
         :param called: whether something of it was being called: that failed, then
         """
         if not self._stopped and not called:
-            rest = self._calls.rest()
-            later = f": the next is started after {in_words(rest)}" if rest > 0 else ""
-            self._failed(ModuleError(why + later))
+            self._failed(ModuleError(why + self._later()))
+
+    def _later(self) -> str:
+        """When the module's next process is started, for one that ended several times in a row."""
+        rest = self._calls.rest()
+        return f": the next is started after {in_words(rest)}" if rest > 0 else ""
 
     def _failed(self, error: Exception) -> None:
         self.status.errors += 1

@@ -15,7 +15,7 @@ from mycodo.daemon import daemon as daemon_module
 from mycodo.daemon import outputs
 from mycodo.daemon.api import create_app
 from mycodo.daemon.daemon import Daemon
-from mycodo.daemon.outputs import UNKNOWN, Refused
+from mycodo.daemon.outputs import UNKNOWN, NotKnown, Refused
 from mycodo.measurements import Point
 from mycodo.module import ModuleError
 from mycodo.web.daemon import DaemonClient, DaemonRefused
@@ -1015,6 +1015,52 @@ async def test_one_that_couldnt_be_started_again_is_switched_off_or_noted(
         devices.update(tank.id, enabled=False)
         await daemon.reload(tank.id)
         assert valves.hardware[0] is False and not noted.exists()
+
+
+@pytest.mark.parametrize("ask", ["switch", "hold", "override"])
+@pytest.mark.parametrize("why", ["too long", "unread"])
+async def test_an_off_while_it_cant_be_started_again_is_done_when_it_can(daemon, on_and_not_started, valves, why, ask):
+    tank, can_start = await on_and_not_started(why)
+    channel = tank.channels[0].id
+    with pytest.raises(LookupError, match="its Output isn't running"):
+        await daemon.switch(channel, "on", by="kyle")
+    with pytest.raises(LookupError, match="its Output isn't running"):
+        await daemon.override(channel, "on", by="kyle")
+    asked = {
+        "switch": lambda: daemon.switch(channel, "off", by="kyle"),
+        "hold": lambda: daemon.hold(channel, "off", by="kyle"),
+        "override": lambda: daemon.override(channel, "off", by="kyle"),
+    }[ask]
+    with pytest.raises(NotKnown, match="as soon as its Output runs again"):
+        await asked()
+    assert valves.hardware[0] is True
+    before = len(sets(valves, 0))
+    await can_start()
+    await running(daemon, tank)
+    await eventually(lambda: state_of(daemon, tank).state == "off")
+    assert valves.hardware[0] is False and state_of(daemon, tank).hold == ("off" if ask == "hold" else None)
+    await asyncio.sleep(0.05)
+    assert "on" not in [call[1] for call in sets(valves, 0)[before:]]
+    if ask == "hold":
+        with pytest.raises(Refused, match="is held off by kyle"):
+            await daemon.switch(channel, "on")
+
+
+async def test_an_off_while_it_cant_be_started_again_keeps_to_its_limits(daemon, on_and_not_started, valves):
+    tank, can_start = await on_and_not_started("unread")
+    was = daemon._left[tank.id].kept.channels[0]
+    was.settings = {**was.settings, "min_on": 3600}
+    with pytest.raises(NotKnown):
+        await daemon.switch(tank.channels[0].id, "off", by="kyle")
+    assert was.overdue == 0 and was.until is not None and "shortest time on" in was.timer_by
+    # Held off, it goes off whatever its shortest time on
+    with pytest.raises(NotKnown):
+        await daemon.hold(tank.channels[0].id, "off", by="kyle")
+    assert was.overdue == 1
+    with pytest.raises(Refused, match="is held off by kyle"):
+        await daemon.switch(tank.channels[0].id, "off", by="other")
+    await can_start()
+    await eventually(lambda: valves.hardware[0] is False)
 
 
 async def test_a_longest_time_on_taken_away_while_on(daemon, devices, valves):

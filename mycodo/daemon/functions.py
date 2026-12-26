@@ -6,7 +6,8 @@ is deactivated or started again, it's the daemon that says what becomes of them:
 - One failed run is tried again, and its requests stay. At the second in a row, or a run that doesn't
   return in its time, they end. What it keeps off stays off. From then on, what a run asks for counts
   once that run has worked: one that always asks and then fails doesn't switch over and over.
-- Started again with other settings, they stay for its first run, a minute at most.
+- Started again with other settings, or because its module's process ended, they stay for its first run, a
+  minute at most.
 - Deactivated, they end at once, and what still runs of it can't switch anything.
 """
 
@@ -19,7 +20,7 @@ from collections.abc import Callable, Coroutine, Mapping
 from datetime import UTC, datetime
 from typing import Any, TypeVar
 
-from mycodo.daemon.calling import TookTooLong
+from mycodo.daemon.calling import Calls, Ended, TookTooLong
 from mycodo.daemon.clock import Clock
 from mycodo.daemon.context import DeviceContext
 from mycodo.daemon.outputs import OFF, ON, check_duration
@@ -48,6 +49,8 @@ SWITCHES_MOST = 10 * CHANGES_MOST
 # Runs that changes set off: over this many in some seconds, a switched channel counting as ten values, a
 # Function is run once a second, until it's fewer than half. Two rules can set each other off for ever.
 OFTEN, OFTEN_SECONDS, SLOWED_TO = 100, 10.0, 1.0
+# How much of what one run did its line in the log names, and how many amounts are noted for one that failed
+DONE_MOST, NOTED_MOST = 20, 100
 WEIGHTS = {"channel": 10, "measurement": 1}
 CLOCK_TEXT = "Waiting for the right time: the clock isn't set yet"
 SLOWED_TEXT = (
@@ -87,8 +90,9 @@ class FunctionOutputs:
         # Its requests ended as it failed: until a run has worked, what's asked for is noted here
         self.failing = False
         self._noted: list[tuple[str, str | None, float | None, float | None]] = []
-        # What a run switched, for the line in the device's log
-        self.done: list[str] = []
+        # What a run switched, for the line in the device's log, and how much more than fits in one
+        self._done: list[str] = []
+        self._more = 0
 
     # From the Function's thread
 
@@ -113,6 +117,11 @@ class FunctionOutputs:
         return self._state(_channel_id(channel))
 
     def _wait_for(self, asked: Coroutine[Any, Any, T]) -> T:
+        if _on_a_loop():
+            # A module's process can say that it asks from an async def method, which a Function has none of.
+            # Waited for on the daemon's loop, the answer would never come.
+            asked.close()
+            raise ModuleError("A Function asks for channels from plain def methods only")
         try:
             waiting = asyncio.run_coroutine_threadsafe(asked, self._loop)
         except RuntimeError:
@@ -146,6 +155,8 @@ class FunctionOutputs:
         if self.failing:
             if shared:
                 self._forget_noted(channel_id)
+            elif len(self._noted) >= NOTED_MOST:
+                return Answer("failed", f"It failed before, and {NOTED_MOST} amounts wait for a run that works already")
             self._noted.append((channel_id, state, amount, duration))
             return Answer("waiting", FAILED_TEXT)
         if not shared:
@@ -162,7 +173,19 @@ class FunctionOutputs:
         self._sharing.ask(channel_id, self._id, self.name, on, wanted, duration)
         self.asked.add(channel_id)
         if on != before and (on or before is not None):
-            self.done.append(f"{label} {ON if on else OFF}")
+            self._did(f"{label} {ON if on else OFF}")
+
+    def _did(self, what: str) -> None:
+        if len(self._done) < DONE_MOST:
+            self._done.append(what)
+        else:
+            self._more += 1
+
+    def did(self) -> str:
+        """What it did since this was asked last, for the log."""
+        did, more = self._done, self._more
+        self._done, self._more = [], 0
+        return ", ".join(did) + (f", and {more} more" if more else "")
 
     def _forget_noted(self, channel_id: str) -> None:
         """Of what's noted for a channel, only the last counts."""
@@ -176,7 +199,7 @@ class FunctionOutputs:
             )
         except (LookupError, ModuleError) as error:
             return Answer("failed", str(error))
-        self.done.append(f"{channel.label} {state if amount is None else f'{amount:g}'}")
+        self._did(f"{channel.label} {state if amount is None else f'{amount:g}'}")
         return Answer("done")
 
     async def _answer(self, channel_id: str, keep_off: bool = False) -> Answer:
@@ -192,7 +215,7 @@ class FunctionOutputs:
         _, label = self._shared(channel_id)
         self._forget_noted(channel_id)
         if self._sharing.asked(channel_id, self._id):
-            self.done.append(f"{label} not asked for any more")
+            self._did(f"{label} not asked for any more")
         self._sharing.withdraw(channel_id, self._id)
 
     async def _keep_off(self, channel_id: str, why: str) -> Answer:
@@ -200,7 +223,7 @@ class FunctionOutputs:
         _, label = self._shared(channel_id)
         self._sharing.keep_off(channel_id, self._id, self.name, why)
         if channel_id not in self.kept_off:
-            self.done.append(f"{label} kept off ({why})")
+            self._did(f"{label} kept off ({why})")
         self.kept_off.add(channel_id)
         return await self._answer(channel_id, keep_off=True)
 
@@ -208,7 +231,7 @@ class FunctionOutputs:
         self._may()
         _, label = self._shared(channel_id)
         if channel_id in self.kept_off:
-            self.done.append(f"{label} not kept off any more")
+            self._did(f"{label} not kept off any more")
         self.kept_off.discard(channel_id)
         self._sharing.free(channel_id, self._id)
 
@@ -232,7 +255,7 @@ class FunctionOutputs:
                 continue
             answer = await self._give(channel_id, state, amount, duration)
             if not answer.done:
-                self.done.append(f"{amount:g} not given: {answer.why}" if amount is not None else answer.why)
+                self._did(f"{amount:g} not given: {answer.why}" if amount is not None else answer.why)
 
     def begin(self, controlled: list[str]) -> None:
         """It's about to run, maybe again with other settings: it controls these channels, and can't
@@ -258,6 +281,16 @@ class FunctionOutputs:
     def settle(self) -> None:
         """Its first run that knows what it wants is over: what it asked for before, and not now, ends."""
         self._sharing.settle(self._id, self.asked, self.kept_off)
+
+    def begin_anew(self) -> None:
+        """There's a new instance of the module, which doesn't know what the one before it asked for: what it
+        doesn't ask for itself ends with its first run that knows what it wants."""
+        self.asked.clear()
+        self.kept_off.clear()
+
+    def lapse(self) -> None:
+        """What it asks for lasts a minute at most, unless it asks again."""
+        self._sharing.lapse(self._id, CARRY_ON_FOR)
 
     def leave(self, failed: bool) -> None:
         """All it asks for ends."""
@@ -289,8 +322,9 @@ class FunctionRunner(Runner):
         run_timeout: float | None = None,
         setup_timeout: float = SETUP_TIMEOUT,
         stop_timeout: float = STOP_TIMEOUT,
+        calls: Calls | None = None,
     ) -> None:
-        super().__init__(module, context, on_change, setup_timeout, stop_timeout)
+        super().__init__(module, context, on_change, setup_timeout, stop_timeout, calls)
         self._outputs, self._clock = outputs, clock
         self._run_timeout = run_timeout if run_timeout is not None else RUN_TIMEOUT
         self._by_changes = bool(module.declaration.get("on_change", False))
@@ -309,6 +343,8 @@ class FunctionRunner(Runner):
         self._slowed = self._left_out = False
         self._failures = 0
         self._settled = False
+        # Whether it's in a run, which fails by itself when the module's process ends
+        self._in_a_run = False
         # Settings to take up before the next run
         self._new: DeviceInfo | None = None
         self._measurements: frozenset[str] = frozenset()
@@ -415,6 +451,8 @@ class FunctionRunner(Runner):
         """Take up its name, when it runs, and its live options, before the next run. That's now."""
         self._new = device
         self._at_once = True
+        # Not after the time that the next process waits for
+        self._calls.hurry()
         self._wake.set()
 
     def _take_up(self) -> None:
@@ -428,6 +466,7 @@ class FunctionRunner(Runner):
             self._due = asyncio.get_running_loop().time()
         self.device = device
         self._outputs.rename(device.name)
+        self._calls.refresh()
         self._watch()
 
     @property
@@ -545,8 +584,10 @@ class FunctionRunner(Runner):
     def _next(self) -> float | None:
         """When it's run next, by the loop's clock. None: when something changes."""
         now = asyncio.get_running_loop().time()
+        # When its module's process ended several times in a row, the next is started later each time
+        soonest = now + self._calls.rest()
         if self._at_once:
-            return now
+            return soonest
         times = [] if self._due is None else [self._due]
         if isinstance(self._again, datetime):
             times.append(now + (self._again - datetime.now(UTC)).total_seconds())
@@ -554,7 +595,7 @@ class FunctionRunner(Runner):
             times.append(self._again)
         if self._changed:
             times.append(max(self._earliest, now))
-        return min(times, default=None)
+        return max(min(times), soonest) if times else None
 
     async def _go(self) -> None:
         """One run, with the changes that wait."""
@@ -572,22 +613,42 @@ class FunctionRunner(Runner):
         context.waits = self._outputs.late = ""
         self._outputs.forget()
 
+        self._in_a_run = True
         try:
-            await self._set_up()
-            if self._stopped:
-                return
-            await self._calls.run(given, self._run_timeout)
+            try:
+                await self._set_up()
+                if self._stopped:
+                    return
+                await self._calls.run(given, self._run_timeout)
+            finally:
+                self._in_a_run = False
         except TookTooLong as error:
             self._outputs.late = LATE_TEXT
-            self._try_again(error, began, at_once=True)
+            self._try_again(error, at_once=True)
         except Exception as error:
             # What it hadn't come to yet. The one that failed isn't given to it again.
             self._changes.extendleft(reversed(given))
             self._changed = self._changed or bool(given)
-            self._try_again(error, began)
+            self._try_again(error)
         else:
             await self._worked(began)
         self._log_what_it_did()
+
+    def _is_new(self) -> None:
+        self._settled = False
+        self._outputs.begin_anew()
+
+    def ended(self, why: str, called: bool) -> None:
+        """The module's process ended. Another is started at once, or after a time when that happens over and
+        over: what the last one asked for goes on with nobody looking after it, a minute at most."""
+        if self._stopped:
+            return
+        self._outputs.lapse()
+        if self._in_a_run:
+            return
+        self._try_again(Ended(why))
+        self._at_once = True
+        self._wake.set()
 
     async def _worked(self, began: float) -> None:
         self._failures = 0
@@ -621,13 +682,13 @@ class FunctionRunner(Runner):
         if self._due < now:
             self._due += period * ((now - self._due) // period + 1)
 
-    def _try_again(self, error: Exception, began: float, at_once: bool = False) -> None:
+    def _try_again(self, error: Exception, at_once: bool = False) -> None:
         """A run failed. Its requests stay for one, and end at the second in a row.
 
         :param at_once: they end now: it isn't known what the run that's still going on would do
         """
         self._failures += 1
-        self._failed(error)
+        self._failed(ModuleError(f"{error}{self._later()}") if isinstance(error, Ended) else error)
         if at_once or self._failures == 2:
             self._outputs.leave(failed=True)
             self._context.log.warning("What it asked for has ended, until it works again. What it keeps off stays off")
@@ -654,10 +715,17 @@ class FunctionRunner(Runner):
                 self._on_change(self.device.id, status)
 
     def _log_what_it_did(self) -> None:
-        did, self._outputs.done = self._outputs.done, []
-        if did:
+        if did := self._outputs.did():
             why = f" ({self._context.shown})" if self._context.shown else ""
-            self._context.log.info("%s%s", ", ".join(did), why)
+            self._context.log.info("%s%s", did, why)
+
+
+def _on_a_loop() -> bool:
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+    return True
 
 
 def _channel_id(channel: Any) -> str:

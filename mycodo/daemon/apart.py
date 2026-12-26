@@ -48,6 +48,8 @@ BYTES, BYTES_AT_ONCE = 2_000_000.0, 8_000_000.0
 VALUE_COUNTS, SAVE_COUNTS = 0.25, 7
 # Seconds a call gets at most for those its process was made to wait
 WAITED_MOST = 900.0
+# The same for a Function's run: what it asked for goes on for as long as that lasts
+WAITED_MOST_IN_A_RUN = 60.0
 # A process that ran for less than so many seconds ended early. The second in a row waits so long for
 # the next, and each after it twice as long, up to the most.
 EARLY, AGAIN_AFTER, AGAIN_MOST = 300.0, 5.0, 300.0
@@ -298,8 +300,9 @@ class Guest:
 class _Limit:
     """The time a call has. What its process is made to wait meanwhile isn't counted, up to a point."""
 
-    def __init__(self, guest: Guest, method: str, seconds: float) -> None:
+    def __init__(self, guest: Guest, method: str, seconds: float, waited_most: float | None = None) -> None:
         self._guest, self._method, self._seconds = guest, method, seconds
+        self._waited_most = waited_most if waited_most is not None else WAITED_MOST
         self._loop = asyncio.get_running_loop()
         self._began, self._before = self._loop.time(), guest.waited
         # What's said once it's over and its process was ended for it
@@ -307,7 +310,7 @@ class _Limit:
 
     @property
     def _waited(self) -> float:
-        return min(WAITED_MOST, self._guest.waited - self._before)
+        return min(self._waited_most, self._guest.waited - self._before)
 
     @property
     def left(self) -> float:
@@ -350,6 +353,8 @@ class Apart:
         self._guest: Guest | None = None
         # Calls somebody waits for, who's told when the process ends
         self._waited_for = 0
+        # The options its process has
+        self._options: Any = None
         # Processes in a row that ended early, and when the next can be started
         self._ends, self._again_at = 0, 0.0
 
@@ -428,6 +433,7 @@ class Apart:
     def _device(self) -> dict[str, Any]:
         """What the module knows of its device."""
         context = self._context
+        self._options = context.options
         return {
             "log_level": context.device.log_level,
             "options": option_tools.finished(context.options),
@@ -461,16 +467,19 @@ class Apart:
                 changes.popleft()
 
         self._guest.on_change_taken = taken
-        await self._call({"do": "call", "method": "run", "changes": list(changes)}, timeout, "run")
+        message = {"do": "call", "method": "run", "changes": list(changes)}
+        await self._call(message, timeout, "run", WAITED_MOST_IN_A_RUN)
 
-    async def _call(self, message: Mapping[str, Any], timeout: float | None, method: str) -> Any:
+    async def _call(
+        self, message: Mapping[str, Any], timeout: float | None, method: str, waited_most: float | None = None
+    ) -> Any:
         guest = self._guest
         if guest is None or guest.over:
             raise Ended(guest.why if guest is not None and guest.why else "Its process has ended")
         is_async = self.is_async(method)
         if self.stuck and not is_async:
             raise ModuleError(BUSY)
-        limit = _Limit(guest, f"{method}()", timeout if timeout is not None else math.inf)
+        limit = _Limit(guest, f"{method}()", timeout if timeout is not None else math.inf, waited_most)
         number, answer = guest.ask(message)
         if not is_async:
             self.running = answer
@@ -529,6 +538,16 @@ class Apart:
         rest = min(AGAIN_MOST, AGAIN_AFTER * 2.0 ** min(self._ends - 2, 20)) if self._ends > 1 else 0.0
         self._again_at = now + rest
         return rest
+
+    def refresh(self) -> None:
+        guest, context = self._guest, self._context
+        if guest is None or guest.over:
+            # The next one begins with them
+            return
+        guest.tell({"do": "log_level", "level": context.device.log_level})
+        if context.options != self._options:
+            self._options = context.options
+            guest.ask({"do": "options", "options": option_tools.finished(context.options)})
 
     def stop(self) -> None:
         if self._guest is not None:

@@ -18,7 +18,7 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
-from mycodo.daemon.context import HISTORY_ON_THE_LOOP, I2C_ON_THE_LOOP, OWN_KEYS, DeviceContext
+from mycodo.daemon.context import HISTORY_ON_THE_LOOP, I2C_ON_THE_LOOP, OWN_KEYS, SHOWN_MOST, DeviceContext
 from mycodo.hardware.gpio import EDGES_ON_THE_LOOP, InputPin, OutputPin, PwmPin
 from mycodo.hardware.i2c import Device
 from mycodo.isolation import wire
@@ -85,7 +85,7 @@ class Questions:
                 str(channel), state=state, amount=amount, duration=duration
             ),
             "outputs.release": lambda channel: context.outputs.release(str(channel)),
-            "outputs.keep_off": lambda channel, why: context.outputs.keep_off(str(channel), str(why)),
+            "outputs.keep_off": lambda channel, why: context.outputs.keep_off(str(channel), str(why)[:SHOWN_MOST]),
             "outputs.free": lambda channel: context.outputs.free(str(channel)),
         }
         self._with_pins: dict[str, Callable[..., Any]] = {
