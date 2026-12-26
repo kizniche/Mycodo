@@ -170,8 +170,12 @@ def service():
     yield service
     service.close()
     # An environment for libraries is closed to writing once it's built
-    for inside, _, _ in os.walk(folder):
+    for inside, folders, _ in os.walk(folder):
         os.chmod(inside, 0o700)
+        # Before it's gone into: what was being installed when Mycodo stopped can have one nobody can open
+        for name in folders:
+            if not os.path.islink(os.path.join(inside, name)):
+                os.chmod(os.path.join(inside, name), 0o700)
     shutil.rmtree(folder)
 
 

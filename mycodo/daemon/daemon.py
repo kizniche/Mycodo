@@ -422,8 +422,9 @@ class Daemon:
         # That can be a device whose options its module is converting: the Outputs aren't kept waiting for it
         self.files.close()
         if self.libraries is not None:
-            # Whatever waits for libraries waits no longer: what was being installed is installed at the next start
-            await self.libraries.close()
+            # Whatever waits for libraries waits no longer: what was being installed is installed at the next
+            # start. Nothing here waits for it to end: that's below, once the Outputs are stopped.
+            self.libraries.stopping()
         for lock in list(self._locks.values()):
             async with lock:
                 pass
@@ -454,6 +455,11 @@ class Daemon:
         for runner, result in zip(owed, results, strict=True):
             if isinstance(result, BaseException):
                 logger.error("%s didn't stop cleanly: %s", runner.device.name, result)
+        if self.libraries is not None:
+            try:
+                await self.libraries.close()
+            except Exception:
+                logger.exception("What was being installed didn't end cleanly")
         if self._modules is not None:
             self._modules.close()
         logging.getLogger(DEVICE_LOGGER).removeHandler(self.device_log)
@@ -959,8 +965,10 @@ class Daemon:
                     if self.registry.find(*await self._in_database(self._module_of, device_id)) is None:
                         await self.reload(device_id)
             if self.libraries is not None and not self._stopped:
-                # A module whose file is gone keeps no libraries. One whose file can't be used keeps them.
-                self.libraries.all_are_known(gone_for_sure=not self.registry.problems)
+                # A module whose file is gone keeps no libraries. One whose file can't be used keeps them, and
+                # so do all of them when the folder itself isn't there or can't be listed: a disk that isn't
+                # mounted yet doesn't cost every module its versions.
+                self.libraries.all_are_known(gone_for_sure=self.files.listed and not self.registry.problems)
         except Exception:
             logger.exception("Reading the users' module files failed")
 
@@ -1038,7 +1046,15 @@ class Daemon:
     async def update_libraries(self, name: str) -> None:
         """Find the newest versions that fit for one environment, and start the devices of its modules again
         when it has others then. Raises LibrariesError: nothing has changed then."""
-        moved = set(await self._libraries().update(name))
+        await self._moved(await self._libraries().update(name))
+
+    async def libraries_as_before(self, name: str) -> None:
+        """Have the versions again that an environment had before its last update, and start the devices of
+        its modules again. Raises LibrariesError: nothing has changed then."""
+        await self._moved(await self._libraries().go_back(name))
+
+    async def _moved(self, keys: Iterable[tuple[str, str]]) -> None:
+        moved = set(keys)
         typed = TYPED in moved
         await self._start_again(
             one

@@ -124,6 +124,8 @@ class UserFiles:
         :param libraries: says which environment has a module's libraries
         """
         self._registry, self._modules, self._folder, self._kept_in = registry, modules, folder, kept_in
+        # Whether the folder was there and could be listed: only then is a file that isn't among them gone
+        self.listed = False
         self._libraries = libraries
         # What's kept of each file from now on, and the ones that are still to be read
         self._read: dict[str, dict[str, Any]] = {}
@@ -150,10 +152,11 @@ class UserFiles:
         from now. For a thread."""
         known = kept.read(self._kept_in, same_versions=True) if self._kept_in is not None else {}
         try:
-            paths = module_files(self._folder) if self._folder is not None and self._folder.is_dir() else []
+            self.listed = self._folder is not None and self._folder.is_dir()
+            paths = module_files(self._folder) if self._folder is not None and self.listed else []
         except OSError as error:
             logger.error("The folder of the users' modules can't be read: %s", error)
-            paths = []
+            paths, self.listed = [], False
         for path in paths:
             where = str(path)
             try:

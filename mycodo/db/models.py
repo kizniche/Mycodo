@@ -664,6 +664,8 @@ class Environment(Base):
     pins: Mapped[list[str]] = mapped_column(JSON)
     # The Python it was last built for, as 3.11. Empty: it isn't built yet.
     python: Mapped[str] = mapped_column(default="")
+    # The versions its modules had before a user asked for newer ones, to go back to. None: nothing to go back to.
+    before: Mapped[list[str] | None] = mapped_column(JSON, default=None)
 
 
 class ModuleLibraries(Base):
@@ -687,8 +689,9 @@ class ModuleLibraries(Base):
     conflict: Mapped[bool] = mapped_column(default=False)
     # Why it has none that it can use, for its page
     problem: Mapped[str] = mapped_column(default="")
-    # It names a library of the system's, so what's installed for it goes with the versions the system has
-    system: Mapped[bool] = mapped_column(default=False)
+    # The system's packages for Python that it names (apt dependencies such as python3-picamera2): what's
+    # installed for it goes with the versions the system has of what those are and need
+    system: Mapped[list[str]] = mapped_column(JSON, default=list)
 
 
 class Setting(Base):

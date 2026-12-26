@@ -45,6 +45,11 @@ _REQUIREMENT = re.compile(
 )
 _PIN = re.compile(rf"(?P<name>{_NAME})==(?P<version>[A-Za-z0-9][A-Za-z0-9.!+_-]*)")
 _SEPARATORS = re.compile(r"[-_.]+")
+_SYSTEM_PACKAGE = re.compile(r"[a-z0-9][a-z0-9+.-]{1,99}")
+# Where Debian lists the files of each of its packages
+DPKG_INFO = Path("/var/lib/dpkg/info")
+# And where it says what each needs
+DPKG_STATUS = Path("/var/lib/dpkg/status")
 
 
 class SealError(Exception):
@@ -260,20 +265,114 @@ def _as_before(old: Path, new: Path) -> None:
                 raise SealError(6, f"{now} of {about.name.removesuffix('.dist-info')} isn't as it is in {old}")
 
 
-def system_pins(folder: Path | None) -> list[str]:
-    """The versions of what the system has installed for Python, each as ``name==version``: for a module that
-    uses a library of the system's, which was made for these."""
-    pins = set()
-    if folder is not None and folder.is_dir():
-        for found in importlib.metadata.distributions(path=[str(folder)]):
-            # One that doesn't say what it is, or in which version, keeps nothing
-            with contextlib.suppress(Exception):
-                name, version = found.metadata["Name"], found.metadata["Version"]
-                if isinstance(name, str) and isinstance(version, str) and version[:1].isdigit():
-                    pins.add(pin(f"{name}=={version}"))
+def system_package(name: Any) -> str:
+    """The name of a package of the system's (an apt package), as it's kept. Raises LibraryError."""
+    if not isinstance(name, str) or _SYSTEM_PACKAGE.fullmatch(name.strip()) is None:
+        raise LibraryError(f"{str(name)[:100]!r} isn't the name of a package of the system's")
+    return name.strip()
+
+
+def proxy(value: Any) -> str:
+    """The address of a proxy that libraries are fetched through, as it's kept. Raises LibraryError, which
+    doesn't repeat the address: it can have a password in it."""
+    if not isinstance(value, str) or len(value) > 2000 or any(ord(letter) <= 32 for letter in value.strip()):
+        raise LibraryError("That isn't the address of a proxy")
+    if not value.strip().startswith(("http://", "https://", "socks5://", "socks5h://")):
+        raise LibraryError("The address of a proxy starts with http://, https://, socks5:// or socks5h://")
+    return value.strip()
+
+
+def system_pins(
+    folder: Path | None, packages: Sequence[str], info: Path = DPKG_INFO, status: Path = DPKG_STATUS
+) -> list[str]:
+    """The versions the system has, each as ``name==version``, of the libraries that some of its packages are
+    and of what those need: for a module that uses such a package, which was made for these versions.
+
+    :param folder: where the system has its libraries for Python
+    :param packages: packages of the system's, such as python3-picamera2
+    :param info: where the system lists the files of each package
+    :param status: where the system says what each package needs
+
+    What a package needs is what the system says it does, and what the library itself says: Debian takes the
+    second out of many. Where it can't be told which libraries a package is, every version the system has is
+    returned.
+    """
+    if folder is None or not folder.is_dir() or not packages:
+        return []
+    found: dict[str, list[tuple[str, Any]]] = {}
+    for one in importlib.metadata.distributions(path=[str(folder)]):
+        # One that doesn't say what it is, or in which version, keeps nothing
+        with contextlib.suppress(Exception):
+            name, version = one.metadata["Name"], one.metadata["Version"]
+            if isinstance(name, str) and isinstance(version, str) and version[:1].isdigit():
+                found.setdefault(library_name(name), []).append((pin(f"{name}=={version}"), one))
     # One version of each: a system has one
-    names = [name_of(one) for one in pins]
-    return sorted(one for one in pins if names.count(name_of(one)) == 1)
+    have = {name: both[0] for name, both in found.items() if len(both) == 1}
+    look: list[str] = []
+    for package in packages:
+        its = _libraries_of(system_package(package), folder, info) & set(have)
+        if not its:
+            return sorted(kept for kept, _ in have.values())
+        look += sorted(its)
+    # What the system says they need, of its packages for Python, and those in turn
+    needed, seen, ahead = _packages_needed(status), set(packages), list(packages)
+    while ahead:
+        for package in sorted(needed.get(ahead.pop(), ())):
+            if package not in seen:
+                seen.add(package)
+                ahead.append(package)
+                look += sorted(_libraries_of(package, folder, info) & set(have))
+    wanted: set[str] = set()
+    while look:
+        name = look.pop()
+        if name in wanted:
+            continue
+        wanted.add(name)
+        with contextlib.suppress(Exception):
+            for requires in have[name][1].requires or ():
+                named = re.match(_NAME, requires.strip())
+                # Not what it only needs for something extra, which the system needn't have
+                if named is not None and "extra" not in requires.partition(";")[2] and library_name(named[0]) in have:
+                    look.append(library_name(named[0]))
+    return sorted(have[name][0] for name in wanted)
+
+
+def _libraries_of(package: str, folder: Path, info: Path) -> set[str]:
+    """The libraries for Python that a package of the system's has in a folder, by the names the index has."""
+    names = set()
+    for listing in (info / f"{package}.list", *sorted(info.glob(f"{package}:*.list"))):
+        try:
+            lines = listing.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            path = Path(line.strip())
+            if path.parent == folder and path.suffix in (".dist-info", ".egg-info"):
+                names.add(library_name(path.name.removesuffix(path.suffix).split("-")[0]))
+    # By its own name, as most are called, where the system doesn't say
+    return names or {library_name(package.removeprefix("python3-"))}
+
+
+def _packages_needed(status: Path) -> dict[str, set[str]]:
+    """The packages for Python that each installed package of the system's needs, as the system says."""
+    needed: dict[str, set[str]] = {}
+    try:
+        lines = status.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return needed
+    package = ""
+    for line in lines:
+        if line.startswith("Package:"):
+            package = line.partition(":")[2].strip()
+        elif not line.strip():
+            package = ""
+        elif package and line.startswith(("Depends:", "Pre-Depends:")):
+            # Each is a name, with versions in brackets and an architecture after a colon, or one of several
+            for one in re.split(r"[,|]", line.partition(":")[2]):
+                name = one.strip().split(" ")[0].split(":")[0]
+                if name.startswith("python3-") and _SYSTEM_PACKAGE.fullmatch(name):
+                    needed.setdefault(package, set()).add(name)
+    return needed
 
 
 # The program in a copy that finds versions or builds
@@ -327,16 +426,21 @@ def _resolve(message: Mapping[str, Any], uv: Path, work: Path) -> dict[str, Any]
     kept = _listed(message.get("constraints", ()), pin)
     if not needed:
         return {"pins": []}
-    if message.get("system"):
+    packages = message.get("system") or ()
+    if not isinstance(packages, Sequence) or isinstance(packages, str) or len(packages) > REQUIREMENTS_MOST:
+        raise LibraryError("The system's packages are a list")
+    packages = [system_package(one) for one in packages]
+    if packages:
         # What Debian's libraries were made for. Where another version is kept for other modules, nothing fits,
         # and that's right: this module can't have both
-        kept = sorted({*kept, *system_pins(system_packages())})
+        kept = sorted({*kept, *system_pins(system_packages(), packages)})
     (work / "requirements.in").write_text("".join(f"{one}\n" for one in needed), encoding="ascii")
     (work / "constraints.txt").write_text("".join(f"{one}\n" for one in kept), encoding="ascii")
     failed = _uv(
         uv, work,
         ["pip", "compile", "requirements.in", "--constraints", "constraints.txt", "--output-file", "pins.txt",
          "--no-header", "--no-annotate", "--quiet", "--python", base_python(), *_index(message.get("index", {}))],
+        _network(message.get("index", {})),
     )  # fmt: skip
     if failed is not None:
         return {"failed": failed}
@@ -355,6 +459,7 @@ def _build(message: Mapping[str, Any], uv: Path, work: Path, venv: Path) -> dict
             # Compiled now: nobody can write there afterwards, and every start would compile it anew
             ["pip", "sync", "pins.txt", "--python", str(venv / "bin" / "python"), "--compile-bytecode",
              "--allow-empty-requirements", "--quiet", *_index(message.get("index", {}))],
+            _network(message.get("index", {})),
         )  # fmt: skip
     if failed is not None:
         return {"failed": failed}
@@ -385,8 +490,24 @@ def _index(index: Mapping[str, Any]) -> list[str]:
     return arguments
 
 
-def _uv(uv: Path, work: Path, arguments: list[str]) -> str | None:
-    """Run uv. Returns None when it worked, else what it said: of much, the beginning and the end."""
+def _network(index: Mapping[str, Any]) -> dict[str, str]:
+    """How uv reaches where libraries are, when that isn't directly: as the system's settings say."""
+    environment = {}
+    if index.get("proxy"):
+        address = proxy(index["proxy"])
+        for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+            environment[name] = environment[name.lower()] = address
+    if index.get("system_certificates"):
+        # The certificates the system trusts, and not the ones uv brings. Under the name uv had for it before, too.
+        environment["UV_SYSTEM_CERTS"] = environment["UV_NATIVE_TLS"] = "1"
+    return environment
+
+
+def _uv(uv: Path, work: Path, arguments: list[str], network: Mapping[str, str] | None = None) -> str | None:
+    """Run uv. Returns None when it worked, else what it said: of much, the beginning and the end.
+
+    :param network: what it's told about reaching the network
+    """
     environment = {
         "PATH": os.environ.get("PATH", os.defpath),
         "HOME": str(work),
@@ -401,9 +522,10 @@ def _uv(uv: Path, work: Path, arguments: list[str]) -> str | None:
         "UV_NO_PROGRESS": "1",
         "NO_COLOR": "1",
     }
-    for kept in ("LANG", "LC_ALL", "TZ", "SSL_CERT_FILE", "SSL_CERT_DIR"):
+    for kept in ("LANG", "LC_ALL", "TZ"):
         if kept in os.environ:
             environment[kept] = os.environ[kept]
+    environment.update(network or {})
     # To a file: a compiler can say more than fits in memory
     with (work / "uv.log").open("wb") as said:
         code = subprocess.run(  # noqa: S603

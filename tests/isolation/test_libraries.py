@@ -354,22 +354,83 @@ def test_what_another_environment_has_of_a_library_is_what_the_new_one_has(servi
 
 
 def test_the_systems_versions(tmp_path):
-    for name, version in (("Some_Lib", "1.24.2"), ("other", "2.0"), ("twice", "1.0"), ("Twice", "2.0")):
-        about = tmp_path / f"{name}-{version}.dist-info"
+    folder = tmp_path / "dist-packages"
+    folder.mkdir()
+
+    def library(name, version, *needs):
+        about = folder / f"{name}-{version}.dist-info"
         about.mkdir()
-        (about / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n")
-    (tmp_path / "broken-1.0.dist-info").mkdir()
-    (tmp_path / "odd-1.0.dist-info").mkdir()
-    (tmp_path / "odd-1.0.dist-info/METADATA").write_text("Metadata-Version: 2.1\nName: odd\nVersion: not a version\n")
-    # Each written the one way, and nothing that isn't one version of one library
-    assert libraries.system_pins(tmp_path) == ["other==2.0", "some-lib==1.24.2"]
-    assert libraries.system_pins(tmp_path / "nothing") == libraries.system_pins(None) == []
+        requires = "".join(f"Requires-Dist: {one}\n" for one in needs)
+        (about / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n{requires}")
+
+    for name, version in (("Some_Lib", "1.24.2"), ("other", "2.0"), ("twice", "1.0"), ("Twice", "2.0")):
+        library(name, version)
+    (folder / "broken-1.0.dist-info").mkdir()
+    library("odd", "not a version")
+    # What a library says it needs: not what's only for an extra, and not what the system doesn't have
+    library("camera", "3.0", "Some_Lib >=1.2", "helper", "other ; extra == 'gui'", "not-there")
+    library("helper", "3.0", "deeper (>=1)", "camera")
+    for name in ("deeper", "plots", "numbers", "dates", "unrelated"):
+        library(name, "3.0")
+    # What the system says: the files of a package, and the packages it needs
+    info, status = tmp_path / "info", tmp_path / "status"
+    info.mkdir()
+    (info / "python3-picam.list").write_text(f"/usr/bin/picam\n{folder}/camera-3.0.dist-info\n{folder}/camera\n")
+    (info / "python3-lib:arm64.list").write_text(f"{folder}/Some_Lib-1.24.2.egg-info\n/elsewhere/other-2.0.egg-info\n")
+    (info / "python3-matplot.list").write_text(f"{folder}/plots-3.0.egg-info/PKG-INFO\n{folder}/plots-3.0.egg-info\n")
+    status.write_text(
+        "Package: python3-matplot\nStatus: install ok installed\n"
+        "Depends: libc6 (>= 2.34), python3-numbers (>= 1:1.22.0), python3-numbers-abi9, python3:any, "
+        "python3-dates | python3-ghost, python3 (<< 3.12)\nDescription: plots\n more of it\n\n"
+        "Package: python3-numbers\nPre-Depends: python3-lib:any\n\n"
+        "Package: something-else\nDepends: python3-unrelated\n"
+    )
+    every = [
+        "camera==3.0", "dates==3.0", "deeper==3.0", "helper==3.0", "numbers==3.0", "other==2.0", "plots==3.0",
+        "some-lib==1.24.2", "unrelated==3.0",
+    ]  # fmt: skip
+    for packages, expected in (
+        (["python3-picam"], ["camera==3.0", "deeper==3.0", "helper==3.0", "some-lib==1.24.2"]),
+        (["python3-lib"], ["some-lib==1.24.2"]),
+        # What the system says it needs, where the library itself doesn't, and what those need
+        (["python3-matplot"], ["dates==3.0", "numbers==3.0", "plots==3.0", "some-lib==1.24.2"]),
+        # By its name, where the system doesn't list its files
+        (["python3-other"], ["other==2.0"]),
+        (["python3-some.lib", "python3-deeper"], ["deeper==3.0", "some-lib==1.24.2"]),
+        # Not known what it is: each written the one way, and nothing that isn't one version of one library
+        (["python3-unknown"], every),
+        (["python3-lib", "python3-twice"], every),
+        ([], []),
+    ):
+        assert libraries.system_pins(folder, packages, info, status) == expected, packages
+    # Without what the system says, what the libraries say is all there is
+    assert libraries.system_pins(folder, ["python3-matplot"], info, tmp_path / "none") == ["plots==3.0"]
+    assert libraries.system_pins(tmp_path / "nothing", ["python3-lib"], info, status) == []
+    assert libraries.system_pins(None, ["python3-lib"], info, status) == []
+    with pytest.raises(libraries.LibraryError, match="isn't the name of a package"):
+        libraries.system_pins(folder, ["../../etc/passwd"], info, status)
+
+
+def test_how_uv_reaches_the_network():
+    assert libraries._network({}) == {}
+    told = libraries._network({"proxy": "http://user:word@192.0.2.2:3128", "system_certificates": True})
+    assert told["HTTPS_PROXY"] == told["https_proxy"] == told["ALL_PROXY"] == "http://user:word@192.0.2.2:3128"
+    assert told["UV_SYSTEM_CERTS"] == "1"
+    for wrong in ("192.0.2.2:3128", "file:///etc/passwd", "http://a b", 7):
+        with pytest.raises(libraries.LibraryError) as raised:
+            libraries._network({"proxy": wrong})
+        # It can have a password in it
+        assert str(wrong) not in str(raised.value)
 
 
 @linux
 def test_the_systems_versions_are_kept_for_a_module_that_uses_the_systems(service, tmp_path, monkeypatch):
     finder = service.do("start", key=None, libraries=True)
-    assert finder.ask(do="resolve", requirements=["one"], constraints=[], system=True) == {"pins": ["one==1.0"]}
+    said = finder.ask(do="resolve", requirements=["one"], constraints=[], system=["python3-one"])
+    assert said == {"pins": ["one==1.0"]}
+    for wrong in (True, "python3-one", ["../x"]):
+        finder = service.do("start", key=None, libraries=True)
+        assert "failed" in finder.ask(do="resolve", requirements=["one"], constraints=[], system=wrong)
 
 
 @linux

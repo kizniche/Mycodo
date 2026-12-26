@@ -18,6 +18,7 @@ def upgrade() -> None:
         sa.Column("shared", sa.Boolean(), nullable=False),
         sa.Column("pins", sa.JSON(), nullable=False),
         sa.Column("python", sa.String(), nullable=False),
+        sa.Column("before", sa.JSON(), nullable=True),
         sa.PrimaryKeyConstraint("name", name=op.f("pk_environment")),
     )
     op.create_table(
@@ -29,7 +30,7 @@ def upgrade() -> None:
         sa.Column("environment", sa.String(), nullable=True),
         sa.Column("conflict", sa.Boolean(), nullable=False),
         sa.Column("problem", sa.String(), nullable=False),
-        sa.Column("system", sa.Boolean(), nullable=False),
+        sa.Column("system", sa.JSON(), nullable=False),
         sa.PrimaryKeyConstraint("kind", "module_id", name=op.f("pk_module_libraries")),
         sa.ForeignKeyConstraint(
             ["environment"],
