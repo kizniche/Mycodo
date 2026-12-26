@@ -246,6 +246,7 @@ class OutputRunner(Runner):
         on_channel: Callable[[ChannelState], None] | None = None,
         blocked: Callable[[ChannelState], Refused | None] | None = None,
         resume: "Resume | None" = None,
+        not_known: bool = False,
         starts_off: Callable[[str, bool, bool], str | None] | None = None,
         wants_off: Callable[[str, bool], str | None] | None = None,
         on_longest: Callable[[str, bool], None] | None = None,
@@ -263,6 +264,8 @@ class OutputRunner(Runner):
             changed, what it drives didn't): its channels as they were a moment ago, which it
             carries on as, timers and holds too. Never when Mycodo starts: then every channel
             starts as it's set to start.
+        :param not_known: True when it was stopped before and couldn't be set to what it stops as: what a
+            channel is at isn't known until it's set
         :param starts_off: says for a channel's ID what wants it off now, whatever it was at or is set
             to start as, or None
         :param wants_off: the same once its module's process has ended, for a channel that was on
@@ -304,6 +307,8 @@ class OutputRunner(Runner):
         self._turns = Turns(self._calls.is_async("set") and (not self._reads or self._calls.is_async("get")))
         self.channels: dict[int, ChannelState] = {}
         self._describe(self.device)
+        for channel in self.channels.values():
+            channel.unsure = not_known
 
     def _describe(self, device: DeviceInfo) -> None:
         """Each channel's name, settings and where it's recorded, as the device has them now."""
@@ -522,12 +527,17 @@ class OutputRunner(Runner):
                 channel.overdue, channel.timer_by = 1, by
                 self._start_soon(channel)
             self._tell(channel)
-        was = self._resume.channels.get(channel.number) if self._resume is not None else None
-        if was is not None and was.on and channel.type == "amount":
+        if channel.type == "amount" and not self._started:
             # Nothing else keeps an off of an amount (sharing.py): the start that works does it
-            if channel.on:
+            before = self._resume or Resume({}, asyncio.get_running_loop().time())
+            was = before.channels.get(channel.number)
+            if was is None or was.on is None:
+                # It was never set, and would start as it's set to
+                off = replace(channel, timer=None, on=False, overdue=1, timer_by=by)
+                self._resume = replace(before, channels={**before.channels, channel.number: off})
+            elif was.on and channel.on:
                 was.until, was.timer_by, was.overdue = channel.until, channel.timer_by, channel.overdue
-            else:
+            elif was.on:
                 was.overdue, was.timer_by = 1, by
         return NotKnown(
             f"{channel.label} can't be switched off now, and is as soon as its module runs again: {self.status.message}"
@@ -1159,7 +1169,7 @@ class OutputRunner(Runner):
                         self._context.log.error(
                             "%scouldn't be set to what it stops as: the module isn't set up", _in_log(channel)
                         )
-                        self.unset.append(channel.number)
+                        self._not_as_it_stops(channel)
                 return
             for channel in sorted(left, key=_stops_on):
                 wanted = channel.settings.get("shutdown", OFF)
@@ -1173,9 +1183,16 @@ class OutputRunner(Runner):
                     )
                     if self._is_gone and not last:
                         break
-                    self.unset.append(channel.number)
+                    self._not_as_it_stops(channel)
             else:
                 return
+
+    def _not_as_it_stops(self, channel: ChannelState) -> None:
+        """A channel couldn't be set to what it stops as, and nobody looks after it from now."""
+        self.unset.append(channel.number)
+        if channel.state != "unknown":
+            channel.lost = channel.unsure = True
+            self._record(channel)
 
     def _channel(self, number: int) -> ChannelState:
         channel = self.channels.get(number)

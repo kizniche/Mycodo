@@ -851,7 +851,8 @@ async def test_an_output_deactivated_without_its_shutdown_state_leaves_the_note(
     finally:
         valves.fail = None
     await daemon.stop()
-    assert (tmp_path / "running").exists()
+    assert (tmp_path / "unset-outputs").read_text().split() == [tank.id]
+    assert not (tmp_path / "running").exists()
 
 
 async def test_a_longest_time_on_taken_away_while_on(daemon, devices, valves):

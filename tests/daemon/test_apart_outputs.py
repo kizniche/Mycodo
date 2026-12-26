@@ -340,12 +340,18 @@ async def test_what_was_on_is_not_forgotten_when_it_cannot_be_set_up_with_other_
         await daemon.reload(tank.id)
         # It was tried once more
         assert hardware.calls("setup")
+        # Nor is it known what it's at from then
+        await daemon.writer.flush()
+        inlet = next(one for one in tank.measurements if one.channel == 0 and one.kind == "boolean")
+        values = [point.value for point in await daemon.store.range(inlet.id, LONG_AGO, FAR_AHEAD)]
+        assert values[-2:] == [1.0, -1.0]
     await daemon.stop()
-    assert (tmp_path / "running").exists() and not hardware.calls("0 off")
+    assert (tmp_path / ("running" if then == "stop" else "unset-outputs")).exists() and not hardware.calls("0 off")
     hardware.does("")
     hardware.forget()
     assert await a_daemon().stop_outputs() is True
-    assert "0 off" in hardware.calls() and not (tmp_path / "running").exists()
+    assert "0 off" in hardware.calls()
+    assert not (tmp_path / "running").exists() and not (tmp_path / "unset-outputs").exists()
 
 
 @pytest.fixture
@@ -363,41 +369,128 @@ def old(daemon, add, hardware):
     return old
 
 
+@pytest.fixture
+def noted(tmp_path):
+    def noted():
+        """The Outputs that are still to be set to what they stop as."""
+        file = tmp_path / "unset-outputs"
+        return file.read_text().split() if file.exists() else []
+
+    return noted
+
+
+@pytest.mark.parametrize("ended_badly", [True, False])
 @pytest.mark.parametrize("second", [None, "GPIO5"])
 async def test_a_pin_that_is_another_outputs_by_now_is_left_alone(
-    daemon, a_daemon, add, old, hardware, chips, tmp_path, caplog, second
+    daemon, a_daemon, add, old, noted, hardware, chips, tmp_path, caplog, second, ended_badly
 ):
     before = await old(pin="GPIO17", second_pin=second)
     await add({0: {"default": "on", "shutdown": "on"}}, name="New", pin="gpio17")
     await daemon.stop()
-    assert (tmp_path / "running").read_text().split() == [before.id]
+    # It isn't the daemon that didn't stop as it should
+    assert noted() == [before.id] and not (tmp_path / "running").exists()
+    if ended_badly:
+        (tmp_path / "running").touch()
     hardware.forget()
     # It has another pin nobody else has: that one can still be on, and is said
     assert await a_daemon().stop_outputs() is (second is None)
-    assert hardware.calls() == ["1 off", "2 off 0.0", "3 off", "0 on"] and chips.requests[-1][3].on
-    assert (tmp_path / "running").exists() == (second is not None)
+    assert hardware.calls() == ["1 off", "2 off 0.0", "3 off", "0 on"] * ended_badly and chips.requests[-1][3].on
+    assert noted() == ([before.id] if second else []) and not (tmp_path / "running").exists()
     assert ("Old couldn't be set to what it stops as: GPIO17 is used by New" in caplog.text) == (second is not None)
 
 
-async def test_what_may_be_another_outputs_by_now_is_that_ones_in_the_end(daemon, a_daemon, add, old, hardware):
+async def test_a_pin_that_is_an_inputs_by_now_is_left_alone(
+    daemon, a_daemon, old, noted, registry, hardware, write_module
+):
+    sensor = """
+from mycodo.module import Input
+MODULE = {
+    "kind": "input", "id": "a_switch", "name": "Switch",
+    "measurements": [{"channel": 0, "kind": "boolean", "unit": "bool"}],
+    "options": [{"id": "pin", "type": "gpio_pin", "label": "Pin"}],
+}
+class Switch(Input):
+    def measure(self): return {0: 1}
+"""
+    registry.add_file(write_module(sensor, "a_switch.py"))
+    assert registry.problems == {}
+    await old(pin="GPIO17")
+    switch = daemon.devices.add("input", "a_switch", name="Door", options={"pin": "GPIO17"})
+    daemon.devices.update(switch.id, enabled=True)
+    await daemon.stop()
+    hardware.forget()
+    assert await a_daemon().stop_outputs() is True
+    assert hardware.calls("") == [] and noted() == []
+
+
+@pytest.mark.parametrize("ended_badly", [True, False])
+async def test_what_may_be_another_outputs_by_now_is_that_ones_in_the_end(
+    daemon, a_daemon, add, old, noted, hardware, tmp_path, ended_badly
+):
     await old()
     await add({0: {"default": "on", "shutdown": "on"}}, name="New", note="new")
     await daemon.stop()
+    if ended_badly:
+        (tmp_path / "running").touch()
     hardware.forget()
     hardware.does("if called == 'setup' and self.options.note == 'old': time.sleep(0.5)")
     assert await a_daemon().stop_outputs() is True
-    assert [call for call in hardware.calls() if call.startswith("0")] == ["0 off", "0 on"]
+    assert [call for call in hardware.calls() if call.startswith("0")] == ["0 off", "0 on"] and noted() == []
 
 
-async def test_one_that_was_set_later_is_not_noted_any_more(daemon, old, tmp_path):
+async def test_one_that_was_set_later_is_not_noted_any_more(daemon, old, noted, tmp_path):
     before = await old()
-    assert (tmp_path / "running").read_text().split() == [before.id]
+    assert noted() == [before.id]
     for enabled in (True, False):
         daemon.devices.update(before.id, enabled=enabled)
         await daemon.reload(before.id)
-    assert (tmp_path / "running").read_text() == ""
+    assert noted() == []
     await daemon.stop()
-    assert not (tmp_path / "running").exists()
+    assert not (tmp_path / "running").exists() and not (tmp_path / "unset-outputs").exists()
+
+
+@pytest.mark.parametrize("then", ["deactivate", "stop"])
+async def test_one_that_was_not_set_later_either_is_still_noted(daemon, a_daemon, old, noted, hardware, tmp_path, then):
+    before = await old()
+    hardware.does("if called == 'setup': raise OSError('No answer')")
+    daemon.devices.update(before.id, enabled=True)
+    await daemon.reload(before.id)
+    await eventually(lambda: daemon.status_of(before.id).next_try_at is not None)
+    if then == "deactivate":
+        daemon.devices.update(before.id, enabled=False)
+        await daemon.reload(before.id)
+        assert noted() == [before.id]
+    await daemon.stop()
+    # It's active when Mycodo stops: then it's one of those that weren't set as the daemon stopped
+    assert noted() == [before.id] and (tmp_path / "running").exists() == (then == "stop")
+    hardware.does("")
+    hardware.forget()
+    assert await a_daemon().stop_outputs() is True
+    assert "0 off" in hardware.calls() and noted() == [] and not (tmp_path / "running").exists()
+
+
+async def test_the_next_daemon_still_knows_what_is_noted(daemon, a_daemon, old, noted, hardware, tmp_path):
+    before = await old()
+    hardware.does("if called == 'set': raise OSError('No answer')")
+    await daemon.stop()
+    assert await a_daemon().stop_outputs() is False and noted() == [before.id]
+    # That one stops as it should
+    again = a_daemon()
+    await again.start()
+    assert again._unset_outputs == {before.id}
+    await again.stop()
+    assert noted() == [before.id] and not (tmp_path / "running").exists()
+    hardware.does("")
+    hardware.forget()
+    assert await a_daemon().stop_outputs() is True
+    assert "0 off" in hardware.calls() and noted() == []
+
+
+async def test_one_that_was_deleted_is_not_noted_any_more(daemon, old, noted):
+    before = await old()
+    daemon.devices.delete(before.id)
+    await daemon.reload(before.id)
+    assert noted() == []
 
 
 async def test_one_that_can_be_set_up_again_as_it_stops_is_switched_off_then(daemon, add, hardware, tmp_path):
@@ -485,7 +578,7 @@ def change(daemon, hardware):
             hardware.does("if called == 'setup': raise OSError('No answer')")
         else:
             hardware.does("")
-        daemon.devices.update(device.id, options={"folder": str(hardware.folder), "note": note})
+        daemon.devices.update(device.id, options=daemon.devices.get(device.id).options | {"note": note})
         await daemon.reload(device.id)
         if fails:
             await eventually(lambda: daemon.status_of(device.id).next_try_at is not None)
@@ -563,6 +656,27 @@ async def test_a_pump_switched_off_while_it_cannot_be_set_up_is_off_then(daemon,
     hardware.forget()
     await change(tank, "right", fails=False)
     assert hardware.calls("set 3")[0] == "3 off" and "3 on 5" not in hardware.calls()
+    assert (state(daemon, tank, 3).state, state(daemon, tank, 3).by) == ("off", "kyle")
+
+
+@pytest.mark.parametrize("again", [False, True])
+@pytest.mark.parametrize("module", ["apart_valves", "apart_levels"])
+async def test_a_pump_switched_off_before_its_output_ever_started_stays_off(
+    daemon, add, hardware, change, monkeypatch, module, again
+):
+    monkeypatch.setattr(outputs, "RESUME_WITHIN", 0.1)
+    hardware.does("if called == 'setup': raise OSError('No answer')")
+    levels = {"again": True} if module == "apart_levels" else {}
+    tank = await add({1: {"default": "on"}, 3: {"default": "on"}}, module=module, waits=False, **levels)
+    await eventually(lambda: daemon.status_of(tank.id).next_try_at is not None)
+    with pytest.raises(NotKnown, match="is as soon as its module runs again"):
+        await daemon.switch(tank.channels[3].id, "off", by="kyle")
+    if again:
+        await change(tank, "wrong too")
+    await asyncio.sleep(0.3)
+    await change(tank, "right", fails=False)
+    # The others start as they're set to
+    assert hardware.calls("set 3") == ["3 off"] and "1 on" in hardware.calls()
     assert (state(daemon, tank, 3).state, state(daemon, tank, 3).by) == ("off", "kyle")
 
 
