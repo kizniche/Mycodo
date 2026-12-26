@@ -214,8 +214,9 @@ async def test_a_run_that_fails_while_its_started_again_ends_nothing(daemon, dev
     daemon._runners[pid.id]._failures = 1
     calls = len(sets(valves, 0))
     devices.update(pid.id, options={"fan": on(fan.channels[0]), "size": 5})
+    runner = daemon._runners[pid.id]
     again = asyncio.create_task(daemon.reload(pid.id))
-    await asyncio.sleep(0.05)
+    await eventually(lambda: runner._stopped)
     go.set()
     await again
     await ran(steered, 3)

@@ -114,6 +114,8 @@ class ChannelState:
     settings: dict[str, Any]
     # The measurement its state is recorded in, where that's recorded
     measurement_id: str | None = None
+    # An amount that's given once, such as a volume: it isn't given again when the Output is started again
+    dose: bool = False
     # None until it's been set: not known
     on: bool | None = None
     # A PWM channel's duty cycle, or an amount channel's amount
@@ -288,6 +290,8 @@ class OutputRunner(Runner):
         self._gone, self._wake = asyncio.Event(), asyncio.Event()
         # The channels that did so since a start worked: each does it once, however often it's asked off
         self._woke: set[int] = set()
+        # The channels whose dose was given, or may have been, while it's tried to start
+        self._given: set[int] = set()
         # Until when nothing is switched on after the process ended several times, by the loop's clock
         self._ons_at = 0.0
         context.bus.keeps_pins = self._calls.can_end
@@ -314,6 +318,7 @@ class OutputRunner(Runner):
                 None,
             )
             label = channel_label(device.name, len(device.channels), channel.name, channel.number)
+            dose = channel.type == "amount" and not self._is_a_level(channel.number)
             known = self.channels.get(channel.number)
             if known is None:
                 self.channels[channel.number] = ChannelState(
@@ -324,9 +329,22 @@ class OutputRunner(Runner):
                     type=channel.type,
                     settings=dict(channel.settings or {}),
                     measurement_id=recorded,
+                    dose=dose,
                 )
             else:
                 known.label, known.settings, known.measurement_id = label, dict(channel.settings or {}), recorded
+
+    def _is_a_level(self, number: int) -> bool:
+        """Whether an amount is one that's set again, as its module declares: itself, or by an option."""
+        level = next(
+            (one.get("level", False) for one in self._module.declaration["channels"] if one["channel"] == number), False
+        )
+        if not isinstance(level, str):
+            return bool(level)
+        for options in (self._context.channels[number].options, self._context.options):
+            if hasattr(options, level):
+                return bool(getattr(options, level))
+        return False
 
     def _tasks(self) -> set[asyncio.Task[Any]]:
         return super()._tasks() | set(self._timed)
@@ -534,11 +552,11 @@ class OutputRunner(Runner):
         return True
 
     def _waits(self, channel: ChannelState) -> bool:
-        """Whether a channel is still to be set after its module was started again. An amount was given
-        once, and isn't given again because it isn't known whether it was: only an off is done."""
+        """Whether a channel is still to be set after its module was started again. A dose isn't given
+        again, because it isn't known whether it was: only an off is done."""
         if channel.on is None:
             return True
-        given = channel.type == "amount" and channel.on and not (_should_be_off(channel) or channel.hold == OFF)
+        given = channel.dose and channel.on and not (_should_be_off(channel) or channel.hold == OFF)
         return channel.lost and not given
 
     async def _set_channels(self, ons: bool) -> None:
@@ -631,7 +649,9 @@ class OutputRunner(Runner):
             was = replace(was, until=datetime.now(UTC), timer_by=off_by, hold=None if was.hold == ON else was.hold)
         if was is not None and was.on is not None:
             as_it_was = was
-            return bool(was.on) and not _should_be_off(was), channel, lambda: self._carry_on(channel, as_it_was)
+            # Nothing is switched on for a dose: it was given
+            on = bool(was.on) and not channel.dose and not _should_be_off(was)
+            return on, channel, lambda: self._carry_on(channel, as_it_was)
 
         async def off(by: str) -> None:
             await self._switched(channel, False, self._amount_for(channel, False, None), None, by, force=True)
@@ -666,6 +686,17 @@ class OutputRunner(Runner):
             on, amount = wanted == ON, None
 
         async def as_set() -> None:
+            if on and channel.dose:
+                if channel.number in self._given:
+                    # Given in a try that failed for something else. When it isn't known whether it was, it's
+                    # ended instead.
+                    if not channel.on:
+                        await off(STARTUP)
+                    else:
+                        self._keep_to_the_longest(channel)
+                        self._tell(channel)
+                    return
+                self._given.add(channel.number)
             try:
                 await self._switched(channel, on, self._amount_for(channel, on, amount), None, STARTUP, force=True)
             except Refused as error:
@@ -675,7 +706,8 @@ class OutputRunner(Runner):
                 self._context.log.warning("%s", error)
                 await off(STARTUP)
 
-        return on, channel, as_set
+        # One that was given is only ended now, or left
+        return on and not (channel.dose and channel.number in self._given), channel, as_set
 
     def _as_it_was(self, channel: ChannelState, was: ChannelState) -> None:
         channel.on, channel.amount, channel.last_amount = was.on, was.amount, was.last_amount
@@ -713,7 +745,13 @@ class OutputRunner(Runner):
             channel.overdue = was.overdue
             self._tell(channel)
             return
-        if was.on and was.lost and channel.type == "amount":
+        if was.on and channel.dose:
+            # Given already, or it isn't known whether it was. Its time goes on.
+            if was.until is not None:
+                time = (was.until - datetime.now(UTC)).total_seconds()
+                self._off_later(channel, max(time, 0.0), was.timer_by, was.timer_by not in (TIMER, LONGEST))
+            self._keep_to_the_longest(channel)
+            channel.hold, channel.hold_by = was.hold, was.hold_by
             self._tell(channel)
             return
         on = bool(was.on)
@@ -983,23 +1021,26 @@ class OutputRunner(Runner):
         self.device = self._context.device = device
         self._context.renamed(device)
         self._describe(device)
-        loop = asyncio.get_running_loop()
         for channel in self.channels.values():
             if channel.overdue:
                 # Its off is being tried again: no limit changes that
                 self._tell(channel)
                 continue
-            longest = channel.settings.get("max_on") or 0.0
-            if not longest and channel.timer_by == LONGEST:
-                # Its longest time on was taken away while it was on
-                self._no_timer(channel)
-            if channel.on and longest and channel.on_at is not None:
-                # A longest time on that's new, or shorter now, counts from when it went on
-                left = longest - (loop.time() - channel.on_at)
-                ends = channel.until - datetime.now(UTC) if channel.until else None
-                if ends is None or ends.total_seconds() > left:
-                    self._off_later(channel, max(left, 0.0), LONGEST)
+            self._keep_to_the_longest(channel)
             self._tell(channel)
+
+    def _keep_to_the_longest(self, channel: ChannelState) -> None:
+        """Its longest time on, for a channel that isn't switched and may have another one now."""
+        longest = channel.settings.get("max_on") or 0.0
+        if not longest and channel.timer_by == LONGEST:
+            # Its longest time on was taken away while it was on
+            self._no_timer(channel)
+        if channel.on and longest and channel.on_at is not None:
+            # A longest time on that's new, or shorter now, counts from when it went on
+            left = longest - (asyncio.get_running_loop().time() - channel.on_at)
+            ends = channel.until - datetime.now(UTC) if channel.until else None
+            if ends is None or ends.total_seconds() > left:
+                self._off_later(channel, max(left, 0.0), LONGEST)
 
     async def only_stop(self) -> bool:
         """For an Output a daemon left as it was when it ended without stopping: set the module up

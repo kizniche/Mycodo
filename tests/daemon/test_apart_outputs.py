@@ -75,6 +75,13 @@ class Valves(Output):
     def pid(self): return os.getpid()
 """
 
+# The same with a pump whose amount can be a level, as an option says
+LEVELS = (
+    VALVES.replace('"apart_valves"', '"apart_levels"')
+    .replace('"name": "Pump"}', '"name": "Voltage", "level": "again"}')
+    .replace('"options": [', '"options": [{"id": "again", "type": "boolean", "label": "Again", "default": False},')
+)
+
 PLUGS = """
 import asyncio, os
 from mycodo.module import Output
@@ -143,7 +150,7 @@ def chips():
 
 @pytest.fixture
 def a_daemon(database, registry, store, tmp_path, service, write_module, chips):
-    for name, text in (("apart_valves", VALVES), ("apart_plugs", PLUGS)):
+    for name, text in (("apart_valves", VALVES), ("apart_levels", LEVELS), ("apart_plugs", PLUGS)):
         registry.add_file(write_module(text, f"{name}.py"))
     assert registry.problems == {}
 
@@ -177,7 +184,7 @@ async def daemon(a_daemon):
 @pytest.fixture
 def add(daemon, hardware):
     async def add(settings=None, module="apart_valves", name="Tank", waits=True, **options):
-        if module == "apart_valves":
+        if module != "apart_plugs":
             options["folder"] = str(hardware.folder)
         device = daemon.devices.add("output", module, name=name, options=options)
         for number, changes in (settings or {}).items():
@@ -278,7 +285,7 @@ async def test_a_pump_that_should_be_off_after_its_process_ended_is_switched_off
         await eventually(lambda: state(daemon, tank, 3).state == "off" and not state(daemon, tank, 3).overdue)
         assert hardware.calls()[-1] == "3 off"
         # It's given only when it's asked for
-        assert "3 on 5.0" not in hardware.calls()
+        assert "3 on 5" not in hardware.calls()
         await eventually(lambda: daemon.status_of(tank.id).state == RUNNING)
         # Its next end counts as the first, and it can go on at once
         daemon._runners[tank.id]._calls._ends = daemon._runners[tank.id]._ons_at = 0
@@ -360,6 +367,60 @@ async def test_the_first_switch_on_that_ended_its_process_can_have_been_done(dae
     hardware.forget()
     await daemon.stop()
     assert "0 off" in hardware.calls() and not (tmp_path / "running").exists()
+
+
+@pytest.mark.parametrize("level", [False, True])
+async def test_a_dose_is_given_once_and_a_level_is_set_again(daemon, add, hardware, level):
+    tank = await add({3: {"max_on": 60, "after_max_on": "stay_off"}}, module="apart_levels", again=level)
+    pump = tank.channels[3].id
+    await daemon.switch(pump, amount=5, duration=30, by="kyle")
+    until, on_at = state(daemon, tank, 3).until, state(daemon, tank, 3).on_at
+    options = {"folder": str(hardware.folder), "again": level}
+
+    def as_before(known=True):
+        channel = state(daemon, tank, 3)
+        assert (channel.state, channel.amount, channel.by) == ("on" if known else "unknown", 5.0, "kyle")
+        assert abs((channel.until - until).total_seconds()) < 1 and channel.on_at == on_at and channel.timer is not None
+
+    async def again(what):
+        hardware.forget()
+        await what
+        await eventually(lambda: daemon.status_of(tank.id).state == RUNNING)
+        await asyncio.sleep(0.1)
+        assert [call for call in hardware.calls() if call.startswith("3")] == ["3 on 5"] * level
+
+    async def reload(note):
+        daemon.devices.update(tank.id, options=options | {"note": note})
+        await daemon.reload(tank.id)
+
+    # Started again with other settings, after its process ended, and both
+    await again(reload("one"))
+    as_before()
+    await again(end(daemon, tank))
+    as_before(known=level)
+    await again(reload("two"))
+    as_before(known=level)
+    # A shorter longest time on counts from when it was given
+    daemon.devices.update_channel(pump, settings={"max_on": 1})
+    hardware.forget()
+    await reload("three")
+    await eventually(lambda: state(daemon, tank, 3).state == "off" and not state(daemon, tank, 3).overdue)
+    # Over already when starting took that long: then it isn't set again before
+    calls = [call for call in hardware.calls() if call.startswith("3")]
+    assert calls[-1] == "3 off" and calls[:-1] in ([], ["3 on 5"] * level)
+    assert state(daemon, tank, 3).by == "its longest time on"
+
+
+@pytest.mark.parametrize(("called", "then"), [("get", "unknown"), ("set", "off")])
+async def test_a_dose_it_starts_with_is_given_once_however_often_it_tries_to_start(daemon, add, hardware, called, then):
+    # Its process ends right after the dose was given, or as it was
+    hardware.does(f"if called == {called!r} and channel == 3 and state != 'off': os._exit(3)")
+    tank = await add({3: {"default": "on", "max_on": 60, "after_max_on": "stay_off"}})
+    assert daemon._runners[tank.id].starts == 2 and hardware.calls("set 3 on") == ["3 on"]
+    # When it isn't known whether it was given, it's ended
+    assert state(daemon, tank, 3).state == then
+    # And one that may be on still ends after its longest time on
+    assert (state(daemon, tank, 3).until is not None) == (then == "unknown")
 
 
 async def test_an_off_its_process_ended_in_is_not_known_and_done_by_the_next(daemon, add, hardware):

@@ -125,7 +125,7 @@ def check_declaration(declaration: Any, units: Units) -> list[Problem]:
         # Measurements the user lists take the place of declared ones
         problems += _check_measurements(declaration.get("measurements", []), units, required=listed is None)
     elif kind == "output":
-        channels = _check_channels(declaration.get("channels"), problems)
+        channels = _check_channels(declaration.get("channels"), problems, _booleans(declaration))
         problems += _check_measurements(declaration.get("measurements", []), units, channels=channels)
     elif kind == "function":
         if not isinstance(declaration.get("actions", False), bool):
@@ -208,7 +208,14 @@ def _check_commands(commands: Any) -> list[Problem]:
     return problems
 
 
-def _check_channels(channels: Any, problems: list[Problem]) -> set[int]:
+def _booleans(declaration: Mapping[str, Any]) -> set[Any]:
+    """The ids of the options that are on or off, of the module and of each channel."""
+    listed = [declaration.get(field) for field in ("options", "channel_options")]
+    options = [option for one in listed if isinstance(one, list) for option in one if isinstance(option, Mapping)]
+    return {option["id"] for option in options if option.get("type") == "boolean" and isinstance(option.get("id"), str)}
+
+
+def _check_channels(channels: Any, problems: list[Problem], booleans: set[Any]) -> set[int]:
     if not isinstance(channels, list) or not channels:
         problems.append(Problem("channels", "An Output lists its channels: [{'channel': 0, 'type': 'on_off'}]"))
         return set()
@@ -225,8 +232,14 @@ def _check_channels(channels: Any, problems: list[Problem]) -> set[int]:
             numbers.add(number)
         if channel.get("type") not in CHANNEL_TYPES:
             problems.append(Problem(where, f"type is one of {', '.join(sorted(CHANNEL_TYPES))}"))
-        if set(channel) - {"channel", "type", "name"}:
-            problems.append(Problem(where, "A channel has a channel number, a type and optionally a name"))
+        if "level" in channel:
+            level = channel["level"]
+            if channel.get("type") != "amount":
+                problems.append(Problem(where, "level is for a channel of type amount"))
+            elif not isinstance(level, bool) and not (isinstance(level, str) and level in booleans):
+                problems.append(Problem(where, "level is True, False, or the id of a boolean option"))
+        if set(channel) - {"channel", "type", "name", "level"}:
+            problems.append(Problem(where, "A channel has a channel number, a type, and optionally a name and level"))
     return numbers
 
 
