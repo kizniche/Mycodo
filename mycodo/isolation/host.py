@@ -81,6 +81,9 @@ class Watch:
     keep_free: int = 500 * 1024 * 1024
     keep_files: int = 10_000
     writing: int = 100 * 1024
+    # Seconds over which a nearly full disk is seen to lose room that fast. When it has twice in a row, with
+    # no device seen writing, one is ended that has a process nobody can look at.
+    unseen: float = 60.0
     # Bytes a device that's started to remove what it doesn't need can have more than it had: starting writes
     # a little
     more: int = 1024 * 1024
@@ -121,6 +124,8 @@ class Copy:
     grew_in: float = 0.0
     earlier_bytes: int = 0
     earlier_at: float = 0.0
+    # From when on its speed was last measured. 0: not yet.
+    speed_since: float = 0.0
     # The most its folder may have, when that isn't its limit: see ``Past``
     allowed: int | None = None
     # The same for the folders everyone can write in: its own bytes there, when, and what all had there then
@@ -324,9 +329,10 @@ class Host:
         # Whether the disk was nearly full at the last look, at how many of the folders' turns in a row no
         # device was found writing, and whether one was since the last
         self._nearly_full, self._quiet, self._wrote = False, 0, False
-        # The room a nearly full disk had a moment ago and when, and whether it has been losing room since
-        self._room_then: tuple[Room, float] | None = None
-        self._filling = False
+        # The room a nearly full disk had, and when: from when on it's seen whether it gets fuller. And the
+        # same from when it began to, while it goes on.
+        self._losing: tuple[Room, float] | None = None
+        self._lost_from: tuple[Room, float] | None = None
         # The orders that wait for that
         self._later: dict[str, deque[Callable[[], None]]] = {}
         # Copies whose process has ended, until all it started has too
@@ -655,12 +661,11 @@ class Host:
         folders = now >= self._folders_at or (nearly_full and not self._nearly_full)
         wait = watch.folders
         if nearly_full and free is not None:
-            filling = self._is_filling(free, now)
-            if self._end_the_one_that_writes_most(devices, free):
-                self._wrote = True
-            elif filling and self._quiet >= 2 and self._end_one_that_hides(devices, free):
-                # The next of them has as long again
-                self._wrote = True
+            ended = self._end_the_one_that_writes_most(devices, free)
+            if ended or self._end_one_that_hides(devices, free, now):
+                # Whether the disk still gets fuller without that one is seen from here on: the next has as
+                # long again
+                self._wrote, self._losing, self._lost_from = True, (free, now), None
             if folders:
                 # Every look while one is found writing. Less and less often while none is: then something
                 # else has filled the disk, which can stay so for days.
@@ -668,7 +673,7 @@ class Host:
                 self._wrote = False
                 wait = min(watch.every * 2**self._quiet, 3 * watch.folders)
         else:
-            self._quiet, self._wrote, self._room_then, self._filling = 0, False, None, False
+            self._quiet, self._wrote, self._losing, self._lost_from = 0, False, None, None
         self._nearly_full = nearly_full
         if folders:
             self._folders_at = now + wait - watch.every / 2
@@ -709,40 +714,50 @@ class Host:
         lost = max(copy.free_then.bytes - free.bytes, (copy.free_then.files - free.files) * LEAST)
         return lost >= (copy.limits.folder - copy.folder_bytes) / 2
 
-    def _is_filling(self, free: Room, now: float) -> bool:
-        """Whether a disk that's nearly full is losing room as fast as a device that's ended for writing."""
-        watch = self._watch
-        if self._room_then is None:
-            self._room_then = (free, now)
-        then, at = self._room_then
-        if now - at >= watch.every / 2:
-            lost = max(then.bytes - free.bytes, (then.files - free.files) * LEAST)
-            self._filling = lost / (now - at) >= watch.writing
-            self._room_then = (free, now)
-        return self._filling
-
     def _how_full(self, free: Room) -> str:
         watch = self._watch
         if free.bytes < watch.keep_free:
             return f"{_mb(free.bytes)} are free, and {_mb(watch.keep_free)} are kept free for Mycodo"
         return f"it can take {free.files} more files, and room for {watch.keep_files} is kept for Mycodo"
 
-    def _end_one_that_hides(self, devices: list[Copy], free: Room) -> bool:
-        """The disk is nearly full and getting fuller, and no device is seen writing. One with a process that
-        can't be looked at may be: what that has open isn't counted, and goes with it. Returns whether there
-        was one."""
+    def _end_one_that_hides(self, devices: list[Copy], free: Room, now: float) -> bool:
+        """The disk is nearly full. If it has gone on losing room for a while, and no device is seen writing,
+        one with a process that can't be looked at may be: what that has open isn't counted, and goes with it.
+        Returns whether one was ended.
+
+        Not for what's lost at one time, which a database does all the time: the room is looked at over
+        ``Watch.unseen`` seconds, and has to be less by enough twice in a row. And not before every device was
+        found not to be writing in that same while: how fast one writes takes two counts."""
+        watch = self._watch
+        if self._losing is None:
+            self._losing = (free, now)
+        then, since = self._losing
+        if now - since < watch.unseen:
+            return False
+        self._losing = (free, now)
+        lost = max(then.bytes - free.bytes, (then.files - free.files) * LEAST)
+        if lost / (now - since) < watch.writing:
+            # It isn't getting fuller
+            self._lost_from = None
+            return False
+        if self._lost_from is None:
+            # Once: it can have been all at one time
+            self._lost_from = (then, since)
+            return False
+        first_room, began = self._lost_from
         hiding = [copy for copy in devices if copy.hidden]
-        if not hiding:
+        if not hiding or any(copy.speed_since < began for copy in devices):
             return False
         first = min(hiding, key=lambda copy: copy.number)
         if first.key is not None:
             self._past.setdefault(first.key, Past()).disk = True
+        lost = max(first_room.bytes - free.bytes, (first_room.files - free.files) * LEAST)
         self._end_for(
             first,
-            f"The disk is nearly full ({self._how_full(free)}) and getting fuller, and no module is seen "
-            "writing. One of this module's processes can't be looked at, so what it has open can't be counted, "
-            "and it was ended for that. A program does that to itself with prctl(PR_SET_DUMPABLE, 0), as "
-            "gpg-agent and ssh-agent do.",
+            f"The disk is nearly full ({self._how_full(free)}) and has lost {_mb(lost)} more in "
+            f"{now - began:.0f} seconds, while no module is seen writing. One of this module's processes can't "
+            "be looked at, so what it has open can't be counted, and it was ended for that. A program does that "
+            "to itself with prctl(PR_SET_DUMPABLE, 0), as gpg-agent and ssh-agent do.",
         )
         return True
 
@@ -865,6 +880,7 @@ class Host:
             copy.quiet = 0 if found.folder > copy.folder_bytes else copy.quiet + 1
             if now - copy.earlier_at >= self._watch.every / 2:
                 copy.grew, copy.grew_in = found.folder - copy.earlier_bytes, now - copy.earlier_at
+                copy.speed_since = copy.earlier_at
                 copy.earlier_bytes, copy.earlier_at = found.folder, now
             copy.folder_bytes, copy.counted_at, copy.free_then = found.folder, now, free
             copy.counts += 1

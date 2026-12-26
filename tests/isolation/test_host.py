@@ -445,34 +445,83 @@ def test_one_with_a_process_that_cant_be_looked_at_isnt_ended_for_that(begin):
     assert "1.0 MB is the most" in service.why(guest)
 
 
-def test_one_with_a_process_that_cant_be_looked_at_goes_first_when_the_disk_fills_unseen(begin, tmp_path):
+HIDES = "import ctypes\nctypes.CDLL(None).prctl(4, 0, 0, 0, 0)"
+
+
+@pytest.fixture
+def unseen(tmp_path):
+    """Has the stand-in's disk lose room that no device is seen to write: so many bytes, so often."""
+    over, threads = threading.Event(), []
+
+    def fill(much, every):
+        written = 0
+        while True:
+            written += much
+            (tmp_path / "written-unseen.new").write_text(str(written))
+            os.replace(tmp_path / "written-unseen.new", tmp_path / "written-unseen")
+            if every is None or over.wait(every):
+                return
+
+    def start(much, every=None):
+        threads.append(threading.Thread(target=fill, args=(much, every)))
+        threads[-1].start()
+
+    yield start
+    over.set()
+    for thread in threads:
+        thread.join()
+
+
+def test_one_with_a_process_that_cant_be_looked_at_goes_first_when_the_disk_fills_unseen(begin, unseen):
     if os.getuid() == 0:
         pytest.skip("root can look at every process")
-    service = begin(**OFTEN, keep_free=2 * 10**12)
+    service = begin(**OFTEN, keep_free=2 * 10**12, unseen=1.0)
     hides, other = service.start(DEVICE), service.start(OTHER)
-    hides.do("import ctypes\nctypes.CDLL(None).prctl(4, 0, 0, 0, 0)")
-    # A disk that's nearly full and stays as it is ends nobody
-    time.sleep(2)
+    hides.do(HIDES)
+    # A disk that's nearly full and stays as it is ends nobody. Nor does one that loses room once, however
+    # much, as a disk with a database on it does all the time: it has to go on.
+    time.sleep(1.5)
+    unseen(50 * 2**20)
+    time.sleep(3.5)
     assert hides.do("said = 1") == "1" and hides.number not in service.ended
     # One that goes on filling while no device is seen writing ends the one that could be writing unseen
-    over = threading.Event()
-
-    def fill():
-        unseen = 0
-        while not over.wait(0.05):
-            unseen += 2**20
-            (tmp_path / "written-unseen.new").write_text(str(unseen))
-            os.replace(tmp_path / "written-unseen.new", tmp_path / "written-unseen")
-
-    filling = threading.Thread(target=fill)
-    filling.start()
-    try:
-        why = service.why(hides)
-    finally:
-        over.set()
-        filling.join()
-    assert "getting fuller, and no module is seen writing" in why and "can't be looked at" in why
+    began = time.monotonic()
+    unseen(2**20, 0.05)
+    why = service.why(hides)
+    assert "seconds, while no module is seen writing" in why and "can't be looked at" in why
+    # Not at once: only what goes on for a while
+    assert time.monotonic() - began >= 1.0
     assert other.do("said = 1") == "1" and other.number not in service.ended
+
+
+def test_those_with_a_process_that_cant_be_looked_at_are_ended_one_at_a_time(begin, unseen):
+    """Whether the disk still gets fuller without the one that was ended takes as long to see again."""
+    if os.getuid() == 0:
+        pytest.skip("root can look at every process")
+    service = begin(**OFTEN, keep_free=2 * 10**12, unseen=1.0)
+    hiding = [service.start(key) for key in (DEVICE, OTHER, "a-third")]
+    for guest in hiding:
+        guest.do(HIDES)
+    unseen(2**20, 0.05)
+    ended = []
+    for guest in hiding:
+        service.why(guest)
+        ended.append(time.monotonic())
+    assert ended[1] - ended[0] >= 1.9 and ended[2] - ended[1] >= 1.9
+
+
+def test_one_thats_seen_writing_is_ended_and_not_one_that_cant_be_looked_at(begin):
+    if os.getuid() == 0:
+        pytest.skip("root can look at every process")
+    service = begin(**OFTEN, keep_free=2 * 10**12, unseen=1.0)
+    hides, writer = service.start(DEVICE), service.start(OTHER)
+    hides.do(HIDES)
+    # Long enough for the disk to have been quiet for a while before the writing begins
+    time.sleep(2)
+    writer.do(KEEPS_WRITING)
+    assert "this one was writing the most" in service.why(writer)
+    time.sleep(2.5)
+    assert hides.do("said = 1") == "1" and hides.number not in service.ended
 
 
 def test_files_without_content_count_too(begin):
