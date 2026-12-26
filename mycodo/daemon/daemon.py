@@ -20,6 +20,8 @@ from weakref import WeakValueDictionary
 from mycodo import __version__
 from mycodo.boards import BoardError, choose
 from mycodo.config import Config
+from mycodo.daemon.apart import Apart
+from mycodo.daemon.calling import Calls
 from mycodo.daemon.clock import Clock
 from mycodo.daemon.context import DeviceContext, DeviceOutputs, SavedState
 from mycodo.daemon.devicelog import DEVICE_LOGGER, DeviceLog, Line
@@ -30,6 +32,7 @@ from mycodo.daemon.sharing import Sharing
 from mycodo.db import Database, DeviceKind, current_revision, head_revision, upgrade
 from mycodo.hardware.gpio import Pins
 from mycodo.hardware.i2c import Answers, Buses, ask
+from mycodo.isolation.service import SOCKET, Modules, ServiceError
 from mycodo.measurements import InfluxDBStore, MeasurementStore, MeasurementWriter, Point
 from mycodo.registry import Registry
 from mycodo.services import DeviceInfo, DeviceService, NotFound
@@ -87,8 +90,11 @@ class Daemon:
         pins: Pins | None = None,
         running_file: Path | None = None,
         clock: Clock | None = None,
+        modules_socket: Path | None = None,
     ) -> None:
         """
+        :param modules_socket: the socket of the service that has a process for each module that isn't
+            Mycodo's own. None: there's none, and those modules aren't run
         :param clock: whether the system's clock is right. None: the system is asked
         :param write_interval: seconds between writes to the store
         :param check_interval: seconds between looks at the database for changes the daemon wasn't told about
@@ -100,6 +106,7 @@ class Daemon:
         self.database = database
         self.registry = registry
         self.store = store
+        self._modules = Modules(modules_socket, self._device_ids) if modules_socket is not None else None
         self.devices = DeviceService(database, registry)
         self.writer = MeasurementWriter(store, pending_file, interval=write_interval)
         # The system's buses: one lock each, shared by the devices on it
@@ -176,6 +183,7 @@ class Daemon:
             pins=Pins(board),
             running_file=config.data_dir / "running",
             clock=Clock(config.data_dir / "clock"),
+            modules_socket=Path(SOCKET),
         )
 
     def pin_states(self) -> dict[str, Any]:
@@ -314,6 +322,8 @@ class Daemon:
         for runner, result in zip(owed, results, strict=True):
             if isinstance(result, BaseException):
                 logger.error("%s didn't stop cleanly: %s", runner.device.name, result)
+        if self._modules is not None:
+            self._modules.close()
         logging.getLogger(DEVICE_LOGGER).removeHandler(self.device_log)
         unset = self._unset_outputs or any(
             isinstance(runner, OutputRunner) and runner.unset for runner in runners.values()
@@ -443,6 +453,7 @@ class Daemon:
                 self._left.pop(device_id, None)
                 self.sharing.forget(device_id)
                 self.sharing.leave(device_id)
+                await self._forget_its_files(device_id)
                 for measurement_id in self._measurements.pop(device_id, ()):
                     self.writer.forget(measurement_id)
                     self._on_change.pop(measurement_id, None)
@@ -463,6 +474,17 @@ class Daemon:
                 return self._not_running[device_id]
             await self._start(device, resume=resume)
             return self.status_of(device_id)
+
+    async def _device_ids(self) -> list[str]:
+        return [device.id for device in await self._in_database(self.devices.all)]
+
+    async def _forget_its_files(self, device_id: str) -> None:
+        """A device was deleted: what its module wrote in its own folder goes too."""
+        if self._modules is not None:
+            try:
+                await self._modules.forget(device_id)
+            except ServiceError as error:
+                logger.warning("What the module of a deleted device kept wasn't deleted: %s", error)
 
     def _forget_run(self, device_id: str) -> None:
         """A Function that was deactivated has stopped: what it saved of its run since then ends too."""
@@ -728,6 +750,9 @@ class Daemon:
             # Code that a user wrote runs in a process of its own, which there isn't yet
             self._cant_run(device, "Functions with code of a user's aren't run by this version yet")
             return
+        if device.kind == DeviceKind.INPUT and module.isolated and self._modules is None:
+            self._cant_run(device, "Modules that aren't Mycodo's own can't be run on this system")
+            return
         if device.kind not in _ORDER:
             self._cant_run(device, f"Devices of kind {device.kind} aren't run by this version of Mycodo yet")
             return
@@ -775,7 +800,14 @@ class Daemon:
                 stop_timeout=self._stop_timeout,
             )
         else:
-            runner = InputRunner(module, context, on_change=self._publish_status, stop_timeout=self._stop_timeout)
+            calls: Calls | None = None
+            if module.isolated and self._modules is not None:
+                calls = apart = Apart(module, context, self._modules)
+            runner = InputRunner(
+                module, context, on_change=self._publish_status, stop_timeout=self._stop_timeout, calls=calls
+            )
+            if calls is not None:
+                apart.on_ended = runner.ended
         self._runners[device.id] = runner
         self._left.pop(device.id, None)
         self._hold(device)

@@ -103,7 +103,7 @@ async def test_a_device_is_added_set_up_and_watched_from_the_pages(daemon, datab
 async def test_an_output_is_switched_from_its_page_and_the_api(daemon, database, registry, write_module, tmp_path):
     from .test_outputs import VALVES
 
-    valves = registry.add_file(write_module(VALVES, "valves.py")).cls
+    valves = registry.add_file(write_module(VALVES, "valves.py"), "builtin").cls
     await daemon.start()
     line = DaemonClient(tmp_path / "daemon.sock")
     await line.close()

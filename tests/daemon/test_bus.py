@@ -91,7 +91,7 @@ def start(database, registry, store, tmp_path):
     yield start
     for runner in runners:
         runner.context.stop()
-        runner._executor.shutdown(wait=False)
+        runner._calls._thread.shutdown(wait=False)
 
 
 async def test_a_module_reads_its_sensor_through_the_bus_its_option_names(start):
@@ -199,7 +199,7 @@ async def test_adapters_that_swap_while_the_device_runs_dont_swap_its_sensor(sta
 
 @linux
 async def test_an_i2c_option_in_a_list_keeps_its_bus_too(start, registry, write_module):
-    registry.add_file(write_module(MANY_THERMOMETERS, "thermometers.py"))
+    registry.add_file(write_module(MANY_THERMOMETERS, "thermometers.py"), "builtin")
     runner = start(bus=3)
     service, system = runner.service, runner.system
     sensors = [{"i2c": {"bus": 11, "address": "0x48"}}, {"i2c": {"bus": 12, "address": "0x48"}}]

@@ -62,7 +62,7 @@ def make(database, registry, devices, store, writer):
     for runner in runners:
         runner.cls.block = None
         runner.context.stop()
-        runner._executor.shutdown(wait=False)
+        runner._calls._thread.shutdown(wait=False)
 
 
 async def values_of(store, writer, device, channel):
@@ -408,13 +408,13 @@ async def test_a_module_isnt_set_up_again_under_a_call_that_hangs(make):
     runner.cls.block = threading.Event()
     runner.start()
     await eventually(lambda: runner.status.errors >= 6)
-    instance = runner._instance
+    instance = runner._calls.instance
     assert instance is not None and runner.cls.calls == ["setup", "measure"]
     # It returned after all: the same module goes on
     runner.cls.block.set()
     runner.cls.block = None
     await eventually(lambda: runner.status.state == RUNNING)
-    assert runner._instance is instance
+    assert runner._calls.instance is instance
     await runner.stop()
 
 

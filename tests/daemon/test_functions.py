@@ -674,7 +674,9 @@ class Counter(Input):
         return "Cleared"
 """
     for name, listens in (("counter", "False"), ("hearer", "True")):
-        registry.add_file(write_module(text.replace("MODULE_ID", name).replace("LISTENS", listens), f"{name}.py"))
+        registry.add_file(
+            write_module(text.replace("MODULE_ID", name).replace("LISTENS", listens), f"{name}.py"), "builtin"
+        )
     assert registry.problems == {}
     counter, hearer = devices.add("input", "counter"), devices.add("input", "hearer")
     for one in (counter, hearer):

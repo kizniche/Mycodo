@@ -409,6 +409,10 @@ class Device:
             lock.release()
         raise I2CError(f"I2C bus {self.bus} kept changing while it was being opened")
 
+    @property
+    def closed(self) -> bool:
+        return self._closed
+
     def close(self) -> None:
         """The device has stopped: nothing more goes over its bus."""
         self._closed = True

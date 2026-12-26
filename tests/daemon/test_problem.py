@@ -29,7 +29,7 @@ class Quiet(Input):
 
 
 async def test_a_problem_is_shown_while_it_runs_until_its_right(daemon, devices, registry, write_module):
-    quiet = registry.add_file(write_module(QUIET, "quiet.py")).cls
+    quiet = registry.add_file(write_module(QUIET, "quiet.py"), "builtin").cls
     device = devices.update(devices.add("input", "quiet").id, enabled=True)
     await daemon.start()
     await eventually(lambda: daemon.status_of(device.id) is not None and daemon.status_of(device.id).state == "running")

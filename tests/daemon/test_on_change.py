@@ -33,7 +33,7 @@ class Door(Input):
 
 
 async def test_a_value_stored_when_it_changes_holds_until_the_next(daemon, devices, registry, write_module):
-    assert registry.add_file(write_module(DOOR, "door.py")) is not None
+    assert registry.add_file(write_module(DOOR, "door.py"), "builtin") is not None
     door = devices.update(devices.add("input", "door").id, enabled=True)
     probe = devices.update(devices.add("input", "probe").id, enabled=True)
     relay = devices.add("output", "relay")

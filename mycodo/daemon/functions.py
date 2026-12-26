@@ -19,13 +19,14 @@ from collections.abc import Callable, Coroutine, Mapping
 from datetime import UTC, datetime
 from typing import Any, TypeVar
 
+from mycodo.daemon.calling import TookTooLong
 from mycodo.daemon.clock import Clock
 from mycodo.daemon.context import DeviceContext
 from mycodo.daemon.outputs import OFF, ON, check_duration
-from mycodo.daemon.runner import SETUP_TIMEOUT, STOP_TIMEOUT, Runner, Status, TookTooLong
+from mycodo.daemon.runner import SETUP_TIMEOUT, STOP_TIMEOUT, Runner, Status
 from mycodo.daemon.sharing import Sharing
 from mycodo.measurements import Point
-from mycodo.module import Answer, Change, Function, ModuleError
+from mycodo.module import Answer, Change, ModuleError
 from mycodo.registry import InvalidOptions, LoadedModule
 from mycodo.registry import options as option_tools
 from mycodo.services import DeviceInfo
@@ -293,7 +294,7 @@ class FunctionRunner(Runner):
         self._outputs, self._clock = outputs, clock
         self._run_timeout = run_timeout if run_timeout is not None else RUN_TIMEOUT
         self._by_changes = bool(module.declaration.get("on_change", False))
-        self._takes_changes = module.cls.changed is not Function.changed  # type: ignore[attr-defined]
+        self._takes_changes = "changed" in module.methods
         self._clock_option = module.declaration.get("clock")
         # What it's run for: a period, a time it asked for, or changes that wait
         self._due: float | None = None
@@ -501,8 +502,8 @@ class FunctionRunner(Runner):
                 continue
             if self.stuck:
                 # Its last run took too long and goes on: nothing else of it is called until it returns
-                assert self._thread is not None
-                await asyncio.wait({self._thread})
+                assert self._calls.running is not None
+                await asyncio.wait({self._calls.running})
                 continue
             await self._until_its_time()
             if self._needs_the_clock():
@@ -571,17 +572,11 @@ class FunctionRunner(Runner):
         context.waits = self._outputs.late = ""
         self._outputs.forget()
 
-        def run(instance: Function) -> None:
-            while given and not context.stopping:
-                instance.changed(given.popleft())
-            if not context.stopping:
-                instance.run()
-
         try:
-            instance = await self._set_up()
+            await self._set_up()
             if self._stopped:
                 return
-            await self._call(run, self._run_timeout, instance)
+            await self._calls.run(given, self._run_timeout)
         except TookTooLong as error:
             self._outputs.late = LATE_TEXT
             self._try_again(error, began, at_once=True)

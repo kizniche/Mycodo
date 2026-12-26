@@ -118,7 +118,7 @@ class Opener(Input):
 @pytest.fixture
 def valves(registry, write_module):
     """The Valves module's class, as the daemon will run it."""
-    loaded = registry.add_file(write_module(VALVES, "valves.py"))
+    loaded = registry.add_file(write_module(VALVES, "valves.py"), "builtin")
     assert registry.problems == {}
     return loaded.cls
 
@@ -499,7 +499,7 @@ async def test_a_new_name_or_limit_is_taken_up_without_switching(daemon, devices
 
 
 async def test_another_device_switches_a_channel(daemon, devices, registry, write_module, valves):
-    registry.add_file(write_module(OPENER, "opener.py"))
+    registry.add_file(write_module(OPENER, "opener.py"), "builtin")
     assert registry.problems == {}
     tank = add(devices)
     opener = devices.add("input", "opener", name="Level switch", options={"valve": {"channel": tank.channels[1].id}})
@@ -1064,7 +1064,7 @@ async def test_stopping_an_output_ends_the_tries_to_switch_it_off(daemon, device
 async def test_a_slow_channel_doesnt_hold_up_another_where_the_module_can_do_both(
     daemon, devices, registry, write_module
 ):
-    plugs = registry.add_file(write_module(PLUGS, "plugs.py")).cls
+    plugs = registry.add_file(write_module(PLUGS, "plugs.py"), "builtin").cls
     device = devices.update(devices.add("output", "plugs").id, enabled=True)
     await daemon.start()
     await running(daemon, device)

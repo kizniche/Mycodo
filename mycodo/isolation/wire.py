@@ -200,8 +200,9 @@ def error_of_a_module(sent: Any) -> Exception:
     """What a call of a module raises in the daemon: its own words for the user, or the mistake in it."""
     if not isinstance(sent, Mapping):
         return WireError("An error that can't be read")
-    cls, text = _ERRORS.get(str(sent.get("as", ""))), str(sent.get("text", ""))
+    # As long as they are when they're sent, whatever was
+    cls, text = _ERRORS.get(str(sent.get("as", ""))), str(sent.get("text", ""))[:SAID_MOST]
     if cls is not None and issubclass(cls, ModuleError):
         # Not the class itself: what tells them apart is the module's own business
         return ModuleError(text)
-    return ModuleFault(f"{sent.get('name', 'Error')}: {text}", str(sent.get("trace", "")))
+    return ModuleFault(f"{str(sent.get('name', 'Error'))[:100]}: {text}", str(sent.get("trace", ""))[-TRACE_MOST:])

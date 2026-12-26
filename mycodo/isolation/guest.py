@@ -399,11 +399,15 @@ class GuestBus:
 
     def __init__(self, guest: Guest) -> None:
         self._guest = guest
+        # For the module's own threads, which take turns on a bus one of them holds. Other devices' are the
+        # daemon's to keep apart.
+        self._turns: dict[int, threading.RLock] = {}
 
     def i2c(self, option: Any = None) -> "GuestI2C":
         if option is not None:
             option = {name: getattr(option, name, None) for name in ("bus", "address", "path")}
-        return GuestI2C(self._guest, *self._guest.ask("bus.i2c", option))
+        number, bus, address = self._guest.ask("bus.i2c", option)
+        return GuestI2C(self._guest, self._turns.setdefault(bus, threading.RLock()), number, bus, address)
 
     def output_pin(self, option: Any = None, active_low: bool = False, on: bool | None = None) -> "GuestOutputPin":
         return GuestOutputPin(self._guest, *self._guest.ask("bus.output_pin", option, active_low, on))
@@ -424,8 +428,8 @@ class GuestBus:
 
 
 class GuestI2C:
-    def __init__(self, guest: Guest, number: int, bus: int, address: int) -> None:
-        self._guest, self._number, self.bus, self.address = guest, number, bus, address
+    def __init__(self, guest: Guest, turn: threading.RLock, number: int, bus: int, address: int) -> None:
+        self._guest, self._turn, self._number, self.bus, self.address = guest, turn, number, bus, address
 
     def write(self, data: Bytes) -> None:
         self._transfer(bytes(data), 0)
@@ -444,15 +448,17 @@ class GuestI2C:
 
     @contextlib.contextmanager
     def held(self) -> Iterator[None]:
-        self._guest.ask("i2c.hold", self._number)
-        try:
-            yield
-        finally:
-            self._guest.ask("i2c.let_go", self._number)
+        with self._turn:
+            self._guest.ask("i2c.hold", self._number)
+            try:
+                yield
+            finally:
+                self._guest.ask("i2c.let_go", self._number)
 
     def _transfer(self, write: bytes, read: int) -> bytes:
         # The bus with the answer: an adapter can have another number since the last time
-        answer, self.bus = self._guest.ask("i2c.transfer", self._number, write, read)
+        with self._turn:
+            answer, self.bus = self._guest.ask("i2c.transfer", self._number, write, read)
         return bytes(answer)
 
 

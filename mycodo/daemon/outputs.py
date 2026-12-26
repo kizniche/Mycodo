@@ -17,7 +17,6 @@ Channels that are never on together are the daemon's to check: it knows every de
 
 import asyncio
 import contextlib
-import inspect
 import logging
 import math
 from collections.abc import Awaitable, Callable, Mapping
@@ -39,7 +38,7 @@ from mycodo.daemon.runner import (
     reason,
 )
 from mycodo.daemon.turns import Turns
-from mycodo.module import ModuleError, Output
+from mycodo.module import ModuleError
 from mycodo.registry import LoadedModule
 from mycodo.services import DeviceInfo
 from mycodo.services.devices import LIMIT_MAX, STATE_MEASUREMENTS, channel_label
@@ -267,12 +266,9 @@ class OutputRunner(Runner):
         # Switches under way, each until it's done
         self._under_way: set[asyncio.Task[ChannelState]] = set()
         # Whether the module can say what the hardware is at
-        switches, reads = getattr(module.cls, "set", None), getattr(module.cls, "get", None)
-        self._reads = reads is not Output.get
+        self._reads = "get" in module.methods
         # Several channels are switched at the same time only by a module that can: an async def one
-        self._turns = Turns(
-            inspect.iscoroutinefunction(switches) and (not self._reads or inspect.iscoroutinefunction(reads))
-        )
+        self._turns = Turns(self._calls.is_async("set") and (not self._reads or self._calls.is_async("get")))
         self.channels: dict[int, ChannelState] = {}
         self._describe(self.device)
 
@@ -511,7 +507,7 @@ class OutputRunner(Runner):
     def _must_run(self) -> None:
         if self._stopped or self._closing:
             raise NotRunning(f"{self.device.name} is stopping")
-        if not self._ready or self._instance is None:
+        if not self._ready:
             why = f": {self.status.message}" if self.status.message else ""
             raise NotRunning(f"{self.device.name} isn't running{why}")
 
@@ -614,7 +610,7 @@ class OutputRunner(Runner):
                     was.hold, was.hold_by = None, ""
                 saving = self._context.state.save(key, None, gone=True)
             else:
-                if not self._ready or self._instance is None:
+                if not self._ready:
                     raise ModuleError(f"{self.device.name} isn't running")
                 on = hold == ON
                 before, channel.hold, channel.hold_by = (channel.hold, channel.hold_by), None, ""
@@ -945,20 +941,17 @@ class OutputRunner(Runner):
             self._set(ERROR, f"{_in_log(late)}{_overdue(late)}: {late.problem}")
 
     async def _set_module(self, channel: ChannelState, on: bool, amount: float | None, duration: float | None) -> None:
-        instance = self._instance
-        assert isinstance(instance, Output)
-        await self._call(instance.set, SWITCH_TIMEOUT, channel.number, ON if on else OFF, amount, duration)
+        await self._calls.call("set", SWITCH_TIMEOUT, channel.number, ON if on else OFF, amount, duration)
 
     async def _look(self, channel: ChannelState, just_set: bool = False, again: bool = False) -> None:
         """Ask the module what the hardware is at, where it can say.
 
         :param again: for an off that's tried again: what's wrong was said the first time
         """
-        instance = self._instance
-        if not self._reads or not isinstance(instance, Output) or not self._ready:
+        if not self._reads or not self._ready:
             return
         try:
-            said = await self._call(instance.get, SWITCH_TIMEOUT, channel.number)
+            said = await self._calls.call("get", SWITCH_TIMEOUT, channel.number)
         except Exception as error:
             if just_set:
                 self._context.log.warning("%scouldn't be asked what it's at: %s", _in_log(channel), reason(error))

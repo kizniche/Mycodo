@@ -1,11 +1,11 @@
 """The service that runs the code Mycodo didn't bring: its two systemd units (see mycodo.isolation.host)."""
 
 from mycodo.admin.system import CACHE, CURRENT, DATA, ETC, RUN, USER
+from mycodo.isolation.service import SOCKET as MODULES_SOCKET
 
 MODULES_UNIT, MODULES_SOCKET_UNIT = "mycodo-modules.service", "mycodo-modules.socket"
 # Its user, which can't read or change anything of Mycodo's
 MODULES_USER = "mycodo-modules"
-MODULES_SOCKET = "/run/mycodo-modules.sock"
 # Changing users, ending their processes and giving folders away. Each copy gives all of them up first.
 RIGHTS = "CAP_SETUID CAP_SETGID CAP_KILL CAP_CHOWN"
 
