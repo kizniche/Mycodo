@@ -14,7 +14,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
-from fastapi import FastAPI, Query, Request
+from fastapi import Depends, FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse as _JSONResponse
 from fastapi.responses import Response
@@ -38,7 +38,7 @@ from mycodo.services import (
     UserInfo,
     UserService,
 )
-from mycodo.text import json_bytes
+from mycodo.text import all_sound, json_bytes
 from mycodo.web.ages import age_of, is_old
 from mycodo.web.daemon import DaemonClient, DaemonDown, DaemonRefused
 
@@ -60,6 +60,20 @@ class ApiError(Exception):
     def __init__(self, status: int, error: str, **more: Any) -> None:
         super().__init__(error)
         self.status, self.error, self.more = status, error, more
+
+
+async def _sound_body(request: Request) -> None:
+    """Refuse what has half a character in a text (see ``mycodo.text``): it would be stored, and whatever writes
+    it out later would fail as a whole."""
+    if request.method not in ("POST", "PUT", "PATCH"):
+        return
+    try:
+        sent = await request.json()
+    except ValueError:
+        # Said where it's read as what the address takes
+        return
+    if not all_sound(sent):
+        raise ApiError(400, "A text in what was sent has half a character (a lone surrogate): it can't be stored")
 
 
 class Taken(BaseModel):
@@ -350,6 +364,7 @@ def create_api(
         openapi_url="/openapi.json",
         responses=_PROBLEMS,
         default_response_class=JSONResponse,
+        dependencies=[Depends(_sound_body)],
     )
 
     @api.exception_handler(ApiError)

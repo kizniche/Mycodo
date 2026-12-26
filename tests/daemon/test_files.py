@@ -278,6 +278,7 @@ NOT_CHECKED = (
         (NOT_CHECKED + "MODULE['links'] = {'a': datetime.datetime.now()}", "plain data: a value of the kind datetime"),
         (NOT_CHECKED + "MODULE['links'] = {'a': b'bytes'}", "plain data: a value of the kind bytes"),
         (NOT_CHECKED + "MODULE['period'] = float('nan')", "isn't plain data: a number that isn't one"),
+        ("MODULE['period'] = 10**4000", "too large to be stored"),
         (NOT_CHECKED + "MODULE['links'] = {1: 'a'}", "isn't plain data: a name that isn't text"),
         (NOT_CHECKED + "MODULE['options'][0]['default'] = datetime.timedelta(1)", "isn't plain data"),
     ],
@@ -315,6 +316,31 @@ async def test_what_cant_be_kept_stops_no_device(begin, write, monkeypatch, capl
     await were_read(daemon)
     await measures(daemon, device)
     assert "couldn't be kept" in caplog.text
+
+
+async def test_what_goes_wrong_with_one_file_leaves_none_unread(begin, write, monkeypatch, caplog):
+    """Something nobody expected, while one file is taken: the others are read all the same."""
+    for name in ("a_first", "mine", "z_last"):
+        write(name)
+    daemon = await begin()
+    await were_read(daemon)
+    device = await activated(daemon)
+    for name in ("a_first", "mine", "z_last"):
+        write(name, top="# another")
+    add, failed = files.UserFiles._add, []
+
+    def fails_once(self, where, read):
+        if where.endswith("a_first.py") and not failed:
+            failed.append(where)
+            raise RuntimeError("nobody expected this")
+        return add(self, where, read)
+
+    monkeypatch.setattr(files.UserFiles, "_add", fails_once)
+    daemon = await begin()
+    await were_read(daemon)
+    await measures(daemon, device)
+    assert failed and "RuntimeError: nobody expected this" in is_wrong(daemon, "a_first.py")
+    assert daemon.registry.find("input", "z_last") is not None and not daemon.files.unread
 
 
 async def test_the_pages_dont_wait_for_a_file_that_hangs(begin, write, monkeypatch, tmp_path):

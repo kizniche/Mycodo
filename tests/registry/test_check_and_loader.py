@@ -65,6 +65,12 @@ def test_a_complete_declaration_has_no_problems(declaration):
         (INPUT, {"options_version": 0}, "options_version", "1 or more"),
         (INPUT, {"requires_api": [2, 3]}, "requires_api", "this Mycodo has API version 1"),
         (INPUT, {"period": 0}, "period", "above 0"),
+        (INPUT, {"period": 1e300}, "period", "10 years at most"),
+        # More than can be stored, wherever it is
+        (INPUT, {"period": 10**4000}, "MODULE", "too large to be stored"),
+        (INPUT, {"options_version": 10**30}, "MODULE", "too large to be stored"),
+        (INPUT, {"measurements": [{"channel": -(10**30), "kind": "temperature", "unit": "celsius"}]}, "MODULE", "large"),
+        (INPUT, {"options": [{"id": "a", "type": "integer", "label": "A", "max": 2**63}]}, "MODULE", "too large"),
         (INPUT, {"listens": "yes"}, "listens", "True or False"),
         (INPUT, {"measurements": []}, "measurements", "lists what the module records"),
         (INPUT, {"measurements": [{"channel": 0, "kind": "temperature", "unit": "C"}]}, "measurements[0]", "Unknown unit 'C'"),
@@ -364,3 +370,8 @@ def test_a_module_says_which_methods_it_has(write_module):
     )
     module = load_file(write_module(SENSOR + "\n" + methods), units)
     assert module.methods == {"setup": True, "measure": False, "validate": False}
+
+
+def test_the_largest_whole_number_that_can_be_stored_is_taken():
+    option = {"id": "a", "type": "integer", "label": "A", "max": 2**63 - 1, "min": -(2**63) + 1}
+    assert check_declaration(copy.deepcopy(INPUT) | {"options": [option]}, units) == []

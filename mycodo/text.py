@@ -6,6 +6,7 @@ a request can have one, by mistake or on purpose.
 """
 
 import json
+from collections.abc import Mapping
 from typing import Any
 
 
@@ -23,6 +24,21 @@ def is_sound(text: str) -> bool:
 def sound(text: str) -> str:
     """The text with a question mark for each half of a character."""
     return text if is_sound(text) else text.encode("utf-8", "replace").decode("utf-8")
+
+
+def all_sound(data: Any) -> bool:
+    """Whether every text in data (dicts, lists and what's in them) can be written as UTF-8, names included."""
+    waiting = [data]
+    while waiting:
+        value = waiting.pop()
+        if isinstance(value, str):
+            if not is_sound(value):
+                return False
+        elif isinstance(value, Mapping):
+            waiting += [*value, *value.values()]
+        elif isinstance(value, list | tuple):
+            waiting += value
+    return True
 
 
 def json_bytes(content: Any) -> bytes:

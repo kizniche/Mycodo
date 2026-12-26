@@ -192,8 +192,16 @@ class UserFiles:
                 logger.exception("The devices of %s couldn't be started", module.name)
 
         async def take(file: File, read: dict[str, Any]) -> None:
-            # Its models are built in a thread: a long list of options takes a while on a small computer
-            module = await asyncio.to_thread(self._add, file.where, read)
+            module = None
+            try:
+                # Its models are built in a thread: a long list of options takes a while on a small computer
+                module = await asyncio.to_thread(self._add, file.where, read)
+            except Exception as error:
+                # Never expected. Whatever it is, it's this file's problem, and the next one is read all the same.
+                logger.exception("What was read of %s couldn't be taken", file.where)
+                problem = Problem("file", sound(f"It can't be used: {type(error).__name__}: {error}"))
+                self._registry.problems[file.where] = [problem]
+                self._read[file.where] = _wrong([problem])
             self.unread.remove(file)
             self._wake()
             if module is not None and added is not None:
@@ -208,13 +216,15 @@ class UserFiles:
 
         reading = [asyncio.create_task(one(file), name=f"read-{file.path.name}") for file in files]
         try:
-            late = []
-            for task in reading if in_order else asyncio.as_completed(reading):
-                file, read = await task
-                if read is None:
-                    late.append(file)
-                else:
-                    await take(file, read)
+            try:
+                for task in reading if in_order else asyncio.as_completed(reading):
+                    file, read = await task
+                    if read is not None:
+                        await take(file, read)
+            except Exception:
+                logger.exception("Reading the users' module files together failed: each is read alone now")
+            # Those that didn't make it, and those that weren't got to whatever the reason
+            late = [file for file in files if file in self.unread]
             if files:
                 # Now, and not after the late ones: the pages don't wait minutes for a file that hangs
                 await keep()

@@ -8,7 +8,7 @@ from typing import Any
 from mycodo.module.base import API_VERSION
 from mycodo.module.loading import Problem
 from mycodo.registry.options import InvalidOptions, build_model, check_options, validate
-from mycodo.text import is_sound
+from mycodo.text import all_sound
 from mycodo.units import UnitError, Units
 
 KINDS = ("input", "output", "function", "action")
@@ -35,6 +35,10 @@ _BY_KIND = {
 # A declaration is read by the daemon and the web server, also a user's: how deep it can go, how many
 # values it can have, and how much text
 DEEPEST, VALUES_MOST, TEXT_MOST = 20, 5000, 256 * 1024
+# The largest whole number anywhere in it: what the database holds
+WHOLE_MOST = 2**63 - 1
+# Seconds between two runs at most: times that far ahead can still be worked out
+PERIOD_MAX = 10 * 366 * 86400.0
 
 
 def _too_much(declaration: Any) -> str:
@@ -59,19 +63,19 @@ def _too_much(declaration: Any) -> str:
     return ""
 
 
-def _sound(declaration: Any) -> bool:
-    """Whether every text in a declaration can be shown. Its depth and size were looked at before."""
+def _too_large(declaration: Any) -> bool:
+    """Whether a whole number in a declaration is more than can be stored. Its depth and size were looked at."""
     waiting = [declaration]
     while waiting:
         value = waiting.pop()
-        if isinstance(value, str):
-            if not is_sound(value):
-                return False
+        if isinstance(value, int):
+            if abs(value) > WHOLE_MOST:
+                return True
         elif isinstance(value, Mapping):
             waiting += [*value, *value.values()]
         elif isinstance(value, list | tuple):
             waiting += value
-    return True
+    return False
 
 
 def check_declaration(declaration: Any, units: Units) -> list[Problem]:
@@ -80,9 +84,12 @@ def check_declaration(declaration: Any, units: Units) -> list[Problem]:
         return [Problem("MODULE", "MODULE is a dict: MODULE = {'kind': 'input', 'id': ..., 'name': ...}")]
     if too_much := _too_much(declaration):
         return [Problem("MODULE", too_much)]
-    if not _sound(declaration):
+    if not all_sound(declaration):
         # Not said with the text itself: that couldn't be shown either
         return [Problem("MODULE", "A text in it has half a character (a lone surrogate), which can't be shown")]
+    if _too_large(declaration):
+        # Not said with the number itself: that can be thousands of digits
+        return [Problem("MODULE", "A whole number in it is too large to be stored: 64 bits is the most")]
     kind = declaration.get("kind")
     if kind not in KINDS:
         return [Problem("kind", f"kind is one of {', '.join(KINDS)}, not {kind!r}")]
@@ -125,8 +132,10 @@ def check_declaration(declaration: Any, units: Units) -> list[Problem]:
     elif API_VERSION not in requires:
         problem("requires_api", f"The module is for API version {requires}; this Mycodo has API version {API_VERSION}")
     period = declaration.get("period")
-    if period is not None and (isinstance(period, bool) or not isinstance(period, int | float) or period <= 0):
-        problem("period", "period is a number of seconds above 0")
+    if period is not None and (
+        isinstance(period, bool) or not isinstance(period, int | float) or not 0 < period <= PERIOD_MAX
+    ):
+        problem("period", "period is a number of seconds above 0, and 10 years at most")
 
     for field in ("options", "channel_options"):
         if field in declaration:

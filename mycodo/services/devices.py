@@ -41,6 +41,7 @@ from mycodo.hardware.i2c import identity as bus_identity
 from mycodo.module import ModuleError
 from mycodo.registry import InvalidOptions, LoadedModule, Registry, UnknownModule
 from mycodo.registry import options as option_tools
+from mycodo.registry.check import PERIOD_MAX
 from mycodo.units import UnitError, Units
 
 
@@ -437,6 +438,8 @@ class DeviceService:
                     raise ServiceError("The period is a number of seconds above 0")
                 if period is not None and period < PERIOD_MIN:
                     raise ServiceError(f"The period is at least {PERIOD_MIN:g} seconds")
+                if period is not None and period > PERIOD_MAX:
+                    raise ServiceError("The period is 10 years at most")
                 device.period = period
             if not isinstance(start_offset, _Unset):
                 if start_offset is not None and not (math.isfinite(start_offset) and start_offset >= 0):
