@@ -407,6 +407,47 @@ async def test_a_file_that_changed_is_not_run_as_another(daemon, add):
     assert "nothing_like_it" in daemon.status_of(device.id).message
 
 
+async def test_one_that_declares_something_else_each_time_is_told_what(daemon, registry, write_module, add):
+    text = TRIED.replace('"tried"', '"differs"').replace('"name": "Tried"', '"name": f"Tried {time.time()}"')
+    registry.add_file(write_module(text, "differs.py"))
+    with pytest.raises(ModuleError, match="has to be the same each time its file is read, and isn't: name"):
+        await daemon.measure((await add("differs")).id)
+
+
+async def test_the_time_it_is_made_to_wait_is_not_its_calls(daemon, add, monkeypatch):
+    for name, value in (("QUESTIONS", 100), ("QUESTIONS_AT_ONCE", 10), ("WAITED_MOST", 2.0)):
+        monkeypatch.setattr(apart, name, value)
+    device = await add(measure="for _ in range(100): self.store({0: 212.0})\nsaid = {0: 212.0}")
+    await do(daemon, device, "")
+    daemon._runners[device.id]._measure_timeout = 0.5
+    began = time.monotonic()
+    assert await daemon.measure(device.id) == {0: 212.0} and time.monotonic() - began > 1
+    # One that never ends is ended all the same
+    without_end = await add(measure="while True: self.latest('x')")
+    await do(daemon, without_end, "")
+    daemon._runners[without_end.id]._measure_timeout = 0.5
+    with pytest.raises(ModuleError, match=r"0.5 seconds, without the 2 it was made to wait .*, so its process was en"):
+        await daemon.measure(without_end.id)
+
+
+async def test_one_whose_process_keeps_ending_is_started_later_each_time(daemon, add, monkeypatch):
+    monkeypatch.setattr(apart, "AGAIN_AFTER", 0.5)
+    ends = "self.state['n'] = self.state.get('n', 0) + 1\nsaid = {0: 212.0}\n"
+    ends += "threading.Timer(0.05, os._exit, [3]).start()"
+    device = await add(measure=ends, period=0.2)
+    context = daemon._runners[device.id]._context
+    await eventually(lambda: context.state.get("n") == 3)
+    began = time.monotonic()
+    await eventually(lambda: "3 times in a row: the next is started after 1 s" in daemon.status_of(device.id).message)
+    with pytest.raises(ModuleError, match="Its process ended 3 times in a row: the next is started in 1 s"):
+        await do(daemon, device, "")
+    await eventually(lambda: context.state["n"] == 4)
+    assert time.monotonic() - began > 0.9
+    # One that ran for long enough begins anew
+    monkeypatch.setattr(apart, "EARLY", 0)
+    await eventually(lambda: context.state["n"] >= 7)
+
+
 async def test_what_it_keeps_is_its_own(daemon, add, monkeypatch):
     monkeypatch.setattr(questions, "STATE_MOST", 1000)
     device = await add()
@@ -504,6 +545,42 @@ async def test_one_that_asks_without_end_is_slowed_down(daemon, add, monkeypatch
     await do(daemon, device, "print('The last')")
     assert 10 <= caplog.text.count("Tried: Line") < 30
     assert "lines of its log were left out: more than 5 a second" in caplog.text and "The last" in caplog.text
+    # What it says is wrong is a line too, and so is a value that can't be. The page has the last one.
+    await daemon.measure(device.id)
+    caplog.clear()
+    await do(daemon, device, "for one in range(60): self.problem(f'Wrong {one}'); self.store({0: 999, 1: 'x'})")
+    await eventually(lambda: "Wrong 59" in daemon.status_of(device.id).message)
+    assert len(caplog.records) < 30
+
+
+async def test_threads_that_wait_for_edges_leave_room_for_the_rest(daemon, add, monkeypatch):
+    monkeypatch.setattr(questions, "EDGES_MOST", 2)
+    device = await add(pin="GPIO17")
+    waits = (
+        "pin = self.bus.input_pin(edges=True)\n"
+        "for _ in range(2): threading.Thread(target=pin.edges, daemon=True).start()\ntime.sleep(0.5)\n"
+        "try: pin.edges()\nexcept ModuleError as error: said = str(error)"
+    )
+    assert await do(daemon, device, waits) == "2 threads of a module can wait for edges at the same time, not more"
+    assert await daemon.measure(device.id)
+
+
+async def test_a_pin_whose_call_returned_late_can_be_had_again(daemon, add, monkeypatch):
+    monkeypatch.setattr(questions, "FINISH_TIMEOUT", 0.1)
+    device = await add(pin="GPIO17")
+    await do(daemon, device, "")
+    asked = daemon._runners[device.id]._calls._guest._questions
+    returns, real = threading.Event(), asked._ask_a_pin
+    monkeypatch.setattr(asked, "_ask_a_pin", lambda *given: (returns.wait(10), real(*given))[1])
+    asked._with_pins["pin"] = asked._ask_a_pin
+    late = "threading.Timer(0.3, os._exit, [3]).start()\nself.bus.input_pin().read()"
+    with pytest.raises(ModuleError, match="ended by itself"):
+        await do(daemon, device, late)
+    with pytest.raises(ModuleError, match="hasn't returned yet"):
+        await do(daemon, device, "")
+    returns.set()
+    await eventually(lambda: not daemon._runners[device.id].stuck)
+    assert await do(daemon, device, "said = self.bus.input_pin().name") == "GPIO17"
 
 
 @pytest.mark.parametrize(

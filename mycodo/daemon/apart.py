@@ -13,6 +13,8 @@ import dataclasses
 import itertools
 import json
 import logging
+import math
+import time
 from collections import deque
 from collections.abc import Callable, Mapping
 from typing import Any
@@ -20,12 +22,14 @@ from typing import Any
 from mycodo.daemon.calling import BUSY, TookTooLong, seen
 from mycodo.daemon.context import OWN_KEYS, DeviceContext
 from mycodo.daemon.questions import AT_ONCE, Questions
+from mycodo.daemon.runner import in_words
 from mycodo.isolation import wire
 from mycodo.isolation.service import Modules, Process, ServiceError
 from mycodo.module import Change, ModuleError
 from mycodo.module.loading import ModuleLoadError, Problem, read_file
 from mycodo.registry import LoadedModule
 from mycodo.registry import options as option_tools
+from mycodo.registry.loader import digest
 from mycodo.services.devices import RUN_KEY
 
 # Seconds loading a module's file can take: what it imports at the top is loaded with it
@@ -36,16 +40,23 @@ CANCEL_TIMEOUT = 2.0
 SEND_TIMEOUT, WHY_TIMEOUT = 10.0, 2.0
 # Seconds in which what a process said before it ended is still read
 LAST_WORDS = 0.5
-# What one process can ask in a second, and at once after it was quiet: questions, and bytes of them
+# What one process can ask in a second, and at once after it was quiet: questions, and bytes of them.
+# A question takes about 0.9 ms of a Raspberry Pi 4's processor, so this is a fifth of one of its cores.
 QUESTIONS, QUESTIONS_AT_ONCE = 200.0, 1000.0
 BYTES, BYTES_AT_ONCE = 2_000_000.0, 8_000_000.0
-# A stored value counts as this many questions
-VALUE_COUNTS = 2
+# How many questions a stored value counts as besides its store(), and a save of the state (7 ms)
+VALUE_COUNTS, SAVE_COUNTS = 0.25, 7
+# Seconds a call gets at most for those its process was made to wait
+WAITED_MOST = 900.0
+# A process that ran for less than so many seconds ended early. The second in a row waits so long for
+# the next, and each after it twice as long, up to the most.
+EARLY, AGAIN_AFTER, AGAIN_MOST = 300.0, 5.0, 300.0
 # Lines a second in the log, and at once. More are left out.
 LINES, LINES_AT_ONCE = 100.0, 500.0
 # Bytes of a message that take long enough to read that it isn't done on the loop
 LONG = 16384
 CHANGED = "Its file has changed since Mycodo read it: restart Mycodo to use it as it is now"
+NOT_THE_SAME = "What it declares has to be the same each time its file is read, and isn't: {}"
 
 
 class Ended(ModuleError):
@@ -57,11 +68,11 @@ class Allowance:
 
     def __init__(self, a_second: float, at_once: float) -> None:
         self._a_second, self._most = a_second, at_once
-        self._left, self._at = at_once, asyncio.get_running_loop().time()
+        self._left, self._at = at_once, time.monotonic()
 
     def take(self, amount: float = 1.0) -> float:
         """Use some of it. Returns the seconds until that's made up for: 0 while there's some left."""
-        now = asyncio.get_running_loop().time()
+        now = time.monotonic()
         self._left = min(self._most, self._left + (now - self._at) * self._a_second) - amount
         self._at = now
         return max(0.0, -self._left / self._a_second)
@@ -92,6 +103,11 @@ class Guest:
         self._ending: asyncio.Task[None] | None = None
         self._asked, self._sent = Allowance(QUESTIONS, QUESTIONS_AT_ONCE), Allowance(BYTES, BYTES_AT_ONCE)
         self._lines, self._left_out = Allowance(LINES, LINES_AT_ONCE), 0
+        context.may_log = self._may_log
+        self.began = self._loop.time()
+        # Seconds it was made to wait for asking too much, and since when it's waiting now
+        self._waited = 0.0
+        self._waits_since: float | None = None
         # Told of each change a Function took
         self.on_change_taken: Callable[[], None] | None = None
         # Why it ended, once it has. And what it asked of the hardware that hasn't returned since.
@@ -101,6 +117,11 @@ class Guest:
     @property
     def over(self) -> bool:
         return self._ending is not None
+
+    @property
+    def waited(self) -> float:
+        """Seconds it was made to wait for asking too much."""
+        return self._waited + (self._loop.time() - self._waits_since if self._waits_since is not None else 0.0)
 
     async def open(self) -> None:
         self._reader, self._writer = await asyncio.open_unix_connection(sock=self._process.connection)
@@ -157,7 +178,9 @@ class Guest:
                 # One that asks too much is read more slowly, and waits by that
                 wait = max(self._asked.take(counts), self._sent.take(size))
                 if wait > 0:
+                    self._waits_since = self._loop.time()
                     await asyncio.sleep(wait)
+                    self._waited, self._waits_since = self.waited, None
         except (asyncio.IncompleteReadError, OSError):
             why = "Its process ended"
             with contextlib.suppress(TimeoutError):
@@ -197,8 +220,9 @@ class Guest:
         answering = self._loop.create_task(self._answer(number, what, given, message.get("on_a_loop") is True))
         self._answers.add(answering)
         answering.add_done_callback(self._answers.discard)
-        stored = given[0] if what == "store" and given else ()
-        return 1 + VALUE_COUNTS * (len(stored) if isinstance(stored, Mapping) else 0)
+        if what == "store" and given and isinstance(given[0], Mapping):
+            return 1 + VALUE_COUNTS * len(given[0])
+        return SAVE_COUNTS if what.startswith(("state.", "run_state.")) else 1
 
     async def _answer(self, number: int, what: str, given: list[Any], on_a_loop: bool) -> None:
         try:
@@ -217,17 +241,26 @@ class Guest:
                 self.on_change_taken()
         elif what == "log":
             level, text, trace = given
-            if not self._lines.has():
-                self._left_out += 1
-                return
-            log = self._context.log
-            if self._left_out:
-                log.warning("%d lines of its log were left out: more than %g a second", self._left_out, LINES)
-                self._left_out = 0
             known = max(logging.DEBUG, min(logging.CRITICAL, int(level)))
-            log.log(known, "%s%s", str(text)[: wire.SAID_MOST * 2], f"\n{trace[-wire.TRACE_MOST :]}" if trace else "")
+            if self._may_log():
+                self._context.log.log(
+                    known,
+                    "%s%s",
+                    str(text)[: wire.SAID_MOST * 2],
+                    f"\n{trace[-wire.TRACE_MOST :]}" if trace else "",
+                )
         else:
             raise wire.WireError("It said something that isn't known")
+
+    def _may_log(self) -> bool:
+        """Whether the log has room for one more line of what it says. What's left out is counted."""
+        if not self._lines.has():
+            self._left_out += 1
+            return False
+        if self._left_out:
+            left_out, self._left_out = self._left_out, 0
+            self._context.log.warning("%d lines of its log were left out: more than %g a second", left_out, LINES)
+        return True
 
     # Its end
 
@@ -261,6 +294,47 @@ class Guest:
         self.ended.set_result(why)
 
 
+class _Limit:
+    """The time a call has. What its process is made to wait meanwhile isn't counted, up to a point."""
+
+    def __init__(self, guest: Guest, method: str, seconds: float) -> None:
+        self._guest, self._method, self._seconds = guest, method, seconds
+        self._loop = asyncio.get_running_loop()
+        self._began, self._before = self._loop.time(), guest.waited
+        # What's said once it's over and its process was ended for it
+        self.why = ""
+
+    @property
+    def _waited(self) -> float:
+        return min(WAITED_MOST, self._guest.waited - self._before)
+
+    @property
+    def left(self) -> float:
+        """Seconds it has left, as it looks now. While its process waits, they don't get fewer."""
+        left = self._began + self._seconds + self._waited - self._loop.time()
+        return max(left, 0.05) if left > 0 else 0.0
+
+    def __str__(self) -> str:
+        waited = f", without the {self._waited:.0f} it was made to wait for asking too much" * (self._waited >= 1)
+        return f"{self._method} didn't finish in {self._seconds:g} seconds{waited}"
+
+    async def wait(self, answer: "asyncio.Future[Any]") -> bool:
+        """Wait for a call. False when it hasn't finished in its time."""
+        while not answer.done() and (left := self.left):
+            await asyncio.wait({answer}, timeout=left)
+        return answer.done()
+
+    def end_it(self, answer: "asyncio.Future[Any]") -> None:
+        """End the process when the call hasn't finished in its time, whether anybody waits for it or not."""
+        if answer.done() or self._guest.over:
+            return
+        if left := self.left:
+            self._loop.call_later(left, self.end_it, answer)
+        else:
+            self.why = f"{self}, so its process was ended"
+            self._guest.end(self.why)
+
+
 class Apart:
     """A device's module in a process of its own: a new one whenever the last one has ended."""
 
@@ -272,6 +346,8 @@ class Apart:
         self._guest: Guest | None = None
         # Calls somebody waits for, who's told when the process ends
         self._waited_for = 0
+        # Processes in a row that ended early, and when the next can be started
+        self._ends, self._again_at = 0, 0.0
 
     @property
     def stuck(self) -> bool:
@@ -284,6 +360,9 @@ class Apart:
     def is_async(self, method: str) -> bool:
         return self._module.methods.get(method, False)
 
+    def rest(self) -> float:
+        return 0.0 if self.is_there else max(0.0, self._again_at - asyncio.get_running_loop().time())
+
     async def begin(self) -> bool:
         if self.is_there:
             return False
@@ -291,6 +370,8 @@ class Apart:
             # Its end is under way
             await asyncio.shield(self._guest.end(""))
             self._guest = None
+        if (rest := self.rest()) > 0:
+            raise ModuleError(f"Its process ended {self._ends} times in a row: the next is started in {in_words(rest)}")
         if self.stuck:
             raise ModuleError("What its last process asked of the hardware hasn't returned yet")
         if self._module.path is None:
@@ -315,20 +396,25 @@ class Apart:
     async def _load(self, guest: Guest, text: str) -> None:
         declared, path = self._module.declaration, str(self._module.path)
         said = await self._answer_to(guest, {"do": "load", "text": text, "path": path}, "Loading its file")
-        if not isinstance(said, dict) or said.get("declaration") != json.loads(json.dumps(dict(declared))):
-            raise ModuleError(CHANGED)
+        found = said.get("declaration") if isinstance(said, dict) else None
+        known = json.loads(json.dumps(dict(declared)))
+        same_text = digest(text) == self._module.digest
+        if not isinstance(found, dict):
+            raise ModuleError("Its process sent no declaration")
+        if found != known:
+            other = ", ".join(sorted(key for key in found.keys() | known.keys() if found.get(key) != known.get(key)))
+            raise ModuleError(NOT_THE_SAME.format(other) if same_text else CHANGED)
         use = {"do": "use", "units": self._context.units.own(), "device": self._device()}
         said = await self._answer_to(guest, use, "Its __init__()")
         if not isinstance(said, dict) or said.get("methods") != dict(self._module.methods):
-            raise ModuleError(CHANGED)
+            raise ModuleError(NOT_THE_SAME.format("the methods of its class") if same_text else CHANGED)
 
     async def _answer_to(self, guest: Guest, message: Mapping[str, Any], what: str) -> Any:
+        limit = _Limit(guest, what, LOAD_TIMEOUT)
         _, answer = guest.ask(message)
-        try:
-            async with asyncio.timeout(LOAD_TIMEOUT):
-                return await answer
-        except TimeoutError:
-            raise ModuleError(f"{what} didn't finish in {LOAD_TIMEOUT:g} seconds") from None
+        if not await limit.wait(answer):
+            raise ModuleError(str(limit))
+        return answer.result()
 
     def _device(self) -> dict[str, Any]:
         """What the module knows of its device."""
@@ -375,38 +461,36 @@ class Apart:
         is_async = self.is_async(method)
         if self.stuck and not is_async:
             raise ModuleError(BUSY)
+        limit = _Limit(guest, f"{method}()", timeout if timeout is not None else math.inf)
         number, answer = guest.ask(message)
         if not is_async:
             self.running = answer
-        too_long = f"{method}() didn't finish in {timeout:g} seconds" if timeout is not None else ""
-        ended = f"{too_long}, so its process was ended"
-        if timeout is not None and not is_async:
-            # Also when nobody waits for it any more: it doesn't hold up the device for ever
-            its_time = asyncio.get_running_loop().call_later(timeout, self._its_time_is_over, guest, answer, ended)
-            answer.add_done_callback(lambda _: its_time.cancel())
+            if timeout is not None:
+                # Also when nobody waits for it any more: it doesn't hold up the device for ever
+                its_time = asyncio.get_running_loop().call_later(timeout, limit.end_it, answer)
+                answer.add_done_callback(lambda _: its_time.cancel())
         self._waited_for += 1
         try:
             if is_async:
-                return await self._async_call(guest, number, answer, timeout, too_long)
+                return await self._async_call(guest, number, answer, limit)
             await asyncio.wait({answer})
             return answer.result()
-        except Ended as error:
-            if str(error) == ended:
-                raise TookTooLong(ended) from None
+        except Ended:
+            if limit.why:
+                raise TookTooLong(limit.why) from None
             raise
         finally:
             self._waited_for -= 1
 
-    async def _async_call(
-        self, guest: Guest, number: int, answer: "asyncio.Future[Any]", timeout: float | None, too_long: str
-    ) -> Any:
+    async def _async_call(self, guest: Guest, number: int, answer: "asyncio.Future[Any]", limit: _Limit) -> Any:
         try:
-            done, _ = await asyncio.wait({answer}, timeout=timeout)
+            done = await limit.wait(answer)
         except asyncio.CancelledError:
             await self._cancel(guest, number, answer)
             raise
         if done:
             return answer.result()
+        too_long = str(limit)
         await self._cancel(guest, number, answer)
         if not answer.cancelled() and answer.exception() is None:
             # It finished instead of ending
@@ -420,13 +504,17 @@ class Apart:
         if not answer.done():
             await asyncio.shield(guest.end("A method of it went on after it was cancelled, so its process was ended"))
 
-    def _its_time_is_over(self, guest: Guest, answer: "asyncio.Future[Any]", why: str) -> None:
-        if not answer.done():
-            guest.end(why)
-
     def _it_ended(self, guest: Guest, why: str) -> None:
         if guest.left is not None:
             self.running = guest.left
+        if why:
+            # Not one that was ended to start over
+            now = asyncio.get_running_loop().time()
+            self._ends = self._ends + 1 if now - guest.began < EARLY else 1
+            if self._ends > 1:
+                rest = min(AGAIN_MOST, AGAIN_AFTER * 2.0 ** min(self._ends - 2, 20))
+                self._again_at = now + rest
+                why = f"{why} ({self._ends} times in a row: the next is started after {in_words(rest)})"
         if self._guest is guest and why and not self._waited_for and self.on_ended is not None:
             self.on_ended(why)
 

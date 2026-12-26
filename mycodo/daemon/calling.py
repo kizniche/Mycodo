@@ -42,6 +42,9 @@ class Calls(Protocol):
 
     def is_async(self, method: str) -> bool: ...
 
+    def rest(self) -> float:
+        """Seconds until there can be an instance again, after some that ended by themselves."""
+
     async def begin(self) -> bool:
         """See to it that there's an instance of the module. True when it's a new one, not set up yet."""
 
@@ -88,6 +91,9 @@ class Here:
 
     def is_async(self, method: str) -> bool:
         return inspect.iscoroutinefunction(getattr(self._module.cls, method))
+
+    def rest(self) -> float:
+        return 0.0
 
     async def begin(self) -> bool:
         if self.instance is not None:

@@ -28,6 +28,8 @@ from mycodo.services.devices import RUN_KEY
 
 # Questions of one module that are answered at the same time. One that waits for a pin's edges takes long.
 AT_ONCE = 32
+# Those of them that can wait for edges: the others stay free for all else it asks
+EDGES_MOST = 24
 # Seconds a bus can be held, before other devices have their turn
 HOLD_MOST = 5.0
 # Points of one history(), and characters of all that's in one device's saved state
@@ -58,7 +60,7 @@ class Questions:
         self._bus = ThreadPoolExecutor(max_workers=1, thread_name_prefix=f"{name}-bus")
         # What it does with the hardware now
         self._hardware: set[asyncio.Future[Any]] = set()
-        self._over = False
+        self._over, self._waiting_for_edges = False, 0
         self._pins: dict[int, InputPin | OutputPin | PwmPin] = {}
         self._devices: dict[int, Device] = {}
         self._number = 0
@@ -125,8 +127,8 @@ class Questions:
             async with self._history:
                 return await self._in(self._threads, self._points, given)
         if what in self._with_pins:
-            if on_a_loop and what == "pin" and given[1:2] == ["edges"] and given[2:] != [0]:
-                raise PinError(EDGES_ON_THE_LOOP)
+            if what == "pin" and given[1:2] == ["edges"] and given[2:] != [0]:
+                return await self._edges(given, on_a_loop)
             return await self._in(self._threads, self._with_pins[what], given, hardware=True)
         if what in self._on_the_bus:
             if on_a_loop:
@@ -136,6 +138,17 @@ class Questions:
         if name in ("state", "run_state") and do in ("save", "delete"):
             return await self._save(name, given[0], given[1] if do == "save" else None, on_a_loop)
         raise ModuleError(f"There's nothing called {what[:40]} to ask for")
+
+    async def _edges(self, given: list[Any], on_a_loop: bool) -> Any:
+        if on_a_loop:
+            raise PinError(EDGES_ON_THE_LOOP)
+        if self._waiting_for_edges >= EDGES_MOST:
+            raise PinError(f"{EDGES_MOST} threads of a module can wait for edges at the same time, not more")
+        self._waiting_for_edges += 1
+        try:
+            return await self._in(self._threads, self._ask_a_pin, given, hardware=True)
+        finally:
+            self._waiting_for_edges -= 1
 
     async def _in(
         self, threads: ThreadPoolExecutor, do: Callable[..., Any], given: list[Any], hardware: bool = False
@@ -162,9 +175,13 @@ class Questions:
         let_go.add_done_callback(self._hardware.discard)
         _, left = await asyncio.wait(set(self._hardware), timeout=FINISH_TIMEOUT)
         if left:
-            return asyncio.gather(*left, return_exceptions=True)
+            return self._loop.create_task(self._finish_late(left))
         self._context.bus.close()
         return None
+
+    async def _finish_late(self, left: "set[asyncio.Future[Any]]") -> None:
+        await asyncio.wait(left)
+        self._context.bus.close()
 
     # What it keeps, and asks of the store
 

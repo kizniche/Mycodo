@@ -467,6 +467,8 @@ class DeviceContext:
         )
         # Whether the module's process has ended, for one that has its own: a wait for a pin's edges ends then
         self.halted = False
+        # Whether the log has room for one more line of what the module says
+        self.may_log: Callable[[], bool] = lambda: True
         self._writer = writer
         self._store = store
         self._stop = threading.Event()
@@ -610,7 +612,8 @@ class DeviceContext:
                 if not math.isfinite(converted):
                     raise ValueError(f"{value!r} isn't a number")
             except (ValueError, TypeError, ArithmeticError, ExpressionError, UnitError) as error:
-                self.log.warning("Channel %s: the value %.200r wasn't stored: %.200s", number, value, error)
+                if self.may_log():
+                    self.log.warning("Channel %s: the value %.200r wasn't stored: %.200s", number, value, error)
                 continue
             points.append(Point(measurement.id, time, converted))
         if points and self._on_the_loop():

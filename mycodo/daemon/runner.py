@@ -318,7 +318,8 @@ class Runner:
             return
         if message and message != self._said:
             self.status.errors += 1
-            self._context.log.warning("%s", message)
+            if self._context.may_log():
+                self._context.log.warning("%s", message)
         self._said = message
         if self.status.state in (RUNNING, ERROR):
             self._running()
@@ -330,7 +331,8 @@ class Runner:
         for channel, wrong in said.items():
             if wrong:
                 self.status.errors += 1
-                self._context.log.warning("%s", wrong)
+                if self._context.may_log():
+                    self._context.log.warning("%s", wrong)
                 self._impossible[channel] = wrong
             else:
                 self._impossible.pop(channel, None)
@@ -435,6 +437,9 @@ class InputRunner(Runner):
                 if self._worked.is_set():
                     due = loop.time() + self._period
             await asyncio.sleep(max(0.0, due - loop.time()))
+            if (rest := self._calls.rest()) > 0:
+                due += self._period * math.ceil(rest / self._period)
+                continue
             async with self._lock:
                 if self._stopped:
                     return
@@ -503,7 +508,7 @@ class InputRunner(Runner):
                 self._failed(error)
                 # From the beginning next time: what setup() opened may be what failed
                 await self._tear_down()
-            await asyncio.sleep(self._retry_interval)
+            await asyncio.sleep(max(self._retry_interval, self._calls.rest()))
 
 
 def _number(value: Any) -> float | None:

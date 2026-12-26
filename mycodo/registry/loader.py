@@ -1,7 +1,8 @@
 """Loading a module: checking what it declares, and pairing its declaration with its class."""
 
+import hashlib
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from types import MappingProxyType, ModuleType
 from typing import Any
@@ -27,6 +28,7 @@ from mycodo.units import Units
 __all__ = [
     "LoadedModule",
     "ModuleLoadError",
+    "digest",
     "from_namespace",
     "load_entry_point",
     "load_file",
@@ -51,6 +53,8 @@ class LoadedModule:
     path: Path | None
     # The methods it has of its own, each with whether it's an async def
     methods: Mapping[str, bool]
+    # Of the file's text as it was read
+    digest: str = ""
 
     @property
     def name(self) -> str:
@@ -85,7 +89,12 @@ def load_file(path: Path, units: Units, source: str = "custom") -> LoadedModule:
 
 def load_text(text: str, path: Path, units: Units, source: str = "custom") -> LoadedModule:
     """Run a module file's text here, and check what it declares."""
-    return from_namespace(run_text(text, path), units, source, str(path), path)
+    return replace(from_namespace(run_text(text, path), units, source, str(path), path), digest=digest(text))
+
+
+def digest(text: str) -> str:
+    """What tells one text of a file from another."""
+    return hashlib.sha256(text.encode()).hexdigest()
 
 
 def load_entry_point(value: str, units: Units) -> LoadedModule:
