@@ -69,8 +69,11 @@ class Watch:
     # since its last count for it to be past its limit, and every ``seldom`` seconds anyway.
     folders: float = 10.0
     seldom: float = 300.0
-    # Seconds a count can take
+    # Seconds a count can take, and the one before a device starts: nothing of it runs then, and a folder
+    # with many small files takes long to go through on a slow card that many devices are read from at once.
+    # Less than the daemon waits for an answer.
     most: float = 10.0
+    before: float = 25.0
     # Bytes of the disk that are kept free for Mycodo and its measurements, and the number of files it can
     # still take. With less, every folder is counted at each look (less often once no device is found
     # writing), and of the devices that write this many bytes a second or more, the one that writes most is
@@ -127,6 +130,8 @@ class Copy:
     # A count is under way, and how many in a row gave nothing
     counting: bool = False
     uncounted: int = 0
+    # One of its processes couldn't be looked at when it was last counted: what that has open isn't counted
+    hidden: bool = False
 
     @property
     def name(self) -> str:
@@ -319,6 +324,9 @@ class Host:
         # Whether the disk was nearly full at the last look, at how many of the folders' turns in a row no
         # device was found writing, and whether one was since the last
         self._nearly_full, self._quiet, self._wrote = False, 0, False
+        # The room a nearly full disk had a moment ago and when, and whether it has been losing room since
+        self._room_then: tuple[Room, float] | None = None
+        self._filling = False
         # The orders that wait for that
         self._later: dict[str, deque[Callable[[], None]]] = {}
         # Copies whose process has ended, until all it started has too
@@ -647,7 +655,11 @@ class Host:
         folders = now >= self._folders_at or (nearly_full and not self._nearly_full)
         wait = watch.folders
         if nearly_full and free is not None:
+            filling = self._is_filling(free, now)
             if self._end_the_one_that_writes_most(devices, free):
+                self._wrote = True
+            elif filling and self._quiet >= 2 and self._end_one_that_hides(devices, free):
+                # The next of them has as long again
                 self._wrote = True
             if folders:
                 # Every look while one is found writing. Less and less often while none is: then something
@@ -656,7 +668,7 @@ class Host:
                 self._wrote = False
                 wait = min(watch.every * 2**self._quiet, 3 * watch.folders)
         else:
-            self._quiet, self._wrote = 0, False
+            self._quiet, self._wrote, self._room_then, self._filling = 0, False, None, False
         self._nearly_full = nearly_full
         if folders:
             self._folders_at = now + wait - watch.every / 2
@@ -666,14 +678,14 @@ class Host:
             if copy.uncounted:
                 # A count that gave nothing is made again at once: the next that doesn't is the device's end
                 folder = True
-            elif nearly_full:
-                # One that has just started doesn't wait for its turn: how fast it writes takes two counts
-                folder = folders or copy.counts < 2
             elif copy.allowed is not None:
                 # It's there to remove. Looked at often, and less often while it doesn't write.
                 folder = now - copy.counted_at >= min(watch.every * 2**copy.quiet, watch.folders) - watch.every / 2
             else:
-                folder = folders and self._could_be_past(copy, now, free)
+                folder = folders and (nearly_full or self._could_be_past(copy, now, free))
+            if nearly_full and copy.counts < 2:
+                # One that has just started doesn't wait for its turn: how fast it writes takes two counts
+                folder = True
             if folder or self._share_could_be_past(copy, now, used):
                 self._count_running(copy, folder, free, used)
 
@@ -697,6 +709,43 @@ class Host:
         lost = max(copy.free_then.bytes - free.bytes, (copy.free_then.files - free.files) * LEAST)
         return lost >= (copy.limits.folder - copy.folder_bytes) / 2
 
+    def _is_filling(self, free: Room, now: float) -> bool:
+        """Whether a disk that's nearly full is losing room as fast as a device that's ended for writing."""
+        watch = self._watch
+        if self._room_then is None:
+            self._room_then = (free, now)
+        then, at = self._room_then
+        if now - at >= watch.every / 2:
+            lost = max(then.bytes - free.bytes, (then.files - free.files) * LEAST)
+            self._filling = lost / (now - at) >= watch.writing
+            self._room_then = (free, now)
+        return self._filling
+
+    def _how_full(self, free: Room) -> str:
+        watch = self._watch
+        if free.bytes < watch.keep_free:
+            return f"{_mb(free.bytes)} are free, and {_mb(watch.keep_free)} are kept free for Mycodo"
+        return f"it can take {free.files} more files, and room for {watch.keep_files} is kept for Mycodo"
+
+    def _end_one_that_hides(self, devices: list[Copy], free: Room) -> bool:
+        """The disk is nearly full and getting fuller, and no device is seen writing. One with a process that
+        can't be looked at may be: what that has open isn't counted, and goes with it. Returns whether there
+        was one."""
+        hiding = [copy for copy in devices if copy.hidden]
+        if not hiding:
+            return False
+        first = min(hiding, key=lambda copy: copy.number)
+        if first.key is not None:
+            self._past.setdefault(first.key, Past()).disk = True
+        self._end_for(
+            first,
+            f"The disk is nearly full ({self._how_full(free)}) and getting fuller, and no module is seen "
+            "writing. One of this module's processes can't be looked at, so what it has open can't be counted, "
+            "and it was ended for that. A program does that to itself with prctl(PR_SET_DUMPABLE, 0), as "
+            "gpg-agent and ssh-agent do.",
+        )
+        return True
+
     def _end_the_one_that_writes_most(self, devices: list[Copy], free: Room) -> bool:
         """The disk is nearly full. Of the devices that are writing now, the one that writes most is ended. If
         it's something else that fills the disk, none is. Returns whether one was found writing."""
@@ -711,14 +760,10 @@ class Host:
             if most.key is not None:
                 # Started again, it's there to remove
                 self._past.setdefault(most.key, Past()).disk = True
-            if free.bytes < watch.keep_free:
-                room = f"{_mb(free.bytes)} are free, and {_mb(watch.keep_free)} are kept free for Mycodo"
-            else:
-                room = f"it can take {free.files} more files, and room for {watch.keep_files} is kept for Mycodo"
             self._end_for(
                 most,
-                f"The disk is nearly full: {room}. Of the users' modules this one was writing the most "
-                f"({_mb(most.grew)} in {most.grew_in:.0f} seconds), so it was ended.",
+                f"The disk is nearly full: {self._how_full(free)}. Of the users' modules this one was writing "
+                f"the most ({_mb(most.grew)} in {most.grew_in:.0f} seconds), so it was ended.",
             )
         for copy in devices:
             # Each count is looked at once
@@ -732,12 +777,14 @@ class Host:
         own: bool,
         processes: tuple[int, ...],
         then: Callable[[Found | None], None],
+        most: float | None = None,
     ) -> None:
         """Have a copy with a device's ID count what it has: the service can't look into its folders.
 
         :param own: whether its own folder is counted too, and not only what it has where everyone writes
         :param processes: the device's processes: what they have open that was deleted is on the disk too
         :param then: told what was found. None: nothing in time.
+        :param most: seconds it can take, when not ``Watch.most``
 
         Raises FenceError or OSError when no copy can be made."""
         self._number += 1
@@ -750,7 +797,8 @@ class Host:
             raise
         finally:
             os.close(tell)
-        counting = Counting(name, pid, handle, result, time.monotonic() + self._watch.most, then)
+        ends = time.monotonic() + (self._watch.most if most is None else most)
+        counting = Counting(name, pid, handle, result, ends, then)
         self._counting.append(counting)
         self._events.register(handle, selectors.EVENT_READ, lambda: self._counted(counting))
 
@@ -793,25 +841,24 @@ class Host:
         copy.counting = False
         if copy.ended_at or copy.told_to or copy.why:
             return
-        if found is None or found.hidden:
-            # Once can be a system that's busy, or a program that's over the next moment
+        if found is None:
+            # Once can be a system that's busy
             copy.uncounted += 1
-            if copy.uncounted < 2:
-                return
-            if found is None:
-                why = (
+            if copy.uncounted >= 2:
+                self._end_for(
+                    copy,
                     f"What it has written couldn't be counted in {self._watch.most:.0f} seconds, twice in a "
-                    "row, so it can't be kept to its limits: there may be too many files"
+                    "row, so it can't be kept to its limits: there may be too many files",
                 )
-            else:
-                why = (
-                    "One of its processes can't be looked at, twice in a row, so the files it has open can't "
-                    "be counted and it can't be kept to its limits. A program does that to itself with "
-                    "prctl(PR_SET_DUMPABLE, 0), as ssh-agent and gpg-agent do."
-                )
-            self._end_for(copy, why)
             return
         copy.uncounted = 0
+        if found.hidden and not copy.hidden:
+            # Programs that guard keys do that, and mean no harm. It isn't ended for it: what can be seen is
+            # counted, and what can't is gone when it ends, which it does first if the disk fills unseen.
+            logger.warning(
+                "One of the processes of %s can't be looked at, so what that has open isn't counted", copy.key
+            )
+        copy.hidden = found.hidden
         now = time.monotonic()
         copy.shared_bytes, copy.shared_at, copy.used_then = found.shared, now, used
         if found.folder is not None:
@@ -875,7 +922,7 @@ class Host:
                 lambda: self._not_started(key, number),
             )
 
-        self._count(uid, folder, True, (), counted)
+        self._count(uid, folder, True, (), counted, self._watch.before)
 
     def _begin_counted(
         self, number: int, key: str, uid: int, folder: Path, limits: Limits, found: Found | None
@@ -883,7 +930,7 @@ class Host:
         self._still_wanted(key, number)
         if found is None or found.folder is None:
             raise Refused(
-                f"What it has in {folder} couldn't be counted in {self._watch.most:.0f} seconds, so it isn't "
+                f"What it has in {folder} couldn't be counted in {self._watch.before:.0f} seconds, so it isn't "
                 "started: there may be too many files"
             )
         held, watch = found.folder, self._watch

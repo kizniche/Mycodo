@@ -50,8 +50,9 @@ class Unfenced(Fence):
         return sum(held(place) for place in places) + (int(others.read_text()) if others.exists() else 0)
 
     def free(self, folder):
-        # A disk of its own, which only the devices write to
-        return Room(ROOM - held(folder), ROOM)
+        # A disk of its own, which only the devices write to, and what a test says is written unseen
+        unseen = self.state / "written-unseen"
+        return Room(ROOM - held(folder) - (int(unseen.read_text() or 0) if unseen.exists() else 0), ROOM)
 
     def members(self, name):
         return (self.pids[name],)

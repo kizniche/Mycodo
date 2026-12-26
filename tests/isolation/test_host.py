@@ -2,10 +2,13 @@
 
 import json
 import os
+import platform
+import re
 import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 
 import pytest
@@ -358,7 +361,8 @@ def test_a_device_with_too_much_in_its_folder_is_ended_and_says_so(begin, tmp_pa
     other.do(WRITES.format("some", 500_000))
     guest.do("os.mkdir('inside')\n" + WRITES.format("inside/much", 3 * 2**20))
     why = service.why(guest)
-    assert "each counts as 4 KB at least), and 1.0 MB is the most" in why and why.startswith("It had 3.")
+    # Not how much: it can be counted while it's still writing
+    assert "each counts as 4 KB at least), and 1.0 MB is the most" in why and why.startswith("It had ")
     # What it wrote is the user's, and stays
     assert (tmp_path / "devices" / str(guest.uid) / "inside/much").stat().st_size == 3 * 2**20
     # Started again, it's there to remove what it doesn't need
@@ -387,7 +391,7 @@ def test_a_folders_limit_holds_however_often_the_device_is_started(begin, tmp_pa
     assert again.do("said = 1") == "1"
     again.do(WRITES.format("second", 3 * 2**20))
     why = service.why(again)
-    assert why.startswith("It had 6.") and "was started again to remove what it doesn't need, and wrote more" in why
+    assert "1.0 MB is the most. It was started again to remove what it doesn't need, and wrote more" in why
     for _ in range(3):
         with pytest.raises(RuntimeError, match=r"wrote more. So it isn't started until there's less in .*/devices/"):
             service.start(DEVICE, folder=2**20)
@@ -425,16 +429,50 @@ def test_a_file_thats_deleted_and_still_open_counts(begin):
         "kept.write(bytes(3 * 2**20))\nkept.flush()\nsaid = os.listdir('.')"
     )
     why = service.why(guest)
-    assert why.startswith("It had 3.") and "1.0 MB is the most" in why
+    assert why.startswith("It had ") and "1.0 MB is the most" in why
 
 
-def test_one_with_a_process_that_cant_be_looked_at_is_ended(begin):
+def test_one_with_a_process_that_cant_be_looked_at_isnt_ended_for_that(begin):
+    """Programs that guard keys make themselves so. What can be seen of the device is counted as ever."""
     if os.getuid() == 0:
         pytest.skip("root can look at every process")
     service = begin(**OFTEN, seldom=0.3)
-    guest = service.start(DEVICE)
+    guest = service.start(DEVICE, folder=2**20)
     guest.do("import ctypes\nctypes.CDLL(None).prctl(4, 0, 0, 0, 0)")
-    assert "One of its processes can't be looked at, twice in a row" in service.why(guest)
+    time.sleep(1.5)
+    assert guest.do("said = 1") == "1" and guest.number not in service.ended
+    guest.do(WRITES.format("much", 3 * 2**20))
+    assert "1.0 MB is the most" in service.why(guest)
+
+
+def test_one_with_a_process_that_cant_be_looked_at_goes_first_when_the_disk_fills_unseen(begin, tmp_path):
+    if os.getuid() == 0:
+        pytest.skip("root can look at every process")
+    service = begin(**OFTEN, keep_free=2 * 10**12)
+    hides, other = service.start(DEVICE), service.start(OTHER)
+    hides.do("import ctypes\nctypes.CDLL(None).prctl(4, 0, 0, 0, 0)")
+    # A disk that's nearly full and stays as it is ends nobody
+    time.sleep(2)
+    assert hides.do("said = 1") == "1" and hides.number not in service.ended
+    # One that goes on filling while no device is seen writing ends the one that could be writing unseen
+    over = threading.Event()
+
+    def fill():
+        unseen = 0
+        while not over.wait(0.05):
+            unseen += 2**20
+            (tmp_path / "written-unseen.new").write_text(str(unseen))
+            os.replace(tmp_path / "written-unseen.new", tmp_path / "written-unseen")
+
+    filling = threading.Thread(target=fill)
+    filling.start()
+    try:
+        why = service.why(hides)
+    finally:
+        over.set()
+        filling.join()
+    assert "getting fuller, and no module is seen writing" in why and "can't be looked at" in why
+    assert other.do("said = 1") == "1" and other.number not in service.ended
 
 
 def test_files_without_content_count_too(begin):
@@ -443,7 +481,8 @@ def test_files_without_content_count_too(begin):
     guest = service.start(DEVICE, folder=2**20)
     guest.do("for number in range(400):\n    open(f'empty-{number}', 'w').close()")
     why = service.why(guest)
-    assert why.startswith("It had 1.6 MB in its folder (in 400 files and folders; each counts as 4 KB at least)")
+    # More than 256 of them, at whichever moment it was counted
+    assert re.match(r"It had 1\.\d MB in its folder \(in \d{3} files and folders; each counts as 4 KB at least\)", why)
 
 
 def test_a_device_with_too_much_where_everyone_writes_is_ended_and_says_so(begin, tmp_path):
@@ -609,10 +648,16 @@ def test_whats_counted_of_what_processes_have_open(tmp_path):
         "kept = tempfile.TemporaryFile(dir=sys.argv[1])\nkept.write(bytes(2 * 2**20))\nkept.flush()\n"
         "named = open(os.path.join(sys.argv[1], 'named'))\nagain = os.dup(kept.fileno())\n"
         "if sys.argv[2] == 'hide':\n    import ctypes\n    ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)\n"
-        "print('ready', flush=True)\ntime.sleep(60)"
+        "print('ready', flush=True)\n"
+        # Its first thread ends and another goes on: by the kernel's call, as Python's own would end them all
+        "if sys.argv[2] == 'first thread gone':\n"
+        "    import ctypes, platform, threading\n"
+        "    threading.Thread(target=time.sleep, args=(60,)).start()\n"
+        "    ctypes.CDLL(None).syscall({'x86_64': 60, 'aarch64': 93}[platform.machine()], 0)\n"
+        "time.sleep(60)"
     )
     here = os.open(".", os.O_RDONLY)
-    seen, hidden = (
+    seen, hidden, headless = (
         # Without what the tests keep of what's printed, which is such a file too
         subprocess.Popen(
             [sys.executable, "-c", code, str(folder), how],
@@ -620,7 +665,7 @@ def test_whats_counted_of_what_processes_have_open(tmp_path):
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
         )
-        for how in ("show", "hide")
+        for how in ("show", "hide", "first thread gone")
     )
     try:
         assert seen.stdout.readline() == b"ready\n" and hidden.stdout.readline() == b"ready\n"
@@ -629,10 +674,20 @@ def test_whats_counted_of_what_processes_have_open(tmp_path):
         assert 3 * 2**20 <= found["folder"] < 3.1 * 2**20 and found["files"] == 2 and not found["hidden"]
         if os.getuid():
             assert fence.measure(folder, True, (everyone,), (hidden.pid,))["hidden"]
+        # One whose first thread has ended is looked at through another of its threads
+        if platform.machine() in ("x86_64", "aarch64"):
+            assert headless.stdout.readline() == b"ready\n"
+            for _ in range(50):
+                if not os.access(f"/proc/{headless.pid}/fd", os.R_OK):
+                    break
+                time.sleep(0.1)
+            assert headless.poll() is None and not os.access(f"/proc/{headless.pid}/fd", os.R_OK)
+            found = fence.measure(folder, True, (everyone,), (headless.pid,))
+            assert 3 * 2**20 <= found["folder"] < 3.1 * 2**20 and not found["hidden"]
     finally:
         os.fchdir(here)
         os.close(here)
-        for one in (seen, hidden):
+        for one in (seen, hidden, headless):
             one.kill()
             one.wait()
             one.stdout.close()

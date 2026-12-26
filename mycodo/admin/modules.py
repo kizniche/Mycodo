@@ -76,8 +76,11 @@ PrivateIPC=yes
 SystemCallFilter=~shmget semget msgget
 SystemCallErrorNumber=EPERM
 InaccessiblePaths=-{ETC} -{DATA} -{RUN} -{CACHE} -/var/backups/mycodo
-# Its own, in memory, and small: a module that writes there can't fill the system's disk
-TemporaryFileSystem=/tmp:size=32M,mode=1777 /var/tmp:size=32M,mode=1777 /dev/shm:size=32M,mode=1777
+# Its own, in memory, and small: a module that writes there can't fill the system's disk. The number of files
+# has a limit too: without one it's hundreds of thousands, whatever the size, and each takes memory that no
+# limit counts.
+TemporaryFileSystem=/tmp:size=32M,nr_inodes=8k,mode=1777 /var/tmp:size=32M,nr_inodes=8k,mode=1777
+TemporaryFileSystem=/dev/shm:size=32M,nr_inodes=8k,mode=1777
 """
 
 # The daemon connects to it, and only the daemon may

@@ -174,11 +174,26 @@ def test_a_file_thats_deleted_and_still_open_counts(service):
     assert why.startswith("It had 3.") and "1.0 MB is the most" in why
 
 
-def test_one_with_a_process_that_cant_be_looked_at_is_ended(service):
+def test_one_with_a_process_that_cant_be_looked_at_is_counted_by_what_can_be_seen(service):
+    """It isn't ended for that: programs that guard keys make themselves so."""
     guest = service.start(DEVICE, folder=2**20)
     guest.do("import ctypes\nctypes.CDLL(None).prctl(4, 0, 0, 0, 0)")
+    looks = "said = subprocess.run(['ls', '/proc/%d/fd' % os.getpid()], capture_output=True).returncode"
+    assert guest.do(looks) != "0"
     assert attempt(guest, "open('much', 'wb').write(bytes(3 * 2**20))") == "done"
-    assert "One of its processes can't be looked at, twice in a row" in service.why(guest)
+    why = service.why(guest)
+    assert why.startswith("It had 3.") and "1.0 MB is the most" in why
+
+
+def test_the_shared_folders_take_only_so_many_files(service):
+    """Each takes memory that no limit counts, whatever its size."""
+    # With a share as large as all of it: this is about how many there's room for in all
+    guest = service.start(DEVICE, shared=200 * 2**20)
+    made = guest.do(
+        "said = 0\ntry:\n    while said < 20_000:\n        open(f'/tmp/empty-{said}', 'w').close(); said += 1\n"
+        "except OSError:\n    pass"
+    )
+    assert 8000 <= int(made) <= 8192
 
 
 def test_a_module_goes_before_mycodo_when_memory_runs_out(service):

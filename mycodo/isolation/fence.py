@@ -44,6 +44,8 @@ class Room(NamedTuple):
 
 _PR_SET_NO_NEW_PRIVS, _PR_CAP_AMBIENT, _PR_CAP_AMBIENT_CLEAR_ALL = 38, 47, 4
 _PR_SET_DUMPABLE = 4
+# How many of a process's threads are tried to see what it has open, when it can't be seen itself
+THREADS = 16
 _CAPABILITY_VERSION_3 = 0x20080522
 
 
@@ -315,15 +317,14 @@ def measure(
     for process in processes:
         if process == os.getpid():
             continue
-        try:
-            numbers = os.listdir(f"/proc/{process}/fd")
-        except OSError:
+        opened = _opened(process)
+        if opened is None:
             # Ended meanwhile, or it made itself one that nobody can look at
             hidden = hidden or _is_there(process)
             continue
-        for number in numbers:
+        for one in opened:
             try:
-                found = os.stat(f"/proc/{process}/fd/{number}")
+                found = os.stat(one)
             except OSError:
                 continue
             if not stat.S_ISREG(found.st_mode) or found.st_nlink or found.st_uid != mine:
@@ -338,6 +339,19 @@ def measure(
             elif found.st_dev in shared_disks:
                 everyone += max(found.st_blocks * 512, LEAST)
     return {"folder": in_folder if own else None, "files": files, "shared": everyone, "hidden": hidden}
+
+
+def _opened(process: int) -> list[str] | None:
+    """What a process has open, as paths to look at. None: it can't be looked at, or it's gone."""
+    places = [f"/proc/{process}/fd"]
+    # One whose first thread has ended while others run can only be looked at through one of those
+    with contextlib.suppress(OSError):
+        threads = [thread for thread in os.listdir(f"/proc/{process}/task") if thread != str(process)]
+        places += [f"/proc/{process}/task/{thread}/fd" for thread in threads[:THREADS]]
+    for place in places:
+        with contextlib.suppress(OSError):
+            return [f"{place}/{number}" for number in os.listdir(place)]
+    return None
 
 
 def _is_there(process: int) -> bool:
