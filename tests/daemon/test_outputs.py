@@ -11,6 +11,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+from mycodo.daemon import daemon as daemon_module
 from mycodo.daemon import outputs
 from mycodo.daemon.api import create_app
 from mycodo.daemon.daemon import Daemon
@@ -905,8 +906,115 @@ async def test_one_deactivated_while_its_being_set_up_is_switched_off(
     devices.update(tank.id, enabled=False)
     await daemon.reload(tank.id)
     assert valves.hardware[0] is False and daemon._unset_outputs == {}
-    # On the loop it's ended and begun again
-    assert len(begun) == (1 if works and not on_the_loop else 2)
+    assert len(begun) == (1 if works or on_the_loop else 2)
+
+
+@pytest.fixture
+async def on_and_not_started(daemon, devices, valves, monkeypatch):
+    """An Output with a channel that's on and one that's a user's, which can't be started again after a change."""
+    saved_state = daemon_module.SavedState
+
+    async def on_and_not_started(why):
+        tank = add(devices, settings={1: {"default": "on"}})
+        await daemon.start()
+        await running(daemon, tank)
+        await daemon.switch(tank.channels[0].id, "on", by="kyle")
+        await daemon.switch(tank.channels[1].id, "off", by="kyle")
+        daemon._stop_timeout = 0.05
+        begun = []
+        if why != "unread":
+
+            def setup(self):
+                begun.append(self)
+                time.sleep(0.8 if len(begun) == 1 else 0)
+
+            monkeypatch.setattr(valves, "setup", setup)
+        devices.update(tank.id, options={"address": "2"})
+        if why == "unread":
+
+            def cant_be_read(*given):
+                raise OSError("The disk can't be read")
+
+            monkeypatch.setattr(daemon_module, "SavedState", cant_be_read)
+        await daemon.reload(tank.id)
+        if why != "unread":
+            if why == "too long":
+                daemon._runners[tank.id]._setup_timeout = 0.05
+            await eventually(lambda: begun)
+            if why == "too long":
+                await eventually(lambda: daemon.status_of(tank.id).next_try_at is not None)
+            else:
+                assert daemon._runners[tank.id]._calls.stuck
+            devices.update(tank.id, options={"address": "3"})
+            await daemon.reload(tank.id)
+        if why != "slow":
+            assert tank.id not in daemon._runners
+
+        async def can_start():
+            monkeypatch.setattr(daemon_module, "SavedState", saved_state)
+            if why == "too long":
+                await eventually(lambda: tank.id not in daemon._stuck or not daemon._stuck[tank.id].stuck)
+                await daemon.check_for_changes()
+            elif why == "unread":
+                await daemon.reload(tank.id)
+
+        return tank, can_start
+
+    return on_and_not_started
+
+
+@pytest.mark.parametrize("why", ["slow", "too long", "unread"])
+async def test_one_that_couldnt_be_started_again_carries_on_when_it_can(daemon, on_and_not_started, valves, why):
+    """Its setup() is still running, or ran past its limit, or its saved state couldn't be read for a moment."""
+    tank, can_start = await on_and_not_started(why)
+    await can_start()
+    await running(daemon, tank)
+    # And not as they're set to start
+    assert [(state_of(daemon, tank, number).state, valves.hardware[number]) for number in (0, 1)] == [
+        ("on", True),
+        ("off", False),
+    ]
+    assert state_of(daemon, tank, 0).by == "kyle"
+    assert (0, "off", None, None) not in sets(valves)[1:] and daemon._unset_outputs == {}
+
+
+@pytest.mark.parametrize("then", ["deactivate", "stop", "delete"])
+@pytest.mark.parametrize("why", ["slow", "too long", "unread"])
+async def test_one_that_couldnt_be_started_again_is_switched_off_or_noted(
+    daemon, devices, on_and_not_started, valves, tmp_path, caplog, then, why
+):
+    tank, can_start = await on_and_not_started(why)
+    noted, stuck = tmp_path / "unset-outputs", daemon._stuck.get(tank.id)
+    if then == "stop":
+        await daemon.stop()
+        # Active, so it's set by --stop-outputs
+        assert (tmp_path / "running").exists() == (why != "slow") and not noted.exists()
+    else:
+        if then == "deactivate":
+            devices.update(tank.id, enabled=False)
+        else:
+            devices.delete(tank.id)
+        await daemon.reload(tank.id)
+        assert noted.exists() == (why != "slow" and then == "deactivate")
+        assert ("What an Output switched may still be on" in caplog.text) == (why != "slow" and then == "delete")
+    assert valves.hardware[0] is (why != "slow")
+    if why == "too long":
+        await eventually(lambda: not stuck.stuck)
+        if then == "stop":
+            # Its thread ends
+            await stuck.finish()
+        else:
+            await daemon.check_for_changes()
+            assert tank.id not in daemon._stuck
+    if then == "deactivate":
+        # Active again, it's set and not noted any more
+        await can_start()
+        devices.update(tank.id, enabled=True)
+        await daemon.reload(tank.id)
+        await running(daemon, tank)
+        devices.update(tank.id, enabled=False)
+        await daemon.reload(tank.id)
+        assert valves.hardware[0] is False and not noted.exists()
 
 
 async def test_a_longest_time_on_taken_away_while_on(daemon, devices, valves):

@@ -1121,8 +1121,9 @@ class OutputRunner(Runner):
         """
         self._closing = True
         self.stopped_at = asyncio.get_running_loop().time()
-        if (self._is_gone or not self._ready) and self._task is not None:
-            # It's being started, or started again, which can take long
+        if self._is_gone and self._task is not None:
+            # It's being started again, which can take long. Not for a module whose setup() can't be ended:
+            # that one has the turns until it's over, and is waited for below.
             self._task.cancel()
             await asyncio.wait({self._task}, timeout=self._stop_timeout)
         if keep:
@@ -1190,6 +1191,28 @@ class OutputRunner(Runner):
                     self._not_as_it_stops(channel)
             else:
                 return
+
+    @property
+    def owes(self) -> bool:
+        """Whether it was left for the next one to carry on from, and a channel isn't at what it stops as."""
+        return self.kept is not None and any(
+            was.settings.get("shutdown", OFF) != "keep" and _is_not_as_it_stops(was)
+            for was in self.kept.channels.values()
+        )
+
+    def wont_go_on(self) -> None:
+        """There's no next one to carry on from it after all: the channels that aren't at what they stop as are
+        in ``unset`` then."""
+        kept, self.kept = self.kept, None
+        for number, was in (kept.channels if kept is not None else {}).items():
+            channel = self.channels.get(number)
+            if channel is None:
+                continue
+            if channel.on is None:
+                self._as_it_was(channel, was)
+            if channel.settings.get("shutdown", OFF) != "keep" and _is_not_as_it_stops(channel):
+                self._context.log.error("%scouldn't be set to what it stops as", _in_log(channel))
+                self._not_as_it_stops(channel)
 
     def _not_as_it_stops(self, channel: ChannelState) -> None:
         """A channel couldn't be set to what it stops as, and nobody looks after it from now."""

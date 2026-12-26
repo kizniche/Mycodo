@@ -400,7 +400,8 @@ class Daemon:
             self._modules.close()
         logging.getLogger(DEVICE_LOGGER).removeHandler(self.device_log)
         outputs = {device_id: runner for device_id, runner in runners.items() if isinstance(runner, OutputRunner)}
-        unset = any(runner.unset for runner in outputs.values())
+        # Also those that were to be started again, and couldn't be
+        unset = any(runner.unset for runner in outputs.values()) or any(one.owes for one in self._left.values())
         late = {runner.device.id for runner in owed}
         self._forget_unset({one for one, runner in outputs.items() if not runner.unset and one not in late})
         if self._running_file is not None:
@@ -490,7 +491,6 @@ class Daemon:
                 # doesn't return ends at its time limit, or leaves the runner not stopped and not resumed
                 and runner.drives_same(changed)
             )
-            resume = None
             if runner is not None:
                 try:
                     stopped = await (
@@ -502,15 +502,13 @@ class Daemon:
                     raise
                 if not stopped:
                     self._stuck[device_id] = runner
-                elif keep and isinstance(runner, OutputRunner):
-                    resume = runner.kept
                 if isinstance(runner, FunctionRunner):
                     if changed is not None and changed.enabled:
                         # Started again: it has a moment to say what it wants now
                         self.sharing.lapse(device_id, CARRY_ON_FOR)
                     else:
                         await self._in_database(self._forget_run, device_id)
-                elif resume is None:
+                elif not isinstance(runner, OutputRunner) or runner.kept is None:
                     self.sharing.left(device_id)
                 self._not_known_from_now(runner, held)
                 if isinstance(runner, OutputRunner):
@@ -532,8 +530,9 @@ class Daemon:
             try:
                 device = await self._in_database(lambda: self.devices.get(device_id, secrets=True))
             except NotFound:
+                noted = self._wont_go_on(device_id)
                 self._left.pop(device_id, None)
-                if self._give_up(device_id, None, self._pins_in_use()):
+                if self._give_up(device_id, None, self._pins_in_use()) or noted:
                     await asyncio.to_thread(self._keep_unset)
                 self.sharing.forget(device_id)
                 self.sharing.leave(device_id)
@@ -545,10 +544,14 @@ class Daemon:
             self._know(device)
             left = self._left.get(device_id)
             other = left is not None and not left.drives_same(device)
+            # What the one before was left at, also when that was a while ago: its module was still in a call,
+            # or it couldn't be started again
+            resume = left.kept if left is not None and not other and device.enabled else None
+            noted = resume is None and self._wont_go_on(device_id)
             if other:
                 # Another pin or address now: what the one before was left at says nothing about it
                 del self._left[device_id]
-            if self._give_up(device_id, device, self._pins_in_use(), other):
+            if self._give_up(device_id, device, self._pins_in_use(), other) or noted:
                 await asyncio.to_thread(self._keep_unset)
             self._changed_at[device_id] = device.updated_at
             if not device.enabled or device.kind == DeviceKind.ACTION:
@@ -1083,6 +1086,18 @@ class Daemon:
             # Not once it's being stopped, which removes the file
             if self._running_file is not None and not self._stopped:
                 self._running_file.touch()
+
+    def _wont_go_on(self, device_id: str) -> bool:
+        """An Output that was left as it was, for the next one to carry on from, isn't started again as that.
+        Returns whether it's noted now as one that's still to be set to what it stops as."""
+        left = self._left.get(device_id)
+        if left is None or left.kept is None:
+            return False
+        self.sharing.left(device_id)
+        left.wont_go_on()
+        if left.unset:
+            self._unset_outputs[device_id] = frozenset(self._pins_of(left.device))
+        return bool(left.unset)
 
     def _pins_in_use(self) -> dict[str, str]:
         """The pins of the devices that run, each with whose it is."""
