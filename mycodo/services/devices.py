@@ -262,6 +262,8 @@ GROUPED_KINDS = (DeviceKind.INPUT, DeviceKind.OUTPUT, DeviceKind.FUNCTION)
 # The shortest time between two runs of a device. Shorter than this, a device keeps the daemon,
 # InfluxDB and every open page busy with itself.
 PERIOD_MIN = 0.1
+# The largest place in a list that's taken: far more than there are devices, and it can be stored
+POSITION_MOST = 2**31 - 1
 
 
 class DeviceService:
@@ -444,12 +446,17 @@ class DeviceService:
             if not isinstance(start_offset, _Unset):
                 if start_offset is not None and not (math.isfinite(start_offset) and start_offset >= 0):
                     raise ServiceError("The start offset can't be below 0")
+                if start_offset is not None and start_offset > PERIOD_MAX:
+                    # As long as the longest period: a device with more would never run
+                    raise ServiceError("The start offset is 10 years at most")
                 device.start_offset = start_offset
             if not isinstance(log_level, _Unset):
                 if log_level not in tuple(LogLevel):
                     raise ServiceError(f"The log level is one of {', '.join(LogLevel)}")
                 device.log_level = log_level
             if not isinstance(position, _Unset):
+                if isinstance(position, bool) or not isinstance(position, int) or abs(position) > POSITION_MOST:
+                    raise ServiceError("The position is a whole number, such as 0 for the first")
                 device.position = position
             module = self._registry.find(device.kind, device.module)
             if not isinstance(options, _Unset):

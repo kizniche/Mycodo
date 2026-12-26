@@ -946,3 +946,11 @@ def test_a_period_is_ten_years_at_most(devices):
     with pytest.raises(ServiceError, match="10 years at most"):
         devices.update(sensor.id, period=1e300)
     assert devices.update(sensor.id, period=86400 * 365).period == 86400 * 365
+    # The same for when in its period it runs, and its place in the list has a largest too
+    with pytest.raises(ServiceError, match="start offset is 10 years at most"):
+        devices.update(sensor.id, start_offset=1e300)
+    for position in (10**30, -(10**30), 1.5, True):
+        with pytest.raises(ServiceError, match="position is a whole number"):
+            devices.update(sensor.id, position=position)
+    changed = devices.update(sensor.id, start_offset=30, position=3)
+    assert (changed.start_offset, changed.position) == (30, 3)
