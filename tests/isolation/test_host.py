@@ -510,6 +510,48 @@ def test_those_with_a_process_that_cant_be_looked_at_are_ended_one_at_a_time(beg
     assert ended[1] - ended[0] >= 1.9 and ended[2] - ended[1] >= 1.9
 
 
+def test_on_a_disk_filled_to_the_brim_one_that_cant_be_looked_at_is_ended_at_once(begin, unseen, tmp_path):
+    """With nothing left there's nothing more to lose, so there's no waiting to see it lose more."""
+    if os.getuid() == 0:
+        pytest.skip("root can look at every process")
+    # The time it takes to see a disk go on losing room is longer than this test
+    service = begin(**OFTEN, keep_free=2 * 10**12, unseen=60, brim=10**11)
+    hiding, other = [service.start(DEVICE), service.start(OTHER)], service.start("a-third")
+    for guest in hiding:
+        guest.do(HIDES)
+    time.sleep(1)
+    began = time.monotonic()
+    unseen(95 * 10**10)
+    why = service.why(hiding[0])
+    assert why.startswith("The disk has next to no room left (") and "can't be looked at" in why
+    first = time.monotonic()
+    assert first - began < 3
+    # That gave no room, so the next is ended too, after the others' speed was measured again
+    service.why(hiding[1])
+    assert time.monotonic() - first >= 0.15
+    time.sleep(1)
+    assert other.do("said = 1") == "1" and other.number not in service.ended
+
+
+def test_on_a_disk_filled_to_the_brim_the_next_isnt_ended_when_the_first_gave_room(begin, unseen, tmp_path):
+    if os.getuid() == 0:
+        pytest.skip("root can look at every process")
+    service = begin(**OFTEN, keep_free=2 * 10**12, unseen=60, brim=10**11)
+    hiding = [service.start(DEVICE), service.start(OTHER)]
+    for guest in hiding:
+        guest.do(HIDES)
+    time.sleep(1)
+    unseen(95 * 10**10)
+    service.why(hiding[0])
+    # What it had open is gone with it: still next to no room, but more than before
+    (tmp_path / "written-unseen").write_text(str(94 * 10**10))
+    time.sleep(2.5)
+    assert hiding[1].do("said = 1") == "1" and hiding[1].number not in service.ended
+    # Until more is lost again
+    (tmp_path / "written-unseen").write_text(str(96 * 10**10))
+    assert "The disk has next to no room left" in service.why(hiding[1])
+
+
 def test_one_thats_seen_writing_is_ended_and_not_one_that_cant_be_looked_at(begin):
     if os.getuid() == 0:
         pytest.skip("root can look at every process")
