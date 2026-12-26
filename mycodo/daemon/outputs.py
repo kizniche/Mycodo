@@ -290,7 +290,7 @@ class OutputRunner(Runner):
         self._gone, self._wake = asyncio.Event(), asyncio.Event()
         # The channels that did so since a start worked: each does it once, however often it's asked off
         self._woke: set[int] = set()
-        # The channels whose dose was given, or may have been, while it's tried to start
+        # The channels whose dose was given, or may have been, by this start
         self._given: set[int] = set()
         # Until when nothing is switched on after the process ended several times, by the loop's clock
         self._ons_at = 0.0
@@ -403,6 +403,7 @@ class OutputRunner(Runner):
             self._failed(error)
         if not self._started:
             # From the beginning next time: what setup() opened may be what failed
+            self._carry_on_what_was_given()
             for channel in self.channels.values():
                 self._no_timer(channel)
             await self._tear_down()
@@ -412,6 +413,23 @@ class OutputRunner(Runner):
             # What its channels should be at was known all along: that isn't too long ago to carry on
             self._resume = replace(self._resume, stopped_at=asyncio.get_running_loop().time())
         return self._calls.rest()
+
+    def _carry_on_what_was_given(self) -> None:
+        """A dose isn't given again because the start it was given in didn't work: the next one, also of
+        another runner, carries on from it."""
+        given = {number: self._as_left(self.channels[number]) for number in self._given}
+        self._given.clear()
+        if given:
+            before = self._resume or Resume({}, asyncio.get_running_loop().time())
+            self._resume = replace(before, channels={**before.channels, **given})
+
+    def _as_left(self, channel: ChannelState) -> ChannelState:
+        """A channel for the next one to carry on from."""
+        was = replace(channel, timer=None)
+        if channel.on is None and channel.number in self._given:
+            # Nobody knows whether it was given: it's ended
+            was = replace(was, on=True, unsure=True, lost=True, overdue=1, timer_by=STARTUP)
+        return was
 
     async def _wait(self, seconds: float) -> None:
         """Wait before it's tried again. Not for long while a channel should be off."""
@@ -504,6 +522,13 @@ class OutputRunner(Runner):
                 channel.overdue, channel.timer_by = 1, by
                 self._start_soon(channel)
             self._tell(channel)
+        was = self._resume.channels.get(channel.number) if self._resume is not None else None
+        if was is not None and was.on and channel.type == "amount":
+            # Nothing else keeps an off of an amount (sharing.py): the start that works does it
+            if channel.on:
+                was.until, was.timer_by, was.overdue = channel.until, channel.timer_by, channel.overdue
+            else:
+                was.overdue, was.timer_by = 1, by
         return NotKnown(
             f"{channel.label} can't be switched off now, and is as soon as its module runs again: {self.status.message}"
         )
@@ -568,6 +593,9 @@ class OutputRunner(Runner):
         if not self._started:
             resume = self._resume
             for on, channel, start in sorted(self._how_to_start(), key=lambda one: one[0]):
+                if self._gone.is_set():
+                    # At the channel before: this one isn't asked, so what it's at isn't in doubt
+                    raise Ended(self.status.message)
                 if ons or not on:
                     await start()
                 elif resume is not None and (was := resume.channels.get(channel.number)) is not None and was.on:
@@ -617,15 +645,21 @@ class OutputRunner(Runner):
         resume = self._resume
         if resume is not None:
             gone = asyncio.get_running_loop().time() - resume.stopped_at
-            # A channel that should be off by now is switched off, however long it took
-            due = {number: was for number, was in resume.channels.items() if _should_be_off(was)}
-            if gone > RESUME_WITHIN and len(due) < len(resume.channels):
+            # A channel that should be off by now is switched off, however long it took. And
+            # a dose was given, or is over, however long ago: what it's set to start as is for Mycodo's start.
+            kept = {
+                number: was
+                for number, was in resume.channels.items()
+                if _should_be_off(was)
+                or (was.on is not None and number in self.channels and self.channels[number].dose)
+            }
+            if gone > RESUME_WITHIN and len(kept) < len(resume.channels):
                 self._context.log.warning(
                     "Started again %s after it stopped, which is too long to carry on as it was: each "
                     "channel that was to stay on or off starts as it's set to start",
                     in_words(gone),
                 )
-                self._resume = resume = Resume(due, resume.stopped_at)
+                self._resume = resume = Resume(kept, resume.stopped_at)
         return [
             self._how_it_starts(channel, resume.channels.get(channel.number) if resume is not None else None)
             for channel in self.channels.values()
@@ -688,15 +722,7 @@ class OutputRunner(Runner):
 
         async def as_set() -> None:
             if on and channel.dose:
-                if channel.number in self._given:
-                    # Given in a try that failed for something else. When it isn't known whether it was, it's
-                    # ended instead.
-                    if not channel.on:
-                        await off(STARTUP)
-                    else:
-                        self._keep_to_the_longest(channel)
-                        self._tell(channel)
-                    return
+                # From now it may have been given
                 self._given.add(channel.number)
             try:
                 await self._switched(channel, on, self._amount_for(channel, on, amount), None, STARTUP, force=True)
@@ -704,11 +730,11 @@ class OutputRunner(Runner):
                 # Something it's never on together with is on already, or not known to be off. When Mycodo
                 # starts, nothing is known until each Output has set its channels. Off now, so the other
                 # can know this one is, and on as soon as it can be (sharing.py).
+                self._given.discard(channel.number)
                 self._context.log.warning("%s", error)
                 await off(STARTUP)
 
-        # One that was given is only ended now, or left
-        return on and not (channel.dose and channel.number in self._given), channel, as_set
+        return on, channel, as_set
 
     def _as_it_was(self, channel: ChannelState, was: ChannelState) -> None:
         channel.on, channel.amount, channel.last_amount = was.on, was.amount, was.last_amount
@@ -735,6 +761,10 @@ class OutputRunner(Runner):
         on its timer, its longest time on counted from when it went on, and its hold. Nothing
         changes, so nothing is recorded or said, unless its module's process had ended."""
         self._as_it_was(channel, was)
+        if channel.dose and was.on and was.on_at is not None and not _should_be_off(was):
+            longest = channel.settings.get("max_on") or math.inf
+            if asyncio.get_running_loop().time() - was.on_at >= longest:
+                was = replace(was, until=datetime.now(UTC), timer_by=LONGEST)
         if _should_be_off(was):
             # Its time was over meanwhile, or its off is being tried again: that goes on
             if was.timer_by == LONGEST and was.hold == ON:
@@ -742,8 +772,23 @@ class OutputRunner(Runner):
                 self._context.state.pop(HOLD_KEY + channel.id, None)
             else:
                 channel.hold, channel.hold_by = was.hold, was.hold_by
-            self._off_later(channel, 0.0, was.timer_by, True)
-            channel.overdue = was.overdue
+            # At once: a timer would wait until every channel's start has worked
+            channel.overdue, channel.timer_by = was.overdue, was.timer_by
+            try:
+                await self._switched(
+                    channel,
+                    False,
+                    self._amount_for(channel, False, None),
+                    None,
+                    was.timer_by,
+                    force=True,
+                    again=was.overdue > 0,
+                )
+            except Exception:
+                if self._gone.is_set():
+                    raise
+                if not self._started:
+                    self._off_again(channel, was.timer_by, was.overdue)
             self._tell(channel)
             return
         if was.on and channel.dose:
@@ -1074,16 +1119,16 @@ class OutputRunner(Runner):
             # As they are once a switch under way has finished, with their timers' ends: the timers
             # themselves end with this runner
             async with self._turns.turn():
-                if self._resume is not None:
-                    # It never got as far as carrying on: the next one does
-                    self.kept = self._resume
-                elif self._started:
-                    # Not of a start that never worked: that has set some channels, or none. The next one
-                    # starts from the beginning too, with what's held.
+                if self._started:
                     self.kept = Resume(
-                        {number: replace(channel, timer=None) for number, channel in self.channels.items()},
-                        self.stopped_at,
+                        {number: self._as_left(channel) for number, channel in self.channels.items()}, self.stopped_at
                     )
+                else:
+                    # It never got as far as carrying on: the next one does. A start that never worked has
+                    # set some channels, or none, and the next one starts from the beginning too, with what's
+                    # held. All it takes over is a dose that was given.
+                    self._carry_on_what_was_given()
+                    self.kept = self._resume
         if not keep and not self._stopped:
             async with self._turns.turn():
                 await self._shut_down()

@@ -9,6 +9,7 @@ import signal
 import sys
 import tempfile
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -474,6 +475,109 @@ async def test_a_dose_it_starts_with_is_given_once_however_often_it_tries_to_sta
     assert state(daemon, tank, 3).state == then
     # And one that may be on still ends after its longest time on
     assert (state(daemon, tank, 3).until is not None) == (then == "unknown")
+
+
+@pytest.fixture
+def change(daemon, hardware):
+    async def change(device, note, fails=True):
+        """Another setting, with which it can't be set up, or can again."""
+        if fails:
+            hardware.does("if called == 'setup': raise OSError('No answer')")
+        else:
+            hardware.does("")
+        daemon.devices.update(device.id, options={"folder": str(hardware.folder), "note": note})
+        await daemon.reload(device.id)
+        if fails:
+            await eventually(lambda: daemon.status_of(device.id).next_try_at is not None)
+        else:
+            await eventually(lambda: daemon.status_of(device.id).state == RUNNING)
+
+    return change
+
+
+@pytest.mark.parametrize("over", [False, True])
+async def test_a_dose_isnt_given_again_however_long_it_couldnt_be_set_up(
+    daemon, add, hardware, change, monkeypatch, over
+):
+    monkeypatch.setattr(outputs, "RESUME_WITHIN", 0.2)
+    tank = await add({1: {"default": "on"}, 3: {"default": "on", "max_on": 60, "after_max_on": "stay_off"}})
+    daemon.devices.update_channel(tank.channels[1].id, settings={"default": "off"})
+    until = state(daemon, tank, 3).until
+    if over:
+        await daemon.switch(tank.channels[3].id, "off", by="kyle")
+    await change(tank, "wrong")
+    await asyncio.sleep(0.4)
+    hardware.forget()
+    await change(tank, "right", fails=False)
+    # What isn't a dose starts as it's set to
+    assert hardware.calls("set 3") == ["3 off"] * over and "1 off" in hardware.calls()
+    if over:
+        assert state(daemon, tank, 3).state == "off"
+        return
+    assert state(daemon, tank, 3).state == "on" and abs((state(daemon, tank, 3).until - until).total_seconds()) < 1
+
+
+@pytest.mark.parametrize(("known", "longest"), [(True, 60), (False, 60), (True, 0.5)])
+async def test_a_dose_isnt_given_again_after_a_start_that_never_worked(daemon, add, hardware, change, known, longest):
+    # Its process ends once the dose was given, or as it was, and it can't be set up after that
+    given = hardware.folder / "given"
+    hardware.does(
+        f"given = Path({str(given)!r})\n"
+        "if called == 'setup' and given.exists(): raise OSError('No answer')\n"
+        f"if called == {'get' if known else 'set'!r} and channel == 3 and (state == 'on' or {known}): "
+        "given.touch(); os._exit(3)"
+    )
+    began = datetime.now(UTC)
+    tank = await add({3: {"default": "on", "max_on": longest, "after_max_on": "stay_off"}}, waits=False)
+    await eventually(lambda: given.exists() and "No answer" in daemon.status_of(tank.id).message)
+    # Another setting, twice: a runner that never started hands it on too
+    await change(tank, "one")
+    await change(tank, "two")
+    await asyncio.sleep(0.5)
+    await change(tank, "right", fails=False)
+    channel = state(daemon, tank, 3)
+    assert hardware.calls("set 3 on") == ["3 on"]
+    if known and longest == 60:
+        assert channel.state != "off" and 55 < (channel.until - began).total_seconds() < 62
+        assert hardware.calls("set 3 off") == []
+    else:
+        assert channel.state == "off" and hardware.calls("set 3 off")
+        assert channel.by == ("its longest time on" if known else "startup")
+
+
+async def test_a_dose_that_wasnt_asked_for_yet_when_the_process_ended_is_given_by_the_next(daemon, add, hardware):
+    hardware.ends_once("called == 'get' and channel == 1")
+    tank = await add({1: {"default": "on"}, 3: {"default": "on"}})
+    assert hardware.calls("set 3") == ["3 on"] and state(daemon, tank, 3).state == "on"
+
+
+async def test_a_pump_switched_off_while_it_cannot_be_set_up_is_off_then(daemon, add, hardware, change):
+    tank = await add()
+    pump = tank.channels[3].id
+    await daemon.switch(pump, amount=5, by="kyle")
+    await change(tank, "wrong")
+    with pytest.raises(NotKnown, match="is as soon as its module runs again"):
+        await daemon.switch(pump, "off", by="kyle")
+    # Also when more tries fail, and with other settings
+    await change(tank, "wrong too")
+    hardware.forget()
+    await change(tank, "right", fails=False)
+    assert hardware.calls("set 3")[0] == "3 off" and "3 on 5" not in hardware.calls()
+    assert (state(daemon, tank, 3).state, state(daemon, tank, 3).by) == ("off", "kyle")
+
+
+async def test_what_should_be_off_is_switched_off_though_another_channel_keeps_it_from_starting(daemon, add, hardware):
+    tank = await add({1: {"default": "on"}})
+    await daemon.switch(tank.channels[0].id, "on", duration=0.3, by="kyle")
+    hardware.does(
+        "if called == 'setup': time.sleep(0.4)\n"
+        "if called == 'set' and channel == 1 and state == 'on': raise OSError('No answer')"
+    )
+    hardware.forget()
+    daemon.devices.update(tank.id, options={"folder": str(hardware.folder), "note": "another"})
+    await daemon.reload(tank.id)
+    await eventually(lambda: daemon.status_of(tank.id).state == ERROR)
+    assert hardware.calls()[0] == "0 off" and daemon._runners[tank.id]._started is False
 
 
 async def test_an_off_its_process_ended_in_is_not_known_and_done_by_the_next(daemon, add, hardware):
