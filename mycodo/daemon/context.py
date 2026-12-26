@@ -13,6 +13,7 @@ import logging
 import math
 import threading
 from collections.abc import Callable, Iterator, Mapping, MutableMapping
+from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -45,6 +46,7 @@ I2C_ON_THE_LOOP = (
     "which holds up every other device from an async def one"
 )
 HISTORY_ON_THE_LOOP = "history() waits for the store, so it's for a plain def method, not an async def one"
+ENDED_TEXT = "The module's process has ended"
 # Characters of the line a Function says of what it's doing
 SHOWN_MOST = 300
 
@@ -302,6 +304,11 @@ class DeviceBus:
 # Seconds a module waits for a channel to be switched before it's told it wasn't
 OUTPUT_TIMEOUT = 30.0
 ONLY_A_FUNCTION = "Only a Function has requests: another device's switch is done once"
+
+
+# In a thread that asks for a module's process: whether that process has ended. What's asked for on the
+# loop from such a thread knows it too, so it can look right before it changes something.
+ASKER_ENDED: ContextVar[Callable[[], bool]] = ContextVar("asker_ended", default=lambda: False)
 
 
 class DeviceOutputs:

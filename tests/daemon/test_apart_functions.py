@@ -10,8 +10,10 @@ import os
 import random
 import signal
 import sys
+import threading
 import time
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 
@@ -327,6 +329,40 @@ async def test_the_one_after_a_process_that_ended_says_anew_what_it_wants(daemon
     assert "off" not in [call[1] for call in sets(valves, 0)[calls:]] and state_of(daemon, fan).state == "on"
 
 
+@pytest.mark.parametrize("asks", ["outputs.set(fan, 'on')", "outputs.keep_off(fan, 'It leaks')"])
+async def test_what_a_process_that_ended_asked_for_doesnt_count_any_more(daemon, add, fan, steps, monkeypatch, asks):
+    """The daemon's thread that asks for it is held up until the next process has begun."""
+    device = await add(period=60, fan=fan.channels[0])
+    await eventually(lambda: steps.calls("run"))
+    hand_over, held, go_on = asyncio.run_coroutine_threadsafe, threading.Event(), threading.Event()
+    late = []
+
+    def held_up(asked, loop):
+        if not held.is_set():
+            held.set()
+            go_on.wait(20)
+            late.append(hand_over(asked, loop))
+            return late[0]
+        return hand_over(asked, loop)
+
+    runs = len(steps.calls("run"))
+    monkeypatch.setattr(functions.asyncio, "run_coroutine_threadsafe", held_up)
+    await do(daemon, device, f"threading.Thread(target=lambda: {asks}, daemon=True).start()")
+    try:
+        await eventually(held.is_set)
+        await end(daemon, device)
+        await eventually(lambda: len(steps.calls("run")) > runs)
+        await eventually(lambda: daemon.status_of(device.id).state == RUNNING)
+    finally:
+        go_on.set()
+    await eventually(lambda: late and late[0].done())
+    assert "process has ended" in str(late[0].exception())
+    assert state_of(daemon, fan).state == "off" and not wanted(daemon, fan)["kept_off_by"]
+    # The one that's there now is heard
+    await do(daemon, device, "outputs.set(fan, 'on')")
+    await at(daemon, fan, "on")
+
+
 async def test_what_it_asked_for_lasts_a_minute_at_most_without_it(daemon, add, fan, steps, monkeypatch):
     monkeypatch.setattr(functions, "CARRY_ON_FOR", 0.5)
     monkeypatch.setattr(apart, "AGAIN_AFTER", 60)
@@ -526,3 +562,64 @@ async def test_whatever_happens_to_it_nothing_stays_on_that_it_doesnt_ask_for(
         # And it stays so
         await asyncio.sleep(0.8)
         assert state_of(daemon, fan).state == last, (seed, said)
+
+
+# Does what it's told by a command: a user of the service's own can't read a test's files
+REAL = """
+import os, time
+from mycodo.module import Function
+
+MODULE = {
+    "kind": "function", "id": "real", "name": "Real", "period": 0.1,
+    "options": [{"id": "fan", "type": "channel", "label": "Fan", "controls": True}],
+    "commands": [{"id": "do", "label": "Do", "fields": [{"id": "code", "type": "text", "label": "Code"}]}],
+}
+
+class Real(Function):
+    def run(self):
+        exec(self.state.get("does", ""))
+        self.state["ran"] = self.state.get("ran", 0) + 1
+    def do(self, code):
+        found = {}
+        exec(code, globals() | locals(), found)
+        return found.get("said")
+"""
+
+
+@pytest.mark.skipif("MYCODO_TEST_MODULES_SOCKET" not in os.environ, reason="The service for modules isn't set up here")
+async def test_with_the_service_as_systemd_runs_it(database, registry, store, tmp_path, write_module, valves):
+    registry.add_file(write_module(REAL, "real.py"))
+    path = Path(os.environ["MYCODO_TEST_MODULES_SOCKET"])
+    daemon = Daemon(database, registry, store, stop_timeout=1, modules_socket=path, running_file=tmp_path / "running")
+    await daemon.start()
+    try:
+        fan = add_output(daemon.devices, "Fan")
+        await daemon.reload(fan.id)
+        await running(daemon, fan)
+        device = daemon.devices.add("function", "real", options={"fan": {"channel": fan.channels[0].id}})
+        daemon.devices.update(device.id, period=0.1, enabled=True)
+        await daemon.reload(device.id)
+        await eventually(lambda: daemon.status_of(device.id).state == RUNNING)
+        user, pid = (await do(daemon, device, "said = f'{os.getuid()} {os.getpid()}'")).split()
+        assert 70000 <= int(user) < 75000
+        await do(daemon, device, "self.state['does'] = \"self.outputs.set(self.options.fan, 'on')\"")
+        await at(daemon, fan, "on")
+        # Its process ends: the next one has the same user, and goes on asking for it
+        with pytest.raises(ModuleError):
+            await do(daemon, device, "os._exit(3)")
+        await eventually(lambda: daemon.status_of(device.id).state == RUNNING)
+        after = (await do(daemon, device, "said = f'{os.getuid()} {os.getpid()}'")).split()
+        assert after[0] == user and after[1] != pid and state_of(daemon, fan).state == "on"
+        # One that hangs is ended, and what it asked for with it
+        daemon._runners[device.id]._run_timeout = 0.5
+        ran = int(await do(daemon, device, "said = self.state['ran']"))
+        await eventually(lambda: daemon._runners[device.id]._context.state["ran"] > ran + 1)
+        await do(daemon, device, "self.state['does'] = 'while True: pass'")
+        await at(daemon, fan, "off", "its default state")
+        assert daemon.status_of(device.id).state == ERROR
+        daemon.devices.update(device.id, enabled=False)
+        await daemon.reload(device.id)
+        daemon.devices.delete(device.id)
+        await daemon.reload(device.id)
+    finally:
+        await daemon.stop()

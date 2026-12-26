@@ -22,7 +22,7 @@ from typing import Any, TypeVar
 
 from mycodo.daemon.calling import Calls, Ended, TookTooLong
 from mycodo.daemon.clock import Clock
-from mycodo.daemon.context import DeviceContext
+from mycodo.daemon.context import ASKER_ENDED, ENDED_TEXT, DeviceContext
 from mycodo.daemon.outputs import OFF, ON, check_duration
 from mycodo.daemon.runner import SETUP_TIMEOUT, STOP_TIMEOUT, Runner, Status
 from mycodo.daemon.sharing import Sharing
@@ -135,7 +135,10 @@ class FunctionOutputs:
     # On the loop
 
     def _may(self) -> None:
-        """Raises ModuleError when nothing is switched for it any more."""
+        """Raises ModuleError when nothing is switched for it any more, or the process that asks has ended:
+        the next one may have begun already, and says itself what it wants."""
+        if ASKER_ENDED.get()():
+            raise ModuleError(ENDED_TEXT)
         if self.closed or self.late:
             raise ModuleError(self.closed or self.late)
 

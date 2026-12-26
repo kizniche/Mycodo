@@ -1063,6 +1063,57 @@ async def test_an_off_while_it_cant_be_started_again_keeps_to_its_limits(daemon,
     await eventually(lambda: valves.hardware[0] is False)
 
 
+@pytest.mark.parametrize("before", ["off", "on", "on, not for long enough"])
+async def test_an_off_while_it_cant_be_started_again_counts_however_long_that_takes(
+    daemon, devices, on_and_not_started, valves, monkeypatch, before
+):
+    """Its channels start as on, and it's started again too late to carry on as it was."""
+    from mycodo.daemon import outputs
+
+    monkeypatch.setattr(outputs, "RESUME_WITHIN", -1.0)
+    tank, can_start = await on_and_not_started("unread")
+    # The second was switched off by hand before, and starts as on
+    number = 1 if before == "off" else 0
+    channel = tank.channels[number].id
+    shortest = {"min_on": 1.5} if before == "on, not for long enough" else {}
+    devices.update_channel(channel, settings={"default": "on"} | shortest)
+    was = daemon._left[tank.id].kept.channels[number]
+    was.settings = {**was.settings, **shortest}
+    was.on_at = asyncio.get_running_loop().time() if was.on else None
+    with pytest.raises(NotKnown, match="as soon as its Output runs again"):
+        await daemon.switch(channel, "off", by="kyle")
+    calls = len(sets(valves, number))
+    await can_start()
+    await running(daemon, tank)
+    if shortest:
+        # It carries on until its shortest time on is over
+        assert state_of(daemon, tank).state == "on" and state_of(daemon, tank).until is not None
+    await eventually(lambda: state_of(daemon, tank, number).state == "off")
+    assert valves.hardware[number] is False
+    if not shortest:
+        assert "on" not in [call[1] for call in sets(valves, number)[calls:]]
+    # What nobody switched off meanwhile starts as it's set to
+    other = 1 - number
+    assert state_of(daemon, tank, other).by == "startup"
+
+
+async def test_an_off_that_waited_already_counts_however_long_the_start_takes(daemon, devices, valves, monkeypatch):
+    from mycodo.daemon import outputs
+
+    monkeypatch.setattr(outputs, "RESUME_WITHIN", -1.0)
+    tank = add(devices, settings={0: {"default": "on", "min_on": 1.0}})
+    await daemon.start()
+    await running(daemon, tank)
+    await daemon.switch(tank.channels[0].id, "off", by="kyle")
+    assert state_of(daemon, tank).state == "on" and state_of(daemon, tank).until is not None
+    devices.update(tank.id, options={"address": "2"})
+    await daemon.reload(tank.id)
+    await running(daemon, tank)
+    assert state_of(daemon, tank).state == "on"
+    await eventually(lambda: state_of(daemon, tank).state == "off")
+    assert valves.hardware[0] is False
+
+
 async def test_a_longest_time_on_taken_away_while_on(daemon, devices, valves):
     tank = add(devices, settings={0: {"max_on": 0.2}})
     await daemon.start()

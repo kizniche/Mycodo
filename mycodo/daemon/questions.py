@@ -18,7 +18,15 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
-from mycodo.daemon.context import HISTORY_ON_THE_LOOP, I2C_ON_THE_LOOP, OWN_KEYS, SHOWN_MOST, DeviceContext
+from mycodo.daemon.context import (
+    ASKER_ENDED,
+    ENDED_TEXT,
+    HISTORY_ON_THE_LOOP,
+    I2C_ON_THE_LOOP,
+    OWN_KEYS,
+    SHOWN_MOST,
+    DeviceContext,
+)
 from mycodo.hardware.gpio import EDGES_ON_THE_LOOP, InputPin, OutputPin, PwmPin
 from mycodo.hardware.i2c import Device
 from mycodo.isolation import wire
@@ -55,7 +63,12 @@ class Questions:
     def __init__(self, context: DeviceContext) -> None:
         self._context, self._loop = context, asyncio.get_running_loop()
         name = f"module-{context.device.id}"
-        self._threads = ThreadPoolExecutor(max_workers=AT_ONCE, thread_name_prefix=f"{name}-asked")
+        self._threads = ThreadPoolExecutor(
+            max_workers=AT_ONCE,
+            thread_name_prefix=f"{name}-asked",
+            initializer=ASKER_ENDED.set,
+            initargs=(self._has_ended,),
+        )
         # A bus is held by a thread: everything a module does on one is done in the same
         self._bus = ThreadPoolExecutor(max_workers=1, thread_name_prefix=f"{name}-bus")
         # What it does with the hardware now
@@ -107,13 +120,16 @@ class Questions:
             "i2c.let_go": self._let_go,
         }
 
+    def _has_ended(self) -> bool:
+        return self._over
+
     async def answer(self, what: str, given: list[Any], on_a_loop: bool) -> Any:
         """The answer to a question. Raises what the module's call raises.
 
         :param on_a_loop: whether an ``async def`` method asks, which can't wait for everything
         """
         if self._over:
-            raise ModuleError("The module's process has ended")
+            raise ModuleError(ENDED_TEXT)
         if what in self._quick:
             return self._quick[what](*given)
         if what.startswith("outputs.") and on_a_loop:
@@ -156,7 +172,7 @@ class Questions:
         def begin() -> Any:
             if self._over:
                 # It waited for its turn, and whoever asked is gone
-                raise ModuleError("The module's process has ended")
+                raise ModuleError(ENDED_TEXT)
             return do(*given)
 
         doing = self._loop.run_in_executor(threads, begin)

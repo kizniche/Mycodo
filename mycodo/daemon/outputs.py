@@ -146,6 +146,8 @@ class ChannelState:
     lost: bool = False
     # How many times switching it off has failed: tried again until it works
     overdue: int = 0
+    # Of one that's to carry on from this: a user switched it off since, and was told it's off when it starts
+    asked_off: bool = False
     # The time of its last recorded state
     recorded_at: datetime | None = None
     timer: asyncio.TimerHandle | None = field(default=None, repr=False)
@@ -655,12 +657,15 @@ class OutputRunner(Runner):
         resume = self._resume
         if resume is not None:
             gone = asyncio.get_running_loop().time() - resume.stopped_at
-            # A channel that should be off by now is switched off, however long it took. And
-            # a dose was given, or is over, however long ago: what it's set to start as is for Mycodo's start.
+            # A channel that should be off by now is switched off, however long it took, and one whose off
+            # waits for its shortest time on is once that's over. And a dose was given, or is over, however
+            # long ago: what it's set to start as is for Mycodo's start.
             kept = {
                 number: was
                 for number, was in resume.channels.items()
                 if _should_be_off(was)
+                or was.off_waits
+                or was.asked_off
                 or (was.on is not None and number in self.channels and self.channels[number].dose)
             }
             if gone > RESUME_WITHIN and len(kept) < len(resume.channels):
@@ -1217,6 +1222,7 @@ class OutputRunner(Runner):
             )
         elif was.hold is not None:
             raise Refused(f"{label} is held {was.hold} by {was.hold_by or 'a user'}: release it first")
+        was.asked_off = True
         if was.on is None:
             # It was never set, and would start as it's set to. What it's at isn't known until the off works.
             was.on = False
