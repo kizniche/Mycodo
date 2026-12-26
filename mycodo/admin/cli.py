@@ -77,6 +77,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--https-port", type=int, metavar="PORT", help="the web interface's port for https (default: 443, or 8443)"
     )
     install.add_argument(
+        "--modules-first-id",
+        type=int,
+        metavar="ID",
+        help="the first of the 6000 user IDs that users' own modules run as, each device's as its own, for "
+        "a system that has the usual ones in use (default: 70000)",
+    )
+    install.add_argument(
         "--nginx-site",
         action=argparse.BooleanOptionalAction,
         default=None,
@@ -218,6 +225,7 @@ def _system_command(args: argparse.Namespace) -> int:
                     new_database=args.new_database,
                     no_start=args.no_start,
                     http_port=args.http_port,
+                    modules_first_id=args.modules_first_id,
                     https_port=args.https_port,
                     nginx_site=args.nginx_site,
                     nginx_default_off=args.nginx_default_off,

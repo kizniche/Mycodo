@@ -29,13 +29,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, NoReturn
 
+from mycodo.admin.system import MODULES_DEVICE_IDS, MODULES_FIRST_ID, MODULES_SHORT_IDS
 from mycodo.isolation.fence import Fence, FenceError, Limits, clean
 
 logger = logging.getLogger("mycodo.modules")
 
 # The first user ID for devices, and how many. After them, the ones for copies that do one thing and end.
 # systemd and Debian both leave 65536 to 99999 alone, but nobody has them reserved for Mycodo.
-FIRST_ID, DEVICE_IDS, SHORT_IDS = 70000, 5000, 1000
+FIRST_ID, DEVICE_IDS, SHORT_IDS = MODULES_FIRST_ID, MODULES_DEVICE_IDS, MODULES_SHORT_IDS
 # Bytes of an order or an answer, and seconds the daemon has to take one
 ORDER_MOST, SEND_TIMEOUT = 65536, 10.0
 # Seconds between two looks at whether a group has ended, at first and later, and the most that cleaning

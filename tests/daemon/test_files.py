@@ -30,6 +30,9 @@ from ..helpers import eventually
 from .test_apart import service  # noqa: F401
 from .test_outputs import VALVES
 
+# The first user ID of the service that's tried, when it isn't the usual one: a second one beside an installed Mycodo
+FIRST_ID = int(os.environ.get("MYCODO_TEST_MODULES_FIRST_ID", 70000))
+
 pytestmark = [
     pytest.mark.anyio,
     pytest.mark.skipif(sys.platform == "win32", reason="A process copies itself on Linux only"),
@@ -689,7 +692,7 @@ async def test_with_the_service_as_systemd_runs_it(database, store, tmp_path):
     try:
         await were_read(daemon)
         # Nobody's: not a device's, and not the daemon's
-        assert 75000 <= int(daemon.registry.get("input", "mine").name.split()[1]) < 76000
+        assert FIRST_ID + 5000 <= int(daemon.registry.get("input", "mine").name.split()[1]) < FIRST_ID + 6000
         assert "PermissionError" in is_wrong(daemon, "bad.py")
         device = await asyncio.to_thread(daemon.devices.add, "input", "mine")
         with pytest.raises(InvalidOptions, match="Low is above high"):

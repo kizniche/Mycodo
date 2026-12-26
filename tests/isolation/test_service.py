@@ -1,6 +1,7 @@
 """The service as systemd runs it, with a user ID for each copy: what test_host.py can't show.
 
-It needs a system it's set up on. MYCODO_TEST_MODULES_SOCKET is the path of its socket, and whoever runs
+It needs a system it's set up on. MYCODO_TEST_MODULES_SOCKET is the path of its socket
+(MYCODO_TEST_MODULES_FIRST_ID its first user ID, when that isn't the usual one), and whoever runs
 the tests is the one who may connect to it.
 """
 

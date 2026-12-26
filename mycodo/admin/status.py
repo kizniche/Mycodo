@@ -16,6 +16,8 @@ from mycodo.admin.system import (
     CURRENT,
     DAEMON_UNIT,
     ETC,
+    MODULES_SOCKET_UNIT,
+    MODULES_UNIT,
     RELEASES,
     WEB_SOCKET_UNIT,
     WEB_UNIT,
@@ -86,6 +88,14 @@ def status(system: System, say: Say = say_aloud) -> int:
     web_enabled = system.run(["systemctl", "is-enabled", WEB_UNIT], check=False).out.strip() or "unknown"
     say(f"Web service: {web_active}, {web_enabled} at boot")
     problems += web_active != "active"
+    # Started when the daemon first has a module of a user's to run, so it's fine for it not to be running
+    listening = system.run(["systemctl", "is-active", MODULES_SOCKET_UNIT], check=False).out.strip() or "unknown"
+    modules = system.run(["systemctl", "is-active", MODULES_UNIT], check=False).out.strip() or "unknown"
+    if listening == "active":
+        say(f"Service for users' modules: {'running' if modules == 'active' else 'ready, none is running'}")
+    else:
+        say(f"Service for users' modules: its socket is {listening}, so users' own modules can't run")
+        problems += 1
 
     if not os.access(system.path(ETC), os.R_OK | os.X_OK) or not os.access(system.path(CONFIG), os.R_OK):
         # Without them the rest would be said about settings this installation doesn't have

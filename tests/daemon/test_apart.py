@@ -34,6 +34,9 @@ from ..hardware.test_gpio import PlayedChips, PlayedLine
 from ..hardware.test_i2c import make_system
 from ..helpers import eventually
 
+# The first user ID of the service that's tried, when it isn't the usual one: a second one beside an installed Mycodo
+FIRST_ID = int(os.environ.get("MYCODO_TEST_MODULES_FIRST_ID", 70000))
+
 pytestmark = [
     pytest.mark.anyio,
     pytest.mark.skipif(sys.platform == "win32", reason="A process copies itself on Linux only"),
@@ -675,7 +678,7 @@ async def test_with_the_service_as_systemd_runs_it(database, registry, store, wr
     try:
         assert await daemon.measure(device.id) == {0: 212.0, 1: 55.0}
         user = await do(daemon, device, "open('kept', 'w').write('x'); said = os.getuid()")
-        assert 70000 <= int(user) < 75000
+        assert FIRST_ID <= int(user) < FIRST_ID + 5000
         with pytest.raises(ModuleError, match="segmentation fault"):
             await do(daemon, device, "ctypes.string_at(0)")
         assert await do(daemon, device, "said = (os.getuid(), os.path.exists('kept'))") == f"({user}, True)"

@@ -31,6 +31,9 @@ from .test_outputs import add as add_output
 from .test_outputs import running, sets, state_of, valves  # noqa: F401
 from .test_sharing import at, wanted
 
+# The first user ID of the service that's tried, when it isn't the usual one: a second one beside an installed Mycodo
+FIRST_ID = int(os.environ.get("MYCODO_TEST_MODULES_FIRST_ID", 70000))
+
 pytestmark = [
     pytest.mark.anyio,
     pytest.mark.skipif(sys.platform == "win32", reason="A process copies itself on Linux only"),
@@ -601,7 +604,7 @@ async def test_with_the_service_as_systemd_runs_it(database, registry, store, tm
         await daemon.reload(device.id)
         await eventually(lambda: daemon.status_of(device.id).state == RUNNING)
         user, pid = (await do(daemon, device, "said = f'{os.getuid()} {os.getpid()}'")).split()
-        assert 70000 <= int(user) < 75000
+        assert FIRST_ID <= int(user) < FIRST_ID + 5000
         await do(daemon, device, "self.state['does'] = \"self.outputs.set(self.options.fan, 'on')\"")
         await at(daemon, fan, "on")
         # Its process ends: the next one has the same user, and goes on asking for it

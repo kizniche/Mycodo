@@ -21,8 +21,14 @@
     [hardware]
     board = "raspberry_pi_4"
 
+    [modules]
+    first_id = 70000
+
 Anything left out has the value shown here, except the board, which is recognized by itself:
 naming one (a file of mycodo/boards, or "none") is for a system that isn't recognized right.
+
+``first_id`` is the first of the 6000 user IDs that users' modules run as, each device's as its own. The
+installer looks whether they're free, and takes another first one with ``--modules-first-id``.
 
 The file holds the InfluxDB token, so only root and the mycodo user can read it.
 """
@@ -41,6 +47,7 @@ _KEYS = {
     "influxdb": {"url", "org", "bucket", "token"},
     "web": {"http_port", "https_port", "nginx_site", "keep_nginx_default"},
     "hardware": {"board"},
+    "modules": {"first_id"},
 }
 # The settings that are numbers, and the ones that are true or false. Every other one is text.
 _PORTS = {"http_port", "https_port"}
@@ -71,6 +78,8 @@ class Config:
     web_keep_nginx_default: bool = False
     # The board whose pins this system has, when not the one it's recognized as
     board: str | None = None
+    # The first of the user IDs that users' modules run as (see mycodo.isolation.host)
+    modules_first_id: int = 70000
 
     @property
     def database(self) -> Path:
@@ -131,6 +140,9 @@ def load(path: Path | None = None) -> Config:
             if key in _PORTS:
                 if isinstance(value, bool) or not isinstance(value, int) or not 0 < value < 65536:
                     raise ConfigError(f"{file}: {key} in [{section}] is a port number, such as {key} = 8443")
+            elif key == "first_id":
+                if isinstance(value, bool) or not isinstance(value, int) or not 1000 <= value <= 2_000_000_000:
+                    raise ConfigError(f"{file}: first_id in [modules] is a user ID, such as first_id = 70000")
             elif key in _SWITCHES:
                 if not isinstance(value, bool):
                     raise ConfigError(f"{file}: {key} in [{section}] is true or false, such as {key} = false")
@@ -152,4 +164,5 @@ def load(path: Path | None = None) -> Config:
         web_nginx_site=web.get("nginx_site", default.web_nginx_site),
         web_keep_nginx_default=web.get("keep_nginx_default", default.web_keep_nginx_default),
         board=hardware.get("board"),
+        modules_first_id=data.get("modules", {}).get("first_id", default.modules_first_id),
     )

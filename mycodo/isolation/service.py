@@ -15,11 +15,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from mycodo.admin.system import MODULES_SOCKET
 from mycodo.module import ModuleError
 
 logger = logging.getLogger(__name__)
 
-SOCKET = "/run/mycodo-modules.sock"
+SOCKET = MODULES_SOCKET
 # Bytes of an order, and of an answer
 MOST = 65536
 # Seconds an order can take. Ending a process waits until nothing it started is left.
