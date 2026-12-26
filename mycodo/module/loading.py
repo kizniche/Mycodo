@@ -146,9 +146,14 @@ def find_class(namespace: ModuleType, declaration: Mapping[str, Any], where: str
 def methods_of(cls: type[Module], declaration: Mapping[str, Any]) -> dict[str, bool]:
     """The methods a module has of its own, each with whether it's an async def."""
     base = BASES[declaration["kind"]]
-    names = [name for name in CALLED if hasattr(base, name)]
-    names += [command["id"] for command in declaration.get("commands", [])]
+    names = may_be_called(declaration)
     return {name: inspect.iscoroutinefunction(getattr(cls, name)) for name in names if _has(cls, base, name)}
+
+
+def may_be_called(declaration: Mapping[str, Any]) -> list[str]:
+    """What Mycodo calls of a module that declares this, where it has it."""
+    names = [name for name in CALLED if hasattr(BASES[declaration["kind"]], name)]
+    return names + [command["id"] for command in declaration.get("commands", [])]
 
 
 def _has(cls: type[Module], base: type[Module], method: str) -> bool:

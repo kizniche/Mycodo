@@ -192,7 +192,7 @@ def test_two_files_with_the_same_name_are_two_modules(write_module):
 
 
 def test_the_registry_has_the_modules_that_come_with_mycodo():
-    registry = Registry.with_builtin(packages=False)
+    registry = Registry.with_builtin()
     assert registry.problems == {}
     cpu_load = registry.get("input", "system_cpu_load")
     assert (cpu_load.source, cpu_load.name) == ("builtin", "CPU load")
@@ -209,7 +209,8 @@ def test_the_registry_loads_a_folder_and_keeps_what_is_wrong_with_the_rest(write
     write_module("INPUT_INFORMATION = {}\n", "old.py", folder="custom/inputs")
     write_module(SENSOR, "copy_of_sensor.py", folder="custom/inputs")
     write_module("raise RuntimeError('not a module')\n", "_helpers.py", folder="custom/inputs")
-    registry = Registry.with_builtin(custom=tmp_path / "custom", packages=False)
+    registry = Registry.with_builtin()
+    registry.add_directory(tmp_path / "custom", "custom")
     modules = [(module.kind, module.id, module.source) for module in registry.all()]
     assert ("input", "system_cpu_load", "builtin") in modules
     assert [module for module in modules if module[2] != "builtin"] == [
@@ -223,28 +224,6 @@ def test_the_registry_loads_a_folder_and_keeps_what_is_wrong_with_the_rest(write
     assert registry.find("input", "nothing") is None
     with pytest.raises(UnknownModule, match="no input module with the id nothing"):
         registry.get("input", "nothing")
-
-
-def test_modules_of_installed_packages_are_found_by_their_entry_point(write_module, monkeypatch, tmp_path):
-    import importlib.metadata
-    import sys
-
-    write_module(RELAYS.replace("test_relays", "packaged_relays"), "packaged_module.py", folder="site")
-    write_module("MODULE = {'kind': 'output'}\n", "broken_module.py", folder="site")
-    monkeypatch.syspath_prepend(str(tmp_path / "site"))
-    found = [
-        importlib.metadata.EntryPoint("relays", "packaged_module", "mycodo.modules"),
-        importlib.metadata.EntryPoint("broken", "broken_module", "mycodo.modules"),
-        importlib.metadata.EntryPoint("missing", "a_package_that_isnt_installed", "mycodo.modules"),
-    ]
-    monkeypatch.setattr(importlib.metadata, "entry_points", lambda group: found if group == "mycodo.modules" else [])
-    registry = Registry()
-    registry.add_entry_points()
-    assert registry.get("output", "packaged_relays").source == "package"
-    assert set(registry.problems) == {"broken = broken_module", "missing = a_package_that_isnt_installed"}
-    assert "ModuleNotFoundError" in registry.problems["missing = a_package_that_isnt_installed"][0].message
-    for name in ("packaged_module", "broken_module"):
-        sys.modules.pop(name, None)
 
 
 @pytest.mark.parametrize(
@@ -322,7 +301,8 @@ def test_one_bad_file_never_stops_the_others(write_module, tmp_path):
     for name, text in BAD_FILES.items():
         write_module(text, name)
     write_module(RELAYS, "relays.py")
-    registry = Registry.with_builtin(custom=tmp_path / "custom", packages=False)
+    registry = Registry.with_builtin()
+    registry.add_directory(tmp_path / "custom", "custom")
     assert [module.id for module in registry.all() if module.source != "builtin"] == ["test_relays"]
     assert registry.get("input", "system_cpu_load").source == "builtin"
     assert {where.replace("\\", "/").rsplit("/", 1)[-1] for where in registry.problems} == set(BAD_FILES)

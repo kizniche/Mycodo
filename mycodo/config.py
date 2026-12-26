@@ -5,6 +5,7 @@
     [paths]
     data = "/var/lib/mycodo"
     run = "/run/mycodo"
+    cache = "/var/cache/mycodo"
 
     [influxdb]
     url = "http://127.0.0.1:8086"
@@ -36,7 +37,7 @@ DEFAULT_FILE = Path("/etc/mycodo/mycodo.toml")
 ENVIRONMENT_VARIABLE = "MYCODO_CONFIG"
 
 _KEYS = {
-    "paths": {"data", "run"},
+    "paths": {"data", "run", "cache"},
     "influxdb": {"url", "org", "bucket", "token"},
     "web": {"http_port", "https_port", "nginx_site", "keep_nginx_default"},
     "hardware": {"board"},
@@ -54,6 +55,8 @@ class ConfigError(Exception):
 class Config:
     data_dir: Path = Path("/var/lib/mycodo")
     run_dir: Path = Path("/run/mycodo")
+    # What can be made again
+    cache_dir: Path = Path("/var/cache/mycodo")
     influxdb_url: str = "http://127.0.0.1:8086"
     influxdb_org: str = "mycodo"
     influxdb_bucket: str = "mycodo"
@@ -76,6 +79,11 @@ class Config:
     @property
     def custom_modules(self) -> Path:
         return self.data_dir / "custom"
+
+    @property
+    def kept_modules(self) -> Path:
+        """What was read of the users' module files: the daemon writes it, and the web server reads it."""
+        return self.cache_dir / "modules.json"
 
     @property
     def pending_measurements(self) -> Path:
@@ -134,6 +142,7 @@ def load(path: Path | None = None) -> Config:
     return Config(
         data_dir=Path(paths.get("data", default.data_dir)),
         run_dir=Path(paths.get("run", default.run_dir)),
+        cache_dir=Path(paths.get("cache", default.cache_dir)),
         influxdb_url=influxdb.get("url", default.influxdb_url),
         influxdb_org=influxdb.get("org", default.influxdb_org),
         influxdb_bucket=influxdb.get("bucket", default.influxdb_bucket),

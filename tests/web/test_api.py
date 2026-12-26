@@ -57,7 +57,7 @@ def store():
 
 @pytest.fixture
 def api(database, daemon, store, tmp_path, write_module):
-    registry = Registry.with_builtin(packages=False)
+    registry = Registry.with_builtin()
     registry.add_file(write_module(GAUGE, "gauge.py"))
     registry.add_file(write_module(REGULATOR, "regulator.py"))
     config = Config(data_dir=tmp_path, run_dir=tmp_path / "run")
@@ -269,7 +269,7 @@ def test_past_values_need_influxdb(database, daemon, tmp_path):
     # An installation where InfluxDB isn't set up: said, not an error page
     config = Config(data_dir=tmp_path, run_dir=tmp_path / "run")
     app = create_app(
-        config, database=database, daemon=daemon, hasher=QUICK, registry=Registry.with_builtin(packages=False)
+        config, database=database, daemon=daemon, hasher=QUICK, registry=Registry.with_builtin()
     )
     browser = Browser(app)
     users = UserService(database, hasher=QUICK)

@@ -156,7 +156,7 @@ def daemon():
 
 @pytest.fixture
 def client(database, daemon, tmp_path, write_module):
-    registry = Registry.with_builtin(packages=False)
+    registry = Registry.with_builtin()
     registry.add_file(write_module(GAUGE, "gauge.py"))
     registry.add_file(write_module(REGULATOR, "regulator.py"))
     assert registry.problems == {}

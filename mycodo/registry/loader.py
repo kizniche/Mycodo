@@ -15,9 +15,9 @@ from mycodo.module.loading import (
     Problem,
     declaration_of,
     find_class,
+    may_be_called,
     methods_of,
     read_file,
-    run_entry_point,
     run_text,
 )
 from mycodo.registry import options as option_tools
@@ -30,7 +30,7 @@ __all__ = [
     "ModuleLoadError",
     "digest",
     "from_namespace",
-    "load_entry_point",
+    "from_what_was_read",
     "load_file",
     "load_text",
     "read_file",
@@ -39,12 +39,16 @@ __all__ = [
 
 @dataclass(frozen=True)
 class LoadedModule:
-    """A module ready to use: its declaration, its class, and the models that check its options."""
+    """A module ready to use: its declaration, its class, and the models that check its options.
+
+    A module that isn't Mycodo's own has no class here: its file was run in a process of its own (see
+    ``mycodo.daemon.files``), and only what it declares is known.
+    """
 
     kind: str
     id: str
     declaration: Mapping[str, Any]
-    cls: type[Module]
+    cls: type[Module] | None
     options_model: type[BaseModel]
     channel_options_model: type[BaseModel]
     # builtin, custom or package
@@ -97,16 +101,35 @@ def digest(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def load_entry_point(value: str, units: Units) -> LoadedModule:
-    """Load the module of an installed package here."""
-    return from_namespace(run_entry_point(value), units, "package", value)
-
-
 def from_namespace(
     namespace: ModuleType, units: Units, source: str, where: str, path: Path | None = None
 ) -> LoadedModule:
     """A loaded Python module (a module file, or a module of an installed package) as a Mycodo module."""
     declaration = declaration_of(namespace, where)
+    check(declaration, units, where)
+    cls = find_class(namespace, declaration, where)
+    cls.declaration = MappingProxyType(dict(declaration))
+    return _module(cls.declaration, cls, methods_of(cls, declaration), source, path)
+
+
+def from_what_was_read(
+    declaration: Any, methods: Any, digest: str, units: Units, path: Path, source: str = "custom"
+) -> LoadedModule:
+    """A module whose file was run in a process of its own, from what that process said. It can say anything, so
+    all of it is checked. Raises ModuleLoadError."""
+    where = str(path)
+    check(declaration, units, where)
+    known = may_be_called(declaration)
+    if not isinstance(methods, dict) or not all(
+        name in known and isinstance(is_async, bool) for name, is_async in methods.items()
+    ):
+        raise ModuleLoadError(where, [Problem("class", "Its process didn't say which methods its class has")])
+    read = _module(MappingProxyType(dict(declaration)), None, dict(methods), source, path)
+    return replace(read, digest=digest)
+
+
+def check(declaration: Any, units: Units, where: str) -> None:
+    """Raises ModuleLoadError with everything that's wrong with a declaration."""
     try:
         problems = check_declaration(declaration, units)
     except Exception as error:
@@ -114,12 +137,19 @@ def from_namespace(
         problems = [Problem("MODULE", f"The declaration can't be checked: {type(error).__name__}: {error}")]
     if problems:
         raise ModuleLoadError(where, problems)
-    cls = find_class(namespace, declaration, where)
-    cls.declaration = MappingProxyType(dict(declaration))
+
+
+def _module(
+    declaration: Mapping[str, Any],
+    cls: type[Module] | None,
+    methods: Mapping[str, bool],
+    source: str,
+    path: Path | None,
+) -> LoadedModule:
     return LoadedModule(
         kind=declaration["kind"],
         id=declaration["id"],
-        declaration=cls.declaration,
+        declaration=declaration,
         cls=cls,
         options_model=build_model(f"{declaration['id']}_options", declaration.get("options", [])),
         channel_options_model=build_model(
@@ -127,5 +157,5 @@ def from_namespace(
         ),
         source=source,
         path=path,
-        methods=methods_of(cls, declaration),
+        methods=methods,
     )

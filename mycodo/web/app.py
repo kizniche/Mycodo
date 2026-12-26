@@ -34,13 +34,14 @@ from mycodo.config import Config
 from mycodo.db import Database, Permission, current_revision, upgrade
 from mycodo.measurements import InfluxDBStore, MeasurementStore
 from mycodo.registry import Registry
+from mycodo.registry.kept import KeptRegistry
 from mycodo.services import DeviceService, LoginInfo, ServiceError, UserInfo, UserService
 from mycodo.services.users import DENSITIES, NAME_MAX, THEMES
 from mycodo.units.database import load_units
 from mycodo.web import account as account_pages
 from mycodo.web import devices as device_pages
 from mycodo.web.api import create_api
-from mycodo.web.daemon import DaemonClient
+from mycodo.web.daemon import DaemonChecks, DaemonClient
 
 logger = logging.getLogger("mycodo.web")
 HERE = Path(__file__).parent
@@ -123,8 +124,9 @@ def create_app(
     if registry is None:
         with database.read() as session:
             units = load_units(session)
-        # Loaded once, as the daemon loads them: the pages read what each module declares
-        registry = Registry.with_builtin(units, custom=config.custom_modules)
+        # The pages read what each module declares. Of a user's modules that's what the daemon has read of them:
+        # none of their files is run here
+        registry = KeptRegistry(Registry.with_builtin(units), config.kept_modules)
         for where, problems in registry.problems.items():
             logger.warning("A module can't be used: %s: %s", where, "; ".join(str(one) for one in problems))
     daemon = daemon or DaemonClient(config.daemon_socket)
@@ -422,7 +424,7 @@ def create_app(
         login = await run_in_threadpool(_logged_in, request)
         return _page(request, "partials/daemon.html", login, daemon=await daemon.status())
 
-    devices = DeviceService(database, registry)
+    devices = DeviceService(database, registry, checks=DaemonChecks(daemon))
     site = device_pages.Site(
         page=_page,
         logged_in=_logged_in,

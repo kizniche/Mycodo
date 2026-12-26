@@ -11,13 +11,15 @@ import json
 import logging
 import threading
 import time
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Coroutine, Iterable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, TypeVar
 from weakref import WeakValueDictionary
+
+from pydantic import BaseModel
 
 from mycodo import __version__
 from mycodo.boards import BoardError, choose
@@ -26,6 +28,7 @@ from mycodo.daemon.apart import Apart
 from mycodo.daemon.clock import Clock
 from mycodo.daemon.context import DeviceContext, DeviceOutputs, SavedState
 from mycodo.daemon.devicelog import DEVICE_LOGGER, DeviceLog, Line
+from mycodo.daemon.files import NotDone, UserFiles
 from mycodo.daemon.functions import CARRY_ON_FOR, FunctionOutputs, FunctionRunner
 from mycodo.daemon.outputs import (
     OFF,
@@ -45,9 +48,10 @@ from mycodo.hardware.gpio import Pins
 from mycodo.hardware.i2c import Answers, Buses, ask
 from mycodo.isolation.service import SOCKET, Modules, ServiceError
 from mycodo.measurements import InfluxDBStore, MeasurementStore, MeasurementWriter, Point
-from mycodo.registry import LoadedModule, Registry
+from mycodo.module import ModuleError
+from mycodo.registry import InvalidOptions, LoadedModule, Registry, UnknownModule
 from mycodo.services import DeviceInfo, DeviceService, NotFound
-from mycodo.services.devices import RUN_KEY, STATE_MEASUREMENTS
+from mycodo.services.devices import RUN_KEY, STATE_MEASUREMENTS, CantCheck, check_failed
 from mycodo.units.database import load_units
 
 logger = logging.getLogger(__name__)
@@ -70,6 +74,8 @@ RUNNING_FILE_INTERVAL = 30.0
 UNSET_FILE = "unset-outputs"
 # Seconds one Output gets to be set to what it stops as, after a daemon that ended without stopping
 STOP_OUTPUT_TIMEOUT = 30.0
+# Seconds an Output waits then for its module's file to be read, when that's new or has changed
+READING_TIMEOUT = 30.0
 
 Event = dict[str, Any]
 T = TypeVar("T")
@@ -104,8 +110,12 @@ class Daemon:
         running_file: Path | None = None,
         clock: Clock | None = None,
         modules_socket: Path | None = None,
+        user_files: Path | None = None,
+        kept_modules: Path | None = None,
     ) -> None:
         """
+        :param user_files: the folder of the users' own module files. They're read when the daemon starts
+        :param kept_modules: the file that what was read of them is kept in, for the next start and for the web server
         :param modules_socket: the socket of the service that has a process for each module that isn't
             Mycodo's own. None: there's none, and those modules aren't run
         :param clock: whether the system's clock is right. None: the system is asked
@@ -121,7 +131,10 @@ class Daemon:
         self.registry = registry
         self.store = store
         self._modules = Modules(modules_socket, self._device_ids) if modules_socket is not None else None
-        self.devices = DeviceService(database, registry)
+        # The users' module files: read in processes of their own, which their check of options is done in too
+        self.files = UserFiles(registry, self._modules, user_files, kept_modules)
+        self._reading: asyncio.Task[None] | None = None
+        self.devices = DeviceService(database, registry, checks=_Checks(self))
         self.writer = MeasurementWriter(store, pending_file, interval=write_interval)
         # The system's buses: one lock each, shared by the devices on it
         self.buses = Buses()
@@ -170,6 +183,8 @@ class Daemon:
         # What each Output's channels should be at, from all that want something of them
         self.clock = clock if clock is not None else Clock()
         self.sharing = Sharing(self._running_channel, self._publish_channel, lambda: self.clock.right)
+        # Why options that an older version of a module saved couldn't be converted
+        self._not_converted: dict[str, str] = {}
         self._stopped = False
         self._streams_ended = False
         # Each device's newest log lines, for its page
@@ -186,7 +201,7 @@ class Daemon:
             upgrade(database)
         with database.read() as session:
             units = load_units(session)
-        registry = Registry.with_builtin(units, custom=config.custom_modules)
+        registry = Registry.with_builtin(units)
         for where, problems in registry.problems.items():
             logger.warning("A module can't be used: %s: %s", where, "; ".join(str(problem) for problem in problems))
         store = InfluxDBStore(config.influxdb_url, config.influxdb_token, config.influxdb_org, config.influxdb_bucket)
@@ -203,6 +218,8 @@ class Daemon:
             running_file=config.data_dir / "running",
             clock=Clock(config.data_dir / "clock"),
             modules_socket=Path(SOCKET),
+            user_files=config.custom_modules,
+            kept_modules=config.kept_modules,
         )
 
     def pin_states(self) -> dict[str, Any]:
@@ -227,6 +244,11 @@ class Daemon:
         self._unset_outputs = self._noted_unset()
         if not ended_badly and not self._unset_outputs:
             return True
+        self._loop = asyncio.get_running_loop()
+        await asyncio.to_thread(self.files.take_known)
+        if self.files.unread:
+            # Only the Outputs whose module that is wait for it
+            self._reading = asyncio.create_task(self.files.read_the_rest(), name="users-files")
         if ended_badly:
             logger.warning("The daemon ended without stopping its outputs: setting each to what it stops as")
         devices = self.devices.all(secrets=True)
@@ -252,6 +274,9 @@ class Daemon:
         done |= {device.id for device, worked in zip(active, results, strict=True) if worked}
         self._forget_unset(done)
         every = all(results) and done >= set(earlier)
+        if self._reading is not None:
+            self._reading.cancel()
+            await asyncio.gather(self._reading, return_exceptions=True)
         if self._modules is not None:
             self._modules.close()
         for step in (self.writer.stop, self.store.close):
@@ -305,8 +330,13 @@ class Daemon:
     async def _only_stop(self, device: DeviceInfo) -> bool:
         """One Output to what it stops as, for stop_outputs()."""
         module = self.registry.find(device.kind, device.module)
+        if module is None and self._reading is not None:
+            await asyncio.wait({self._reading}, timeout=READING_TIMEOUT)
+            module = self.registry.find(device.kind, device.module)
+            if module is not None:
+                device = self.devices.get(device.id, secrets=True)
         try:
-            if module is None or not device.options_valid:
+            if module is None or not device.options_valid or self._is_older(device):
                 raise DaemonError("its module isn't installed, or its options don't fit it")
             if module.isolated and self._modules is None:
                 raise DaemonError("modules that aren't Mycodo's own can't be run on this system")
@@ -338,11 +368,10 @@ class Daemon:
                 f"The settings database is at revision {current} and this version of Mycodo needs {needed}. "
                 "Upgrade it, as the mycodo user: mycodo-daemon --upgrade-database"
             )
-        for device_id, problem in (await self._in_database(self.devices.upgrade_options)).items():
-            if problem is not None:
-                logger.warning("The options of device %s couldn't be converted: %s", device_id, problem)
-        self.started_at = datetime.now(UTC)
         self._loop = asyncio.get_running_loop()
+        await asyncio.to_thread(self.files.take_known)
+        self._say_converted(await self._in_database(self.devices.upgrade_options))
+        self.started_at = datetime.now(UTC)
         logging.getLogger(DEVICE_LOGGER).addHandler(self.device_log)
         self.writer.start()
         self._tasks = [asyncio.create_task(self._watch_the_loop(), name="loop-delay")]
@@ -361,6 +390,7 @@ class Daemon:
         active = [device for device in listed if device.enabled and device.kind != DeviceKind.ACTION]
         for device in sorted(active, key=lambda one: _ORDER.index(DeviceKind(one.kind))):
             await self._start(device)
+        self._tasks.append(asyncio.create_task(self._read_users_files(listed), name="users-files"))
         # Once everything is started: it would take a device that isn't yet for one it wasn't told about
         self._tasks.append(asyncio.create_task(self._check_every_interval(), name="check-for-changes"))
         logger.info("Mycodo %s is running %s devices", __version__, len(self._runners))
@@ -376,6 +406,8 @@ class Daemon:
         # No change is taken up from here on. One that is under way is finished first: an Output that's
         # between being stopped and started again is one of those that are stopped below.
         self._stopped = True
+        # That can be a device whose options its module is converting: the Outputs aren't kept waiting for it
+        self.files.close()
         for lock in list(self._locks.values()):
             async with lock:
                 pass
@@ -564,6 +596,15 @@ class Daemon:
             if self._give_up(device_id, device, self._pins_in_use(), other) or noted:
                 await asyncio.to_thread(self._keep_unset)
             self._changed_at[device_id] = device.updated_at
+            if device.enabled and self._is_older(device):
+                # It can take a while, in which its page says so
+                message = "Its options are from an older version of its module, and are being converted"
+                self._not_running[device_id] = Status(state=ERROR, message=message)
+                self._publish_status(device_id, self._not_running[device_id])
+                await self._convert([device_id])
+                self._not_running.pop(device_id, None)
+                device = await self._in_database(lambda: self.devices.get(device_id, secrets=True))
+                self._changed_at[device_id] = device.updated_at
             if not device.enabled or device.kind == DeviceKind.ACTION:
                 # Also one that couldn't be started any more, and still kept something off
                 self.sharing.leave(device_id)
@@ -875,6 +916,76 @@ class Daemon:
     def unsubscribe(self, queue: "asyncio.Queue[Event | None]") -> None:
         self._listeners.discard(queue)
 
+    async def _read_users_files(self, listed: Iterable[DeviceInfo]) -> None:
+        """Read the new and changed files of users, while all that doesn't need them runs already. Each device
+        whose module was read is started then."""
+        try:
+            # Of modules that are known, and whose devices were saved by an older version all the same
+            older = {(device.kind, device.module) for device in listed if self._is_older(device)}
+            for kind, module_id in older:
+                await self._module_is_there(self.registry.get(kind, module_id))
+            if self.files.unread:
+                await self.files.read_the_rest(self._module_is_there)
+                for device_id in list(self._not_running):
+                    # Its file couldn't be used, or there's none: that's what its page says now
+                    if self.registry.find(*await self._in_database(self._module_of, device_id)) is None:
+                        await self.reload(device_id)
+        except Exception:
+            logger.exception("Reading the users' module files failed")
+
+    def _module_of(self, device_id: str) -> tuple[str, str]:
+        try:
+            device = self.devices.get(device_id)
+        except NotFound:
+            return "", ""
+        return device.kind, device.module
+
+    async def _module_is_there(self, module: LoadedModule) -> None:
+        """A user's module was read: what an older version of it saved is converted, and its devices start."""
+        its = [one for one in await self._in_database(self.devices.all, module.kind) if one.module == module.id]
+        # Those that are active are converted as they're started
+        await asyncio.gather(*(self.reload(device.id) for device in its if device.enabled))
+        await self._convert([device.id for device in its if not device.enabled and self._is_older(device)])
+
+    def _is_older(self, device: DeviceInfo) -> bool:
+        module = self.registry.find(device.kind, device.module)
+        return module is not None and device.options_version < module.options_version
+
+    async def _convert(self, device_ids: list[str]) -> None:
+        """Convert options of users' modules. Not in the database's thread: their processes are waited for."""
+        if device_ids:
+            self._say_converted(await asyncio.to_thread(self.devices.upgrade_options, device_ids))
+
+    def _say_converted(self, results: Mapping[str, str | None]) -> None:
+        for device_id, problem in results.items():
+            if problem is None:
+                self._not_converted.pop(device_id, None)
+            else:
+                self._not_converted[device_id] = problem
+                logger.warning("The options of device %s couldn't be converted: %s", device_id, problem)
+
+    def _why_older(self, device: DeviceInfo) -> str:
+        problem = self._not_converted.get(device.id)
+        return f"and couldn't be converted: {problem}" if problem else "and are being converted"
+
+    async def check_options(self, kind: str, module_id: str, digest: str, values: Mapping[str, Any]) -> None:
+        """Have a user's module look at options, for the web server. Raises InvalidOptions, CantCheck, and
+        LookupError when there's no such module or its file isn't the one that was read."""
+        module = self.registry.get(kind, module_id)
+        if module.digest != digest:
+            raise UnknownModule(f"{module.name} has changed: load the page again")
+        await self._look_at(module, module.validate(values))
+
+    async def _look_at(self, module: LoadedModule, options: BaseModel) -> None:
+        try:
+            await self.files.check_options(module, options)
+        except NotDone as error:
+            raise CantCheck(str(error)) from None
+        except ModuleError as error:
+            raise InvalidOptions({"options": str(error)}) from None
+        except Exception as error:
+            raise check_failed(str(error)) from None
+
     async def _start(self, device: DeviceInfo, resume: Resume | None = None) -> None:
         """
         :param resume: for an Output started again while the daemon runs, still driving what it did: its
@@ -884,7 +995,15 @@ class Daemon:
         self._changed_at[device.id] = device.updated_at
         module = self.registry.find(device.kind, device.module)
         if module is None:
-            self._cant_run(device, f"The module {device.module} isn't installed")
+            self._cant_run(
+                device,
+                "The files of users' modules are being read: it starts once its own was"
+                if self.files.unread
+                else f"The module {device.module} isn't installed, or its file can't be used",
+            )
+            return
+        if device.options_version < module.options_version:
+            self._cant_run(device, f"Its options are from an older version of its module, {self._why_older(device)}")
             return
         if not device.options_valid:
             self._cant_run(device, "Its saved options don't fit the module any more: save the device's options again")
@@ -1294,3 +1413,28 @@ def _put(queue: "asyncio.Queue[Event | None]", event: Event | None) -> None:
         with contextlib.suppress(asyncio.QueueEmpty):
             queue.get_nowait()
     queue.put_nowait(event)
+
+
+class _Checks:
+    """What the settings' rules ask users' modules, from a thread."""
+
+    def __init__(self, daemon: Daemon) -> None:
+        self._daemon = daemon
+
+    def _wait_for(self, asked: Coroutine[Any, Any, T]) -> T:
+        loop = self._daemon._loop
+        if loop is None or not loop.is_running():
+            asked.close()
+            raise CantCheck("Mycodo's daemon isn't running")
+        return asyncio.run_coroutine_threadsafe(asked, loop).result()
+
+    def validate(self, module: LoadedModule, options: BaseModel) -> None:
+        self._wait_for(self._daemon._look_at(module, options))
+
+    def upgrade(self, module: LoadedModule, version: int, options: dict[str, Any]) -> Any:
+        try:
+            return self._wait_for(self._daemon.files.upgrade_options(module, version, options))
+        except NotDone as error:
+            raise CantCheck(str(error)) from None
+        except Exception as error:
+            raise ModuleError(str(error)) from None

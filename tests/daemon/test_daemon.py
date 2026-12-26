@@ -82,7 +82,7 @@ async def test_what_cant_be_run_says_why_without_stopping_the_rest(daemon, devic
     await eventually(lambda: daemon.status_of(probe.id).state == "running")
     await eventually(lambda: daemon.status_of(relay.id).state == "running")
     assert "saved options don't fit the module" in daemon.status_of(stale.id).message
-    assert daemon.status_of(gone.id).message == "The module removed_module isn't installed"
+    assert daemon.status_of(gone.id).message == "The module removed_module isn't installed, or its file can't be used"
     assert daemon.status()["devices"] == {"error": 2, "running": 2}
 
 
@@ -452,9 +452,10 @@ def test_leaving_gives_the_module_threads_a_moment_to_end(monkeypatch, caplog):
 
 def write_config(tmp_path, url="http://127.0.0.1:9"):
     file = tmp_path / "mycodo.toml"
-    data, run = (tmp_path / "data").as_posix(), (tmp_path / "run").as_posix()
+    data, run, cache = ((tmp_path / name).as_posix() for name in ("data", "run", "cache"))
     file.write_text(
-        f'[paths]\ndata = "{data}"\nrun = "{run}"\n\n[influxdb]\nurl = "{url}"\ntoken = "not-a-real-token"\n',
+        f'[paths]\ndata = "{data}"\nrun = "{run}"\ncache = "{cache}"\n\n'
+        f'[influxdb]\nurl = "{url}"\ntoken = "not-a-real-token"\n',
         encoding="utf-8",
     )
     (tmp_path / "data").mkdir()
@@ -467,18 +468,21 @@ async def test_an_installations_daemon_is_made_from_its_settings(tmp_path, write
     file = write_config(tmp_path)
     custom = tmp_path / "data" / "custom" / "inputs"
     custom.mkdir(parents=True)
-    (custom / "probe.py").write_text(PROBE, encoding="utf-8")
+    (custom / "probe.py").write_text("raise RuntimeError('run in the daemon')\n" + PROBE, encoding="utf-8")
     from mycodo.config import load
 
     daemon = Daemon.from_config(load(file))
     try:
-        # A new installation's database is created, with the modules that come with Mycodo and the user's own
+        # A new installation's database is created, with the modules that come with Mycodo
         assert (tmp_path / "data" / "mycodo.db").exists()
-        assert {module.id for module in daemon.registry.all()} >= {"system_cpu_load", "probe"}
-        assert [module.id for module in daemon.registry.all() if module.source != "builtin"] == ["probe"]
+        assert "system_cpu_load" in {module.id for module in daemon.registry.all()}
+        assert all(module.source == "builtin" for module in daemon.registry.all())
         assert isinstance(daemon.store, InfluxDBStore)
         await daemon.start()
         assert daemon.status()["devices"] == {}
+        # The user's own is read in a process of its own, which there's no service for here
+        await eventually(lambda: daemon.registry.problems)
+        assert "run in the daemon" not in str(daemon.registry.problems)
     finally:
         await daemon.stop()
 
@@ -555,7 +559,7 @@ async def test_the_real_daemon_measures_answers_on_its_socket_and_stops_cleanly(
     config = Config(data_dir=tmp_path / "data", run_dir=tmp_path / "run")
     database = Database(config.database)
     upgrade(database)
-    devices = DeviceService(database, Registry.with_builtin(packages=False))
+    devices = DeviceService(database, Registry.with_builtin())
     cpu = devices.add("input", "system_cpu_load")
     devices.update(cpu.id, enabled=True, period=0.2)
     database.close()

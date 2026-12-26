@@ -23,6 +23,7 @@ from mycodo.daemon.runner import reason
 from mycodo.measurements.types import check_id
 from mycodo.module import ModuleError
 from mycodo.registry import InvalidOptions
+from mycodo.services.devices import CantCheck
 
 # Seconds between comment lines on an idle event stream, which keep the connection open
 KEEPALIVE = 15.0
@@ -100,6 +101,27 @@ def create_app(daemon: Daemon) -> Starlette:
                 for measurement_id, point in found.items()
             }
         )
+
+    async def check(request: Request) -> Response:
+        """Have a user's module check options, in its own process, before the web server saves them."""
+        asked = await _asked(request)
+        if isinstance(asked, Response):
+            return asked
+        options = asked.get("options")
+        try:
+            await daemon.check_options(
+                str(asked.get("kind", "")),
+                str(asked.get("module", "")),
+                str(asked.get("digest", "")),
+                options if isinstance(options, dict) else {},
+            )
+        except InvalidOptions as error:
+            return JSONResponse({"error": "Some options aren't right", "errors": dict(error.errors)}, status_code=400)
+        except LookupError as error:
+            return _error(404, str(error))
+        except CantCheck as error:
+            return _error(502, str(error))
+        return JSONResponse({"right": True})
 
     async def channels(request: Request) -> Response:
         """Every running Output's channels: what each is set to, since when, by what."""
@@ -215,6 +237,7 @@ def create_app(daemon: Daemon) -> Starlette:
             Route("/measurements/latest", latest),
             Route("/pins", pins),
             Route("/i2c/{bus:int}/ask", bus, methods=["POST"]),
+            Route("/modules/check", check, methods=["POST"]),
             Route("/channels", channels),
             Route("/channels/{channel_id}/set", switch, methods=["POST"]),
             Route("/channels/{channel_id}/hold", hold, methods=["POST"]),

@@ -115,6 +115,7 @@ class Here:
     async def begin(self) -> bool:
         if self.instance is not None:
             return False
+        assert self._module.cls is not None
         self.instance = self._module.cls(self._context)
         return True
 

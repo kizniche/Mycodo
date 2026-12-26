@@ -20,7 +20,7 @@ QUICK = PasswordHasher(time_cost=1, memory_cost=8, parallelism=1)
 @pytest.fixture
 def client(database, tmp_path):
     config = Config(data_dir=tmp_path, run_dir=tmp_path / "run")
-    registry = Registry.with_builtin(packages=False)
+    registry = Registry.with_builtin()
     app = create_app(config, database=database, daemon=Daemon(), hasher=QUICK, registry=registry)
     client = Browser(app)
     client.app = app

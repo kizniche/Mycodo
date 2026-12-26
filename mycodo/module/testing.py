@@ -383,4 +383,5 @@ def create(cls: type[Module], options: Mapping[str, Any] | None = None, context:
         raise AssertionError(str(error)) from None
     context = context or FakeContext()
     context.options = finished(loaded.validate(options or {}))
+    assert loaded.cls is not None
     return loaded.cls(context)

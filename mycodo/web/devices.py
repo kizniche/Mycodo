@@ -574,9 +574,10 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
                     return await device_page(request, login, device, 400, typed, problem=said)
                 errors = {at: said}
         if errors:
-            return await device_page(
-                request, login, device, 400, typed, errors, problem="Not saved: see what's marked below."
-            )
+            # What's wrong with the options together, as the module's own check says it, has no field of its own
+            together = errors.pop("options", "")
+            problem = f"Not saved: {together}" if together else "Not saved: see what's marked below."
+            return await device_page(request, login, device, 400, typed, errors, problem=problem)
         await daemon.reload(device.id)
         return RedirectResponse(f"{base}/{device.id}?saved=1", 303)
 

@@ -5,15 +5,18 @@ Every rule about devices is here once. Sessions stay inside: callers get plain o
 """
 
 import copy
+import functools
+import json
 import math
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, Protocol, TypeVar
 
+from pydantic import BaseModel
 from sqlalchemy import Select, delete, func, or_, select, update
 from sqlalchemy.orm import Session, object_session
 
@@ -51,6 +54,36 @@ class NotFound(ServiceError):
 
 class NotAllowed(ServiceError):
     pass
+
+
+class CantCheck(ServiceError):
+    """A module that isn't Mycodo's own couldn't be asked about its options: its process couldn't be had, or took
+    too long. It isn't known whether anything is wrong with them."""
+
+
+class Checks(Protocol):
+    """Asks modules that aren't Mycodo's own about their options, each in a process of its own. Both raise
+    CantCheck when that isn't possible now."""
+
+    def validate(self, module: LoadedModule, options: BaseModel) -> None:
+        """The module's own check. Raises InvalidOptions."""
+
+    def upgrade(self, module: LoadedModule, version: int, options: dict[str, Any]) -> Any:
+        """What the module makes of options that this older version of it saved. Raises what goes wrong."""
+
+
+class _ToCheck(Exception):
+    """Raised in the middle of a write: the module has to look at these options first. Nothing is written, and the
+    database is free while it does."""
+
+    def __init__(self, module: LoadedModule, options: BaseModel, key: str) -> None:
+        super().__init__(key)
+        self.module, self.options, self.key = module, options, key
+
+
+T = TypeVar("T")
+# How often options are checked anew when others save the same device meanwhile
+CHECKS_MOST = 3
 
 
 class Incomplete(ServiceError):
@@ -231,10 +264,12 @@ PERIOD_MIN = 0.1
 
 
 class DeviceService:
-    def __init__(self, database: Database, registry: Registry, sys: Path = SYS) -> None:
+    def __init__(self, database: Database, registry: Registry, sys: Path = SYS, checks: Checks | None = None) -> None:
         """
         :param sys: the system's /sys, where a bus's place in the system is read from
+        :param checks: what asks users' modules about their options. None: nothing can here
         """
+        self._checks = checks
         self._database = database
         self._registry = registry
         self._sys = sys
@@ -269,6 +304,18 @@ class DeviceService:
         Options not given get the module's defaults. ``edit_code`` says whether the user may set
         options that hold Python code.
         """
+        return self._with_checks(functools.partial(self._add, kind, module_id, name, parent_id, options, edit_code))
+
+    def _add(
+        self,
+        kind: str,
+        module_id: str,
+        name: str | None,
+        parent_id: str | None,
+        options: Mapping[str, Any] | None,
+        edit_code: bool,
+        checked: str | None,
+    ) -> DeviceInfo:
         module = self._module(kind, module_id)
         declaration = module.declaration
         with self._database.write() as session:
@@ -335,7 +382,7 @@ class DeviceService:
                         )
             device.channels = [channels[number] for number in sorted(channels)]
             session.flush()
-            self._set_options(session, device, module, options or {}, edit_code)
+            self._set_options(session, device, module, options or {}, edit_code, checked)
             session.flush()
             return self._info(device, secrets=False)
 
@@ -358,6 +405,25 @@ class DeviceService:
         saved value, since pages never get those to send back. Activating a device needs every
         required option set.
         """
+        return self._with_checks(
+            functools.partial(
+                self._update, device_id, name, enabled, period, start_offset, log_level, position, options, edit_code
+            )
+        )
+
+    def _update(
+        self,
+        device_id: str,
+        name: str | _Unset,
+        enabled: bool | _Unset,
+        period: float | None | _Unset,
+        start_offset: float | None | _Unset,
+        log_level: str | _Unset,
+        position: int | _Unset,
+        options: Mapping[str, Any] | _Unset,
+        edit_code: bool,
+        checked: str | None,
+    ) -> DeviceInfo:
         with self._database.write() as session:
             device = self._device(session, device_id)
             if not isinstance(name, _Unset):
@@ -386,7 +452,9 @@ class DeviceService:
             if not isinstance(options, _Unset):
                 if module is None:
                     raise ServiceError(f"The module {device.module} isn't installed, so its options can't be changed")
-                self._set_options(session, device, module, options, edit_code)
+                self._set_options(session, device, module, options, edit_code, checked)
+                # All of them, as this version of the module has them
+                device.module_options_version = module.options_version
             if not isinstance(enabled, _Unset | bool):
                 raise ServiceError("A device is active or not: enabled is true or false")
             activating = enabled is True and not device.enabled
@@ -763,38 +831,96 @@ class DeviceService:
             self._clear(session, uses)
             session.delete(device)
 
-    def upgrade_options(self) -> dict[str, str | None]:
+    def upgrade_options(self, device_ids: Iterable[str] | None = None) -> dict[str, str | None]:
         """Convert the options of devices saved by an older version of their module.
 
-        Run when Mycodo starts. Returns each converted device's ID with None, or with what went
-        wrong: such a device is deactivated and its options are left as they were.
+        Run when Mycodo starts, and for a user's module once its file was read. Returns each converted device's
+        ID with None, or with what went wrong: such a device is deactivated and its options are left as they were.
+        One whose module couldn't be asked is left as it is, and tried again the next time.
+
+        :param device_ids: only these. None: all whose module is Mycodo's own
         """
+        only = set(device_ids) if device_ids is not None else None
+        with self._database.read() as session:
+            query = select(Device.id, Device.kind, Device.module, Device.module_options_version)
+            found = [(row[0], row[1], row[2], row[3]) for row in session.execute(query)]
         results: dict[str, str | None] = {}
-        with self._database.write() as session:
-            for device in session.scalars(select(Device)).all():
-                module = self._registry.find(device.kind, device.module)
-                saved_by = device.module_options_version
-                if module is None or saved_by == module.options_version:
-                    continue
-                if saved_by > module.options_version:
-                    results[device.id] = (
-                        f"Its options were saved by version {saved_by} of the module, which is newer than "
-                        f"the installed version {module.options_version}"
-                    )
-                    continue
-                try:
-                    # On its own, so one device that can't be saved doesn't undo the others
-                    with session.begin_nested():
-                        upgraded = module.cls.upgrade_options(saved_by, copy.deepcopy(device.options))
-                        self._set_options(session, device, module, upgraded, edit_code=True, keep_secrets=False)
-                        device.module_options_version = module.options_version
-                        session.flush()
-                    results[device.id] = None
-                except Exception as error:
-                    session.refresh(device)
-                    device.enabled = False
-                    results[device.id] = f"{type(error).__name__}: {error}"
+        for device_id, kind, module_id, saved_by in found:
+            module = self._registry.find(kind, module_id)
+            if module is None or saved_by == module.options_version:
+                continue
+            if (device_id not in only) if only is not None else (module.cls is None):
+                continue
+            if saved_by > module.options_version:
+                results[device_id] = (
+                    f"Its options were saved by version {saved_by} of the module, which is newer than "
+                    f"the installed version {module.options_version}"
+                )
+                continue
+            try:
+                self._upgrade(device_id, module)
+                results[device_id] = None
+            except (CantCheck, NotFound) as error:
+                results[device_id] = str(error)
+            except Exception as error:
+                results[device_id] = (
+                    str(error) if isinstance(error, ModuleError) else f"{type(error).__name__}: {error}"
+                )
+                with self._database.write() as session:
+                    device = session.get(Device, device_id)
+                    if device is not None and device.module_options_version == saved_by:
+                        device.enabled = False
         return results
+
+    def _upgrade(self, device_id: str, module: LoadedModule) -> None:
+        """One device's options. On its own, so one that can't be saved doesn't undo the others."""
+        for _ in range(CHECKS_MOST):
+            with self._database.read() as session:
+                device = self._device(session, device_id)
+                saved_by, before = device.module_options_version, copy.deepcopy(device.options)
+            if saved_by >= module.options_version:
+                # Saved by a user meanwhile, as they are now
+                return
+            if module.cls is not None:
+                upgraded = module.cls.upgrade_options(saved_by, copy.deepcopy(before))
+            elif "upgrade_options" not in module.methods:
+                upgraded = before
+            elif self._checks is None:
+                raise CantCheck(f"{module.name} converts its options itself, which can't be done here")
+            else:
+                upgraded = self._checks.upgrade(module, saved_by, copy.deepcopy(before))
+            if self._with_checks(functools.partial(self._save_upgraded, device_id, module, before, upgraded)):
+                return
+        raise CantCheck("Someone else is saving this device's options too")
+
+    def _save_upgraded(
+        self, device_id: str, module: LoadedModule, before: dict[str, Any], upgraded: Any, checked: str | None
+    ) -> bool:
+        """Returns False when its options aren't any more what was converted."""
+        with self._database.write() as session:
+            device = self._device(session, device_id)
+            if device.options != before:
+                return False
+            self._set_options(session, device, module, upgraded, edit_code=True, checked=checked, keep_secrets=False)
+            device.module_options_version = module.options_version
+            session.flush()
+        return True
+
+    def _with_checks(self, write: Callable[[str | None], T]) -> T:
+        """Do a write in which a module that isn't Mycodo's own may have to check options. It does so between two
+        tries: what's checked is compared in the write, so nothing is saved that it hasn't seen."""
+        checked = None
+        for _ in range(CHECKS_MOST + 1):
+            try:
+                return write(checked)
+            except _ToCheck as wanted:
+                if self._checks is None:
+                    raise CantCheck(
+                        f"{wanted.module.name} checks its options itself, which can't be done here"
+                    ) from None
+                module, options, checked = wanted.module, wanted.options, wanted.key
+            self._checks.validate(module, options)
+        raise ServiceError("Someone else is saving this device's options too: try again")
 
     def _module(self, kind: str, module_id: str) -> LoadedModule:
         try:
@@ -816,9 +942,13 @@ class DeviceService:
         module: LoadedModule,
         values: Mapping[str, Any],
         edit_code: bool,
+        checked: str | None,
         keep_secrets: bool = True,
     ) -> None:
-        """Check options against the module and what they refer to, save them, and rewrite the index of their uses."""
+        """Check options against the module and what they refer to, save them, and rewrite the index of their uses.
+
+        :param checked: what the module has looked at already, in a process of its own (see ``_ToCheck``)
+        """
         before = device.options or {}
         if not isinstance(values, Mapping):
             raise InvalidOptions({"options": "The options are given by name"})
@@ -830,15 +960,17 @@ class DeviceService:
                 if declared["type"] == "secret" and values.get(declared["id"]) is None:
                     values[declared["id"]] = before.get(declared["id"])
         validated = module.validate(values)
-        try:
-            module.cls.validate(validated)
-        except ModuleError as error:
-            raise InvalidOptions({"options": str(error)}) from None
-        except Exception as error:
-            # A mistake in the module's own check: the module's problem, said as one
-            message = f"The module's check of the options failed: {type(error).__name__}: {error}"
-            raise InvalidOptions({"options": message}) from None
+        if module.cls is not None:
+            try:
+                module.cls.validate(validated)
+            except ModuleError as error:
+                raise InvalidOptions({"options": str(error)}) from None
+            except Exception as error:
+                # A mistake in the module's own check: the module's problem, said as one
+                raise check_failed(f"{type(error).__name__}: {error}") from None
         stored = option_tools.to_stored(validated)
+        # What a check in another process was of: the module's file and these values
+        key = json.dumps([module.digest, stored], sort_keys=True)
         # An item of a list gets its own ID when it's first saved, and keeps it. An ID that isn't one of
         # this device's saved items for the list, or is given twice, isn't taken: the item is new. An
         # item that measures something else now is a new series, with a new ID.
@@ -882,6 +1014,9 @@ class DeviceService:
                 errors[reference.option] = problem
         if errors:
             raise InvalidOptions(errors)
+        if module.cls is None and "validate" in module.methods and key != checked:
+            # Only now: a user's code isn't run for what can't be saved anyway
+            raise _ToCheck(module, validated, key)
         device.options = stored
         self._listed_measurements(session, device, module, stored)
         for reference in found:
@@ -1234,6 +1369,11 @@ class DeviceService:
         except UnitError:
             # A kind or unit the user removed: the values are as the module reports them
             return unit
+
+
+def check_failed(said: str) -> InvalidOptions:
+    """A mistake in a module's own check of its options: what whoever saves them is told."""
+    return InvalidOptions({"options": f"The module's check of the options failed: {said}"})
 
 
 def _declared(module: LoadedModule, saved: Mapping[str, Any]) -> dict[str, Any]:

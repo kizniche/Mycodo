@@ -10,7 +10,7 @@ from ..conftest import REGULATOR
 
 @pytest.fixture
 def devices(database, tmp_path):
-    return DeviceService(database, Registry.with_builtin(packages=False), sys=tmp_path / "sys")
+    return DeviceService(database, Registry.with_builtin(), sys=tmp_path / "sys")
 
 
 def listed(*values):
@@ -110,7 +110,7 @@ def test_a_topic_that_cant_be_subscribed_to_is_said_when_its_saved(devices):
 
 
 def test_an_item_that_something_uses_isnt_taken_out_unseen(database, write_module, tmp_path):
-    registry = Registry.with_builtin(packages=False)
+    registry = Registry.with_builtin()
     registry.add_file(write_module(REGULATOR, "regulator.py"))
     devices = DeviceService(database, registry, sys=tmp_path / "sys")
     tank = {"topic": "tank", "kind": "temperature", "unit": "celsius", "name": "Tank"}
