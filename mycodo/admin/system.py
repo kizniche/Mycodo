@@ -170,13 +170,28 @@ class System:
         taken = [f"the user {user.pw_name} ({user.pw_uid})" for user in pwd.getpwall() if first <= user.pw_uid <= last]
         taken += [f"the group {one.gr_name} ({one.gr_gid})" for one in grp.getgrall() if first <= one.gr_gid <= last]
         for name in ("/etc/subuid", "/etc/subgid"):
-            with contextlib.suppress(OSError, ValueError):
-                for line in self.path(name).read_text(encoding="utf-8").splitlines():
-                    if not line.strip() or line.startswith("#"):
-                        continue
-                    owner, start, size = line.split(":")
-                    if int(start) <= last and first < int(start) + int(size):
-                        taken.append(f"{owner}'s range in {name} ({start} to {int(start) + int(size) - 1})")
+            try:
+                lines = self.path(name).read_text(encoding="utf-8", errors="replace").splitlines()
+            except FileNotFoundError:
+                continue
+            except OSError as error:
+                raise AdminError(
+                    f"{name} can't be read, so Mycodo can't tell which IDs are given out: {error}"
+                ) from None
+            for number, line in enumerate(lines, 1):
+                if not line.strip() or line.lstrip().startswith("#"):
+                    continue
+                try:
+                    owner, start_text, size_text = line.split(":")
+                    start, size = int(start_text), int(size_text)
+                except ValueError:
+                    # Not skipped: the lines after it would be looked at, but this one could be a range too
+                    raise AdminError(
+                        f"Line {number} of {name} can't be read (a name, a first ID and a count, with a colon "
+                        "between them), so Mycodo can't tell which IDs are given out. Correct or remove it."
+                    ) from None
+                if start <= last and first < start + size:
+                    taken.append(f"{owner}'s range in {name} ({start} to {start + size - 1})")
         return taken
 
     def owner(self, path: Path) -> str:

@@ -106,7 +106,8 @@ class FakeSystem(System):
             # The web server needs its socket, so systemd starts that with it, and the daemon wants the
             # one of the users' modules
             self.running |= units | ({"mycodo-web.socket"} if WEB in units else set())
-            self.running |= {"mycodo-modules.socket"} if DAEMON in units else set()
+            if DAEMON in units and (self.path("/etc/systemd/system") / "mycodo-modules.socket").exists():
+                self.running.add("mycodo-modules.socket")
         if words[:2] == ["systemctl", "stop"] or words[:3] == ["systemctl", "disable", "--now"]:
             self.running -= units
         if words[:2] == ["systemctl", "is-active"]:

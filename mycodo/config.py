@@ -51,6 +51,9 @@ _KEYS = {
 }
 # The settings that are numbers, and the ones that are true or false. Every other one is text.
 _PORTS = {"http_port", "https_port"}
+# The least and the highest that the first of the users' modules' user IDs can be: above the system's own, and
+# with room for the 6000 that follow
+FIRST_ID_LEAST, FIRST_ID_MOST = 1000, 2_000_000_000
 _SWITCHES = {"nginx_site", "keep_nginx_default"}
 
 
@@ -110,6 +113,11 @@ class Config:
         return self.run_dir.with_name(self.run_dir.name + "-web") / "web.sock"
 
 
+def is_first_id(value: object) -> bool:
+    """Whether a value can be the first of the user IDs that users' modules run as."""
+    return isinstance(value, int) and not isinstance(value, bool) and FIRST_ID_LEAST <= value <= FIRST_ID_MOST
+
+
 def load(path: Path | None = None) -> Config:
     """The settings from ``path``, the file named by MYCODO_CONFIG, or /etc/mycodo/mycodo.toml.
 
@@ -141,8 +149,11 @@ def load(path: Path | None = None) -> Config:
                 if isinstance(value, bool) or not isinstance(value, int) or not 0 < value < 65536:
                     raise ConfigError(f"{file}: {key} in [{section}] is a port number, such as {key} = 8443")
             elif key == "first_id":
-                if isinstance(value, bool) or not isinstance(value, int) or not 1000 <= value <= 2_000_000_000:
-                    raise ConfigError(f"{file}: first_id in [modules] is a user ID, such as first_id = 70000")
+                if not is_first_id(value):
+                    raise ConfigError(
+                        f"{file}: first_id in [modules] is a user ID from {FIRST_ID_LEAST} to {FIRST_ID_MOST}, "
+                        "such as first_id = 70000"
+                    )
             elif key in _SWITCHES:
                 if not isinstance(value, bool):
                     raise ConfigError(f"{file}: {key} in [{section}] is true or false, such as {key} = false")

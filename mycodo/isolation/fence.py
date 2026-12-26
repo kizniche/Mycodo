@@ -75,8 +75,13 @@ class Fence:
                 look(uid)
                 return False
         for name in ("/etc/subuid", "/etc/subgid"):
-            with contextlib.suppress(OSError, ValueError):
-                for line in Path(name).read_text(encoding="utf-8").splitlines():
+            try:
+                lines = Path(name).read_text(encoding="utf-8", errors="replace").splitlines()
+            except OSError:
+                continue
+            for line in lines:
+                # One that can't be read doesn't hide the ones after it. The installer refuses such a file.
+                with contextlib.suppress(ValueError):
                     _, first, count = line.split(":")
                     if int(first) <= uid < int(first) + int(count):
                         return False

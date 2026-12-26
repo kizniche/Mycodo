@@ -42,6 +42,7 @@ from mycodo.admin.system import (
     DATA,
     ETC,
     LOCK,
+    MODULES_IDS,
     MODULES_SOCKET_UNIT,
     MODULES_STATE,
     MODULES_UNIT,
@@ -295,16 +296,34 @@ def _check(system: System, options: Options) -> str:
 
 
 def _first_id(system: System, options: Options) -> int:
-    """The first user ID for users' modules: as asked, else as the settings have it."""
-    if options.modules_first_id is not None:
-        return options.modules_first_id
+    """The first user ID for users' modules: as asked, else as the settings have it.
+
+    Raises AdminError for a number that can't be one, before it's written where the daemon reads it, and for
+    settings with a mistake in them: the IDs to look at would be a guess.
+    """
+    asked = options.modules_first_id
+    if asked is not None and not config.is_first_id(asked):
+        raise AdminError(
+            f"--modules-first-id is a user ID from {config.FIRST_ID_LEAST} to {config.FIRST_ID_MOST}, and {asked} isn't"
+        )
+    first = _saved(system).get("modules", {}).get("first_id", config.Config().modules_first_id)
+    return first if asked is None else asked
+
+
+def _saved(system: System) -> dict[str, dict[str, Any]]:
+    """What the settings file has, checked as the daemon checks it. Nothing when there's no file yet."""
+    file = system.path(CONFIG)
+    if not file.exists():
+        return {}
     try:
-        with system.path(CONFIG).open("rb") as opened:
-            first = tomllib.load(opened).get("modules", {}).get("first_id")
-    except (OSError, tomllib.TOMLDecodeError, AttributeError):
-        # No settings yet. A file with a mistake in it is said by the step that reads it.
-        first = None
-    return first if isinstance(first, int) and not isinstance(first, bool) else config.Config().modules_first_id
+        # So a mistake in it is said the same way
+        config.load(file)
+        with file.open("rb") as opened:
+            return tomllib.load(opened)
+    except config.ConfigError as error:
+        raise AdminError(str(error).replace(str(file), CONFIG)) from None
+    except (OSError, tomllib.TOMLDecodeError) as error:
+        raise AdminError(f"{CONFIG} can't be read: {error}") from None
 
 
 def _wants_site(system: System, options: Options) -> bool:
@@ -338,6 +357,20 @@ def _find_uv(system: System, given: str | None) -> str:
         "uv builds Mycodo's environment, and it isn't installed. Install it "
         "(https://docs.astral.sh/uv/getting-started/installation/) or say where it is with --uv"
     )
+
+
+def _say_new_ids(system: System, first: int, say: Say) -> None:
+    """Say which user IDs users' modules run as from now on, and that a device which has one keeps it."""
+    say(f"Users' modules run as the user IDs {first} to {first + MODULES_IDS - 1} from now on")
+    try:
+        have = len(json.loads((system.path(MODULES_STATE) / "ids.json").read_text(encoding="ascii")))
+    except (OSError, ValueError, TypeError):
+        have = 0
+    if have:
+        say(
+            f"Note: {have} of the devices that run users' modules have a user ID from before, and keep it: what "
+            "they wrote belongs to it. Such a device is refused, and says so, once a user of the system has its ID."
+        )
 
 
 def _modules_user(system: System, say: Say) -> None:
@@ -450,17 +483,7 @@ def _settings(system: System, options: Options, say: Say) -> tuple[config.Config
     folder, file = system.path(ETC), system.path(CONFIG)
     folder.mkdir(parents=True, exist_ok=True)
     system.own(folder, "root", USER, 0o750)
-    saved: dict[str, dict[str, Any]] = {}
-    if file.exists():
-        try:
-            # Checked as the daemon checks it, so a mistake in it is said the same way
-            config.load(file)
-            with file.open("rb") as opened:
-                saved = tomllib.load(opened)
-        except config.ConfigError as error:
-            raise AdminError(str(error).replace(str(file), CONFIG)) from None
-        except (OSError, tomllib.TOMLDecodeError) as error:
-            raise AdminError(f"{CONFIG} can't be read: {error}") from None
+    saved = _saved(system)
     database = dict(saved.get("influxdb", {}))
     if options.influxdb_url:
         database["url"] = options.influxdb_url
@@ -490,10 +513,14 @@ def _settings(system: System, options: Options, say: Say) -> tuple[config.Config
         default_off = False
     saved["web"] = served
     if options.modules_first_id is not None:
-        if options.modules_first_id == config.Config().modules_first_id:
+        usual = config.Config().modules_first_id
+        before = saved.get("modules", {}).get("first_id", usual)
+        if options.modules_first_id == usual:
             saved.pop("modules", None)
         else:
             saved["modules"] = {"first_id": options.modules_first_id}
+        if options.modules_first_id != before:
+            _say_new_ids(system, options.modules_first_id, say)
     text = _toml(saved)
     if not file.exists() or file.read_text(encoding="utf-8") != text:
         say(f"Writing {CONFIG}")
@@ -801,6 +828,14 @@ def _put_back(
             # A release from before the web interface: its service has nothing to run
             system.run(["systemctl", "disable", "--quiet", WEB_SOCKET_UNIT, WEB_UNIT], check=False)
             was_running = [unit for unit in was_running if unit in (DAEMON_UNIT, MODULES_SOCKET_UNIT)]
+        if not (previous / "venv/bin/mycodo-modules").exists():
+            # And one from before users' modules ran apart. Its unit files go: the daemon's unit wants the socket,
+            # so only disabled it would listen again, for a service that has nothing to run.
+            system.run(["systemctl", "disable", "--quiet", MODULES_SOCKET_UNIT], check=False)
+            for unit in (MODULES_SOCKET_UNIT, MODULES_UNIT):
+                (system.path(UNITS) / unit).unlink(missing_ok=True)
+            system.run(["systemctl", "daemon-reload"], check=False)
+            was_running = [unit for unit in was_running if unit != MODULES_SOCKET_UNIT]
         # The socket of the users' modules, the daemon, then the web server with its socket: each as it
         # was. A socket that listened while its service was stopped listens again.
         web_units = [unit for unit in (WEB_SOCKET_UNIT, WEB_UNIT) if unit in was_running]
@@ -844,15 +879,18 @@ def uninstall(system: System, purge: bool = False, say: Say = say_aloud) -> None
     if not system.is_root():
         raise AdminError("Uninstalling needs root: run it with sudo")
     with _one_at_a_time(system):
-        # The daemon before the service that runs users' modules: it stops their Outputs through it
-        every = (WEB_UNIT, WEB_SOCKET_UNIT, DAEMON_UNIT, MODULES_SOCKET_UNIT, MODULES_UNIT)
-        units = [unit for unit in every if (system.path(UNITS) / unit).exists()]
-        if units:
+        # A socket in one command with its service: stopped alone, the service is started again by what arrives
+        # on the socket, and then runs on without its unit file. The daemon before the service that runs users'
+        # modules: it stops their Outputs through it.
+        together = ((WEB_UNIT, WEB_SOCKET_UNIT), (DAEMON_UNIT,), (MODULES_SOCKET_UNIT, MODULES_UNIT))
+        groups = [[unit for unit in group if (system.path(UNITS) / unit).exists()] for group in together]
+        if any(groups):
             say("Stopping and removing Mycodo's services")
-            for unit in units:
-                system.run(["systemctl", "disable", "--now", "--quiet", unit], check=False)
-            for unit in units:
-                (system.path(UNITS) / unit).unlink()
+            for units in filter(None, groups):
+                system.run(["systemctl", "disable", "--now", "--quiet", *units], check=False)
+            for units in groups:
+                for unit in units:
+                    (system.path(UNITS) / unit).unlink()
             system.run(["systemctl", "daemon-reload"])
         web.remove_site(system, say)
         command = system.path(ADMIN_LINK)
