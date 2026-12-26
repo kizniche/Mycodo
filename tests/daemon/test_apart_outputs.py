@@ -49,6 +49,7 @@ MODULE = {
     "options": [
         {"id": "folder", "type": "text", "label": "Folder"},
         {"id": "pin", "type": "gpio_pin", "label": "Pin"},
+        {"id": "second_pin", "type": "gpio_pin", "label": "Second pin"},
         {"id": "note", "type": "text", "label": "Note"},
     ],
     "commands": [{"id": "pid", "label": "Pid"}],
@@ -346,6 +347,58 @@ async def test_what_was_on_is_not_forgotten_when_it_cannot_be_set_up_with_other_
     assert "0 off" in hardware.calls() and not (tmp_path / "running").exists()
 
 
+@pytest.fixture
+def old(daemon, add, hardware):
+    async def old(**options):
+        """An Output with a channel that's on, and couldn't be switched off when it was deactivated."""
+        device = await add(name="Old", note="old", **options)
+        await daemon.switch(device.channels[0].id, "on", by="kyle")
+        hardware.does("if called == 'set' and self.options.note == 'old': raise OSError('No answer')")
+        daemon.devices.update(device.id, enabled=False)
+        await daemon.reload(device.id)
+        hardware.does("")
+        return device
+
+    return old
+
+
+@pytest.mark.parametrize("second", [None, "GPIO5"])
+async def test_a_pin_that_is_another_outputs_by_now_is_left_alone(
+    daemon, a_daemon, add, old, hardware, chips, tmp_path, caplog, second
+):
+    before = await old(pin="GPIO17", second_pin=second)
+    await add({0: {"default": "on", "shutdown": "on"}}, name="New", pin="gpio17")
+    await daemon.stop()
+    assert (tmp_path / "running").read_text().split() == [before.id]
+    hardware.forget()
+    # It has another pin nobody else has: that one can still be on, and is said
+    assert await a_daemon().stop_outputs() is (second is None)
+    assert hardware.calls() == ["1 off", "2 off 0.0", "3 off", "0 on"] and chips.requests[-1][3].on
+    assert (tmp_path / "running").exists() == (second is not None)
+    assert ("Old couldn't be set to what it stops as: GPIO17 is used by New" in caplog.text) == (second is not None)
+
+
+async def test_what_may_be_another_outputs_by_now_is_that_ones_in_the_end(daemon, a_daemon, add, old, hardware):
+    await old()
+    await add({0: {"default": "on", "shutdown": "on"}}, name="New", note="new")
+    await daemon.stop()
+    hardware.forget()
+    hardware.does("if called == 'setup' and self.options.note == 'old': time.sleep(0.5)")
+    assert await a_daemon().stop_outputs() is True
+    assert [call for call in hardware.calls() if call.startswith("0")] == ["0 off", "0 on"]
+
+
+async def test_one_that_was_set_later_is_not_noted_any_more(daemon, old, tmp_path):
+    before = await old()
+    assert (tmp_path / "running").read_text().split() == [before.id]
+    for enabled in (True, False):
+        daemon.devices.update(before.id, enabled=enabled)
+        await daemon.reload(before.id)
+    assert (tmp_path / "running").read_text() == ""
+    await daemon.stop()
+    assert not (tmp_path / "running").exists()
+
+
 async def test_one_that_can_be_set_up_again_as_it_stops_is_switched_off_then(daemon, add, hardware, tmp_path):
     tank = await add()
     await daemon.switch(tank.channels[0].id, "on", by="kyle")
@@ -456,6 +509,8 @@ async def test_one_that_ends_when_it_switches_on_is_not_tried_again_and_again(da
     starts = runner.starts
     await eventually(lambda: runner.starts > starts and state(daemon, tank, 0).state == "off")
     await eventually(lambda: "nothing is switched on for another" in daemon.status_of(tank.id).message)
+    # Its module runs again: that isn't tried any more
+    assert daemon.status_of(tank.id).next_try_at is None
     assert state(daemon, tank, 1).state == "unknown" and daemon.status_of(tank.id).state == ERROR
     with pytest.raises(Refused, match="isn't switched on yet: its module's process ended several times in a row"):
         await daemon.switch(tank.channels[0].id, "on")

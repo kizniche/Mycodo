@@ -9,7 +9,7 @@ import asyncio
 import contextlib
 import logging
 import time
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
@@ -124,7 +124,7 @@ class Daemon:
         self._stuck: dict[str, Runner] = {}
         self._running_file = running_file
         # An Output that was stopped while the daemon runs and couldn't set every channel
-        self._unset_outputs = False
+        self._unset_outputs: set[str] = set()
         self._measurements: dict[str, tuple[str, ...]] = {}
         # Whether each measurement the daemon has seen is stored only when it changes, and those of
         # the running devices, whose last value is what they are now. Read from modules' threads:
@@ -205,18 +205,24 @@ class Daemon:
         if self._running_file is None or not self._running_file.exists():
             return True
         logger.warning("The daemon ended without stopping its outputs: setting each to what it stops as")
-        try:
-            # Outputs that were deactivated, and couldn't be set to what they stop as then
-            unset = self._running_file.read_text(encoding="utf-8").split()
-        except (OSError, ValueError):
-            unset = []
-        outputs = [
-            device
-            for device in self.devices.all(secrets=True)
-            if device.kind == DeviceKind.OUTPUT and (device.enabled or device.id in unset)
-        ]
-        results = await asyncio.gather(*(self._only_stop(device) for device in outputs))
+        listed = [device for device in self.devices.all(secrets=True) if device.kind == DeviceKind.OUTPUT]
+        active = [device for device in listed if device.enabled]
+        # Outputs that were deactivated, and couldn't be set to what they stop as then
+        noted = self._noted_unset()
+        left = [device for device in listed if not device.enabled and device.id in noted]
+        # A pin can be another Output's by now
+        taken = {pin: device.name for device in active for pin in self._pins_of(device)}
+        earlier = {device.id: asyncio.create_task(self._only_stop_left(device, taken)) for device in left}
+
+        async def one(device: DeviceInfo) -> bool:
+            # So can a topic or an address, and that one has the last word
+            same = [one for one in left if one.module == device.module and not self._pins_of(one)]
+            await asyncio.gather(*(earlier[one.id] for one in same))
+            return await self._only_stop(device)
+
+        results = await asyncio.gather(*(one(device) for device in active), *earlier.values())
         every = all(results)
+        self._forget_unset({device_id for device_id, task in earlier.items() if task.result()})
         if self._modules is not None:
             self._modules.close()
         for step in (self.writer.stop, self.store.close):
@@ -230,6 +236,42 @@ class Daemon:
             with contextlib.suppress(OSError):
                 self._running_file.unlink(missing_ok=True)
         return every
+
+    async def _only_stop_left(self, device: DeviceInfo, taken: Mapping[str, str]) -> bool:
+        """The same for an Output that was deactivated. Not for one whose pins others have by now.
+
+        :param taken: the pins of the active Outputs, each with whose it is
+        """
+        pins = self._pins_of(device)
+        others = [f"{pin} is used by {taken[pin]}" for pin in sorted(pins & set(taken))]
+        if not others:
+            return await self._only_stop(device)
+        if pins <= set(taken):
+            logger.info("%s isn't set to what it stops as: %s", device.name, ", ".join(others))
+            return True
+        logger.error("%s couldn't be set to what it stops as: %s", device.name, ", ".join(others))
+        return False
+
+    def _pins_of(self, device: DeviceInfo) -> set[str]:
+        """The pins a device's options name, by the board's names for them."""
+        module = self.registry.find(device.kind, device.module)
+        if module is None:
+            return set()
+
+        def chosen(options: Iterable[Mapping[str, Any]], values: Mapping[str, Any]) -> Iterator[str]:
+            for option in options:
+                value = values.get(option["id"])
+                if option["type"] == "gpio_pin" and value:
+                    pin = self.pins.board.pin(str(value))
+                    yield pin.name if pin is not None else str(value).strip().upper()
+                elif option["type"] == "group_list":
+                    for item in value or []:
+                        yield from chosen(option["options"], item)
+
+        found = set(chosen(module.options, device.options))
+        for channel in device.channels:
+            found.update(chosen(module.declaration.get("channel_options", []), channel.options))
+        return found
 
     async def _only_stop(self, device: DeviceInfo) -> bool:
         """One Output to what it stops as, for stop_outputs()."""
@@ -335,9 +377,9 @@ class Daemon:
         if self._modules is not None:
             self._modules.close()
         logging.getLogger(DEVICE_LOGGER).removeHandler(self.device_log)
-        unset = self._unset_outputs or any(
-            isinstance(runner, OutputRunner) and runner.unset for runner in runners.values()
-        )
+        outputs = {device_id: runner for device_id, runner in runners.items() if isinstance(runner, OutputRunner)}
+        # One that was noted, and is set now, isn't one any more. What wasn't stopped is among the owed.
+        unset = self._unset_outputs - set(outputs) or any(runner.unset for runner in outputs.values())
         if self._running_file is not None and not owed and not unset:
             # Every output was set to what it stops as: what they're at is known
             with contextlib.suppress(OSError):
@@ -448,8 +490,12 @@ class Daemon:
                     self._left[device_id] = runner
                     if runner.unset:
                         # A channel that couldn't be set to what it stops as: what it's at isn't known
-                        self._unset_outputs = True
+                        self._unset_outputs.add(device_id)
                         await asyncio.to_thread(self._note_unset, device_id)
+                    elif stopped and not keep:
+                        # Noted before, maybe by a daemon before this one
+                        self._unset_outputs.discard(device_id)
+                        await asyncio.to_thread(self._forget_unset, {device_id})
             # A device that was stuck in a call: once the call has returned, its module releases
             # its hardware, whether or not the device is started again
             stuck = self._stuck.get(device_id)
@@ -1008,6 +1054,27 @@ class Daemon:
         try:
             with self._running_file.open("a", encoding="utf-8") as file:
                 file.write(f"{device_id}\n")
+        except OSError as error:
+            logger.warning("%s couldn't be written: %s", self._running_file, error)
+
+    def _noted_unset(self) -> list[str]:
+        """The Outputs that are noted there."""
+        if self._running_file is None:
+            return []
+        try:
+            return self._running_file.read_text(encoding="utf-8").split()
+        except (OSError, ValueError):
+            return []
+
+    def _forget_unset(self, device_ids: set[str]) -> None:
+        """Those were set to what they stop as."""
+        noted = self._noted_unset()
+        if self._running_file is None or not device_ids & set(noted):
+            return
+        try:
+            self._running_file.write_text(
+                "".join(f"{noted_id}\n" for noted_id in noted if noted_id not in device_ids), encoding="utf-8"
+            )
         except OSError as error:
             logger.warning("%s couldn't be written: %s", self._running_file, error)
 

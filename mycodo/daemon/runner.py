@@ -355,9 +355,9 @@ class Runner:
         else:
             self._set(RUNNING)
 
-    def _next_try(self, seconds: float) -> None:
-        """Say when it's tried again."""
-        self.status.next_try_at = datetime.now(UTC) + timedelta(seconds=seconds)
+    def _next_try(self, seconds: float | None) -> None:
+        """Say when it's tried again: None once that has begun."""
+        self.status.next_try_at = datetime.now(UTC) + timedelta(seconds=seconds) if seconds is not None else None
         if self._on_change is not None:
             self._on_change(self.device.id, self.status)
 

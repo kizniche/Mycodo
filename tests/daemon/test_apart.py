@@ -440,13 +440,13 @@ async def test_one_whose_process_keeps_ending_is_started_later_each_time(daemon,
     ends = "said = {0: 212.0}\nthreading.Timer(0.05, os._exit, [3]).start()"
     device = await add(setup=counts, measure=ends, period=0.2)
     context = daemon._runners[device.id]._context
-    await eventually(lambda: context.state.get("n") == 3)
-    began = time.monotonic()
     await eventually(lambda: "3 times in a row): the next is started after 1 s" in daemon.status_of(device.id).message)
-    with pytest.raises(ModuleError, match="Its process ended 3 times in a row: the next is started in 1 s"):
+    again_at = daemon._runners[device.id]._calls._again_at
+    with pytest.raises(ModuleError, match="Its process ended 3 times in a row: the next is started in "):
         await do(daemon, device, "")
+    assert context.state["n"] == 3
     await eventually(lambda: context.state["n"] == 4)
-    assert time.monotonic() - began > 0.9
+    assert asyncio.get_running_loop().time() >= again_at
     # One that ran for long enough begins anew
     monkeypatch.setattr(apart, "EARLY", 0)
     await eventually(lambda: context.state["n"] >= 7)

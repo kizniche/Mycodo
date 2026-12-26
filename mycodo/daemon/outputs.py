@@ -427,6 +427,7 @@ class OutputRunner(Runner):
             with contextlib.suppress(TimeoutError):
                 async with asyncio.timeout(seconds):
                     await self._wake.wait()
+            self._next_try(None)
 
     async def _watch(self) -> bool:
         """See to it that it goes on as it should. Returns whether its module's process ended: False when
