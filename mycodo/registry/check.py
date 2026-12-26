@@ -6,7 +6,8 @@ from collections.abc import Mapping
 from typing import Any
 
 from mycodo.module.base import API_VERSION
-from mycodo.registry.options import InvalidOptions, Problem, build_model, check_options, validate
+from mycodo.module.loading import Problem
+from mycodo.registry.options import InvalidOptions, build_model, check_options, validate
 from mycodo.units import UnitError, Units
 
 KINDS = ("input", "output", "function", "action")

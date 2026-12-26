@@ -1,7 +1,7 @@
 """The messages between the daemon and a module's process."""
 
 import math
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 
 import pytest
@@ -9,6 +9,7 @@ import pytest
 from mycodo.isolation import wire
 from mycodo.module import Answer, Change, ModuleError, Reading, SetupError
 from mycodo.module.hardware import NoAnswer, PwmNotSetUp
+from mycodo.module.values import Values
 
 NOW = datetime(2026, 12, 25, 12, 0, tzinfo=UTC)
 
@@ -38,6 +39,9 @@ def there(message, most=wire.MOST_FROM_A_MODULE):
         b"\x00\xff",
         NOW,
         timedelta(seconds=90),
+        date(2026, 12, 25),
+        time(6, 30),
+        Values({"i2c": Values({"bus": 1}), "$odd": [Values({})]}),
         Reading(21.5, NOW, 3.0),
         Change("channel", "abc", "on", NOW),
         Answer("waiting", "why"),

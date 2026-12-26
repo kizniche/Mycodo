@@ -11,11 +11,12 @@ import json
 import math
 import struct
 from collections.abc import Mapping, Set
-from datetime import datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Any, NoReturn
 
 from mycodo.module import Answer, Change, ModuleError, Reading, SetupError
 from mycodo.module.hardware import I2CError, NoAnswer, NoSuchPin, PinError, PinInUse, PwmNotSetUp
+from mycodo.module.values import Values
 
 HEADER = struct.Struct(">I")
 # Bytes of one message from a module's process, and to it: past values of a year can be a long list
@@ -105,6 +106,12 @@ def _out(value: Any) -> Any:
         return {"$bytes": base64.b64encode(bytes(value)).decode("ascii")}
     if isinstance(value, datetime):
         return {"$time": value.isoformat()}
+    if isinstance(value, date):
+        return {"$date": value.isoformat()}
+    if isinstance(value, time):
+        return {"$clock": value.isoformat()}
+    if isinstance(value, Values):
+        return {"$values": [[name, _out(one)] for name, one in value]}
     if isinstance(value, timedelta):
         return {"$seconds": value.total_seconds()}
     if isinstance(value, Reading):
@@ -144,14 +151,20 @@ def _in(value: Any) -> Any:
         return base64.b64decode(given, validate=True)
     if key == "$time":
         return datetime.fromisoformat(given)
+    if key == "$date":
+        return date.fromisoformat(given)
+    if key == "$clock":
+        return time.fromisoformat(given)
+    if key == "$values":
+        return Values({str(name): _in(one) for name, one in given})
     if key == "$seconds":
         return timedelta(seconds=given)
     if key == "$reading":
-        number, time, age = given
-        return Reading(float(number), datetime.fromisoformat(time), float(age))
+        number, at, age = given
+        return Reading(float(number), datetime.fromisoformat(at), float(age))
     if key == "$change":
-        kind, changed, now, time = given
-        return Change(str(kind), str(changed), now, datetime.fromisoformat(time))
+        kind, changed, now, at = given
+        return Change(str(kind), str(changed), now, datetime.fromisoformat(at))
     if key == "$answer":
         state, why = given
         return Answer(str(state), str(why))
@@ -159,10 +172,13 @@ def _in(value: Any) -> Any:
 
 
 def error_out(error: BaseException, trace: str = "") -> dict[str, Any]:
-    """An error as it's sent."""
+    """An error as it's sent. Whatever the error is: its own text can fail too."""
     known = next((cls.__name__ for cls in type(error).__mro__ if cls.__name__ in _ERRORS), "")
-    said = error.args[0] if isinstance(error, KeyError) and error.args else error
-    sent: dict[str, Any] = {"as": known, "name": type(error).__name__, "text": str(said)[:SAID_MOST]}
+    try:
+        text = "".join(str(error.args[0] if isinstance(error, KeyError) and error.args else error))[:SAID_MOST]
+    except BaseException as failed:
+        text = f"What it says can't be shown ({type(failed).__name__} in its own text)"
+    sent: dict[str, Any] = {"as": known, "name": type(error).__name__, "text": text}
     if isinstance(error, PwmNotSetUp):
         sent["pin"], sent["line"] = error.pin, error.line
     if trace:

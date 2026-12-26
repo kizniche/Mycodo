@@ -206,8 +206,10 @@ def test_a_copy_ends_with_its_own_connection_too(service):
     assert not is_there(pid)
 
 
-def test_the_service_loads_only_what_a_module_needs():
-    """Every copy has it in its memory, and the first device waits for it."""
-    code = "import sys, mycodo.isolation.host, mycodo.isolation.guest; print(*sys.modules)"
+def test_nothing_but_pythons_own_libraries_is_loaded():
+    """Every copy has what the service has in its memory: a library of Mycodo's there would be the version a
+    module gets, whatever it asked for."""
+    code = "import sys; before = set(sys.modules); import mycodo.isolation.host, mycodo.isolation.guest"
+    code += "; print(*{name.partition('.')[0] for name in set(sys.modules) - before})"
     loaded = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout.split()
-    assert not {"sqlalchemy", "alembic", "mycodo.db", "mycodo.daemon", "fastapi", "httpx"} & set(loaded)
+    assert set(loaded) - sys.stdlib_module_names == {"mycodo"}

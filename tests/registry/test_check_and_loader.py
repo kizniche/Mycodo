@@ -359,6 +359,12 @@ def test_what_a_user_wrote_is_isolated_wherever_it_is(write_module):
     # Also in a module that comes with Mycodo, for a device's options or its channels'
     for name, added in (("one.py", text), ("two.py", text.replace("options", "channel_options"))):
         assert load_file(write_module(SENSOR + "\n" + added, name), units, "builtin").isolated
+    # And for what's typed into a command
+    command = (
+        text.replace('["options"] = [', '["commands"] = [{"id": "try_it", "label": "Try", "fields": [').strip() + "}]\n"
+    )
+    command = SENSOR + "\n    def try_it(self, code):\n        pass\n\n" + command
+    assert load_file(write_module(command, "three.py"), units, "builtin").isolated
 
 
 def test_a_module_says_which_methods_it_has(write_module):

@@ -4,7 +4,28 @@ import json
 import socket
 
 from mycodo.isolation import wire
+from mycodo.registry import check_declaration
+from mycodo.registry import options as tools
 from mycodo.units import Units
+
+
+def finished(declared, values):
+    """What the daemon does with values before a module's process gets them: check them against the options."""
+    return tools.finished(tools.validate(tools.build_model("tried", declared), values))
+
+
+def to_use(declaration, device=None):
+    """What's sent after a module was loaded. A list of problems when what it declares isn't right."""
+    problems = check_declaration(declaration, Units())
+    if problems:
+        return [[problem.field, problem.message] for problem in problems]
+    if device is not None:
+        inside = declaration.get("channel_options", [])
+        channels = [{**one, "options": finished(inside, one["options"])} for one in device["channels"]]
+        options = finished(declaration.get("options", []), device["options"])
+        device = {**device, "options": options, "channels": channels}
+    return {"units": Units().own(), "device": device}
+
 
 MODULE = """
 import os, signal, subprocess, time
@@ -36,8 +57,8 @@ class Guest:
 
     def load(self):
         device = {"log_level": "info", "options": {}, "channels": [], "measurements": [], "state": {}, "run_state": {}}
-        said = self.call({"do": "load", "text": MODULE, "path": "/tried.py", "units": Units().own(), "device": device})
-        assert said["declaration"]["id"] == "tried"
+        said = self.call({"do": "load", "text": MODULE, "path": "/tried.py"})
+        assert self.call({"do": "use", **to_use(said["declaration"], device)})["methods"]["measure"] is False
         return self
 
     def send(self, message):

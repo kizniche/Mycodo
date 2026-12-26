@@ -9,8 +9,8 @@ import importlib.metadata
 from pathlib import Path
 
 import mycodo.builtin
+from mycodo.module.loading import Problem
 from mycodo.registry.loader import LoadedModule, ModuleLoadError, from_namespace, load_file
-from mycodo.registry.options import Problem
 from mycodo.units import Units
 
 ENTRY_POINT_GROUP = "mycodo.modules"

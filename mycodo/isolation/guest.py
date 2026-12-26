@@ -8,6 +8,9 @@ It's told what to do over one connection, and asks over the same one. Three thre
 
 What the module does with ``self`` is a question to the daemon, and the thread that asked waits for
 the answer. When the connection closes the process ends: nothing of a module's goes on without the daemon.
+
+Nothing but Python's own library is used here, so a module can have any version of any other. The daemon
+checks what a module declares and what a user sets, and the values arrive finished.
 """
 
 import asyncio
@@ -20,6 +23,8 @@ import logging
 import os
 import queue
 import resource
+import signal
+import site
 import socket
 import sys
 import threading
@@ -27,14 +32,22 @@ import traceback
 from collections.abc import Callable, Iterator, Mapping, MutableMapping, Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
-from types import SimpleNamespace
+from types import MappingProxyType, ModuleType, SimpleNamespace
 from typing import Any, NoReturn
 
+import mycodo
 from mycodo.isolation import wire
 from mycodo.module import Answer, Change, Function, Module, ModuleError, Reading
 from mycodo.module.hardware import Bytes
-from mycodo.registry import options as option_tools
-from mycodo.registry.loader import LoadedModule, ModuleLoadError, load_entry_point, load_text
+from mycodo.module.loading import (
+    ModuleLoadError,
+    Problem,
+    declaration_of,
+    find_class,
+    methods_of,
+    run_entry_point,
+    run_text,
+)
 from mycodo.units import Units
 
 # Bytes of a thread's stack. The usual 8 MB each counts against what a module may use of the memory.
@@ -54,7 +67,10 @@ class Guest:
         self._work: queue.SimpleQueue[Callable[[], None]] = queue.SimpleQueue()
         self._loop: asyncio.AbstractEventLoop | None = None
         self._tasks: dict[int, asyncio.Task[Any]] = {}
-        self._module: LoadedModule | None = None
+        # The module that was run, what it declares and where it's from. Then its class, once that was checked.
+        self._ran: tuple[ModuleType, Any, str] | None = None
+        self._cls: type[Module] | None = None
+        self._methods: dict[str, bool] = {}
         self._instance: Module | None = None
         self.context: GuestContext | None = None
 
@@ -134,12 +150,20 @@ class Guest:
             self._call_async(number, message)
         else:
             # The others are the module's own code, in its thread
-            work = {"load": self._load, "check": self._check, "options": self._options, "call": self._call}[do]
+            work = {
+                "load": self._load,
+                "use": self._use,
+                "check": self._check,
+                "options": self._options,
+                "call": self._call,
+            }[do]
             self._work.put(functools.partial(self._answered, number, functools.partial(work, message)))
 
     def _work_off(self) -> None:
         while True:
-            self._work.get()()
+            # Whatever one piece of work does, the next has its turn
+            with contextlib.suppress(BaseException):
+                self._work.get()()
 
     def _answered(self, number: int, work: Callable[[], Any]) -> None:
         """Do something, and send what came of it."""
@@ -155,53 +179,62 @@ class Guest:
             self._send(sent)
         except wire.WireError as error:
             self._send({"done": number, "error": wire.error_out(ModuleError(f"What it returned: {error}"))})
+        except BaseException as error:
+            # A value with code of its own that failed when it was looked at
+            self._send({"done": number, "error": wire.error_out(error)})
 
     # What's asked of the module
 
     def _load(self, message: Mapping[str, Any]) -> dict[str, Any]:
-        """Load the module, and make one for a device when there's one. Returns what it declares."""
-        units = Units.with_own(message["units"])
+        """Run the module's file. Returns what it declares, for the daemon to check."""
+        for folder in message.get("libraries", ()):
+            site.addsitedir(folder)
         if "entry_point" in message:
-            module = load_entry_point(message["entry_point"], units)
+            where = message["entry_point"]
+            namespace = run_entry_point(where)
         else:
-            module = load_text(message["text"], Path(message["path"]), units)
-        self._module = module
+            where = message["path"]
+            namespace = run_text(message["text"], Path(where))
+        declaration = declaration_of(namespace, where)
+        self._ran = (namespace, declaration, where)
+        return {"declaration": _plain(declaration, where)}
+
+    def _use(self, message: Mapping[str, Any]) -> dict[str, Any]:
+        """What it declares is right: find its class, and make one for a device when there's one."""
+        assert self._ran is not None
+        self._cls = find_class(*self._ran)
+        self._cls.declaration = MappingProxyType(dict(self._ran[1]))
+        self._methods = methods_of(self._cls, self._ran[1])
         device = message.get("device")
         if device is not None:
             _set_level(device["log_level"])
-            self.context = GuestContext(self, module, device, units)
-            self._instance = module.cls(self.context)
-        return {"declaration": _plain(module), "methods": dict(module.methods)}
+            self.context = GuestContext(self, device, Units.with_own(message["units"]))
+            self._instance = self._cls(self.context)
+        return {"methods": self._methods}
 
     def _check(self, message: Mapping[str, Any]) -> Any:
         """validate() and upgrade_options(), which need no device."""
-        assert self._module is not None
+        assert self._cls is not None
         if "version" in message:
-            return self._module.cls.upgrade_options(message["version"], message["options"])
-        self._module.cls.validate(self._module.validate(message["options"]))
+            return self._cls.upgrade_options(message["version"], message["options"])
+        self._cls.validate(message["options"])
         return None
 
     def _options(self, message: Mapping[str, Any]) -> None:
         """Other values of live options, taken up between two runs."""
-        assert self._module is not None and self.context is not None
-        self.context.options = self._module.validate(message["options"])
+        assert self.context is not None
+        self.context.options = message["options"]
 
     def _is_async(self, method: str) -> bool:
-        return self._module is not None and self._module.methods.get(method, False)
+        return self._methods.get(method, False)
 
     def _given(self, message: Mapping[str, Any]) -> Callable[[], Any]:
         """The module's method with what it's given."""
         if self._instance is None:
             raise ModuleError("The module wasn't loaded for a device")
-        method, given = getattr(self._instance, message["method"]), message.get("given", [])
-        if "fields" not in message:
-            return functools.partial(method, *given)
-        # A command: its fields as the module declares them
-        assert self._module is not None
-        commands = self._module.declaration.get("commands", [])
-        declared = next(one for one in commands if one["id"] == message["method"]).get("fields", [])
-        fields = option_tools.validate(option_tools.build_model(message["method"], declared), message["fields"])
-        return functools.partial(method, **{option["id"]: getattr(fields, option["id"]) for option in declared})
+        # The fields of a command, or what any other method is given
+        method = getattr(self._instance, message["method"])
+        return functools.partial(method, *message.get("given", ()), **dict(message.get("fields", ())))
 
     def _call(self, message: Mapping[str, Any]) -> Any:
         if "changes" in message:
@@ -248,17 +281,11 @@ class Guest:
 class GuestContext:
     """What ``self`` offers a module, answered by the daemon. It does what the daemon's own DeviceContext does."""
 
-    def __init__(self, guest: Guest, module: LoadedModule, device: Mapping[str, Any], units: Units) -> None:
+    def __init__(self, guest: Guest, device: Mapping[str, Any], units: Units) -> None:
         self._guest = guest
-        self.options: Any = module.validate(device["options"])
+        self.options: Any = device["options"]
         self.channels: Mapping[int, Any] = {
-            channel["number"]: SimpleNamespace(
-                id=channel["id"],
-                number=channel["number"],
-                name=channel["name"],
-                options=option_tools.validate(module.channel_options_model, channel["options"]),
-            )
-            for channel in device["channels"]
+            channel["number"]: SimpleNamespace(**channel) for channel in device["channels"]
         }
         self.measurements: Mapping[int, Any] = {
             measurement["channel"]: SimpleNamespace(**measurement) for measurement in device["measurements"]
@@ -522,7 +549,11 @@ def _raise(error: BaseException) -> NoReturn:
 
 
 def _error(error: BaseException) -> dict[str, Any]:
-    trace = "" if isinstance(error, ModuleError) else "".join(traceback.format_exception(error))
+    trace = ""
+    if not isinstance(error, ModuleError):
+        # Making it runs the error's own code
+        with contextlib.suppress(BaseException):
+            trace = "".join(traceback.format_exception(error))
     return wire.error_out(error, trace)
 
 
@@ -531,15 +562,13 @@ def _id(value: Any, kind: str) -> str:
     return str(getattr(value, kind, value))
 
 
-def _plain(module: LoadedModule) -> Any:
+def _plain(declaration: Any, where: str) -> Any:
     """The declaration as plain data, which is all the daemon gets of it."""
     try:
-        return json.loads(json.dumps(dict(module.declaration)))
+        return json.loads(json.dumps(declaration))
     except (TypeError, ValueError, RecursionError) as error:
-        problem = option_tools.Problem(
-            "MODULE", f"It has a value that isn't plain data (text, numbers, lists): {error}"
-        )
-        raise ModuleLoadError(str(module.path or module.id), [problem]) from None
+        problem = Problem("MODULE", f"It has a value that isn't plain data (text, numbers, lists): {error}")
+        raise ModuleLoadError(where, [problem]) from None
 
 
 def _unseen(guest: Guest, failed: threading.ExceptHookArgs) -> None:
@@ -566,9 +595,23 @@ def _keep_only(connection: socket.socket) -> None:
             os.dup2(nothing, standard)
 
 
+def _only_pythons_own_libraries() -> None:
+    """Take Mycodo's libraries off the path. What Mycodo has of its own is still found, by its package."""
+    mycodos = Path(mycodo.__file__).parents[1]
+    sys.path[:] = [
+        folder
+        for folder in sys.path
+        if folder and not {"site-packages", "dist-packages"} & set(Path(folder).parts) and Path(folder) != mycodos
+    ]
+
+
 def run(connection: socket.socket) -> NoReturn:
     """Be a module's process, from here on. Nothing of the module is loaded before this."""
     _keep_only(connection)
+    _only_pythons_own_libraries()
+    # Not for it: whoever stops Mycodo in a terminal stops the daemon. A function rather than SIG_IGN, which
+    # the programs a module starts would have too.
+    signal.signal(signal.SIGINT, lambda *_: None)
     # A crash doesn't write the device's passwords to the disk
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     threading.stack_size(STACK)

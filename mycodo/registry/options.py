@@ -23,6 +23,9 @@ from pydantic import (
 )
 from pydantic_core import SchemaError
 
+from mycodo.module.loading import Problem
+from mycodo.module.values import Values
+
 ID_PATTERN = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 # pydantic keeps names that start with model_ for itself
 OPTION_ID = re.compile("(?!model_)[a-z][a-z0-9_]*")
@@ -144,17 +147,6 @@ def _text_only(value: Any) -> Any:
 
 
 _SMALL_OBJECTS: dict[str, type[_Value]] = {"i2c": I2C, "spi": SPI, "uart": UART, "bluetooth": Bluetooth}
-
-
-@dataclass(frozen=True, slots=True)
-class Problem:
-    """Something wrong with a module file: where, and what to change."""
-
-    field: str
-    message: str
-
-    def __str__(self) -> str:
-        return f"{self.field}: {self.message}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -418,6 +410,13 @@ def validate(model: type[BaseModel], values: Mapping[str, Any]) -> BaseModel:
             message = "No such option" if detail["type"] == "extra_forbidden" else detail["msg"]
             errors.setdefault(path, message)
         raise InvalidOptions(errors) from None
+
+
+def finished(value: Any) -> Any:
+    """Checked options as a module's own process is given them: the same values, without pydantic."""
+    if isinstance(value, BaseModel):
+        return Values({name: finished(getattr(value, name)) for name in type(value).model_fields})
+    return [finished(one) for one in value] if isinstance(value, list) else value
 
 
 def to_stored(values: BaseModel) -> dict[str, Any]:

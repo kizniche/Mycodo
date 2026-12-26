@@ -1,5 +1,6 @@
 """The program in a module's own process, with the daemon's side played by the test."""
 
+import signal
 import socket
 import subprocess
 import sys
@@ -11,7 +12,7 @@ import pytest
 
 from mycodo.isolation import wire
 from mycodo.module import Answer, Change, ModuleError, Reading
-from mycodo.units import Units
+from tests.isolation.clients import finished, to_use
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="A module's process is given its connection by Linux")
 
@@ -92,7 +93,7 @@ class Process:
             raise wire.error_of_a_module(done["error"])
         return done["value"]
 
-    def load(self, code, device=None, refused=False, **options):
+    def load(self, code, device=None, libraries=(), **options):
         given = {
             "log_level": "info",
             "options": options,
@@ -104,9 +105,24 @@ class Process:
         text = textwrap.dedent(code) if "MODULE = {" in code else INPUT + textwrap.dedent(code)
         if "def calibrate" in code:
             text += COMMAND
-        said = self.do("load", text=text, path="/custom/tried.py", units=Units().own(), device=device or given)
-        assert refused or isinstance(said, dict), said
+        said = self.do("load", text=text, path="/custom/tried.py", libraries=list(libraries))
+        if isinstance(said, list):
+            return said
+        self.declared = said["declaration"]
+        use = to_use(self.declared, device or given)
+        return use if isinstance(use, list) else self.do("use", **use)
+
+    def loaded(self, *given, **options):
+        said = self.load(*given, **options)
+        assert isinstance(said, dict), said
         return said
+
+    def check(self, **options):
+        return self.do("check", options=finished(self.declared["options"], options))
+
+    def command(self, method, **fields):
+        declared = next(one for one in self.declared["commands"] if one["id"] == method)["fields"]
+        return self.call(method, fields=dict(finished(declared, fields)))
 
     def call(self, method, *given, **more):
         return self.do("call", method=method, given=given, **more)
@@ -132,7 +148,7 @@ def process():
 
 
 def test_it_says_what_a_module_declares_and_has(process):
-    said = process.load(
+    said = process.loaded(
         """
         class Tried(Input):
             async def measure(self): return {0: 1.0}
@@ -141,7 +157,7 @@ def test_it_says_what_a_module_declares_and_has(process):
             def validate(cls, options): pass
         """
     )
-    assert said["declaration"]["id"] == "tried"
+    assert process.declared["id"] == "tried"
     assert said["methods"] == {"measure": True, "calibrate": False, "validate": False}
 
 
@@ -157,7 +173,7 @@ def test_it_says_what_a_module_declares_and_has(process):
     ],
 )
 def test_what_is_wrong_with_a_file_is_said(process, code, message):
-    problems = process.load(code, refused=True)
+    problems = process.load(code)
     assert isinstance(problems, list) and len(problems) >= 1 and message in problems[0][1]
 
 
@@ -168,7 +184,7 @@ def test_a_module_does_all_it_can_through_the_daemon(process):
         "outputs.set": Answer("waiting", "It rests"),
         "outputs.state": "on",
     }
-    process.load(
+    process.loaded(
         """
         from datetime import UTC, datetime, timedelta
 
@@ -201,7 +217,7 @@ def test_a_module_does_all_it_can_through_the_daemon(process):
 
 def test_what_goes_wrong_in_the_daemon_is_the_modules_to_handle(process):
     process.answers = {"outputs.set": ModuleError("There's no such channel"), "store": ValueError("no")}
-    process.load(
+    process.loaded(
         """
         class Tried(Input):
             def measure(self):
@@ -218,7 +234,7 @@ def test_what_goes_wrong_in_the_daemon_is_the_modules_to_handle(process):
 
 
 def test_an_error_has_the_users_own_line_with_it(process):
-    process.load(
+    process.loaded(
         """
         class Tried(Input):
             def setup(self):
@@ -235,18 +251,18 @@ def test_an_error_has_the_users_own_line_with_it(process):
 
 
 def test_a_command_gets_its_fields_as_they_are_declared(process):
-    process.load(
+    process.loaded(
         """
         class Tried(Input):
             def measure(self): return {}
             def calibrate(self, at): return at + 0.5
         """
     )
-    assert process.call("calibrate", fields={"at": 3}) == "3.5"
+    assert process.command("calibrate", at=3) == "3.5"
 
 
 def test_its_check_of_the_options_needs_no_device(process):
-    process.load(
+    process.loaded(
         """
         class Tried(Input):
             def measure(self): return {}
@@ -259,14 +275,14 @@ def test_its_check_of_the_options_needs_no_device(process):
                 return {"offset": options["old"], "version": version}
         """
     )
-    assert process.do("check", options={"offset": 1}) is None
+    assert process.check(offset=1) is None
     with pytest.raises(ModuleError, match="below 0"):
-        process.do("check", options={"offset": -1})
+        process.check(offset=-1)
     assert process.do("check", options={"old": 2}, version=1) == {"offset": 2, "version": 1}
 
 
 def test_stopping_ends_a_sleep(process):
-    process.load(
+    process.loaded(
         """
         class Tried(Input):
             def measure(self):
@@ -283,7 +299,7 @@ def test_stopping_ends_a_sleep(process):
 
 
 def test_async_methods_run_beside_each_other_and_can_be_cancelled(process):
-    process.load(
+    process.loaded(
         """
         import asyncio
 
@@ -299,7 +315,7 @@ def test_async_methods_run_beside_each_other_and_can_be_cancelled(process):
         """
     )
     number = process.begin("call", method="measure")
-    assert "await asyncio.sleep" in process.call("calibrate", fields={"at": 1})
+    assert "await asyncio.sleep" in process.command("calibrate", at=1)
     process.send(do="cancel", id=number)
     assert process.until_done(number)["error"]["name"] == "CancelledError"
 
@@ -320,7 +336,7 @@ def test_a_function_is_told_each_change_and_says_which_it_took(process):
             self.show("running")
             self.run_again(5)
     """
-    process.load(code)
+    process.loaded(code)
     first, bad, last = (Change("channel", "c1", value, NOW) for value in ("on", "bad", "off"))
     process.call("run", changes=[first])
     assert [asked[0] for asked in process.asked] == ["run_state.save", "show", "run_again"]
@@ -332,7 +348,7 @@ def test_a_function_is_told_each_change_and_says_which_it_took(process):
 
 def test_the_bus_is_the_daemons(process):
     process.answers = {"bus.i2c": [7, 1, 0x40], "i2c.transfer": [b"\x01\x02", 1], "bus.output_pin": [8, "GPIO17"]}
-    process.load(
+    process.loaded(
         """
         class Tried(Input):
             def measure(self):
@@ -355,7 +371,7 @@ def test_the_bus_is_the_daemons(process):
 
 
 def test_what_ends_its_own_thread_is_in_the_log(process):
-    process.load(
+    process.loaded(
         """
         import threading
 
@@ -372,7 +388,7 @@ def test_what_ends_its_own_thread_is_in_the_log(process):
 
 
 def test_a_module_finds_nothing_open_but_its_own_connection(process):
-    process.load(
+    process.loaded(
         """
         import os
 
@@ -391,7 +407,7 @@ def test_a_module_finds_nothing_open_but_its_own_connection(process):
 
 
 def test_what_is_too_long_to_send_is_an_error_and_not_the_end(process):
-    process.load(
+    process.loaded(
         """
         class Tried(Input):
             def measure(self):
@@ -402,11 +418,11 @@ def test_what_is_too_long_to_send_is_an_error_and_not_the_end(process):
     )
     with pytest.raises(ModuleError, match="too long"):
         process.call("measure")
-    assert process.call("calibrate", fields={"at": 1}) == "still there"
+    assert process.command("calibrate", at=1) == "still there"
 
 
 def test_it_ends_when_the_connection_does_whatever_the_module_does(process):
-    process.load(
+    process.loaded(
         """
         class Tried(Input):
             def measure(self):
@@ -421,3 +437,101 @@ def test_it_ends_when_the_connection_does_whatever_the_module_does(process):
     assert process.read()["tell"] == "log"
     began = time.monotonic()
     assert process.close() == 0 and time.monotonic() - began < 5
+
+
+def test_options_arrive_checked_and_ready_to_use(process):
+    code = """
+    import copy
+    from mycodo.module import Input
+
+    MODULE = {
+        "kind": "input", "id": "tried", "name": "Tried",
+        "measurements": [{"channel": 0, "kind": "temperature", "unit": "celsius"}],
+        "options": [
+            {"id": "i2c", "type": "i2c"},
+            {"id": "at", "type": "time_of_day", "label": "At"},
+            {"id": "day", "type": "date", "label": "Day"},
+            {"id": "keys", "type": "integer", "label": "Keys", "default": 2},
+            {"id": "steps", "type": "group_list", "label": "Steps", "options": [
+                {"id": "wait", "type": "duration", "label": "Wait"}]},
+        ],
+    }
+
+    class Tried(Input):
+        def measure(self):
+            o = self.options
+            try:
+                o.keys = 3
+            except AttributeError as error:
+                self.log.info("%s", error)
+            self.log.info("%s %s %s", o.i2c.address, o.at.hour + o.day.day, sum(step.wait for step in o.steps))
+            self.log.info("%s %s", copy.deepcopy(o) == o, o.i2c)
+            return {0: o.keys}
+    """
+    steps = [{"wait": 1.5}, {"wait": 2}]
+    options = {"i2c": {"address": "0x40"}, "at": "06:30", "day": "2026-12-25", "steps": steps}
+    process.loaded(code, **options)
+    assert process.call("measure") == {0: 2}
+    refused, values, same = process.lines()
+    assert "keys can't be changed here" in refused and values == "0x40 31 3.5"
+    assert same == "True bus=1 address='0x40' path=None"
+    process.do("options", options=finished(process.declared["options"], {**options, "keys": 5}))
+    assert process.call("measure") == {0: 5}
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+@pytest.mark.parametrize(
+    ("code", "said"),
+    [
+        ("raise Odd()", "Odd: What it says can't be shown"),
+        ("raise Odd() from Odd()", "Odd: What it says can't be shown"),
+        ("return Shown()", "RuntimeError: not shown"),
+        ("return Number()", "KeyboardInterrupt"),
+        ("return {0: [Shown()]}", "RuntimeError: not shown"),
+    ],
+)
+def test_a_value_or_an_error_that_fails_itself_is_answered(process, code, said, asynchronous):
+    process.loaded(
+        f"""
+        class Odd(Exception):
+            def __str__(self): raise SystemExit(1)
+        class Shown:
+            def __repr__(self): raise RuntimeError("not shown")
+        class Number:
+            def __float__(self): raise KeyboardInterrupt()
+        class Tried(Input):
+            {"async " * asynchronous}def measure(self): {code}
+            def calibrate(self, at): return "still here"
+        """
+    )
+    with pytest.raises(wire.ModuleFault, match=said):
+        process.call("measure")
+    assert process.command("calibrate", at=1) == "still here"
+
+
+def test_an_interrupt_isnt_for_it_but_for_what_it_starts(process):
+    process.loaded(
+        """
+        import signal, subprocess
+        class Tried(Input):
+            def measure(self):
+                started = subprocess.Popen(["sleep", "30"])
+                started.send_signal(signal.SIGINT)
+                return {0: started.wait(10)}
+        """
+    )
+    process.process.send_signal(signal.SIGINT)
+    assert process.call("measure") == {0: -signal.SIGINT}
+
+
+def test_it_has_its_own_libraries_and_none_of_mycodos(process, tmp_path):
+    needs = "import pydantic\nclass Tried(Input):\n    def measure(self): return {0: pydantic.MINE}"
+    ((_, message),) = process.load(needs)
+    assert "imports pydantic at the top, which isn't installed" in message
+    # Another version than Mycodo's, also by a .pth file, which some libraries have
+    (tmp_path / "elsewhere/pydantic").mkdir(parents=True)
+    (tmp_path / "elsewhere/pydantic/__init__.py").write_text("MINE = 7")
+    (tmp_path / "libraries").mkdir()
+    (tmp_path / "libraries/more.pth").write_text(str(tmp_path / "elsewhere"))
+    process.loaded(needs, libraries=[str(tmp_path / "libraries")])
+    assert process.call("measure") == {0: 7}
