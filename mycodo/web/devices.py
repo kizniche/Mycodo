@@ -16,7 +16,7 @@ import json
 import logging
 import math
 import time
-from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -41,7 +41,17 @@ from mycodo.services import (
     NotFound,
     ServiceError,
 )
-from mycodo.services.devices import UNSET, ChannelInfo, GroupDeleted, UsedBy, _Unset, channel_label
+from mycodo.services.devices import (
+    START_OVER,
+    UNSET,
+    ChannelInfo,
+    GroupDeleted,
+    UsedBy,
+    _Unset,
+    action_lists,
+    channel_label,
+    commands_of,
+)
 from mycodo.units import UnitError, Units
 from mycodo.web import forms
 from mycodo.web.ages import age_of, is_old
@@ -66,7 +76,13 @@ class Kind:
     singular: str
 
 
-KINDS = (Kind("input", "inputs", "Inputs", "Input"), Kind("output", "outputs", "Outputs", "Output"))
+KINDS = (
+    Kind("input", "inputs", "Inputs", "Input"),
+    Kind("output", "outputs", "Outputs", "Output"),
+    Kind("function", "functions", "Functions", "Function"),
+)
+# The kinds whose devices can have Actions, where their module says so
+WITH_ACTIONS = ("input", "function")
 # The address of the page that shows all kinds
 OVERVIEW = "devices"
 
@@ -143,6 +159,105 @@ class Row:
     channels: list["ChannelView"] = field(default_factory=list)
     # When an Output that couldn't be set up is tried again
     next_try: str | None = None
+    # A Function's: what it says it's doing, why it can't know yet what it wants, and whether that's the
+    # clock. For any device: what Mycodo says of how it's used.
+    doing: str = ""
+    waiting: str = ""
+    waits_for_clock: bool = False
+    note: str = ""
+
+
+def row_of(
+    device: DeviceInfo,
+    module: LoadedModule | None,
+    status: Mapping[str, Any] | None,
+    values: list[Value],
+    channels: list["ChannelView"],
+) -> Row:
+    """A device with how the daemon says it's doing (None: it doesn't know it)."""
+    if not device.enabled:
+        return Row(device, module, "inactive", values=values, channels=channels)
+    if status is None:
+        # Active, and the daemon doesn't know it: the daemon isn't running, or hasn't taken it up yet
+        return Row(device, module, "unknown", values=values, channels=channels)
+    return Row(
+        device,
+        module,
+        status["state"],
+        status.get("message", ""),
+        status.get("errors", 0),
+        values,
+        channels,
+        status.get("next_try_at"),
+        str(status.get("doing") or ""),
+        str(status.get("waiting") or ""),
+        bool(status.get("waits_for_clock")),
+        str(status.get("note") or ""),
+    )
+
+
+@dataclass
+class ActionView:
+    """An Action as the page of its Function or Input shows it."""
+
+    action: DeviceInfo
+    module: LoadedModule | None
+    # inactive; ready (active, and its parent isn't running); or what the daemon says of it
+    state: str
+    message: str = ""
+    # What its last run said, and when that was
+    said: str = ""
+    ran_at: str | None = None
+    # While it can be moved: the one it comes after when it's moved up, and down ("" first, None can't be)
+    up: str | None = None
+    down: str | None = None
+
+
+@dataclass
+class ActionList:
+    """One of the lists of Actions a device has, in its order."""
+
+    id: str
+    # What its module calls it. Nothing where it has only one.
+    label: str
+    actions: list[ActionView]
+    # False for a list the module had once and hasn't any more: what's in it never runs
+    there: bool = True
+
+
+@dataclass
+class CommandView:
+    """One of a device's commands, with the fields it asks for."""
+
+    id: str
+    label: str
+    confirm: str
+    fields: list[forms.Field]
+
+
+def chooses_devices(module: LoadedModule | None) -> bool:
+    """Whether a module's options choose a device to activate or to run a command of: saving them is a
+    way to run that device, and needs the permission that running it does."""
+    if module is None:
+        return False
+
+    def has(options: Sequence[Mapping[str, Any]]) -> bool:
+        return any(option["type"] == "device" or has(option.get("options", ())) for option in options)
+
+    return has(module.options)
+
+
+def shared_text(names: Sequence[str], decides: str) -> str:
+    """What's said under a channel that other Functions use too, as it was decided on 2026-12-25.
+
+    :param decides: who decides alone by the order set on the output's page. Nothing without an order
+    """
+    listed = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+    said = f"{listed} {'uses' if len(names) == 1 else 'use'} this output too."
+    if decides:
+        return f"{said} {decides} decides for it while it works, by the order set on the output's page."
+    together = "either of them wants" if len(names) == 1 else "any of them wants"
+    return f"{said} It's on while {together} it. To let one decide, set an order on the output's page."
 
 
 @dataclass
@@ -432,6 +547,26 @@ def add_pages(app: FastAPI, site: Site) -> None:
     assert rows is not None
     _arrangement_pages(app, site, rows)
 
+    @app.post("/clock/right")
+    async def clock_right(request: Request) -> Response:
+        """A user says that the system's clock is right: what waits for the right time goes on."""
+        login = await run_in_threadpool(site.logged_in, request, Permission.EDIT_CONTROLLERS)
+        form = await request.form()
+        site.checked(request, login, _text(form, "csrf"))
+        # A daemon that isn't running has nothing waiting, and looks at the clock itself when it starts
+        with contextlib.suppress(DaemonDown, DaemonRefused):
+            await site.daemon.clock_is_right(by=f"the user {login.user.name}")
+        # Back to the page the button was on: one of the lists, or a device's own
+        back = _text(form, "back")
+        pages = {OVERVIEW, *(kind.path for kind in KINDS)}
+        parts = back.strip("/").split("/")
+        ours = (
+            back.startswith("/")
+            and parts[0] in pages
+            and (len(parts) == 1 or (len(parts) == 2 and parts[1].replace("-", "").isalnum()))
+        )
+        return RedirectResponse(back if ours else f"/{OVERVIEW}", 303)
+
     @app.get("/live/events")
     async def events(request: Request) -> Response:
         """What happens in the daemon, as it happens, for the pages that show devices.
@@ -620,23 +755,11 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
         module = registry.find(device.kind, device.module)
         channels = await channel_views(device)
         if not device.enabled:
-            return Row(device, module, "inactive", values=shown_values(registry.units, device, {}), channels=channels)
+            return row_of(device, module, None, shown_values(registry.units, device, {}), channels)
         status = await daemon.device(device.id)
         latest = await daemon.latest([one.id for one in device.measurements]) if with_values else {}
         values = shown_values(registry.units, device, latest, status["state"] if status else "unknown")
-        if status is None:
-            # Active, and the daemon doesn't know it: the daemon isn't running, or hasn't taken it up yet
-            return Row(device, module, "unknown", values=values, channels=channels)
-        return Row(
-            device,
-            module,
-            status["state"],
-            status.get("message", ""),
-            status.get("errors", 0),
-            values,
-            channels,
-            status.get("next_try_at"),
-        )
+        return row_of(device, module, status, values, channels)
 
     async def channel_views(
         device: DeviceInfo, live: Mapping[str, Mapping[str, Any]] | None = None
@@ -659,23 +782,116 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
             status = states.get(device.id)
             values = shown_values(registry.units, device, latest, status["state"] if status else "unknown")
             channels = await channel_views(device, live if device.enabled else {})
-            if not device.enabled:
-                found.append(Row(device, module, "inactive", values=values, channels=channels))
-            elif status is None:
-                found.append(Row(device, module, "unknown", values=values, channels=channels))
-            else:
-                found.append(
-                    Row(
-                        device,
-                        module,
-                        status["state"],
-                        status.get("message", ""),
-                        status.get("errors", 0),
-                        values,
-                        channels,
-                        status.get("next_try_at"),
+            found.append(row_of(device, module, status, values, channels))
+        return found
+
+    def picks_for(device: DeviceInfo, parent: DeviceInfo | None = None) -> forms.Picks:
+        """What the options of a device can choose from: the devices there are, with their channels,
+        measurements and commands. And what to say of a channel that another Function uses too.
+
+        :param parent: for an Action: the Function or Input it belongs to
+        """
+        top = [one for one in devices.all() if one.parent_id is None]
+        called = {one.key: one.singular for one in KINDS}
+        channels = [
+            forms.Pick(
+                channel.id, channel_label(one.name, len(one.channels), channel.name, channel.number), type=channel.type
+            )
+            for one in top
+            if one.kind == "output"
+            for channel in one.channels
+        ]
+        measurements = [
+            forms.Pick(
+                measurement.id,
+                f"{one.name}: {measurement.name or _kind_name(registry.units, measurement.kind)}",
+                kind=measurement.kind,
+                device_kind=one.kind,
+            )
+            for one in top
+            for measurement in one.measurements
+        ]
+        commands = {one.id: commands_of(one.kind, registry.find(one.kind, one.module)) for one in top}
+        function, shared = parent or device, {}
+        # Only a Function's request is shared with the others': an Input's Action switches once
+        if function.kind == "function":
+            names = {one.id: one.name for one in top}
+            orders = {
+                channel.id: (channel.settings or {}).get("order") or () for one in top for channel in one.channels
+            }
+            using = devices.others_using([pick.id for pick in channels], function.id)
+            for channel_id, others in using.items():
+                first = next((one for one in orders.get(channel_id, ()) if one in names), "")
+                decides = "This Function" if first == function.id else names.get(first, "")
+                shared[channel_id] = shared_text([name for _, name in others], decides)
+        listed = [
+            forms.Pick(one.id, f"{one.name} · {called.get(one.kind, one.kind)}", kind=one.kind, module=one.module)
+            for one in top
+        ]
+        return forms.Picks(listed, channels, measurements, commands, shared)
+
+    def lists_of(device: DeviceInfo) -> list[tuple[str, str]]:
+        """The lists of Actions a device has, each as its ID and what its module calls it ("" where
+        there's one). None for a device that runs no Actions."""
+        module = registry.find(device.kind, device.module)
+        declared = module.declaration.get("actions") if module is not None else None
+        labels = (
+            {one["id"]: str(one.get("label") or one["id"]) for one in declared} if isinstance(declared, list) else {}
+        )
+        return [(which, labels.get(which, "")) for which in action_lists(device.kind, module)]
+
+    async def action_views(parent: DeviceInfo, may_move: bool = False) -> list[ActionList]:
+        """A device's Actions, list by list in their order, each with how it's doing."""
+        lists = lists_of(parent)
+        if not lists:
+            return []
+        its = await run_in_threadpool(devices.all, None, parent.id)
+        states = await daemon.devices() if parent.enabled and any(one.enabled for one in its) else {}
+        known = {which for which, _ in lists}
+        left = [one for one in its if one.action_list not in known]
+        if left:
+            # The module had another list once: what's in it never runs, and can be put in one that's there
+            lists = [*lists, (left[0].action_list, "In a list that isn't there any more")]
+        found = []
+        for which, label in lists:
+            inside = [one for one in its if one.action_list == which or (one in left and which not in known)]
+            moves = ways([one.id for one in inside]) if may_move and which in known else {}
+            views = []
+            for one in inside:
+                status = states.get(one.id) or {}
+                state = (
+                    "inactive"
+                    if not one.enabled
+                    else "ready"
+                    if not parent.enabled
+                    else str(status.get("state", "unknown"))
+                )
+                up, down = moves.get(one.id, (None, None))
+                views.append(
+                    ActionView(
+                        one,
+                        registry.find(one.kind, one.module),
+                        state,
+                        str(status.get("message") or ""),
+                        str(status.get("doing") or ""),
+                        status.get("last_run_at"),
+                        up,
+                        down,
                     )
                 )
+            found.append(ActionList(which, label, views, which in known))
+        return found
+
+    def command_views(device: DeviceInfo, module: LoadedModule | None, picks: forms.Picks) -> list[CommandView]:
+        """The commands a device's module declares, each with the fields it asks for. "Measure now" has a
+        button of its own."""
+        found = []
+        for command in module.declaration.get("commands", ()) if module is not None else ():
+            asked = forms.fields(command.get("fields", []), {}, units=registry.units, picks=picks, device_id=device.id)
+            for one in asked:
+                # The device's own form is the one that's drawn again when an option changes
+                one.controls = False
+            found.append(CommandView(command["id"], str(command["label"]), str(command.get("confirm", "")), asked))
         return found
 
     def context(login: LoginInfo, **more: Any) -> dict[str, Any]:
@@ -784,6 +1000,7 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
         found = await row(device)
         module = found.module
         values = dict(device.options) | dict((typed or {}).get("options", {}))
+        picks = await run_in_threadpool(picks_for, device)
         option_fields = (
             forms.fields(
                 module.options,
@@ -795,10 +1012,14 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
                 pins=await pins_for(module.options),
                 device_id=device.id,
                 units=registry.units,
+                picks=picks,
             )
             if module is not None
             else []
         )
+        may_edit, may_run = login.user.may(Permission.EDIT_SETTINGS), login.user.may(Permission.EDIT_CONTROLLERS)
+        lists = await action_views(device, may_edit) if kind.key in WITH_ACTIONS else []
+        every = [view for one in lists for view in one.actions]
         units = registry.units
         unit_choices = {
             one.id: [(unit, _unit_name(units, unit)) for unit in devices.display_units(one.kind, one.storage_unit)]
@@ -829,8 +1050,28 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
                 orders=_orders(device, used),
                 pages={one.key: one.path for one in KINDS},
                 lines=await daemon.log(device.id) if login.user.may(Permission.VIEW_LOGS) else [],
+                # Saving options that choose a device to run needs the permission to run one
+                may_save=may_edit and (may_run or not chooses_devices(module)),
+                commands=command_views(device, module, picks),
+                uses=await run_in_threadpool(devices.uses_lines, device.id) if kind.key in WITH_ACTIONS else [],
+                list_choices=lists_of(device) if kind.key in WITH_ACTIONS else [],
+                lists=lists,
+                actions_inactive=sum(not view.action.enabled for view in every),
+                actions_count=len(every),
+                action_modules=[one for one in registry.all("action") if kind.key in one.declaration["applies_to"]],
+                start_over=device.actions_again == START_OVER,
             ),
         )
+
+    def needs_run(login: LoginInfo, module: LoadedModule | None) -> None:
+        """Raises a refusal for options that choose a device to activate or to run a command of, from a role
+        that may not run devices: what it saved would do it in its place."""
+        if chooses_devices(module) and not login.user.may(Permission.EDIT_CONTROLLERS):
+            raise site.refused(
+                "These options choose a device to activate or to run a command of, so saving them needs the "
+                "permission to run devices, which your role hasn't",
+                403,
+            )
 
     @app.get(base + "/{device_id}", response_class=HTMLResponse)
     async def show(request: Request, device_id: str, added: str = "", saved: str = "") -> Response:
@@ -841,6 +1082,8 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
             note = f"The {kind.singular} is added. Set it up below, then activate it."
         elif saved:
             note = "Saved."
+        elif request.query_params.get("deleted"):
+            note = "The Action is deleted."
         return await device_page(request, login, device, note=note)
 
     @app.post(base + "/{device_id}", response_class=HTMLResponse)
@@ -850,6 +1093,7 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
         site.checked(request, login, _text(form, "csrf"))
         device = await run_in_threadpool(find, device_id)
         module = registry.find(device.kind, device.module)
+        needs_run(login, module)
         may_code = login.user.may(Permission.EDIT_CODE)
         typed: dict[str, Any] = {
             "name": _text(form, "name"),
@@ -917,6 +1161,7 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
                 pins=await pins_for(module.options),
                 device_id=device.id,
                 units=registry.units,
+                picks=await run_in_threadpool(picks_for, device),
             )
         return site.page(request, "partials/option_fields.html", login, **context(login, fields=found, device=device))
 
@@ -1053,6 +1298,38 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
         await daemon.reload(device.id)
         site.told.tell()
         return RedirectResponse(base, 303)
+
+    # A device's commands, as its module declares them
+
+    @app.post(base + "/{device_id}/commands/{command_id}", response_class=HTMLResponse)
+    async def run_command(request: Request, device_id: str, command_id: str) -> Response:
+        login = await run_in_threadpool(site.logged_in, request, Permission.EDIT_CONTROLLERS)
+        form = await request.form()
+        site.checked(request, login, _text(form, "csrf"))
+        device = await run_in_threadpool(find, device_id)
+        module = registry.find(device.kind, device.module)
+        declared = module.declaration.get("commands", ()) if module is not None else ()
+        command = next((one for one in declared if one["id"] == command_id), None)
+        if command is None:
+            raise site.refused("There's no such command", 404)
+        problem, said, wrong = "", "", {}
+        if command.get("confirm") and "sure" not in form:
+            problem = "Tick the box first: it's asked before this runs."
+        else:
+            fields = forms.read(command.get("fields", []), form, {})
+            try:
+                said = await daemon.command(device.id, command_id, fields, by=f"the user {login.user.name}")
+            except DaemonDown:
+                problem = "The daemon isn't running, so nothing can be run."
+            except DaemonRefused as error:
+                problem, wrong = str(error), dict(error.errors or {})
+        labels = {one["id"]: str(one.get("label") or one["id"]) for one in command.get("fields", [])}
+        wrong = {labels.get(name.split(".")[0], name): text for name, text in wrong.items()}
+        more = context(login, problem=problem, said=said or "Done.", wrong=wrong)
+        return site.page(request, "partials/said.html", login, **more)
+
+    if kind.key in WITH_ACTIONS:
+        _action_pages(app, site, kind, find, context, picks_for, lists_of, action_views, needs_run, device_page)
 
     # An Output's channels: switched, held, and set up
 
@@ -1338,6 +1615,350 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
     return rows
 
 
+def _action_pages(
+    app: FastAPI,
+    site: Site,
+    kind: Kind,
+    find: Callable[[str], DeviceInfo],
+    context: Callable[..., dict[str, Any]],
+    picks_for: Callable[..., forms.Picks],
+    lists_of: Callable[[DeviceInfo], list[tuple[str, str]]],
+    action_views: Callable[..., Awaitable[list[ActionList]]],
+    needs_run: Callable[[LoginInfo, LoadedModule | None], None],
+    device_page: Callable[..., Awaitable[Response]],
+) -> None:
+    """The Actions of a Function or an Input: added, ordered and run from its page, and each set up on a page
+    of its own. An Action isn't active when it's added: it's set up first, and activated when it's right."""
+    devices, daemon, registry = site.devices, site.daemon, site.registry
+    base = f"/{kind.path}"
+
+    def find_action(device_id: str, action_id: str) -> tuple[DeviceInfo, DeviceInfo]:
+        parent = find(device_id)
+        try:
+            action = devices.get(action_id)
+        except ServiceError:
+            raise site.refused("There's no such Action", 404) from None
+        if action.kind != "action" or action.parent_id != parent.id:
+            raise site.refused("There's no such Action", 404)
+        return parent, action
+
+    async def view_of(parent: DeviceInfo, action: DeviceInfo) -> ActionView:
+        every = [view for one in await action_views(parent) for view in one.actions]
+        found = next((view for view in every if view.action.id == action.id), None)
+        return found or ActionView(action, registry.find(action.kind, action.module), "unknown")
+
+    async def action_page(
+        request: Request,
+        login: LoginInfo,
+        parent: DeviceInfo,
+        action: DeviceInfo,
+        status: int = 200,
+        typed: Mapping[str, Any] | None = None,
+        errors: Mapping[str, str] | None = None,
+        problem: str = "",
+        note: str = "",
+    ) -> Response:
+        """An Action's page, as saved or with what was typed and what's wrong with it."""
+        user = login.user
+        if not user.may(Permission.VIEW_SETTINGS):
+            raise site.refused(problem or "Your role doesn't allow this page", status if status >= 400 else 403)
+        module = registry.find(action.kind, action.module)
+        values = dict(action.options) | dict((typed or {}).get("options", {}))
+        fields = (
+            forms.fields(
+                module.options,
+                values,
+                errors,
+                action.saved_secrets,
+                user.may(Permission.EDIT_CODE),
+                typed_again=typed is not None,
+                device_id=action.id,
+                units=registry.units,
+                picks=await run_in_threadpool(picks_for, action, parent),
+            )
+            if module is not None
+            else []
+        )
+        may_edit, may_run = user.may(Permission.EDIT_SETTINGS), user.may(Permission.EDIT_CONTROLLERS)
+        more = context(
+            login,
+            parent=parent,
+            device=action,
+            module=module,
+            view=await view_of(parent, action),
+            typed=typed or {},
+            errors=errors or {},
+            fields=fields,
+            lists=lists_of(parent),
+            form_at=f"{base}/{parent.id}/actions/{action.id}",
+            problem=problem,
+            note=note,
+            may_save=may_edit and (may_run or not chooses_devices(module)),
+            may_logs=user.may(Permission.VIEW_LOGS),
+            lines=await daemon.log(action.id) if user.may(Permission.VIEW_LOGS) else [],
+        )
+        return site.page(request, "action.html", login, status=status, **more)
+
+    def back_to(form: FormData, parent: DeviceInfo, action: DeviceInfo | None = None) -> str:
+        """Where a button was pressed: the Action's own page, or the list on the page of its device."""
+        own = f"{base}/{parent.id}/actions/{action.id}" if action is not None else ""
+        return own if own and _text(form, "back") == own else f"{base}/{parent.id}#actions"
+
+    @app.post(base + "/{device_id}/actions/add")
+    async def add_action(request: Request, device_id: str) -> Response:
+        login = await run_in_threadpool(site.logged_in, request, Permission.EDIT_SETTINGS)
+        form = await request.form()
+        site.checked(request, login, _text(form, "csrf"))
+        parent = await run_in_threadpool(find, device_id)
+        module_id, which = _text(form, "module"), _text(form, "list")
+        if registry.find("action", module_id) is None:
+            return await device_page(request, login, parent, 400, problem="Choose which Action to add.")
+        try:
+            action = await run_in_threadpool(
+                lambda: devices.add("action", module_id, parent_id=parent.id, action_list=which)
+            )
+        except ServiceError as error:
+            return await device_page(request, login, parent, 400, problem=f"Not added. {error}")
+        await daemon.reload(parent.id)
+        return RedirectResponse(f"{base}/{parent.id}/actions/{action.id}?added=1", 303)
+
+    @app.post(base + "/{device_id}/actions/again")
+    async def set_again(request: Request, device_id: str) -> Response:
+        """What happens when the Actions are asked for while they still run."""
+        login = await run_in_threadpool(site.logged_in, request, Permission.EDIT_SETTINGS)
+        form = await request.form()
+        site.checked(request, login, _text(form, "csrf"))
+        parent = await run_in_threadpool(find, device_id)
+        try:
+            await run_in_threadpool(lambda: devices.update(parent.id, actions_again=_text(form, "again")))
+        except ServiceError as error:
+            return await device_page(request, login, parent, 400, problem=f"Not saved. {error}")
+        await daemon.reload(parent.id)
+        return RedirectResponse(f"{base}/{parent.id}?saved=1#actions", 303)
+
+    @app.post(base + "/{device_id}/actions/run", response_class=HTMLResponse)
+    async def run_list(request: Request, device_id: str) -> Response:
+        """Run a whole list now. It isn't waited for: what each Action did is in the log."""
+        login = await run_in_threadpool(site.logged_in, request, Permission.EDIT_CONTROLLERS)
+        form = await request.form()
+        site.checked(request, login, _text(form, "csrf"))
+        parent = await run_in_threadpool(find, device_id)
+        problem, said = "", "Started. What each Action did is in the log."
+        try:
+            if not await daemon.run_actions(parent.id, _text(form, "list"), by=f"the user {login.user.name}"):
+                problem = "Not started: they still run."
+        except DaemonDown:
+            problem = "The daemon isn't running, so nothing can be run."
+        except DaemonRefused as error:
+            problem = str(error)
+        return site.page(request, "partials/said.html", login, **context(login, problem=problem, said=said, wrong={}))
+
+    @app.get(base + "/{device_id}/actions", response_class=HTMLResponse)
+    async def actions_part(request: Request, device_id: str) -> Response:
+        login = await run_in_threadpool(site.logged_in, request, Permission.VIEW_SETTINGS)
+        try:
+            parent = await run_in_threadpool(find, device_id)
+        except site.refused:
+            response = site.page(request, "partials/gone.html", login, as_row=False)
+            response.headers["HX-Reswap"] = "outerHTML"
+            return response
+        lists = await action_views(parent, login.user.may(Permission.EDIT_SETTINGS))
+        every = [view for one in lists for view in one.actions]
+        more = context(
+            login,
+            device=parent,
+            lists=lists,
+            actions_inactive=sum(not view.action.enabled for view in every),
+            actions_count=len(every),
+        )
+        return site.page(request, "partials/actions.html", login, **more)
+
+    @app.get(base + "/{device_id}/actions/{action_id}", response_class=HTMLResponse)
+    async def show_action(
+        request: Request, device_id: str, action_id: str, added: str = "", saved: str = ""
+    ) -> Response:
+        login = await run_in_threadpool(site.logged_in, request, Permission.VIEW_SETTINGS)
+        parent, action = await run_in_threadpool(find_action, device_id, action_id)
+        note = ""
+        if added:
+            note = "The Action is added, and not active yet. Set it up below, then save and activate it."
+        elif saved == "active":
+            note = "Saved and activated."
+        elif saved:
+            note = "Saved." if action.enabled else "Saved. It isn't active yet: it's left out when the list runs."
+        return await action_page(request, login, parent, action, note=note)
+
+    @app.post(base + "/{device_id}/actions/{action_id}", response_class=HTMLResponse)
+    async def save_action(request: Request, device_id: str, action_id: str) -> Response:
+        login = await run_in_threadpool(site.logged_in, request, Permission.EDIT_SETTINGS)
+        form = await request.form()
+        site.checked(request, login, _text(form, "csrf"))
+        parent, action = await run_in_threadpool(find_action, device_id, action_id)
+        module = registry.find(action.kind, action.module)
+        needs_run(login, module)
+        activate = "activate" in form
+        if activate and not login.user.may(Permission.EDIT_CONTROLLERS):
+            raise site.refused("Activating needs the permission to run devices, which your role hasn't", 403)
+        may_code = login.user.may(Permission.EDIT_CODE)
+        typed: dict[str, Any] = {
+            "name": _text(form, "name"),
+            "log_level": _text(form, "log_level") or action.log_level,
+            "no_wait": "no_wait" in form,
+            "list": _text(form, "list") if "list" in form else action.action_list,
+        }
+        changes: dict[str, Any] = {"name": typed["name"], "log_level": typed["log_level"], "no_wait": typed["no_wait"]}
+        if typed["list"] != action.action_list:
+            changes["action_list"] = typed["list"]
+        if module is not None:
+            typed["options"] = forms.read(module.options, form, action.options, may_code)
+            changes["options"] = typed["options"]
+        errors: dict[str, str] = {}
+        try:
+            await run_in_threadpool(lambda: devices.update(action.id, edit_code=may_code, **changes))
+        except InvalidOptions as error:
+            errors = dict(error.errors)
+        except Incomplete as error:
+            errors = dict.fromkeys(error.missing, "The Action is active and can't run without this")
+        except ServiceError as error:
+            return await action_page(request, login, parent, action, 400, typed, problem=f"Not saved. {error}")
+        if errors:
+            together = errors.pop("options", "")
+            problem = f"Not saved: {together}" if together else "Not saved: see what's marked below."
+            return await action_page(request, login, parent, action, 400, typed, errors, problem=problem)
+        saved = "1"
+        if activate:
+            # Saved first, so what was typed is kept when it can't be activated yet
+            try:
+                await run_in_threadpool(lambda: devices.update(action.id, enabled=True))
+            except Incomplete as error:
+                await daemon.reload(action.id)
+                action = await run_in_threadpool(devices.get, action.id)
+                missing = dict.fromkeys(error.missing, "Needed before the Action can be activated")
+                said = "Saved, and not activated: set what's marked below first."
+                return await action_page(request, login, parent, action, 400, errors=missing, problem=said)
+            except (ServiceError, InvalidOptions) as error:
+                await daemon.reload(action.id)
+                action = await run_in_threadpool(devices.get, action.id)
+                return await action_page(
+                    request, login, parent, action, 400, problem=f"Saved, and not activated. {error}"
+                )
+            saved = "active"
+        await daemon.reload(action.id)
+        return RedirectResponse(f"{base}/{parent.id}/actions/{action.id}?saved={saved}", 303)
+
+    @app.post(base + "/{device_id}/actions/{action_id}/form", response_class=HTMLResponse)
+    async def redraw_action(request: Request, device_id: str, action_id: str) -> Response:
+        """An Action's fields again, for what's chosen so far. Nothing is saved."""
+        login = await run_in_threadpool(site.logged_in, request, Permission.EDIT_SETTINGS)
+        form = await request.form()
+        site.checked(request, login, _text(form, "csrf"))
+        parent, action = await run_in_threadpool(find_action, device_id, action_id)
+        module = registry.find(action.kind, action.module)
+        may_code = login.user.may(Permission.EDIT_CODE)
+        found = []
+        if module is not None:
+            found = forms.fields(
+                module.options,
+                forms.read(module.options, form, action.options, may_code),
+                None,
+                action.saved_secrets,
+                may_code,
+                device_id=action.id,
+                units=registry.units,
+                picks=await run_in_threadpool(picks_for, action, parent),
+            )
+        more = context(login, fields=found, device=action, form_at=f"{base}/{parent.id}/actions/{action.id}")
+        return site.page(request, "partials/option_fields.html", login, **more)
+
+    @app.post(base + "/{device_id}/actions/{action_id}/active")
+    async def set_action_active(request: Request, device_id: str, action_id: str) -> Response:
+        login = await run_in_threadpool(site.logged_in, request, Permission.EDIT_CONTROLLERS)
+        form = await request.form()
+        site.checked(request, login, _text(form, "csrf"))
+        parent, action = await run_in_threadpool(find_action, device_id, action_id)
+        try:
+            await run_in_threadpool(lambda: devices.update(action.id, enabled=_text(form, "active") == "on"))
+        except Incomplete as error:
+            missing = dict.fromkeys(error.missing, "Needed before the Action can be activated")
+            said = "Not activated: set what's marked below first."
+            return await action_page(request, login, parent, action, 400, errors=missing, problem=said)
+        except (ServiceError, InvalidOptions) as error:
+            return await action_page(request, login, parent, action, 400, problem=f"Not activated. {error}")
+        await daemon.reload(action.id)
+        return RedirectResponse(back_to(form, parent, action), 303)
+
+    @app.post(base + "/{device_id}/actions/{action_id}/move")
+    async def move_action(request: Request, device_id: str, action_id: str) -> Response:
+        login = await run_in_threadpool(site.logged_in, request, Permission.EDIT_SETTINGS)
+        form = await request.form()
+        site.checked(request, login, _text(form, "csrf"))
+        parent, action = await run_in_threadpool(find_action, device_id, action_id)
+        after = (_text(form, "after") or None) if "after" in form else UNSET
+        which = _text(form, "list") if "list" in form else UNSET
+        try:
+            await run_in_threadpool(devices.move_action, action.id, after, which)
+        except ServiceError as error:
+            return await device_page(request, login, parent, 400, problem=f"Not moved. {error}")
+        # The order is nothing an Action's own settings say: the daemon takes it up with its device
+        await daemon.reload(parent.id)
+        return RedirectResponse(f"{base}/{parent.id}#action-{action.id}", 303)
+
+    @app.post(base + "/{device_id}/actions/{action_id}/run", response_class=HTMLResponse)
+    async def run_one(request: Request, device_id: str, action_id: str) -> Response:
+        """Run one Action now. It isn't waited for: a wait or a ramp can take hours."""
+        login = await run_in_threadpool(site.logged_in, request, Permission.EDIT_CONTROLLERS)
+        form = await request.form()
+        site.checked(request, login, _text(form, "csrf"))
+        parent, action = await run_in_threadpool(find_action, device_id, action_id)
+        problem, said = "", f"{action.name} is started. What it did is in the log of {parent.name}."
+        try:
+            await daemon.run_action(action.id, by=f"the user {login.user.name}")
+        except DaemonDown:
+            problem = "The daemon isn't running, so nothing can be run."
+        except DaemonRefused as error:
+            problem = str(error)
+        return site.page(request, "partials/said.html", login, **context(login, problem=problem, said=said, wrong={}))
+
+    @app.post(base + "/{device_id}/actions/{action_id}/delete")
+    async def delete_action(request: Request, device_id: str, action_id: str) -> Response:
+        login = await run_in_threadpool(site.logged_in, request, Permission.EDIT_SETTINGS)
+        form = await request.form()
+        site.checked(request, login, _text(form, "csrf"))
+        parent, action = await run_in_threadpool(find_action, device_id, action_id)
+        try:
+            await run_in_threadpool(devices.delete, action.id)
+        except InUse as error:
+            users = ", ".join(dict.fromkeys(use.owner_name for use in error.uses))
+            said = f"Not deleted: {users} has it chosen. Choose something else there first."
+            return await action_page(request, login, parent, action, 409, problem=said)
+        await daemon.reload(parent.id)
+        return RedirectResponse(f"{base}/{parent.id}?deleted=1#actions", 303)
+
+    @app.get(base + "/{device_id}/actions/{action_id}/state", response_class=HTMLResponse)
+    async def action_state(request: Request, device_id: str, action_id: str) -> Response:
+        login = await run_in_threadpool(site.logged_in, request, Permission.VIEW_SETTINGS)
+        try:
+            parent, action = await run_in_threadpool(find_action, device_id, action_id)
+        except site.refused:
+            response = site.page(request, "partials/gone.html", login, as_row=False)
+            response.headers["HX-Reswap"] = "outerHTML"
+            return response
+        more = context(login, view=await view_of(parent, action), parent=parent)
+        return site.page(request, "partials/action_state.html", login, **more)
+
+    @app.get(base + "/{device_id}/actions/{action_id}/log", response_class=HTMLResponse)
+    async def action_log(request: Request, device_id: str, action_id: str) -> Response:
+        login = await run_in_threadpool(site.logged_in, request, Permission.VIEW_LOGS)
+        try:
+            _, action = await run_in_threadpool(find_action, device_id, action_id)
+        except site.refused:
+            response = site.page(request, "partials/gone.html", login, as_row=False)
+            response.headers["HX-Reswap"] = "outerHTML"
+            return response
+        lines = await daemon.log(action.id)
+        return site.page(request, "partials/device_log.html", login, **context(login, lines=lines, device=action))
+
+
 def _number(typed: str) -> float:
     """A number that was typed. Raises ValueError for anything else."""
     number = float(typed)
@@ -1366,6 +1987,13 @@ def _matches(module: LoadedModule, words: list[str]) -> bool:
         )
     ).casefold()
     return all(word in about for word in words)
+
+
+def _kind_name(units: Units, kind: str) -> str:
+    try:
+        return str(units.kind(kind).name)
+    except UnitError:
+        return kind
 
 
 def _unit_name(units: Units, unit: str) -> str:

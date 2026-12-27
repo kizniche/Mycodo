@@ -24,7 +24,8 @@ MODULE: ActionModule = {
             "label": "Command",
             "required": True,
             "max_length": 100,
-            "help": "The command's id, as the device's module declares it. Every Input has measure.",
+            "command_of": "device",
+            "help": "One of the device's commands. Every Input has Measure now.",
         },
         {
             "id": "fields",

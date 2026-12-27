@@ -112,7 +112,7 @@
   {% set kind = section.kind %}
   {% if shown|length > 1 %}<h3 class="kind-head"><a href="/{{ kind.path }}">{{ _(kind.plural) }}</a></h3>{% endif %}
   <table class="list">
-    <thead><tr><th>{{ _("Name") }}</th><th>{{ _("State") }}</th><th>{% if kind.key == "output" %}{{ _("Channels") }}{% else %}{{ _("Newest values") }}{% endif %}</th><th></th></tr></thead>
+    <thead><tr><th>{{ _("Name") }}</th><th>{{ _("State") }}</th><th>{{ {"output": _("Channels"), "function": _("What it's doing")}.get(kind.key, _("Newest values")) }}</th><th></th></tr></thead>
     <tbody>{% for row in section.rows %}{% include "partials/device_row.html" %}{% endfor %}</tbody>
   </table>
   {% endfor %}

@@ -1,0 +1,9 @@
+{# A Function that goes by the time of day, while the system's clock isn't known to be right #}
+<span class="clock-wait"><span class="tag starting">{{ _("Waiting for the right time") }}</span>
+{% if may_run %}
+<form method="post" action="/clock/right">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="back" value="{{ back }}">
+  <button type="submit" title="{{ _('The system\'s clock is right: what waits for it goes on') }}">{{ _("The time is right") }}</button>
+</form>
+{% endif %}</span>

@@ -330,6 +330,8 @@
         document.querySelectorAll("[data-device][data-on~=\"" + kind + "\"]").forEach(function (part) {
           if (part.getAttribute("data-device") === device) { refresh(part); }
         });
+        // A part that shows several devices (a Function's Actions) names them all
+        document.querySelectorAll("[data-devices~=\"" + device + "\"][data-on~=\"" + kind + "\"]").forEach(refresh);
         // How a device is doing is counted on its group, which shows it while the group is folded
         var page = kind === "status" && document.querySelector("[data-arrangement][hx-get]");
         if (page && page.querySelector("[data-device=\"" + device + "\"]")) { refresh(page); }

@@ -108,17 +108,21 @@ def create_app(daemon: Daemon) -> Starlette:
         return JSONResponse({"started": started})
 
     async def run_action(request: Request) -> Response:
-        """Run one Action now, and say what it did."""
+        """Run one Action now, and say what it did. With ``wait`` false it's only begun: a run can take
+        an hour, and what it did is a line of its parent's log."""
         asked = await _asked(request)
         if isinstance(asked, Response):
             return asked
+        wait = asked.get("wait", True) is not False
         try:
-            said = await daemon.run_action(request.path_params["device_id"], by=str(asked.get("by", ""))[:200])
+            said = await daemon.run_action(
+                request.path_params["device_id"], by=str(asked.get("by", ""))[:200], wait=wait
+            )
         except LookupError as error:
             return _error(404, str(error))
         except Exception as error:
             return _error(502, reason(error))
-        return JSONResponse({"said": said})
+        return JSONResponse({"said": said} if wait else {"started": True})
 
     async def clock(request: Request) -> Response:
         """Whether the system's clock is right. Asked with POST, a user says that it is."""

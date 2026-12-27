@@ -585,3 +585,226 @@ def test_text_with_half_a_character_is_refused_where_it_comes_in(api):
     # A whole one, written the same way, is text like any other
     made = api.post("/devices", content=b'{"module": "gauge", "name": "Tank \\ud83d\\udca7"}', headers=json_text)
     assert made.status_code == 201 and made.json()["name"] == "Tank \U0001f4a7"
+
+
+def key_with(api, database, name, *permissions):
+    """A key of a new user whose role has just these permissions."""
+    with database.write() as session:
+        role = Role(name=name, permissions=[RolePermission(permission=one) for one in permissions])
+        session.add(role)
+        session.flush()
+        role_id = role.id
+    user = api.users.add(name.lower(), "another password", role_id)
+    return api.users.add_api_key(user.id, "its key")[0]
+
+
+def test_functions_and_their_actions_through_the_api(api, daemon):
+    function = api.post("/devices", json={"kind": "function", "module": "run_actions", "name": "Evening"})
+    assert function.status_code == 201
+    function = function.json()
+    assert (function["kind"], function["enabled"], function["parent_id"], function["period"]) == (
+        "function",
+        False,
+        None,
+        None,
+    )
+    assert (function["actions_again"], function["doing"], function["waits_for_clock"]) == ("skip", "", False)
+    relay = api.post("/devices", json={"kind": "output", "module": "gpio_on_off"}).json()
+    channel = relay["channels"][0]["id"]
+
+    # An Action is a device of its parent's, added as the last of its list and not active
+    wait = api.post("/devices", json={"kind": "action", "module": "wait", "parent_id": function["id"]})
+    assert wait.status_code == 201 and daemon.reloaded[-1] == function["id"]
+    wait = wait.json()
+    assert (wait["parent_id"], wait["enabled"], wait["action_list"], wait["no_wait"], wait["group_id"]) == (
+        function["id"],
+        False,
+        "",
+        False,
+        None,
+    )
+    switch = api.post(
+        "/devices",
+        json={
+            "kind": "action",
+            "module": "output",
+            "parent_id": function["id"],
+            "name": "Fan on",
+            "options": {"channel": {"channel": channel}, "do": "on", "lasts": "time", "duration": 30},
+        },
+    ).json()
+    said = api.post("/devices", json={"kind": "action", "module": "log", "parent_id": function["id"]}).json()
+    listed = api.get(f"/devices/{function['id']}/actions")
+    assert listed.status_code == 200 and [one["id"] for one in listed.json()] == [wait["id"], switch["id"], said["id"]]
+    assert api.get(f"/devices/{relay['id']}/actions").json() == []
+    # Without a parent, in a group, under an Output, or in a list there isn't
+    for wrong in (
+        {"kind": "action", "module": "wait"},
+        {"kind": "action", "module": "wait", "parent_id": relay["id"]},
+        {"kind": "action", "module": "wait", "parent_id": function["id"], "action_list": "later"},
+        {"kind": "function", "module": "run_actions", "parent_id": function["id"]},
+        {"kind": "function", "module": "wait"},
+    ):
+        assert api.post("/devices", json=wrong).status_code == 400, wrong
+    assert api.post("/devices", json={"kind": "action", "module": "wait", "parent_id": "nothing"}).status_code == 404
+
+    # Its order among its parent's is where it's put, and what it was before undoes it
+    moved = api.post(f"/devices/{said['id']}/move", json={"after": None})
+    assert (moved.status_code, moved.json()) == (
+        200,
+        {
+            "id": said["id"],
+            "now": {"group_id": None, "after": None, "action_list": ""},
+            "before": {"group_id": None, "after": switch["id"], "action_list": ""},
+        },
+    )
+    assert daemon.reloaded[-1] == function["id"]
+    order = [one["id"] for one in api.get(f"/devices/{function['id']}/actions").json()]
+    assert order == [said["id"], wait["id"], switch["id"]]
+    assert api.post(f"/devices/{said['id']}/move", json=moved.json()["before"]).json()["now"]["after"] == switch["id"]
+    assert api.post(f"/devices/{said['id']}/move", json={"group_id": relay["id"]}).status_code == 400
+    assert api.post(f"/devices/{said['id']}/move", json={"action_list": "later"}).status_code == 400
+    assert api.post(f"/devices/{function['id']}/move", json={"action_list": ""}).status_code == 400
+
+    # Set up and activated like any device, and the daemon is told of the Action itself
+    changed = api.patch(f"/devices/{wait['id']}", json={"options": {"seconds": 5}, "no_wait": True, "enabled": True})
+    assert changed.status_code == 200 and changed.json()["no_wait"] and changed.json()["enabled"]
+    assert daemon.reloaded[-1] == wait["id"]
+    assert api.patch(f"/devices/{function['id']}", json={"actions_again": "start_over"}).json()["actions_again"] == (
+        "start_over"
+    )
+    for wrong in ({"actions_again": "twice"}, {"actions_again": None}, {"no_wait": True}):
+        assert api.patch(f"/devices/{function['id']}", json=wrong).status_code == 400, wrong
+    assert api.patch(f"/devices/{relay['id']}", json={"actions_again": "skip"}).status_code == 400
+    # How it's doing, as the daemon says
+    daemon.states[wait["id"]] = RUNNING | {"doing": "Waited 5 s", "last_run_at": "2026-12-27T10:00:05+00:00"}
+    shown = api.get(f"/devices/{wait['id']}").json()
+    assert (shown["state"], shown["doing"], shown["last_run_at"]) == ("running", "Waited 5 s", "2026-12-27T10:00:05Z")
+
+    # What it uses, itself or in an Action
+    assert api.get(f"/devices/{function['id']}/uses").json() == [
+        {
+            "device_id": relay["id"],
+            "device_kind": "output",
+            "device_name": relay["name"],
+            "target": "",
+            "what_for": "Channel",
+            "action_id": switch["id"],
+            "shared_with": [],
+        }
+    ]
+    used = api.get(f"/devices/{relay['id']}/used_by").json()
+    assert [(one["kind"], one["device_id"]) for one in used] == [("action", function["id"])]
+
+    # Run now: one Action, or a whole list. Neither is waited for.
+    assert api.post(f"/devices/{wait['id']}/run").json() == {"started": True}
+    assert api.post(f"/devices/{function['id']}/actions/run").json() == {"started": True}
+    assert api.post(f"/devices/{function['id']}/actions/run", json={"list": ""}).json() == {"started": True}
+    daemon.starts = False
+    assert api.post(f"/devices/{function['id']}/actions/run").json() == {"started": False}
+    by = "the user kyle, through the API"
+    assert daemon.asked_for == [("action", wait["id"], by)] + [("list", function["id"], "", by)] * 3
+    assert api.post(f"/devices/{function['id']}/run").status_code == 400
+    daemon.refuse = DaemonRefused("Evening isn't running, so its Actions aren't run")
+    refused = api.post(f"/devices/{wait['id']}/run")
+    assert (refused.status_code, refused.json()) == (502, {"error": "Evening isn't running, so its Actions aren't run"})
+    daemon.up = False
+    assert api.post(f"/devices/{wait['id']}/run").status_code == 503
+    daemon.up = True
+
+    # Deleted: its parent is what the daemon is told of
+    assert api.delete(f"/devices/{said['id']}").status_code == 204 and daemon.reloaded[-1] == function["id"]
+    assert [one["id"] for one in api.get(f"/devices/{function['id']}/actions").json()] == [wait["id"], switch["id"]]
+    # With its Function, its Actions go
+    assert api.delete(f"/devices/{function['id']}").status_code == 204
+    assert api.get(f"/devices/{wait['id']}").status_code == 404
+
+
+def test_commands_and_the_clock_through_the_api(api, daemon):
+    function = api.post("/devices", json={"kind": "function", "module": "run_actions"}).json()
+    gauge = api.post("/devices", json={"module": "gauge"}).json()
+    assert api.get(f"/devices/{function['id']}/commands").json() == [
+        {"id": "run_now", "label": "Run", "confirm": "", "fields": []}
+    ]
+    # Every Input has this one
+    assert [one["id"] for one in api.get(f"/devices/{gauge['id']}/commands").json()] == ["measure"]
+    daemon.says = "Its Actions were started"
+    ran = api.post(f"/devices/{function['id']}/commands/run_now")
+    assert (ran.status_code, ran.json()) == (200, {"said": "Its Actions were started"})
+    api.post(f"/devices/{gauge['id']}/commands/measure", json={"fields": {"samples": 3}})
+    by = "the user kyle, through the API"
+    assert daemon.asked_for == [
+        ("command", function["id"], "run_now", {}, by),
+        ("command", gauge["id"], "measure", {"samples": 3}, by),
+    ]
+    # Fields that don't fit are said by field, and what the device says of it as it says it
+    daemon.refuse = DaemonRefused("Some fields aren't right", errors={"volume": "This is needed"})
+    wrong = api.post(f"/devices/{function['id']}/commands/run_now")
+    assert (wrong.status_code, wrong.json()) == (
+        400,
+        {"error": "Some fields aren't right", "errors": {"volume": "This is needed"}},
+    )
+    daemon.refuse = DaemonRefused("The device isn't running")
+    assert api.post(f"/devices/{function['id']}/commands/run_now").status_code == 502
+    assert api.post("/devices/nothing/commands/run_now").status_code == 404
+    assert api.post(f"/devices/{function['id']}/commands/run_now", json={"field": 1}).status_code == 400
+
+    assert api.post("/clock/right").json() == {"right": True}
+    assert daemon.asked_for[-1] == ("clock", by)
+    daemon.up = False
+    assert api.post("/clock/right").status_code == 503
+
+
+def test_what_runs_devices_through_the_api_needs_the_permission_to(api, daemon, database):
+    function = api.post("/devices", json={"kind": "function", "module": "run_actions"}).json()
+    gauge = api.post("/devices", json={"module": "gauge"}).json()
+    wait = api.post("/devices", json={"kind": "action", "module": "wait", "parent_id": function["id"]}).json()
+    stop = api.post("/devices", json={"kind": "action", "module": "activate", "parent_id": function["id"]}).json()
+    stops = {"options": {"device": {"device": gauge["id"]}, "do": "deactivate"}}
+
+    # A role that changes settings and doesn't run devices
+    sets = key_with(api, database, "Sets", "view_settings", "edit_settings")
+    # Options that choose a device to activate or to command would run it in its place
+    refused = api.patch(f"/devices/{stop['id']}", json=stops, key=sets)
+    assert (
+        refused.status_code == 403
+        and "they choose a device to activate or to run a command of" in (refused.json()["error"])
+    )
+    new = {"kind": "action", "module": "activate", "parent_id": function["id"]}
+    assert api.post("/devices", json=new | stops, key=sets).status_code == 403
+    assert api.get(f"/devices/{stop['id']}").json()["options"]["device"] is None
+    # Without options it's added, and its name is its to change: neither runs anything
+    assert api.post("/devices", json=new, key=sets).status_code == 201
+    assert api.patch(f"/devices/{stop['id']}", json={"name": "Stop it"}, key=sets).status_code == 200
+    assert api.patch(f"/devices/{wait['id']}", json={"options": {"seconds": 5}}, key=sets).status_code == 200
+    assert api.post(f"/devices/{wait['id']}/move", json={"after": None}, key=sets).status_code == 200
+    for path, body in (
+        (f"/devices/{wait['id']}/run", None),
+        (f"/devices/{function['id']}/actions/run", None),
+        (f"/devices/{function['id']}/commands/run_now", None),
+        ("/clock/right", None),
+    ):
+        assert api.post(path, json=body, key=sets).status_code == 403, path
+    assert api.patch(f"/devices/{wait['id']}", json={"enabled": True}, key=sets).status_code == 403
+    assert "asked_for" not in daemon.__dict__
+
+    # One that runs devices and doesn't change settings
+    runs = key_with(api, database, "Runs", "view_settings", "edit_controllers")
+    assert api.patch(f"/devices/{wait['id']}", json={"enabled": True}, key=runs).status_code == 200
+    assert api.post(f"/devices/{wait['id']}/run", key=runs).status_code == 200
+    assert api.post(f"/devices/{function['id']}/commands/run_now", key=runs).status_code == 200
+    assert api.post("/clock/right", key=runs).status_code == 200
+    for path, body in ((f"/devices/{wait['id']}/move", {"after": None}), ("/devices", new)):
+        assert api.post(path, json=body, key=runs).status_code == 403, path
+    assert api.patch(f"/devices/{stop['id']}", json=stops, key=runs).status_code == 403
+    assert api.patch(f"/devices/{wait['id']}", json={"no_wait": True}, key=runs).status_code == 403
+
+    # With both it's saved
+    both = key_with(api, database, "Both", "view_settings", "edit_settings", "edit_controllers")
+    saved = api.patch(f"/devices/{stop['id']}", json=stops | {"enabled": True}, key=both)
+    assert saved.status_code == 200 and saved.json()["options"]["device"] == {"device": gauge["id"]}
+    # What it sees needs the permission to see settings
+    blind = key_with(api, database, "Blind", "edit_controllers")
+    for path in (f"/devices/{function['id']}/actions", f"/devices/{function['id']}/uses"):
+        assert api.get(path, key=blind).status_code == 403
+    assert api.get(f"/devices/{function['id']}/commands", key=blind).status_code == 403

@@ -74,6 +74,7 @@ MENU: list[dict[str, Any]] = [
     {"id": "devices", "label": "Overview", "href": "/devices", "icon": "groups", "needs": Permission.VIEW_SETTINGS},
     {"id": "inputs", "label": "Inputs", "href": "/inputs", "icon": "chip", "needs": Permission.VIEW_SETTINGS},
     {"id": "outputs", "label": "Outputs", "href": "/outputs", "icon": "switch", "needs": Permission.VIEW_SETTINGS},
+    {"id": "functions", "label": "Functions", "href": "/functions", "icon": "flow", "needs": Permission.VIEW_SETTINGS},
     {"id": "system", "label": "System", "href": "/system", "icon": "gauge", "needs": Permission.VIEW_SETTINGS},
 ]
 

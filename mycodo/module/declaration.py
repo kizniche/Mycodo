@@ -69,6 +69,9 @@ class Option(TypedDict, total=False):
     modules: list[str]
     types: list[str]
     of: str
+    # For a text: it's the ID of a command of the device chosen in this option of type device. Pages
+    # offer that device's commands, and it's checked to be one of them when it's saved.
+    command_of: str
     addresses: list[str]
     # For a gpio_pin: "pwm" to offer the pins PWM is set up for first
     can: str

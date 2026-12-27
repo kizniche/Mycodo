@@ -135,6 +135,25 @@ class UsedBy:
     measurement: bool = False
 
 
+@dataclass(frozen=True, slots=True)
+class Uses:
+    """A line of what a device uses, for a person to read: what, which part of it, and what for."""
+
+    # The device that's used: the one a channel or a measurement belongs to
+    device_id: str
+    device_kind: str
+    device_name: str
+    # The channel or measurement of it, by name. Nothing for the device as a whole, or its only one.
+    target: str
+    # The option that names it, as its page calls it
+    what_for: str
+    # The Action that has it chosen, where it isn't the device itself
+    action_id: str | None = None
+    action_name: str = ""
+    # For a channel: the other Functions that use it too, as ID and name. They share it.
+    shared_with: tuple[tuple[str, str], ...] = ()
+
+
 class InUse(ServiceError):
     """Something can't be deleted while these use it."""
 
@@ -205,6 +224,8 @@ class Place:
 
     group_id: str | None
     after: str | None
+    # For an Action, which is in no group: the list of its parent's that it's in
+    action_list: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -297,6 +318,8 @@ CHANNEL_SETTINGS: Final = "mycodo"
 RUN_KEY: Final = "run:"
 # What a Function or an Input does when its Actions are asked for while they still run: leave it, or end
 # the run and begin again from the first one
+# The command every Input has
+MEASURE: Final = "measure"
 SKIP: Final = "skip"
 START_OVER: Final = "start_over"
 # Actions one list can have
@@ -505,6 +528,7 @@ class DeviceService:
             session.flush()
             self._set_options(session, device, module, options or {}, edit_code, checked)
             self._not_its_functions_own(session, device, module)
+            self._commands_there_are(session, device, module)
             session.flush()
             return self._info(device, secrets=False)
 
@@ -527,6 +551,26 @@ class DeviceService:
         )
         if (there or 0) >= ACTIONS_MOST:
             raise NotAllowed(f"A list has {ACTIONS_MOST} Actions at most")
+
+    def _commands_there_are(self, session: Session, device: Device, module: LoadedModule) -> None:
+        """Raises InvalidOptions for an option that names a command (``command_of``) the chosen device hasn't."""
+        for option in module.options:
+            named, of = device.options.get(option["id"]), device.options.get(option.get("command_of", ""))
+            if not option.get("command_of") or not named or not isinstance(of, Mapping):
+                continue
+            target = session.get(Device, of.get("device"))
+            if target is None:
+                continue
+            known = commands_of(target.kind, self._registry.find(target.kind, target.module))
+            if all(command != named for command, _ in known):
+                has = ", ".join(command for command, _ in known)
+                raise InvalidOptions(
+                    {
+                        option["id"]: f"{target.name} has no such command. It has: {has}"
+                        if has
+                        else f"{target.name} has no commands"
+                    }
+                )
 
     def _not_its_functions_own(self, session: Session, device: Device, module: LoadedModule) -> None:
         """Raises InvalidOptions for an Action that switches a channel its own Function controls: there it would
@@ -636,6 +680,7 @@ class DeviceService:
                     raise ServiceError(f"The module {device.module} isn't installed, so its options can't be changed")
                 self._set_options(session, device, module, options, edit_code, checked)
                 self._not_its_functions_own(session, device, module)
+                self._commands_there_are(session, device, module)
                 # All of them, as this version of the module has them
                 device.module_options_version = module.options_version
             if not isinstance(enabled, _Unset | bool):
@@ -1085,6 +1130,119 @@ class DeviceService:
                 .where(Device.id == device.id)
                 .values(position=position, group_id=group_id, updated_at=Device.updated_at)
             )
+
+    def move_action(
+        self, action_id: str, after: str | None | _Unset = UNSET, action_list: str | _Unset = UNSET
+    ) -> Moved:
+        """Put an Action after another of its list (``after`` None: first; not said, or after one that isn't
+        there: last), in the list that's named where its parent has several (not said: the one it's in).
+        The answer has where it is, and where it was.
+
+        The Action doesn't count as changed: the daemon takes the order up, and starts nothing again.
+        """
+        with self._database.write() as session:
+            action = self._device(session, action_id)
+            if action.parent_id is None:
+                raise NotAllowed("Only an Action is ordered under the device it belongs to")
+            parent = self._device(session, action.parent_id)
+            to_list = action.action_list if isinstance(action_list, _Unset) else action_list
+            if to_list != action.action_list:
+                if not isinstance(to_list, str):
+                    raise NotAllowed("A list of Actions is named by its ID")
+                self._check_list(session, parent, to_list, but=action.id)
+            its = select(Device).where(Device.parent_id == parent.id)
+            every = list(session.scalars(its.order_by(Device.position, Device.created_at, Device.id)))
+            was_in = [one for one in every if one.action_list == action.action_list]
+            before = Place(None, _before(was_in, action), action.action_list)
+            # With itself where it stays in its list: put after itself, it stays where it is
+            placed = _put([one for one in every if one.action_list == to_list], action, after)
+            others = [one for one in every if one.action_list != to_list and one.id != action.id]
+            # One order for all of a parent's Actions: each list's is what's in it, in this order
+            for position, one in enumerate([*others, *placed]):
+                session.execute(
+                    update(Device).where(Device.id == one.id).values(position=position, updated_at=Device.updated_at)
+                )
+            session.execute(
+                update(Device).where(Device.id == action.id).values(action_list=to_list, updated_at=Device.updated_at)
+            )
+            session.expire(action)
+            return Moved(self._info(action, secrets=False), before, Place(None, _before(placed, action), to_list))
+
+    def uses_lines(self, device_id: str) -> list[Uses]:
+        """What a device and its Actions have chosen in their options: a line for each, with the other
+        Functions that use the same channel. The reverse of ``used_by_lines``."""
+        with self._database.read() as session:
+            device = self._device(session, device_id)
+            family = [device, *sorted(device.actions, key=lambda one: (one.position, one.created_at))]
+            found = []
+            for owner in family:
+                module = self._registry.find(owner.kind, owner.module)
+                if module is None:
+                    continue
+                for used in option_tools.references(module.options, owner.options):
+                    line = self._uses_line(session, device, owner, module, used)
+                    if line is not None:
+                        found.append(line)
+            return found
+
+    def _uses_line(
+        self, session: Session, device: Device, owner: Device, module: LoadedModule, used: option_tools.Reference
+    ) -> Uses | None:
+        target = ""
+        shared: tuple[tuple[str, str], ...] = ()
+        if used.target == "device":
+            of = session.get(Device, used.id)
+        elif used.target == "channel":
+            channel = session.get(Channel, used.id)
+            of = channel.device if channel is not None else None
+            if channel is not None and of is not None:
+                target = (channel.name or f"Channel {channel.number}") if len(of.channels) > 1 else ""
+                shared = tuple(self._others_using(session, [channel.id], device.id).get(channel.id, ()))
+        elif used.target == "measurement":
+            measurement = session.get(Measurement, used.id)
+            of = measurement.device if measurement is not None else None
+            if measurement is not None and of is not None and len(of.measurements) > 1:
+                target = _measurement_name(self._registry.units, measurement)
+        else:
+            # A method has no page of a device
+            return None
+        if of is None:
+            return None
+        declared = option_tools.option_at(module.options, used.option)
+        what_for = str(declared["label"]) if declared is not None else used.option
+        mine = owner.id == device.id
+        return Uses(
+            of.id, of.kind, of.name, target, what_for, None if mine else owner.id, "" if mine else owner.name, shared
+        )
+
+    def others_using(self, channel_ids: Iterable[str], but: str | None = None) -> dict[str, list[tuple[str, str]]]:
+        """For each of some channels: the Functions that have it chosen, themselves or in one of their
+        Actions, as ID and name. They share it, as its Output's page says.
+
+        :param but: a device that isn't listed, nor are its Actions: the one that asks
+        """
+        with self._database.read() as session:
+            return self._others_using(session, list(channel_ids), but)
+
+    @staticmethod
+    def _others_using(session: Session, channel_ids: list[str], but: str | None) -> dict[str, list[tuple[str, str]]]:
+        found: dict[str, list[tuple[str, str]]] = {}
+        if not channel_ids:
+            return found
+        rows = session.scalars(
+            select(Reference)
+            .where(Reference.to_channel_id.in_(channel_ids), Reference.from_device_id.is_not(None))
+            .order_by(Reference.id)
+        )
+        for row in rows:
+            owner = row.from_device
+            function = owner.parent if owner is not None and owner.parent is not None else owner
+            if function is None or function.kind != DeviceKind.FUNCTION or function.id == but:
+                continue
+            names = found.setdefault(str(row.to_channel_id), [])
+            if (function.id, function.name) not in names:
+                names.append((function.id, function.name))
+        return found
 
     def used_by(self, device_id: str) -> list[Use]:
         """Every option of another device, a widget or a method that uses this device, its channels or
@@ -1789,6 +1947,16 @@ def _owner(row: Reference) -> tuple[str, Device | Widget | Method]:
         return "widget", row.from_widget
     assert row.from_method is not None
     return "method", row.from_method
+
+
+def commands_of(kind: str, module: LoadedModule | None) -> list[tuple[str, str]]:
+    """The commands a device has, each as its ID and what it's called: its module's, and for an Input
+    "Measure now", which Mycodo gives every one."""
+    declared = module.declaration.get("commands", ()) if module is not None else ()
+    found = [(str(command["id"]), str(command["label"])) for command in declared]
+    if kind == DeviceKind.INPUT and all(command != MEASURE for command, _ in found):
+        found.insert(0, (MEASURE, "Measure now"))
+    return found
 
 
 def action_lists(kind: str, module: LoadedModule | None) -> tuple[str, ...]:

@@ -714,9 +714,13 @@ async def test_an_action_activates_and_commands_the_devices_chosen_in_its_option
     assert "Other: Raise, by the action Raises of PID" in told()
     assert "PID: Starts: changed: True" in told()
     # Activating what's active already does nothing: it isn't started again, and nothing is said of it
-    runs = daemon._runners[other.id]
+    runs, get, read = daemon._runners[other.id], devices.get, []
+    devices.get = lambda device_id, *given, **named: read.append(device_id) or get(device_id, *given, **named)
     assert await daemon.run_action(starts.id) == "changed: False"
+    devices.get = get
     assert daemon._runners[other.id] is runs and told().count("Other: Activated by") == 1
+    # The daemon knows that of a device that runs, however often it's asked: the database isn't
+    assert other.id not in read
 
     act.does["Starts"] = lambda self, values: f"changed: {self.devices.activate(self.options.other, False)}"
     assert await daemon.run_action(starts.id) == "changed: True"
@@ -973,6 +977,65 @@ async def test_actions_are_run_through_the_daemons_api(daemon, devices, valves, 
 
         act.does["First"] = fails
         assert await ask(f"/devices/{first.id}/run") == (502, {"error": "The pump didn't answer"})
+        # Not waited for: a run can take an hour. What it did is a line of the log all the same
+        act.does["First"], go, _ = held()
+        assert await ask(f"/devices/{first.id}/run", by="kyle", wait=False) == (200, {"started": True})
+        await eventually(lambda: names(act).count("First") == 4)
+        assert (await ask(f"/devices/{first.id}/run", wait=False))[0] == 502
+        assert "PID: First: left out: it's still busy with its last run" in told()
+        go.set()
+        await eventually(lambda: "PID: First: let go, by kyle" in told())
+
+
+async def test_a_run_by_hand_goes_on_when_nobody_waits_for_it_any_more(daemon, devices, valves, acts, act, told):
+    pid = function(devices)
+    first = action(devices, pid, "First")
+    act.does["First"], go, ended = held()
+    await daemon.start()
+    await running(daemon, pid)
+    asked = asyncio.create_task(daemon.run_action(first.id, by="kyle"))
+    await eventually(lambda: names(act) == ["First"])
+    # The page was closed, or its request given up
+    asked.cancel()
+    await asyncio.gather(asked, return_exceptions=True)
+    await asyncio.sleep(0.1)
+    assert ended == [] and daemon._runners[first.id].busy
+    go.set()
+    await eventually(lambda: "PID: First: let go, by kyle" in told())
+    assert ended == ["let go"]
+    # It ends with its Action, and whoever waits is told
+    act.does["First"], _, ended = held()
+    asked = asyncio.create_task(daemon.run_action(first.id, by="kyle"))
+    await eventually(lambda: names(act) == ["First"] * 2)
+    devices.update(first.id, enabled=False)
+    await daemon.reload(first.id)
+    with pytest.raises(ModuleError, match="First was stopped"):
+        await asked
+    assert ended == ["stopped"]
+    assert "PID: First: its run, by kyle was ended: it was changed, moved or stopped while it ran" in told()
+
+
+async def test_what_nobody_foresaw_in_a_lists_run_is_said(daemon, devices, valves, acts, act, told, monkeypatch):
+    pid = function(devices)
+    waits = action(devices, pid, "Waits")
+    act.does["Waits"], _, ended = held()
+    await daemon.start()
+    await running(daemon, pid)
+    lists = daemon._lists[pid.id]
+    assert await daemon.run_actions(pid.id)
+    await eventually(lambda: names(act) == ["Waits"])
+    # Changed in the middle of its run, and nothing comes after it: nothing is said of what isn't run
+    devices.update(waits.id, options={"seconds": 3})
+    await daemon.reload(waits.id)
+    await eventually(lambda: not lists.running())
+    assert "PID: Waits: its run was ended" in told() and "aren't run this time" not in told()
+
+    async def breaks(*given):
+        raise RuntimeError("Something nobody thought of")
+
+    monkeypatch.setattr(lists, "_one", breaks)
+    assert await daemon.run_actions(pid.id)
+    await eventually(lambda: "PID: Its Actions ended with something unforeseen: RuntimeError: Something" in told())
 
 
 async def test_stopping_mycodo_ends_what_its_actions_are_in_the_middle_of(daemon, devices, valves, acts, act, told):

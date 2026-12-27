@@ -713,15 +713,18 @@ class Daemon:
         runner.log.info("Its Actions are run%s", f", by {by}" if by else "")
         return lists.run(which, {"message": "Run now"})
 
-    async def run_action(self, action_id: str, by: str = "") -> str:
+    async def run_action(self, action_id: str, by: str = "", wait: bool = True) -> str | None:
         """Run one Action now, for a user, and return what it says. Raises LookupError when its Function or
-        Input isn't running or it isn't active itself, and what its run raises."""
+        Input isn't running or it isn't active itself, and what its run raises.
+
+        :param wait: False: it's begun, and nothing is returned. What it did is a line of its parent's log
+        """
         lists = self._lists.get(self._parent_of.get(action_id, ""))
         if lists is None:
             raise LookupError(
                 "Its Function or Input isn't running" if action_id in self._parent_of else "No such Action"
             )
-        return await lists.run_one(action_id, by)
+        return await lists.run_one(action_id, by, wait)
 
     def _run_for_input(self, device_id: str, points: list[Point]) -> None:
         """An Input stored values: its Actions are run with them."""
@@ -800,6 +803,9 @@ class Daemon:
     async def _asked_to_activate(self, asker: DeviceInfo, device_id: str, active: bool) -> bool:
         """A module activates a device chosen in its options, or deactivates it. False when it was that
         already: nothing is done then, since taking it up would start a running device again."""
+        if active and (device_id in self._runners or device_id in self._not_running):
+            # Known without asking the database, however often a module asks
+            return False
         try:
             if (await self._in_database(lambda: self.devices.get(device_id))).enabled == active:
                 return False

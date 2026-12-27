@@ -27,6 +27,8 @@ LATEST_AT_ONCE = 200
 SWITCH_TIMEOUT = 20.0
 # Seconds for a module's own check of its options: what the daemon gives it, and its process's start and end
 CHECK_TIMEOUT = 45.0
+# Seconds a command is waited for: it may take a minute, after what its device is doing
+COMMAND_TIMEOUT = 140.0
 
 
 class DaemonDown(Exception):
@@ -145,6 +147,29 @@ class DaemonClient:
         answer = await self._send("POST", f"/devices/{device_id}/measure", timeout=60.0)
         values: dict[str, float] = answer["values"]
         return values
+
+    async def command(self, device_id: str, command: str, fields: Mapping[str, Any], by: str = "") -> str:
+        """Run one of a device's commands. Returns what it said. Raises DaemonDown, or DaemonRefused with
+        why not: its ``errors`` say what's wrong with each field, where that's it."""
+        asked = {"command": command, "fields": dict(fields), "by": by}
+        answer = await self._send("POST", f"/devices/{device_id}/command", json=asked, timeout=COMMAND_TIMEOUT)
+        return str(answer.get("said", ""))
+
+    async def run_actions(self, device_id: str, which: str = "", by: str = "") -> bool:
+        """Start one of the lists of Actions of a Function or an Input now. False when it was skipped because it
+        still runs. Raises DaemonDown, or DaemonRefused when the device isn't running or has no such list."""
+        answer = await self._send("POST", f"/devices/{device_id}/actions/run", json={"list": which, "by": by})
+        return bool(answer.get("started"))
+
+    async def run_action(self, action_id: str, by: str = "") -> None:
+        """Start one Action now, and don't wait for it: what it did is a line of its parent's log. Raises
+        DaemonDown, or DaemonRefused when it can't run: it isn't active, or its Function or Input isn't."""
+        await self._send("POST", f"/devices/{action_id}/run", json={"by": by, "wait": False})
+
+    async def clock_is_right(self, by: str = "") -> bool:
+        """Say that the system's clock is right, for what waits for that. Raises DaemonDown or DaemonRefused."""
+        answer = await self._send("POST", "/clock", json={"by": by})
+        return bool(answer.get("right"))
 
     async def bus(self, bus: int, path: str | None = None) -> dict[str, Any]:
         """What answers on an I2C bus. Raises DaemonDown, or DaemonRefused with what's in the way."""

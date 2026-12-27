@@ -1,0 +1,55 @@
+{# The Actions of a Function or an Input, list by list in the order they run in #}
+{% set here = "/" ~ kind.path ~ "/" ~ device.id %}
+{% if actions_inactive %}
+<p class="note warn not-active">{{ ngettext("%(num)d of the Actions isn't active: it's left out when the list runs.", "%(num)d of the Actions aren't active: they're left out when the list runs.", actions_inactive) }}</p>
+{% endif %}
+{% for list in lists %}
+{% if list.label %}<h3>{{ list.label }}</h3>{% endif %}
+{% if list.actions %}
+<table class="list actions-list">
+  <thead><tr><th>{{ _("Order") }}</th><th>{{ _("Action") }}</th><th>{{ _("State") }}</th><th></th></tr></thead>
+  <tbody>
+    {% for view in list.actions %}
+    {% set one = view.action %}
+    <tr id="action-{{ one.id }}"{% if not one.enabled %} class="not-active"{% endif %}>
+      <td class="order-cell">{{ loop.index }}
+        {% if may_edit and (view.up is not none or view.down is not none) %}
+        <form method="post" action="{{ here }}/actions/{{ one.id }}/move" class="moves">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button type="submit" name="after" value="{{ view.up or '' }}"{% if view.up is none %} disabled{% endif %} aria-label="{{ _('Move %(name)s up', name=one.name) }}" title="{{ _('Up') }}">↑</button>
+          <button type="submit" name="after" value="{{ view.down or '' }}"{% if view.down is none %} disabled{% endif %} aria-label="{{ _('Move %(name)s down', name=one.name) }}" title="{{ _('Down') }}">↓</button>
+        </form>
+        {% endif %}
+      </td>
+      <td>
+        <a href="{{ here }}/actions/{{ one.id }}">{{ one.name }}</a>
+        <div class="muted small">{{ view.module.name if view.module else one.module }}{% if one.no_wait %} · {{ _("the next one doesn't wait for it") }}{% endif %}</div>
+      </td>
+      <td>{% include "partials/action_tag.html" %}
+        {% if view.state == "error" and view.message %}<div class="small bad-text">{{ view.message }}</div>{% endif %}
+        {% if view.said %}<div class="muted small">{{ view.said }}{% if view.ran_at %} · <time datetime="{{ view.ran_at }}">{{ view.ran_at|clock }}</time>{% endif %}</div>{% endif %}
+      </td>
+      <td class="actions">
+        {% if may_run %}
+        {% if one.enabled and device.enabled and list.there %}<button type="button" hx-post="{{ here }}/actions/{{ one.id }}/run" hx-target="#ran" hx-swap="innerHTML" hx-status:40x="swap:innerHTML" hx-disable="this">{{ _("Run now") }}</button>{% endif %}
+        <form method="post" action="{{ here }}/actions/{{ one.id }}/active">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          {% if one.enabled %}<button type="submit" name="active" value="off">{{ _("Deactivate") }}</button>
+          {% else %}<button type="submit" name="active" value="on" class="primary">{{ _("Activate") }}</button>{% endif %}
+        </form>
+        {% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted">{{ _("No Actions yet.") }}</p>
+{% endif %}
+{% if may_run and device.enabled and list.there and list.actions|selectattr("action.enabled")|list %}
+<form class="bar" hx-post="{{ here }}/actions/run" hx-target="#ran" hx-swap="innerHTML" hx-status:40x="swap:innerHTML" hx-disable="find button">
+  <input type="hidden" name="list" value="{{ list.id }}">
+  <button type="submit">{{ _("Run them now") if not list.label else _("Run these now") }}</button>
+</form>
+{% endif %}
+{% endfor %}

@@ -11,6 +11,7 @@ the Function is deactivated or fails, like everything else the Function asks for
 """
 
 import asyncio
+import functools
 import logging
 from collections import deque
 from collections.abc import Callable, Mapping, Sequence
@@ -334,6 +335,7 @@ class Lists:
             # didn't wait for
             if over and not self._too_often(which):
                 one.task = asyncio.create_task(self._start_over(which, one.task, given), name=f"actions-{which}")
+                one.task.add_done_callback(self._looked_at)
                 return True
             if one.running:
                 if not one.said:
@@ -341,11 +343,21 @@ class Lists:
                     self._log.info("Its Actions still run: they're not started again until they're done")
                 return False
         one.task = asyncio.create_task(self._go(which, given), name=f"actions-{which}")
+        one.task.add_done_callback(self._looked_at)
         return True
 
-    async def run_one(self, action_id: str, by: str = "") -> str:
-        """Run one Action now, whatever list it's in. Returns its line. Raises LookupError for one that
-        isn't running, and what its run raises."""
+    def _looked_at(self, task: "asyncio.Task[None]") -> None:
+        """A run of a list is over: what nobody foresaw is a line of the parent's log, not lost."""
+        if not task.cancelled() and (error := task.exception()) is not None:
+            self._log.error("Its Actions ended with something unforeseen: %s", reason(error), exc_info=error)
+
+    async def run_one(self, action_id: str, by: str = "", wait: bool = True) -> str | None:
+        """Run one Action now, whatever list it's in. Returns its line, or None when it isn't waited for.
+        Raises LookupError for one that isn't running, and what its run raises.
+
+        The run isn't tied to whoever asks: it goes on when the wait is given up, and its line is written
+        when it's done. It ends with its Action, as every run.
+        """
         if self.closed:
             raise ModuleError(self.closed)
         await self._ready.wait()
@@ -356,12 +368,28 @@ class Lists:
             raise LookupError(self._why_not(action_id) or "The Action isn't active")
         name, by = runner.device.name, f", by {by}" if by else ""
         try:
-            line = await runner.run({"name": self.name, "message": "Run now", "time": datetime.now(UTC)})
-        except Exception as error:
-            self._log.warning("%s: failed%s: %s", name, by, reason(error))
+            run = runner.begin({"name": self.name, "message": "Run now", "time": datetime.now(UTC)})
+        except ModuleError as error:
+            self._log.warning("%s: left out%s: %s", name, by, error)
             raise
-        self._log.info("%s: %s%s", name, line, by)
-        return line
+        run.add_done_callback(functools.partial(self._ran_one, name, by))
+        if not wait:
+            return None
+        try:
+            return await asyncio.shield(run)
+        except asyncio.CancelledError:
+            me = asyncio.current_task()
+            if run.cancelled() and not (me is not None and me.cancelling()):
+                raise Stopped(f"{name} was stopped") from None
+            raise
+
+    def _ran_one(self, name: str, by: str, run: "asyncio.Task[str]") -> None:
+        if run.cancelled():
+            self._log.warning("%s: its run%s was ended: it was changed, moved or stopped while it ran", name, by)
+        elif (error := run.exception()) is not None:
+            self._log.warning("%s: failed%s: %s", name, by, reason(error))
+        else:
+            self._log.info("%s: %s%s", name, run.result(), by)
 
     async def _go(self, which: str, values: Mapping[str, Any]) -> None:
         """One run of a list."""
@@ -369,7 +397,8 @@ class Lists:
         one.began = [(runner, run) for runner, run in one.began if runner.at(run)]
         try:
             await self._ready.wait()
-            for step in list(self._steps.get(which, ())):
+            steps = list(self._steps.get(which, ()))
+            for at, step in enumerate(steps):
                 if self.closed:
                     return
                 if step not in self._steps.get(which, ()):
@@ -384,8 +413,9 @@ class Lists:
                     one.beside.add(beside)
                     beside.add_done_callback(one.beside.discard)
                 elif not await self._one(one, runner, values):
-                    # What comes after a wait would come early
-                    self._log.warning("The Actions after %s aren't run this time", runner.device.name)
+                    if at + 1 < len(steps):
+                        # What comes after a wait would come early
+                        self._log.warning("The Actions after %s aren't run this time", runner.device.name)
                     return
         finally:
             one.said = False
@@ -420,7 +450,11 @@ class Lists:
             await asyncio.wait(tasks)
         # Every Action it began that's still at it. They stay noted until they've returned: if this is
         # ended first, by the next start over, that one waits for them too.
-        await asyncio.gather(*(runner.end_run(run) for runner, run in list(one.began)))
+        ends = await asyncio.gather(*(runner.end_run(run) for runner, run in list(one.began)), return_exceptions=True)
+        for error in ends:
+            if isinstance(error, Exception):
+                # The list is started over all the same
+                self._log.error("An Action's run couldn't be ended: %s", reason(error), exc_info=error)
         self._log.info("Its Actions are started over")
         await self._go(which, values)
 

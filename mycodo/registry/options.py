@@ -93,7 +93,7 @@ REFERENCES: dict[str, tuple[str, type[_Value]]] = {
 _COMMON = {"id", "type", "label", "help", "default", "required", "section", "advanced", "show_if", "live"}
 # The fields each type of option can have besides the common ones
 TYPES: dict[str, set[str]] = {
-    "text": {"min_length", "max_length", "pattern"},
+    "text": {"min_length", "max_length", "pattern", "command_of"},
     "multiline_text": {"min_length", "max_length"},
     "secret": {"min_length", "max_length"},
     "integer": {"min", "max", "step", "unit"},
@@ -228,6 +228,14 @@ def check_options(options: Any, field: str, top_level: bool = True) -> list[Prob
                         f"{field}[{index}].show_if",
                         "show_if is {'option': id, 'equals': value} or {'option': id, 'in': [values]}",
                     )
+                )
+        if "command_of" in option:
+            target = next(
+                (o for o in options if isinstance(o, Mapping) and o.get("id") == option.get("command_of")), None
+            )
+            if target is None or target.get("type") != "device":
+                problems.append(
+                    Problem(f"{field}.{option.get('id')}", "'command_of' names the device option whose command it is")
                 )
         if option.get("type") == "measurement_value":
             target = next((o for o in options if isinstance(o, Mapping) and o.get("id") == option.get("of")), None)

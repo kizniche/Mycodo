@@ -9,6 +9,11 @@
     {% for view in row.channels %}
     <span class="value">{% if row.channels|length > 1 %}<span class="muted">{{ view.name }}</span> {% endif %}<b class="{{ 'good-text' if view.state == 'on' else '' }}">{{ {"on": _("On"), "off": _("Off")}.get(view.state, "–") }}</b>{% if view.state == "on" and view.channel.type == "pwm" and view.live and view.live.get("amount") is not none %} {{ view.live.get("amount")|plain }} %{% endif %}{% if view.live and (view.live.get("wanted") or {}).get("override") %} <span class="muted small">{{ _("manual") }}</span>{% endif %}{% if view.live and view.live.get("hold") %} <span class="muted small">{{ _("held") }}</span>{% endif %}</span>
     {% endfor %}
+    {% elif kind.key == "function" %}
+    {% if row.waits_for_clock %}{% with back = "/" ~ here %}{% include "partials/clock_wait.html" %}{% endwith %}
+    {% elif row.waiting %}<span class="muted">{{ row.waiting }}</span>
+    {% else %}{{ row.doing }}{% endif %}
+    {% if row.note %}<div class="small muted">{{ row.note }}</div>{% endif %}
     {% else %}
     {% for value in row.values if value.measurement.enabled %}
     <span class="value{% if value.old %} old{% endif %}"{% if value.old %} title="{{ _('Measured %(when)s', when=value.time|clock) }}"{% endif %}><span class="muted">{{ value.name }}</span> {% if value.text %}<b>{{ value.text }}</b> {{ value.symbol }}{% if value.old %} <span class="tag inactive">{{ _("old") }}</span>{% endif %}{% else %}–{% endif %}</span>

@@ -46,6 +46,7 @@ MODULE = {
         {"id": "key", "type": "secret", "label": "Key"},
         {"id": "formula", "type": "code", "label": "Formula"},
         {"id": "source", "type": "measurement", "label": "Compensate with"},
+        {"id": "plan", "type": "method", "label": "Follows"},
     ],
 }
 
@@ -147,6 +148,33 @@ class Daemon:
             raise DaemonDown
         for event in self.news:
             yield event
+
+    # Commands, Actions run by hand and the clock: ``asked`` is what the pages asked for, in order, and
+    # ``refuse`` is what the next one is refused with.
+
+    def _asked_for(self, *what):
+        if not self.up:
+            raise DaemonDown
+        refused = getattr(self, "refuse", None)
+        if refused is not None:
+            self.refuse = None
+            raise refused
+        self.__dict__.setdefault("asked_for", []).append(what)
+
+    async def command(self, device_id, command, fields, by=""):
+        self._asked_for("command", device_id, command, dict(fields), by)
+        return getattr(self, "says", "Done")
+
+    async def run_actions(self, device_id, which="", by=""):
+        self._asked_for("list", device_id, which, by)
+        return getattr(self, "starts", True)
+
+    async def run_action(self, action_id, by=""):
+        self._asked_for("action", action_id, by)
+
+    async def clock_is_right(self, by=""):
+        self._asked_for("clock", by)
+        return True
 
 
 @pytest.fixture
@@ -271,7 +299,11 @@ def test_a_devices_page_is_drawn_from_what_its_module_declares(client):
     # Folded away
     assert re.search(r'<details class="advanced">\s*<summary>Advanced</summary>.*option\.heater', page, re.S)
     # An option of a sort the pages don't edit yet is shown as it is
-    assert "Compensate with" in page and "Can't be changed on this page yet." in page
+    assert "Follows" in page and "Can't be changed on this page yet." in page
+    # A measurement of another device is chosen from those there are: none yet
+    assert "Compensate with" in page and '<option value="">Choose a measurement</option>' in page
+    # A field that can't be changed doesn't say it's on the form, so it's never read from it
+    assert 'name="shown.plan"' not in page and 'name="shown.source"' in page
     # What the device is, from the module: links are only made of addresses of the web
     assert "How full a tank is." in page and 'href="https://example.com/gauge.pdf"' in page
     assert "javascript:alert(1)" in page and 'href="javascript:' not in page

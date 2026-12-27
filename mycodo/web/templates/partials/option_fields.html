@@ -1,14 +1,24 @@
 {# A field for each of a module's options, drawn from what the module declares (see mycodo/web/forms.py) #}
-{% macro redraw(f) %}{% if f.controls %} hx-post="/{{ kind.path }}/{{ device.id }}/form" hx-trigger="change" hx-target="#options" hx-swap="innerHTML" hx-include="closest form"{% endif %}{% endmacro %}
+{# form_at: where the form is drawn again, for one that isn't a device's own page (an Action's) #}
+{% macro redraw(f) %}{% if f.controls %} hx-post="{{ form_at if form_at is defined and form_at else "/" ~ kind.path ~ "/" ~ device.id }}/form" hx-trigger="change" hx-target="#options" hx-swap="innerHTML" hx-include="closest form"{% endif %}{% endmacro %}
 {% macro text_value(value) %}{{ "" if value is none else value }}{% endmacro %}
 {% macro one(f) %}
 <div class="field{% if f.error %} invalid{% endif %}">
-  <input type="hidden" name="shown.{{ f.id }}" value="1">
+  {# Only a field that can be changed says it's there: what can't be is never read from the form #}
+  {% if f.editable %}<input type="hidden" name="shown.{{ f.id }}" value="1">{% endif %}
   {% set d = f.declared %}
   {% if not f.editable %}
     <span class="label">{{ f.label }}</span>
     <code class="readonly">{{ f.value|tojson if f.value is not none else "–" }}</code>
     <span class="help">{{ _("Your role can't change code.") if f.type == "code" else _("Can't be changed on this page yet.") }}</span>
+  {% elif f.type in ("channel", "device", "measurement") or (f.type == "text" and d.get("command_of")) %}
+    <label>{{ f.label }}{% if f.required %} <span class="needed">*</span>{% endif %}
+      <select name="{{ f.name }}"{{ redraw(f) }}>
+        <option value="">{{ {"channel": _("Choose an output"), "device": _("Choose a device"), "measurement": _("Choose a measurement")}.get(f.type, _("Choose a command")) }}</option>
+        {% for choice in f.choices %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
+      </select>
+    </label>
+    {% if f.note %}<span class="help{% if f.type == "channel" %} shared{% endif %}">{{ f.note }}</span>{% endif %}
   {% elif f.type == "boolean" %}
     <label class="check"><input type="checkbox" name="{{ f.name }}" value="1"{% if f.value %} checked{% endif %}{{ redraw(f) }}> {{ f.label }}</label>
   {% elif f.type == "gpio_pin" and f.choices %}

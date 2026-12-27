@@ -1,0 +1,7 @@
+{# What a command or a run that was asked for answered: put where its button says #}
+{% if problem %}
+<p class="error" role="alert">{{ problem }}</p>
+{% for name, text in wrong.items() %}<p class="error small" role="alert">{{ name }}: {{ text }}</p>{% endfor %}
+{% else %}
+<p class="note" role="status">{{ said }}</p>
+{% endif %}

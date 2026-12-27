@@ -38,10 +38,11 @@ from mycodo.services import (
     UserInfo,
     UserService,
 )
-from mycodo.services.devices import UNSET
+from mycodo.services.devices import UNSET, commands_of
 from mycodo.text import all_sound, json_bytes
 from mycodo.web.ages import age_of, is_old
 from mycodo.web.daemon import DaemonClient, DaemonDown, DaemonRefused
+from mycodo.web.devices import chooses_devices
 
 # Past values given by one request, unless it asks for fewer, and the most it can ask for
 VALUES_DEFAULT, VALUES_MOST = 1000, 10000
@@ -230,17 +231,33 @@ class DeviceOut(BaseModel):
     measurements: list[MeasurementOut]
     created_at: datetime
     updated_at: datetime
+    parent_id: str | None = Field(description="For an Action: the Function or Input it belongs to. null for the rest")
+    action_list: str = Field(description="For an Action: which of its parent's lists it's in. Empty where there's one")
+    no_wait: bool = Field(description="For an Action: the next one begins without waiting for it")
+    actions_again: str = Field(
+        description="For a Function or an Input: what happens when its Actions are asked for while they still "
+        "run. skip or start_over"
+    )
+    doing: str = Field(description="What a Function says it's doing, or what an Action's last run said")
+    waiting: str = Field(description="Why a Function can't know yet what it wants. Empty when it can")
+    waits_for_clock: bool = Field(description="It waits for the system's clock to be right: see /clock/right")
+    note: str = Field(description="What Mycodo says of how it's used: asked too often, started over too often")
+    last_run_at: datetime | None
 
 
 class DeviceIn(Taken):
-    kind: Literal["input", "output"] = Field(
-        default="input", description="Inputs and Outputs are the devices this version runs"
-    )
+    kind: Literal["input", "output", "function", "action"] = "input"
     module: str = Field(description="The ID of a module, from /modules")
     name: str | None = Field(default=None, description="The module's name when left out")
     options: dict[str, Any] | None = Field(default=None, description="By option ID. The module's defaults for the rest")
     group_id: str | None = Field(
         default=None, description="The group to list it in, last of its kind. In none when left out"
+    )
+    parent_id: str | None = Field(
+        default=None, description="For an Action, and needed for one: the Function or Input it's added to, as its last"
+    )
+    action_list: str = Field(
+        default="", description="For an Action of a parent with several lists: the ID of the one it's added to"
     )
 
 
@@ -255,16 +272,24 @@ class DeviceChange(Taken):
     options: dict[str, Any] | None = Field(
         default=None, description="All of the device's options. A password or key given as null keeps its saved value"
     )
+    no_wait: bool | None = Field(default=None, description="For an Action: the next one begins without waiting")
+    actions_again: Literal["skip", "start_over"] | None = Field(
+        default=None, description="For a Function or an Input: its Actions asked for while they still run"
+    )
 
 
 class PlaceOut(BaseModel):
     group_id: str | None = Field(description="null: in no group")
     after: str | None = Field(description="The device of its kind that's before it there. null: it's the first")
+    action_list: str | None = Field(default=None, description="For an Action: the list it's in. null for the rest")
 
 
 class DeviceMove(Taken):
     group_id: str | None = Field(
         default=None, description="The group to list it in. null: in no group. Left out: the group it's in"
+    )
+    action_list: str | None = Field(
+        default=None, description="For an Action: the list of its parent's to put it in. Left out: the one it's in"
     )
     after: str | None = Field(
         default=None,
@@ -288,6 +313,43 @@ class UsedByOut(BaseModel):
     enabled: bool | None = Field(description="null for what isn't activated or deactivated")
     what_for: str = Field(description="The option that names this device, or that the two are never on together")
     target: str = Field(description="The channel or measurement it uses, by name. Empty for the device as a whole")
+
+
+class UsesOut(BaseModel):
+    device_id: str = Field(description="The device that's used: the one a channel or a measurement belongs to")
+    device_kind: str
+    device_name: str
+    target: str = Field(description="The channel or measurement of it, by name. Empty for the device as a whole")
+    what_for: str = Field(description="The option that names it")
+    action_id: str | None = Field(description="The Action that has it chosen. null: the device itself has")
+    shared_with: list[str] = Field(description="For a channel: the IDs of the other Functions that use it too")
+
+
+class CommandOut(BaseModel):
+    id: str
+    label: str
+    confirm: str = Field(description="What a page asks before it runs. Empty for most")
+    fields: list[dict[str, Any]] = Field(description="What it asks for, declared as a module's options are")
+
+
+class CommandIn(Taken):
+    fields: dict[str, Any] = Field(default_factory=dict, description="What the command asks for, by field ID")
+
+
+class SaidOut(BaseModel):
+    said: str = Field(description="What the command answered")
+
+
+class RunListIn(Taken):
+    list: str = Field(default="", description="The ID of the list. Empty where the device has one")
+
+
+class StartedOut(BaseModel):
+    started: bool = Field(description="false: skipped, because the list still runs")
+
+
+class ClockOut(BaseModel):
+    right: bool
 
 
 class MeasurementChange(Taken):
@@ -496,11 +558,12 @@ def create_api(
         return await run_in_threadpool(who, request, *needed)
 
     async def shown(device: DeviceInfo, statuses: dict[str, dict[str, Any]] | None = None) -> DeviceOut:
-        state, message = "inactive", ""
+        state, message, status = "inactive", "", None
         if device.enabled:
             status = statuses.get(device.id) if statuses is not None else await daemon.device(device.id)
             state = status["state"] if status else "unknown"
             message = status.get("message", "") if status else ""
+        status = status or {}
         return DeviceOut(
             id=device.id,
             kind=device.kind,
@@ -545,7 +608,26 @@ def create_api(
             ],
             created_at=device.created_at,
             updated_at=device.updated_at,
+            parent_id=device.parent_id,
+            action_list=device.action_list,
+            no_wait=device.no_wait,
+            actions_again=device.actions_again,
+            doing=str(status.get("doing") or ""),
+            waiting=str(status.get("waiting") or ""),
+            waits_for_clock=bool(status.get("waits_for_clock")),
+            note=str(status.get("note") or ""),
+            last_run_at=status.get("last_run_at"),
         )
+
+    def may_choose(user: UserInfo, kind: str, module_id: str) -> None:
+        """Raises a refusal for options that choose a device to activate or to run a command of, from a role
+        that may not run devices: what it saved would do it in its place."""
+        if chooses_devices(registry.find(kind, module_id)) and not user.may(Permission.EDIT_CONTROLLERS):
+            raise ApiError(
+                403,
+                f"The role {user.role.name} may not save these options: they choose a device to activate or to "
+                f"run a command of (it needs {Permission.EDIT_CONTROLLERS})",
+            )
 
     async def changed(user: UserInfo, device: DeviceInfo) -> DeviceOut | Response:
         """The answer to a change: the device, for a role that may see settings."""
@@ -559,6 +641,18 @@ def create_api(
         return GroupOut(id=group.id, name=group.name, position=group.position)
 
     # How Mycodo is doing, and what it has modules for
+
+    @api.post(
+        "/clock/right",
+        summary="Say that the system's clock is right",
+        description="For a system without a clock of its own that started at a wrong time and has been set since: "
+        "what waits for the right time (waits_for_clock) goes on. It can't be taken back.",
+        tags=["Mycodo"],
+        responses={503: {"model": Problem, "description": "The daemon isn't running"}},
+    )
+    async def clock_right(request: Request) -> ClockOut:
+        user = await user_of(request, Permission.EDIT_CONTROLLERS)
+        return ClockOut(right=await daemon.clock_is_right(by=f"the user {user.name}, through the API"))
 
     @api.get("/status", summary="How Mycodo is doing", tags=["Mycodo"])
     async def status(request: Request) -> StatusOut:
@@ -601,6 +695,8 @@ def create_api(
         user = await user_of(request, Permission.EDIT_SETTINGS, Permission.VIEW_SETTINGS)
         if registry.find(wanted.kind, wanted.module) is None:
             raise ApiError(400, f"There's no {wanted.kind} module with the ID {wanted.module}")
+        if wanted.options:
+            may_choose(user, wanted.kind, wanted.module)
         device = await run_in_threadpool(
             lambda: devices.add(
                 wanted.kind,
@@ -609,9 +705,15 @@ def create_api(
                 options=wanted.options,
                 edit_code=user.may(Permission.EDIT_CODE),
                 group_id=wanted.group_id,
+                parent_id=wanted.parent_id,
+                action_list=wanted.action_list,
             )
         )
-        arranged()
+        if device.parent_id is not None:
+            # Not active yet, and the daemon knows its place among the others
+            await daemon.reload(device.parent_id)
+        else:
+            arranged()
         return await shown(device)
 
     @api.get("/devices/{device_id}", summary="One device", tags=["Devices"])
@@ -630,21 +732,24 @@ def create_api(
     async def change_device(request: Request, device_id: str, change: DeviceChange) -> DeviceOut | Response:
         sent = change.model_fields_set
         needed = []
-        if sent & {"name", "period", "start_offset", "log_level", "options"}:
+        if sent & {"name", "period", "start_offset", "log_level", "options", "no_wait", "actions_again"}:
             needed.append(Permission.EDIT_SETTINGS)
         if "enabled" in sent:
             needed.append(Permission.EDIT_CONTROLLERS)
         user = await user_of(request, *(needed or [Permission.EDIT_SETTINGS]))
-        for name in ("name", "enabled", "log_level", "options"):
+        for name in ("name", "enabled", "log_level", "options", "no_wait", "actions_again"):
             if name in sent and getattr(change, name) is None:
                 raise ApiError(400, f"{name} can't be null", errors={name: "A value is needed"})
         settings = {
             name: getattr(change, name)
-            for name in sent & {"name", "enabled", "period", "start_offset", "log_level", "options"}
+            for name in sent
+            & {"name", "enabled", "period", "start_offset", "log_level", "options", "no_wait", "actions_again"}
         }
 
         def apply() -> DeviceInfo:
             device = devices.get(device_id)
+            if "options" in settings:
+                may_choose(user, device.kind, device.module)
             if settings:
                 device = devices.update(device_id, edit_code=user.may(Permission.EDIT_CODE), **settings)
             return device
@@ -658,20 +763,151 @@ def create_api(
         "/devices/{device_id}/move",
         summary="Put a device after another of its kind, in a group or in none",
         description="Changes where it's listed, on every page. Nothing about the device changes, and nothing "
-        "is started again.",
+        "is started again. An Action is put after another of its list, or in another list of its parent's "
+        "(action_list): that's the order they run in. Its places say action_list, and no group.",
         tags=["Devices"],
+        # A place says the list only for an Action: what's answered as ``before`` can be sent as it is
+        response_model_exclude_unset=True,
     )
     async def move_device(request: Request, device_id: str, to: DeviceMove) -> DeviceMoved:
         await user_of(request, Permission.EDIT_SETTINGS)
         group_id = to.group_id if "group_id" in to.model_fields_set else UNSET
         after = to.after if "after" in to.model_fields_set else UNSET
-        moved = await run_in_threadpool(devices.move, device_id, group_id, after)
-        arranged()
-        return DeviceMoved(
-            id=moved.device.id,
-            now=PlaceOut(group_id=moved.now.group_id, after=moved.now.after),
-            before=PlaceOut(group_id=moved.before.group_id, after=moved.before.after),
-        )
+        device = await run_in_threadpool(devices.get, device_id)
+        if device.parent_id is not None:
+            # An Action: its place among its parent's, which the daemon runs them by
+            if to.group_id is not None:
+                raise ApiError(400, "An Action is in no group: it's ordered under the device it belongs to")
+            which = to.action_list if to.action_list is not None else UNSET
+            moved = await run_in_threadpool(devices.move_action, device_id, after, which)
+            await daemon.reload(device.parent_id)
+        else:
+            if to.action_list is not None:
+                raise ApiError(400, "Only an Action is in a list of Actions")
+            moved = await run_in_threadpool(devices.move, device_id, group_id, after)
+            arranged()
+
+        def place(one: Any) -> PlaceOut:
+            if one.action_list is None:
+                return PlaceOut(group_id=one.group_id, after=one.after)
+            return PlaceOut(group_id=None, after=one.after, action_list=one.action_list)
+
+        return DeviceMoved(id=moved.device.id, now=place(moved.now), before=place(moved.before))
+
+    @api.get(
+        "/devices/{device_id}/actions",
+        summary="The Actions of a Function or an Input, in the order they run in",
+        description="Every list's, each Action with the list it's in. One is added with POST /devices (kind action, "
+        "parent_id), not active yet; ordered with /devices/{id}/move; and run with /devices/{id}/run.",
+        tags=["Actions"],
+    )
+    async def actions_of(request: Request, device_id: str) -> list[DeviceOut]:
+        await user_of(request, Permission.VIEW_SETTINGS)
+        parent = await run_in_threadpool(devices.get, device_id)
+        listed = await run_in_threadpool(devices.all, None, parent.id)
+        statuses = await daemon.devices()
+        return [await shown(action, statuses) for action in listed]
+
+    @api.post(
+        "/devices/{device_id}/actions/run",
+        summary="Run a Function's or an Input's Actions now",
+        description="One of its lists, from the first Action. It isn't waited for: what each Action did is a line "
+        "of the device's log.",
+        tags=["Actions"],
+        responses={
+            502: {"model": Problem, "description": "The device isn't running, or has no such list"},
+            503: {"model": Problem, "description": "The daemon isn't running"},
+        },
+    )
+    async def run_actions(request: Request, device_id: str, wanted: RunListIn | None = None) -> StartedOut:
+        user = await user_of(request, Permission.EDIT_CONTROLLERS)
+        await run_in_threadpool(devices.get, device_id)
+        which = wanted.list if wanted is not None else ""
+        by = f"the user {user.name}, through the API"
+        return StartedOut(started=await daemon.run_actions(device_id, which, by=by))
+
+    @api.post(
+        "/devices/{device_id}/run",
+        summary="Run one Action now",
+        description="For a device that's an Action. It isn't waited for, since a wait or a ramp can take hours: "
+        "what it did is a line of its parent's log.",
+        tags=["Actions"],
+        responses={
+            502: {"model": Problem, "description": "It isn't active, or its Function or Input isn't running"},
+            503: {"model": Problem, "description": "The daemon isn't running"},
+        },
+    )
+    async def run_action(request: Request, device_id: str) -> StartedOut:
+        user = await user_of(request, Permission.EDIT_CONTROLLERS)
+        action = await run_in_threadpool(devices.get, device_id)
+        if action.parent_id is None:
+            raise ApiError(400, f"{action.name} isn't an Action")
+        await daemon.run_action(device_id, by=f"the user {user.name}, through the API")
+        return StartedOut(started=True)
+
+    @api.get(
+        "/devices/{device_id}/commands",
+        summary="The commands a device has",
+        description='What its module declares, and for an Input "measure", which every one has.',
+        tags=["Devices"],
+    )
+    async def commands(request: Request, device_id: str) -> list[CommandOut]:
+        await user_of(request, Permission.VIEW_SETTINGS)
+        device = await run_in_threadpool(devices.get, device_id)
+        module = registry.find(device.kind, device.module)
+        declared = {one["id"]: one for one in (module.declaration.get("commands", ()) if module is not None else ())}
+        return [
+            CommandOut(
+                id=command,
+                label=label,
+                confirm=str(declared.get(command, {}).get("confirm", "")),
+                fields=[dict(one) for one in declared.get(command, {}).get("fields", [])],
+            )
+            for command, label in commands_of(device.kind, module)
+        ]
+
+    @api.post(
+        "/devices/{device_id}/commands/{command}",
+        summary="Run one of a device's commands",
+        tags=["Devices"],
+        responses={
+            502: {"model": Problem, "description": "The device isn't running, has no such command, or it failed"},
+            503: {"model": Problem, "description": "The daemon isn't running"},
+        },
+    )
+    async def run_command(request: Request, device_id: str, command: str, wanted: CommandIn | None = None) -> SaidOut:
+        user = await user_of(request, Permission.EDIT_CONTROLLERS)
+        await run_in_threadpool(devices.get, device_id)
+        fields = wanted.fields if wanted is not None else {}
+        try:
+            said = await daemon.command(device_id, command, fields, by=f"the user {user.name}, through the API")
+        except DaemonRefused as error:
+            if error.errors:
+                raise ApiError(400, str(error), errors=dict(error.errors)) from None
+            raise
+        return SaidOut(said=said)
+
+    @api.get(
+        "/devices/{device_id}/uses",
+        summary="What a device uses",
+        description="Every device, channel and measurement it has chosen in an option, itself or in one of its "
+        "Actions. The other way round from used_by.",
+        tags=["Devices"],
+    )
+    async def uses(request: Request, device_id: str) -> list[UsesOut]:
+        await user_of(request, Permission.VIEW_SETTINGS)
+        return [
+            UsesOut(
+                device_id=line.device_id,
+                device_kind=line.device_kind,
+                device_name=line.device_name,
+                target=line.target,
+                what_for=line.what_for,
+                action_id=line.action_id,
+                shared_with=[function_id for function_id, _ in line.shared_with],
+            )
+            for line in await run_in_threadpool(devices.uses_lines, device_id)
+        ]
 
     @api.get(
         "/devices/{device_id}/used_by",
@@ -706,8 +942,10 @@ def create_api(
     )
     async def delete_device(request: Request, device_id: str, clear_uses: bool = False) -> Response:
         await user_of(request, Permission.EDIT_SETTINGS)
+        device = await run_in_threadpool(devices.get, device_id)
         await run_in_threadpool(devices.delete, device_id, clear_uses)
-        await daemon.reload(device_id)
+        # An Action is taken out of its parent's lists, which the daemon runs
+        await daemon.reload(device.parent_id or device_id)
         arranged()
         return Response(status_code=204)
 

@@ -17,12 +17,15 @@ from mycodo.hardware.i2c import SYS, buses, identity, what
 from mycodo.registry import options as option_tools
 from mycodo.units import UnitError
 
-# The option types a page has a field for. The rest (a measurement or a channel of another
-# device, a method) come with the pages for Functions.
+# The option types a page has a field for. The rest (several measurements, a method, a value of a
+# measurement) come with the Functions that have them.
 EDITABLE = {
     "text", "multiline_text", "secret", "integer", "number", "duration", "boolean", "select", "multi_select",
     "time_of_day", "date", "gpio_pin", "i2c", "spi", "uart", "bluetooth", "code", "group_list", "kind", "unit",
+    "channel", "device", "measurement",
 }  # fmt: skip
+# The types that choose something of another device, which a page needs the others for (Picks)
+CHOSEN = {"channel", "device", "measurement"}
 # A list's item: its ID, and that it's to be removed
 ITEM_ID, REMOVE = option_tools.ITEM_ID, "remove"
 PREFIX = "option."
@@ -39,6 +42,33 @@ class Choice:
     value: str
     label: str
     selected: bool = False
+
+
+@dataclass(frozen=True)
+class Pick:
+    """Something of another device that an option can choose: a device, a channel or a measurement."""
+
+    id: str
+    label: str
+    # A channel's type. A device's kind, or what a measurement measures.
+    type: str = ""
+    kind: str = ""
+    # A device's module, and for a measurement the kind of the device it's of
+    module: str = ""
+    device_kind: str = ""
+
+
+@dataclass(frozen=True)
+class Picks:
+    """What the options of a device can choose from, as the page that shows them found it."""
+
+    devices: Sequence[Pick] = ()
+    channels: Sequence[Pick] = ()
+    measurements: Sequence[Pick] = ()
+    # By device ID: its commands, each as its ID and what it's called
+    commands: Mapping[str, Sequence[tuple[str, str]]] = field(default_factory=dict)
+    # By channel ID: what to say under a channel that another Function uses too
+    shared: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -94,6 +124,7 @@ def fields(
     device_id: str | None = None,
     units: Any = None,
     path: str = "",
+    picks: Picks | None = None,
 ) -> list[Field]:
     """A field for each option that's shown for these values.
 
@@ -104,12 +135,17 @@ def fields(
     :param device_id: the device the form is for: a pin it has itself isn't one that's taken
     :param units: Mycodo's units, for options of type kind and unit
     :param path: for the options of a list's item: where they are (``values.0.``)
+    :param picks: the other devices with their channels and measurements, for the options that choose one.
+        Without them such an option is shown and can't be changed.
     """
     errors = errors or {}
     shown = option_tools.shown_options(options, values)
     controlling = {option["show_if"]["option"] for option in options if option.get("show_if")}
     # The units offered depend on the kind chosen: the form is drawn again when it changes
     controlling |= {option["id"] for option in options if option["type"] == "kind"}
+    # So do the commands, on the device. And what's said under a channel is about the one that's chosen.
+    controlling |= {option["command_of"] for option in options if option.get("command_of")}
+    controlling |= {option["id"] for option in options if option["type"] == "channel"}
     found = []
     for option in options:
         if option["id"] not in shown:
@@ -125,7 +161,9 @@ def fields(
             required=bool(option.get("required")),
             advanced=bool(option.get("advanced")),
             section=str(option.get("section", "")),
-            editable=kind in EDITABLE and (kind != "code" or may_edit_code),
+            editable=kind in EDITABLE
+            and (kind != "code" or may_edit_code)
+            and (kind not in CHOSEN or picks is not None),
             declared=option,
             saved=not path and option["id"] in saved_secrets,
             controls=option["id"] in controlling,
@@ -136,6 +174,29 @@ def fields(
             one.choices = [
                 Choice(str(choice_value), label, choice_value in chosen) for choice_value, label in _choices(option)
             ]
+        elif kind in CHOSEN and picks is not None:
+            chosen_id = str(value.get(kind, "")) if isinstance(value, Mapping) else ""
+            one.choices = [
+                Choice(pick.id, pick.label, pick.id == chosen_id) for pick in _offered(option, picks, device_id)
+            ]
+            if chosen_id and not any(choice.selected for choice in one.choices):
+                # Saved before the module asked for another type or kind: kept until another is chosen
+                every = (*picks.devices, *picks.channels, *picks.measurements)
+                label = next((pick.label for pick in every if pick.id == chosen_id), chosen_id)
+                one.choices.insert(0, Choice(chosen_id, label, True))
+            if kind == "channel":
+                one.note = picks.shared.get(chosen_id, "")
+        elif kind == "text" and option.get("command_of") and picks is not None:
+            of = values.get(option["command_of"])
+            device = str(of.get("device", "")) if isinstance(of, Mapping) else ""
+            commands = picks.commands.get(device, ())
+            one.choices = [Choice(command, label, command == value) for command, label in commands]
+            if value and not any(choice.selected for choice in one.choices):
+                one.choices.insert(0, Choice(str(value), f"{value} · not a command of this device", True))
+            if not device:
+                one.note = "Choose the device first."
+            elif not commands:
+                one.note = "This device has no commands."
         elif kind == "kind" and units is not None:
             listed = sorted(units.kinds.values(), key=lambda one: one.name.lower())
             one.choices = [Choice(found.key, found.name, found.key == value) for found in listed]
@@ -159,6 +220,8 @@ def fields(
                     sys=sys,
                     units=units,
                     path=f"{path}{option['id']}.{index}.",
+                    picks=picks,
+                    device_id=device_id,
                 )
                 one.items.append(Item(item.get(ITEM_ID), inner))
             # What's wrong with the list as a whole: what's wrong with an item is at its fields
@@ -185,6 +248,29 @@ def fields(
                 )
         found.append(one)
     return found
+
+
+def _offered(option: Mapping[str, Any], picks: Picks, device_id: str | None) -> list[Pick]:
+    """What an option that chooses a channel, a device or a measurement offers: those the module asks for."""
+    kind = option["type"]
+    if kind == "channel":
+        types = option.get("types")
+        return [pick for pick in picks.channels if not types or pick.type in types]
+    kinds = option.get("kinds")
+    if kind == "device":
+        modules = option.get("modules")
+        return [
+            pick
+            for pick in picks.devices
+            # Not the device itself: it's for another one
+            if pick.id != device_id and (not kinds or pick.kind in kinds) and (not modules or pick.module in modules)
+        ]
+    device_kinds = option.get("device_kinds")
+    return [
+        pick
+        for pick in picks.measurements
+        if (not kinds or pick.kind in kinds) and (not device_kinds or pick.device_kind in device_kinds)
+    ]
 
 
 def _pins(option: Mapping[str, Any], value: Any, pins: Mapping[str, Any], device_id: str | None) -> list[Choice]:
@@ -248,6 +334,8 @@ def read(
         elif kind == "secret":
             # Nothing typed keeps the saved one, which the page never had
             value = typed if isinstance(typed, str) and typed else None
+        elif kind in CHOSEN:
+            value = {kind: text} if text else None
         elif kind == "integer":
             value = _number(text, int)
         elif kind in ("number", "duration"):

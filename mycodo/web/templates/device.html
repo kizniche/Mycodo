@@ -28,6 +28,23 @@
   {% endif %}
 </section>
 
+{% if commands and may_run %}
+<section class="card" id="commands">
+  <h2>{{ _("Commands") }}</h2>
+  {% if not device.enabled %}<p class="muted">{{ _("They run while the %(kind)s is active.", kind=_(kind.singular)) }}</p>{% endif %}
+  {% for command in commands %}
+  <form class="command form" hx-post="{{ here }}/commands/{{ command.id }}" hx-target="find .said" hx-swap="innerHTML" hx-status:40x="swap:innerHTML" hx-disable="find button">
+    <fieldset{% if not device.enabled %} disabled{% endif %}>
+      {% with fields = command.fields %}{% include "partials/option_fields.html" %}{% endwith %}
+      {% if command.confirm %}<label class="check"><input type="checkbox" name="sure" value="1" required> {{ command.confirm }}</label>{% endif %}
+      <div class="bar"><button type="submit">{{ command.label }}</button></div>
+    </fieldset>
+    <div class="said" aria-live="polite"></div>
+  </form>
+  {% endfor %}
+</section>
+{% endif %}
+
 {% if kind.key == "output" %}
 <section class="card" data-live>
   <h2>{{ _("Channels") }}</h2>
@@ -38,7 +55,7 @@
 <form class="card form" method="post" action="{{ here }}" id="settings">
   <h2>{{ _("Settings") }}</h2>
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  <fieldset{% if not may_edit %} disabled{% endif %}>
+  <fieldset{% if not may_save %} disabled{% endif %}>
     <div class="field{% if errors.get('name') %} invalid{% endif %}">
       <label>{{ _("Name") }}<input name="name" value="{{ typed.get('name', device.name) }}" required maxlength="100" autocomplete="off"></label>
       {% if errors.get("name") %}<span class="error" role="alert">{{ errors.get("name") }}</span>{% endif %}
@@ -48,7 +65,7 @@
       <label>{{ _("Period") }}
         <span class="with-unit"><input name="period" value="{{ typed.get('period', device.period|plain) }}" inputmode="decimal" autocomplete="off"> <span class="muted">{{ _("seconds") }}</span></span>
       </label>
-      <span class="help">{{ _("How long between one measurement and the next.") }}</span>
+      <span class="help">{{ _("How long between one run and the next.") if kind.key == "function" else _("How long between one measurement and the next.") }}</span>
       {% if errors.get("period") %}<span class="error" role="alert">{{ errors.get("period") }}</span>{% endif %}
     </div>
     {% endif %}
@@ -66,7 +83,7 @@
       </div>
       {% if periodic %}
       <div class="field{% if errors.get('start_offset') %} invalid{% endif %}">
-        <label>{{ _("Wait before the first measurement") }}
+        <label>{{ _("Wait before the first run") if kind.key == "function" else _("Wait before the first measurement") }}
           <span class="with-unit"><input name="start_offset" value="{{ typed.get('start_offset', '' if device.start_offset is none else device.start_offset|plain) }}" placeholder="{{ _("automatic") }}" inputmode="decimal" autocomplete="off"> <span class="muted">{{ _("seconds") }}</span></span>
         </label>
         <span class="help">{{ _("After the device starts. Left empty, a few seconds at most, different for each device, so they don't all measure at the same moment.") }}</span>
@@ -74,11 +91,69 @@
       </div>
       {% endif %}
     </details>
-    {% if may_edit %}<div class="bar"><button type="submit" class="primary">{{ _("Save") }}</button></div>{% endif %}
+    {% if may_save %}<div class="bar"><button type="submit" class="primary">{{ _("Save") }}</button></div>{% endif %}
   </fieldset>
+  {% if may_edit and not may_save %}<p class="muted small">{{ _("These options choose a device to activate or to run a command of. Saving them needs the permission to run devices, which your role hasn't.") }}</p>{% endif %}
 </form>
 
 {% if kind.key == "output" %}{% include "partials/channel_settings.html" %}{% endif %}
+
+{% if list_choices %}
+<section class="card" id="actions" data-live>
+  <h2>{{ _("Actions") }}</h2>
+  <p class="muted small">{{ _("Run in order, each after the one before it, with every measurement that's stored.") if kind.key == "input" else _("Run in order, each after the one before it, when the Function asks for them.") }}</p>
+  <div id="actions-list" data-devices="{{ device.id }}{% for list in lists %}{% for view in list.actions %} {{ view.action.id }}{% endfor %}{% endfor %}" data-on="status" hx-get="{{ here }}/actions" hx-trigger="refresh" data-every="60" hx-swap="innerHTML">{% include "partials/actions.html" %}</div>
+  <div id="ran" aria-live="polite"></div>
+  {% if may_edit %}
+  <form method="post" action="{{ here }}/actions/add" class="bar add-action">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label for="add-action">{{ _("Add") }}</label>
+    <select id="add-action" name="module" required>
+      <option value="">{{ _("Choose an Action") }}</option>
+      {% for one in action_modules %}<option value="{{ one.id }}">{{ one.name }}</option>{% endfor %}
+    </select>
+    {% if list_choices|length > 1 %}
+    <select name="list" aria-label="{{ _('Runs') }}">
+      {% for id, label in list_choices %}<option value="{{ id }}">{{ label }}</option>{% endfor %}
+    </select>
+    {% endif %}
+    <button type="submit">{{ _("Add it") }}</button>
+    <span class="muted small">{{ _("It isn't active when it's added: set it up, then activate it.") }}</span>
+  </form>
+  <form method="post" action="{{ here }}/actions/again" class="bar">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label for="actions-again">{{ _("Asked for again while they still run") }}</label>
+    <select id="actions-again" name="again">
+      <option value="skip"{% if not start_over %} selected{% endif %}>{{ _("Skip it: they finish first") }}</option>
+      <option value="start_over"{% if start_over %} selected{% endif %}>{{ _("Start over from the first") }}</option>
+    </select>
+    <button type="submit">{{ _("Save") }}</button>
+  </form>
+  {% endif %}
+</section>
+{% endif %}
+
+{% if uses %}
+<details class="card used-by" id="uses" open>
+  <summary><h2>{{ _("Uses") }} <span class="muted">({{ uses|length }})</span></h2></summary>
+  <table class="list">
+    <thead><tr><th>{{ _("What") }}</th><th>{{ _("What for") }}</th><th>{{ _("Chosen in") }}</th></tr></thead>
+    <tbody>
+      {% for line in uses %}
+      <tr>
+        <td>
+          {% if line.device_kind in pages %}<a href="/{{ pages[line.device_kind] }}/{{ line.device_id }}">{{ line.device_name }}</a>{% else %}{{ line.device_name }}{% endif %}{% if line.target %} <span class="muted">· {{ line.target }}</span>{% endif %}
+          <div class="muted small">{{ {"input": _("Input"), "output": _("Output"), "function": _("Function")}.get(line.device_kind, line.device_kind) }}</div>
+          {% if line.shared_with and kind.key == "function" %}<div class="small shared">{{ _("Shared with") }} {% for id, name in line.shared_with %}<a href="/functions/{{ id }}">{{ name }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</div>{% endif %}
+        </td>
+        <td>{{ line.what_for }}</td>
+        <td>{% if line.action_id %}<a href="{{ here }}/actions/{{ line.action_id }}">{{ line.action_name }}</a> <span class="muted small">{{ _("Action") }}</span>{% else %}{{ _("Settings") }}{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</details>
+{% endif %}
 
 {% if row.values %}
 <form class="card flush" method="post" action="{{ here }}/measurements" id="measurements">
