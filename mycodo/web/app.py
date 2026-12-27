@@ -222,12 +222,13 @@ def create_app(
     def _checked(request: Request, login: LoginInfo, sent: str) -> None:
         """A form has to carry its login's own token: one sent from another site doesn't."""
         sent = sent or request.headers.get("X-CSRF-Token", "")
-        if not sent or not secrets.compare_digest(sent, login.csrf_token):
+        # As bytes: compared as text, a letter outside ASCII is an error and not a difference
+        if not sent or not secrets.compare_digest(sent.encode(), login.csrf_token.encode()):
             raise Refused("The form was sent from a page that is out of date. Go back, reload the page and try again")
 
     def _checked_before_login(request: Request, sent: str) -> None:
         expected = request.cookies.get(FORM_COOKIE, "")
-        if not sent or not expected or not secrets.compare_digest(sent, expected):
+        if not sent or not expected or not secrets.compare_digest(sent.encode(), expected.encode()):
             raise Refused("The form was sent from a page that is out of date. Reload the page and try again")
 
     def _page(request: Request, template: str, login: LoginInfo | None, status: int = 200, **context: Any) -> Response:

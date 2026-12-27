@@ -252,6 +252,9 @@ def test_the_note_with_undo_is_only_for_the_change_this_login_just_made(client, 
     assert note(plain | {"at": said["at"], "sig": "0" * 32}) == (False, False)
     assert note(dict(said) | {"at": str(int(said["at"]) + 1)}) == (False, False)
     assert note(dict(said) | {"at": "soon"}) == (False, False)
+    # A signature with a letter that a signature never has is a wrong one like any other, and no error
+    assert client.get(where, params=dict(said) | {"sig": "\u00e9" * 32}).status_code == 200
+    assert note(dict(said) | {"sig": "\u00e9" * 32}) == (False, False)
     other, _ = change(client, "/devices/groups/new", name="Shed")
     shed = client.devices.groups()[1]
     assert 'class="note bar undo"' not in client.get(other, params=dict(said) | {"added": shed.id}).text
@@ -283,6 +286,11 @@ def test_a_rename_is_undone_only_while_the_name_is_the_one_that_was_set(client):
     assert answer.status_code == 400
     assert "The group was renamed meanwhile: it&#39;s called Veg tent now" in answer.text
     assert client.devices.group(tent.id).name == "Veg tent"
+    # The page loaded again doesn't offer it either: the rename it would undo isn't the last one, and
+    # an Undo made from the name the group has now would take theirs away after all
+    again = client.get(where, params=said).text
+    assert 'class="note bar undo"' not in again and "is called" not in again and "Veg tent" in again
+    assert said == {"arrange": "1", "renamed": tent.id, "from_name": "Tent", "to_name": "Grow tent"}
     # With nothing in between, Undo gives the name back
     where, said = change(client, f"/devices/groups/{tent.id}/rename", name="Grow tent")
     undo = re.search(r'<form class="note bar undo".*?</form>', client.get(where, params=said).text, re.S)

@@ -303,7 +303,7 @@ def _row_matches(row: Row, words: Sequence[str]) -> bool:
 
 
 # What an address says of a change that was made, for the note with Undo
-NOTE_SAYS = ("moved", "from_group", "from_after", "group_moved", "renamed", "from_name", "added", "at")
+NOTE_SAYS = ("moved", "from_group", "from_after", "group_moved", "renamed", "from_name", "to_name", "added", "at")
 # How long after a change its address still shows the note: for going back to the page, not for a bookmark
 NOTE_LASTS = 600
 
@@ -329,7 +329,8 @@ def _note(devices: DeviceService, asked: Mapping[str, str], key: str) -> dict[st
     something that never was.
     """
     said = {name: asked[name] for name in NOTE_SAYS if name in asked}
-    if not hmac.compare_digest(asked.get("sig", ""), _signature(key, said)):
+    # As bytes: compared as text, a letter outside ASCII is an error and not a difference
+    if not hmac.compare_digest(asked.get("sig", "").encode(), _signature(key, said).encode()):
         return None
     if not said.get("at", "").isascii() or not said.get("at", "").isdecimal():
         return None
@@ -352,10 +353,14 @@ def _note(devices: DeviceService, asked: Mapping[str, str], key: str) -> dict[st
         for kind, action in (("group_moved", "move"), ("renamed", "rename"), ("added", "delete")):
             if kind in asked:
                 group_info = devices.group(asked[kind])
+                if kind == "renamed" and group_info.name != asked.get("to_name"):
+                    # Someone else gave it another name since: this rename isn't the last one, and isn't
+                    # offered to be undone, which would take their name away
+                    return None
                 fields = {
                     "group_moved": [("after", asked.get("from_after", ""))],
-                    # Only while it's still called what it was called then
-                    "renamed": [("name", asked.get("from_name", "")), ("if_name", group_info.name)],
+                    # Only while it's still called what this rename called it
+                    "renamed": [("name", asked.get("from_name", "")), ("if_name", asked.get("to_name", ""))],
                     "added": [],
                 }[kind]
                 return {
@@ -559,10 +564,8 @@ def _arrangement_pages(app: FastAPI, site: Site, rows: Callable[[list[DeviceInfo
     async def rename_group(request: Request, group_id: str) -> Response:
         def rename(form: FormData) -> Mapping[str, str]:
             only_from = _text(form, "if_name") or None
-            return {
-                "renamed": group_id,
-                "from_name": devices.rename_group(group_id, _text(form, "name"), only_from).name,
-            }
+            renamed = devices.rename_group(group_id, _text(form, "name"), only_from)
+            return {"renamed": group_id, "from_name": renamed.name, "to_name": renamed.group.name}
 
         return await change(request, rename)
 
