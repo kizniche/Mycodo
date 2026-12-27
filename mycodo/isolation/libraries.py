@@ -162,16 +162,31 @@ def system_packages() -> Path | None:
     return None
 
 
+def _leave_mycodos() -> None:
+    """Take Mycodo's own environment out of what a module's programs are told.
+
+    As a service nothing names it. Started by hand from an activated environment, ``VIRTUAL_ENV`` is Mycodo's
+    and its programs are the first on ``PATH``: a ``python`` the module starts by name would be Mycodo's then.
+    """
+    os.environ.pop("VIRTUAL_ENV", None)
+    if sys.prefix == sys.base_prefix:
+        return
+    mycodos = {os.path.join(sys.prefix, "bin"), os.path.realpath(os.path.join(sys.prefix, "bin"))}
+    path = os.environ.get("PATH", os.defpath).split(os.pathsep)
+    os.environ["PATH"] = os.pathsep.join(one for one in path if one.rstrip("/") not in mycodos)
+
+
 def use(environment: Path | None) -> None:
     """In a copy that has become its module's user: put the module's libraries on the path, after Python's
     own and Mycodo's code, and Debian's after them.
 
     Not before: a library can have a file that's run when it's found (``.pth``), and that's the module's
-    code like any other. A program the module starts with ``sys.executable`` gets the same libraries, and
-    never Mycodo's.
+    code like any other. A program the module starts with ``sys.executable``, or by a name on ``PATH``, gets
+    the same libraries, and never Mycodo's.
 
     Raises LibraryError when the environment isn't for this Python.
     """
+    _leave_mycodos()
     if environment is None:
         sys.executable = base_python()
         if (system := system_packages()) is not None:

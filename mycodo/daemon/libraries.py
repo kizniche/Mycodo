@@ -660,6 +660,9 @@ class Libraries:
         """Wait until nothing is being decided or installed, also of what's done after a decision."""
         while self._tasks:
             await asyncio.gather(*list(self._tasks), return_exceptions=True)
+            # One that has ended is taken out by a callback, which the loop has to get to. Waiting for what
+            # has ended already doesn't let it run from Python 3.12 on, and this would never end.
+            await asyncio.sleep(0)
 
     # One decision at a time
 
