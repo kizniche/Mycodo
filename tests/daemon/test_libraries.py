@@ -658,17 +658,21 @@ async def test_what_cant_be_built_without_whats_left_over_isnt_tried_at_every_st
     assert builds(database) == 3 and (await both.libraries.overview())["surplus_stays"]
     assert await both.libraries.environment_of(A) == "shared-1"
     # Nor can newer versions be had, as nothing that's built is like it
-    with pytest.raises(Unusable, match="isn't what it was"):
+    with pytest.raises(Unusable, match="isn't what it was.*To have all of shared-1 installed afresh, update it"):
         await both.libraries.update("shared-1")
     # A user's way out: all of it afresh, tried, and compared with nothing
     assert await both.libraries.update("shared-1", compare=False) == [A]
     await both.libraries.idle()
     assert await both.environments() == ({"shared-5": ["one==1.0"]}, ["shared-5"])
     assert (await both.libraries.overview())["surplus_stays"] == ""
-    # Also when no version changes
+    kept = (await both.libraries.overview())["environments"][0]["before"]
+    assert kept == ["one==1.0", "overwrites==1.0"]
+    # Also when no version changes. What can be gone back to is still what it was before they last did.
     assert await both.libraries.update("shared-5") == []
     assert await both.libraries.update("shared-5", compare=False) == [A]
     assert await both.libraries.environment_of(A) == "shared-6"
+    now = (await both.libraries.overview())["environments"][0]
+    assert (now["name"], now["libraries"], now["before"]) == ("shared-6", ["one==1.0"], kept)
 
 
 def test_how_long_until_libraries_are_tried_again():

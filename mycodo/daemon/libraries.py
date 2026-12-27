@@ -41,6 +41,7 @@ from sqlalchemy import select
 from mycodo.db import Database, Environment, ModuleLibraries, Setting
 from mycodo.isolation import wire
 from mycodo.isolation.libraries import (
+    SEAL_REFUSALS,
     LibraryError,
     name_of,
     needs_of,
@@ -542,15 +543,18 @@ class Libraries:
                 needs = sorted({one for has in its.values() for one in has.needs})
                 system = sorted({one for has in its.values() for one in has.system})
                 pins = await self._find(needs, built.before, state.index, system)
-            is_ready = self._is_ready(built, about)
-            if set(pins) == set(built.pins) and is_ready and compare:
+            is_ready, same = self._is_ready(built, about), set(pins) == set(built.pins)
+            if same and is_ready and compare:
                 return
             imports = sorted({one for key in its for one in self._imports.get(key, ())})
             # What stays in the same version has the same files, as for any change of a shared one. One that
             # isn't there any more has nothing to compare with.
             like = name if is_ready and compare else None
             new = await self._build(pins, built.shared, state.index, about["python"], like, tried=True, imports=imports)
-            await self._in_database(_move_all, self._database, name, new, list(built.pins))
+            # In the same versions, built again for another Python or without comparing: what's gone back
+            # to is what it was before they last changed
+            before = list(built.pins) if not same else None if built.before is None else list(built.before)
+            await self._in_database(_move_all, self._database, name, new, before)
             moved.extend(its)
             if built.shared and (state.surplus or state.surplus_stays):
                 # Whatever was left over, or couldn't be taken out: looked at anew
@@ -1109,7 +1113,13 @@ class Libraries:
                 await self._modules.seal(name, like)
             except Refused as error:
                 # It looked at what's there, and won't have modules run with it
-                raise Unusable(str(error)) from None
+                why = str(error)
+                if like is not None and SEAL_REFUSALS[6] in why:
+                    # Where two libraries bring one file and one of them is in another version now, whose is
+                    # there goes by the order they were installed in: the same can work the next time. Where
+                    # one changed another's file after both were there, nothing built since is like it.
+                    why += f". To have all of {like} installed afresh, update it without comparing"
+                raise Unusable(why) from None
         except asyncio.CancelledError:
             # Mycodo stops, and doesn't wait for what's half built to be removed: the service removes what the
             # daemon doesn't name when it next starts

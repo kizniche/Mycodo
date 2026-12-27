@@ -14,6 +14,7 @@ import csv
 import filecmp
 import importlib.metadata
 import os
+import py_compile
 import re
 import shutil
 import site
@@ -246,6 +247,9 @@ def _as_before(old: Path, new: Path) -> None:
     """
     if not old.is_dir():
         return
+    # As they are, also where the folder they're in is reached by a link (/var/lib on another disk): what's
+    # in each is told from what leads out of it by where it really is
+    old, new = old.resolve(), new.resolve()
     listed: dict[str, list[str]] = {}
     for about in sorted(old.glob("*.dist-info")):
         if not (new / about.name).is_dir():
@@ -280,7 +284,9 @@ def _as_before(old: Path, new: Path) -> None:
 
 
 def _take(was: Path, now: Path) -> None:
-    """Have a file with the content it had in the environment before, in a folder that's closed already."""
+    """Have a file with the content it had in the environment before, in a folder that's closed already.
+    Compiled where the installer compiled the others: nobody can write there later, and every start of a
+    module would compile it anew."""
     folder = now.parent
     rights = stat.S_IMODE(os.lstat(now).st_mode)
     os.chmod(folder, 0o755)
@@ -297,6 +303,11 @@ def _take(was: Path, now: Path) -> None:
             try:
                 for stale in compiled.glob(f"{now.stem}.*.pyc"):
                     stale.unlink()
+                with contextlib.suppress(OSError, NotImplementedError):
+                    # Read, not run. One that can't be compiled is left as it is, as by the installer.
+                    written = py_compile.compile(str(now), quiet=2)
+                    if written is not None:
+                        os.chmod(written, 0o444)
             finally:
                 os.chmod(compiled, 0o555)
     finally:

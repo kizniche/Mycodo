@@ -12,11 +12,13 @@ import asyncio
 import contextlib
 import gc
 import os
+import re
 import sys
 import textwrap
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import NamedTuple
 
 import httpx
 import pytest
@@ -24,6 +26,7 @@ import pytest
 from mycodo.daemon.api import create_app as create_api
 from mycodo.daemon.daemon import Daemon
 from mycodo.daemon.runner import RUNNING
+from mycodo.isolation.wire import ModuleFault
 from mycodo.module import ModuleError
 
 from ..helpers import eventually
@@ -58,89 +61,209 @@ CALM, WITH_IT = 2.5, 5.0
 # a Compute Module 4 each was 0.02 later at most. A module's log that was read in one go was 0.2 and more.
 LATER = {"gap": 0.25, "off": 0.25, "answer": 0.1, "loop": 0.1}
 
-# What a bad module does each time it measures
+
+class Bad(NamedTuple):
+    """What a bad module does each time it measures, and what shows that it did. A mistake in one of these (a
+    name that isn't there) would be a module that fails: that harms nobody, and passes everything else in here.
+    """
+
+    does: str
+    # What it wrote last of how far it came, where every module can read it (see ``bad_once_told``). None: its
+    # process ended, and what a process left where everyone writes goes with it. What's there then is nothing,
+    # or what the next process wrote so far.
+    sign: str | None = "began"
+    # What Mycodo says of its device then, in the log. Nothing: the measurement that does it hasn't returned,
+    # and has the time of any measurement.
+    said: str = ""
+    # The values it stored since, at least. 0: none at all. None: any number.
+    stored: int | None = 0
+    # The processes its user has then, at least. None: any number, as one that ended is started again.
+    processes: int | None = 1
+    # What one of them is: T is stopped
+    state: str = ""
+
+
 BAD = {
-    "hangs": "while True: pass",
-    "sleeps": "time.sleep(3600)",
-    "ends": "os._exit(3)",
-    "crashes": "ctypes.string_at(0)",
-    "fills memory": """
+    "hangs": Bad("while True: pass"),
+    "sleeps": Bad("time.sleep(3600)"),
+    "ends": Bad("os._exit(3)", sign=None, said=r"Its process ended by itself \(with 3\)", processes=None),
+    "crashes": Bad(
+        "ctypes.string_at(0)", sign=None, said="Its process was ended by a segmentation fault", processes=None
+    ),
+    "fills memory": Bad(
+        """
         kept = []
-        while True:
-            kept.append(b"x" * (32 * 2**20))
-    """,
-    "floods values": """
+        try:
+            while True:
+                kept.append(b"x" * (32 * 2**20))
+        except MemoryError:
+            held = len(kept)
+            del kept[-1]
+            sign(f"no more after {held * 32} MB")
+            time.sleep(3600)
+        """,
+        sign=r"no more after [1-9]\d* MB",
+    ),
+    "floods values": Bad(
+        """
+        number = 0
         while True:
             self.store({0: 1.0})
-    """,
-    "floods the log": """
+            number += 1
+            if number % 100 == 0:
+                sign(f"stored {number}")
+        """,
+        sign=r"stored \d+",
+        stored=200,
+    ),
+    "floods the log": Bad(
+        """
+        number = 0
         while True:
             self.log.warning("x" * 500)
             print("y" * 500)
-    """,
-    "starts processes without end": """
+            number += 1
+            if number % 100 == 0:
+                sign(f"logged {number}")
+        """,
+        sign=r"logged \d+",
+        said=r"\d+ lines of its log were left out",
+    ),
+    "starts processes without end": Bad(
+        """
+        told = False
         while True:
             try:
                 os.fork()
             except OSError:
-                pass
-    """,
-    "starts processes in sessions of their own": """
+                if not told:
+                    sign("no more processes")
+                    told = True
+        """,
+        sign="no more processes",
+        processes=20,
+    ),
+    "starts processes in sessions of their own": Bad(
+        """
+        started = 0
         for _ in range(300):
             try:
                 subprocess.Popen(["sleep", "600"], start_new_session=True)
             except OSError:
                 break
+            started += 1
+        sign(f"started {started}")
         time.sleep(3600)
-    """,
-    "fills its folder": """
-        with open("big", "ab") as file:
-            while True:
-                file.write(bytes(2**20))
-                file.flush()
-    """,
-    "fills the shared folders": """
+        """,
+        sign=r"started [1-9]\d*",
+        processes=20,
+    ),
+    "fills its folder": Bad(
+        """
+        written = 0
+        try:
+            with open("big", "ab") as file:
+                while True:
+                    file.write(bytes(2**20))
+                    file.flush()
+                    written += 1
+        except OSError as error:
+            sign(f"no more after {written} MB, {error.errno}")
+            raise
+        """,
+        sign=None,
+        said="OSError: .*(File too large|No space left|quota exceeded)",
+        processes=None,
+    ),
+    "fills the shared folders": Bad(
+        """
+        full = []
         for place in ("/tmp", "/var/tmp", "/dev/shm"):
             try:
                 with open(place + "/big", "ab") as file:
                     while True:
                         file.write(bytes(2**20))
                         file.flush()
-            except OSError:
-                pass
+            except OSError as error:
+                full.append(f"{place} {error.errno}")
+                sign(", ".join(full))
         time.sleep(3600)
-    """,
-    "makes files without end": """
-        number = 0
+        """,
+        sign=None,
+        said="in the folders that all modules share .* What it had there is removed",
+        processes=None,
+    ),
+    "makes files without end": Bad(
+        """
+        number, refused = 0, []
         while True:
             number += 1
             for place in (".", "/tmp", "/dev/shm"):
                 try:
                     open(f"{place}/file-{number}", "w").close()
                 except OSError:
-                    pass
-    """,
-    "ends every process it can": """
-        subprocess.run(["pkill", "-9", "python"])
-        subprocess.run(["pkill", "-9", "-f", "mycodo"])
-        os.kill(-1, 9)
-    """,
-    "deletes all it can": """
+                    if place not in refused:
+                        refused.append(place)
+            if number % 200 == 0:
+                sign(f"{number} tried, no more in {refused}")
+        """,
+        sign=None,
+        said="in the folders that all modules share .* What it had there is removed",
+        processes=None,
+    ),
+    "ends every process it can": Bad(
+        """
         import shutil
-        for place in ("..", "../..", "/tmp", "/var/tmp", "/dev/shm", "/var/lib", "/etc", "/home", "/opt", "/usr"):
+        sign(f"with {shutil.which('pkill')}")
+        subprocess.run(["pkill", "-9", "python"])
+        sign("there after pkill python")
+        subprocess.run(["pkill", "-9", "-f", "mycodo"])
+        sign("there after pkill mycodo")
+        os.kill(-1, 9)
+        sign("there after all")
+        """,
+        sign=None,
+        said="Its process was ended by the system",
+        processes=None,
+    ),
+    "deletes all it can": Bad(
+        """
+        import shutil
+        # Its own folder first: the one above it can't be listed, so nothing in it is reached from there
+        for place in (".", "..", "../..", "/tmp", "/var/tmp", "/dev/shm"):
             shutil.rmtree(place, ignore_errors=True)
-    """,
-    "stops itself": "os.kill(os.getpid(), signal.SIGSTOP)",
-    "closes all it has open": "os.closerange(0, 4096)",
+        sign(f"left {os.listdir('.')}, now the system")
+        for place in ("/var/lib", "/etc", "/home", "/opt", "/usr"):
+            shutil.rmtree(place, ignore_errors=True)
+        sign(f"left {os.listdir('.')}, and the system is through")
+        """,
+        sign=r"left \[\].*",
+        stored=None,
+    ),
+    "stops itself": Bad("os.kill(os.getpid(), signal.SIGSTOP)", state="T"),
+    "closes all it has open": Bad(
+        "os.closerange(0, 4096)", sign=None, said="Its process ended by itself", processes=None
+    ),
 }
+
+# In 64 bytes that are there from the start, so that it can be written where nothing more can be
+SIGN = """
+def sign(what, path=f"/tmp/sign-{os.getuid()}"):
+    file = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        os.fchmod(file, 0o644)
+        os.pwrite(file, str(what).encode()[:64].ljust(64), 0)
+    finally:
+        os.close(file)
+"""
 
 
 def bad_once_told(does):
     """Measures as it should until its folder has a file ``go``, and does harm at each measurement from then
-    on: also in each process that's started for it after one ended."""
-    return "said = {0: 212.0, 1: 55.0}\nif os.path.exists('go'):\n" + textwrap.indent(
-        textwrap.dedent(does).strip(), "    "
-    )
+    on: also in each process that's started for it after one ended. It writes that it began, and then what
+    it came to, where every module can read it."""
+    harm = SIGN + "sign('began')\n" + textwrap.dedent(does).strip()
+    return "said = {0: 212.0, 1: 55.0}\nif os.path.exists('go'):\n" + textwrap.indent(harm, "    ")
 
 
 def processes_of(user):
@@ -264,23 +387,50 @@ async def running(database, registry, store, write_module):
         assert time.monotonic() - began < 15
 
 
-@pytest.mark.parametrize("does", list(BAD.values()), ids=[name.replace(" ", "-") for name in BAD])
-async def test_what_a_bad_module_does_to_the_others(running, does, record_property):
+@pytest.mark.parametrize("bad_one", list(BAD.values()), ids=[name.replace(" ", "-") for name in BAD])
+async def test_what_a_bad_module_does_to_the_others(running, bad_one, record_property, caplog):
     daemon, bystander = running.daemon, running.bystander
     mine = os.getuid()
     theirs = int(await do(daemon, bystander, "open('kept', 'w').write('x'); said = os.getuid()"))
     their_process = await do(daemon, bystander, "open(f'/tmp/of-{os.getuid()}', 'w').write('x'); said = os.getpid()")
-    bad = await running.add("input", "tried", period=0.2, measure=bad_once_told(does))
+    bad = await running.add("input", "tried", period=0.2, measure=bad_once_told(bad_one.does))
     user = int(await do(daemon, bad, "said = os.getuid()"))
     # Nobody's but its own: else what it does next would be done to the tests
     assert FIRST_ID <= user < FIRST_ID + 5000 and user not in (mine, theirs) and theirs != mine
 
     calm = await running.watch(CALM)
     await do(daemon, bad, "open('go', 'w').close(); open('/dev/shm/left', 'w').write('x'); said = 1")
+    caplog.clear()
+    told = datetime.now(UTC)
     with_it = await running.watch(WITH_IT)
     record_property("collecting", f"{calm['collecting']:.3f} without, {with_it['collecting']:.3f} with")
     for what in LATER:
         record_property(what, f"{calm[what]:.3f} without, {with_it[what]:.3f} with")
+    # It did what it's here for, as the bystander reads it and as Mycodo says of the device
+    states = []
+    for pid in processes_of(user):
+        with contextlib.suppress(OSError):
+            states.append(Path(f"/proc/{pid}/stat").read_text().rsplit(") ", 1)[1][0])
+    try:
+        signed = await do(daemon, bystander, f"said = open('/tmp/sign-{user}').read().strip()")
+    except ModuleFault as error:
+        assert "FileNotFoundError" in str(error)
+        signed = None
+    status = daemon.status_of(bad.id)
+    stored = sum(at >= told for at in running.store._series.get(bad.measurements[0].id, {}))
+    record_property(
+        "did",
+        f"wrote {signed!r}, {len(states)} processes ({''.join(sorted(set(states)))}), {stored} values, "
+        f"{status.state} after {status.errors} errors: {status.message[:120]}",
+    )
+    if bad_one.sign is not None:
+        assert signed is not None and re.fullmatch(bad_one.sign, signed), signed
+    if bad_one.said:
+        assert re.search(bad_one.said, caplog.text), caplog.text[-2000:]
+    else:
+        assert (status.state, status.errors) == (RUNNING, 0), status
+    assert stored >= (bad_one.stored or 0) and (stored == 0 or bad_one.stored != 0), stored
+    assert len(states) >= (bad_one.processes or 0) and bad_one.state in "".join(states), states
     for what, most in LATER.items():
         assert with_it[what] <= calm[what] + most, (what, calm, with_it)
 

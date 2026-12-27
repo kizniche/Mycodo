@@ -16,9 +16,12 @@ def begin(tmp_path):
     """Starts the service. With the user IDs that are taken already, and the program that installs libraries."""
     started = []
 
-    def begin(*taken, first=70000, uv=None, **watch):
+    def begin(*taken, first=70000, uv=None, folder=None, **watch):
+        """
+        :param folder: what the service is told its folder is, when that's another way to ``tmp_path``
+        """
         ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
-        words = [sys.executable, "-m", "tests.isolation.hosting", str(theirs.fileno()), str(tmp_path)]
+        words = [sys.executable, "-m", "tests.isolation.hosting", str(theirs.fileno()), str(folder or tmp_path)]
         everyone = shared(tmp_path)
         everyone.mkdir(exist_ok=True)
         environment = {

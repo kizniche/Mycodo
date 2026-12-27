@@ -4,6 +4,7 @@ Most of these use a stand-in for uv, as they're about the service. The ones at t
 libraries that are made here, so no network is needed.
 """
 
+import importlib.util
 import json
 import os
 import shutil
@@ -359,9 +360,12 @@ def test_what_another_environment_has_of_a_library_is_what_the_new_one_has(servi
         (second / "__pycache__" / name).write_bytes(b"compiled")
     service.do("seal", environment="shared-7", like="shared-6")
     assert (second / "twins.py").read_text() == "FROM = 'twin-a', '1.0'\n"
-    assert sorted(one.name for one in (second / "__pycache__").iterdir()) == ["three.cpython-311.pyc"]
+    # Compiled anew, where the others are: nobody can write there later
+    mine = f"twins.{sys.implementation.cache_tag}.pyc"
+    assert {one.name for one in (second / "__pycache__").iterdir()} == {"three.cpython-311.pyc", mine}
+    assert (second / "__pycache__" / mine).read_bytes().startswith(importlib.util.MAGIC_NUMBER)
     found = modes(second)
-    assert found["twins.py"] == 0o444 and found["__pycache__"] == 0o555
+    assert found["twins.py"] == 0o444 and found["__pycache__"] == 0o555 and found[f"__pycache__/{mine}"] == 0o444
     assert modes(second.parent)["site-packages"] == 0o555
     assert not [name for name in found if "as-before" in name]
     # One of them in another version: the file that the other still has is another one, as for any library
@@ -496,6 +500,27 @@ def test_libraries_arent_installed_on_a_disk_thats_nearly_full(begin, standin, t
     assert "so libraries aren't installed now" in why
     # The module that wrote nothing goes on
     assert device.do("said = 1") == "1"
+
+
+@linux
+def test_a_folder_thats_reached_by_a_link_is_compared_all_the_same(begin, standin, tmp_path, tmp_path_factory):
+    # /var/lib on another disk, say: the service's folder is a link to where it is
+    link = tmp_path_factory.mktemp("links") / "state"
+    link.symlink_to(tmp_path, target_is_directory=True)
+    service = begin(uv=standin, folder=link)
+    built(service, "shared-1", "one==1.5")
+    said = service.do("build", environment="shared-2").ask(do="build", pins=["one==1.5", "overwrites==1.0"])
+    assert said["built"] is True
+    with pytest.raises(RuntimeError, match="isn't what it was"):
+        service.do("seal", environment="shared-2", like="shared-1")
+    # And a file that two libraries bring is taken from the one before
+    built(service, "shared-4", "twin-a==1.0", "twin-b==1.0")
+    pins = ["twin-a==1.0", "twin-b==1.0"]
+    assert service.do("build", environment="shared-5").ask(do="build", pins=pins)["built"] is True
+    file = libraries.site_packages(where(tmp_path, "shared-5")) / "twins.py"
+    assert file.read_text() == "FROM = 'twin-b', '1.0'\n"
+    service.do("seal", environment="shared-5", like="shared-4")
+    assert file.read_text() == "FROM = 'twin-a', '1.0'\n"
 
 
 # With uv itself
