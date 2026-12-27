@@ -1,0 +1,689 @@
+"""Running one Function: calling its run() on time, or when something it uses changes.
+
+What it wants of outputs is kept as its requests (sharing.py), not in the Function. So when it fails,
+is deactivated or started again, it's the daemon that says what becomes of them:
+
+- One failed run is tried again, and its requests stay. At the second in a row, or a run that doesn't
+  return in its time, they end. What it keeps off stays off. From then on, what a run asks for counts
+  once that run has worked: one that always asks and then fails doesn't switch over and over.
+- Started again with other settings, they stay for its first run, a minute at most.
+- Deactivated, they end at once, and what still runs of it can't switch anything.
+"""
+
+import asyncio
+import concurrent.futures
+import contextlib
+import math
+from collections import deque
+from collections.abc import Callable, Coroutine, Mapping
+from datetime import UTC, datetime
+from typing import Any, TypeVar
+
+from mycodo.daemon.clock import Clock
+from mycodo.daemon.context import DeviceContext
+from mycodo.daemon.outputs import OFF, ON, check_duration
+from mycodo.daemon.runner import SETUP_TIMEOUT, STOP_TIMEOUT, Runner, Status, TookTooLong
+from mycodo.daemon.sharing import Sharing
+from mycodo.measurements import Point
+from mycodo.module import Answer, Change, Function, ModuleError
+from mycodo.registry import InvalidOptions, LoadedModule
+from mycodo.registry import options as option_tools
+from mycodo.services import DeviceInfo
+
+T = TypeVar("T")
+
+# Seconds one run may take
+RUN_TIMEOUT = 60.0
+# Seconds a run waits for an output to be switched, before it's told that it isn't yet
+ANSWER_TIMEOUT = 10.0
+# Seconds the requests of a Function that's started again stay, for it to say what it wants now
+CARRY_ON_FOR = 60.0
+# The most seconds until a run that failed is tried again
+TRY_AGAIN_MOST = 60.0
+# How many changes can wait for a Function, and how many are given to one run
+CHANGES_MOST, CHANGES_AT_ONCE = 1000, 100
+# A switch isn't left out until this many wait: only behind a run that never returns
+SWITCHES_MOST = 10 * CHANGES_MOST
+# Runs that changes set off: over this many in some seconds, a switched channel counting as ten values, a
+# Function is run once a second, until it's fewer than half. Two rules can set each other off for ever.
+OFTEN, OFTEN_SECONDS, SLOWED_TO = 100, 10.0, 1.0
+WEIGHTS = {"channel": 10, "measurement": 1}
+CLOCK_TEXT = "Waiting for the right time: the clock isn't set yet"
+SLOWED_TEXT = (
+    "What it uses changes very often, so it's run once a second for now. Maybe another Function reacts to this one"
+)
+LATE_TEXT = "The run took too long: it can't switch anything until the next one"
+LEFT_OUT_TEXT = "It can't keep up with what it uses: the oldest changes that waited were left out"
+FAILED_TEXT = "It failed before, so this counts once the run is over and has worked"
+
+
+class FunctionOutputs:
+    """``self.outputs`` in a Function: its requests, made from its thread and kept in the daemon."""
+
+    def __init__(
+        self,
+        device: DeviceInfo,
+        sharing: Sharing,
+        switch: Callable[..., Coroutine[Any, Any, Any]],
+        state: Callable[[str], str | float | None],
+        loop: asyncio.AbstractEventLoop,
+    ) -> None:
+        """
+        :param switch: the daemon's coroutine that sets a channel once, for an amount
+        :param state: what a channel is at, by its ID
+        """
+        self._id, self.name = device.id, device.name
+        self._sharing, self._switch, self._state, self._loop = sharing, switch, state, loop
+        # Why nothing is switched for it any more: it was stopped, or its run took too long
+        self.closed = self.late = ""
+        # The channels it controls, whether or not they can be controlled now, and whether it has said
+        # what it wants of each: missing while it doesn't control it
+        self.controlled: tuple[str, ...] = ()
+        self._controls: dict[str, bool] = {}
+        # What it asked for and keeps off since it was started
+        self.asked: set[str] = set()
+        self.kept_off: set[str] = set()
+        # Its requests ended as it failed: until a run has worked, what's asked for is noted here
+        self.failing = False
+        self._noted: list[tuple[str, str | None, float | None, float | None]] = []
+        # What a run switched, for the line in the device's log
+        self.done: list[str] = []
+
+    # From the Function's thread
+
+    def set(
+        self, channel: Any, state: str | None = None, amount: float | None = None, duration: float | None = None
+    ) -> Answer:
+        return self._wait_for(self._set(_channel_id(channel), state, amount, duration))
+
+    def off(self, channel: Any) -> Answer:
+        return self.set(channel, OFF)
+
+    def release(self, channel: Any) -> None:
+        self._wait_for(self._release(_channel_id(channel)))
+
+    def keep_off(self, channel: Any, why: str) -> Answer:
+        return self._wait_for(self._keep_off(_channel_id(channel), str(why)))
+
+    def free(self, channel: Any) -> None:
+        self._wait_for(self._free(_channel_id(channel)))
+
+    def state(self, channel: Any) -> str | float | None:
+        return self._state(_channel_id(channel))
+
+    def _wait_for(self, asked: Coroutine[Any, Any, T]) -> T:
+        try:
+            waiting = asyncio.run_coroutine_threadsafe(asked, self._loop)
+        except RuntimeError:
+            asked.close()
+            raise ModuleError("Mycodo is stopping") from None
+        try:
+            return waiting.result()
+        except concurrent.futures.CancelledError:
+            raise ModuleError("Mycodo is stopping") from None
+
+    # On the loop
+
+    def _may(self) -> None:
+        """Raises ModuleError when nothing is switched for it any more."""
+        if self.closed or self.late:
+            raise ModuleError(self.closed or self.late)
+
+    def _shared(self, channel_id: str) -> tuple[str, str]:
+        try:
+            return self._sharing.type_of(channel_id)
+        except LookupError as error:
+            raise ModuleError(str(error)) from None
+
+    async def _set(self, channel_id: str, state: str | None, amount: float | None, duration: float | None) -> Answer:
+        self._may()
+        if duration is not None:
+            check_duration(duration)
+        shared = self._sharing.is_shared(channel_id)
+        if shared:
+            _wanted(*self._shared(channel_id), state, amount)
+        if self.failing:
+            if shared:
+                self._forget_noted(channel_id)
+            self._noted.append((channel_id, state, amount, duration))
+            return Answer("waiting", FAILED_TEXT)
+        if not shared:
+            return await self._give(channel_id, state, amount, duration)
+        self._ask(channel_id, state, amount, duration)
+        return await self._answer(channel_id)
+
+    def _ask(self, channel_id: str, state: str | None, amount: float | None, duration: float | None) -> None:
+        kind, label = self._shared(channel_id)
+        on, wanted = _wanted(kind, label, state, amount)
+        if not self.failing:
+            self._take_control(channel_id)
+        before = self._sharing.asked(channel_id, self._id)
+        self._sharing.ask(channel_id, self._id, self.name, on, wanted, duration)
+        self.asked.add(channel_id)
+        if on != before and (on or before is not None):
+            self.done.append(f"{label} {ON if on else OFF}")
+
+    def _forget_noted(self, channel_id: str) -> None:
+        """Of what's noted for a channel, only the last counts."""
+        self._noted = [one for one in self._noted if one[0] != channel_id]
+
+    async def _give(self, channel_id: str, state: str | None, amount: float | None, duration: float | None) -> Answer:
+        """An amount isn't a request: it's given once, or refused."""
+        try:
+            channel = await self._switch(
+                channel_id, state=state, amount=amount, duration=duration, by=f"the function {self.name}"
+            )
+        except (LookupError, ModuleError) as error:
+            return Answer("failed", str(error))
+        self.done.append(f"{channel.label} {state if amount is None else f'{amount:g}'}")
+        return Answer("done")
+
+    async def _answer(self, channel_id: str, keep_off: bool = False) -> Answer:
+        try:
+            async with asyncio.timeout(ANSWER_TIMEOUT):
+                done, why = await self._sharing.answer(channel_id, self._id, keep_off)
+        except TimeoutError:
+            return Answer("waiting", "The Output hasn't answered yet")
+        return Answer("failed" if done is None else "done" if done else "waiting", why)
+
+    async def _release(self, channel_id: str) -> None:
+        self._may()
+        _, label = self._shared(channel_id)
+        self._forget_noted(channel_id)
+        if self._sharing.asked(channel_id, self._id):
+            self.done.append(f"{label} not asked for any more")
+        self._sharing.withdraw(channel_id, self._id)
+
+    async def _keep_off(self, channel_id: str, why: str) -> Answer:
+        self._may()
+        _, label = self._shared(channel_id)
+        self._sharing.keep_off(channel_id, self._id, self.name, why)
+        if channel_id not in self.kept_off:
+            self.done.append(f"{label} kept off ({why})")
+        self.kept_off.add(channel_id)
+        return await self._answer(channel_id, keep_off=True)
+
+    async def _free(self, channel_id: str) -> None:
+        self._may()
+        _, label = self._shared(channel_id)
+        if channel_id in self.kept_off:
+            self.done.append(f"{label} not kept off any more")
+        self.kept_off.discard(channel_id)
+        self._sharing.free(channel_id, self._id)
+
+    # For its runner
+
+    def forget(self) -> None:
+        """What was noted in a run or a command that didn't work doesn't count."""
+        self._noted.clear()
+
+    async def count(self) -> None:
+        """What was noted counts now: the run or the command has worked. Requests first, at once: a channel
+        doesn't go off while an amount is given."""
+        noted, self._noted = self._noted, []
+        for one in noted:
+            if self._sharing.is_shared(one[0]):
+                self._ask(*one)
+        for channel_id, state, amount, duration in noted:
+            if self.closed:
+                return
+            if self._sharing.is_shared(channel_id):
+                continue
+            answer = await self._give(channel_id, state, amount, duration)
+            if not answer.done:
+                self.done.append(f"{amount:g} not given: {answer.why}" if amount is not None else answer.why)
+
+    def begin(self, controlled: list[str]) -> None:
+        """It's about to run, maybe again with other settings: it controls these channels, and can't
+        know yet what it wants. What it asked for before stays for its first run."""
+        self.controlled = tuple(controlled)
+        self._sharing.controls_only(self._id, self.controlled)
+        self.control(knows=False)
+
+    def control(self, knows: bool) -> None:
+        """Say that it controls its channels, and whether it knows what it wants of them."""
+        for channel_id in self.controlled:
+            if self._controls.get(channel_id) is knows or not self._sharing.is_shared(channel_id):
+                continue
+            self._controls[channel_id] = knows
+            self._sharing.control(channel_id, self._id, self.name, knows)
+
+    def _take_control(self, channel_id: str) -> None:
+        """One that had failed asks for a channel again, before the run that does is over."""
+        if channel_id in self.controlled and channel_id not in self._controls:
+            self._controls[channel_id] = True
+            self._sharing.control(channel_id, self._id, self.name, True)
+
+    def settle(self) -> None:
+        """Its first run that knows what it wants is over: what it asked for before, and not now, ends."""
+        self._sharing.settle(self._id, self.asked, self.kept_off)
+
+    def leave(self, failed: bool) -> None:
+        """All it asks for ends."""
+        self._controls.clear()
+        self.asked.clear()
+        self.failing = failed
+        if not failed:
+            self.kept_off.clear()
+        self._sharing.leave(self._id, failed)
+
+    def rename(self, name: str) -> None:
+        if name != self.name:
+            self.name = name
+            self._sharing.rename(self._id, name)
+
+
+class FunctionRunner(Runner):
+    """A Function: its run() is called every period, at a time it asked for, and at changes."""
+
+    _context: DeviceContext
+
+    def __init__(
+        self,
+        module: LoadedModule,
+        context: DeviceContext,
+        outputs: FunctionOutputs,
+        clock: Clock,
+        on_change: Callable[[str, Status], None] | None = None,
+        run_timeout: float | None = None,
+        setup_timeout: float = SETUP_TIMEOUT,
+        stop_timeout: float = STOP_TIMEOUT,
+    ) -> None:
+        super().__init__(module, context, on_change, setup_timeout, stop_timeout)
+        self._outputs, self._clock = outputs, clock
+        self._run_timeout = run_timeout if run_timeout is not None else RUN_TIMEOUT
+        self._by_changes = bool(module.declaration.get("on_change", False))
+        self._takes_changes = module.cls.changed is not Function.changed  # type: ignore[attr-defined]
+        self._clock_option = module.declaration.get("clock")
+        # What it's run for: a period, a time it asked for, or changes that wait
+        self._due: float | None = None
+        self._at_once = False
+        self._again: float | datetime | None = None
+        self._changes: deque[Change] = deque()
+        self._changed = False
+        self._wake = asyncio.Event()
+        # Not before then, whatever changes: after a failure, or when it's slowed down
+        self._earliest = 0.0
+        self._arrived: deque[tuple[float, int]] = deque()
+        self._slowed = self._left_out = False
+        self._failures = 0
+        self._settled = False
+        # Settings to take up before the next run
+        self._new: DeviceInfo | None = None
+        self._measurements: frozenset[str] = frozenset()
+        self._channels: dict[str, str | float | None] = {}
+        self._watch()
+
+    # What it uses
+
+    def _watch(self) -> None:
+        """What it's run at a change of: the measurements and channels in its options. Not its own, nor
+        the channels it controls."""
+        if not self._by_changes:
+            return
+        used = option_tools.references(self._module.options, self.device.options)
+        own = {measurement.id for measurement in self.device.measurements}
+        controlled = set(option_tools.controlled(self._module.options, self.device.options))
+        self._measurements = frozenset(one.id for one in used if one.target == "measurement") - own
+        channels = {one.id for one in used if one.target == "channel"} - controlled
+        self._channels = {one: self._channels.get(one, self._outputs.state(one)) for one in channels}
+
+    def measured(self, points: list[Point], known: Callable[[Point], bool] = lambda point: True) -> None:
+        """Measurements have new values.
+
+        :param known: False for a point that says that its measurement isn't known from then
+        """
+        for point in points:
+            if point.measurement_id in self._measurements:
+                value = point.value if known(point) else None
+                self._came(Change("measurement", point.measurement_id, value, point.time))
+
+    def switched(self, channel_id: str, value: str | float | None) -> None:
+        """A channel was told about: it's only a change when it's at something else."""
+        if channel_id in self._channels and self._channels[channel_id] != value:
+            self._channels[channel_id] = value
+            self._came(Change("channel", channel_id, value, datetime.now(UTC)))
+
+    def _came(self, change: Change) -> None:
+        if self._stopped:
+            return
+        self._changed = True
+        self._arrived.append((self._forget_arrived(), WEIGHTS[change.kind]))
+        if self._takes_changes:
+            if len(self._changes) >= CHANGES_MOST:
+                self._leave_one_out()
+            if self._needs_the_clock():
+                # Not all that happened until then, which can be hours: what each is at last
+                self._changes = deque(one for one in self._changes if (one.kind, one.id) != (change.kind, change.id))
+            self._changes.append(change)
+        self._wake.set()
+
+    def _leave_one_out(self) -> None:
+        """The oldest value, and not a switch while there's memory for it."""
+        oldest = next((index for index, one in enumerate(self._changes) if one.kind == "measurement"), None)
+        if oldest is None:
+            if len(self._changes) < SWITCHES_MOST:
+                return
+            oldest = 0
+        del self._changes[oldest]
+        if not self._left_out:
+            self._left_out = True
+            self._context.log.warning("%s", LEFT_OUT_TEXT)
+
+    def _forget_arrived(self) -> float:
+        """Count only the changes of the last seconds. Returns the time now, by the loop's clock."""
+        now = asyncio.get_running_loop().time()
+        while self._arrived and self._arrived[0][0] <= now - OFTEN_SECONDS:
+            self._arrived.popleft()
+        return now
+
+    def _often(self) -> bool:
+        """Whether changes came too often lately to run it at each."""
+        self._forget_arrived()
+        weight = sum(weight for _, weight in self._arrived)
+        slowed = weight > OFTEN or (self._slowed and weight >= OFTEN / 2)
+        if slowed != self._slowed:
+            self._slowed = slowed
+            if slowed:
+                self._context.log.warning("%s", SLOWED_TEXT)
+            self._say()
+        return slowed
+
+    # Its settings and the clock
+
+    def same_work(self, device: DeviceInfo) -> bool:
+        """Whether a device has the settings this one runs with, but for a name, the times it's run at,
+        and options that are taken up as it runs."""
+        mine = self._new or self.device
+        live = {option["id"] for option in self._module.options if option.get("live")}
+
+        def fixed(one: DeviceInfo) -> dict[str, Any]:
+            return {key: value for key, value in one.options.items() if key not in live}
+
+        same = ("kind", "module", "channels", "measurements", "options_valid")
+        if any(getattr(mine, name) != getattr(device, name) for name in same) or fixed(mine) != fixed(device):
+            return False
+        try:
+            self._module.validate(device.options)
+        except InvalidOptions:
+            # Started again, that's said of it
+            return False
+        return True
+
+    def refresh(self, device: DeviceInfo) -> None:
+        """Take up its name, when it runs, and its live options, before the next run. That's now."""
+        self._new = device
+        self._at_once = True
+        self._wake.set()
+
+    def _take_up(self) -> None:
+        device, self._new = self._new, None
+        if device is None:
+            return
+        self._context.options = self._module.validate(device.options)
+        self._context.renamed(device)
+        if device.period != self.device.period:
+            # From now on, not from when it would have been run next
+            self._due = asyncio.get_running_loop().time()
+        self.device = device
+        self._outputs.rename(device.name)
+        self._watch()
+
+    @property
+    def by_the_clock(self) -> bool:
+        """Whether it goes by the time of day."""
+        return self._clock_option is not None
+
+    def clock_was_set(self) -> None:
+        """The clock is right now, or jumped: what goes by the time of day is worked out again."""
+        if self.by_the_clock:
+            self._at_once = True
+        # One that asked for a time waits for as long as it is now
+        self._wake.set()
+
+    def _needs_the_clock(self) -> bool:
+        if self._clock_option is None or self._clock.right:
+            return False
+        return bool((self._new or self.device).options.get(self._clock_option, True))
+
+    # Running it
+
+    def start(self) -> None:
+        """Run it, now and then on, in the background. Returns at once."""
+        if self._task is None and not self._stopped:
+            self._due = asyncio.get_running_loop().time() + (self.device.start_offset or 0.0)
+            self._outputs.begin(option_tools.controlled(self._module.options, self.device.options))
+            self._task = asyncio.create_task(self._run(), name=f"device-{self.device.id}")
+
+    def close(self, ended: bool) -> None:
+        """It's about to be stopped: what still runs of it can't switch anything from now.
+
+        :param ended: it was deactivated or deleted, so its requests end, and what it was in the middle of
+        """
+        self._outputs.closed = f"{self.device.name} was stopped: it can't switch anything any more"
+        if ended:
+            self._context.run_state.ended = True
+            self._outputs.leave(failed=False)
+
+    async def stop(self) -> bool:
+        self.close(ended=False)
+        return await super().stop()
+
+    async def _in_its_turn(self, name: str, values: Mapping[str, Any]) -> Any:
+        self._outputs.late = ""
+        self._outputs.forget()
+        try:
+            said = await super()._in_its_turn(name, values)
+            await self._outputs.count()
+            return said
+        except TookTooLong:
+            self._outputs.late = LATE_TEXT
+            self._outputs.leave(failed=True)
+            raise
+        finally:
+            # What it said, asked for and switched
+            self._ask_again()
+            self._say()
+            self._log_what_it_did()
+            self._wake.set()
+
+    def _ask_again(self) -> None:
+        """Take up the time it asked to be run again at."""
+        again, self._context.again = self._context.again, None
+        if again is not None:
+            now = asyncio.get_running_loop().time()
+            self._again = again if isinstance(again, datetime) else now + again
+
+    async def _run(self) -> None:
+        while not self._stopped:
+            if self._needs_the_clock():
+                await self._wait_for_the_clock()
+                continue
+            if self.stuck:
+                # Its last run took too long and goes on: nothing else of it is called until it returns
+                assert self._thread is not None
+                await asyncio.wait({self._thread})
+                continue
+            await self._until_its_time()
+            if self._needs_the_clock():
+                continue
+            async with self._lock:
+                if self._stopped:
+                    return
+                if self.stuck:
+                    continue
+                await self._go()
+
+    async def _wait_for_the_clock(self) -> None:
+        self._wake.clear()
+        self._take_up()
+        self._context.waits = CLOCK_TEXT
+        self._outputs.control(knows=False)
+        self._running()
+        self._say()
+        await self._wake.wait()
+        self._at_once = True
+
+    async def _until_its_time(self) -> None:
+        loop = asyncio.get_running_loop()
+        while True:
+            self._wake.clear()
+            often = self._often()
+            if self._needs_the_clock():
+                return
+            at = self._next()
+            if at is not None and at <= loop.time():
+                return
+            if often:
+                # Looked at again whether it's still so, also when nothing changes any more
+                at = min(at, loop.time() + SLOWED_TO) if at is not None else loop.time() + SLOWED_TO
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout_at(at):
+                    await self._wake.wait()
+
+    def _next(self) -> float | None:
+        """When it's run next, by the loop's clock. None: when something changes."""
+        now = asyncio.get_running_loop().time()
+        if self._at_once:
+            return now
+        times = [] if self._due is None else [self._due]
+        if isinstance(self._again, datetime):
+            times.append(now + (self._again - datetime.now(UTC)).total_seconds())
+        elif self._again is not None:
+            times.append(self._again)
+        if self._changed:
+            times.append(max(self._earliest, now))
+        return min(times, default=None)
+
+    async def _go(self) -> None:
+        """One run, with the changes that wait."""
+        self._at_once = False
+        self._take_up()
+        loop, context = asyncio.get_running_loop(), self._context
+        began = loop.time()
+        given: deque[Change] = deque()
+        while self._changes and len(given) < CHANGES_AT_ONCE:
+            given.append(self._changes.popleft())
+        self._changed = bool(self._changes)
+        if self._slowed:
+            self._earliest = began + SLOWED_TO
+        self._again = context.again = None
+        context.waits = self._outputs.late = ""
+        self._outputs.forget()
+
+        def run(instance: Function) -> None:
+            while given and not context.stopping:
+                instance.changed(given.popleft())
+            if not context.stopping:
+                instance.run()
+
+        try:
+            instance = await self._set_up()
+            if self._stopped:
+                return
+            await self._call(run, self._run_timeout, instance)
+        except TookTooLong as error:
+            self._outputs.late = LATE_TEXT
+            self._try_again(error, began, at_once=True)
+        except Exception as error:
+            # What it hadn't come to yet. The one that failed isn't given to it again.
+            self._changes.extendleft(reversed(given))
+            self._changed = self._changed or bool(given)
+            self._try_again(error, began)
+        else:
+            await self._worked(began)
+        self._log_what_it_did()
+
+    async def _worked(self, began: float) -> None:
+        self._failures = 0
+        self._outputs.failing = False
+        self.status.last_run_at = datetime.now(UTC)
+        self._ask_again()
+        self._next_period(began)
+        self._outputs.control(knows=not self._context.waits)
+        await self._outputs.count()
+        if not self._context.waits and not self._settled:
+            self._settled = True
+            self._outputs.settle()
+        if not self._changes:
+            self._left_out = False
+        self._running()
+        self._say()
+
+    def _next_period(self, began: float) -> None:
+        period = self.device.period
+        if period is None:
+            self._due = None
+            return
+        if self._due is None:
+            self._due = began + period
+        if self._due > began:
+            # Run for something else, before its time
+            return
+        now = asyncio.get_running_loop().time()
+        # On the clock, not after the run. Periods missed while a run took long are skipped.
+        self._due += period
+        if self._due < now:
+            self._due += period * ((now - self._due) // period + 1)
+
+    def _try_again(self, error: Exception, began: float, at_once: bool = False) -> None:
+        """A run failed. Its requests stay for one, and end at the second in a row.
+
+        :param at_once: they end now: it isn't known what the run that's still going on would do
+        """
+        self._failures += 1
+        self._failed(error)
+        if at_once or self._failures == 2:
+            self._outputs.leave(failed=True)
+            self._context.log.warning("What it asked for has ended, until it works again. What it keeps off stays off")
+        elif self._failures > 2:
+            # One that asks before it fails: that doesn't last either
+            self._outputs.leave(failed=True)
+        now = asyncio.get_running_loop().time()
+        self._due = now + min(self.device.period or TRY_AGAIN_MOST, TRY_AGAIN_MOST)
+        # Something that changes runs it sooner, and not over and over
+        self._earliest = now + SLOWED_TO
+        self._say()
+
+    # What's said of it
+
+    def _say(self) -> None:
+        """Tell the pages what it's doing, when that's something else now."""
+        status, context = self.status, self._context
+        note = SLOWED_TEXT if self._slowed else LEFT_OUT_TEXT if self._left_out else ""
+        clock = context.waits == CLOCK_TEXT
+        said = (context.shown, context.waits, note, clock)
+        if said != (status.doing, status.waiting, status.note, status.waits_for_clock):
+            status.doing, status.waiting, status.note, status.waits_for_clock = said
+            if self._on_change is not None and not self._stopped:
+                self._on_change(self.device.id, status)
+
+    def _log_what_it_did(self) -> None:
+        did, self._outputs.done = self._outputs.done, []
+        if did:
+            why = f" ({self._context.shown})" if self._context.shown else ""
+            self._context.log.info("%s%s", ", ".join(did), why)
+
+
+def _channel_id(channel: Any) -> str:
+    """The ID in an option of type channel, or the ID itself."""
+    if channel is None:
+        raise ModuleError("No channel is chosen")
+    return str(getattr(channel, "channel", channel))
+
+
+def _wanted(kind: str, label: str, state: str | None, amount: float | None) -> tuple[bool, float | None]:
+    """Whether what's asked for is on, and its duty cycle. "On" alone is the last one it had."""
+    if state not in (None, ON, OFF):
+        raise ModuleError('A channel is set "on" or "off"')
+    if amount is None:
+        if state is None:
+            raise ModuleError('A channel is set "on" or "off"' + (", or to a duty cycle" if kind == "pwm" else ""))
+        return state == ON, None
+    if kind != "pwm":
+        raise ModuleError(f"{label} is on or off, and takes no amount")
+    if isinstance(amount, bool) or not isinstance(amount, int | float) or not math.isfinite(amount):
+        raise ModuleError("A duty cycle is a number")
+    if not 0 <= amount <= 100 or (state == OFF and amount > 0):
+        raise ModuleError("A duty cycle is from 0 to 100, and 0 when it's off")
+    return amount > 0, float(amount) if amount > 0 else None

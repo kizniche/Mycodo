@@ -5,7 +5,9 @@ Mycodo 9.0. There is no downgrade: Mycodo copies the database before an upgrade 
 rollback restores the copy.
 """
 
+import contextlib
 import re
+import sqlite3
 from pathlib import Path
 
 from alembic import command
@@ -65,6 +67,30 @@ def _set_foreign_keys(connection: Connection, on: bool) -> None:
     cursor = dbapi_connection.cursor()
     cursor.execute(f"PRAGMA foreign_keys = {'ON' if on else 'OFF'}")
     cursor.close()
+
+
+def copy_to(database: Database, copy: Path) -> None:
+    """Copy the database, with what's still in its write-ahead log, to a file that isn't there yet.
+
+    The file has its name once it's whole: a copy that was cut off isn't taken for one.
+    """
+    if copy.exists():
+        raise MigrationError(f"{copy} is there already, and isn't written over")
+    unfinished = copy.with_name(copy.name + ".unfinished")
+    unfinished.unlink(missing_ok=True)
+    # It has everything the database has, passwords too: nobody reads it who can't read that
+    try:
+        unfinished.touch(mode=0o600)
+        with (
+            contextlib.closing(sqlite3.connect(database.path)) as source,
+            contextlib.closing(sqlite3.connect(unfinished)) as target,
+        ):
+            source.backup(target)
+        unfinished.replace(copy)
+    except BaseException:
+        # A full disk, for one: what there is of it would only take up more
+        unfinished.unlink(missing_ok=True)
+        raise
 
 
 def upgrade(database: Database, revision: str = "head") -> None:

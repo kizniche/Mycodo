@@ -2,8 +2,12 @@
 
 import asyncio
 import threading
+import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import select
@@ -122,7 +126,7 @@ async def test_a_time_without_a_time_zone_is_the_modules_error_to_fix(make, writ
     assert writer.pending == 1
 
     # Whatever else goes wrong after a thread's store() has returned is a line in the device's log
-    def refuse(point):
+    def refuse(point, own_time=False):
         raise RuntimeError("the writer is closed")
 
     monkeypatch.setattr(writer, "add", refuse)
@@ -186,13 +190,62 @@ async def test_saved_state_survives_a_restart(make, database):
     assert len(again) == 1 and "calibration" in again
 
 
+async def test_saved_state_is_written_in_the_databases_thread(make, database, caplog):
+    device = make().device
+    held, go = threading.Event(), threading.Event()
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        state = SavedState(database, device.id, worker)
+        # As while another process writes: the thread is busy
+        worker.submit(lambda: (held.set(), go.wait(10)))
+        assert await asyncio.to_thread(held.wait, 10)
+        started = time.monotonic()
+        state["count"] = 1
+        points = [4, 7]
+        state["points"] = points
+        # Not waited for on the loop, and what's changed after it was assigned isn't what's saved
+        assert time.monotonic() - started < 0.5 and state["count"] == 1
+        points.append(9)
+        assert dict(SavedState(database, device.id)) == {}
+        # A module's own thread waits for its write
+        writing = asyncio.create_task(asyncio.to_thread(state.__setitem__, "count", 2))
+        await asyncio.sleep(0.1)
+        assert not writing.done()
+        go.set()
+        await writing
+        assert dict(SavedState(database, device.id)) == {"count": 2, "points": [4, 7]}
+        # What can't be saved is said where it's assigned, wherever that is
+        with pytest.raises(TypeError):
+            state["when"] = datetime.now(UTC)
+        assert "when" not in state
+        # And what goes wrong in the database, in the log on the loop, and to a module's thread
+
+        @contextmanager
+        def full():
+            raise OSError("No space left on device")
+            yield
+
+        state._database = SimpleNamespace(write=full)
+        state["count"] = 3
+        await eventually(lambda: "Its state couldn't be saved: OSError: No space left on device" in caplog.text)
+        with pytest.raises(OSError, match="No space left"):
+            await asyncio.to_thread(state.__setitem__, "count", 4)
+
+
+async def test_nothing_is_saved_for_a_device_that_was_deleted_meanwhile(make, database, devices):
+    device = make().device
+    state = SavedState(database, device.id)
+    devices.delete(device.id)
+    state["count"] = 1
+    assert dict(SavedState(database, device.id)) == {}
+
+
 async def test_other_devices_values_come_from_memory_and_from_the_store(make, store, writer):
     runner, other = make(), make()
     measurement_id = other.device.measurements[1].id
     now = datetime.now(UTC)
     assert runner.context.latest(measurement_id) is None
     for minutes, value in ((30, 50.0), (20, 52.0), (10, 54.0)):
-        writer.add(Point(measurement_id, now - timedelta(minutes=minutes), value))
+        writer.add(Point(measurement_id, now - timedelta(minutes=minutes), value), own_time=True)
     await writer.flush()
     option = registry_option(measurement_id)
     assert runner.context.latest(option) == 54.0
@@ -226,7 +279,7 @@ async def test_sleep_returns_at_once_when_the_device_is_stopping(make):
     started = asyncio.get_running_loop().time()
     await asyncio.to_thread(context.sleep, 30)
     assert context.stopping is True and asyncio.get_running_loop().time() - started < 5
-    with pytest.raises(ModuleError, match="outputs isn't available"):
+    with pytest.raises(ModuleError, match="nothing to switch outputs with"):
         context.outputs.set("x", "on")
 
 

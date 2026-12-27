@@ -6,8 +6,8 @@ output's current state, last values, errors) lives in the daemon.
 Options are JSON: assign a new value to change one (``device.options = {...}``). A change made
 inside the stored dict or list isn't noticed and isn't saved.
 
-The first migration (migrations/versions) creates these tables: until Mycodo 9.0.0 is released,
-change it together with this file. tests/db/test_migration.py checks they match.
+The migrations (migrations/versions) create these tables. A change here needs a new one: the ones
+that are there have made databases already. tests/db/test_migration.py checks they match.
 """
 
 from datetime import datetime
@@ -163,6 +163,30 @@ class Channel(Base):
         primaryjoin="Measurement.channel_id == Channel.id",
         foreign_keys="Measurement.channel_id",
     )
+
+
+class Interlock(Base):
+    """Two output channels that are never on together.
+
+    Each pair is one row, with the lower ID first: it holds for both, whichever it was set on. It
+    goes with either of its channels.
+    """
+
+    __tablename__ = "interlock"
+    __table_args__ = (
+        CheckConstraint("channel_id < other_id", name="each_pair_once"),
+        CheckConstraint("wait >= 0", name="wait_not_negative"),
+        Index(None, "other_id"),
+    )
+
+    channel_id: Mapped[str] = mapped_column(
+        String(ID_LENGTH), ForeignKey("channel.id", ondelete="CASCADE"), primary_key=True
+    )
+    other_id: Mapped[str] = mapped_column(
+        String(ID_LENGTH), ForeignKey("channel.id", ondelete="CASCADE"), primary_key=True
+    )
+    # Seconds one has to be off before the other goes on
+    wait: Mapped[float] = mapped_column(default=0.0)
 
 
 class Measurement(Base):

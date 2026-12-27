@@ -5,11 +5,12 @@ devices' values, the store. It never opens the database or reaches into the daem
 listed here is the whole API, so anything else in Mycodo can change without breaking a module.
 
 A method that takes time can be a plain ``def`` (Mycodo runs it in a thread) or an ``async def``
-(run on the daemon's event loop).
+(run on the daemon's event loop). A Function's methods are all plain ``def``.
 """
 
 import logging
 from collections.abc import Awaitable, Mapping, MutableMapping
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, ClassVar, Protocol
 
@@ -26,15 +27,73 @@ class SetupError(ModuleError):
     """The device can't start, with the reason: ``SetupError("No BME280 at 0x76")``."""
 
 
+@dataclass(frozen=True)
+class Reading:
+    """A measurement's newest value."""
+
+    # In its storage unit
+    value: float
+    time: datetime
+    # Seconds since it arrived, which setting the system's clock doesn't change
+    age: float
+
+
+@dataclass(frozen=True)
+class Change:
+    """A new value of a measurement, or an output channel that was switched."""
+
+    # "measurement" or "channel"
+    kind: str
+    id: str
+    # A measurement's value in its storage unit, or what a channel is at: "on", "off" or a duty cycle.
+    # None from when it isn't known.
+    value: str | float | None
+    time: datetime
+
+    def of(self, option: Any) -> bool:
+        """Whether it's of what's chosen in an option of type ``measurement`` or ``channel``."""
+        return option is not None and self.id == str(getattr(option, self.kind, option))
+
+
+@dataclass(frozen=True)
+class Answer:
+    """What became of something that was asked of an output channel."""
+
+    # "done"; "waiting" for something to be over, and then it's done, if it's still asked for; "failed"
+    state: str
+    # What it waits for, or what went wrong
+    why: str = ""
+
+    @property
+    def done(self) -> bool:
+        return self.state == "done"
+
+
 class Outputs(Protocol):
-    """Switching other devices' output channels. A channel is an option of type ``channel``."""
+    """Switching other devices' output channels. A channel is an option of type ``channel``.
+
+    What a Function sets is its **request**: it counts until the Function asks for something else, or
+    doesn't work any more. Several Functions can want something of one channel: it's on while any of
+    them asks for on. An amount (a volume) isn't a request: it's given once. What an Input sets is
+    switched once too, and it's told with a ModuleError when that isn't done.
+    """
 
     def set(
         self, channel: Any, state: str | None = None, amount: float | None = None, duration: float | None = None
-    ) -> None:
+    ) -> Answer:
         """Turn a channel "on" or "off", or set an amount (a duty cycle, a volume), optionally for some seconds."""
 
-    def off(self, channel: Any) -> None: ...
+    def off(self, channel: Any) -> Answer: ...
+
+    def release(self, channel: Any) -> None:
+        """For a Function: ask for nothing of the channel any more."""
+
+    def keep_off(self, channel: Any, why: str) -> Answer:
+        """For a Function: keep the channel off whoever asks for it (a tank is empty), until ``free()``.
+        It stays so when the Function fails: whether its reason is over isn't known then."""
+
+    def free(self, channel: Any) -> None:
+        """For a Function: the reason to keep the channel off is over."""
 
     def state(self, channel: Any) -> str | float | None:
         """ "on", "off", an amount, or None when it isn't known."""
@@ -70,11 +129,22 @@ class Context(Protocol):
     @property
     def stopping(self) -> bool: ...
 
+    @property
+    def run_state(self) -> MutableMapping[str, Any]: ...
+
     def latest(self, measurement: Any, max_age: timedelta | float | None = None) -> float | None: ...
+
+    def reading(self, measurement: Any, max_age: timedelta | float | None = None) -> Reading | None: ...
 
     def history(
         self, measurement: Any, since: datetime, until: datetime | None = None, every: timedelta | None = None
     ) -> list[tuple[datetime, float]]: ...
+
+    def run_again(self, when: float | datetime) -> None: ...
+
+    def show(self, text: str) -> None: ...
+
+    def waiting(self, why: str) -> None: ...
 
     def store(self, values: Mapping[int, float], time: datetime | None = None) -> None: ...
 
@@ -156,6 +226,10 @@ class Module:
         """
         return self._context.latest(measurement, max_age)
 
+    def reading(self, measurement: Any, max_age: timedelta | float | None = None) -> Reading | None:
+        """As ``latest()``, with the value's time and its age in seconds."""
+        return self._context.reading(measurement, max_age)
+
     def history(
         self, measurement: Any, since: datetime, until: datetime | None = None, every: timedelta | None = None
     ) -> list[tuple[datetime, float]]:
@@ -220,7 +294,13 @@ class Input(Module):
 
 
 class Output(Module):
-    """Switches something. Mycodo does the timing (on for a duration, startup and shutdown states)."""
+    """Switches something. Mycodo does the timing (on for a duration, startup and shutdown states).
+
+    A plain ``def set`` is called for one channel at a time. An ``async def`` one is called for a
+    channel while it's still busy with another, so one that doesn't answer doesn't hold up the
+    rest: only calls for the same channel wait for each other. A ``set`` that fails raises: an off
+    whose time has come is then tried again until it works.
+    """
 
     def set(
         self, channel: int, state: str | None = None, amount: float | None = None, duration: float | None = None
@@ -235,17 +315,43 @@ class Output(Module):
 class Function(Module):
     """Works with other devices: a PID, a Conditional, a Trigger.
 
-    Has ``run()``, called every period, or ``start()`` and ``stop()`` to run on its own.
+    ``run()`` is called every period, at a time it asked for with ``run_again()``, and, when it's
+    declared with ``on_change``, whenever a measurement or a channel in its options has a new value.
+    Its methods are plain ``def``, on a thread of its own: it can wait without holding anything up.
+
+    An option of type ``channel`` declared with ``controls`` is one it controls for as long as it's
+    active: off while it doesn't ask for it.
     """
 
     def run(self) -> None:
+        """Do what the Function is for, as things are now."""
         raise NotImplementedError
 
-    def start(self) -> None:
-        raise NotImplementedError
+    def changed(self, change: Change) -> None:
+        """Called before ``run()`` for each change since the last time, in order: for a Function that
+        mustn't miss one, such as a short press of a button."""
 
-    def stop(self) -> None:
-        raise NotImplementedError
+    @property
+    def run_state(self) -> MutableMapping[str, Any]:
+        """What the Function was in the middle of (the step of a method, the time that's left). As
+        ``state``, but emptied when a user deactivates it, so it begins anew when it's activated again."""
+        return self._context.run_state
+
+    def run_again(self, when: float | datetime) -> None:
+        """Run again in some seconds, or at a time (with its time zone), besides every period. It counts
+        for the next run only: each says again when it wants the one after it."""
+        self._context.run_again(when)
+
+    def show(self, text: str) -> None:
+        """Say what it's doing, in one line for its page and the list: "22.3 °C, setpoint 24, heating
+        at 37 %". Shown until it says something else."""
+        self._context.show(text)
+
+    def waiting(self, why: str) -> None:
+        """Say, in a run, that it can't know yet what it wants of the channels it controls: "No
+        measurement yet". They stay as they are, for as long as they would have, instead of going off. One
+        that was set "on" without a time stays on for as long as this waits, so give a time."""
+        self._context.waiting(why)
 
     def run_actions(self, **values: Any) -> list[str]:
         """Run this Function's Actions in order, passing them the values. Returns what each one reported."""

@@ -1,8 +1,7 @@
 """Mycodo 9.0: the first tables.
 
-Until Mycodo 9.0.0 is released this is the only migration, and it changes together with
-mycodo/db/models.py (tests/db/test_migration.py checks that they match). After the release
-it's never changed again: every change to the tables is a new migration.
+Never changed: there are databases made with it. Every change to the tables is a new migration,
+made together with mycodo/db/models.py (tests/db/test_migration.py checks that they match).
 """
 
 from typing import Any

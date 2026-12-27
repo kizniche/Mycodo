@@ -18,11 +18,11 @@ import contextlib
 import logging
 import sys
 from collections.abc import Iterator, Mapping
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from mycodo.hardware.gpio import Edge
-from mycodo.module.base import Module, ModuleError
+from mycodo.module.base import Answer, Module, ModuleError, Reading
 from mycodo.module.hardware import Bytes, PinError, PinInUse, PwmNotSetUp
 from mycodo.units import Units
 
@@ -34,16 +34,32 @@ class FakeOutputs:
         self.calls: list[tuple[Any, ...]] = []
         self.states: dict[str, str | float] = {}
 
+        # What the next set(), off() and keep_off() answer
+        self.answer = Answer("done")
+
     def set(
         self, channel: Any, state: str | None = None, amount: float | None = None, duration: float | None = None
-    ) -> None:
+    ) -> Answer:
         self.calls.append(("set", _id(channel), state, amount, duration))
         if state is not None or amount is not None:
             self.states[_id(channel)] = state if state is not None else amount  # type: ignore[assignment]
+        return self.answer
 
-    def off(self, channel: Any) -> None:
+    def off(self, channel: Any) -> Answer:
         self.calls.append(("off", _id(channel)))
         self.states[_id(channel)] = "off"
+        return self.answer
+
+    def release(self, channel: Any) -> None:
+        self.calls.append(("release", _id(channel)))
+
+    def keep_off(self, channel: Any, why: str) -> Answer:
+        self.calls.append(("keep_off", _id(channel), why))
+        self.states[_id(channel)] = "off"
+        return self.answer
+
+    def free(self, channel: Any) -> None:
+        self.calls.append(("free", _id(channel)))
 
     def state(self, channel: Any) -> str | float | None:
         return self.states.get(_id(channel))
@@ -281,6 +297,11 @@ class FakeContext:
         self.measurements: Mapping[int, Any] = measurements or {}
         self.log = logging.getLogger("mycodo.module.testing")
         self.state: dict[str, Any] = dict(state or {})
+        # What a Function was in the middle of, what it says it's doing or waits for, and the time it
+        # asked to be run again at
+        self.run_state: dict[str, Any] = {}
+        self.shown = self.waits = ""
+        self.again: float | datetime | None = None
         self.outputs = FakeOutputs()
         self.units = Units()
         self.bus = FakeBus(self)
@@ -295,6 +316,20 @@ class FakeContext:
 
     def latest(self, measurement: Any, max_age: timedelta | float | None = None) -> float | None:
         return self.latest_values.get(_id(measurement))
+
+    def reading(self, measurement: Any, max_age: timedelta | float | None = None) -> Reading | None:
+        """The value in ``latest_values``, as one that came just now."""
+        value = self.latest_values.get(_id(measurement))
+        return None if value is None else Reading(value, datetime.now(UTC), 0.0)
+
+    def run_again(self, when: float | datetime) -> None:
+        self.again = when
+
+    def show(self, text: str) -> None:
+        self.shown = text
+
+    def waiting(self, why: str) -> None:
+        self.waits = why
 
     def history(
         self, measurement: Any, since: datetime, until: datetime | None = None, every: timedelta | None = None

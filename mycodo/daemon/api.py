@@ -22,6 +22,7 @@ from mycodo.daemon.outputs import Refused
 from mycodo.daemon.runner import reason
 from mycodo.measurements.types import check_id
 from mycodo.module import ModuleError
+from mycodo.registry import InvalidOptions
 
 # Seconds between comment lines on an idle event stream, which keep the connection open
 KEEPALIVE = 15.0
@@ -57,6 +58,36 @@ def create_app(daemon: Daemon) -> Starlette:
             return _error(502, reason(error))
         return JSONResponse({"values": {str(channel): value for channel, value in values.items()}})
 
+    async def command(request: Request) -> Response:
+        """Run one of the commands a device's module declares."""
+        asked = await _asked(request)
+        if isinstance(asked, Response):
+            return asked
+        fields = asked.get("fields")
+        try:
+            said = await daemon.command(
+                request.path_params["device_id"],
+                str(asked.get("command", "")),
+                fields if isinstance(fields, dict) else {},
+                by=str(asked.get("by", ""))[:200],
+            )
+        except LookupError as error:
+            return _error(404, str(error))
+        except InvalidOptions as error:
+            return JSONResponse({"error": "Some fields aren't right", "errors": dict(error.errors)}, status_code=400)
+        except Exception as error:
+            return _error(502, reason(error))
+        return JSONResponse({"said": said})
+
+    async def clock(request: Request) -> Response:
+        """Whether the system's clock is right. Asked with POST, a user says that it is."""
+        if request.method == "POST":
+            asked = await _asked(request)
+            if isinstance(asked, Response):
+                return asked
+            await daemon.clock_is_right(by=str(asked.get("by", ""))[:200])
+        return JSONResponse({"right": daemon.clock.right})
+
     async def latest(request: Request) -> Response:
         try:
             ids = [check_id(measurement_id) for measurement_id in request.query_params.getlist("id")]
@@ -72,7 +103,7 @@ def create_app(daemon: Daemon) -> Starlette:
 
     async def channels(request: Request) -> Response:
         """Every running Output's channels: what each is set to, since when, by what."""
-        return JSONResponse({"channels": [channel.as_dict() for channel in daemon.channel_states()]})
+        return JSONResponse({"channels": [daemon.describe(channel) for channel in daemon.channel_states()]})
 
     async def _asked(request: Request) -> dict[str, Any] | Response:
         try:
@@ -94,7 +125,7 @@ def create_app(daemon: Daemon) -> Starlette:
             return _error(400, str(error))
         except Exception as error:
             return _error(502, reason(error))
-        return JSONResponse(channel.as_dict())
+        return JSONResponse(daemon.describe(channel))
 
     async def switch(request: Request) -> Response:
         asked = await _asked(request)
@@ -117,6 +148,29 @@ def create_app(daemon: Daemon) -> Starlette:
         return await _done(
             daemon.hold(request.path_params["channel_id"], asked.get("hold"), by=str(asked.get("by", ""))[:200])
         )
+
+    async def override(request: Request) -> Response:
+        """Switch a channel over what the Functions want, for a time or until it's given back."""
+        asked = await _asked(request)
+        if isinstance(asked, Response):
+            return asked
+        despite = asked.get("despite")
+        return await _done(
+            daemon.override(
+                request.path_params["channel_id"],
+                state=asked.get("state"),
+                amount=asked.get("amount"),
+                duration=asked.get("duration"),
+                by=str(asked.get("by", ""))[:200],
+                despite=[str(one) for one in despite] if isinstance(despite, list) else (),
+            )
+        )
+
+    async def give_back(request: Request) -> Response:
+        return await _done(daemon.give_back(request.path_params["channel_id"]))
+
+    async def allow(request: Request) -> Response:
+        return await _done(daemon.allow(request.path_params["channel_id"]))
 
     async def pins(request: Request) -> Response:
         """The system's pins, each with who has it now."""
@@ -156,12 +210,17 @@ def create_app(daemon: Daemon) -> Starlette:
             Route("/devices/{device_id}/log", log),
             Route("/devices/{device_id}/reload", reload, methods=["POST"]),
             Route("/devices/{device_id}/measure", measure, methods=["POST"]),
+            Route("/devices/{device_id}/command", command, methods=["POST"]),
+            Route("/clock", clock, methods=["GET", "POST"]),
             Route("/measurements/latest", latest),
             Route("/pins", pins),
             Route("/i2c/{bus:int}/ask", bus, methods=["POST"]),
             Route("/channels", channels),
             Route("/channels/{channel_id}/set", switch, methods=["POST"]),
             Route("/channels/{channel_id}/hold", hold, methods=["POST"]),
+            Route("/channels/{channel_id}/override", override, methods=["POST"]),
+            Route("/channels/{channel_id}/override", give_back, methods=["DELETE"]),
+            Route("/channels/{channel_id}/allow", allow, methods=["POST"]),
             Route("/events", events),
         ]
     )

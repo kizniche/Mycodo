@@ -8,7 +8,7 @@ error page.
 
 import json
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterable
 from pathlib import Path
 from typing import Any
 
@@ -156,6 +156,36 @@ class DaemonClient:
         answer: dict[str, Any] = await self._send(
             "POST", f"/channels/{channel_id}/hold", json={"hold": hold, "by": by}, timeout=SWITCH_TIMEOUT
         )
+        return answer
+
+    async def override(
+        self,
+        channel_id: str,
+        state: str | None = None,
+        amount: float | None = None,
+        duration: float | None = None,
+        by: str = "",
+        despite: Iterable[str] = (),
+    ) -> dict[str, Any]:
+        """Switch a channel over what the Functions want, for some seconds or until it's given back.
+        Raises as switch() does.
+
+        :param despite: the Functions keeping it off that the user was told about, and wants it on anyway
+        """
+        asked = {"state": state, "amount": amount, "duration": duration, "by": by, "despite": list(despite)}
+        answer: dict[str, Any] = await self._send(
+            "POST", f"/channels/{channel_id}/override", json=asked, timeout=SWITCH_TIMEOUT
+        )
+        return answer
+
+    async def give_back(self, channel_id: str) -> dict[str, Any]:
+        """End a manual override. Raises as switch() does."""
+        answer: dict[str, Any] = await self._send("DELETE", f"/channels/{channel_id}/override", timeout=SWITCH_TIMEOUT)
+        return answer
+
+    async def allow(self, channel_id: str) -> dict[str, Any]:
+        """Let a channel go on again after its longest time on. Raises as switch() does."""
+        answer: dict[str, Any] = await self._send("POST", f"/channels/{channel_id}/allow", timeout=SWITCH_TIMEOUT)
         return answer
 
     async def events(self) -> AsyncIterator[dict[str, Any]]:

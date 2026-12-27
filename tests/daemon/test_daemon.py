@@ -17,7 +17,7 @@ from mycodo.config import Config
 from mycodo.daemon import Daemon, DaemonError
 from mycodo.daemon.api import _events, create_app
 from mycodo.daemon.cli import main, notify
-from mycodo.db import Database, Device, upgrade
+from mycodo.db import Database, Device, current_revision, head_revision, upgrade
 from mycodo.measurements import InfluxDBStore
 from mycodo.registry import Registry
 from mycodo.services import DeviceService
@@ -118,7 +118,7 @@ async def test_a_database_of_another_version_isnt_touched(daemon, database):
         session.execute(text("UPDATE alembic_version SET version_num = '9999'"))
     with pytest.raises(DaemonError, match="revision 9999 and this version of Mycodo needs") as error:
         await daemon.start()
-    assert "has to be upgraded before the daemon can start" in str(error.value)
+    assert "Upgrade it, as the mycodo user: mycodo-daemon --upgrade-database" in str(error.value)
     assert daemon.started_at is None
 
 
@@ -483,6 +483,49 @@ async def test_an_installations_daemon_is_made_from_its_settings(tmp_path, write
         await daemon.stop()
 
 
+def test_the_command_upgrades_the_database(tmp_path, caplog, new_database):
+    file, copy = tmp_path / "mycodo.toml", tmp_path / "mycodo.db.before-a-release"
+    file.write_text(
+        f'[paths]\ndata = "{tmp_path.as_posix()}"\nrun = "{(tmp_path / "run").as_posix()}"\n', encoding="utf-8"
+    )
+    command = ["--config", str(file), "--upgrade-database", "--copy-to", str(copy)]
+    upgrade(new_database, "0001")
+    assert main(command) == 0
+    assert current_revision(new_database) == head_revision()
+    # As it was before, whole
+    before = Database(copy)
+    assert current_revision(before) == "0001"
+    before.close()
+    # Nothing to change: no copy
+    copy.unlink()
+    assert main(command) == 0 and not copy.exists()
+    # What can't be upgraded is left as it is, and said
+    with new_database.write() as session:
+        session.execute(text("UPDATE alembic_version SET version_num = '9999'"))
+    copy.unlink(missing_ok=True)
+    assert main(command) == 1
+    assert "couldn't be upgraded, and is as it was: The database is from a newer version of Mycodo" in caplog.text
+    # A copy that's there already isn't written over
+    copy.write_text("mine", encoding="utf-8")
+    assert main(command) == 1 and copy.read_text(encoding="utf-8") == "mine"
+
+
+def test_an_upgrade_that_fails_says_so_and_leaves_nothing_half_done(tmp_path, caplog, new_database, monkeypatch):
+    file, copy = tmp_path / "mycodo.toml", tmp_path / "copy"
+    file.write_text(
+        f'[paths]\ndata = "{tmp_path.as_posix()}"\nrun = "{(tmp_path / "run").as_posix()}"\n', encoding="utf-8"
+    )
+    upgrade(new_database, "0001")
+
+    def full(self, other):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr("pathlib.Path.replace", full)
+    assert main(["--config", str(file), "--upgrade-database", "--copy-to", str(copy)]) == 1
+    assert "couldn't be upgraded, and is as it was: [Errno 28] No space left on device" in caplog.text
+    assert current_revision(new_database) == "0001" and not list(tmp_path.glob("copy*"))
+
+
 def test_the_command_says_what_is_wrong_and_fails(tmp_path, capsys, caplog):
     assert main(["--config", str(tmp_path / "missing.toml")]) == 1
     assert "doesn't exist" in caplog.text
@@ -624,3 +667,52 @@ def test_lines_are_kept_for_the_devices_heard_from_last():
     kept.handle(logging.LogRecord("mycodo.device.device-0.driver", logging.INFO, __file__, 1, "x" * 5000, (), None))
     assert len(kept.lines("device-0")) == 3 and len(kept.lines("device-0")[-1]["message"]) == devicelog.LINE_MAX
     assert kept.lines("device-1") == [] and len(kept.lines("one-more")) == 1
+
+
+async def test_one_device_that_takes_long_to_stop_doesnt_keep_another_from_starting(daemon, devices):
+    slow, other = active(devices), devices.add("input", "async_probe")
+    module = daemon.registry.get("input", "probe").cls
+    await daemon.start()
+    await eventually(lambda: daemon.status_of(slow.id).last_values)
+    module.teardown_takes = 1.0
+    try:
+        stopping = asyncio.create_task(daemon.reload(slow.id))
+        await asyncio.sleep(0.05)
+        devices.update(other.id, enabled=True)
+        await daemon.reload(other.id)
+        assert not stopping.done() and daemon.status_of(other.id) is not None
+        # The same device's own changes still wait for each other
+        again = asyncio.create_task(daemon.reload(slow.id))
+        await asyncio.sleep(0.05)
+        assert not again.done()
+        module.teardown_takes = 0
+        await asyncio.gather(stopping, again)
+        assert daemon.status_of(slow.id) is not None
+    finally:
+        module.teardown_takes = 0
+
+
+async def test_the_loop_doesnt_wait_for_another_process_writing_to_the_database(daemon, devices, database):
+    probe, other = active(devices), active(devices)
+    await daemon.start()
+    await eventually(lambda: daemon.status_of(probe.id).last_values)
+    late, loop = [], asyncio.get_running_loop()
+
+    async def watch():
+        while True:
+            due = loop.time() + 0.01
+            await asyncio.sleep(0.01)
+            late.append(loop.time() - due)
+
+    watching = asyncio.create_task(watch())
+    with database.write() as session:
+        # As the web server does: the write lock is held for a while. A state is saved meanwhile (each
+        # measurement saves one), a device is reloaded, and the database is looked at.
+        session.execute(text("UPDATE device SET name = name"))
+        daemon._runners[probe.id]._context.state["from the loop"] = 1
+        meanwhile = asyncio.gather(daemon.reload(other.id), daemon.check_for_changes())
+        await asyncio.sleep(0.6)
+    watching.cancel()
+    await meanwhile
+    # Not a wait of the whole time: half of it leaves room for a slow system
+    assert max(late) < 0.25

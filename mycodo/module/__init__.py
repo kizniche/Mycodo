@@ -19,6 +19,8 @@ A module is one file with a declaration (``MODULE``, a dict) and a class::
 from mycodo.module.base import (
     API_VERSION,
     Action,
+    Answer,
+    Change,
     Context,
     Function,
     Input,
@@ -26,6 +28,7 @@ from mycodo.module.base import (
     ModuleError,
     Output,
     Outputs,
+    Reading,
     SetupError,
 )
 from mycodo.module.declaration import (
@@ -57,7 +60,9 @@ __all__ = [
     "API_VERSION",
     "Action",
     "ActionModule",
+    "Answer",
     "Bus",
+    "Change",
     "Channel",
     "Command",
     "Context",
@@ -83,5 +88,6 @@ __all__ = [
     "PinInUse",
     "Pwm",
     "PwmNotSetUp",
+    "Reading",
     "SetupError",
 ]

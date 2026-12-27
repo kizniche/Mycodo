@@ -2,7 +2,7 @@
 
 from mycodo.db.defaults import BUILT_IN_ROLES, Permission, ensure_defaults
 from mycodo.db.engine import Database
-from mycodo.db.migrate import current_revision, head_revision, upgrade
+from mycodo.db.migrate import MigrationError, copy_to, current_revision, head_revision, upgrade
 from mycodo.db.models import (
     ApiKey,
     Channel,
@@ -12,6 +12,7 @@ from mycodo.db.models import (
     DeviceGroup,
     DeviceKind,
     DeviceState,
+    Interlock,
     KnownBrowser,
     Login,
     LogLevel,
@@ -44,6 +45,7 @@ __all__ = [
     "DeviceGroup",
     "DeviceKind",
     "DeviceState",
+    "Interlock",
     "LogLevel",
     "Login",
     "KnownBrowser",
@@ -52,6 +54,7 @@ __all__ = [
     "Method",
     "MethodStep",
     "MethodType",
+    "MigrationError",
     "Note",
     "NoteFile",
     "PasswordReset",
@@ -64,6 +67,7 @@ __all__ = [
     "Unit",
     "User",
     "Widget",
+    "copy_to",
     "current_revision",
     "ensure_defaults",
     "head_revision",

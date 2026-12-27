@@ -178,6 +178,11 @@ def _install_release(
         _stop(system)
         if options.new_database:
             moved = _move_database_aside(system, settings, release.name, say)
+        elif system.path(settings.database).exists():
+            database = system.path(settings.database)
+            # Before it's done: cut off right after it, the copy still goes back
+            moved = database, _aside(database, release.name)
+            _upgrade_database(system, release, moved[1], say)
         _switch(system, release)
         if not options.no_start:
             say("Starting the daemon")
@@ -629,12 +634,29 @@ def _admin_command(system: System, say: Say) -> None:
     command.symlink_to(target)
 
 
+def _aside(database: Path, release: str) -> Path:
+    """Where a database goes, or is copied to, before a release changes it. It isn't there yet: going
+    back takes what's there for the database as it was."""
+    aside = database.with_name(f"{database.name}.before-{release}")
+    if aside.exists():
+        raise AdminError(f"{aside} is there already, from an install before. Move it somewhere else first")
+    return aside
+
+
+def _upgrade_database(system: System, release: Path, copy: Path, say: Say) -> None:
+    """Bring the settings database to the new release's version, by the new release itself. There's a
+    copy of it afterwards when something was changed."""
+    system.run([release / "venv/bin/mycodo-daemon", "--upgrade-database", "--copy-to", copy], user=USER)
+    if copy.exists():
+        say(f"The settings database was upgraded. As it was before: {copy.name}")
+
+
 def _move_database_aside(system: System, settings: config.Config, release: str, say: Say) -> tuple[Path, Path] | None:
     """Returns the database and where it went, when there was one."""
     database = system.path(settings.database)
     if not database.exists():
         return None
-    aside = database.with_name(f"{database.name}.before-{release}")
+    aside = _aside(database, release)
     say(f"Moving the settings database aside, to {aside.name}")
     _move_database(database, aside)
     return database, aside
@@ -709,7 +731,7 @@ def _put_back(
     # A second Ctrl-C would stop this halfway, which is the worst place to stop
     with _uninterrupted():
         _stop(system)
-        if moved is not None:
+        if moved is not None and moved[1].exists():
             database, aside = moved
             # What the new release made of it is no use to the one before
             _remove_database(database)

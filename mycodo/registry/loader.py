@@ -174,11 +174,17 @@ def _check_class(cls: type[Module], base: type[Module], declaration: Mapping[str
         if not _has(cls, base, "set"):
             problems.append(Problem("class", f"{name} needs a set() method, which switches a channel"))
     elif base is Function:
-        periodic, continuous = _has(cls, base, "run"), _has(cls, base, "start") and _has(cls, base, "stop")
-        if periodic == continuous:
-            problems.append(
-                Problem("class", f"{name} needs run(), called every period, or start() and stop(), and not both")
-            )
+        if not _has(cls, base, "run"):
+            problems.append(Problem("class", f"{name} needs a run() method, which does what the Function is for"))
+        if _has(cls, base, "changed") and not declaration.get("on_change"):
+            problems.append(Problem("class", f"{name} has changed(), which needs 'on_change': True in MODULE"))
+        methods = ["setup", "teardown", "run", "changed"]
+        methods += [command["id"] for command in declaration.get("commands", [])]
+        for method in methods:
+            if inspect.iscoroutinefunction(getattr(cls, method, None)):
+                problems.append(
+                    Problem("class", f"{name}.{method}() is an async def: a Function's methods are plain def")
+                )
     elif not _has(cls, base, "run"):
         problems.append(Problem("class", f"{name} needs a run() method, which does what the Action is for"))
     for command in declaration.get("commands", []):

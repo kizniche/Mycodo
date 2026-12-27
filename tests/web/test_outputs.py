@@ -61,7 +61,9 @@ def test_outputs_have_pages_of_their_own(client, daemon):
     assert "Activate the Output to switch its channels." in page
     # Each channel's own settings, beside the module's options
     assert f'action="/outputs/{relay.id}/channels/{relay.channels[0].id}/settings"' in page
-    assert "When Mycodo starts" in page and "how long the system was off isn't known" in page
+    assert (
+        "whenever no Function is controlling this output" in page and "how long the system was off isn't known" in page
+    )
     # An Input isn't an Output's page, and the other way round
     assert client.get(f"/inputs/{relay.id}").status_code == 404
     listed = client.get("/outputs").text
@@ -145,46 +147,57 @@ def test_a_channels_own_settings(client, daemon):
     form = {
         "csrf": client.csrf,
         "name": "Heater",
-        "startup": "on",
+        "default": "on",
         "shutdown": "keep",
         "min_on": "30",
         "min_off": "",
         "max_on": "3600",
+        "after_max_on": "rest",
+        "after_max_on_rest": "600",
         "interlock": fans.id,
-        "interlock_wait": "5",
+        f"interlock_wait_{fans.id}": "5",
     }
     saved = client.post(f"/outputs/{relay.id}/channels/{channel.id}/settings", data=form)
     assert saved.status_code == 303 and saved.headers["location"] == f"/outputs/{relay.id}?saved=1#channel-{channel.id}"
     changed = client.devices.get(relay.id).channels[0]
     assert changed.name == "Heater"
     assert changed.settings == {
-        "startup": "on",
+        "default": "on",
         "shutdown": "keep",
         "min_on": 30.0,
         "min_off": 0.0,
         "max_on": 3600.0,
-        "interlock": [fans.id],
-        "interlock_wait": 5.0,
+        "after_max_on": 600.0,
+        "interlocks": [{"channel": fans.id, "wait": 5.0}],
     }
     # The daemon takes it up as the Output runs
     assert daemon.reloaded[-1] == relay.id
-    # Said on one side, it's shown on the other: checked, and changed where it was said
+    # Said on one side, it's shown on the other, and can be changed on either
     fans_page = client.get(f"/outputs/{fan.id}").text
-    assert f'name="interlock" value="{channel.id}"' not in fans_page
-    assert f'checked disabled> {relay.name} <span class="muted small">(set on that channel)</span>' in fans_page
+    assert f'name="interlock" value="{channel.id}" checked> {relay.name}' in fans_page
+    assert f'name="interlock_wait_{channel.id}" value="5"' in fans_page
+    # Deleting the other asks first
+    asked = client.get(f"/outputs/{fan.id}/delete").text
+    assert f'{relay.name} <span class="muted">(never on together with)</span>' in asked
+    wrong = client.post(
+        f"/outputs/{relay.id}/channels/{channel.id}/settings", data=form | {f"interlock_wait_{fans.id}": "a while"}
+    )
+    assert wrong.status_code == 400 and "Not saved: A time is a number of seconds" in wrong.text
     # A form without the name leaves the name as it is
     client.post(
         f"/outputs/{relay.id}/channels/{channel.id}/settings", data={k: v for k, v in form.items() if k != "name"}
     )
     assert client.devices.get(relay.id).channels[0].name == "Heater"
     # A PWM channel starts at a duty cycle
-    duty = {"csrf": client.csrf, "startup": "duty", "startup_duty": "25", "shutdown": "off"}
+    duty = {"csrf": client.csrf, "default": "duty", "default_duty": "25", "shutdown": "off"}
     client.post(f"/outputs/{fan.id}/channels/{fans.id}/settings", data=duty)
-    assert client.devices.get(fan.id).channels[0].settings["startup"] == 25.0
+    assert client.devices.get(fan.id).channels[0].settings["default"] == 25.0
     for wrong, said in (
         ({"max_on": "a while"}, "A time is a number of seconds"),
         ({"min_on": "60", "max_on": "30"}, "The longest time on can&#39;t be shorter"),
-        ({"startup": "last"}, "startup is one of off, on"),
+        ({"default": "last"}, "default is one of off, on"),
+        ({"after_max_on": ""}, "Choose what happens after the longest time on"),
+        ({"after_max_on_rest": "a while"}, "The rest after the longest time on is a number of seconds"),
     ):
         refused = client.post(f"/outputs/{relay.id}/channels/{channel.id}/settings", data=form | wrong)
         assert refused.status_code == 400 and said in refused.text, said
@@ -199,7 +212,7 @@ def test_who_may_do_what_with_a_channel(client, daemon, database):
     assert "Hold off" not in page and f'{where}/set"' not in page
     # Its settings are shown, and can't be changed
     assert f'action="{where}/settings"' in page and "<fieldset disabled>" in page
-    for action in ("set", "hold", "settings"):
+    for action in ("set", "hold", "override", "allow", "settings"):
         assert client.post(f"{where}/{action}", data={"csrf": client.csrf, "state": "on"}).status_code == 403
     assert not getattr(daemon, "switched", [])
     as_role(client, "editor")
@@ -256,12 +269,14 @@ def test_the_apis_channel_addresses(client, daemon, api):
     assert held.json()["hold"] == "off" and daemon.held[-1][1]["by"] == "the user kyle, through the API"
     assert api.post(f"/channels/{channel.id}/hold", json={"hold": None}).json()["hold"] is None
     # Its settings: changed without switching anything, and given with the device
-    changed = api.patch(f"/channels/{channel.id}", json={"name": "Heater", "settings": {"max_on": 600}})
+    changed = api.patch(
+        f"/channels/{channel.id}", json={"name": "Heater", "settings": {"max_on": 600, "after_max_on": "stay_off"}}
+    )
     assert changed.status_code == 200 and daemon.reloaded[-1] == relay.id
     (shown,) = changed.json()["channels"]
     assert (shown["name"], shown["type"], shown["settings"]["max_on"]) == ("Heater", "on_off", 600.0)
-    wrong = api.patch(f"/channels/{channel.id}", json={"settings": {"startup": "last"}})
-    assert (wrong.status_code, wrong.json()) == (400, {"error": "startup is one of off, on"})
+    wrong = api.patch(f"/channels/{channel.id}", json={"settings": {"default": "last"}})
+    assert (wrong.status_code, wrong.json()) == (400, {"error": "default is one of off, on"})
     assert api.patch(f"/channels/{channel.id}", json={"name": None}).status_code == 400
     # An Output can be added through the API too
     added = api.post("/devices", json={"kind": "output", "module": "gpio_pwm", "options": {"pin": "GPIO18"}})
@@ -275,6 +290,9 @@ def test_who_may_use_the_apis_channel_addresses(client, daemon):
     for method, path, body in (
         ("POST", f"/channels/{channel.id}/set", {"state": "on"}),
         ("POST", f"/channels/{channel.id}/hold", {"hold": "off"}),
+        ("POST", f"/channels/{channel.id}/override", {"state": "off"}),
+        ("DELETE", f"/channels/{channel.id}/override", None),
+        ("POST", f"/channels/{channel.id}/allow", None),
         ("PATCH", f"/channels/{channel.id}", {"name": "Mine"}),
     ):
         assert monitor.ask(method, path, json=body).status_code == 403, path
@@ -284,3 +302,119 @@ def key_of_role(client, role_key):
     role = next(role for role in client.users.roles() if role.key == role_key)
     user = client.users.add(f"{role_key}-key", "another password", role.id)
     return client.users.add_api_key(user.id, "its key")[0]
+
+
+def controlled(daemon, channel, **more):
+    """A Function controls the channel, as the daemon says it."""
+    wanted = {
+        "state": "on",
+        "amount": None,
+        "source": "asked",
+        "by": ["Humidity PID"],
+        "waiting": "",
+        "controlled": True,
+        "controllers": ["Humidity PID"],
+        "asking": ["Humidity PID"],
+        "kept_off_by": [],
+        "override": None,
+        "held_back": False,
+        "rests_until": None,
+    }
+    daemon.channel_states[channel.id]["wanted"] = wanted | more
+
+
+def test_a_channel_a_function_controls_is_switched_with_an_override(client, daemon):
+    relay, channel = running(client, daemon, pin="GPIO17")
+    where, htmx = f"/outputs/{relay.id}/channels/{channel.id}", {"HX-Request": "1"}
+    assert "Give back now" not in client.get(f"/outputs/{relay.id}").text
+    controlled(
+        daemon,
+        channel,
+        waiting="Heater stays off until its shortest time off is over",
+        waiting_until="2026-12-25T10:00:00+00:00",
+    )
+    page = client.get(f"/outputs/{relay.id}").text
+    assert "Controlled by Humidity PID. Manual override:" in page and "Asked for by Humidity PID" in page
+    assert "Should be on. Heater stays off until its shortest time off is over (until <time datetime=" in page
+    # Enter in a field presses a form's first button: that isn't On
+    form = page.split(f'action="{where}/override"')[1].split("</form>")[0]
+    assert form.index('<button type="submit" disabled hidden>') < form.index("<select") < form.index('value="on"')
+    # No switch and no hold that wouldn't last
+    assert f'action="{where}/set"' not in page and f'action="{where}/hold"' not in page
+    for how_long, minutes, seconds in (
+        ("hour", "", 3600.0),
+        ("minutes", "1.5", 90.0),
+        ("hour", "2", 120.0),
+        ("given_back", "", None),
+    ):
+        form = {"csrf": client.csrf, "state": "off", "for": how_long, "minutes": minutes}
+        assert client.post(f"{where}/override", data=form, headers=htmx).status_code == 200
+        assert daemon.overridden[-1][1] == {
+            "state": "off",
+            "amount": None,
+            "duration": seconds,
+            "by": "the user kyle",
+            "despite": [],
+        }
+    for wrong in ({"for": ""}, {"for": "minutes", "minutes": ""}, {"for": "minutes", "minutes": "nan"}):
+        form = {"csrf": client.csrf, "state": "off"} | wrong
+        assert "Say for how long" in client.post(f"{where}/override", data=form, headers=htmx).text
+    assert len(daemon.overridden) == 4
+    # Without the page's script: back to the page
+    form = {"csrf": client.csrf, "state": "off", "for": "hour"}
+    assert client.post(f"{where}/override", data=form).status_code == 303
+    controlled(daemon, channel, override={"state": "off", "amount": None, "by": "the user kyle", "until": None})
+    page = client.get(f"/outputs/{relay.id}").text
+    assert "Manual: off until it's given back, then back to Humidity PID" in page
+    assert "manual" in client.get("/outputs").text
+    client.post(f"{where}/override", data={"csrf": client.csrf, "end": "1"}, headers=htmx)
+    assert daemon.given_back[-1][0] == channel.id
+
+
+def test_what_keeps_a_channel_off_is_said_and_asked_once_more(client, daemon):
+    relay, channel = running(client, daemon, pin="GPIO17")
+    where = f"/outputs/{relay.id}/channels/{channel.id}"
+    empty = {"function": "tank", "name": "Tank <empty>", "why": "the level is 2 cm"}
+    controlled(daemon, channel, state="off", source="keep_off", kept_off_by=[empty])
+    assert "Kept off by Tank &lt;empty&gt;: the level is 2 cm" in client.get(f"/outputs/{relay.id}").text
+    form = {"csrf": client.csrf, "state": "on", "for": "hour"}
+    for headers, status in (({"HX-Request": "1"}, 200), ({}, 409)):
+        asked = client.post(f"{where}/override", data=form, headers=headers)
+        assert asked.status_code == status and "Switch it on anyway?" in asked.text
+        # Not taken away by the part's own updates, before it's answered
+        assert '<form class="notice" data-typed ' in asked.text
+        assert 'name="despite" value="tank"' in asked.text and 'name="for" value="hour"' in asked.text
+    assert not getattr(daemon, "overridden", [])
+    client.post(f"{where}/override", data=form | {"despite": "tank"}, headers={"HX-Request": "1"})
+    assert daemon.overridden[-1][1]["despite"] == ["tank"] and daemon.overridden[-1][1]["duration"] == 3600.0
+    # Off needs no second question
+    client.post(f"{where}/override", data=form | {"state": "off"}, headers={"HX-Request": "1"})
+    assert daemon.overridden[-1][1]["state"] == "off"
+
+
+def test_a_channel_off_since_its_longest_time_on(client, daemon):
+    relay, channel = running(client, daemon, pin="GPIO17")
+    where = f"/outputs/{relay.id}/channels/{channel.id}"
+    controlled(daemon, channel, state="off", source="limit", held_back=True, rests_until="2026-12-20T09:00:00+00:00")
+    assert "It rests until" in client.get(f"/outputs/{relay.id}").text
+    controlled(daemon, channel, state="off", source="limit", held_back=True)
+    page = client.get(f"/outputs/{relay.id}").text
+    assert "It stays off until someone says that it can go on again." in page
+    client.post(f"{where}/allow", data={"csrf": client.csrf}, headers={"HX-Request": "1"})
+    assert daemon.allowed[-1][0] == channel.id
+    daemon.refuse = DaemonDown()
+    down = client.post(f"{where}/allow", data={"csrf": client.csrf}, headers={"HX-Request": "1"})
+    assert "The daemon isn&#39;t running" in down.text
+
+
+def test_the_apis_overrides(client, daemon, api):
+    _, channel = running(client, daemon, pin="GPIO17")
+    controlled(daemon, channel, override={"state": "on", "amount": None, "by": "kyle", "until": None})
+    assert api.get(f"/channels/{channel.id}").json()["wanted"]["override"]["by"] == "kyle"
+    body = {"state": "on", "duration": 60, "despite": ["tank"]}
+    assert api.post(f"/channels/{channel.id}/override", json=body).status_code == 200
+    assert daemon.overridden[-1][1] == body | {"amount": None, "by": "the user kyle, through the API"}
+    assert api.ask("DELETE", f"/channels/{channel.id}/override").status_code == 200 and daemon.given_back
+    assert api.ask("POST", f"/channels/{channel.id}/allow").status_code == 200 and daemon.allowed
+    daemon.refuse = DaemonRefused("Relay is kept off by Tank empty (the level is 2 cm)", kept=True)
+    assert api.post(f"/channels/{channel.id}/override", json={"state": "on"}).status_code == 409

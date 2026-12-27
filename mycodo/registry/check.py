@@ -25,7 +25,7 @@ _COMMON = {
 _BY_KIND = {
     "input": {"measurements", "listens", "measurements_from"},
     "output": {"channels", "measurements"},
-    "function": {"measurements", "actions"},
+    "function": {"measurements", "actions", "on_change", "clock"},
     "action": {"applies_to"},
 }
 
@@ -83,6 +83,8 @@ def check_declaration(declaration: Any, units: Units) -> list[Problem]:
             if not found:
                 problems += _check_defaults(declaration[field], field)
     problems += _check_commands(declaration.get("commands", []))
+    if kind != "function":
+        problems += _only_for_functions(declaration)
 
     if kind == "input":
         if not isinstance(declaration.get("listens", False), bool):
@@ -98,6 +100,14 @@ def check_declaration(declaration: Any, units: Units) -> list[Problem]:
     elif kind == "function":
         if not isinstance(declaration.get("actions", False), bool):
             problem("actions", "actions is True or False")
+        if not isinstance(declaration.get("on_change", False), bool):
+            problem("on_change", "on_change is True or False")
+        if "clock" in declaration:
+            options = declaration.get("options", [])
+            listed = options if isinstance(options, list) else []
+            named = [one for one in listed if isinstance(one, Mapping) and one.get("id") == declaration["clock"]]
+            if not named or named[0].get("type") != "boolean":
+                problem("clock", "clock names a boolean option of the module: whether to wait until the clock is right")
         problems += _check_measurements(declaration.get("measurements", []), units)
     else:
         applies_to = declaration.get("applies_to")
@@ -123,6 +133,25 @@ def _check_defaults(options: list[Mapping[str, Any]], field: str) -> list[Proble
     for option in options:
         if option["type"] == "group_list":
             problems += _check_defaults(option["options"], f"{field}.{option['id']}.options")
+    return problems
+
+
+def _only_for_functions(declaration: Mapping[str, Any]) -> list[Problem]:
+    problems = []
+    for field in ("options", "channel_options"):
+        given = declaration.get(field, [])
+        listed = [one for one in given if isinstance(one, Mapping)] if isinstance(given, list) else []
+        inside = [
+            item
+            for one in listed
+            if isinstance(one.get("options"), list)
+            for item in one["options"]
+            if isinstance(item, Mapping)
+        ]
+        for option in listed + inside:
+            for name in ("controls", "live"):
+                if name in option:
+                    problems.append(Problem(f"{field}.{option.get('id')}", f"{name} is for a Function's options"))
     return problems
 
 

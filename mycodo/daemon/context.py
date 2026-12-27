@@ -8,6 +8,7 @@ module's saved state in the database, and answers for other devices' latest valu
 import asyncio
 import concurrent.futures
 import contextlib
+import json
 import logging
 import math
 import threading
@@ -16,22 +17,28 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
-from sqlalchemy import delete, select
+from sqlalchemy import select
 
 from mycodo.boards import choose
 from mycodo.db import Database, DeviceState
+from mycodo.db import Device as DeviceRow
 from mycodo.expressions import Expression, ExpressionError
 from mycodo.hardware.gpio import InputPin, OutputPin, Pins, PwmPin
 from mycodo.hardware.i2c import Buses, Device
 from mycodo.measurements import MeasurementStore, MeasurementWriter, Point, StoreError, read_values
-from mycodo.module import ModuleError
+from mycodo.module import Answer, ModuleError, Reading
 from mycodo.registry import InvalidOptions, LoadedModule
 from mycodo.registry import options as option_tools
 from mycodo.services import DeviceInfo, MeasurementInfo
+from mycodo.services.devices import RUN_KEY
 from mycodo.units import UnitError, Units
+
+logger = logging.getLogger(__name__)
 
 # Seconds a module waits for past values before it's told the store didn't answer
 HISTORY_TIMEOUT = 30.0
+# Characters of the line a Function says of what it's doing
+SHOWN_MOST = 300
 
 
 class _Named(logging.LoggerAdapter[logging.Logger]):
@@ -52,11 +59,25 @@ class SavedState(MutableMapping[str, Any]):
 
     A value is saved when it's assigned (``state["total"] = total``). Changing a list or dict that
     is in it doesn't save anything.
+
+    A write can wait for seconds: for another process's, or for a slow SD card. So the daemon has one
+    thread for them (``worker``), which does them in their order. A module's own thread waits for
+    its write, and is told when it fails. On the daemon's loop, where waiting would stop every
+    device, a write that fails is a line in the device's log.
     """
 
-    def __init__(self, database: Database, device_id: str) -> None:
-        self._database = database
-        self._device_id = device_id
+    def __init__(
+        self,
+        database: Database,
+        device_id: str,
+        worker: concurrent.futures.Executor | None = None,
+        log: logging.Logger | logging.LoggerAdapter[logging.Logger] = logger,
+    ) -> None:
+        """
+        :param worker: the thread the database is written in. None: written where it's assigned
+        """
+        self._database, self._device_id = database, device_id
+        self._worker, self.log = worker, log
         with database.read() as session:
             rows = session.scalars(select(DeviceState).where(DeviceState.device_id == device_id))
             self._values: dict[str, Any] = {row.key: row.value for row in rows}
@@ -65,26 +86,85 @@ class SavedState(MutableMapping[str, Any]):
         return self._values[key]
 
     def __setitem__(self, key: str, value: Any) -> None:
-        with self._database.write() as session:
-            row = session.get(DeviceState, (self._device_id, key))
-            if row is None:
-                session.add(DeviceState(device_id=self._device_id, key=key, value=value))
-            else:
-                row.value = value
-        self._values[key] = value
+        self._wait_for(self.save(key, value))
 
     def __delitem__(self, key: str) -> None:
         if key not in self._values:
             raise KeyError(key)
+        self._wait_for(self.save(key, None, gone=True))
+
+    def save(self, key: str, value: Any, gone: bool = False) -> "concurrent.futures.Future[None]":
+        """Set a value, or take it away with ``gone``, and have it written: for whoever wants to know
+        when it is. Raises at once for a value that can't be saved."""
+        # As it is now: what's assigned can be changed before it's written
+        written = json.loads(json.dumps(value))
+        writing: concurrent.futures.Future[None] = concurrent.futures.Future()
+        if self._worker is not None:
+            writing = self._worker.submit(self._write, key, written, gone)
+        else:
+            self._write(key, written, gone)
+            writing.set_result(None)
+        if gone:
+            self._values.pop(key, None)
+        else:
+            self._values[key] = value
+        return writing
+
+    def _write(self, key: str, value: Any, gone: bool) -> None:
         with self._database.write() as session:
-            session.execute(delete(DeviceState).where(DeviceState.device_id == self._device_id, DeviceState.key == key))
-        del self._values[key]
+            row = session.get(DeviceState, (self._device_id, key))
+            if gone:
+                if row is not None:
+                    session.delete(row)
+            elif row is not None:
+                row.value = value
+            elif session.get(DeviceRow, self._device_id) is not None:
+                # Not for a device that was deleted meanwhile: nothing is saved for it any more
+                session.add(DeviceState(device_id=self._device_id, key=key, value=value))
+
+    def _wait_for(self, writing: "concurrent.futures.Future[None]") -> None:
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            writing.result()
+        else:
+            writing.add_done_callback(self.written)
+
+    def written(self, writing: "concurrent.futures.Future[None]") -> None:
+        if not writing.cancelled() and (error := writing.exception()) is not None:
+            self.log.error("Its state couldn't be saved: %s: %s", type(error).__name__, error)
 
     def __iter__(self) -> Iterator[str]:
         return iter(dict(self._values))
 
     def __len__(self) -> int:
         return len(self._values)
+
+
+class RunState(MutableMapping[str, Any]):
+    """The part of a Function's saved state that ends when a user deactivates it: ``self.run_state``."""
+
+    def __init__(self, state: SavedState) -> None:
+        self._state = state
+        # True once the Function was deactivated: what still runs of it saves nothing any more
+        self.ended = False
+
+    def __getitem__(self, key: str) -> Any:
+        return self._state[RUN_KEY + key]
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        if self.ended:
+            raise ModuleError("The Function was deactivated: what it was in the middle of isn't saved any more")
+        self._state[RUN_KEY + key] = value
+
+    def __delitem__(self, key: str) -> None:
+        del self._state[RUN_KEY + key]
+
+    def __iter__(self) -> Iterator[str]:
+        return (key.removeprefix(RUN_KEY) for key in self._state if key.startswith(RUN_KEY))
+
+    def __len__(self) -> int:
+        return sum(1 for _ in self)
 
 
 class DeviceBus:
@@ -201,6 +281,7 @@ class DeviceBus:
 
 # Seconds a module waits for a channel to be switched before it's told it wasn't
 OUTPUT_TIMEOUT = 30.0
+ONLY_A_FUNCTION = "Only a Function has requests: another device's switch is done once"
 
 
 class DeviceOutputs:
@@ -223,7 +304,7 @@ class DeviceOutputs:
 
     def set(
         self, channel: Any, state: str | None = None, amount: float | None = None, duration: float | None = None
-    ) -> None:
+    ) -> Answer:
         asked = self._switch(_channel_id(channel), state=state, amount=amount, duration=duration, by=self._by)
         try:
             on_the_loop = asyncio.get_running_loop() is self._loop
@@ -234,7 +315,7 @@ class DeviceOutputs:
             # is the device's log line
             task = self._loop.create_task(asked)
             task.add_done_callback(self._seen)
-            return
+            return Answer("waiting", "It's being switched")
         waiting = asyncio.run_coroutine_threadsafe(asked, self._loop)
         try:
             waiting.result(OUTPUT_TIMEOUT)
@@ -243,9 +324,19 @@ class DeviceOutputs:
             raise ModuleError(f"The channel wasn't switched in {OUTPUT_TIMEOUT:g} seconds") from None
         except LookupError as error:
             raise ModuleError(str(error)) from None
+        return Answer("done")
 
-    def off(self, channel: Any) -> None:
-        self.set(channel, "off")
+    def off(self, channel: Any) -> Answer:
+        return self.set(channel, "off")
+
+    def release(self, channel: Any) -> None:
+        raise ModuleError(ONLY_A_FUNCTION)
+
+    def keep_off(self, channel: Any, why: str) -> Answer:
+        raise ModuleError(ONLY_A_FUNCTION)
+
+    def free(self, channel: Any) -> None:
+        raise ModuleError(ONLY_A_FUNCTION)
 
     def state(self, channel: Any) -> str | float | None:
         return self._state(_channel_id(channel))
@@ -265,11 +356,20 @@ class NoOutputs:
 
     def set(
         self, channel: Any, state: str | None = None, amount: float | None = None, duration: float | None = None
-    ) -> None:
-        raise ModuleError("Switching outputs isn't available in this version of Mycodo yet")
+    ) -> Answer:
+        raise ModuleError("There's nothing to switch outputs with here")
 
-    def off(self, channel: Any) -> None:
-        raise ModuleError("Switching outputs isn't available in this version of Mycodo yet")
+    def off(self, channel: Any) -> Answer:
+        return self.set(channel, "off")
+
+    def release(self, channel: Any) -> None:
+        self.set(channel)
+
+    def keep_off(self, channel: Any, why: str) -> Answer:
+        return self.set(channel)
+
+    def free(self, channel: Any) -> None:
+        self.set(channel)
 
     def state(self, channel: Any) -> str | float | None:
         return None
@@ -309,8 +409,10 @@ class DeviceContext:
         outputs: Callable[[Any], Any] | None = None,
         on_change: Callable[[str], bool] | None = None,
         holds: Callable[[str], bool] | None = None,
+        state: SavedState | None = None,
     ) -> None:
         """
+        :param state: its saved state, read already: the daemon reads it in its database's thread
         :param device: the device with its passwords and keys, as the service gives it with ``secrets=True``
         :param on_change: says whether a measurement is stored only when it changes, so its value
             holds until the next point
@@ -336,7 +438,13 @@ class DeviceContext:
         logger = logging.getLogger(f"mycodo.device.{device.id}")
         logger.setLevel(logging.DEBUG if device.log_level == "debug" else logging.INFO)
         self.log: logging.Logger | logging.LoggerAdapter[logging.Logger] = _Named(logger, {"device": device.name})
-        self.state: MutableMapping[str, Any] = SavedState(database, device.id)
+        self.state = state if state is not None else SavedState(database, device.id)
+        self.state.log = self.log
+        # For a Function: what it was in the middle of, the one line it says of what it's doing, why it
+        # can't know yet what it wants, and the time it asked to be run again at. Its runner reads them.
+        self.run_state = RunState(self.state)
+        self.shown = self.waits = ""
+        self.again: float | datetime | None = None
         self.units = units
         self._loop = loop
         self.bus = DeviceBus(
@@ -396,13 +504,31 @@ class DeviceContext:
             return False
 
     def latest(self, measurement: Any, max_age: timedelta | float | None = None) -> float | None:
+        newest = self.reading(measurement, max_age)
+        return None if newest is None else newest.value
+
+    def reading(self, measurement: Any, max_age: timedelta | float | None = None) -> Reading | None:
         age = timedelta(seconds=max_age) if isinstance(max_age, int | float) else max_age
         measurement_id = _measurement_id(measurement)
-        point = self._writer.latest(measurement_id, age, holds=self._holds(measurement_id))
-        if point is None or (point.value < 0 and self._is_on_change(measurement_id)):
+        found = self._writer.newest(measurement_id, age, holds=self._holds(measurement_id))
+        if found is None or (found[0].value < 0 and self._is_on_change(measurement_id)):
             # Stored when it changes, and negative: from then on what it's at isn't known
             return None
-        return point.value
+        return Reading(found[0].value, found[0].time, found[1])
+
+    def run_again(self, when: float | datetime) -> None:
+        if isinstance(when, datetime):
+            if when.utcoffset() is None:
+                raise ModuleError("The time given to run_again() needs a time zone: datetime.now(UTC), for example")
+        elif isinstance(when, bool) or not isinstance(when, int | float) or not math.isfinite(when) or when < 0:
+            raise ModuleError("run_again() takes the seconds from now, or a time")
+        self.again = when
+
+    def show(self, text: str) -> None:
+        self.shown = str(text)[:SHOWN_MOST]
+
+    def waiting(self, why: str) -> None:
+        self.waits = str(why)[:SHOWN_MOST] or "It can't know yet what it wants"
 
     def history(
         self, measurement: Any, since: datetime, until: datetime | None = None, every: timedelta | None = None
@@ -440,6 +566,7 @@ class DeviceContext:
         """Record values by channel: skipped when the measurement isn't recorded or the value isn't a number.
         Returns the channels whose value is outside what its measurement can be, with what's wrong:
         those aren't recorded either."""
+        own_time = time is not None
         if time is None:
             time = datetime.now(UTC)
         elif not isinstance(time, datetime) or time.utcoffset() is None:
@@ -466,10 +593,10 @@ class DeviceContext:
                 continue
             points.append(Point(measurement.id, time, converted))
         if points and self._on_the_loop():
-            self._deliver(points)
+            self._deliver(points, own_time)
         elif points:
             # From a module's thread: the writer belongs to the daemon's loop
-            self._loop.call_soon_threadsafe(self._deliver_later, points)
+            self._loop.call_soon_threadsafe(self._deliver_later, points, own_time)
         return refused
 
     def _outside(self, measurement: MeasurementInfo, value: float) -> str:
@@ -500,16 +627,16 @@ class DeviceContext:
         if isinstance(self.log, logging.LoggerAdapter) and isinstance(self.log.extra, dict):
             self.log.extra["device"] = device.name
 
-    def _deliver(self, points: list[Point]) -> None:
+    def _deliver(self, points: list[Point], own_time: bool = False) -> None:
         for point in points:
-            self._writer.add(point)
+            self._writer.add(point, own_time)
         if self._on_stored is not None:
             self._on_stored(points)
 
-    def _deliver_later(self, points: list[Point]) -> None:
+    def _deliver_later(self, points: list[Point], own_time: bool) -> None:
         """For values from a module's thread: its store() has returned, so a failure is the device's log line."""
         try:
-            self._deliver(points)
+            self._deliver(points, own_time)
         except Exception as error:
             self.log.error("Values weren't stored: %s: %s", type(error).__name__, error)
 

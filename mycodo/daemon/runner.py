@@ -13,6 +13,7 @@ device runs) never keeps another device waiting.
 
 import asyncio
 import contextlib
+import functools
 import inspect
 import math
 import zlib
@@ -25,11 +26,14 @@ from typing import Any
 from mycodo.daemon.context import DeviceContext
 from mycodo.module import Input, Module, ModuleError
 from mycodo.registry import LoadedModule
+from mycodo.registry import options as option_tools
 
 # Seconds a module's setup(), one measure() and teardown() may take
 SETUP_TIMEOUT = 60.0
 MEASURE_TIMEOUT = 30.0
 TEARDOWN_TIMEOUT = 10.0
+# Seconds one of a module's commands may take
+COMMAND_TIMEOUT = 60.0
 # Seconds a device being stopped is waited for, before the daemon goes on without it
 STOP_TIMEOUT = 10.0
 # Seconds before a listening Input that failed is started again
@@ -57,9 +61,21 @@ class Status:
     # The newest values by channel, as the module reported them. Only what is a number: a value
     # that isn't one isn't stored either.
     last_values: dict[int, float] = field(default_factory=dict)
+    # For a Function: the line it says of what it's doing, why it can't know yet what it wants, and what
+    # Mycodo says of how it runs. Whether it's the clock it waits for.
+    doing: str = ""
+    waiting: str = ""
+    note: str = ""
+    waits_for_clock: bool = False
+    last_run_at: datetime | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {
+            "doing": self.doing,
+            "waiting": self.waiting,
+            "note": self.note,
+            "waits_for_clock": self.waits_for_clock,
+            "last_run_at": self.last_run_at.isoformat() if self.last_run_at else None,
             "state": self.state,
             "message": self.message,
             "errors": self.errors,
@@ -68,7 +84,7 @@ class Status:
         }
 
 
-class _TookTooLong(ModuleError):
+class TookTooLong(ModuleError):
     """A call that didn't finish in its time. ``call`` is the thread's call, which is still running."""
 
     def __init__(self, message: str, call: "asyncio.Future[Any] | None" = None) -> None:
@@ -110,10 +126,61 @@ class Runner:
         self._thread: asyncio.Future[Any] | None = None
         # A setup() that ran past its limit: when it has finished, the device is ready after all
         self._late_setup: asyncio.Future[Any] | None = None
+        # Commands that were asked for and wait for their turn or run now
+        self._commands: set[asyncio.Task[Any]] = set()
 
     def _tasks(self) -> set[asyncio.Task[Any]]:
         """What of the device is running on the loop now: ended when the device is stopped."""
-        return {self._task} if self._task is not None else set()
+        return self._commands | ({self._task} if self._task is not None else set())
+
+    async def command(self, name: str, fields: Mapping[str, Any], by: str = "") -> str:
+        """Run one of the commands the module declares, once what it's doing is done. Returns what it
+        says. Raises LookupError for one it doesn't have, InvalidOptions for fields that don't fit, and
+        what the module raises: that's told to who asked, and the device isn't in error for it."""
+        command = next((one for one in self._module.declaration.get("commands", []) if one["id"] == name), None)
+        if command is None:
+            raise LookupError(f"{self.device.name} has no command {name}")
+        declared = command.get("fields", [])
+        model = option_tools.build_model(f"{self._module.id}_{name}", declared)
+        given = option_tools.validate(model, fields)
+        missing = option_tools.missing_required(declared, option_tools.to_stored(given))
+        if missing:
+            raise option_tools.InvalidOptions({path: "This is needed" for path in missing})
+        if self._stopped:
+            raise ModuleError(f"{self.device.name} was stopped")
+        values = {option["id"]: getattr(given, option["id"]) for option in declared}
+        # A task of its own, so stop() can end it like the device's own task
+        doing = asyncio.create_task(self._command(name, values), name=f"command-{self.device.id}")
+        self._commands.add(doing)
+        doing.add_done_callback(self._commands.discard)
+        self._context.log.info("%s%s", command["label"], f", by {by}" if by else "")
+        try:
+            said = await doing
+        except asyncio.CancelledError:
+            me = asyncio.current_task()
+            if self._stopped and not (me is not None and me.cancelling()):
+                raise ModuleError(f"{self.device.name} was stopped") from None
+            raise
+        except Exception as error:
+            self._context.log.warning("%s: %s", command["label"], reason(error))
+            raise
+        return "" if said is None else str(said)
+
+    async def _command(self, name: str, values: Mapping[str, Any]) -> Any:
+        async with self._turn_for_a_command():
+            if self._stopped:
+                raise ModuleError(f"{self.device.name} was stopped")
+            if self.stuck and not inspect.iscoroutinefunction(getattr(self._module.cls, name)):
+                raise ModuleError(f"{self.device.name} is busy: a call of its module hasn't returned yet")
+            return await self._in_its_turn(name, values)
+
+    async def _in_its_turn(self, name: str, values: Mapping[str, Any]) -> Any:
+        instance = await self._set_up()
+        given = functools.partial(getattr(instance, name), **values)
+        return await self._call(given, COMMAND_TIMEOUT, name=name)
+
+    def _turn_for_a_command(self) -> contextlib.AbstractAsyncContextManager[Any]:
+        return self._lock
 
     @property
     def stuck(self) -> bool:
@@ -179,7 +246,7 @@ class Runner:
         if not self._ready:
             try:
                 await self._call(self._instance.setup, self._setup_timeout)
-            except _TookTooLong as error:
+            except TookTooLong as error:
                 self._late_setup = error.call
                 raise
             except asyncio.CancelledError:
@@ -234,9 +301,13 @@ class Runner:
         self._ready = False
         self._let_go()
 
-    async def _call(self, method: Callable[..., Any], timeout: float | None, *given: Any) -> Any:
-        """Call a module's method with what it's given: on the loop when it's async, in a thread when it isn't."""
-        took_too_long = f"{method.__name__}() didn't finish in {timeout:g} seconds" if timeout is not None else ""
+    async def _call(self, method: Callable[..., Any], timeout: float | None, *given: Any, name: str = "") -> Any:
+        """Call a module's method with what it's given: on the loop when it's async, in a thread when it isn't.
+
+        :param name: what the method is called where it's said that it took too long
+        """
+        called = name or getattr(method, "__name__", "The call")
+        took_too_long = f"{called}() didn't finish in {timeout:g} seconds" if timeout is not None else ""
         if inspect.iscoroutinefunction(method):
             # Not asyncio.wait_for: on Python 3.11 it can swallow the cancellation of a device
             # being stopped, when the call finishes at the same moment
@@ -246,7 +317,7 @@ class Runner:
                     return await method(*given)
             except TimeoutError:
                 if limit.expired():
-                    raise _TookTooLong(took_too_long) from None
+                    raise TookTooLong(took_too_long) from None
                 raise
         if self.stuck:
             raise ModuleError("The module is still busy with its last call")
@@ -256,7 +327,7 @@ class Runner:
         call.add_done_callback(_seen)
         done, _ = await asyncio.wait({call}, timeout=timeout)
         if not done:
-            raise _TookTooLong(took_too_long, call)
+            raise TookTooLong(took_too_long, call)
         return call.result()
 
     def _failed(self, error: Exception) -> None:
@@ -335,8 +406,16 @@ class InputRunner(Runner):
         self._asked: asyncio.Task[dict[int, float]] | None = None
 
     def _tasks(self) -> set[asyncio.Task[Any]]:
-        # The device's own task, and a measurement that was asked for and is in the middle of a call
-        return {task for task in (self._task, self._asked) if task is not None}
+        # And a measurement that was asked for and is in the middle of a call
+        return super()._tasks() | ({self._asked} if self._asked is not None else set())
+
+    async def _command(self, name: str, values: Mapping[str, Any]) -> Any:
+        if self._listens and not inspect.iscoroutinefunction(getattr(self._module.cls, name)):
+            # Its thread is in listen() for as long as it's active
+            raise ModuleError(
+                f"{self.device.name} listens all the time, so this command can't be run while it's active"
+            )
+        return await super()._command(name, values)
 
     def start(self) -> None:
         """Start measuring (or listening) in the background. Returns at once."""

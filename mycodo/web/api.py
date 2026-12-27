@@ -88,9 +88,47 @@ class ChannelOut(BaseModel):
     type: str = Field(default="", description="on_off, pwm or amount for an Output's channel")
     settings: dict[str, Any] | None = Field(
         default=None,
-        description="Mycodo's own settings of an Output's channel: startup, shutdown, min_on, min_off, max_on "
-        "(seconds, 0 for no limit), interlock (channel IDs it's never on together with) and interlock_wait",
+        description="Mycodo's own settings of an Output's channel: default (its state when Mycodo starts, and "
+        "whenever no Function controls it), shutdown, min_on, min_off, max_on (seconds, 0 for no limit), "
+        'after_max_on (what follows max_on: seconds of rest, or "stay_off" until someone says so), and interlocks:'
+        "  the channels it's never on together with, each as "
+        '{"channel": its ID, "wait": seconds one of the two is off before the other goes on}. It holds for both '
+        "channels: a change here is one of the other's too",
     )
+
+
+class KeptOffOut(BaseModel):
+    function: str = Field(description="Its ID, for the despite of an override")
+    name: str
+    why: str
+
+
+class OverrideOut(BaseModel):
+    state: str = Field(description="on or off")
+    amount: float | None
+    by: str
+    until: datetime | None = Field(description="null until it's given back")
+
+
+class ChannelWantedOut(BaseModel):
+    """What a channel should be at, and what says so."""
+
+    state: str = Field(description="on or off")
+    amount: float | None
+    source: str = Field(
+        description="What counts now: limit (its longest time on is over), override, keep_off, asked (by Functions), "
+        "waiting (a Function that can't know yet), hand, or default"
+    )
+    by: list[str] = Field(description="The names behind that")
+    waiting: str = Field(description="Why it isn't at that yet. Empty when it is")
+    waiting_until: str | None = Field(None, description="When what it waits for is over, where that's known")
+    controlled: bool = Field(description="A switch by hand wouldn't last: it takes an override")
+    controllers: list[str]
+    asking: list[str] = Field(description="All that ask for it to be on, whether they get it or not")
+    kept_off_by: list[KeptOffOut]
+    override: OverrideOut | None
+    held_back: bool = Field(description="Something wants it on, and it's off since its longest time on")
+    rests_until: datetime | None = Field(description="Until then. null with held_back: until someone says so")
 
 
 class ChannelStateOut(BaseModel):
@@ -108,8 +146,10 @@ class ChannelStateOut(BaseModel):
     by: str = Field(description="What set it: a user, a Function, its timer, startup")
     hold: str | None = Field(description="on or off while a user holds it so, which nothing else changes")
     hold_by: str
+    overdue: bool = Field(default=False, description="It should be off by now, and is tried again until it is")
     reported: bool | float | None = Field(description="What the hardware says, where it can be asked")
     problem: str = Field(description="A switch that failed, or hardware that reports something else")
+    wanted: ChannelWantedOut | None = Field(default=None, description="null for a channel of type amount")
 
 
 class ChannelSet(Taken):
@@ -118,6 +158,15 @@ class ChannelSet(Taken):
     state: Literal["on", "off"] | None = None
     amount: float | None = Field(default=None, description="A duty cycle from 0 to 100 for a PWM channel")
     duration: float | None = Field(default=None, description="Seconds it stays on, then goes off by itself")
+
+
+class ChannelOverride(ChannelSet):
+    duration: float | None = Field(default=None, description="Seconds it lasts. Left out: until it's given back")
+    despite: list[str] = Field(
+        default_factory=list,
+        description="The Functions that keep it off, by ID, that it's switched on in spite of. One that isn't "
+        "named here keeps it off",
+    )
 
 
 class ChannelHold(Taken):
@@ -681,7 +730,8 @@ def create_api(
     @api.post(
         "/channels/{channel_id}/set",
         summary="Switch a channel on or off, or set its duty cycle",
-        description="Needs edit_controllers. Refused with 409 while it's held, its shortest time off isn't over, "
+        description="Needs edit_controllers. Refused with 409 while a Function controls it (an override does it "
+        "then), it's held, its shortest time off isn't over, "
         "or a channel it's never on together with is on. An off within its shortest time on is taken: the "
         "answer says on, with until when it goes off. A time on is at most a week.",
         tags=["Outputs"],
@@ -716,6 +766,54 @@ def create_api(
     async def hold_channel(request: Request, channel_id: str, wanted: ChannelHold) -> ChannelStateOut:
         user = await user_of(request, Permission.EDIT_CONTROLLERS)
         return await switched(daemon.hold(channel_id, wanted.hold, by=f"the user {user.name}, through the API"))
+
+    @api.post(
+        "/channels/{channel_id}/override",
+        summary="Switch a channel over what the Functions want",
+        description="Needs edit_controllers. For a time, or until it's given back. Its limits still apply: what "
+        "can't be done yet is done as soon as it can be, and wanted.waiting says why. An override to off is kept "
+        "when Mycodo starts again, one to on isn't. Refused with 409 while something keeps the channel off that "
+        "despite doesn't name.",
+        tags=["Outputs"],
+        responses={
+            404: {"model": Problem, "description": "No such channel of an Output that's running"},
+            409: {"model": Problem, "description": "Kept off, with by what and why"},
+        },
+    )
+    async def override_channel(request: Request, channel_id: str, wanted: ChannelOverride) -> ChannelStateOut:
+        user = await user_of(request, Permission.EDIT_CONTROLLERS)
+        return await switched(
+            daemon.override(
+                channel_id,
+                state=wanted.state,
+                amount=wanted.amount,
+                duration=wanted.duration,
+                by=f"the user {user.name}, through the API",
+                despite=wanted.despite,
+            )
+        )
+
+    @api.delete(
+        "/channels/{channel_id}/override",
+        summary="Give a channel back: end its override",
+        description="Needs edit_controllers.",
+        tags=["Outputs"],
+        responses={404: {"model": Problem, "description": "No such channel of an Output that's running"}},
+    )
+    async def give_channel_back(request: Request, channel_id: str) -> ChannelStateOut:
+        await user_of(request, Permission.EDIT_CONTROLLERS)
+        return await switched(daemon.give_back(channel_id))
+
+    @api.post(
+        "/channels/{channel_id}/allow",
+        summary="Let a channel go on again after its longest time on",
+        description="Needs edit_controllers. For one that rests, or stays off until someone says so.",
+        tags=["Outputs"],
+        responses={404: {"model": Problem, "description": "No such channel of an Output that's running"}},
+    )
+    async def allow_channel(request: Request, channel_id: str) -> ChannelStateOut:
+        await user_of(request, Permission.EDIT_CONTROLLERS)
+        return await switched(daemon.allow(channel_id))
 
     @api.patch(
         "/channels/{channel_id}",

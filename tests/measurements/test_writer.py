@@ -105,13 +105,57 @@ async def test_the_newest_value_is_read_without_the_store(measurement_id):
     writer = MeasurementWriter(store)
     assert writer.latest(measurement_id) is None
     now = datetime.now(UTC)
-    writer.add(Point(measurement_id, now - timedelta(seconds=30), 20.0))
-    writer.add(Point(measurement_id, now - timedelta(seconds=90), 19.0))  # arrives late: not the newest
+    writer.add(Point(measurement_id, now - timedelta(seconds=30), 20.0), own_time=True)
+    # Arrives late: not the newest
+    writer.add(Point(measurement_id, now - timedelta(seconds=90), 19.0), own_time=True)
     assert writer.latest(measurement_id).value == 20.0
     assert writer.latest(measurement_id, max_age=timedelta(seconds=60)).value == 20.0
     assert writer.latest(measurement_id, max_age=timedelta(seconds=10)) is None
     writer.forget(measurement_id)
     assert writer.latest(measurement_id) is None
+
+
+async def test_the_newest_value_is_the_last_that_arrived_whatever_the_clock_says(measurement_id):
+    seconds = 1000.0
+    writer = MeasurementWriter(Outage(), clock=lambda: seconds)
+    now = datetime.now(UTC)
+    writer.add(Point(measurement_id, now, 20.0))
+    # The system's clock is set back an hour: the next value is the newest all the same
+    seconds += 15
+    writer.add(Point(measurement_id, now - timedelta(hours=1), 25.0))
+    assert writer.latest(measurement_id).value == 25.0
+    # And just measured, though its time is an hour ago
+    assert writer.latest(measurement_id, max_age=timedelta(seconds=60)).value == 25.0
+    # The sensor stops. The clock is right again: how old the value is hasn't to do with that.
+    seconds += 61
+    assert writer.latest(measurement_id, max_age=timedelta(seconds=60)) is None
+    assert writer.latest(measurement_id).value == 25.0
+    # Set forward: a value that has just arrived isn't too old either
+    writer.add(Point(measurement_id, datetime(2020, 1, 1, tzinfo=UTC), 26.0))
+    assert writer.latest(measurement_id, max_age=timedelta(seconds=60)).value == 26.0
+
+
+async def test_a_value_with_its_own_time_is_as_old_as_it_says_and_never_from_the_future(measurement_id):
+    seconds = 1000.0
+    writer = MeasurementWriter(Outage(), clock=lambda: seconds)
+    now = datetime.now(UTC)
+    # A logger's clock runs ahead: measured now at the latest, so what comes next is newer
+    writer.add(Point(measurement_id, now + timedelta(days=1), 20.0), own_time=True)
+    newest = writer.latest(measurement_id)
+    assert newest.value == 20.0 and newest.time < now + timedelta(minutes=1)
+    seconds += 1
+    writer.add(Point(measurement_id, now, 21.0))
+    assert writer.latest(measurement_id).value == 21.0
+    # One from before that isn't the newest, however late it arrives
+    writer.add(Point(measurement_id, now - timedelta(minutes=5), 15.0), own_time=True)
+    assert writer.latest(measurement_id).value == 21.0
+    # All of them are stored, at the times they came with
+    assert writer.pending == 3
+    # The only one there is, five minutes old when it arrived
+    writer.forget(measurement_id)
+    writer.add(Point(measurement_id, now - timedelta(minutes=5), 15.0), own_time=True)
+    assert writer.latest(measurement_id, max_age=timedelta(minutes=6)).value == 15.0
+    assert writer.latest(measurement_id, max_age=timedelta(minutes=4)) is None
 
 
 async def test_values_waiting_at_stop_survive_a_restart(measurement_id, tmp_path):
