@@ -1043,10 +1043,13 @@ class Daemon:
         await self._libraries().set_typed(libraries)
         await self._start_again([one for one in self.registry.all() if one.source == "builtin" and one.isolated])
 
-    async def update_libraries(self, name: str) -> None:
+    async def update_libraries(self, name: str, compare: bool = True) -> None:
         """Find the newest versions that fit for one environment, and start the devices of its modules again
-        when it has others then. Raises LibrariesError: nothing has changed then."""
-        await self._moved(await self._libraries().update(name))
+        when it has others then. Raises LibrariesError: nothing has changed then.
+
+        :param compare: False: built afresh whatever the files of the one there are like
+        """
+        await self._moved(await self._libraries().update(name, compare=compare))
 
     async def libraries_as_before(self, name: str) -> None:
         """Have the versions again that an environment had before its last update, and start the devices of

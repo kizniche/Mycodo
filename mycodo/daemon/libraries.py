@@ -501,13 +501,18 @@ class Libraries:
             self._nothing.discard(TYPED)
         await self._decide(TYPED, lambda: self._settle(TYPED, needs, False, (), strict=True), raises=True)
 
-    async def update(self, name: str) -> list[Key]:
+    async def update(self, name: str, compare: bool = True) -> list[Key]:
         """Find the versions for an environment afresh, as a user asks: the newest that fit what its modules
         need, where it had the ones from when it was first built. Built beside it, tried, and only then do its
         modules have it. The versions before are kept, for ``go_back``. Returns the modules whose libraries are
         others now. Raises LibrariesError: nothing has changed then.
+
+        :param compare: False: the files of libraries that stay in their versions needn't be what they are in
+            the environment now, and it's built also when no version changes. The way out of an environment
+            in which one library changed another's file, so that nothing built since is like it. What its
+            modules import is tried all the same.
         """
-        return await self._replace(name, afresh=True)
+        return await self._replace(name, afresh=True, compare=compare)
 
     async def go_back(self, name: str) -> list[Key]:
         """Have the versions again that an environment's modules had before ``update``: a module can break
@@ -517,7 +522,7 @@ class Libraries:
         """
         return await self._replace(name, afresh=False)
 
-    async def _replace(self, name: str, afresh: bool) -> list[Key]:
+    async def _replace(self, name: str, afresh: bool, compare: bool = True) -> list[Key]:
         moved: list[Key] = []
 
         async def replace() -> None:
@@ -538,15 +543,18 @@ class Libraries:
                 system = sorted({one for has in its.values() for one in has.system})
                 pins = await self._find(needs, built.before, state.index, system)
             is_ready = self._is_ready(built, about)
-            if set(pins) == set(built.pins) and is_ready:
+            if set(pins) == set(built.pins) and is_ready and compare:
                 return
             imports = sorted({one for key in its for one in self._imports.get(key, ())})
             # What stays in the same version has the same files, as for any change of a shared one. One that
             # isn't there any more has nothing to compare with.
-            like = name if is_ready else None
+            like = name if is_ready and compare else None
             new = await self._build(pins, built.shared, state.index, about["python"], like, tried=True, imports=imports)
             await self._in_database(_move_all, self._database, name, new, list(built.pins))
             moved.extend(its)
+            if built.shared and (state.surplus or state.surplus_stays):
+                # Whatever was left over, or couldn't be taken out: looked at anew
+                self._surplus = True
 
         await self._decide(("libraries", name), replace, raises=True)
         return moved

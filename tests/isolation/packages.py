@@ -39,12 +39,16 @@ def build_wheel(wheel_directory, config_settings=None, metadata_directory=None):
 '''
 
 
-def wheel(folder, name, version, *needs, text=""):
-    """A library that's ready to install, with one module in it."""
+def wheel(folder, name, version, *needs, text="", also=None):
+    """A library that's ready to install, with one module in it.
+
+    :param also: more files it brings, by their names
+    """
     module = name.replace("-", "_")
     about = f"{module}-{version}.dist-info"
     files = {
         f"{module}.py": text or f"VERSION = {version!r}\n",
+        **(also or {}),
         f"{about}/METADATA": f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n"
         + "".join(f"Requires-Dist: {one}\n" for one in needs),
         f"{about}/WHEEL": "Wheel-Version: 1.0\nGenerator: a test\nRoot-Is-Purelib: true\nTag: py3-none-any\n",

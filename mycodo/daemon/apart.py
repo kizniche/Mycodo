@@ -59,6 +59,9 @@ EARLY, AGAIN_AFTER, AGAIN_MOST = 300.0, 5.0, 300.0
 LINES, LINES_AT_ONCE = 100.0, 500.0
 # Bytes of a message that take long enough to read that it isn't done on the loop
 LONG = 16384
+# Seconds one process's messages are read for before everything else in the daemon has its turn: what it
+# sent in one go is there to be read without a wait, a hundred lines of its log and more
+READS_FOR = 0.005
 CHANGED = "Its file has changed since Mycodo read it: restart Mycodo to use it as it is now"
 NOT_THE_SAME = "What it declares has to be the same each time its file is read, and isn't: {}"
 
@@ -174,6 +177,7 @@ class Guest:
     async def _read(self) -> None:
         assert self._reader is not None
         try:
+            since = self._loop.time()
             while True:
                 size = wire.length(await self._reader.readexactly(wire.HEADER.size))
                 body = await self._reader.readexactly(size)
@@ -185,6 +189,11 @@ class Guest:
                     self._waits_since = self._loop.time()
                     await asyncio.sleep(wait)
                     self._waited, self._waits_since = self.waited, None
+                    since = self._loop.time()
+                elif self._loop.time() - since > READS_FOR:
+                    # What's there already is read without a wait, message after message: the others first
+                    await asyncio.sleep(0)
+                    since = self._loop.time()
         except (asyncio.IncompleteReadError, OSError):
             why = "Its process ended"
             with contextlib.suppress(TimeoutError):

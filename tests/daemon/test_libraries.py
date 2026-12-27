@@ -657,6 +657,18 @@ async def test_what_cant_be_built_without_whats_left_over_isnt_tried_at_every_st
     await need(both, C, module())
     assert builds(database) == 3 and (await both.libraries.overview())["surplus_stays"]
     assert await both.libraries.environment_of(A) == "shared-1"
+    # Nor can newer versions be had, as nothing that's built is like it
+    with pytest.raises(Unusable, match="isn't what it was"):
+        await both.libraries.update("shared-1")
+    # A user's way out: all of it afresh, tried, and compared with nothing
+    assert await both.libraries.update("shared-1", compare=False) == [A]
+    await both.libraries.idle()
+    assert await both.environments() == ({"shared-5": ["one==1.0"]}, ["shared-5"])
+    assert (await both.libraries.overview())["surplus_stays"] == ""
+    # Also when no version changes
+    assert await both.libraries.update("shared-5") == []
+    assert await both.libraries.update("shared-5", compare=False) == [A]
+    assert await both.libraries.environment_of(A) == "shared-6"
 
 
 def test_how_long_until_libraries_are_tried_again():
@@ -1105,6 +1117,13 @@ async def test_libraries_over_the_control_api(begin, uses, installs, database):
             assert status == 200 and modules["input", "uses"]["environment"] not in (shared, after)
             await measures(daemon, device)
         assert (await post("environments/shared-1/back"))[0] == 404
+        # And all of it afresh, whatever the files of the one there are like
+        has = (await api.get("/libraries")).json()["modules"]
+        now = next(one["environment"] for one in has if one["id"] == "uses")
+        assert (await post(f"environments/{now}/update", compare="no"))[0] == 400
+        status, modules = await post(f"environments/{now}/update", compare=False)
+        assert status == 200 and modules["input", "uses"]["environment"] != now
+        await measures(daemon, device)
 
         # Where they're fetched from
         index = {

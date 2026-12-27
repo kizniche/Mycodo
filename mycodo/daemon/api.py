@@ -189,7 +189,10 @@ def create_app(daemon: Daemon) -> Starlette:
 
     async def libraries_update(request: Request) -> Response:
         async def do(asked: dict[str, Any]) -> None:
-            await daemon.update_libraries(request.path_params["name"])
+            compare = asked.get("compare", True)
+            if not isinstance(compare, bool):
+                raise LibraryError("compare is true or false")
+            await daemon.update_libraries(request.path_params["name"], compare=compare)
 
         return await _libraries(request, do)
 

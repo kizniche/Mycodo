@@ -345,12 +345,36 @@ def test_what_another_environment_has_of_a_library_is_what_the_new_one_has(servi
     (libraries.site_packages(where(tmp_path, "shared-5")) / "one.py").unlink()
     with pytest.raises(RuntimeError, match="isn't what it was"):
         service.do("seal", environment="shared-5", like="shared-1")
+    # Two libraries that bring one file: whose is there goes by the order they were written in, which isn't
+    # the same each time. Both as they were: the file is as it was.
+    built(service, "shared-6", "twin-a==1.0", "twin-b==1.0")
+    first = libraries.site_packages(where(tmp_path, "shared-6"))
+    assert (first / "twins.py").read_text() == "FROM = 'twin-a', '1.0'\n"
+    pins = ["three==1.0", "twin-a==1.0", "twin-b==1.0"]
+    assert service.do("build", environment="shared-7").ask(do="build", pins=pins)["built"] is True
+    second = libraries.site_packages(where(tmp_path, "shared-7"))
+    assert (second / "twins.py").read_text() == "FROM = 'twin-b', '1.0'\n"
+    (second / "__pycache__").mkdir()
+    for name in ("twins.cpython-311.pyc", "three.cpython-311.pyc"):
+        (second / "__pycache__" / name).write_bytes(b"compiled")
+    service.do("seal", environment="shared-7", like="shared-6")
+    assert (second / "twins.py").read_text() == "FROM = 'twin-a', '1.0'\n"
+    assert sorted(one.name for one in (second / "__pycache__").iterdir()) == ["three.cpython-311.pyc"]
+    found = modes(second)
+    assert found["twins.py"] == 0o444 and found["__pycache__"] == 0o555
+    assert modes(second.parent)["site-packages"] == 0o555
+    assert not [name for name in found if "as-before" in name]
+    # One of them in another version: the file that the other still has is another one, as for any library
+    pins = ["twin-a==1.0", "twin-b==2.0"]
+    assert service.do("build", environment="shared-9").ask(do="build", pins=pins)["built"] is True
+    with pytest.raises(RuntimeError, match="isn't what it was"):
+        service.do("seal", environment="shared-9", like="shared-6")
     # Compared with one that's ready, and nothing else
     with pytest.raises(RuntimeError, match="There's no environment shared-4 that's built"):
         service.do("seal", environment="shared-5", like="shared-4")
     with pytest.raises(RuntimeError, match="isn't an environment's name"):
         service.do("seal", environment="shared-5", like="../shared-1")
-    assert service.do("about")["environments"] == ["shared-1", "shared-2", "shared-3"]
+    assert service.do("about")["environments"] == ["shared-1", "shared-2", "shared-3", "shared-6", "shared-7"]
 
 
 def test_the_systems_versions(tmp_path):
@@ -491,6 +515,9 @@ def index(tmp_path_factory):
     wheel(folder, "bus-library", "2.1")
     wheel(folder, "other-driver", "3.0", "bus-library>=1.5")
     source(folder, "built-here", "1.0", ["os.getcwd()", "open('/nowhere/at/all')"])
+    # Two that bring one file, as some libraries on PyPI do
+    for name in ("twin-a", "twin-b"):
+        wheel(folder, name, "1.0", also={"twins/__init__.py": f"FROM = {name!r}\n"})
     return {"find_links": [str(folder)], "only_these": True}
 
 
@@ -545,6 +572,24 @@ def test_uv_builds_an_environment_a_module_runs_with(begin, index, tmp_path):
     ran = module.do(RUNS_PYTHON)
     assert ran.splitlines()[0] == f"1.0 {venv}"
     assert "No module named 'pydantic'" in ran
+
+
+@with_uv
+def test_a_file_that_two_libraries_bring_is_as_it_was_whichever_uv_wrote_last(begin, index, tmp_path):
+    service = begin(uv=UV)
+    pins = ["bus-library==1.5", "twin-a==1.0", "twin-b==1.0"]
+    first = libraries.site_packages(where(tmp_path, built(service, "shared-1", *pins, index=index)))
+    was = (first / "twins/__init__.py").read_text()
+    assert was in ("FROM = 'twin-a'\n", "FROM = 'twin-b'\n")
+    # uv installs several at once: which one's file is there isn't the same each time
+    for number in range(2, 6):
+        name = f"shared-{number}"
+        said = service.do("build", environment=name).ask(do="build", pins=[*pins, "other-driver==3.0"], index=index)
+        assert said["built"] is True
+        service.do("seal", environment=name, like="shared-1")
+        assert (libraries.site_packages(where(tmp_path, name)) / "twins/__init__.py").read_text() == was
+    module = service.start(DEVICE, environment="shared-5")
+    assert module.do("import twins, other_driver; said = twins.FROM") == was.split("'")[1]
 
 
 @with_uv

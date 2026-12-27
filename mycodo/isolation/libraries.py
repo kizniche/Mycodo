@@ -15,11 +15,13 @@ import filecmp
 import importlib.metadata
 import os
 import re
+import shutil
 import site
 import socket
 import stat
 import subprocess
 import sys
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, NoReturn
@@ -235,34 +237,70 @@ def _as_before(old: Path, new: Path) -> None:
     """Every file of a library that's in both in the same version is the same in both. Raises SealError.
 
     Which files a library has is read from what the old one says of itself (its RECORD), which nobody could
-    change since it was made ready. Two libraries can bring the same file: the one installed later wins, and
-    nothing says so.
+    change since it was made ready.
+
+    Two libraries can bring the same file. Whose is there in the end is the order the installer wrote them
+    in, and uv writes several at once, so it isn't the same each time. Where both are in both environments
+    in the same versions, the file is taken from the old one: what modules ran with is what they go on with.
+    Any other difference is another library's doing, or a change that nobody asked for.
     """
     if not old.is_dir():
         return
+    listed: dict[str, list[str]] = {}
     for about in sorted(old.glob("*.dist-info")):
         if not (new / about.name).is_dir():
             # Not here any more, or in another version
             continue
         try:
             with (about / "RECORD").open(newline="", encoding="utf-8", errors="replace") as record:
-                listed = [row[0] for row in csv.reader(record) if row]
+                listed[about.name] = sorted({os.path.normpath(row[0]) for row in csv.reader(record) if row})
         except OSError:
             continue
-        for name in listed:
+    brought = Counter(name for names in listed.values() for name in names)
+    for library, names in listed.items():
+        for name in names:
             was = old / name
             # Not what Python or the installer writes beside it, which says where and when
-            if name.endswith(".pyc") or was.parent == about or not was.is_file() or was.is_symlink():
+            if name.endswith(".pyc") or was.parent == old / library or not was.is_file() or was.is_symlink():
                 continue
             if old not in was.resolve().parents:
                 continue
             now = new / name
             try:
-                same = now.is_file() and not now.is_symlink() and filecmp.cmp(was, now, shallow=False)
+                is_file = now.is_file() and not now.is_symlink()
+                same = is_file and filecmp.cmp(was, now, shallow=False)
             except OSError:
-                same = False
-            if not same:
-                raise SealError(6, f"{now} of {about.name.removesuffix('.dist-info')} isn't as it is in {old}")
+                is_file = same = False
+            if same:
+                continue
+            if is_file and brought[name] > 1 and new in now.resolve().parents:
+                _take(was, now)
+                continue
+            raise SealError(6, f"{now} of {library.removesuffix('.dist-info')} isn't as it is in {old}")
+
+
+def _take(was: Path, now: Path) -> None:
+    """Have a file with the content it had in the environment before, in a folder that's closed already."""
+    folder = now.parent
+    rights = stat.S_IMODE(os.lstat(now).st_mode)
+    os.chmod(folder, 0o755)
+    try:
+        # Beside it and then in its place: what it was can be one file with something else of the installer's
+        beside = folder / f".{now.name}.as-before"
+        shutil.copyfile(was, beside)
+        os.chmod(beside, rights)
+        os.replace(beside, now)
+        compiled = folder / "__pycache__"
+        if now.suffix == ".py" and compiled.is_dir() and not compiled.is_symlink():
+            # What was compiled of the other one isn't this
+            os.chmod(compiled, 0o755)
+            try:
+                for stale in compiled.glob(f"{now.stem}.*.pyc"):
+                    stale.unlink()
+            finally:
+                os.chmod(compiled, 0o555)
+    finally:
+        os.chmod(folder, 0o555)
 
 
 def system_package(name: Any) -> str:

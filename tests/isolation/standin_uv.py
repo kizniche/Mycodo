@@ -5,6 +5,8 @@ A library's name says what it does: ``nothing-fits`` has no version that fits, `
 ``sleeps`` takes its version in seconds to install, ``with-pth`` has a file that's run when it's found,
 ``slow-pth`` one that takes its version in seconds each time, ``overwrites`` writes into the file of ``one``,
 ``cant-import`` fails when it's imported, and ``leaves-a-link`` and ``leaves-a-pipe`` leave what the names say.
+``twin-a`` and ``twin-b`` both bring the file ``twins.py``: whose is there in the end isn't the same each time,
+as with uv, which installs several at once. Here it goes by the number in the environment's name.
 """
 
 import os
@@ -81,7 +83,13 @@ def sync(words):
         about = packages / f"{module}-{version}.dist-info"
         about.mkdir()
         (about / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n")
-        (about / "RECORD").write_text(f"{module}.py,,\n{about.name}/METADATA,,\n{about.name}/RECORD,,\n")
+        also = ""
+        if name in ("twin-a", "twin-b"):
+            also = "twins.py,,\n"
+            last = "twin-a" if int(python.parents[2].name.rpartition("-")[2]) % 2 == 0 else "twin-b"
+            if name == last or not (packages / "twins.py").exists():
+                (packages / "twins.py").write_text(f"FROM = {name!r}, {version!r}\n")
+        (about / "RECORD").write_text(f"{module}.py,,\n{also}{about.name}/METADATA,,\n{about.name}/RECORD,,\n")
         if name == "overwrites" and (packages / "one.py").exists():
             (packages / "one.py").write_text("VERSION = 'what another library wrote'\n")
         if name == "cant-import":
