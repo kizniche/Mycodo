@@ -126,6 +126,20 @@ def test_a_complete_declaration_has_no_problems(declaration):
         (OUTPUT, {"measurements": [{"channel": 4, "kind": "duration_time", "unit": "second"}]}, "measurements[0]",
          "no channel 4"),
         (FUNCTION, {"actions": 1}, "actions", "True or False"),
+        (FUNCTION, {"actions": []}, "actions", "one for each list"),
+        (FUNCTION, {"actions": [{"id": "high"}]}, "actions", "one for each list"),
+        (FUNCTION, {"actions": [{"id": "Too high", "label": "Too high"}]}, "actions", "lowercase letters, digits and _"),
+        (FUNCTION, {"actions": [{"id": "high", "label": " "}]}, "actions", "Each list has a label"),
+        (FUNCTION, {"actions": [{"id": "high", "label": "A"}, {"id": "high", "label": "B"}]}, "actions", "the same id"),
+        (FUNCTION, {"actions": [{"id": f"list_{n}", "label": "A"} for n in range(11)]}, "actions", "one for each list"),
+        (INPUT, {"period": None}, "period", "Only a Function can have None for its period"),
+        (ACTION, {"time_limit": 0}, "time_limit", "above 0, and a day at most"),
+        (ACTION, {"time_limit": 86401}, "time_limit", "above 0, and a day at most"),
+        (ACTION, {"time_limit": True}, "time_limit", "above 0, and a day at most"),
+        (ACTION, {"takes": "seconds"}, "takes", "names a duration option"),
+        (ACTION, {"takes": "seconds", "options": [{"id": "seconds", "type": "number", "label": "S"}]}, "takes", "names a duration option"),
+        (ACTION, {"takes": "seconds", "time_limit": 5, "options": [{"id": "seconds", "type": "duration", "label": "S"}]}, "takes", "not both"),
+        (FUNCTION, {"time_limit": 5}, "time_limit", "has no field with this name"),
         (ACTION, {"applies_to": ["output"]}, "applies_to", "'function', 'input' or both"),
         (ACTION, {"applies_to": []}, "applies_to", "'function', 'input' or both"),
     ],
@@ -133,6 +147,20 @@ def test_a_complete_declaration_has_no_problems(declaration):
 def test_each_problem_names_its_field_and_what_to_change(base, change, field, message):
     problems = check_declaration(copy.deepcopy(base) | change, units)
     assert any(problem.field == field and message in problem.message for problem in problems), problems
+
+
+@pytest.mark.parametrize(
+    "base, change",
+    [
+        (FUNCTION, {"actions": [{"id": "high", "label": "Too high"}, {"id": "low", "label": "Too low"}]}),
+        (FUNCTION, {"actions": False, "period": None}),
+        (ACTION, {"time_limit": 0.5}),
+        (ACTION, {"time_limit": 86400}),
+        (ACTION, {"takes": "seconds", "options": [{"id": "seconds", "type": "duration", "label": "S"}]}),
+    ],
+)
+def test_how_actions_run_is_declared(base, change):
+    assert check_declaration(copy.deepcopy(base) | change, units) == []
 
 
 def test_every_problem_is_reported_at_once():

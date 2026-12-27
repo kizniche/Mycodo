@@ -168,6 +168,7 @@ def test_a_channels_own_settings(client, daemon):
         "min_off": 0.0,
         "max_on": 3600.0,
         "after_max_on": 600.0,
+        "order": [],
         "interlocks": [{"channel": fans.id, "wait": 5.0}],
     }
     # The daemon takes it up as the Output runs

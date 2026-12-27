@@ -30,11 +30,63 @@
     if (chosen.matches && chosen.matches("[data-submit-on-change]") && chosen.form) { chosen.form.requestSubmit(); }
   });
 
-  // Dragging something to its place in a list (the order of devices, and their groups). Markup says
-  // what can go where: an item (data-sort-item, with data-move: where to send its new place) is
-  // dragged by its handle (data-sort-handle) within and between the lists of its kind
-  // (data-sort-list). While it's dragged nothing moves: a line shows where it will land, so what's
-  // under the pointer stays what it was. The arrows beside each do the same without a mouse.
+  // What changes the arrangement (a move by an arrow, the choice of a group, a new name, an undo) is
+  // sent from here, and the page is drawn again as the server has it: the focus and the place on the
+  // page stay where they were, which a page that's loaded anew would lose. Without this script each
+  // is an ordinary form, and the server sends the browser back to what was changed.
+  var me = Math.random().toString(36).slice(2);
+  function arrange(address, sent, focus) {
+    sent.set("from", me);
+    fetch(address, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: sent.toString(),
+      credentials: "same-origin"
+    }).then(function (answer) {
+      return answer.text().then(function (page) {
+        return { page: page, at: answer.redirected ? answer.url : "" };
+      });
+    }).then(function (got) {
+      var fresh = new DOMParser().parseFromString(got.page, "text/html").querySelector("main");
+      var shown = document.querySelector("main");
+      // Anything else (the login page, once the login has run out) is for the browser to show
+      if (!fresh || !shown || !fresh.querySelector("[data-arrangement]")) { throw new Error("another page"); }
+      shown.innerHTML = fresh.innerHTML;
+      if (got.at) { history.replaceState(null, "", got.at.split("#")[0]); }
+      if (window.htmx && window.htmx.process) { window.htmx.process(shown); }
+      if (!focus) { return; }
+      var next = shown.querySelector("[data-focus=\"" + focus + "\"]");
+      if (next && next.disabled) {
+        // At the top or the bottom now: the arrow for the other way is the one that still does something
+        var other = focus.indexOf("up-") === 0 ? "down-" + focus.slice(3) : "up-" + focus.slice(5);
+        next = shown.querySelector("[data-focus=\"" + other + "\"]");
+      }
+      next = next && !next.disabled ? next : shown.querySelector("[data-focus=\"undo\"]");
+      if (next) { next.focus({ preventScroll: next.getAttribute("data-focus") === "undo" }); }
+    }).catch(function () { window.location.reload(); });
+  }
+  document.addEventListener("submit", function (event) {
+    var form = event.target;
+    if (!form.matches || !form.matches("form[data-arranges]") || !window.fetch || !window.URLSearchParams) { return; }
+    event.preventDefault();
+    var sent = new URLSearchParams();
+    Array.prototype.forEach.call(form.elements, function (field) {
+      if (field.name && !field.disabled && field.type !== "submit" && field.type !== "button") {
+        sent.append(field.name, field.value);
+      }
+    });
+    var by = event.submitter;
+    if (by && by.name) { sent.append(by.name, by.value); }
+    var marked = by && by.hasAttribute("data-focus") ? by : form.querySelector("[data-focus]");
+    arrange(form.getAttribute("action"), sent, marked ? marked.getAttribute("data-focus") : "");
+  });
+
+  // Dragging something to its place (a device among those of its kind, into another group, or a
+  // group among the groups). Markup says what can go where: an item (data-sort-item, with data-id
+  // and data-move: where to send its new place) is dragged by its handle (data-sort-handle) within
+  // and between the lists of its kind (data-sort-list). A group (data-sort-holder) takes what's
+  // dropped anywhere on it. While it's dragged nothing moves: a line shows where it will land, so
+  // what's under the pointer stays what it was. The arrows beside each do the same without a mouse.
   var dragged = null;
   var landing = null;
   function itemsOf(list, kind) {
@@ -69,9 +121,9 @@
       land({ shown: over, how: below ? "drop-below" : "drop-above", beside: over });
       return;
     }
-    // Nothing of its kind under the pointer: the list itself, or what holds one (a group's head)
+    // Nothing of its kind under the pointer: the list itself, or the group that holds one
     var list = under.closest("[data-sort-list=\"" + dragged.kind + "\"]");
-    var holder = under.closest("[data-sort-item], [data-sort-fixed]");
+    var holder = under.closest("[data-sort-holder]");
     if (!list && holder) { list = holder.querySelector("[data-sort-list=\"" + dragged.kind + "\"]"); }
     if (!list || list.contains(dragged.item) && itemsOf(list, dragged.kind).length === 1) { land(null); return; }
     var first = itemsOf(list, dragged.kind)[0];
@@ -95,38 +147,62 @@
       where.beside.parentNode.insertBefore(moved.item, where.how === "drop-below" ? where.beside.nextSibling : where.beside);
     }
     var list = moved.item.parentNode;
-    var to = itemsOf(list, moved.kind).indexOf(moved.item);
+    var items = itemsOf(list, moved.kind);
+    var to = items.indexOf(moved.item);
     if (list === moved.list && to === moved.at) { return; }
     var token = document.querySelector("input[name=csrf]");
+    var page = document.querySelector("[data-arrangement]");
     var sent = new URLSearchParams();
     sent.set("csrf", token ? token.value : "");
-    if (list.hasAttribute("data-group")) {
-      // A device: the group it was dropped in, and its place there
-      sent.set("group", list.getAttribute("data-group"));
-      sent.set("to", String(to));
-    } else {
-      sent.set("by", String(to - moved.at));
-    }
-    fetch(moved.item.getAttribute("data-move"), {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: sent.toString(),
-      credentials: "same-origin"
-    }).then(function (answer) {
-      if (!answer.ok) { throw new Error("refused"); }
-      return answer.text();
-    }).then(function (page) {
-      // The page as the server has it now: the arrows and the group choices fit the new order
-      var fresh = new DOMParser().parseFromString(page, "text/html").querySelector("main");
-      var shown = document.querySelector("main");
-      if (fresh && shown) { shown.innerHTML = fresh.innerHTML; }
-    }).catch(function () { window.location.reload(); });
+    sent.set("back", page ? page.getAttribute("data-arrangement") : "");
+    // Said as what it comes after, not as a place counted from the top: someone else may be
+    // arranging too, and what they moved isn't where this page shows it
+    sent.set("after", to > 0 ? items[to - 1].getAttribute("data-id") : "");
+    // A device: the group it was dropped in
+    if (list.hasAttribute("data-group")) { sent.set("group", list.getAttribute("data-group")); }
+    arrange(moved.item.getAttribute("data-move"), sent, "");
   }
   document.addEventListener("pointerup", dropped);
   document.addEventListener("pointercancel", function () {
     if (dragged) { dragged.item.classList.remove("dragging"); }
     dragged = null;
     land(null);
+  });
+
+  // Which groups are folded is remembered by this browser, for each page. Not while a search shows
+  // what it found.
+  function foldsOf(page) {
+    try { return JSON.parse(localStorage.getItem("mycodo.folds." + page.getAttribute("data-arrangement"))) || {}; }
+    catch (error) { return {}; }
+  }
+  function fold() {
+    var page = document.querySelector("[data-arrangement]");
+    if (!page || page.hasAttribute("data-searched")) { return; }
+    var kept = foldsOf(page);
+    page.querySelectorAll("details[data-fold]").forEach(function (group) {
+      var id = group.getAttribute("data-fold");
+      if (typeof kept[id] === "boolean") { group.open = kept[id]; }
+    });
+  }
+  document.addEventListener("toggle", function (event) {
+    var group = event.target;
+    if (!group.matches || !group.matches("details[data-fold]")) { return; }
+    var page = group.closest("[data-arrangement]");
+    if (!page || page.hasAttribute("data-searched")) { return; }
+    var kept = foldsOf(page);
+    kept[group.getAttribute("data-fold")] = group.open;
+    try { localStorage.setItem("mycodo.folds." + page.getAttribute("data-arrangement"), JSON.stringify(kept)); }
+    catch (error) { /* no storage: it just isn't remembered */ }
+  }, true);
+  document.addEventListener("DOMContentLoaded", fold);
+  document.addEventListener("htmx:after:swap", fold);
+  // What's in a folded group doesn't keep itself up to date, so it does when the group is opened
+  document.addEventListener("click", function (event) {
+    var head = event.target.closest && event.target.closest("details[data-fold] > summary");
+    if (!head) { return; }
+    window.setTimeout(function () {
+      if (head.parentNode.open) { head.parentNode.querySelectorAll("[data-device][hx-get]").forEach(refresh); }
+    }, 0);
   });
 
   // Times are sent in UTC, and shown in the time of whoever is looking.
@@ -157,18 +233,24 @@
     if (active && active !== document.body && part.contains(active)) { return true; }
     return !!part.querySelector("form[data-typed]");
   }
+  function folded(part) {
+    return !!part.closest("details:not([open])");
+  }
   function ask(address) {
     document.querySelectorAll("[hx-get]").forEach(function (part) {
-      if (part.getAttribute("hx-get") !== address) { return; }
+      // What's in a folded group isn't seen: it asks when the group is opened
+      if (part.getAttribute("hx-get") !== address || folded(part)) { return; }
       if (inUse(part)) { held[address] = true; part.setAttribute("data-behind", ""); return; }
       part.removeAttribute("data-behind");
-      window.htmx.trigger(part, "refresh");
+      // The arrangement has its rows in it, and a row's "refresh" comes up to it: it has a name of its own
+      window.htmx.trigger(part, part.hasAttribute("data-arrangement") ? "relist" : "refresh");
     });
   }
   // An answer that was on its way when someone began to use the part isn't drawn either
   document.addEventListener("htmx:before:swap", function (event) {
     var part = event.detail && event.detail.ctx && event.detail.ctx.sourceElement;
-    if (!part || !part.matches || !part.matches("[data-every][hx-get], [data-device][hx-get]") || !inUse(part)) { return; }
+    var asks = "[data-every][hx-get], [data-device][hx-get], [data-arrangement][hx-get]";
+    if (!part || !part.matches || !part.matches(asks) || !inUse(part)) { return; }
     event.preventDefault();
     held[part.getAttribute("hx-get")] = true;
     part.setAttribute("data-behind", "");
@@ -232,6 +314,15 @@
     if (news || document.hidden || !window.EventSource || !window.htmx) { return; }
     if (!document.querySelector("[data-live]")) { return; }
     news = new EventSource("/live/events");
+    // A stream that was cut and is back: whether the arrangement was changed meanwhile wasn't heard,
+    // so a list asks for itself again. (While the daemon isn't running the stream ends each time it's
+    // opened, and the list asks as often as the browser tries again: that's how it still follows.)
+    var heard = false;
+    news.addEventListener("open", function () {
+      var page = heard && document.querySelector("[data-arrangement][hx-get]");
+      if (page) { refresh(page); }
+      heard = true;
+    });
     ["status", "measurements", "log", "channel"].forEach(function (kind) {
       news.addEventListener(kind, function (event) {
         var device;
@@ -239,7 +330,25 @@
         document.querySelectorAll("[data-device][data-on~=\"" + kind + "\"]").forEach(function (part) {
           if (part.getAttribute("data-device") === device) { refresh(part); }
         });
+        // A part that shows several devices (a Function's Actions) names them all
+        document.querySelectorAll("[data-devices~=\"" + device + "\"][data-on~=\"" + kind + "\"]").forEach(refresh);
+        // How a device is doing is counted on its group, which shows it while the group is folded
+        var page = kind === "status" && document.querySelector("[data-arrangement][hx-get]");
+        if (page && page.querySelector("[data-device=\"" + device + "\"]")) { refresh(page); }
       });
+    });
+    // The arrangement was changed: on another page, by someone else, or through the API. A list that's
+    // looked at is drawn again. One that's being arranged says so and stays as it is, so nothing moves
+    // under the pointer.
+    news.addEventListener("arranged", function (event) {
+      var from;
+      try { from = JSON.parse(event.data).from; } catch (error) { return; }
+      var page = document.querySelector("[data-arrangement]");
+      if (!page || from === me) { return; }
+      // Marked as changed elsewhere, which only this does: a list that asks again because a device's
+      // state changed, and can't be drawn while it's used, is behind too, and nothing was arranged
+      page.setAttribute("data-elsewhere", "");
+      if (!page.hasAttribute("data-arranging")) { refresh(page); }
     });
   }
   function hush() {
@@ -252,6 +361,6 @@
     if (document.hidden) { hush(); return; }
     // Looked at again: what happened meanwhile wasn't heard, so everything asks now
     listen();
-    document.querySelectorAll("[data-every][hx-get], [data-device][hx-get]").forEach(refresh);
+    document.querySelectorAll("[data-every][hx-get], [data-device][hx-get], [data-arrangement][hx-get]").forEach(refresh);
   });
 })();

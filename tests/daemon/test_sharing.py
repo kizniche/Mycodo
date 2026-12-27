@@ -1111,3 +1111,68 @@ async def test_what_it_waits_for_is_said_all_the_time(daemon, devices, valves, m
         await asyncio.sleep(0)
         said.add(wanted(daemon, fan)["waiting"])
     assert len(said) == 1
+
+
+# Functions as devices, for an order that names them. They aren't run here: the tests ask in their names.
+TIMER = """
+from mycodo.module import Function
+
+MODULE = {"kind": "function", "id": "timer", "name": "Timer", "period": 60}
+
+
+class Timer(Function):
+    def run(self):
+        pass
+"""
+
+
+async def test_the_function_a_user_put_first_decides_and_the_order_is_changed_as_it_runs(
+    daemon, devices, valves, registry, write_module
+):
+    registry.add_file(write_module(TIMER, "timer.py"), "builtin")
+    assert registry.problems == {}
+    fan = add(devices, "Fan")
+    day, night = (devices.add("function", "timer", name=name) for name in ("Day", "Night"))
+    await daemon.start()
+    await running(daemon, fan)
+    channel, share = fan.channels[0].id, daemon.sharing
+    for one in (day, night):
+        share.control(channel, one.id, one.name)
+    share.ask(channel, day.id, "Day", True)
+    share.ask(channel, night.id, "Night", False)
+    # No order: on while any of them asks
+    await at(daemon, fan, "on", "Day")
+    # Night is put first, on the Output's page: it decides alone, on and off. The channel follows when
+    # the order is saved, without anything else happening.
+    devices.update_channel(channel, settings={"order": [night.id]})
+    await daemon.reload(fan.id)
+    await at(daemon, fan, "off", "Night")
+    devices.update_channel(channel, settings={"order": [day.id, night.id]})
+    await daemon.reload(fan.id)
+    await at(daemon, fan, "on", "Day")
+    # The first doesn't work any more: the next one decides
+    share.leave(day.id, failed=True)
+    await at(daemon, fan, "off", "Night")
+    # Another setting that's saved leaves the order as it is, and switches nothing
+    calls = len(sets(valves, 0))
+    devices.update_channel(channel, settings={"min_off": 0})
+    await daemon.reload(fan.id)
+    await asyncio.sleep(0.05)
+    assert len(sets(valves, 0)) == calls and state_of(daemon, fan).by == "Night"
+    assert await recorded(daemon, fan) == [0.0, 1.0, 0.0, 1.0, 0.0]
+
+
+async def test_an_order_that_was_saved_is_there_when_the_daemon_starts(daemon, devices, valves, registry, write_module):
+    registry.add_file(write_module(TIMER, "timer.py"), "builtin")
+    fan = add(devices, "Fan")
+    day, night = (devices.add("function", "timer", name=name) for name in ("Day", "Night"))
+    devices.update_channel(fan.channels[0].id, settings={"order": [night.id, day.id]})
+    await daemon.start()
+    await running(daemon, fan)
+    channel, share = fan.channels[0].id, daemon.sharing
+    share.ask(channel, day.id, "Day", True)
+    share.ask(channel, night.id, "Night", False)
+    # Without the order it would be on, since Day asks for it
+    await eventually(lambda: wanted(daemon, fan)["by"] == ["Night"])
+    await asyncio.sleep(0.05)
+    assert state_of(daemon, fan).state == "off" and sets(valves, 0)[-1][1] != "on"

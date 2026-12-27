@@ -1,0 +1,4 @@
+<p class="state-line">{% include "partials/action_tag.html" %}</p>
+{% if view.state == "inactive" %}<p class="muted">{{ _("It's left out when the list runs. Set it up, then activate it.") }}</p>{% endif %}
+{% if view.message and view.state == "error" %}<p class="error" role="alert">{{ view.message }}</p>{% endif %}
+{% if view.said %}<p>{{ _("Its last run:") }} {{ view.said }}{% if view.ran_at %} <time class="muted small" datetime="{{ view.ran_at }}">{{ view.ran_at|clock }}</time>{% endif %}</p>{% endif %}

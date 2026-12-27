@@ -218,3 +218,145 @@ def test_a_mycodo_8_database_is_refused_and_named(new_database):
     with pytest.raises(MigrationError, match="Mycodo 8 database"):
         upgrade(new_database)
     assert set(inspect(new_database.engine).get_table_names()) == {"alembic_version", "input"}
+
+
+def test_the_groups_of_every_list_become_one_arrangement(new_database):
+    upgrade(new_database, "0004")
+    groups = [
+        # id, kind, name, position
+        ("in-tent", "input", "Tent", 0),
+        ("in-room", "input", "Room", 1),
+        ("in-tent-2", "input", "Tent", 2),
+        ("out-shed", "output", "Shed", 0),
+        ("out-tent", "output", "Tent", 1),
+        ("out-tent-2", "output", "Tent", 2),
+        ("out-tent-3", "output", "Tent", 3),
+        ("fn-room", "function", "Room", 0),
+    ]
+    listed = [
+        # id, kind, group, position
+        ("i1", "input", "in-tent", 0),
+        ("i2", "input", "in-tent-2", 0),
+        ("i3", "input", None, 0),
+        ("o1", "output", "out-tent", 1),
+        ("o2", "output", "out-tent", 0),
+        ("o3", "output", "out-tent-2", 0),
+        ("o4", "output", "out-tent-3", 0),
+        ("o5", "output", "out-shed", 0),
+        ("f1", "function", "fn-room", 0),
+    ]
+    with new_database.write() as session:
+        for group_id, kind, name, position in groups:
+            session.execute(
+                text(
+                    "INSERT INTO device_group (id, kind, name, position, created_at) "
+                    "VALUES (:id, :kind, :name, :position, '2026-12-01 00:00:00')"
+                ),
+                {"id": group_id, "kind": kind, "name": name, "position": position},
+            )
+        for device_id, kind, group_id, position in listed:
+            session.execute(
+                text(
+                    "INSERT INTO device (id, kind, module, module_options_version, name, enabled, position, "
+                    "log_level, options, group_id, created_at, updated_at) VALUES (:id, :kind, 'm', 1, :id, 0, "
+                    ":position, 'info', '{}', :group, '2026-12-01 00:00:00', '2026-12-02 00:00:00')"
+                ),
+                {"id": device_id, "kind": kind, "group": group_id, "position": position},
+            )
+    upgrade(new_database)
+    with new_database.read() as session:
+        left = session.execute(text("SELECT id, name, position FROM device_group ORDER BY position")).all()
+        where = dict(session.execute(text("SELECT id, group_id FROM device")).all())
+        order = [row.id for row in session.execute(text("SELECT id FROM device ORDER BY group_id, kind, position"))]
+        changed = session.execute(text("SELECT DISTINCT updated_at FROM device")).scalars().all()
+        columns = [row[1] for row in session.execute(text("PRAGMA table_info(device_group)"))]
+    # Groups of the same name on two lists are one now, in the order of the Inputs' list, then what only
+    # the Outputs had. Two of one list that were called the same stay two: each takes one of the other
+    # list's in turn, and a third stays alone.
+    assert [tuple(row) for row in left] == [
+        ("in-tent", "Tent", 0),
+        ("in-room", "Room", 1),
+        ("in-tent-2", "Tent", 2),
+        ("out-shed", "Shed", 3),
+        ("out-tent-3", "Tent", 4),
+    ]
+    assert where == {
+        "i1": "in-tent",
+        "i2": "in-tent-2",
+        "i3": None,
+        "o1": "in-tent",
+        "o2": "in-tent",
+        "o3": "in-tent-2",
+        "o4": "out-tent-3",
+        "o5": "out-shed",
+        "f1": "in-room",
+    }
+    # Each kind's order in a group is as it was, and no device counts as changed
+    assert order.index("o2") < order.index("o1")
+    assert len(changed) == 1 and str(changed[0]).startswith("2026-12-02")
+    assert "kind" not in columns
+
+
+def test_devices_keep_what_they_have_when_how_actions_run_is_added(new_database):
+    upgrade(new_database, "0005")
+    with new_database.write() as session:
+        session.execute(
+            text(
+                "INSERT INTO device_group (id, name, position, created_at) "
+                "VALUES ('g', 'Tent', 0, '2026-12-01 00:00:00')"
+            )
+        )
+        for device_id, kind, parent, group, period in (
+            ("f", "function", None, "g", 60.0),
+            ("a", "action", "f", None, None),
+            ("o", "output", None, None, None),
+        ):
+            session.execute(
+                text(
+                    "INSERT INTO device (id, kind, module, module_options_version, name, enabled, parent_id, "
+                    "group_id, position, period, start_offset, log_level, options, created_at, updated_at) "
+                    "VALUES (:id, :kind, 'm', 3, :id, 1, :parent, :group, 2, :period, 1.5, 'debug', :options, "
+                    "'2026-12-01 00:00:00', '2026-12-02 00:00:00')"
+                ),
+                {
+                    "id": device_id,
+                    "kind": kind,
+                    "parent": parent,
+                    "group": group,
+                    "period": period,
+                    "options": json.dumps({"level": 4}),
+                },
+            )
+        session.execute(
+            text("INSERT INTO channel (id, device_id, number, name, options) VALUES ('c', 'o', 0, '', '{}')")
+        )
+    upgrade(new_database)
+    with new_database.read() as session:
+        rows = {row.id: row for row in session.execute(text("SELECT * FROM device"))}
+        assert sorted(rows) == ["a", "f", "o"]
+        function, action = rows["f"], rows["a"]
+        assert (function.kind, function.module, function.module_options_version, function.enabled) == (
+            "function",
+            "m",
+            3,
+            1,
+        )
+        assert (function.group_id, function.position, function.period, function.start_offset) == ("g", 2, 60.0, 1.5)
+        assert (function.log_level, json.loads(function.options)) == ("debug", {"level": 4})
+        assert (function.created_at[:10], function.updated_at[:10]) == ("2026-12-01", "2026-12-02")
+        assert (action.parent_id, action.period) == ("f", None)
+        # An Action is in its parent's one list and waited for, and Actions that still run aren't started again
+        for row in rows.values():
+            assert (row.action_list, row.action_no_wait, row.actions_again) == ("", 0, "skip")
+        # What points at a device still does
+        assert session.execute(text("SELECT device_id FROM channel WHERE id = 'c'")).scalar() == "o"
+        assert session.execute(text("PRAGMA foreign_key_check")).all() == []
+    indexes = {index["name"] for index in inspect(new_database.engine).get_indexes("device")}
+    assert indexes == {"ix_device_kind_position", "ix_device_module", "ix_device_parent_id_position"}
+    with pytest.raises(Exception, match="ck_device_actions_again"), new_database.write() as session:
+        session.execute(text("UPDATE device SET actions_again = 'twice' WHERE id = 'f'"))
+    # Deleting a device still takes its Actions with it
+    with new_database.write() as session:
+        session.execute(text("DELETE FROM device WHERE id = 'f'"))
+    with new_database.read() as session:
+        assert session.execute(text("SELECT id FROM device ORDER BY id")).scalars().all() == ["o"]

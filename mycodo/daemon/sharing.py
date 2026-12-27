@@ -141,13 +141,19 @@ class Sharing:
             settings = channel.settings or {}
             label = channel_label(device.name, len(device.channels), channel.name, channel.number)
             share = self._shares.get(channel.id)
+            order = tuple(str(one) for one in settings.get("order") or ())
             if share is None:
                 share = self._shares[channel.id] = _Share(channel.id, device.id, label, channel.type)
                 share.demand.default = _want(settings.get("default", OFF))
+                share.demand.order = order
             else:
                 share.label = label
                 # Saving a setting switches nothing
                 share.demand.set_default(_want(settings.get("default", OFF)), _now())
+                if order != share.demand.order:
+                    # Except which Function decides: that's what the order is for, so the channel follows
+                    share.demand.order = order
+                    self._look_at(share)
             after = settings.get("after_max_on")
             share.demand.rest = float(after) if isinstance(after, int | float) else None
         for share in [one for one in self._shares.values() if one.device_id == device.id]:
@@ -345,6 +351,7 @@ class Sharing:
         amount: float | None = None,
         lasts: float | None = None,
         holds: bool = False,
+        action: bool = False,
     ) -> None:
         """Make a Function's request for a channel, or change it. See ``Demand.ask()``."""
         share = self._share(channel_id)
@@ -352,7 +359,8 @@ class Sharing:
             raise ValueError("A duty cycle is from 0 to 100")
         if share.type == "pwm" and on and amount is None:
             amount = self.last_amount(channel_id)
-        share.demand.ask(function, name, Want(on, amount if share.type == "pwm" and on else None), _now(), lasts, holds)
+        want = Want(on, amount if share.type == "pwm" and on else None)
+        share.demand.ask(function, name, want, _now(), lasts, holds, action)
         self._look_at(share)
 
     def is_shared(self, channel_id: str) -> bool:
@@ -374,6 +382,28 @@ class Sharing:
         want = self._share(channel_id).demand.asked(function, _now())
         return want.on if want is not None else None
 
+    def wants(self, channel_id: str, function: str) -> Want | None:
+        """What a Function asks of a channel now. None when it doesn't ask."""
+        return self._share(channel_id).demand.asked(function, _now())
+
+    def taken_over(self, channel_id: str, function: str, name: str, last: Want) -> str:
+        """Why what one of a Function's askers last asked of a channel isn't what's asked of it any more, in
+        words. Nothing while it is: also while something else has the say for now, like a channel that's
+        kept off, since it counts again afterwards."""
+        demand, now = self._share(channel_id).demand, _now()
+        decision = demand.decide(now)
+        if decision.source == OVERRIDE:
+            return f"{' and '.join(decision.by) or 'a user'} set a manual override"
+        wants = demand.asked(function, now)
+        if wants is None:
+            taken = demand.taken_from(function)
+            if taken is not None:
+                # Who took over, not only that it's over
+                how, by = taken
+                return f"{by or 'a user'} switched it" if how == HAND else f"{by} asked for something else"
+            return "what it asked for has ended"
+        return "" if wants == last else f"{name} asks for something else by now"
+
     def controls_only(self, function: str, channel_ids: Iterable[str]) -> None:
         """A Function that's started again with other settings controls these channels and no others."""
         these = set(channel_ids)
@@ -383,11 +413,11 @@ class Sharing:
 
     def settle(self, function: str, asked: Iterable[str], kept_off: Iterable[str]) -> None:
         """A Function that was started again knows what it wants: what it asked for before and didn't now
-        is over."""
+        is over. Not what its Actions asked for."""
         asks, keeps = set(asked), set(kept_off)
         for share in self._shares.values():
             if share.channel_id not in asks:
-                share.demand.withdraw(function)
+                share.demand.withdraw(function, own=True)
             if share.channel_id not in keeps:
                 share.demand.free(function)
             self._look_at(share)

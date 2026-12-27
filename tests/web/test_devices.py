@@ -46,6 +46,7 @@ MODULE = {
         {"id": "key", "type": "secret", "label": "Key"},
         {"id": "formula", "type": "code", "label": "Formula"},
         {"id": "source", "type": "measurement", "label": "Compensate with"},
+        {"id": "plan", "type": "method", "label": "Follows"},
     ],
 }
 
@@ -81,6 +82,10 @@ class Daemon:
 
     async def reload(self, device_id):
         self.reloaded.append(device_id)
+
+    async def reload_actions(self, device_id):
+        # Told of a device's Actions only: the device itself isn't started again
+        self.reloaded.append(("actions of", device_id))
 
     async def measure(self, device_id):
         if isinstance(self.measured, Exception):
@@ -147,6 +152,33 @@ class Daemon:
             raise DaemonDown
         for event in self.news:
             yield event
+
+    # Commands, Actions run by hand and the clock: ``asked`` is what the pages asked for, in order, and
+    # ``refuse`` is what the next one is refused with.
+
+    def _asked_for(self, *what):
+        if not self.up:
+            raise DaemonDown
+        refused = getattr(self, "refuse", None)
+        if refused is not None:
+            self.refuse = None
+            raise refused
+        self.__dict__.setdefault("asked_for", []).append(what)
+
+    async def command(self, device_id, command, fields, by=""):
+        self._asked_for("command", device_id, command, dict(fields), by)
+        return getattr(self, "says", "Done")
+
+    async def run_actions(self, device_id, which="", by=""):
+        self._asked_for("list", device_id, which, by)
+        return getattr(self, "starts", True)
+
+    async def run_action(self, action_id, by=""):
+        self._asked_for("action", action_id, by)
+
+    async def clock_is_right(self, by=""):
+        self._asked_for("clock", by)
+        return True
 
 
 @pytest.fixture
@@ -271,7 +303,11 @@ def test_a_devices_page_is_drawn_from_what_its_module_declares(client):
     # Folded away
     assert re.search(r'<details class="advanced">\s*<summary>Advanced</summary>.*option\.heater', page, re.S)
     # An option of a sort the pages don't edit yet is shown as it is
-    assert "Compensate with" in page and "Can't be changed on this page yet." in page
+    assert "Follows" in page and "Can't be changed on this page yet." in page
+    # A measurement of another device is chosen from those there are: none yet
+    assert "Compensate with" in page and '<option value="">Choose a measurement</option>' in page
+    # A field that can't be changed doesn't say it's on the form, so it's never read from it
+    assert 'name="shown.plan"' not in page and 'name="shown.source"' in page
     # What the device is, from the module: links are only made of addresses of the web
     assert "How full a tank is." in page and 'href="https://example.com/gauge.pdf"' in page
     assert "javascript:alert(1)" in page and 'href="javascript:' not in page
@@ -698,68 +734,6 @@ def test_the_browsers_tab_has_mycodos_icon(client):
     assert icon.status_code == 200 and icon.headers["content-type"].startswith("image/svg+xml")
 
 
-def listed(client):
-    """The Inputs list as its page shows it: the group names and the device names, in their order."""
-    page = client.get("/inputs").text
-    return re.findall(r'scope="rowgroup">([^<]+)</th>|<a href="/inputs/[0-9a-f-]{36}">([^<]+)</a>', page)
-
-
-def names(found):
-    return [("# " + group) if group else device for group, device in found]
-
-
-def test_the_list_is_put_in_order_and_in_named_groups_from_its_page(client, daemon):
-    first, second, third = add(client), add(client, "system_cpu_load"), add(client, "htu21d")
-    assert names(listed(client)) == ["Gauge", "CPU load", "HTU21D"]
-    assert 'href="/inputs/arrange"' in client.get("/inputs").text
-    page = client.get("/inputs/arrange")
-    assert page.status_code == 200 and "In no group" in page.text and "Name of a new group" in page.text
-    sent = {"csrf": client.csrf}
-
-    def post(path, **more):
-        answer = client.post(path, data=sent | more)
-        assert (answer.status_code, answer.headers.get("location")) == (303, "/inputs/arrange"), answer.text[:300]
-
-    post(f"/inputs/{third.id}/move", by="-1")
-    assert names(listed(client)) == ["Gauge", "HTU21D", "CPU load"]
-    post("/inputs/groups/new", name="Tent")
-    post("/inputs/groups/new", name="Drying room")
-    tent, room = client.devices.groups("input")
-    post(f"/inputs/{first.id}/move", group=tent.id)
-    post(f"/inputs/{second.id}/move", group=tent.id)
-    assert names(listed(client)) == ["HTU21D", "# Tent", "Gauge", "CPU load", "# Drying room"]
-    # A group with nothing in it is still listed, and says so
-    assert "Nothing in this group." in client.get("/inputs").text
-    post(f"/inputs/groups/{room.id}/move", by="-1")
-    post(f"/inputs/groups/{tent.id}/rename", name="Tent 1")
-    post(f"/inputs/{second.id}/move", by="-1")
-    assert names(listed(client)) == ["HTU21D", "# Drying room", "# Tent 1", "CPU load", "Gauge"]
-    # Out of its group, and a group deleted with what's in it left in none
-    post(f"/inputs/{second.id}/move", group="")
-    post(f"/inputs/groups/{tent.id}/delete")
-    assert names(listed(client)) == ["HTU21D", "CPU load", "Gauge", "# Drying room"]
-    # Where a device is listed is nothing the daemon is told
-    assert daemon.reloaded == []
-    # The page that does it: each device's group is chosen where the device is, and the ends can't be passed
-    page = client.get("/inputs/arrange").text
-    assert f'<option value="{room.id}">Drying room</option>' in page and "data-submit-on-change" in page
-    assert page.count(" disabled>↑</button>") == 2 and page.count(" disabled>↓</button>") == 2
-
-    # What can't be done is said on the page
-    wrong = client.post("/inputs/groups/new", data=sent | {"name": " "})
-    assert wrong.status_code == 400 and "A group needs a name" in wrong.text
-    assert client.post(f"/inputs/{first.id}/move", data=sent | {"group": "no-such-group"}).status_code == 404
-    assert client.post("/inputs/groups/no-such-group/delete", data=sent).status_code == 404
-    assert client.post(f"/inputs/{first.id}/move", data={"by": "1"}).status_code == 403
-    # Putting the list in order is changing settings
-    as_role(client, "monitor")
-    assert 'href="/inputs/arrange"' not in client.get("/inputs").text
-    assert client.get("/inputs/arrange").status_code == 403
-    for path in (f"/inputs/{first.id}/move", "/inputs/groups/new", f"/inputs/groups/{room.id}/delete"):
-        assert client.post(path, data={"csrf": client.csrf, "name": "x", "by": "1"}).status_code == 403, path
-    assert names(listed(client)) == ["HTU21D", "CPU load", "Gauge", "# Drying room"]
-
-
 def test_a_key_that_was_typed_has_to_be_typed_again_after_a_save_that_is_refused(client):
     device = add(client)
     wrong = client.post(f"/inputs/{device.id}", data=settings(client, period="0.01", **{"option.key": "typed-key"}))
@@ -783,33 +757,6 @@ def test_a_part_for_a_deleted_device_takes_the_place_of_the_part_that_asked(clie
         gone = client.get(f"/inputs/{device.id}/{part}", headers={"HX-Request": "true"})
         # In place of the part with its address and its timer, so nothing asks again
         assert gone.status_code == 200 and gone.headers["hx-reswap"] == "outerHTML"
-
-
-def test_dropping_a_device_or_a_group_somewhere_puts_it_there(client):
-    first, second, third = add(client), add(client, "system_cpu_load"), add(client, "htu21d")
-    sent = {"csrf": client.csrf}
-    for name in ("Tent", "Drying room"):
-        client.post("/inputs/groups/new", data=sent | {"name": name})
-    tent, room = client.devices.groups("input")
-    # What the page's script sends when something is dropped: the group it's in now, and its place there
-    assert client.post(f"/inputs/{third.id}/move", data=sent | {"group": "", "to": "0"}).status_code == 303
-    assert names(listed(client)) == ["HTU21D", "Gauge", "CPU load", "# Tent", "# Drying room"]
-    client.post(f"/inputs/{first.id}/move", data=sent | {"group": tent.id, "to": "0"})
-    client.post(f"/inputs/{third.id}/move", data=sent | {"group": tent.id, "to": "0"})
-    client.post(f"/inputs/{second.id}/move", data=sent | {"group": tent.id, "to": "1"})
-    assert names(listed(client)) == ["# Tent", "HTU21D", "CPU load", "Gauge", "# Drying room"]
-    # A group dropped above another
-    client.post(f"/inputs/groups/{room.id}/move", data=sent | {"by": "-1"})
-    assert names(listed(client)) == ["# Drying room", "# Tent", "HTU21D", "CPU load", "Gauge"]
-    # The page says what can be dragged, and where its new place is sent
-    page = client.get("/inputs/arrange").text
-    assert f'<tr data-sort-item="device" data-move="/inputs/{third.id}/move">' in page
-    assert f'data-sort-item="group" data-move="/inputs/groups/{tent.id}/move"' in page
-    assert f'<tbody data-sort-list="device" data-group="{tent.id}">' in page
-    assert '<tbody data-sort-list="device" data-group="">' in page and page.count("data-sort-handle") == 5
-    # A place that isn't a number is no place: nothing moves
-    client.post(f"/inputs/{third.id}/move", data=sent | {"to": "first"})
-    assert names(listed(client)) == ["# Drying room", "# Tent", "HTU21D", "CPU load", "Gauge"]
 
 
 VALVE = """

@@ -9,8 +9,8 @@ import functools
 import json
 import math
 import re
-from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
@@ -18,7 +18,7 @@ from typing import Any, Final, Protocol, TypeVar
 
 from pydantic import BaseModel
 from sqlalchemy import Select, delete, func, or_, select, update
-from sqlalchemy.orm import Session, object_session
+from sqlalchemy.orm import Session, object_session, selectinload
 
 from mycodo.db import (
     Channel,
@@ -108,6 +108,52 @@ class Use:
     target_id: str
 
 
+@dataclass(frozen=True, slots=True)
+class UsedBy:
+    """A line of what uses a device, for a person to read: who, what for, and what of the device."""
+
+    # The device whose page shows it: the user itself, or the device an Action belongs to. None for what
+    # has no page of its own (a widget, a method).
+    page_kind: str | None
+    page_id: str | None
+    name: str
+    # input, output, function, action, widget or method
+    kind: str
+    # Whether it's activated. None for what isn't activated or deactivated.
+    enabled: bool | None
+    # The option that names the device, as its page calls it
+    what_for: str
+    # The channel or measurement it uses, by name. Nothing for the device as a whole.
+    target: str
+    interlock: bool = False
+    # The channel it uses, where it's one. None for a measurement, and for the device as a whole.
+    channel_id: str | None = None
+    # The Function that asks for it: the user itself, or the one its Action belongs to. None for the rest.
+    function_id: str | None = None
+    function_name: str = ""
+    # It uses a measurement of the device: it reads it, and asks nothing of the device
+    measurement: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class Uses:
+    """A line of what a device uses, for a person to read: what, which part of it, and what for."""
+
+    # The device that's used: the one a channel or a measurement belongs to
+    device_id: str
+    device_kind: str
+    device_name: str
+    # The channel or measurement of it, by name. Nothing for the device as a whole, or its only one.
+    target: str
+    # The option that names it, as its page calls it
+    what_for: str
+    # The Action that has it chosen, where it isn't the device itself
+    action_id: str | None = None
+    action_name: str = ""
+    # For a channel: the other Functions that use it too, as ID and name. They share it.
+    shared_with: tuple[tuple[str, str], ...] = ()
+
+
 class InUse(ServiceError):
     """Something can't be deleted while these use it."""
 
@@ -164,12 +210,60 @@ class MeasurementInfo:
 
 @dataclass(frozen=True, slots=True)
 class GroupInfo:
-    """A named group on a list of devices."""
+    """A named group of devices."""
 
     id: str
-    kind: str
     name: str
     position: int
+
+
+@dataclass(frozen=True, slots=True)
+class Place:
+    """Where a device is listed: its group (None: in none), and the device of its kind that's before it there
+    (None: it's the first)."""
+
+    group_id: str | None
+    after: str | None
+    # For an Action, which is in no group: the list of its parent's that it's in
+    action_list: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Moved:
+    """A device that was moved, with where it was: moving it there again undoes it."""
+
+    device: "DeviceInfo"
+    before: Place
+    now: Place
+
+
+@dataclass(frozen=True, slots=True)
+class GroupChanged:
+    """A group that was renamed or moved, with what it was called and which group it came after (None: it
+    was the first): the same again with these undoes it."""
+
+    group: GroupInfo
+    name: str
+    after: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class GroupDeleted:
+    """What a deleted group was: its name, the group it came after, and the devices it had, kind by kind in
+    their order. ``add_group`` with these makes it again."""
+
+    name: str
+    after: str | None
+    devices: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Arranged:
+    """One part of the arrangement: a group (None: what's in no group) with its devices, each kind in its
+    order."""
+
+    group: GroupInfo | None
+    devices: Mapping[str, Sequence["DeviceInfo"]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -201,6 +295,11 @@ class DeviceInfo:
     measurements: tuple[MeasurementInfo, ...]
     created_at: datetime
     updated_at: datetime
+    # For an Action: which of its parent's lists it's in, and whether the next one begins without waiting
+    # for it. For a Function or an Input: what happens when its Actions are asked for while they still run.
+    action_list: str = ""
+    no_wait: bool = False
+    actions_again: str = "skip"
 
 
 class _Unset(Enum):
@@ -212,12 +311,19 @@ UNSET: Final = _Unset.UNSET
 _LIST_ITEM = re.compile(r"(.*)\.(\d+)")
 MEASUREMENT_NAME_MAX = 100
 NAME_MAX = 100
-# The kinds of device that have a list of their own, with an order and groups
 # A channel's settings that are Mycodo's own, the same for every output: kept in the channel's
 # options under this key, beside the ones its module declares
 CHANNEL_SETTINGS: Final = "mycodo"
 # What a Function was in the middle of is saved with this before its name: it ends when it's deactivated
 RUN_KEY: Final = "run:"
+# What a Function or an Input does when its Actions are asked for while they still run: leave it, or end
+# the run and begin again from the first one
+# The command every Input has
+MEASURE: Final = "measure"
+SKIP: Final = "skip"
+START_OVER: Final = "start_over"
+# Actions one list can have
+ACTIONS_MOST: Final = 50
 # A channel's default state is what it's at when Mycodo starts, and whenever no Function controls it.
 # The other is what it's set to when its device stops. A PWM channel can have a duty cycle for either.
 # "keep" leaves it as it is when it stops. There's no "as it was" at the start: how long the system
@@ -238,6 +344,9 @@ CHANNEL_DEFAULTS: Final[Mapping[str, Any]] = {
     "max_on": 0.0,
     # To be chosen with a longest time on: it isn't filled in
     "after_max_on": None,
+    # The Functions a user put in an order, by their IDs: the first of them that works decides alone, on
+    # and off. The ones that aren't in it count together, after these.
+    "order": (),
 }
 # Beside those, and kept in a table of their own: the channels it's never on together with, each as
 # {"channel": its ID, "wait": the seconds one of the two has to be off before the other goes on}. It
@@ -255,7 +364,9 @@ def channel_settings(stored: Mapping[str, Any]) -> dict[str, Any]:
     """A channel's own settings from what's saved, with the defaults for what isn't."""
     saved = stored.get(CHANNEL_SETTINGS)
     saved = saved if isinstance(saved, Mapping) else {}
-    return {key: saved.get(key, default) for key, default in CHANNEL_DEFAULTS.items()}
+    settings = {key: saved.get(key, default) for key, default in CHANNEL_DEFAULTS.items()}
+    settings["order"] = list(settings["order"])
+    return settings
 
 
 GROUPED_KINDS = (DeviceKind.INPUT, DeviceKind.OUTPUT, DeviceKind.FUNCTION)
@@ -284,7 +395,7 @@ class DeviceService:
 
     def all(self, kind: str | None = None, parent_id: str | None = None, secrets: bool = False) -> list[DeviceInfo]:
         """Devices in their order: all of a kind, or the Actions of a parent."""
-        query = select(Device).order_by(Device.kind, Device.position, Device.created_at)
+        query = select(Device).order_by(Device.kind, Device.position, Device.created_at).options(*_WITH_ITS_PARTS)
         if kind is not None:
             query = query.where(Device.kind == kind)
         if parent_id is not None:
@@ -301,13 +412,22 @@ class DeviceService:
         parent_id: str | None = None,
         options: Mapping[str, Any] | None = None,
         edit_code: bool = False,
+        group_id: str | None = None,
+        new_group: str | None = None,
+        action_list: str = "",
     ) -> DeviceInfo:
         """Add a device of a module, not active yet, with its channels and measurements as the module declares them.
 
         Options not given get the module's defaults. ``edit_code`` says whether the user may set
-        options that hold Python code.
+        options that hold Python code. It's listed last among those of its kind in its group (``group_id``),
+        or in no group. With ``new_group``, a group of that name is made for it, as the last one: together
+        with the device, so no empty group stays when the device can't be added. An Action is the last of
+        its parent's, in the list that's named (``action_list``) where its parent has several.
         """
-        return self._with_checks(functools.partial(self._add, kind, module_id, name, parent_id, options, edit_code))
+        add = functools.partial(
+            self._add, kind, module_id, name, parent_id, options, edit_code, group_id, new_group, action_list
+        )
+        return self._with_checks(add)
 
     def _add(
         self,
@@ -317,6 +437,9 @@ class DeviceService:
         parent_id: str | None,
         options: Mapping[str, Any] | None,
         edit_code: bool,
+        group_id: str | None,
+        new_group: str | None,
+        action_list: str,
         checked: str | None,
     ) -> DeviceInfo:
         module = self._module(kind, module_id)
@@ -324,6 +447,17 @@ class DeviceService:
         with self._database.write() as session:
             if (kind == DeviceKind.ACTION) != (parent_id is not None):
                 raise NotAllowed("An Action is added to a Function or an Input, and only an Action is")
+            if (group_id is not None or new_group is not None) and parent_id is not None:
+                raise NotAllowed("An Action is listed under the device it belongs to, not in a group")
+            if new_group is not None:
+                if group_id is not None:
+                    raise NotAllowed("A device is added to a group that's there, or to a new one, not both")
+                made = DeviceGroup(name=_group_name(new_group), position=len(self._groups(session)))
+                session.add(made)
+                session.flush()
+                group_id = made.id
+            elif group_id is not None:
+                self._group(session, group_id)
             if parent_id is not None:
                 parent = self._device(session, parent_id)
                 parent_module = self._registry.find(parent.kind, parent.module)
@@ -332,9 +466,14 @@ class DeviceService:
                 )
                 if parent.kind not in declaration["applies_to"] or not runs_actions:
                     raise NotAllowed(f"{module.name} can't be added to {parent.name}")
+                self._check_list(session, parent, action_list)
+            elif action_list:
+                raise NotAllowed("Only an Action is in a list of Actions")
             position = session.scalar(
                 select(func.coalesce(func.max(Device.position) + 1, 0)).where(
-                    Device.kind == kind, Device.parent_id == parent_id if parent_id else Device.parent_id.is_(None)
+                    Device.kind == kind,
+                    Device.parent_id == parent_id if parent_id else Device.parent_id.is_(None),
+                    Device.group_id == group_id if group_id else Device.group_id.is_(None),
                 )
             )
             device = Device(
@@ -343,8 +482,10 @@ class DeviceService:
                 module_options_version=module.options_version,
                 name=(name or "").strip() or module.name,
                 parent_id=parent_id,
+                group_id=group_id,
                 position=position or 0,
                 period=_default_period(module),
+                action_list=action_list,
             )
             session.add(device)
             channel_options = option_tools.to_stored(option_tools.validate(module.channel_options_model, {}))
@@ -386,8 +527,69 @@ class DeviceService:
             device.channels = [channels[number] for number in sorted(channels)]
             session.flush()
             self._set_options(session, device, module, options or {}, edit_code, checked)
+            self._not_its_functions_own(session, device, module)
+            self._commands_there_are(session, device, module)
             session.flush()
             return self._info(device, secrets=False)
+
+    def _check_list(self, session: Session, parent: Device, action_list: str, but: str = "") -> None:
+        """Raises NotAllowed when a parent has no such list of Actions, or the list is full.
+
+        :param but: the ID of an Action that's in it already, and isn't counted
+        """
+        lists = action_lists(parent.kind, self._registry.find(parent.kind, parent.module))
+        if action_list not in lists:
+            raise NotAllowed(
+                f"{parent.name} has several lists of Actions: say which one it's in"
+                if not action_list
+                else f"{parent.name} has no list of Actions called {action_list[:40]}"
+            )
+        there = session.scalar(
+            select(func.count())
+            .select_from(Device)
+            .where(Device.parent_id == parent.id, Device.action_list == action_list, Device.id != but)
+        )
+        if (there or 0) >= ACTIONS_MOST:
+            raise NotAllowed(f"A list has {ACTIONS_MOST} Actions at most")
+
+    def _commands_there_are(self, session: Session, device: Device, module: LoadedModule) -> None:
+        """Raises InvalidOptions for an option that names a command (``command_of``) the chosen device hasn't."""
+        for option in module.options:
+            named, of = device.options.get(option["id"]), device.options.get(option.get("command_of", ""))
+            if not option.get("command_of") or not named or not isinstance(of, Mapping):
+                continue
+            target = session.get(Device, of.get("device"))
+            found = self._registry.find(target.kind, target.module) if target is not None else None
+            if target is None or found is None:
+                # Its module isn't there, or not yet (users' files are still being read at a start): what
+                # it has isn't known, and that's no reason not to save
+                continue
+            known = commands_of(target.kind, found)
+            if all(command != named for command, _ in known):
+                has = ", ".join(command for command, _ in known)
+                raise InvalidOptions(
+                    {
+                        option["id"]: f"{target.name} has no such command. It has: {has}"
+                        if has
+                        else f"{target.name} has no commands"
+                    }
+                )
+
+    def _not_its_functions_own(self, session: Session, device: Device, module: LoadedModule) -> None:
+        """Raises InvalidOptions for an Action that switches a channel its own Function controls: there it would
+        be the Function's own request, which the Function's next run takes away again."""
+        if device.parent_id is None:
+            return
+        parent = self._device(session, device.parent_id)
+        parent_module = self._registry.find(parent.kind, parent.module)
+        if parent_module is None:
+            return
+        controlled = set(option_tools.controlled(parent_module.options, parent.options))
+        for used in option_tools.references(module.options, device.options):
+            if used.target == "channel" and used.id in controlled:
+                raise InvalidOptions(
+                    {used.option: f"{parent.name} controls this channel itself: its own Actions can't switch it"}
+                )
 
     def update(
         self,
@@ -401,16 +603,31 @@ class DeviceService:
         position: int | _Unset = UNSET,
         options: Mapping[str, Any] | _Unset = UNSET,
         edit_code: bool = False,
+        action_list: str | _Unset = UNSET,
+        no_wait: bool | _Unset = UNSET,
+        actions_again: str | _Unset = UNSET,
     ) -> DeviceInfo:
         """Change what's given and leave the rest.
 
         ``options`` is all of the device's options. A password or key given as None keeps its
         saved value, since pages never get those to send back. Activating a device needs every
-        required option set.
+        required option set. ``action_list`` and ``no_wait`` are an Action's, ``actions_again`` is
+        for a device that has Actions.
         """
+        ran = (action_list, no_wait, actions_again)
         return self._with_checks(
             functools.partial(
-                self._update, device_id, name, enabled, period, start_offset, log_level, position, options, edit_code
+                self._update,
+                device_id,
+                name,
+                enabled,
+                period,
+                start_offset,
+                log_level,
+                position,
+                options,
+                edit_code,
+                ran,
             )
         )
 
@@ -425,10 +642,12 @@ class DeviceService:
         position: int | _Unset,
         options: Mapping[str, Any] | _Unset,
         edit_code: bool,
+        ran: tuple[str | _Unset, bool | _Unset, str | _Unset],
         checked: str | None,
     ) -> DeviceInfo:
         with self._database.write() as session:
             device = self._device(session, device_id)
+            self._set_how_actions_run(session, device, *ran)
             if not isinstance(name, _Unset):
                 if not name.strip():
                     raise ServiceError("A device needs a name")
@@ -463,6 +682,8 @@ class DeviceService:
                 if module is None:
                     raise ServiceError(f"The module {device.module} isn't installed, so its options can't be changed")
                 self._set_options(session, device, module, options, edit_code, checked)
+                self._not_its_functions_own(session, device, module)
+                self._commands_there_are(session, device, module)
                 # All of them, as this version of the module has them
                 device.module_options_version = module.options_version
             if not isinstance(enabled, _Unset | bool):
@@ -492,6 +713,32 @@ class DeviceService:
                     raise Incomplete(missing)
             session.flush()
             return self._info(device, secrets=False)
+
+    def _set_how_actions_run(
+        self,
+        session: Session,
+        device: Device,
+        action_list: str | _Unset,
+        no_wait: bool | _Unset,
+        actions_again: str | _Unset,
+    ) -> None:
+        if not isinstance(action_list, _Unset) and action_list != device.action_list:
+            if device.parent_id is None or not isinstance(action_list, str):
+                raise NotAllowed("Only an Action is in a list of Actions")
+            self._check_list(session, self._device(session, device.parent_id), action_list, but=device.id)
+            device.action_list = action_list
+        if not isinstance(no_wait, _Unset):
+            if not isinstance(no_wait, bool):
+                raise ServiceError("Whether the next Action waits for this one is true or false")
+            if no_wait and device.parent_id is None:
+                raise NotAllowed("Only an Action can be gone on from without waiting")
+            device.action_no_wait = no_wait
+        if not isinstance(actions_again, _Unset):
+            if actions_again not in (SKIP, START_OVER):
+                raise ServiceError(f"Actions asked for while they still run: {SKIP} or {START_OVER}")
+            if not action_lists(device.kind, self._registry.find(device.kind, device.module)):
+                raise NotAllowed(f"{device.name} has no Actions")
+            device.actions_again = actions_again
 
     def device_of_measurement(self, measurement_id: str) -> DeviceInfo:
         """The device a measurement belongs to."""
@@ -574,7 +821,14 @@ class DeviceService:
                 if not isinstance(settings, Mapping):
                     raise ServiceError("The settings are given by name")
                 merged = channel_settings(stored) | {k: v for k, v in settings.items() if k != INTERLOCKS}
-                stored[CHANNEL_SETTINGS] = self._checked_settings(kind, merged)
+                checked = self._checked_settings(kind, merged)
+                are_functions = select(Device.id).where(Device.kind == DeviceKind.FUNCTION, Device.parent_id.is_(None))
+                functions = set(session.scalars(are_functions))
+                if "order" in settings and (unknown := [one for one in checked["order"] if one not in functions]):
+                    raise ServiceError(f"The order has something that isn't a Function: {unknown[0]}")
+                # One that was deleted since isn't kept
+                checked["order"] = [one for one in checked["order"] if one in functions]
+                stored[CHANNEL_SETTINGS] = checked
                 if INTERLOCKS in settings:
                     self._set_interlocks(session, channel, settings[INTERLOCKS])
             channel.options = stored
@@ -621,6 +875,13 @@ class DeviceService:
                 f'someone says so (after_max_on, seconds or "{STAY_OFF}")'
             )
         settings["after_max_on"] = after
+        order = given["order"]
+        listed = isinstance(order, list | tuple) and all(isinstance(one, str) for one in order)
+        if not listed:
+            raise ServiceError("The order is a list of Functions, by their IDs")
+        if len(set(order)) != len(order):
+            raise ServiceError("A Function is in the order once")
+        settings["order"] = list(order)
         return settings
 
     @staticmethod
@@ -712,87 +973,141 @@ class DeviceService:
         found = [unit for unit in listed if unit == stored_in or units.convertible(stored_in, unit)]
         return found if stored_in in found else [stored_in, *found]
 
-    # The order of a list, and its groups
+    # One arrangement for every kind of device: groups, and each kind's order within a group
 
-    def groups(self, kind: str) -> list[GroupInfo]:
-        """The groups of a kind of device, in their order."""
+    def groups(self) -> list[GroupInfo]:
+        """The groups, in their order. Each can hold devices of every kind."""
         with self._database.read() as session:
-            return [_group_info(group) for group in self._groups(session, kind)]
+            return [_group_info(group) for group in self._groups(session)]
 
     def group(self, group_id: str) -> GroupInfo:
         with self._database.read() as session:
             return _group_info(self._group(session, group_id))
 
-    def add_group(self, kind: str, name: str) -> GroupInfo:
-        """A new, empty group at the end of a kind's list."""
-        if kind not in GROUPED_KINDS:
-            raise ServiceError(f"There are no groups of {kind} devices")
+    def arrangement(self, kinds: Iterable[str] = GROUPED_KINDS, secrets: bool = False) -> list[Arranged]:
+        """Everything as it's listed: what's in no group first, then each group in its place, each with its
+        devices of every kind asked for, in their order.
+
+        The one way the arrangement is read. A list of one kind is this with the other kinds left out, so
+        no two lists can disagree, and none keeps an order of its own.
+        """
+        wanted = set(kinds)
+        shown = [str(kind) for kind in GROUPED_KINDS if kind in wanted]
+        with self._database.read() as session:
+            groups = self._groups(session)
+            listed = select(Device).where(Device.kind.in_(shown), Device.parent_id.is_(None))
+            listed = listed.options(*_WITH_ITS_PARTS)
+            placed: dict[tuple[str | None, str], list[DeviceInfo]] = {}
+            for device in session.scalars(listed.order_by(Device.position, Device.created_at, Device.id)):
+                placed.setdefault((device.group_id, device.kind), []).append(self._info(device, secrets))
+            parts: list[DeviceGroup | None] = [None, *groups]
+            return [
+                Arranged(
+                    None if group is None else _group_info(group),
+                    {kind: placed.get((None if group is None else group.id, kind), []) for kind in shown},
+                )
+                for group in parts
+            ]
+
+    def add_group(self, name: str, after: str | None | _Unset = UNSET, devices: Sequence[str] = ()) -> GroupInfo:
+        """A new group: the last, or after another one (None: the first; one that isn't there: the last).
+
+        :param devices: put into it in this order, where they're in no group now. With what ``delete_group``
+            answered, a deleted group is made again with those of its devices that weren't put elsewhere since.
+        """
         with self._database.write() as session:
-            groups = self._groups(session, kind)
-            group = DeviceGroup(kind=kind, name=_group_name(name), position=len(groups))
+            groups = self._groups(session)
+            group = DeviceGroup(name=_group_name(name), position=len(groups))
             session.add(group)
             session.flush()
+            for position, one in enumerate(_put(groups, group, after)):
+                one.position = position
+            session.flush()
+            wanted = list(dict.fromkeys(devices))
+            for kind in GROUPED_KINDS:
+                loose = {one.id: one for one in self._listed(session, kind, None)}
+                its = [loose[device_id] for device_id in wanted if device_id in loose]
+                if its:
+                    self._place(session, [one for one in loose.values() if one not in its], None)
+                    self._place(session, its, group.id)
             return _group_info(group)
 
-    def rename_group(self, group_id: str, name: str) -> GroupInfo:
+    def rename_group(self, group_id: str, name: str, only_from: str | None = None) -> GroupChanged:
+        """Give a group another name. The answer has the name it had.
+
+        :param only_from: only when it's called this now. For undoing a rename: when someone else gave it another
+            name in between, theirs stays, and this says so.
+        """
         with self._database.write() as session:
             group = self._group(session, group_id)
+            if only_from is not None and group.name != only_from:
+                raise NotAllowed(f"The group was renamed meanwhile: it's called {group.name} now")
+            was = GroupChanged(_group_info(group), group.name, _before(self._groups(session), group))
             group.name = _group_name(name)
             session.flush()
-            return _group_info(group)
+            return replace(was, group=_group_info(group))
 
-    def move_group(self, group_id: str, by: int) -> None:
-        """Move a group up (below 0) or down among the groups of its kind, by that many places, stopping at
-        either end."""
+    def move_group(self, group_id: str, after: str | None | _Unset = UNSET) -> GroupChanged:
+        """Put a group after another one (None: first), or last when it isn't said after which. After one
+        that isn't there any more, it's the last too: the answer has where it is, and where it was."""
         with self._database.write() as session:
             group = self._group(session, group_id)
-            groups = self._groups(session, group.kind)
-            for position, one in enumerate(_moved(groups, group, by)):
+            groups = self._groups(session)
+            was = _before(groups, group)
+            for position, one in enumerate(_put(groups, group, after)):
                 one.position = position
+            session.flush()
+            return GroupChanged(_group_info(group), group.name, was)
 
-    def delete_group(self, group_id: str) -> None:
-        """Delete a group. Its devices stay, ungrouped, after the ones that are ungrouped already."""
+    def delete_group(self, group_id: str) -> GroupDeleted:
+        """Delete a group. Its devices stay, in no group, after the ones that are in none already. None is
+        ever deleted with it."""
         with self._database.write() as session:
             group = self._group(session, group_id)
-            kind = group.kind
-            ungrouped = self._listed(session, kind, None)
-            self._place(session, ungrouped + self._listed(session, kind, group.id), None)
+            had: list[str] = []
+            for kind in GROUPED_KINDS:
+                its = self._listed(session, kind, group.id)
+                had += [one.id for one in its]
+                self._place(session, self._listed(session, kind, None) + its, None)
+            gone = GroupDeleted(group.name, _before(self._groups(session), group), tuple(had))
             session.delete(group)
             session.flush()
-            for position, one in enumerate(self._groups(session, kind)):
+            for position, one in enumerate(self._groups(session)):
                 one.position = position
+            return gone
 
-    def move(
-        self, device_id: str, *, by: int = 0, to: int | None = None, group_id: str | None | _Unset = UNSET
-    ) -> DeviceInfo:
-        """Move a device on its list: up (below 0) or down by that many places among the devices of its
-        group, to a place among them (``to``, 0 the first), or to another group (None: out of every
-        group), at its end unless ``to`` says where.
+    def move(self, device_id: str, group_id: str | None | _Unset = UNSET, after: str | None | _Unset = UNSET) -> Moved:
+        """Put a device after another of its kind in a group (``group_id`` None: in no group; not said: the
+        group it's in), first there (``after`` None), or last when it isn't said after which. After one that
+        isn't there any more, or that was put in another group since, it's the last too. The answer has where
+        it is, and where it was.
 
-        Where a device is listed is nothing the daemon uses: the device doesn't count as changed.
+        Said as "after this one, in this group" and not as a place counted from the top, so two people who
+        arrange at once don't undo each other's moves. Where a device is listed is nothing the daemon uses:
+        the device doesn't count as changed, and nothing is started again.
         """
         with self._database.write() as session:
             device = self._device(session, device_id)
             if device.kind not in GROUPED_KINDS:
                 raise NotAllowed("An Action is ordered under the device it belongs to")
-            if not isinstance(group_id, _Unset) and group_id != device.group_id:
-                if group_id is not None and self._group(session, group_id).kind != device.kind:
-                    raise NotAllowed(f"That group isn't one of {device.kind} devices")
-                before = [one for one in self._listed(session, device.kind, device.group_id) if one.id != device.id]
-                self._place(session, before, device.group_id)
-                self._place(session, [*self._listed(session, device.kind, group_id), device], group_id)
-            if by or to is not None:
-                session.expire(device)
-                listed = self._listed(session, device.kind, device.group_id)
-                at = next(index for index, one in enumerate(listed) if one.id == device.id)
-                self._place(session, _moved(listed, device, by if to is None else to - at), device.group_id)
+            kind, from_group = device.kind, device.group_id
+            if isinstance(group_id, _Unset):
+                group_id = from_group
+            elif group_id is not None:
+                self._group(session, group_id)
+            there = self._listed(session, kind, from_group)
+            before = Place(from_group, _before(there, device))
+            if group_id != from_group:
+                self._place(session, [one for one in there if one.id != device.id], from_group)
+                there = self._listed(session, kind, group_id)
+            placed = _put(there, device, after)
+            self._place(session, placed, group_id)
             session.expire(device)
-            return self._info(device, secrets=False)
+            return Moved(self._info(device, secrets=False), before, Place(group_id, _before(placed, device)))
 
     @staticmethod
-    def _groups(session: Session, kind: str) -> list[DeviceGroup]:
-        ordered = select(DeviceGroup).where(DeviceGroup.kind == kind)
-        return list(session.scalars(ordered.order_by(DeviceGroup.position, DeviceGroup.created_at)))
+    def _groups(session: Session) -> list[DeviceGroup]:
+        return list(session.scalars(select(DeviceGroup).order_by(DeviceGroup.position, DeviceGroup.created_at)))
 
     @staticmethod
     def _group(session: Session, group_id: str) -> DeviceGroup:
@@ -806,12 +1121,12 @@ class DeviceService:
         """The devices of a kind that are listed under a group (None: under none), in their order."""
         under = Device.group_id == group_id if group_id is not None else Device.group_id.is_(None)
         listed = select(Device).where(Device.kind == kind, Device.parent_id.is_(None), under)
-        return list(session.scalars(listed.order_by(Device.position, Device.created_at)))
+        return list(session.scalars(listed.order_by(Device.position, Device.created_at, Device.id)))
 
     @staticmethod
     def _place(session: Session, devices: list[Device], group_id: str | None) -> None:
-        """Write the order of a group's devices. ``updated_at`` is kept: the daemon takes a device up
-        again when that changes, and where a device is listed is nothing it uses."""
+        """Write the order of a group's devices of one kind. ``updated_at`` is kept: the daemon takes a
+        device up again when that changes, and where a device is listed is nothing it uses."""
         for position, device in enumerate(devices):
             session.execute(
                 update(Device)
@@ -819,12 +1134,175 @@ class DeviceService:
                 .values(position=position, group_id=group_id, updated_at=Device.updated_at)
             )
 
+    def move_action(
+        self, action_id: str, after: str | None | _Unset = UNSET, action_list: str | _Unset = UNSET
+    ) -> Moved:
+        """Put an Action after another of its list (``after`` None: first; not said, or after one that isn't
+        there: last), in the list that's named where its parent has several (not said: the one it's in).
+        The answer has where it is, and where it was.
+
+        The Action doesn't count as changed: the daemon takes the order up, and starts nothing again.
+        """
+        with self._database.write() as session:
+            action = self._device(session, action_id)
+            if action.parent_id is None:
+                raise NotAllowed("Only an Action is ordered under the device it belongs to")
+            parent = self._device(session, action.parent_id)
+            to_list = action.action_list if isinstance(action_list, _Unset) else action_list
+            if to_list != action.action_list:
+                if not isinstance(to_list, str):
+                    raise NotAllowed("A list of Actions is named by its ID")
+                self._check_list(session, parent, to_list, but=action.id)
+            its = select(Device).where(Device.parent_id == parent.id)
+            every = list(session.scalars(its.order_by(Device.position, Device.created_at, Device.id)))
+            was_in = [one for one in every if one.action_list == action.action_list]
+            before = Place(None, _before(was_in, action), action.action_list)
+            # With itself where it stays in its list: put after itself, it stays where it is
+            placed = _put([one for one in every if one.action_list == to_list], action, after)
+            others = [one for one in every if one.action_list != to_list and one.id != action.id]
+            # One order for all of a parent's Actions: each list's is what's in it, in this order
+            for position, one in enumerate([*others, *placed]):
+                session.execute(
+                    update(Device).where(Device.id == one.id).values(position=position, updated_at=Device.updated_at)
+                )
+            session.execute(
+                update(Device).where(Device.id == action.id).values(action_list=to_list, updated_at=Device.updated_at)
+            )
+            session.expire(action)
+            return Moved(self._info(action, secrets=False), before, Place(None, _before(placed, action), to_list))
+
+    def uses_lines(self, device_id: str) -> list[Uses]:
+        """What a device and its Actions have chosen in their options: a line for each, with the other
+        Functions that use the same channel. The reverse of ``used_by_lines``."""
+        with self._database.read() as session:
+            device = self._device(session, device_id)
+            family = [device, *sorted(device.actions, key=lambda one: (one.position, one.created_at))]
+            found = []
+            for owner in family:
+                module = self._registry.find(owner.kind, owner.module)
+                if module is None:
+                    continue
+                for used in option_tools.references(module.options, owner.options):
+                    line = self._uses_line(session, device, owner, module, used)
+                    if line is not None:
+                        found.append(line)
+            return found
+
+    def _uses_line(
+        self, session: Session, device: Device, owner: Device, module: LoadedModule, used: option_tools.Reference
+    ) -> Uses | None:
+        target = ""
+        shared: tuple[tuple[str, str], ...] = ()
+        if used.target == "device":
+            of = session.get(Device, used.id)
+        elif used.target == "channel":
+            channel = session.get(Channel, used.id)
+            of = channel.device if channel is not None else None
+            if channel is not None and of is not None:
+                target = (channel.name or f"Channel {channel.number}") if len(of.channels) > 1 else ""
+                shared = tuple(self._others_using(session, [channel.id], device.id).get(channel.id, ()))
+        elif used.target == "measurement":
+            measurement = session.get(Measurement, used.id)
+            of = measurement.device if measurement is not None else None
+            if measurement is not None and of is not None and len(of.measurements) > 1:
+                target = _measurement_name(self._registry.units, measurement)
+        else:
+            # A method has no page of a device
+            return None
+        if of is None:
+            return None
+        declared = option_tools.option_at(module.options, used.option)
+        what_for = str(declared["label"]) if declared is not None else used.option
+        mine = owner.id == device.id
+        return Uses(
+            of.id, of.kind, of.name, target, what_for, None if mine else owner.id, "" if mine else owner.name, shared
+        )
+
+    def others_using(self, channel_ids: Iterable[str], but: str | None = None) -> dict[str, list[tuple[str, str]]]:
+        """For each of some channels: the Functions that have it chosen, themselves or in one of their
+        Actions, as ID and name. They share it, as its Output's page says.
+
+        :param but: a device that isn't listed, nor are its Actions: the one that asks
+        """
+        with self._database.read() as session:
+            return self._others_using(session, list(channel_ids), but)
+
+    @staticmethod
+    def _others_using(session: Session, channel_ids: list[str], but: str | None) -> dict[str, list[tuple[str, str]]]:
+        found: dict[str, list[tuple[str, str]]] = {}
+        if not channel_ids:
+            return found
+        rows = session.scalars(
+            select(Reference)
+            .where(Reference.to_channel_id.in_(channel_ids), Reference.from_device_id.is_not(None))
+            .order_by(Reference.id)
+        )
+        for row in rows:
+            owner = row.from_device
+            function = owner.parent if owner is not None and owner.parent is not None else owner
+            if function is None or function.kind != DeviceKind.FUNCTION or function.id == but:
+                continue
+            names = found.setdefault(str(row.to_channel_id), [])
+            if (function.id, function.name) not in names:
+                names.append((function.id, function.name))
+        return found
+
     def used_by(self, device_id: str) -> list[Use]:
         """Every option of another device, a widget or a method that uses this device, its channels or
         measurements, and every channel of another Output that's never on together with one of its."""
         with self._database.read() as session:
             device = self._device(session, device_id)
             return self._uses(session, device) + self._interlocked(session, device)
+
+    def used_by_lines(self, device_id: str) -> list[UsedBy]:
+        """What uses a device, a line for each user, option and channel or measurement, deactivated ones too.
+
+        Only what names the device in an option of its own: Python code that reaches a device without
+        having it chosen, and programs that use the API, aren't in it.
+        """
+        with self._database.read() as session:
+            device = self._device(session, device_id)
+            channels = {channel.id: channel for channel in device.channels}
+            measurements = {measurement.id: measurement for measurement in device.measurements}
+            lines: dict[tuple[str, str, str, str], UsedBy] = {}
+            for use in self._uses(session, device):
+                kind, page_kind, page_id, name, enabled = use.owner_kind, None, None, use.owner_name, None
+                what_for = use.option.split(".")[0]
+                if use.owner_kind == "device":
+                    owner = self._device(session, use.owner_id)
+                    kind, enabled = owner.kind, owner.enabled
+                    module = self._registry.find(owner.kind, owner.module)
+                    declared = module.declaration.get("options", ()) if module is not None else ()
+                    what_for = next((str(one["label"]) for one in declared if one["id"] == what_for), what_for)
+                    shown_on = owner.parent if owner.parent is not None else owner
+                    page_kind, page_id = shown_on.kind, shown_on.id
+                    if owner.parent is not None:
+                        name, enabled = f"{owner.name} ({owner.parent.name})", owner.enabled and owner.parent.enabled
+                    function = shown_on if shown_on.kind == DeviceKind.FUNCTION else None
+                else:
+                    function = None
+                target = ""
+                if use.target == "channel" and len(channels) > 1 and use.target_id in channels:
+                    channel = channels[use.target_id]
+                    target = channel.name or f"Channel {channel.number}"
+                elif use.target == "measurement" and len(measurements) > 1 and use.target_id in measurements:
+                    measurement = measurements[use.target_id]
+                    target = _measurement_name(self._registry.units, measurement)
+                channel_id = use.target_id if use.target == "channel" else None
+                line = UsedBy(page_kind, page_id, name, kind, enabled, what_for, target, False, channel_id)
+                line = replace(line, measurement=use.target == "measurement")
+                if function is not None:
+                    line = replace(line, function_id=function.id, function_name=function.name)
+                lines.setdefault((use.owner_kind, use.owner_id, what_for, target), line)
+            found = list(lines.values())
+            for use in self._interlocked(session, device):
+                other = self._device(session, use.owner_id)
+                mine = channels[use.target_id]
+                target = (mine.name or f"Channel {mine.number}") if len(channels) > 1 else ""
+                found.append(
+                    UsedBy(other.kind, other.id, use.owner_name, other.kind, other.enabled, use.option, target, True)
+                )
+            return found
 
     def delete(self, device_id: str, clear_uses: bool = False) -> None:
         """Delete a device with its channels, measurements, Actions and saved state.
@@ -1371,6 +1849,9 @@ class DeviceService:
             ),
             created_at=device.created_at,
             updated_at=device.updated_at,
+            action_list=device.action_list,
+            no_wait=device.action_no_wait,
+            actions_again=device.actions_again,
         )
 
     def _storage_unit(self, kind: str, unit: str) -> str:
@@ -1427,7 +1908,7 @@ def _measurement_name(units: Units, measurement: Measurement) -> str:
 
 
 def _group_info(group: DeviceGroup) -> GroupInfo:
-    return GroupInfo(group.id, group.kind, group.name, group.position)
+    return GroupInfo(group.id, group.name, group.position)
 
 
 def _group_name(name: str) -> str:
@@ -1439,12 +1920,26 @@ def _group_name(name: str) -> str:
     return name
 
 
-def _moved(listed: list[Any], one: Any, by: int) -> list[Any]:
-    """A list with one of its items moved by so many places, stopping at either end."""
+# For a list of devices: their channels and measurements are read for all of them at once, not for each
+# device when it's looked at. A list of a hundred devices is three questions to the database then, not two
+# hundred, which is what a page on a Raspberry Pi waits for.
+_WITH_ITS_PARTS = (selectinload(Device.channels), selectinload(Device.measurements))
+
+
+def _put(listed: Sequence[Any], one: Any, after: str | None | _Unset) -> list[Any]:
+    """A list with one item put after another of it (None: first). Last, when that one isn't in it. After
+    itself, it stays where it is."""
+    if after == one.id and any(item.id == one.id for item in listed):
+        return list(listed)
     others = [item for item in listed if item.id != one.id]
-    at = next((index for index, item in enumerate(listed) if item.id == one.id), len(others))
-    to = min(max(at + by, 0), len(others))
-    return [*others[:to], one, *others[to:]]
+    at = 0 if after is None else next((at + 1 for at, item in enumerate(others) if item.id == after), len(others))
+    return [*others[:at], one, *others[at:]]
+
+
+def _before(listed: Sequence[Any], one: Any) -> str | None:
+    """What comes before an item of a list: None for the first, and for one that isn't in it."""
+    at = next((at for at, item in enumerate(listed) if item.id == one.id), 0)
+    return str(listed[at - 1].id) if at else None
 
 
 def _owner(row: Reference) -> tuple[str, Device | Widget | Method]:
@@ -1457,9 +1952,32 @@ def _owner(row: Reference) -> tuple[str, Device | Widget | Method]:
     return "method", row.from_method
 
 
+def commands_of(kind: str, module: LoadedModule | None) -> list[tuple[str, str]]:
+    """The commands a device has, each as its ID and what it's called: its module's, and for an Input
+    "Measure now", which Mycodo gives every one."""
+    declared = module.declaration.get("commands", ()) if module is not None else ()
+    found = [(str(command["id"]), str(command["label"])) for command in declared]
+    if kind == DeviceKind.INPUT and all(command != MEASURE for command, _ in found):
+        found.insert(0, (MEASURE, "Measure now"))
+    return found
+
+
+def action_lists(kind: str, module: LoadedModule | None) -> tuple[str, ...]:
+    """The lists of Actions a device has, by their IDs: "" where it has one, and none for a device that
+    runs no Actions."""
+    if kind == DeviceKind.INPUT:
+        return ("",)
+    declared = module.declaration.get("actions", False) if module is not None and kind == DeviceKind.FUNCTION else False
+    if isinstance(declared, list):
+        return tuple(one["id"] for one in declared)
+    return ("",) if declared else ()
+
+
 def _default_period(module: LoadedModule) -> float | None:
     """Seconds between runs of a new device: the module's, or a usual one for modules that run periodically."""
     declared = module.declaration.get("period")
+    if "period" in module.declaration and declared is None:
+        return None
     if declared is not None:
         # A module can't ask for less than a user can set
         return max(float(declared), PERIOD_MIN)

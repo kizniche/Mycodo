@@ -1,0 +1,4 @@
+{%- set labels = {"inactive": _("Not active"), "ready": _("Active"), "starting": _("Starting"), "running": _("Active"), "error": _("Error"), "stopped": _("Stopped"), "unknown": _("Not running")} -%}
+<span class="tag {{ 'running' if view.state == 'ready' else view.state }}">{{ labels.get(view.state, view.state) }}</span>
+{%- if view.state == "unknown" %} <span class="muted small">{{ _("the daemon hasn't started it") }}</span>
+{%- elif view.state == "ready" %} <span class="muted small">{{ _("runs once %(name)s is active", name=(parent or device).name) }}</span>{% endif -%}

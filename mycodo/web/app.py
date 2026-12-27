@@ -71,8 +71,10 @@ SECURITY_HEADERS = {
 
 # The side menu. Each page says which permission it needs; None means every user who's logged in.
 MENU: list[dict[str, Any]] = [
+    {"id": "devices", "label": "Overview", "href": "/devices", "icon": "groups", "needs": Permission.VIEW_SETTINGS},
     {"id": "inputs", "label": "Inputs", "href": "/inputs", "icon": "chip", "needs": Permission.VIEW_SETTINGS},
     {"id": "outputs", "label": "Outputs", "href": "/outputs", "icon": "switch", "needs": Permission.VIEW_SETTINGS},
+    {"id": "functions", "label": "Functions", "href": "/functions", "icon": "flow", "needs": Permission.VIEW_SETTINGS},
     {"id": "system", "label": "System", "href": "/system", "icon": "gauge", "needs": Permission.VIEW_SETTINGS},
 ]
 
@@ -221,12 +223,13 @@ def create_app(
     def _checked(request: Request, login: LoginInfo, sent: str) -> None:
         """A form has to carry its login's own token: one sent from another site doesn't."""
         sent = sent or request.headers.get("X-CSRF-Token", "")
-        if not sent or not secrets.compare_digest(sent, login.csrf_token):
+        # As bytes: compared as text, a letter outside ASCII is an error and not a difference
+        if not sent or not secrets.compare_digest(sent.encode(), login.csrf_token.encode()):
             raise Refused("The form was sent from a page that is out of date. Go back, reload the page and try again")
 
     def _checked_before_login(request: Request, sent: str) -> None:
         expected = request.cookies.get(FORM_COOKIE, "")
-        if not sent or not expected or not secrets.compare_digest(sent, expected):
+        if not sent or not expected or not secrets.compare_digest(sent.encode(), expected.encode()):
             raise Refused("The form was sent from a page that is out of date. Reload the page and try again")
 
     def _page(request: Request, template: str, login: LoginInfo | None, status: int = 200, **context: Any) -> Response:
@@ -448,7 +451,7 @@ def create_app(
     )
     device_pages.add_pages(app, site)
     # The API is an application of its own: its description lists its addresses and none of the pages'
-    api = create_api(users, devices, registry, daemon, past_values, __version__)
+    api = create_api(users, devices, registry, daemon, past_values, __version__, site.told.tell)
     account_pages.add_pages(
         app, site, users, lambda request: request.cookies.get(LOGIN_COOKIE), _browser_cookie, api.openapi
     )

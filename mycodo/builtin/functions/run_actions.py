@@ -1,0 +1,26 @@
+"""Runs its Actions when it's asked to."""
+
+from mycodo.module import Function, FunctionModule
+
+MODULE: FunctionModule = {
+    "kind": "function",
+    "id": "run_actions",
+    "name": "Run Actions",
+    "manufacturer": "Mycodo",
+    "description": "Runs its Actions when it's asked to: with its button, from the API, or from another "
+    "device's Action that runs its command.",
+    "period": None,
+    "actions": True,
+    "commands": [{"id": "run_now", "label": "Run"}],
+}
+
+
+class RunActions(Function):
+    def run(self) -> None:
+        # Nothing by itself
+        pass
+
+    def run_now(self) -> str:
+        if self.run_actions():
+            return "Its Actions were started"
+        return "Its Actions still run: they weren't started again"

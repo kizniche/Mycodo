@@ -29,6 +29,7 @@ OPTIONS = [
     {"id": "tag", "type": "bluetooth"},
     {"id": "formula", "type": "code"},
     {"id": "source", "type": "measurement"},
+    {"id": "plan", "type": "method"},
     {"id": "settle", "type": "duration", "show_if": {"option": "mode", "equals": "exact"}},
 ]
 
@@ -66,9 +67,10 @@ def test_what_was_typed_becomes_values_of_each_options_type():
         port__baud="115200",
         tag__address="aa:bb:cc:dd:ee:ff",
         formula="value * 2\n",
+        source="2f0e7b0c-5d1c-4f0e-9f43-0a3c1c6f7b11",
         settle="5",
     )
-    values = forms.read(OPTIONS, typed, {"source": {"measurement": "kept"}}, may_edit_code=True)
+    values = forms.read(OPTIONS, typed, {"plan": {"method": "kept"}}, may_edit_code=True)
     assert values == {
         "label": "North",
         "notes": "first\nsecond\n",
@@ -92,7 +94,9 @@ def test_what_was_typed_becomes_values_of_each_options_type():
         "formula": "value * 2\n",
         "settle": 5.0,
         # An option the pages can't edit keeps what it had
-        "source": {"measurement": "kept"},
+        # What's chosen of another device is kept by its ID
+        "source": {"measurement": "2f0e7b0c-5d1c-4f0e-9f43-0a3c1c6f7b11"},
+        "plan": {"method": "kept"},
     }
 
 
@@ -149,8 +153,10 @@ def test_the_fields_of_a_form(tmp_path):
     assert [one.value for one in by_id["i2c"].choices if one.selected] == ["0x49"]
     # No bus on this system: a number is typed
     assert by_id["i2c"].buses == []
-    # Code only for a role that may set it, and a reference isn't edited on these pages yet
+    # Code only for a role that may set it. What's chosen of another device needs the others to choose
+    # from, and a method isn't edited on these pages yet.
     assert not by_id["formula"].editable and not by_id["source"].editable and by_id["label"].editable
+    assert not by_id["plan"].editable
     assert {one.id: one for one in forms.fields(OPTIONS, values, may_edit_code=True, sys=tmp_path)}["formula"].editable
 
 
@@ -286,3 +292,123 @@ def test_a_board_mycodo_wasnt_run_on_or_doesnt_know_says_so():
     (pin,) = forms.fields(options, {}, pins=unknown)
     assert [choice.label for choice in pin.choices] == ["gpio-a:3"]
     assert pin.note == "Mycodo has no description of this board: these are the lines as the system names them."
+
+
+CHOOSING = [
+    {"id": "fan", "type": "channel", "types": ["on_off"]},
+    {"id": "any", "type": "channel"},
+    {"id": "board", "type": "device", "kinds": ["output"], "modules": ["relays"]},
+    {"id": "target", "type": "device"},
+    {"id": "reading", "type": "measurement", "kinds": ["temperature"], "device_kinds": ["input"]},
+    {"id": "command", "type": "text", "command_of": "target"},
+    {"id": "label", "type": "text"},
+]
+PICKS = forms.Picks(
+    devices=[
+        forms.Pick("d-relays", "Tent relays · Output", kind="output", module="relays"),
+        forms.Pick("d-pump", "Pump · Output", kind="output", module="pump"),
+        forms.Pick("d-probe", "Probe · Input", kind="input", module="probe"),
+        forms.Pick("d-self", "Itself · Function", kind="function", module="timer"),
+    ],
+    channels=[
+        forms.Pick("c-fan", "Tent relays: Fan", type="on_off"),
+        forms.Pick("c-dimmer", "Dimmer", type="pwm"),
+    ],
+    measurements=[
+        forms.Pick("m-air", "Probe: Temperature", kind="temperature", device_kind="input"),
+        forms.Pick("m-damp", "Probe: Humidity", kind="humidity", device_kind="input"),
+        forms.Pick("m-set", "Regulator: Setpoint", kind="temperature", device_kind="function"),
+    ],
+    commands={"d-pump": [("prime", "Prime"), ("flush", "Flush it")], "d-probe": [("measure", "Measure now")]},
+    shared={"c-fan": "Morning uses this output too."},
+)
+
+
+def chosen(values=None, **more):
+    found = forms.fields(CHOOSING, values or {}, picks=PICKS, device_id="d-self", **more)
+    return {one.id: one for one in found}
+
+
+def test_what_is_chosen_of_another_device_is_offered_as_its_module_asks():
+    by_id = chosen()
+
+    def offered(name):
+        return [one.value for one in by_id[name].choices]
+
+    assert all(by_id[name].editable for name in ("fan", "any", "board", "target", "reading"))
+    # A channel of the types it can switch, a device of the kinds and modules it's for, and never itself
+    assert offered("fan") == ["c-fan"] and offered("any") == ["c-fan", "c-dimmer"]
+    assert offered("board") == ["d-relays"] and offered("target") == ["d-relays", "d-pump", "d-probe"]
+    # A measurement of what it measures, from the kind of device it's to come from
+    assert offered("reading") == ["m-air"]
+    assert by_id["any"].choices[0].label == "Tent relays: Fan" and not by_id["any"].choices[0].selected
+
+    saved = {"fan": {"channel": "c-fan"}, "reading": {"measurement": "m-air"}, "board": {"device": "d-relays"}}
+    by_id = chosen(saved)
+    assert [one.value for one in by_id["fan"].choices if one.selected] == ["c-fan"]
+    assert [one.value for one in by_id["reading"].choices if one.selected] == ["m-air"]
+    assert [one.value for one in by_id["board"].choices if one.selected] == ["d-relays"]
+    # Under a channel another Function uses too, it says so. Under another, nothing.
+    assert by_id["fan"].note == "Morning uses this output too." and by_id["any"].note == ""
+    assert chosen({"any": {"channel": "c-dimmer"}})["any"].note == ""
+    # A channel is one the form is drawn again for: what's said under it is about the one chosen
+    assert by_id["fan"].controls and by_id["target"].controls and not by_id["board"].controls
+    assert not by_id["reading"].controls
+
+    # One that's saved and isn't offered any more stays chosen, by its name, so saving doesn't drop it
+    kept = chosen({"fan": {"channel": "c-dimmer"}, "board": {"device": "d-pump"}})
+    assert [(one.value, one.label, one.selected) for one in kept["fan"].choices] == [
+        ("c-dimmer", "Dimmer", True),
+        ("c-fan", "Tent relays: Fan", False),
+    ]
+    assert [(one.value, one.selected) for one in kept["board"].choices] == [("d-pump", True), ("d-relays", False)]
+
+    # Without the others to choose from, it's shown and can't be changed
+    alone = {one.id: one for one in forms.fields(CHOOSING, saved)}
+    assert not alone["fan"].editable and not alone["board"].editable and alone["label"].editable
+    assert alone["command"].choices == [] and alone["command"].editable
+
+
+def test_a_command_is_chosen_from_those_of_the_device_thats_chosen():
+    by_id = chosen()
+    # Nothing to offer before the device is chosen
+    assert by_id["command"].choices == [] and by_id["command"].note == "Choose the device first."
+    by_id = chosen({"target": {"device": "d-pump"}, "command": "flush"})
+    assert [(one.value, one.label, one.selected) for one in by_id["command"].choices] == [
+        ("prime", "Prime", False),
+        ("flush", "Flush it", True),
+    ]
+    assert by_id["command"].note == ""
+    assert chosen({"target": {"device": "d-relays"}})["command"].note == "This device has no commands."
+    # One the device hasn't stays in the field, for the save to say what's wrong with it
+    left = chosen({"target": {"device": "d-probe"}, "command": "flush"})["command"]
+    assert [(one.value, one.label, one.selected) for one in left.choices] == [
+        ("flush", "flush · not a command of this device", True),
+        ("measure", "Measure now", False),
+    ]
+    assert chosen()["label"].choices == []
+
+
+def test_what_is_chosen_is_read_as_a_reference_to_it():
+    typed = FormData(
+        [(f"shown.{option['id']}", "1") for option in CHOOSING]
+        + [
+            ("option.fan", "c-fan"),
+            ("option.target", "d-pump"),
+            ("option.reading", "m-air"),
+            ("option.command", "prime"),
+        ]
+    )
+    assert forms.read(CHOOSING, typed, {"board": {"device": "d-relays"}, "any": {"channel": "c-dimmer"}}) == {
+        "fan": {"channel": "c-fan"},
+        # On the form and nothing chosen: none
+        "any": None,
+        "board": None,
+        "target": {"device": "d-pump"},
+        "reading": {"measurement": "m-air"},
+        "command": "prime",
+        "label": None,
+    }
+    # Not on the form, it keeps what it has
+    only = FormData([("shown.label", "1"), ("option.label", "North"), ("option.fan", "c-dimmer")])
+    assert forms.read(CHOOSING, only, {"fan": {"channel": "c-fan"}}) == {"fan": {"channel": "c-fan"}, "label": "North"}

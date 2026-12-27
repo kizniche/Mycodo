@@ -274,6 +274,53 @@ def test_a_function_started_again_keeps_its_request_a_moment():
     assert heater.decide(105).want == OFF
 
 
+def test_what_an_action_asked_for_isnt_ended_for_its_function_being_started_again():
+    valve = Demand()
+    valve.ask("p", "PID", ON, 0, action=True)
+    # The Function's first run after it was started again didn't ask for it: that's about its own requests
+    valve.withdraw("p", own=True)
+    # And its module's process ended: what the process asked for lasts a minute, not this
+    valve.lapse("p", 60)
+    assert shown(valve, 1000) == (ON, ASKED, ("PID",))
+    # It ends with the Function
+    valve.withdraw("p")
+    assert valve.decide(1000).source == DEFAULT
+    # What a run of the Function itself asks for is in its place: one request for a Function and a channel
+    valve.ask("p", "PID", ON, 0, action=True)
+    valve.ask("p", "PID", ON, 5)
+    valve.lapse("p", 60)
+    assert valve.decide(59).want == ON and valve.decide(60).source == DEFAULT
+    valve.ask("p", "PID", ON, 100)
+    valve.withdraw("p", own=True)
+    assert valve.decide(100).source == DEFAULT
+    # An Action's with a time ends at its time
+    valve.ask("p", "PID", ON, 200, lasts=30, action=True)
+    valve.lapse("p", 500)
+    assert valve.decide(229).want == ON and valve.decide(230).source == DEFAULT
+
+
+def test_what_ended_a_request_is_known_until_its_function_asks_again():
+    valve = Demand()
+    valve.ask("a", "Light", ON, 0, action=True)
+    assert valve.taken_from("a") is None
+    # Another Function's Action asks without an end: the last one counts
+    valve.ask("b", "Fan", OFF, 1, action=True)
+    assert valve.asked("a", 2) is None and valve.taken_from("a") == (ASKED, "Fan")
+    assert valve.taken_from("b") is None
+    # A user switches it
+    valve.switch(ON, "kyle", 3)
+    assert valve.taken_from("b") == (HAND, "kyle") and valve.taken_from("a") == (ASKED, "Fan")
+    # Asking again, or ending for another reason, is something else
+    valve.ask("a", "Light", ON, 4, lasts=10, action=True)
+    assert valve.taken_from("a") is None
+    assert valve.asked("a", 20) is None and valve.taken_from("a") is None
+    valve.leave("b")
+    assert valve.taken_from("b") is None
+    # One with a time isn't ended by another's Action, so nothing took it over
+    valve.ask("b", "Fan", OFF, 21, action=True)
+    assert valve.taken_from("a") is None
+
+
 def test_a_manual_override_comes_before_the_functions():
     heater = Demand(order=("p",))
     heater.control("p", "PID", 0)

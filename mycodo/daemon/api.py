@@ -62,6 +62,11 @@ def create_app(daemon: Daemon) -> Starlette:
         found = await daemon.reload(request.path_params["device_id"])
         return JSONResponse({"active": found is not None, "status": found.as_dict() if found else None})
 
+    async def reload_actions(request: Request) -> Response:
+        """Take up a Function's or an Input's Actions as they are now. The device itself goes on as it is."""
+        await daemon.reload_actions(request.path_params["device_id"])
+        return JSONResponse({})
+
     async def measure(request: Request) -> Response:
         try:
             values = await daemon.measure(request.path_params["device_id"])
@@ -91,6 +96,38 @@ def create_app(daemon: Daemon) -> Starlette:
         except Exception as error:
             return _error(502, reason(error))
         return JSONResponse({"said": said})
+
+    async def run_actions(request: Request) -> Response:
+        """Start a Function's or an Input's Actions now: one of its lists."""
+        asked = await _asked(request)
+        if isinstance(asked, Response):
+            return asked
+        try:
+            started = await daemon.run_actions(
+                request.path_params["device_id"], str(asked.get("list", "")), by=str(asked.get("by", ""))[:200]
+            )
+        except LookupError as error:
+            return _error(404, str(error))
+        except Exception as error:
+            return _error(502, reason(error))
+        return JSONResponse({"started": started})
+
+    async def run_action(request: Request) -> Response:
+        """Run one Action now, and say what it did. With ``wait`` false it's only begun: a run can take
+        an hour, and what it did is a line of its parent's log."""
+        asked = await _asked(request)
+        if isinstance(asked, Response):
+            return asked
+        wait = asked.get("wait", True) is not False
+        try:
+            said = await daemon.run_action(
+                request.path_params["device_id"], by=str(asked.get("by", ""))[:200], wait=wait
+            )
+        except LookupError as error:
+            return _error(404, str(error))
+        except Exception as error:
+            return _error(502, reason(error))
+        return JSONResponse({"said": said} if wait else {"started": True})
 
     async def clock(request: Request) -> Response:
         """Whether the system's clock is right. Asked with POST, a user says that it is."""
@@ -318,6 +355,9 @@ def create_app(daemon: Daemon) -> Starlette:
             Route("/devices/{device_id}/reload", reload, methods=["POST"]),
             Route("/devices/{device_id}/measure", measure, methods=["POST"]),
             Route("/devices/{device_id}/command", command, methods=["POST"]),
+            Route("/devices/{device_id}/actions/run", run_actions, methods=["POST"]),
+            Route("/devices/{device_id}/actions/reload", reload_actions, methods=["POST"]),
+            Route("/devices/{device_id}/run", run_action, methods=["POST"]),
             Route("/clock", clock, methods=["GET", "POST"]),
             Route("/measurements/latest", latest),
             Route("/pins", pins),

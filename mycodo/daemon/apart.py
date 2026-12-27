@@ -588,6 +588,10 @@ class Apart:
         if self._guest is not None:
             self._guest.tell({"do": "stop"})
 
+    def go_on(self) -> None:
+        if self._guest is not None and not self._guest.over:
+            self._guest.tell({"do": "go_on"})
+
     async def start_over(self) -> None:
         guest, self._guest = self._guest, None
         if guest is not None:

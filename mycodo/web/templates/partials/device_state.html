@@ -2,6 +2,13 @@
   {% if row.errors and row.state != "inactive" %}<span class="muted small">{{ ngettext("%(num)d failure since it started", "%(num)d failures since it started", row.errors) }}</span>{% endif %}
 </p>
 {% if row.message %}<p class="error" role="alert">{{ row.message }}</p>{% endif %}
+{% if row.waits_for_clock %}
+<div class="waits">{% with back = "/" ~ kind.path ~ "/" ~ row.device.id %}{% include "partials/clock_wait.html" %}{% endwith %}
+  <p class="muted small">{{ _("It goes by the time of day, and the system's clock isn't known to be right yet. Its outputs are at their default state until it is.") }}</p></div>
+{% elif row.waiting %}<p class="muted">{{ _("It can't know yet what it wants:") }} {{ row.waiting }}</p>
+{% endif %}
+{% if row.doing %}<p class="doing">{{ row.doing }}</p>{% endif %}
+{% if row.note %}<p class="note warn" role="status">{{ row.note }}</p>{% endif %}
 {% if row.next_try %}<p class="muted small">{{ _("Tried again at") }} <time datetime="{{ row.next_try }}">{{ row.next_try|clock }}</time></p>{% endif %}
 {# An Output's channels have a card of their own #}
 {% if kind.key != "output" %}

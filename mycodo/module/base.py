@@ -9,6 +9,7 @@ A method that takes time can be a plain ``def`` (Mycodo runs it in a thread) or 
 """
 
 import logging
+import re
 from collections.abc import Awaitable, Mapping, MutableMapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -17,6 +18,8 @@ from typing import Any, ClassVar, Protocol
 from mycodo.module import calc as calculations
 
 API_VERSION = 1
+# A value's name in braces, in a text an Action fills in
+_PLACE = re.compile(r"\{([a-z_][a-z0-9_]*)\}")
 
 
 class ModuleError(Exception):
@@ -78,6 +81,11 @@ class Outputs(Protocol):
     worked: so ask in every run, or at least again after one that failed. An amount (a volume) isn't a
     request: it's given once. What an Input sets is
     switched once too, and it's told with a ModuleError when that isn't done.
+
+    What an Action of a Function sets is that Function's request: it ends when the Function is deactivated
+    or fails. Asked without a time, it counts until the next Action or a user switches the channel. An
+    Action can't switch a channel its own Function controls, and "off" doesn't win over another Function
+    that asks for on. An Action of an Input switches once, as an Input does.
     """
 
     def set(
@@ -100,6 +108,27 @@ class Outputs(Protocol):
     def state(self, channel: Any) -> str | float | None:
         """ "on", "off", an amount, or None when it isn't known."""
 
+    def taken_over(self, channel: Any) -> str:
+        """For a Function or its Action: why what this last asked of the channel isn't what's asked of it any
+        more, in words: a user set a manual override or switched it, another Function's Action or another
+        Action of this Function asked for something else, or its time is over. Nothing while it still is.
+        Something that asks in steps (a ramp) looks at this before each, so it doesn't go on against a
+        switch by hand."""
+
+
+class Devices(Protocol):
+    """Other devices, each an option of type ``device`` of this one: only those chosen in its own options."""
+
+    def activate(self, device: Any, active: bool = True) -> bool:
+        """Activate a device, or deactivate it, as a user does on its page. False when it was that already:
+        nothing is done then, so a device that runs isn't started again. Raises ModuleError with the reason
+        when it can't be (an option it needs is missing)."""
+
+    def command(self, device: Any, command: str, **fields: Any) -> str:
+        """Run one of the commands a device's module declares, by its id, and return what it says. An
+        Input also has ``measure``. Raises ModuleError when the device isn't running, has no such command,
+        or the command fails. Not for the device's own commands: those are its methods."""
+
 
 class Context(Protocol):
     """What Mycodo gives a running module. The daemon has one; mycodo.module.testing has one for tests."""
@@ -121,6 +150,12 @@ class Context(Protocol):
 
     @property
     def outputs(self) -> Outputs: ...
+
+    @property
+    def devices(self) -> Devices: ...
+
+    @property
+    def clock_right(self) -> bool: ...
 
     @property
     def units(self) -> Any: ...
@@ -154,7 +189,7 @@ class Context(Protocol):
 
     def problem(self, message: str) -> None: ...
 
-    def run_actions(self, values: Mapping[str, Any]) -> list[str]: ...
+    def run_actions(self, which: str, values: Mapping[str, Any]) -> bool: ...
 
 
 class Module:
@@ -200,6 +235,12 @@ class Module:
     @property
     def outputs(self) -> Outputs:
         return self._context.outputs
+
+    @property
+    def devices(self) -> Devices:
+        """Activating other devices and running their commands: ``self.devices.command(self.options.pump,
+        "calibrate")``."""
+        return self._context.devices
 
     @property
     def units(self) -> Any:
@@ -355,14 +396,52 @@ class Function(Module):
         that was set "on" without a time stays on for as long as this waits, so give a time."""
         self._context.waiting(why)
 
-    def run_actions(self, **values: Any) -> list[str]:
-        """Run this Function's Actions in order, passing them the values. Returns what each one reported."""
-        return self._context.run_actions(values)
+    @property
+    def clock_right(self) -> bool:
+        """Whether the system's clock is known to be right. On a computer without a clock of its own it
+        isn't, from when it starts until the time has come from the network or a user says it's right."""
+        return self._context.clock_right
+
+    def run_actions(self, which: str = "", /, **values: Any) -> bool:
+        """Start this Function's Actions, passing them the values, and return at once: they run in order
+        beside the Function, so one that waits doesn't hold it up. What each did is in the Function's log.
+
+        Returns False when they were left out because the ones started before still run (the Function
+        can be set to start them over instead). ``which`` names the list, for a Function that declares
+        several. An Action's text can hold any of the values by its name, as ``{value}``: ``name``,
+        ``value``, ``unit`` and ``message`` are the usual ones, and Mycodo adds ``time``, and ``name``
+        when none is given.
+        """
+        return self._context.run_actions(which, values)
 
 
 class Action(Module):
     """Does one thing when its Function or Input says so: switch an output, send an email."""
 
     def run(self, values: Mapping[str, Any]) -> str:
-        """Do it, and return a line for the log."""
+        """Do it, and return a line for the log. ``values`` is what its Function or Input passes.
+
+        It has a time limit: what the module declares, or 60 seconds. ``self.stopping`` is true, and
+        ``self.sleep()`` returns, when this run is to end: its Function was deactivated, or its Actions
+        are started over. It's false again at the next run.
+        """
         raise NotImplementedError
+
+    @staticmethod
+    def fill(text: str, values: Mapping[str, Any]) -> str:
+        """Put the values into a text, each where its name is in braces: "{name} is at {value} {unit}".
+        Braces around anything else stay as they are."""
+
+        def put(found: re.Match[str]) -> str:
+            if found[1] not in values:
+                return found[0]
+            value = values[found[1]]
+            if value is None:
+                return ""
+            if isinstance(value, datetime):
+                return value.astimezone().strftime("%Y-%m-%d %H:%M:%S")
+            if isinstance(value, float):
+                return f"{value:.6g}"
+            return str(value)
+
+        return _PLACE.sub(put, str(text))

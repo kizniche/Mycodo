@@ -43,22 +43,17 @@ class LogLevel(StrEnum):
 
 
 class DeviceGroup(Base):
-    """A named group on a list of devices, so a user can keep together what belongs together.
+    """A named group of devices, so a user can keep together what belongs together.
 
-    Each kind of device has groups of its own: the Inputs' groups aren't the Outputs'.
+    It holds Inputs, Outputs and Functions alike: there's one arrangement, which every list shows its part of.
     """
 
     __tablename__ = "device_group"
-    __table_args__ = (
-        CheckConstraint("kind IN ('input', 'output', 'function')", name="kind"),
-        Index(None, "kind", "position"),
-    )
+    __table_args__ = (Index(None, "position"),)
 
     id: Mapped[str] = mapped_column(String(ID_LENGTH), primary_key=True, default=new_id)
-    # The kind of device it groups
-    kind: Mapped[str]
     name: Mapped[str]
-    # Order of the groups on the list
+    # Order of the groups
     position: Mapped[int] = mapped_column(default=0)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
@@ -81,6 +76,7 @@ class Device(Base):
         CheckConstraint("(kind = 'action') = (parent_id IS NOT NULL)", name="only_actions_have_a_parent"),
         CheckConstraint("period IS NULL OR period > 0", name="period_above_zero"),
         CheckConstraint("start_offset IS NULL OR start_offset >= 0", name="start_offset_not_negative"),
+        CheckConstraint("actions_again IN ('skip', 'start_over')", name="actions_again"),
         Index(None, "kind", "position"),
         Index(None, "parent_id", "position"),
         Index(None, "module"),
@@ -98,7 +94,7 @@ class Device(Base):
     parent_id: Mapped[str | None] = mapped_column(String(ID_LENGTH), ForeignKey("device.id", ondelete="CASCADE"))
     # The group it's listed under, if any. A group that's deleted leaves its devices ungrouped.
     group_id: Mapped[str | None] = mapped_column(String(ID_LENGTH), ForeignKey("device_group.id", ondelete="SET NULL"))
-    # Order in lists (among the devices of its group), and of Actions under their parent
+    # Order in lists (among the devices of its kind in its group), and of Actions under their parent
     position: Mapped[int] = mapped_column(default=0)
     # Seconds between runs and before the first one, for devices that run periodically
     period: Mapped[float | None]
@@ -108,6 +104,12 @@ class Device(Base):
     options: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
+    # For an Action: which of its parent's lists it's in ("" where there's one), and whether the next one
+    # begins without waiting for it
+    action_list: Mapped[str] = mapped_column(default="")
+    action_no_wait: Mapped[bool] = mapped_column(default=False)
+    # For a Function or an Input: what happens when its Actions are asked for while they still run
+    actions_again: Mapped[str] = mapped_column(default="skip")
 
     parent: Mapped["Device | None"] = relationship(back_populates="actions", remote_side=[id])
     group: Mapped["DeviceGroup | None"] = relationship(back_populates="devices")

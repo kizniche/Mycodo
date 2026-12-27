@@ -1,0 +1,101 @@
+{% extends "base.html" %}
+{% block title %}{{ device.name }} · {{ parent.name }} · Mycodo{% endblock %}
+{% block heading %}<a href="/{{ kind.path }}">{{ _(kind.plural) }}</a> › <a href="/{{ kind.path }}/{{ parent.id }}#actions">{{ parent.name }}</a> › {{ device.name }}{% endblock %}
+{% block content %}
+{% set here = "/" ~ kind.path ~ "/" ~ parent.id ~ "/actions/" ~ device.id %}
+{% if note %}<p class="note" role="status">{{ note }}</p>{% endif %}
+{% if problem %}<p class="error" role="alert">{{ problem }}</p>{% endif %}
+{% if module is none %}
+<p class="error" role="alert">{{ _("The module %(module)s isn't installed, so this Action can't run and its options can't be changed.", module=device.module) }}</p>
+{% elif not device.options_valid %}
+<p class="error" role="alert">{{ _("The saved options don't fit the module any more. Check them below and save.") }}</p>
+{% endif %}
+
+<section class="card" data-live>
+  <div id="state" data-device="{{ device.id }}" data-on="status" hx-get="{{ here }}/state" hx-trigger="refresh" data-every="60" hx-swap="innerHTML">{% include "partials/action_state.html" %}</div>
+  {% if may_run %}
+  <div class="bar">
+    <form method="post" action="{{ here }}/active">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="back" value="{{ here }}">
+      {% if device.enabled %}<button type="submit" name="active" value="off">{{ _("Deactivate") }}</button>
+      {% else %}<button type="submit" name="active" value="on">{{ _("Activate") }}</button>{% endif %}
+    </form>
+    {% if device.enabled and parent.enabled %}<button type="button" hx-post="{{ here }}/run" hx-target="#ran" hx-swap="innerHTML" hx-status:40x="swap:innerHTML" hx-disable="this">{{ _("Run now") }}</button>{% endif %}
+  </div>
+  <div id="ran" aria-live="polite"></div>
+  {% endif %}
+</section>
+
+<form class="card form" method="post" action="{{ here }}" id="settings">
+  <h2>{{ _("Settings") }}</h2>
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <fieldset{% if not may_save %} disabled{% endif %}>
+    <div class="field{% if errors.get('name') %} invalid{% endif %}">
+      <label>{{ _("Name") }}<input name="name" value="{{ typed.get('name', device.name) }}" required maxlength="100" autocomplete="off"></label>
+      {% if errors.get("name") %}<span class="error" role="alert">{{ errors.get("name") }}</span>{% endif %}
+    </div>
+    {% if lists|length > 1 %}
+    <div class="field">
+      <label>{{ _("Runs") }}
+        <select name="list">
+          {% set chosen = typed.get("list", device.action_list) %}
+          {% for id, label in lists %}<option value="{{ id }}"{% if id == chosen %} selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+      </label>
+    </div>
+    {% endif %}
+    <div id="options">{% include "partials/option_fields.html" %}</div>
+    <div class="field">
+      <label class="check"><input type="checkbox" name="no_wait" value="1"{% if typed.get("no_wait", device.no_wait) %} checked{% endif %}> {{ _("Go on without waiting") }}</label>
+      <span class="help">{{ _("The next Action begins at once, while this one still runs.") }}</span>
+    </div>
+    <details class="advanced">
+      <summary>{{ _("More") }}</summary>
+      <div class="field">
+        <label>{{ _("Log") }}
+          <select name="log_level">
+            {% set level = typed.get("log_level", device.log_level) %}
+            <option value="info"{% if level == "info" %} selected{% endif %}>{{ _("What matters") }}</option>
+            <option value="debug"{% if level == "debug" %} selected{% endif %}>{{ _("Everything, for finding a problem") }}</option>
+          </select>
+        </label>
+      </div>
+    </details>
+    {% if may_save %}
+    <div class="bar">
+      <button type="submit" class="{{ 'primary' if device.enabled or not may_run else '' }}">{{ _("Save") }}</button>
+      {% if not device.enabled and may_run %}<button type="submit" name="activate" value="1" class="primary">{{ _("Save and activate") }}</button>{% endif %}
+    </div>
+    {% endif %}
+  </fieldset>
+  {% if may_edit and not may_save %}<p class="muted small">{{ _("This Action chooses a device to activate or to run a command of. Saving it needs the permission to run devices, which your role hasn't.") }}</p>{% endif %}
+</form>
+
+{% if may_logs %}
+<section class="card" data-live>
+  <h2>{{ _("Log") }}</h2>
+  <p class="muted small">{{ _("What each run did is a line in the log of %(name)s.", name=parent.name) }}</p>
+  <div id="log" data-device="{{ device.id }}" data-on="log" hx-get="{{ here }}/log" hx-trigger="refresh" hx-swap="innerHTML">{% include "partials/device_log.html" %}</div>
+</section>
+{% endif %}
+
+{% if module is not none %}
+<section class="card">
+  <h2>{{ _("About %(module)s", module=module.name) }}</h2>
+  <p>{{ module.declaration.get("description", "") }}</p>
+  <dl class="facts"><dt>{{ _("Module") }}</dt><dd>{{ module.id }}{% if module.source != "builtin" %} ({{ module.source }}){% endif %}</dd></dl>
+</section>
+{% endif %}
+
+{% if may_edit %}
+<details class="delete">
+  <summary>{{ _("Delete this Action") }}…</summary>
+  <form method="post" action="{{ here }}/delete">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <p>{{ _("%(name)s is taken out of the list of %(parent)s, with its settings.", name=device.name, parent=parent.name) }}</p>
+    <button type="submit" class="danger">{{ _("Delete it") }}</button>
+  </form>
+</details>
+{% endif %}
+{% endblock %}

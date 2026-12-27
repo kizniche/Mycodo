@@ -70,6 +70,8 @@ def test_a_user_changes_their_own_password_with_the_one_they_have(client):
         wrong = client.post("/account/password", data=form | change)
         assert wrong.status_code == 400 and said in wrong.text, said
     assert client.post("/account/password", data=form | {"csrf": "guessed"}).status_code == 403
+    # A token with a letter that a token never has is a wrong one like any other, and no error
+    assert client.post("/account/password", data=form | {"csrf": "gu\u00e9ssed"}).status_code == 403
     client.users.log_in("kyle", "correct horse")
     done = client.post("/account/password", data=form)
     assert (done.status_code, done.headers["location"]) == (303, "/account?changed=1")

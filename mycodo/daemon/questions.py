@@ -88,7 +88,8 @@ class Questions:
             "run_again": context.run_again,
             "show": context.show,
             "waiting": context.waiting,
-            "run_actions": lambda values: [],
+            "run_actions": lambda which, values: context.run_actions(which, _named(values)),
+            "clock_right": lambda: context.clock_right,
             "outputs.state": lambda channel: context.outputs.state(str(channel)),
         }
         self._slow: dict[str, Callable[..., Any]] = {
@@ -100,6 +101,11 @@ class Questions:
             "outputs.release": lambda channel: context.outputs.release(str(channel)),
             "outputs.keep_off": lambda channel, why: context.outputs.keep_off(str(channel), str(why)[:SHOWN_MOST]),
             "outputs.free": lambda channel: context.outputs.free(str(channel)),
+            "outputs.taken_over": lambda channel: context.outputs.taken_over(str(channel)),
+            "devices.activate": lambda device, active: context.devices.activate(str(device), active),
+            "devices.command": lambda device, command, fields: context.devices.command(
+                str(device), str(command), **_named(fields)
+            ),
         }
         self._with_pins: dict[str, Callable[..., Any]] = {
             "bus.output_pin": lambda option, active_low, on: self._pin(
@@ -362,6 +368,13 @@ class Questions:
         while self._held:
             with contextlib.suppress(Exception):
                 self._held.pop().holding.__exit__(None, None, None)
+
+
+def _named(values: Any) -> dict[str, Any]:
+    """Values by their names, as a module passes them to its Actions or to a command."""
+    if not isinstance(values, dict) or not all(isinstance(name, str) for name in values):
+        raise TypeError("Values are passed by their names")
+    return values
 
 
 def _pin_name(option: Any) -> str | None:

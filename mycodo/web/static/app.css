@@ -146,7 +146,35 @@ details.advanced[open] { display: grid; gap: var(--gap); }
 }
 
 /* A list in its groups, and the page that orders it */
-table.list tr.group-row th { background: var(--bg); color: var(--text); font-size: .9rem; padding-top: 8px; padding-bottom: 8px; }
+details.group > summary { cursor: pointer; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--gap); padding: var(--pad); list-style: none; min-height: var(--row); }
+details.group > summary::-webkit-details-marker { display: none; }
+details.group > summary::before { content: "▸"; color: var(--muted); }
+details.group[open] > summary::before { content: "▾"; }
+details.group[open] > summary { border-bottom: 1px solid var(--line); }
+.group-name { font-weight: 600; font-size: 1.05rem; }
+.kind-head { margin: 0; padding: 8px var(--pad) 4px; color: var(--muted); }
+.kind-head a { color: inherit; }
+.pad { padding: 0 var(--pad); margin: 8px 0; }
+.bar form.search { display: flex; flex: 1; gap: 6px; min-width: 160px; }
+#arrangement, [data-sort-list="group"] { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap); align-content: start; }
+/* What uses a device, on its page: folded until it's asked for */
+details.used-by > summary { cursor: pointer; }
+details.used-by > summary h2 { display: inline; margin: 0; }
+details.used-by[open] > summary { margin-bottom: var(--gap); }
+form.order { margin-top: var(--gap); }
+label.rank { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
+/* Shown when the arrangement was changed elsewhere and this page wasn't drawn again */
+.elsewhere-note { display: none; }
+[data-arrangement][data-elsewhere][data-arranging] > .elsewhere-note,
+[data-arrangement][data-elsewhere][data-behind] > .elsewhere-note { display: block; }
+/* What was just done, with what undoes it: in sight wherever on the page it was done */
+form.undo { position: sticky; top: 0; z-index: 2; background: var(--panel); padding: 6px 8px; margin-bottom: var(--gap); border-radius: var(--radius); box-shadow: 0 1px 4px rgba(0, 0, 0, .25); }
+form.undo span { flex: 1; min-width: 160px; }
+/* Where a new device is listed: the name of a new group only when that's chosen */
+.new-group { min-width: 160px; }
+@supports selector(:has(*)) {
+  select.group-choice:not(:has(option[value="new"]:checked)) ~ .new-group { display: none; }
+}
 .group-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gap); padding: var(--pad); border-bottom: 1px solid var(--line); }
 .group-head h2 { margin: 0; flex: 1; }
 .group-head .rename { display: flex; gap: 6px; flex: 1; min-width: 200px; }
@@ -197,3 +225,23 @@ table.api-fields td:nth-child(2) { width: 9.5rem; }
 .good-text { color: var(--good); }
 .checks { display: flex; flex-direction: column; gap: 4px; }
 .interlock { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; }
+/* A Function's page: what it's doing, its Actions in the order they run in, and its commands */
+.note.warn { border-left-color: var(--warn); }
+.doing { margin: 0; }
+.clock-wait { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.clock-wait form { display: inline; }
+.waits p { margin: 4px 0 0; }
+.help.shared, .small.shared { color: var(--warn); }
+table.actions-list tr.not-active td:nth-child(2) a { color: var(--muted); }
+table.actions-list td.order-cell { white-space: nowrap; width: 1%; }
+table.actions-list td.actions form { display: inline; }
+form.moves { display: inline-flex; gap: 2px; margin-left: 6px; }
+form.moves button { padding: 0 6px; }
+form.command { margin-top: var(--gap); }
+form.command fieldset { display: grid; gap: var(--gap); border: 0; margin: 0; padding: 0; }
+form.add-action { margin-top: var(--gap); }
+details.delete > summary { cursor: pointer; color: var(--muted); }
+details.delete form { margin-top: var(--gap); }
+/* The mark of a field that's needed stays beside the field's name, and what's typed in goes under both */
+label:has(> .needed) { grid-template-columns: max-content 1fr; column-gap: 4px; }
+label:has(> .needed) > :not(.needed) { grid-column: 1 / -1; }

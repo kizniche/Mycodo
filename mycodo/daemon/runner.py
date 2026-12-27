@@ -11,6 +11,7 @@ called until it returns. A process can be ended, and is.
 
 import asyncio
 import contextlib
+import logging
 import math
 import zlib
 from collections.abc import Callable, Mapping
@@ -121,6 +122,8 @@ class Runner:
         self._late_setup: asyncio.Future[Any] | None = None
         # Commands that were asked for and wait for their turn or run now
         self._commands: set[asyncio.Task[Any]] = set()
+        # What Mycodo says of how the device is used, on its page: each text by what it's about
+        self._remarks: dict[str, str] = {}
 
     def _tasks(self) -> set[asyncio.Task[Any]]:
         """What of the device is running on the loop now: ended when the device is stopped."""
@@ -178,6 +181,35 @@ class Runner:
     def stuck(self) -> bool:
         """True while a call of the module that holds up all others hasn't returned."""
         return self._calls.stuck
+
+    @property
+    def log(self) -> logging.Logger | logging.LoggerAdapter[logging.Logger]:
+        """The device's log."""
+        return self._context.log
+
+    def remark(self, about: str, text: str) -> None:
+        """Say something of how the device is used, on its page, until it's taken back with nothing: that
+        its Actions are started over very often, or that modules run its commands very often.
+
+        :param about: what it's about: taking one back leaves the others
+        """
+        if text == self._remarks.get(about, ""):
+            return
+        if text:
+            self._remarks[about] = text
+        else:
+            del self._remarks[about]
+        self._remarked()
+
+    @property
+    def _remark(self) -> str:
+        return ". ".join(self._remarks.values())
+
+    def _remarked(self) -> None:
+        if self.status.note != self._remark:
+            self.status.note = self._remark
+            if self._on_change is not None and not self._stopped:
+                self._on_change(self.device.id, self.status)
 
     def reading(self) -> list[tuple[int, int]]:
         """The I2C buses and addresses the device is using, while it's running as it should."""

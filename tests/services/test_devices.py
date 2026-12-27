@@ -8,6 +8,7 @@ from sqlalchemy import select
 from mycodo.db import Dashboard, Device, Method, MethodType, Reference, Widget
 from mycodo.registry import InvalidOptions
 from mycodo.services import DeviceService, Incomplete, InUse, NotAllowed, NotFound, ServiceError
+from mycodo.services.devices import action_lists, commands_of
 
 
 @pytest.fixture
@@ -670,91 +671,6 @@ def test_a_devices_name_and_period_have_limits(devices, chamber):
     assert devices.update(sensor.id, period=0.1).period == 0.1
 
 
-def order(devices, kind="input"):
-    """A kind's list as it's shown: the names in no group, then each group's name with its devices' names."""
-    listed = devices.all(kind)
-    found = [[device.name for device in listed if device.group_id is None]]
-    for group in devices.groups(kind):
-        found.append([group.name, *(device.name for device in listed if device.group_id == group.id)])
-    return found
-
-
-def test_a_list_is_put_in_order_and_in_named_groups(devices):
-    a, b, c, d = (devices.add("input", "test_sensor", name=name) for name in "ABCD")
-    assert order(devices) == [["A", "B", "C", "D"]]
-    # Up and down among the devices it's listed with, stopping at either end
-    devices.move(c.id, by=-1)
-    assert order(devices) == [["A", "C", "B", "D"]]
-    devices.move(a.id, by=2)
-    assert order(devices) == [["C", "B", "A", "D"]]
-    devices.move(d.id, by=5)
-    devices.move(c.id, by=-5)
-    assert order(devices) == [["C", "B", "A", "D"]]
-    # Groups are named, and listed in their own order after what's in none
-    tent = devices.add_group("input", " Tent ")
-    room = devices.add_group("input", "Drying room")
-    assert (tent.name, tent.position, room.position) == ("Tent", 0, 1)
-    assert devices.move(b.id, group_id=tent.id).group_id == tent.id
-    devices.move(d.id, group_id=tent.id)
-    devices.move(a.id, group_id=room.id)
-    assert order(devices) == [["C"], ["Tent", "B", "D"], ["Drying room", "A"]]
-    # Within a group, and from one group to another: to the end of it
-    devices.move(d.id, by=-1)
-    devices.move(a.id, group_id=tent.id)
-    assert order(devices) == [["C"], ["Tent", "D", "B", "A"], ["Drying room"]]
-    devices.move_group(room.id, by=-1)
-    assert devices.rename_group(tent.id, "Tent 1").name == "Tent 1"
-    assert order(devices) == [["C"], ["Drying room"], ["Tent 1", "D", "B", "A"]]
-    # Out of every group again
-    devices.move(b.id, group_id=None)
-    assert order(devices) == [["C", "B"], ["Drying room"], ["Tent 1", "D", "A"]]
-    # A group that's deleted leaves its devices, in no group, after the ones that were there
-    devices.delete_group(tent.id)
-    assert order(devices) == [["C", "B", "D", "A"], ["Drying room"]]
-    assert [group.position for group in devices.groups("input")] == [0]
-    # A new device is listed last among the ones in no group
-    devices.add("input", "test_sensor", name="E")
-    assert order(devices)[0] == ["C", "B", "D", "A", "E"]
-
-
-def test_where_a_device_is_listed_is_nothing_the_daemon_takes_it_up_again_for(devices):
-    a, b = (devices.add("input", "test_sensor", name=name) for name in "AB")
-    group = devices.add_group("input", "Tent")
-    devices.move(b.id, by=-1)
-    devices.move(a.id, group_id=group.id)
-    devices.delete_group(group.id)
-    # The daemon notices a device by when it was changed
-    assert devices.get(a.id).updated_at == a.updated_at and devices.get(b.id).updated_at == b.updated_at
-
-
-def test_what_a_group_is_and_isnt(devices, chamber):
-    sensor, relays, regulator = chamber
-    inputs = devices.add_group("input", "Tent")
-    outputs = devices.add_group("output", "Tent")
-    # Each kind of device has groups of its own, and they can be called the same
-    assert [group.id for group in devices.groups("input")] == [inputs.id]
-    assert [group.id for group in devices.groups("output")] == [outputs.id]
-    with pytest.raises(NotAllowed, match="That group isn't one of input devices"):
-        devices.move(sensor.id, group_id=outputs.id)
-    with pytest.raises(ServiceError, match="A group needs a name"):
-        devices.add_group("input", "  ")
-    with pytest.raises(ServiceError, match="A group's name has at most 100 characters"):
-        devices.rename_group(inputs.id, "x" * 101)
-    with pytest.raises(ServiceError, match="There are no groups of action devices"):
-        devices.add_group("action", "Tent")
-    with pytest.raises(NotFound, match="There's no such group"):
-        devices.rename_group("no-such-group", "x")
-    with pytest.raises(NotFound, match="There's no such group"):
-        devices.delete_group("no-such-group")
-    with pytest.raises(NotFound):
-        devices.move(sensor.id, group_id="no-such-group")
-    assert devices.get(sensor.id).group_id is None
-    # A device that's deleted leaves its group as it was, and a group goes without its devices going
-    devices.move(sensor.id, group_id=inputs.id)
-    devices.delete(sensor.id, clear_uses=True)
-    assert [group.name for group in devices.groups("input")] == ["Tent"]
-
-
 def test_a_modules_own_period_is_held_to_the_shortest_there_is(devices, registry, write_module):
     from ..conftest import SENSOR
 
@@ -763,36 +679,12 @@ def test_a_modules_own_period_is_held_to_the_shortest_there_is(devices, registry
     assert devices.add("input", "quick_sensor").period == 0.1
 
 
-def test_a_device_is_put_at_a_place_as_when_its_dropped_there(devices):
-    a, b, c, d = (devices.add("input", "test_sensor", name=name) for name in "ABCD")
-    tent = devices.add_group("input", "Tent")
-    devices.move(d.id, to=0)
-    assert order(devices) == [["D", "A", "B", "C"], ["Tent"]]
-    devices.move(d.id, to=2)
-    assert order(devices) == [["A", "B", "D", "C"], ["Tent"]]
-    # Past the end is the end
-    devices.move(a.id, to=99)
-    assert order(devices) == [["B", "D", "C", "A"], ["Tent"]]
-    # Into a group at a place there, and from it at a place among the ones in no group
-    devices.move(b.id, group_id=tent.id)
-    devices.move(c.id, group_id=tent.id, to=0)
-    devices.move(a.id, group_id=tent.id, to=1)
-    assert order(devices) == [["D"], ["Tent", "C", "A", "B"]]
-    devices.move(a.id, group_id=None, to=0)
-    assert order(devices) == [["A", "D"], ["Tent", "C", "B"]]
-    assert devices.get(a.id).updated_at == a.updated_at
-
-
-def test_the_device_of_a_measurement_and_one_group(devices, chamber):
+def test_the_device_of_a_measurement(devices, chamber):
     sensor, _, _ = chamber
     for measurement in sensor.measurements:
         assert devices.device_of_measurement(measurement.id).id == sensor.id
     with pytest.raises(NotFound, match="There's no such measurement"):
         devices.device_of_measurement("no-such-measurement")
-    tent = devices.add_group("input", "Tent")
-    assert devices.group(tent.id) == tent
-    with pytest.raises(NotFound, match="There's no such group"):
-        devices.group("no-such-group")
 
 
 def test_a_channels_name_its_modules_options_and_mycodos_own_settings(devices):
@@ -821,6 +713,7 @@ def test_a_channels_name_its_modules_options_and_mycodos_own_settings(devices):
         "min_off": 60.0,
         "max_on": 3600.0,
         "after_max_on": 600.0,
+        "order": [],
         "interlocks": [],
     }
     # The daemon takes these up without starting the device again, which would switch it
@@ -954,3 +847,323 @@ def test_a_period_is_ten_years_at_most(devices):
             devices.update(sensor.id, position=position)
     changed = devices.update(sensor.id, start_offset=30, position=3)
     assert (changed.start_offset, changed.position) == (30, 3)
+
+
+LISTS = """
+from mycodo.module import Function
+
+MODULE = {
+    "kind": "function",
+    "id": "two_lists",
+    "name": "Two lists",
+    "period": None,
+    "actions": [{"id": "high", "label": "Too high"}, {"id": "low", "label": "Too low"}],
+    "options": [{"id": "fan", "type": "channel", "label": "Fan", "controls": True}],
+}
+
+
+class TwoLists(Function):
+    def run(self):
+        pass
+"""
+TELL = """
+from mycodo.module import Action
+
+MODULE = {
+    "kind": "action",
+    "id": "tell",
+    "name": "Tell",
+    "applies_to": ["function", "input"],
+    "options": [{"id": "valve", "type": "channel", "label": "Valve"}],
+}
+
+
+class Tell(Action):
+    def run(self, values):
+        pass
+"""
+
+
+@pytest.fixture
+def lists(devices, registry, write_module):
+    """A Function with two lists of Actions, and an Action for Functions and Inputs."""
+    registry.add_file(write_module(LISTS, "two_lists.py"), "builtin")
+    registry.add_file(write_module(TELL, "tell.py"), "builtin")
+    assert registry.problems == {}
+    return devices.add("function", "two_lists", name="Climate")
+
+
+def test_an_action_is_in_one_of_its_functions_lists(devices, chamber, lists):
+    sensor, relays, regulator = chamber
+    assert action_lists("function", devices._registry.find("function", "two_lists")) == ("high", "low")
+    assert action_lists("function", devices._registry.find("function", "test_regulator")) == ("",)
+    assert action_lists("input", None) == ("",) and action_lists("output", None) == ()
+    assert action_lists("function", None) == ()
+    cool = devices.add("action", "tell", parent_id=lists.id, action_list="high")
+    heat = devices.add("action", "tell", parent_id=lists.id, action_list="low")
+    assert (cool.action_list, heat.action_list, cool.no_wait) == ("high", "low", False)
+    # Each list has its own order
+    assert (
+        cool.position,
+        heat.position,
+        devices.add("action", "tell", parent_id=lists.id, action_list="low").position,
+    ) == (
+        0,
+        1,
+        2,
+    )
+    with pytest.raises(NotAllowed, match="Climate has several lists of Actions: say which one it's in"):
+        devices.add("action", "tell", parent_id=lists.id)
+    with pytest.raises(NotAllowed, match="Climate has no list of Actions called middle"):
+        devices.add("action", "tell", parent_id=lists.id, action_list="middle")
+    with pytest.raises(NotAllowed, match="Regulator has no list of Actions called high"):
+        devices.add("action", "tell", parent_id=regulator.id, action_list="high")
+    with pytest.raises(NotAllowed, match="Only an Action is in a list of Actions"):
+        devices.add("input", "test_sensor", action_list="high")
+    # An Input has one list
+    tells = devices.add("action", "tell", parent_id=sensor.id)
+    assert tells.action_list == ""
+    with pytest.raises(NotAllowed):
+        devices.add("action", "tell", parent_id=sensor.id, action_list="high")
+
+    moved = devices.update(cool.id, action_list="low", no_wait=True)
+    assert (moved.action_list, moved.no_wait) == ("low", True) and devices.get(cool.id).no_wait
+    assert devices.update(cool.id, name="Cool").no_wait
+    with pytest.raises(NotAllowed, match="no list of Actions called other"):
+        devices.update(cool.id, action_list="other")
+    with pytest.raises(NotAllowed, match="Only an Action is in a list of Actions"):
+        devices.update(lists.id, action_list="low")
+    with pytest.raises(NotAllowed, match="Only an Action can be gone on from without waiting"):
+        devices.update(lists.id, no_wait=True)
+    with pytest.raises(ServiceError, match="true or false"):
+        devices.update(cool.id, no_wait="yes")
+
+
+def test_a_list_has_its_most_actions(devices, lists, monkeypatch):
+    monkeypatch.setattr("mycodo.services.devices.ACTIONS_MOST", 2)
+    first = devices.add("action", "tell", parent_id=lists.id, action_list="high")
+    devices.add("action", "tell", parent_id=lists.id, action_list="high")
+    low = devices.add("action", "tell", parent_id=lists.id, action_list="low")
+    with pytest.raises(NotAllowed, match="A list has 2 Actions at most"):
+        devices.add("action", "tell", parent_id=lists.id, action_list="high")
+    with pytest.raises(NotAllowed, match="A list has 2 Actions at most"):
+        devices.update(low.id, action_list="high")
+    # One that's in it already can be saved
+    assert devices.update(first.id, action_list="high", name="First").name == "First"
+
+
+def test_what_happens_when_actions_are_asked_for_again_is_a_setting_of_their_device(devices, chamber, lists):
+    sensor, relays, regulator = chamber
+    assert (lists.actions_again, sensor.actions_again) == ("skip", "skip")
+    assert devices.update(lists.id, actions_again="start_over").actions_again == "start_over"
+    assert devices.update(sensor.id, actions_again="start_over").actions_again == "start_over"
+    assert devices.update(lists.id, name="Climate").actions_again == "start_over"
+    with pytest.raises(ServiceError, match="skip or start_over"):
+        devices.update(lists.id, actions_again="twice")
+    with pytest.raises(NotAllowed, match="Humidifier has no Actions"):
+        devices.update(relays.id, actions_again="start_over")
+    tells = devices.add("action", "tell", parent_id=sensor.id)
+    with pytest.raises(NotAllowed, match="has no Actions"):
+        devices.update(tells.id, actions_again="start_over")
+
+
+def test_an_action_isnt_saved_to_switch_what_its_function_controls(devices, chamber, lists):
+    sensor, relays, regulator = chamber
+    fan, valve = relays.channels[0], relays.channels[1]
+    devices.update(lists.id, options={"fan": {"channel": fan.id}})
+    with pytest.raises(InvalidOptions) as error:
+        devices.add("action", "tell", parent_id=lists.id, action_list="high", options={"valve": {"channel": fan.id}})
+    assert error.value.errors == {"valve": "Climate controls this channel itself: its own Actions can't switch it"}
+    cool = devices.add(
+        "action", "tell", parent_id=lists.id, action_list="high", options={"valve": {"channel": valve.id}}
+    )
+    with pytest.raises(InvalidOptions):
+        devices.update(cool.id, options={"valve": {"channel": fan.id}})
+    assert devices.get(cool.id).options == {"valve": {"channel": valve.id}}
+    # Another device's Action can ask for it
+    devices.add("action", "tell", parent_id=sensor.id, options={"valve": {"channel": fan.id}})
+
+
+def test_a_function_that_says_itself_when_its_run_again_has_no_period(devices, lists):
+    assert lists.period is None
+    assert devices.update(lists.id, enabled=True).period is None
+
+
+def test_an_action_is_put_after_another_of_its_list(database, devices, lists):
+    first, second, third = (devices.add("action", "tell", parent_id=lists.id, action_list="high") for _ in range(3))
+    low = devices.add("action", "tell", parent_id=lists.id, action_list="low")
+
+    def order(which):
+        return [one.id for one in devices.all(parent_id=lists.id) if one.action_list == which]
+
+    changed = {one.id: one.updated_at for one in devices.all(parent_id=lists.id)}
+    moved = devices.move_action(third.id, None)
+    assert order("high") == [third.id, first.id, second.id]
+    # Where it was is in the answer: put there again, it's as before
+    assert (moved.before.after, moved.before.action_list) == (second.id, "high")
+    assert (moved.now.after, moved.now.action_list, moved.now.group_id) == (None, "high", None)
+    devices.move_action(third.id, moved.before.after)
+    assert order("high") == [first.id, second.id, third.id]
+    # After itself it stays where it is. Without saying after which, or after one that isn't there, it's the last.
+    devices.move_action(second.id, second.id)
+    assert order("high") == [first.id, second.id, third.id]
+    devices.move_action(first.id)
+    assert order("high") == [second.id, third.id, first.id]
+    devices.move_action(second.id, "gone")
+    assert order("high") == [third.id, first.id, second.id]
+    # One of another list isn't one to come after: the last of its own
+    devices.move_action(third.id, low.id)
+    assert order("high") == [first.id, second.id, third.id] and order("low") == [low.id]
+
+    # Into the other list, at a place there. The list it leaves keeps its order.
+    into = devices.move_action(second.id, None, "low")
+    assert order("low") == [second.id, low.id] and order("high") == [first.id, third.id]
+    assert (into.before.action_list, into.now.action_list, into.device.action_list) == ("high", "low", "low")
+    assert devices.move_action(first.id, low.id, "low").now.after == low.id
+    assert order("low") == [second.id, low.id, first.id] and order("high") == [third.id]
+    # The order is nothing the daemon starts an Action again for: none counts as changed
+    assert {one.id: one.updated_at for one in devices.all(parent_id=lists.id)} == changed
+
+    with pytest.raises(NotAllowed, match="no list of Actions called middle"):
+        devices.move_action(first.id, None, "middle")
+    with pytest.raises(NotAllowed, match="Only an Action is ordered under the device it belongs to"):
+        devices.move_action(lists.id, None)
+    with pytest.raises(NotFound):
+        devices.move_action("gone", None)
+    assert order("low") == [second.id, low.id, first.id]
+
+
+def test_a_list_thats_full_takes_no_action_from_another(devices, lists, monkeypatch):
+    monkeypatch.setattr("mycodo.services.devices.ACTIONS_MOST", 1)
+    high = devices.add("action", "tell", parent_id=lists.id, action_list="high")
+    low = devices.add("action", "tell", parent_id=lists.id, action_list="low")
+    with pytest.raises(NotAllowed, match="A list has 1 Actions at most"):
+        devices.move_action(high.id, None, "low")
+    # Within its own list it's moved all the same
+    assert devices.move_action(low.id, None).now.after is None
+
+
+def test_what_a_device_uses_is_listed_with_who_shares_it(devices, chamber, lists):
+    sensor, relays, regulator = chamber
+    first, second = relays.channels[0], relays.channels[1]
+    # The regulator has the first channel itself. Climate uses it in an Action, and the second one itself.
+    devices.update(lists.id, options={"fan": {"channel": second.id}})
+    tell = devices.add(
+        "action", "tell", parent_id=lists.id, action_list="high", name="Open", options={"valve": {"channel": first.id}}
+    )
+    lines = devices.uses_lines(lists.id)
+    assert [(line.device_name, line.target, line.what_for, line.action_name) for line in lines] == [
+        ("Humidifier", second.name or f"Channel {second.number}", "Fan", ""),
+        ("Humidifier", first.name or f"Channel {first.number}", "Valve", "Open"),
+    ]
+    assert (lines[0].device_id, lines[0].device_kind, lines[0].action_id) == (relays.id, "output", None)
+    assert lines[1].action_id == tell.id
+    # The channel its Action switches is one the regulator has too. Its own isn't shared with anyone.
+    assert lines[1].shared_with == ((regulator.id, "Regulator"),) and lines[0].shared_with == ()
+
+    # The other way round: who else has each channel, a Function once whether it's itself or its Action
+    assert devices.others_using([first.id, second.id]) == {
+        first.id: [(regulator.id, "Regulator"), (lists.id, "Climate")],
+        second.id: [(lists.id, "Climate")],
+    }
+    assert devices.others_using([first.id, second.id], but=lists.id) == {first.id: [(regulator.id, "Regulator")]}
+    assert devices.others_using([]) == {}
+    # An Input's Action switches once, and shares nothing: it isn't a Function's request
+    devices.add("action", "tell", parent_id=sensor.id, options={"valve": {"channel": second.id}})
+    assert devices.others_using([second.id], but=lists.id) == {}
+
+    # The regulator's own: a measurement and its device by name, a device as a whole, and each item of a list
+    theirs = devices.uses_lines(regulator.id)
+    assert ("Chamber climate", "input") in {(line.device_name, line.device_kind) for line in theirs}
+    assert {line.what_for for line in theirs} >= {"Measurement", "Output to raise", "Target", "Also watch"}
+    assert next(line for line in theirs if line.what_for == "Target").target == ""
+    assert next(line for line in theirs if line.what_for == "Output to raise").shared_with == ((lists.id, "Climate"),)
+    assert devices.uses_lines(sensor.id)[0].action_name == "Tell"
+    assert devices.uses_lines(relays.id) == []
+
+
+COMMANDER = """
+from mycodo.module import Action
+
+MODULE = {
+    "kind": "action",
+    "id": "order",
+    "name": "Order",
+    "applies_to": ["function", "input"],
+    "options": [
+        {"id": "device", "type": "device", "label": "Device"},
+        {"id": "command", "type": "text", "label": "Command", "command_of": "device"},
+    ],
+}
+
+
+class Order(Action):
+    def run(self, values):
+        pass
+"""
+PUMP = """
+from mycodo.module import Output
+
+MODULE = {
+    "kind": "output",
+    "id": "pump",
+    "name": "Pump",
+    "channels": [{"channel": 0, "type": "on_off"}],
+    "commands": [{"id": "prime", "label": "Prime"}, {"id": "flush", "label": "Flush it"}],
+}
+
+
+class Pump(Output):
+    def set(self, channel, state=None, amount=None, duration=None):
+        pass
+
+    def prime(self):
+        pass
+
+    def flush(self):
+        pass
+"""
+
+
+def test_a_command_thats_named_is_one_the_chosen_device_has(devices, chamber, registry, write_module, database):
+    sensor, relays, regulator = chamber
+    registry.add_file(write_module(COMMANDER, "order.py"), "builtin")
+    registry.add_file(write_module(PUMP, "pump.py"), "builtin")
+    assert registry.problems == {}
+    pump = devices.add("output", "pump", name="Dosing pump")
+    # What its module declares. Every Input has Measure now, and a module's own of that name is its own.
+    assert commands_of("output", registry.find("output", "pump")) == [("prime", "Prime"), ("flush", "Flush it")]
+    assert commands_of("input", registry.find("input", "test_sensor")) == [("measure", "Measure now")]
+    assert commands_of("output", None) == [] and commands_of("input", None) == [("measure", "Measure now")]
+
+    order = devices.add("action", "order", parent_id=regulator.id)
+    saved = devices.update(order.id, options={"device": {"device": pump.id}, "command": "flush"})
+    assert saved.options["command"] == "flush"
+    with pytest.raises(InvalidOptions) as wrong:
+        devices.update(order.id, options={"device": {"device": pump.id}, "command": "measure"})
+    assert wrong.value.errors == {"command": "Dosing pump has no such command. It has: prime, flush"}
+    with pytest.raises(InvalidOptions) as none:
+        devices.update(order.id, options={"device": {"device": relays.id}, "command": "prime"})
+    assert none.value.errors == {"command": "Humidifier has no commands"}
+    with pytest.raises(InvalidOptions):
+        devices.add("action", "order", parent_id=regulator.id, options=saved.options | {"command": "drain"})
+    devices.update(order.id, options={"device": {"device": sensor.id}, "command": "measure"})
+    # A device whose module isn't there (not installed, or users' files not read yet): what it has isn't known
+    with database.write() as session:
+        session.get(Device, pump.id).module = "pump_not_read_yet"
+    devices.update(order.id, options={"device": {"device": pump.id}, "command": "anything"})
+    with database.write() as session:
+        session.get(Device, pump.id).module = "pump"
+    # Nothing to check before both are chosen
+    devices.update(order.id, options={"device": None, "command": "anything"})
+    devices.update(order.id, options={"device": {"device": pump.id}, "command": None})
+    assert devices.get(order.id).options == {"device": {"device": pump.id}, "command": None}
+
+
+def test_command_of_names_a_device_option(registry, write_module):
+    wrong = COMMANDER.replace('"command_of": "device"', '"command_of": "command"').replace('"order"', '"order_two"')
+    registry.add_file(write_module(wrong, "order_two.py"), "builtin")
+    assert "'command_of' names the device option whose command it is" in str(registry.problems)
+    other = COMMANDER.replace('"type": "text", "label": "Command"', '"type": "integer", "label": "Command"')
+    registry.add_file(write_module(other.replace('"order"', '"order_three"'), "order_three.py"), "builtin")
+    assert "integer option has no command_of" in str(registry.problems)
