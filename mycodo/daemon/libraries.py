@@ -71,7 +71,8 @@ TRY_FIRST, TRY_EACH = 30.0, 30.0
 SHORT_WAIT = 3.0
 # The settings: where libraries are fetched from when that isn't PyPI, and the number the last environment has
 INDEX, LAST = "libraries.index", "libraries.last"
-# The shared environment can have what no module needs any more, and that's still to be taken out
+# The shared environment can have what no module needs any more, and that's still to be taken out: true.
+# Or why it can't be taken out, when that's nothing that passes: it's not tried again by itself then.
 SURPLUS = "libraries.surplus"
 # Characters of a reason that are kept for a module's page: all that the service keeps of what uv said
 WHY_MOST = 8000
@@ -163,6 +164,8 @@ class State:
     index: Mapping[str, Any]
     # The shared environment can have what no module needs any more
     surplus: bool = False
+    # Why that can't be taken out, when it was tried and what was built without it can't be used
+    surplus_stays: str = ""
 
 
 def checked_index(given: Any) -> dict[str, Any]:
@@ -572,6 +575,9 @@ class Libraries:
             "python": about["python"],
             "can_install": bool(about["uv"]),
             "problem": about.get("problem", ""),
+            # Why the shared environment keeps what no module needs any more, when it can't be built without
+            # it. Not tried again until a module next leaves it or needs less.
+            "surplus_stays": state.surplus_stays,
             # A proxy's password isn't shown. Given back as it's shown here, it stays as it is.
             "index": {
                 name: without_password(value) if name == "proxy" and isinstance(value, str) else value
@@ -917,6 +923,11 @@ class Libraries:
                     logger.info("The shared libraries are %s now, without what no module needs any more", name)
             # Done, or nothing to do: one that nobody has goes by itself
             await self._in_database(_write_setting, self._database, SURPLUS, False)
+        except (Unusable, DontFit) as error:
+            # What was built without it can't be used, or nothing can be found without it: the same would
+            # come of it at every start, with everything fetched and built for it each time
+            logger.warning("What no module needs any more stays in the shared libraries: %s", error)
+            await self._in_database(_write_setting, self._database, SURPLUS, sound(str(error))[:WHY_MOST])
         except LibrariesError as error:
             logger.info("What no module needs any more stays in the shared libraries for now: %s", error)
 
@@ -1223,6 +1234,7 @@ def _read(database: Database) -> State:
             environments,
             dict(index.value) if index and isinstance(index.value, dict) else {},
             surplus is not None and surplus.value is True,
+            surplus.value if surplus is not None and isinstance(surplus.value, str) else "",
         )
 
 

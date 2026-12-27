@@ -632,6 +632,33 @@ async def test_going_back_has_what_the_modules_need_now(both, database):
     assert await both.libraries.environment_of(A) == await both.libraries.environment_of(C) == now
 
 
+async def test_what_cant_be_built_without_whats_left_over_isnt_tried_at_every_start(start, database):
+    both = await start()
+    # It changes a file of another library, which the others have run with since
+    await need(both, B, module("one", "overwrites"))
+    await need(both, A, module("one"))
+    assert await both.environments() == ({"shared-1": ["one==1.0", "overwrites==1.0"]}, ["shared-1"])
+    both = await start()
+    await both.libraries.look_after(A, module("one"))
+    await both.libraries.all_are_known(gone_for_sure=True)
+    await both.libraries.idle()
+    # Built without it, that file isn't what it was: nobody is moved, and it's said why
+    assert await both.libraries.environment_of(A) == "shared-1" and builds(database) == 2
+    assert "isn't what it was" in (await both.libraries.overview())["surplus_stays"]
+    # Not again at each start
+    both = await start()
+    await both.libraries.look_after(A, module("one"))
+    await both.libraries.all_are_known(gone_for_sure=True)
+    await both.libraries.idle()
+    assert builds(database) == 2 and (await both.libraries.overview())["surplus_stays"]
+    # When a module next leaves it or needs less, there's something new to try
+    await need(both, C, module("overwrites"))
+    assert await both.libraries.environment_of(C) == "shared-1" and builds(database) == 2
+    await need(both, C, module())
+    assert builds(database) == 3 and (await both.libraries.overview())["surplus_stays"]
+    assert await both.libraries.environment_of(A) == "shared-1"
+
+
 def test_how_long_until_libraries_are_tried_again():
     assert deciding.again_after(1, 0.0) == deciding.again_after(0, 2.0) == 300
     assert [deciding.again_after(times, 10.0) for times in (2, 3, 4, 9)] == [600, 1200, 2400, 76800]
