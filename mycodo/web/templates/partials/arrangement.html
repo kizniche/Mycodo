@@ -1,5 +1,7 @@
 {# The one arrangement, as the overview or a kind's list shows it: what's in no group, then each group, with
-   the kinds of device the page shows. While arranging, with what moves them in place of how they're doing. #}
+   the kinds of device the page shows. While arranging, with what moves them in place of how they're doing.
+   The list asks for itself on "relist" and not on "refresh" as its rows do: a row's "refresh" comes up to the
+   list as every event does, and the whole list would be asked for with each row. #}
 {% macro handle(what) %}<span class="handle" data-sort-handle title="{{ _('Drag to move %(what)s', what=what) }}" aria-hidden="true">⠿</span>{% endmacro %}
 {% macro mover(action, key, up, down, what, group=none) %}
 <form method="post" action="{{ action }}" class="mover" data-arranges>
@@ -10,7 +12,7 @@
   <button type="submit" name="after" value="{{ down or '' }}" data-focus="down-{{ key }}" title="{{ _('Move %(what)s down', what=what) }}" aria-label="{{ _('Move %(what)s down', what=what) }}"{% if down is none %} disabled{% endif %}>↓</button>
 </form>
 {% endmacro %}
-<div id="arrangement" data-arrangement="{{ here }}"{% if arranging %} data-live data-arranging{% else %} data-live hx-get="/{{ here }}{% if q %}?q={{ q|urlencode }}{% endif %}" hx-trigger="refresh" hx-swap="outerHTML"{% endif %}{% if q %} data-searched{% endif %}>
+<div id="arrangement" data-arrangement="{{ here }}"{% if arranging %} data-live data-arranging{% else %} data-live hx-get="/{{ here }}{% if q %}?q={{ q|urlencode }}{% endif %}" hx-trigger="relist" hx-swap="outerHTML"{% endif %}{% if q %} data-searched{% endif %}>
 <p class="elsewhere-note note" role="status">{{ _("The arrangement was changed on another page.") }} <a href="/{{ here }}{% if arranging %}?arrange=1{% endif %}">{{ _("Show it as it is now") }}</a></p>
 {% if problem %}<p class="error" role="alert">{{ problem }}</p>{% endif %}
 {% if note %}

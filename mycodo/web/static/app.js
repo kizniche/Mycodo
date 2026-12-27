@@ -242,7 +242,8 @@
       if (part.getAttribute("hx-get") !== address || folded(part)) { return; }
       if (inUse(part)) { held[address] = true; part.setAttribute("data-behind", ""); return; }
       part.removeAttribute("data-behind");
-      window.htmx.trigger(part, "refresh");
+      // The arrangement has its rows in it, and a row's "refresh" comes up to it: it has a name of its own
+      window.htmx.trigger(part, part.hasAttribute("data-arrangement") ? "relist" : "refresh");
     });
   }
   // An answer that was on its way when someone began to use the part isn't drawn either
@@ -341,7 +342,10 @@
       try { from = JSON.parse(event.data).from; } catch (error) { return; }
       var page = document.querySelector("[data-arrangement]");
       if (!page || from === me) { return; }
-      if (page.hasAttribute("data-arranging")) { page.setAttribute("data-behind", ""); } else { refresh(page); }
+      // Marked as changed elsewhere, which only this does: a list that asks again because a device's
+      // state changed, and can't be drawn while it's used, is behind too, and nothing was arranged
+      page.setAttribute("data-elsewhere", "");
+      if (!page.hasAttribute("data-arranging")) { refresh(page); }
     });
   }
   function hush() {

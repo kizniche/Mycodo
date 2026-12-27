@@ -304,6 +304,14 @@ def test_the_arrangement_its_groups_and_where_a_device_is(api, daemon):
     api.post(f"/devices/{second['id']}/move", json={"group_id": tent, "after": first["id"]})
     api.post(f"/devices/{relay['id']}/move", json={"group_id": tent})
     assert api.get(f"/devices/{second['id']}").json()["group_id"] == tent
+    # A move that names no group is within the group the device is in: it isn't taken out of it
+    within = api.post(f"/devices/{second['id']}/move", json={"after": None}).json()
+    assert (within["now"], within["before"]) == (
+        {"group_id": tent, "after": None},
+        {"group_id": tent, "after": first["id"]},
+    )
+    assert api.post(f"/devices/{second['id']}/move", json={}).json()["now"] == {"group_id": tent, "after": third["id"]}
+    api.post(f"/devices/{second['id']}/move", json={"after": first["id"]})
     # A new device goes straight to a group, last of its kind there
     fourth = api.post("/devices", json={"module": "gauge", "name": "D", "group_id": room}).json()
     assert fourth["group_id"] == room

@@ -165,7 +165,8 @@ form.order { margin-top: var(--gap); }
 label.rank { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
 /* Shown when the arrangement was changed elsewhere and this page wasn't drawn again */
 .elsewhere-note { display: none; }
-[data-arrangement][data-behind] > .elsewhere-note { display: block; }
+[data-arrangement][data-elsewhere][data-arranging] > .elsewhere-note,
+[data-arrangement][data-elsewhere][data-behind] > .elsewhere-note { display: block; }
 /* What was just done, with what undoes it: in sight wherever on the page it was done */
 form.undo { position: sticky; top: 0; z-index: 2; background: var(--panel); padding: 6px 8px; margin-bottom: var(--gap); border-radius: var(--radius); box-shadow: 0 1px 4px rgba(0, 0, 0, .25); }
 form.undo span { flex: 1; min-width: 160px; }

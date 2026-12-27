@@ -6,6 +6,7 @@ from functools import partial
 
 import pytest
 
+from mycodo.registry import InvalidOptions
 from mycodo.services import DeviceService, NotAllowed, NotFound, ServiceError
 from mycodo.services.devices import UNSET, GroupDeleted, Place
 
@@ -131,6 +132,43 @@ def test_a_device_is_put_after_another_of_its_kind_and_the_answer_undoes_it(devi
     assert order(devices) == [["A"], ["Tent", "C", "B", "D"]]
 
 
+def test_a_move_that_names_no_group_stays_in_the_group(devices):
+    a, b, c = (add(devices, "input", name) for name in "ABC")
+    tent = devices.add_group("Tent")
+    for one in (a, b, c):
+        devices.move(one.id, tent.id)
+    moved = devices.move(c.id, after=None)
+    assert (moved.before, moved.now) == (Place(tent.id, b.id), Place(tent.id, None))
+    assert devices.move(c.id).now == Place(tent.id, b.id)
+    assert devices.move(c.id, UNSET, a.id).now == Place(tent.id, a.id)
+    assert order(devices) == [[], ["Tent", "A", "C", "B"]]
+    # In no group, it stays in none
+    loose = add(devices, "input", "D")
+    assert devices.move(loose.id, after=None).now == Place(None, None)
+
+
+def test_a_new_group_is_made_with_its_first_device_or_not_at_all(devices):
+    first = devices.add("input", "test_sensor", name="A", new_group=" Shed ")
+    (shed,) = devices.groups()
+    assert (shed.name, first.group_id) == ("Shed", shed.id)
+    devices.add("output", "test_relays", name="X", new_group="Attic")
+    assert [(group.name, group.position) for group in devices.groups()] == [("Shed", 0), ("Attic", 1)]
+    # What can't be added leaves no group behind
+    regulator = devices.add("function", "test_regulator", name="Regulator")
+    for refused, sent in (
+        (ServiceError, {"kind": "input", "module_id": "test_sensor", "new_group": " "}),
+        (NotAllowed, {"kind": "input", "module_id": "test_sensor", "new_group": "Cellar", "group_id": shed.id}),
+        (NotAllowed, {"kind": "action", "module_id": "test_switch", "new_group": "Cellar", "parent_id": regulator.id}),
+        (NotAllowed, {"kind": "action", "module_id": "test_switch", "new_group": "Cellar"}),
+        (NotFound, {"kind": "input", "module_id": "no_such_module", "new_group": "Cellar"}),
+        (InvalidOptions, {"kind": "input", "module_id": "test_sensor", "new_group": "Cellar", "options": {"no": 1}}),
+    ):
+        with pytest.raises(refused):
+            devices.add(**sent)
+    assert [group.name for group in devices.groups()] == ["Shed", "Attic"]
+    assert len(devices.all("input")) == 1
+
+
 def test_groups_are_added_named_moved_and_deleted_and_each_answer_undoes_it(devices):
     a, b = (add(devices, "input", name) for name in "AB")
     x = add(devices, "output", "X")
@@ -145,6 +183,12 @@ def test_groups_are_added_named_moved_and_deleted_and_each_answer_undoes_it(devi
     assert devices.group(cellar.id).name == "Cellar"
     renamed = devices.rename_group(tent.id, " Tent 1 ")
     assert (renamed.group.name, renamed.name) == ("Tent 1", "Tent")
+    # A rename is undone only while the name is the one that was set: someone else's since then stays
+    devices.rename_group(tent.id, "Veg tent")
+    with pytest.raises(NotAllowed, match="renamed meanwhile: it's called Veg tent now"):
+        devices.rename_group(tent.id, renamed.name, only_from="Tent 1")
+    assert devices.group(tent.id).name == "Veg tent"
+    assert devices.rename_group(tent.id, "Tent 1", only_from="Veg tent").name == "Veg tent"
     # Two can be called the same: they're two all the same
     assert devices.rename_group(room.id, "Tent 1").name == "Room"
     devices.rename_group(room.id, "Room")
@@ -436,6 +480,17 @@ def test_what_uses_a_device_is_listed_for_a_person_to_read(devices):
     assert lines(other) == [
         ("Humidifier: Relay", "output", "output", relays.id, False, "never on together with", "Relay")
     ]
+    # What reads a measurement asks nothing of the device, and the line says that it is one
+    assert [line.measurement for line in devices.used_by_lines(sensor.id)] == [True, True]
+    assert [line.measurement for line in devices.used_by_lines(relays.id)] == [False, False, False, False]
+    devices.add(
+        "function",
+        "test_regulator",
+        name="Watcher",
+        options={"also_watch": [{"measurement": other.measurements[0].id}]},
+    )
+    (reads,) = [line for line in devices.used_by_lines(other.id) if line.name == "Watcher"]
+    assert (reads.measurement, reads.channel_id, reads.function_name) == (True, None, "Watcher")
     assert lines(regulator) == [] and lines(switch) == []
     with pytest.raises(NotFound):
         devices.used_by_lines("no-such-device")

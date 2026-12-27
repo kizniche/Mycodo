@@ -11,6 +11,7 @@ again when the daemon says something happened to the device (see /live/events an
 
 import asyncio
 import contextlib
+import hmac
 import json
 import logging
 import math
@@ -224,7 +225,7 @@ async def arrangement_page(
     listed = [device for part in arranged for kind in shown for device in part.devices[kind.key]]
     by_id = {row.device.id: row for row in await rows(listed)}
     if note is None and arranging:
-        note = await run_in_threadpool(_note, site.devices, asked)
+        note = await run_in_threadpool(_note, site.devices, asked, login.csrf_token)
     named = [part.group.id for part in arranged if part.group is not None]
     group_ways = ways(named)
     parts = []
@@ -237,8 +238,10 @@ async def arrangement_page(
                 its = [row for row in its if _row_matches(row, words)]
             found.append(Section(kind, its, ways([row.device.id for row in its]) if arranging else {}))
         count = sum(len(section.rows) for section in found)
-        if not count and not arranging and (group is None or words):
-            # What's in no group is only there when something is in it. A search shows what matches.
+        if not count and not arranging and (group is None or words or here != OVERVIEW):
+            # What's in no group is only there when something is in it. A search shows what matches. A
+            # kind's list has the groups with that kind in them: the others are on the overview, and here
+            # while arranging, for putting something in.
             continue
         errors = sum(row.state == "error" for section in found for row in section.rows)
         opened = arranging or bool(words) or group is None or here != OVERVIEW
@@ -282,7 +285,7 @@ def _orders(device: DeviceInfo, used: Sequence[UsedBy]) -> list[Order]:
         names: dict[str, str] = {}
         for line in used:
             # One that uses the Output as a whole may switch any of its channels
-            whole = line.channel_id is None and not line.target and not line.interlock
+            whole = line.channel_id is None and not line.measurement and not line.interlock
             if line.function_id and line.page_kind == "function" and (line.channel_id == channel.id or whole):
                 names.setdefault(line.function_id, line.function_name)
         if len(names) < 2:
@@ -299,9 +302,39 @@ def _row_matches(row: Row, words: Sequence[str]) -> bool:
     return all(word in text for word in words)
 
 
-def _note(devices: DeviceService, asked: Mapping[str, str]) -> dict[str, Any] | None:
+# What an address says of a change that was made, for the note with Undo
+NOTE_SAYS = ("moved", "from_group", "from_after", "group_moved", "renamed", "from_name", "added", "at")
+# How long after a change its address still shows the note: for going back to the page, not for a bookmark
+NOTE_LASTS = 600
+
+
+def _signature(key: str, said: Mapping[str, str]) -> str:
+    text = urlencode(sorted(said.items()))
+    return hmac.new(key.encode(), text.encode(), "sha256").hexdigest()[:32]
+
+
+def _signed(key: str, done: Mapping[str, str]) -> dict[str, str]:
+    """What was done, for the address of the page that says it: with the time, and signed with something
+    only this login's pages have."""
+    said = {**done, "at": str(int(time.time()))}
+    return {**said, "sig": _signature(key, said)}
+
+
+def _note(devices: DeviceService, asked: Mapping[str, str], key: str) -> dict[str, Any] | None:
     """What was just done to the arrangement, from the address the page was sent to after it, with what
-    undoes it: another change of the same kind, with what it was before. Nothing is kept for it."""
+    undoes it: another change of the same kind, with what it was before. Nothing is kept for it.
+
+    Only for an address this login was sent to a short while ago. A link that someone was given, or one
+    that's opened much later, says nothing and offers no Undo: it would undo something else by then, or
+    something that never was.
+    """
+    said = {name: asked[name] for name in NOTE_SAYS if name in asked}
+    if not hmac.compare_digest(asked.get("sig", ""), _signature(key, said)):
+        return None
+    if not said.get("at", "").isascii() or not said.get("at", "").isdecimal():
+        return None
+    if abs(time.time() - int(said["at"])) > NOTE_LASTS:
+        return None
     try:
         if "moved" in asked:
             device = devices.get(asked["moved"])
@@ -321,7 +354,8 @@ def _note(devices: DeviceService, asked: Mapping[str, str]) -> dict[str, Any] | 
                 group_info = devices.group(asked[kind])
                 fields = {
                     "group_moved": [("after", asked.get("from_after", ""))],
-                    "renamed": [("name", asked.get("from_name", ""))],
+                    # Only while it's still called what it was called then
+                    "renamed": [("name", asked.get("from_name", "")), ("if_name", group_info.name)],
                     "added": [],
                 }[kind]
                 return {
@@ -502,7 +536,8 @@ def _arrangement_pages(app: FastAPI, site: Site, rows: Callable[[list[DeviceInfo
             return await arrangement_page(site, rows, request, login, here, note=note, arranging=True)
         # To what was changed, so that someone without a mouse goes on from there
         at = done.get("moved") or done.get("group_moved") or done.get("renamed") or done.get("added") or ""
-        return RedirectResponse(f"/{here}?{urlencode({'arrange': '1', **done})}#at-{at}", 303)
+        said = _signed(login.csrf_token, done)
+        return RedirectResponse(f"/{here}?{urlencode({'arrange': '1', **said})}#at-{at}", 303)
 
     def after_of(form: FormData) -> str | None | _Unset:
         """The one to put it after. Empty: first. Not sent at all: last."""
@@ -523,7 +558,11 @@ def _arrangement_pages(app: FastAPI, site: Site, rows: Callable[[list[DeviceInfo
     @app.post("/devices/groups/{group_id}/rename")
     async def rename_group(request: Request, group_id: str) -> Response:
         def rename(form: FormData) -> Mapping[str, str]:
-            return {"renamed": group_id, "from_name": devices.rename_group(group_id, _text(form, "name")).name}
+            only_from = _text(form, "if_name") or None
+            return {
+                "renamed": group_id,
+                "from_name": devices.rename_group(group_id, _text(form, "name"), only_from).name,
+            }
 
         return await change(request, rename)
 
@@ -541,8 +580,9 @@ def _arrangement_pages(app: FastAPI, site: Site, rows: Callable[[list[DeviceInfo
     @app.post("/devices/{device_id}/move")
     async def move_device(request: Request, device_id: str) -> Response:
         def move(form: FormData) -> Mapping[str, str]:
-            # No group is a choice too: out of every group
-            moved = devices.move(device_id, _text(form, "group") or None, after_of(form))
+            # No group is a choice too: out of every group. Not sent at all: where it is.
+            group = (_text(form, "group") or None) if "group" in form else UNSET
+            moved = devices.move(device_id, group, after_of(form))
             was = moved.before
             return {"moved": device_id, "from_group": was.group_id or "", "from_after": was.after or ""}
 
@@ -659,6 +699,19 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
     @app.get(base + "/add", response_class=HTMLResponse)
     async def add_page(request: Request, q: str = "", group: str = "", new_group: str = "") -> Response:
         login = await run_in_threadpool(site.logged_in, request, Permission.EDIT_SETTINGS)
+        return await add_form(request, login, q, group, new_group)
+
+    async def add_form(
+        request: Request,
+        login: LoginInfo,
+        q: str = "",
+        group: str = "",
+        new_group: str = "",
+        status: int = 200,
+        problem: str = "",
+    ) -> Response:
+        """The modules to add one of, with the group to list it in. Again with what was wrong, when it
+        couldn't be added where it was to go."""
         words = q.casefold().split()
         modules = [module for module in registry.all(kind.key) if _matches(module, words)]
         template = "partials/module_list.html" if request.headers.get("HX-Request") else "device_add.html"
@@ -667,9 +720,16 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
         # In no group at first. One that's gone since counts as none.
         chosen = group if group == "new" or any(one.id == group for one in groups) else ""
         more = context(
-            login, modules=modules, q=q, problems=problems, groups=groups, group=chosen, new_group=new_group.strip()
+            login,
+            modules=modules,
+            q=q,
+            problems=problems,
+            groups=groups,
+            group=chosen,
+            new_group=new_group.strip(),
+            problem=problem,
         )
-        return site.page(request, template, login, **more)
+        return site.page(request, template, login, status=status, **more)
 
     @app.post(base + "/add")
     async def add(request: Request) -> Response:
@@ -681,14 +741,23 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
         def add_it() -> DeviceInfo:
             if registry.find(kind.key, module_id) is None:
                 raise LookupError(f"There's no {kind.singular} module with the ID {module_id}")
-            # A new group is made with the first device that goes in it
-            group_id = devices.add_group(_text(form, "new_group")).id if chosen == "new" else chosen or None
-            return devices.add(kind.key, module_id, group_id=group_id)
+            if chosen == "new":
+                # A new group is made with the first device that goes in it, or not at all
+                return devices.add(kind.key, module_id, new_group=_text(form, "new_group"))
+            return devices.add(kind.key, module_id, group_id=chosen or None)
 
         try:
             device = await run_in_threadpool(add_it)
-        except (ServiceError, LookupError) as error:
+        except LookupError as error:
             raise site.refused(str(error), 400) from None
+        except NotFound:
+            # The group was deleted since the page was loaded. Not added to no group in its place: where
+            # it goes was chosen, so it's chosen again.
+            gone = "The group that was chosen isn't there any more. Choose where to list it, and add it again."
+            return await add_form(request, login, status=404, problem=gone)
+        except ServiceError as error:
+            typed = _text(form, "new_group") if chosen == "new" else ""
+            return await add_form(request, login, "", chosen, typed, 400, f"Not added. {error}")
         site.told.tell()
         return RedirectResponse(f"{base}/{device.id}?added=1", 303)
 
@@ -1153,7 +1222,8 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
             ranked = []
             for at, function in enumerate(one for one in form.getlist("function") if isinstance(one, str)):
                 typed = _text(form, f"rank.{function}")
-                if typed.isdigit() and int(typed) > 0:
+                # isdecimal and not isdigit, which is true for "²" too, and no more digits than a place has
+                if typed.isascii() and typed.isdecimal() and len(typed) <= 6 and int(typed) > 0:
                     # Two with the same number stay in the order they were shown in
                     ranked.append((int(typed), at, function))
             order = [function for _, _, function in sorted(ranked)]

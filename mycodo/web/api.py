@@ -263,7 +263,9 @@ class PlaceOut(BaseModel):
 
 
 class DeviceMove(Taken):
-    group_id: str | None = Field(default=None, description="The group to list it in. null: in no group")
+    group_id: str | None = Field(
+        default=None, description="The group to list it in. null: in no group. Left out: the group it's in"
+    )
     after: str | None = Field(
         default=None,
         description="The device of its kind to put it after, in that group. null: first. Left out: last. "
@@ -661,8 +663,9 @@ def create_api(
     )
     async def move_device(request: Request, device_id: str, to: DeviceMove) -> DeviceMoved:
         await user_of(request, Permission.EDIT_SETTINGS)
+        group_id = to.group_id if "group_id" in to.model_fields_set else UNSET
         after = to.after if "after" in to.model_fields_set else UNSET
-        moved = await run_in_threadpool(devices.move, device_id, to.group_id, after)
+        moved = await run_in_threadpool(devices.move, device_id, group_id, after)
         arranged()
         return DeviceMoved(
             id=moved.device.id,

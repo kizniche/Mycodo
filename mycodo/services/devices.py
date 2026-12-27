@@ -131,6 +131,8 @@ class UsedBy:
     # The Function that asks for it: the user itself, or the one its Action belongs to. None for the rest.
     function_id: str | None = None
     function_name: str = ""
+    # It uses a measurement of the device: it reads it, and asks nothing of the device
+    measurement: bool = False
 
 
 class InUse(ServiceError):
@@ -377,14 +379,16 @@ class DeviceService:
         options: Mapping[str, Any] | None = None,
         edit_code: bool = False,
         group_id: str | None = None,
+        new_group: str | None = None,
     ) -> DeviceInfo:
         """Add a device of a module, not active yet, with its channels and measurements as the module declares them.
 
         Options not given get the module's defaults. ``edit_code`` says whether the user may set
         options that hold Python code. It's listed last among those of its kind in its group (``group_id``),
-        or in no group.
+        or in no group. With ``new_group``, a group of that name is made for it, as the last one: together
+        with the device, so no empty group stays when the device can't be added.
         """
-        add = functools.partial(self._add, kind, module_id, name, parent_id, options, edit_code, group_id)
+        add = functools.partial(self._add, kind, module_id, name, parent_id, options, edit_code, group_id, new_group)
         return self._with_checks(add)
 
     def _add(
@@ -396,6 +400,7 @@ class DeviceService:
         options: Mapping[str, Any] | None,
         edit_code: bool,
         group_id: str | None,
+        new_group: str | None,
         checked: str | None,
     ) -> DeviceInfo:
         module = self._module(kind, module_id)
@@ -403,9 +408,16 @@ class DeviceService:
         with self._database.write() as session:
             if (kind == DeviceKind.ACTION) != (parent_id is not None):
                 raise NotAllowed("An Action is added to a Function or an Input, and only an Action is")
-            if group_id is not None:
-                if parent_id is not None:
-                    raise NotAllowed("An Action is listed under the device it belongs to, not in a group")
+            if (group_id is not None or new_group is not None) and parent_id is not None:
+                raise NotAllowed("An Action is listed under the device it belongs to, not in a group")
+            if new_group is not None:
+                if group_id is not None:
+                    raise NotAllowed("A device is added to a group that's there, or to a new one, not both")
+                made = DeviceGroup(name=_group_name(new_group), position=len(self._groups(session)))
+                session.add(made)
+                session.flush()
+                group_id = made.id
+            elif group_id is not None:
                 self._group(session, group_id)
             if parent_id is not None:
                 parent = self._device(session, parent_id)
@@ -871,9 +883,16 @@ class DeviceService:
                     self._place(session, its, group.id)
             return _group_info(group)
 
-    def rename_group(self, group_id: str, name: str) -> GroupChanged:
+    def rename_group(self, group_id: str, name: str, only_from: str | None = None) -> GroupChanged:
+        """Give a group another name. The answer has the name it had.
+
+        :param only_from: only when it's called this now. For undoing a rename: when someone else gave it another
+            name in between, theirs stays, and this says so.
+        """
         with self._database.write() as session:
             group = self._group(session, group_id)
+            if only_from is not None and group.name != only_from:
+                raise NotAllowed(f"The group was renamed meanwhile: it's called {group.name} now")
             was = GroupChanged(_group_info(group), group.name, _before(self._groups(session), group))
             group.name = _group_name(name)
             session.flush()
@@ -908,10 +927,11 @@ class DeviceService:
                 one.position = position
             return gone
 
-    def move(self, device_id: str, group_id: str | None, after: str | None | _Unset = UNSET) -> Moved:
-        """Put a device after another of its kind in a group (``group_id`` None: in no group), first there
-        (``after`` None), or last when it isn't said after which. After one that isn't there any more, or
-        that was put in another group since, it's the last too. The answer has where it is, and where it was.
+    def move(self, device_id: str, group_id: str | None | _Unset = UNSET, after: str | None | _Unset = UNSET) -> Moved:
+        """Put a device after another of its kind in a group (``group_id`` None: in no group; not said: the
+        group it's in), first there (``after`` None), or last when it isn't said after which. After one that
+        isn't there any more, or that was put in another group since, it's the last too. The answer has where
+        it is, and where it was.
 
         Said as "after this one, in this group" and not as a place counted from the top, so two people who
         arrange at once don't undo each other's moves. Where a device is listed is nothing the daemon uses:
@@ -921,9 +941,11 @@ class DeviceService:
             device = self._device(session, device_id)
             if device.kind not in GROUPED_KINDS:
                 raise NotAllowed("An Action is ordered under the device it belongs to")
-            if group_id is not None:
-                self._group(session, group_id)
             kind, from_group = device.kind, device.group_id
+            if isinstance(group_id, _Unset):
+                group_id = from_group
+            elif group_id is not None:
+                self._group(session, group_id)
             there = self._listed(session, kind, from_group)
             before = Place(from_group, _before(there, device))
             if group_id != from_group:
@@ -1006,6 +1028,7 @@ class DeviceService:
                     target = _measurement_name(self._registry.units, measurement)
                 channel_id = use.target_id if use.target == "channel" else None
                 line = UsedBy(page_kind, page_id, name, kind, enabled, what_for, target, False, channel_id)
+                line = replace(line, measurement=use.target == "measurement")
                 if function is not None:
                     line = replace(line, function_id=function.id, function_name=function.name)
                 lines.setdefault((use.owner_kind, use.owner_id, what_for, target), line)

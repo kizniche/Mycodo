@@ -33,12 +33,23 @@ def words(html):
     return " ".join(re.sub("<[^>]+>", " ", html).split())
 
 
+class Said(dict):
+    """What an address says was done. Compared without its time and signature, which a test doesn't know."""
+
+    __hash__ = None
+
+    def __eq__(self, other):
+        return {name: value for name, value in self.items() if name not in ("at", "sig")} == other
+
+
 def change(client, path, back="devices", **sent):
     """A change to the arrangement as a page's form sends it. Gives where the browser is sent to."""
     answer = client.post(path, data={"csrf": client.csrf, "back": back} | sent)
     assert answer.status_code == 303, answer.text[:300]
     where = urlsplit(answer.headers["location"])
-    return where.path, {name: values[0] for name, values in parse_qs(where.query, keep_blank_values=True).items()}
+    said = {name: values[0] for name, values in parse_qs(where.query, keep_blank_values=True).items()}
+    assert said["at"].isdecimal() and re.fullmatch("[0-9a-f]{32}", said["sig"])
+    return where.path, Said(said)
 
 
 def test_the_overview_and_each_kinds_list_show_the_one_arrangement(client, daemon):
@@ -60,11 +71,16 @@ def test_the_overview_and_each_kinds_list_show_the_one_arrangement(client, daemo
     assert where == "/inputs" and said == {"arrange": "1", "moved": load.id, "from_group": "", "from_after": gauge.id}
     change(client, f"/devices/{relay.id}/move", back="outputs", group=tent.id)
     assert shown(client) == ["# Ungrouped", "Gauge", "# Tent", "CPU load", "GPIO pin: on and off", "# Drying room"]
-    # A kind's list is the overview without the other kinds. What's in no group is only there when
-    # something is in it.
-    assert shown(client, "inputs") == ["# Ungrouped", "Gauge", "# Tent", "CPU load", "# Drying room"]
-    assert shown(client, "outputs") == ["# Tent", "GPIO pin: on and off", "# Drying room"]
-    assert "Nothing in this group." in client.get("/outputs").text
+    # A kind's list is the overview without the other kinds, and without the groups that have none of
+    # its kind: it doesn't say "nothing in this group" of one that has something. What's in no group is
+    # only there when something is in it.
+    assert shown(client, "inputs") == ["# Ungrouped", "Gauge", "# Tent", "CPU load"]
+    assert shown(client, "outputs") == ["# Tent", "GPIO pin: on and off"]
+    assert "Nothing in this group." not in client.get("/outputs").text
+    # The overview has a group with nothing in it, and says so
+    assert "Nothing in this group." in client.get("/devices").text
+    # While arranging, every group is on a kind's list, to put something in
+    assert "Drying room" in client.get("/outputs", params={"arrange": "1"}).text
     # The overview opens with its groups folded to a line that says how many are in each, and how many
     # of them are in error. A kind's list opens with them open.
     client.devices.update(load.id, enabled=True)
@@ -76,6 +92,10 @@ def test_the_overview_and_each_kinds_list_show_the_one_arrangement(client, daemo
     )
     assert words(folded[1]) == "Tent 2 devices 1 error"
     assert f'data-fold="{tent.id}" open>' in client.get("/inputs").text
+    # The list asks for itself again by another name than its rows do. A row's "refresh" comes up to the
+    # list too, and with the same name the whole list would be loaded with every row, used or not.
+    assert re.search(r'<div id="arrangement"[^>]* hx-get="/devices" hx-trigger="relist" hx-swap="outerHTML"', overview)
+    assert re.search(r'<tr [^>]*hx-get="/inputs/[^"]+/row\?on=devices" hx-trigger="refresh"', overview)
     assert "1 device" in client.get("/inputs").text and "1 devices" not in client.get("/inputs").text
     # A device can be added straight to a group, from the group
     assert f'href="/inputs/add?group={tent.id}">Add here</a>' in client.get("/inputs").text
@@ -115,7 +135,7 @@ def test_the_arrangement_is_changed_after_arrange_and_each_change_can_be_undone(
 
     # An arrow, as its form sends it: down one is "after the next one"
     where, said = change(client, f"/devices/{gauge.id}/move", back="inputs", group="", after=load.id)
-    assert shown(client, "inputs") == ["# Ungrouped", "CPU load", "Gauge", "HTU21D", "# Tent", "# Drying room"]
+    assert shown(client, "inputs") == ["# Ungrouped", "CPU load", "Gauge", "HTU21D"]
     # The page says what was done, with what undoes it: the move to where it was
     after = client.get(where, params=said).text
     assert "Gauge was moved." in after
@@ -124,7 +144,7 @@ def test_the_arrangement_is_changed_after_arrange_and_each_change_can_be_undone(
     fields = dict(re.findall(r'<input type="hidden" name="(\w+)" value="([^"]*)">', undo[0]))
     assert fields == {"csrf": client.csrf, "back": "inputs", "group": "", "after": ""}
     change(client, undo[1], **fields)
-    assert shown(client, "inputs") == ["# Ungrouped", "Gauge", "CPU load", "HTU21D", "# Tent", "# Drying room"]
+    assert shown(client, "inputs") == ["# Ungrouped", "Gauge", "CPU load", "HTU21D"]
     # The choice of a group puts it last there, and says where it is now
     for one in (third, gauge):
         where, said = change(client, f"/devices/{one.id}/move", back="inputs", group=tent.id)
@@ -216,6 +236,64 @@ def test_the_arrangement_is_changed_after_arrange_and_each_change_can_be_undone(
     assert shown(client) == before
 
 
+def test_the_note_with_undo_is_only_for_the_change_this_login_just_made(client, monkeypatch):
+    add(client)
+    where, said = change(client, "/devices/groups/new", name="Tent")
+    (tent,) = client.devices.groups()
+
+    def note(sent):
+        page = client.get(where, params=sent).text
+        return "The group Tent was added." in page, 'class="note bar undo"' in page
+
+    assert note(said) == (True, True)
+    # An address that wasn't given out for a change: made up, changed, or without what signs it
+    plain = {"arrange": "1", "added": tent.id}
+    assert note(plain) == (False, False)
+    assert note(plain | {"at": said["at"], "sig": "0" * 32}) == (False, False)
+    assert note(dict(said) | {"at": str(int(said["at"]) + 1)}) == (False, False)
+    assert note(dict(said) | {"at": "soon"}) == (False, False)
+    other, _ = change(client, "/devices/groups/new", name="Shed")
+    shed = client.devices.groups()[1]
+    assert 'class="note bar undo"' not in client.get(other, params=dict(said) | {"added": shed.id}).text
+    # What one change was signed for doesn't make another kind of change of it
+    renamed = {name: value for name, value in said.items() if name != "added"} | {"renamed": tent.id, "from_name": "X"}
+    assert 'class="note bar undo"' not in client.get(where, params=renamed).text
+    # The same address in someone else's browser: a link that was sent says nothing and undoes nothing
+    as_role(client, "editor")
+    assert note(said) == (False, False) and "Tent" in client.get(where, params=said).text
+    # And it's for going back to the page a moment later, not for much later
+    where, said = change(client, "/devices/groups/new", name="Tent")
+    assert note(said) == (True, True)
+    monkeypatch.setattr("mycodo.web.devices.NOTE_LASTS", -1)
+    assert note(said) == (False, False)
+
+
+def test_a_rename_is_undone_only_while_the_name_is_the_one_that_was_set(client):
+    change(client, "/devices/groups/new", name="Tent")
+    (tent,) = client.devices.groups()
+    where, said = change(client, f"/devices/groups/{tent.id}/rename", name="Grow tent")
+    page = client.get(where, params=said).text
+    assert "The group Tent is called Grow tent now." in page
+    undo = re.search(r'<form class="note bar undo" method="post" action="([^"]+)".*?</form>', page, re.S)
+    fields = dict(re.findall(r'<input type="hidden" name="(\w+)" value="([^"]*)">', undo[0]))
+    assert fields == {"csrf": client.csrf, "back": "devices", "name": "Tent", "if_name": "Grow tent"}
+    # Someone else gives it another name before Undo is pressed: theirs stays, and the page says so
+    client.devices.rename_group(tent.id, "Veg tent")
+    answer = client.post(undo[1], data=fields)
+    assert answer.status_code == 400
+    assert "The group was renamed meanwhile: it&#39;s called Veg tent now" in answer.text
+    assert client.devices.group(tent.id).name == "Veg tent"
+    # With nothing in between, Undo gives the name back
+    where, said = change(client, f"/devices/groups/{tent.id}/rename", name="Grow tent")
+    undo = re.search(r'<form class="note bar undo".*?</form>', client.get(where, params=said).text, re.S)
+    fields = dict(re.findall(r'<input type="hidden" name="(\w+)" value="([^"]*)">', undo[0]))
+    change(client, f"/devices/groups/{tent.id}/rename", **{name: fields[name] for name in ("name", "if_name")})
+    assert client.devices.group(tent.id).name == "Veg tent"
+    # A page's own rename field sends no such condition
+    change(client, f"/devices/groups/{tent.id}/rename", name="Tent")
+    assert client.devices.group(tent.id).name == "Tent"
+
+
 def test_a_device_is_added_straight_to_a_group(client):
     change(client, "/devices/groups/new", name="Tent")
     (tent,) = client.devices.groups()
@@ -244,14 +322,29 @@ def test_a_device_is_added_straight_to_a_group(client):
     new = added(group="new", new_group=" Shed ")
     assert [group.name for group in client.devices.groups()] == ["Tent", "Shed"]
     assert new.group_id == client.devices.groups()[1].id
+
     # Nothing is added, and no group made, for what can't be
-    for sent in (
-        {"group": "new", "new_group": " "},
-        {"group": "no-such-group"},
-        {"group": "new", "new_group": "Cellar", "module": "no_such"},
-    ):
-        assert client.post("/inputs/add", data={"csrf": client.csrf, "module": "gauge"} | sent).status_code == 400
+    def refused(**sent):
+        answer = client.post("/inputs/add", data={"csrf": client.csrf, "module": "gauge"} | sent)
+        return answer.status_code, answer.text
+
+    # A new group without a name: the page again, with the choice as it was
+    status, again = refused(group="new", new_group=" ")
+    assert status == 400 and "Not added. A group needs a name" in again
+    assert '<option value="new" selected>' in again
+    # A group that was deleted since the page was loaded isn't taken as no group: it's chosen again
+    status, again = refused(group="no-such-group")
+    assert status == 404 and "The group that was chosen isn&#39;t there any more." in again
+    assert '<option value="" selected>Ungrouped</option>' in again and 'value="gauge"' in again
+    assert refused(group="new", new_group="Cellar", module="no_such")[0] == 400
     assert len(client.devices.all("input")) == 4 and len(client.devices.groups()) == 2
+    # A device's arrows send the group it's in. A form that sends none leaves it in its group.
+    change(client, f"/devices/{new.id}/move", after="")
+    assert client.devices.get(new.id).group_id == new.group_id
+    # Enter in the new group's name sends the form with its first button, which can't be pressed: not
+    # with the first module's Add
+    first = re.search(r'<form method="post" action="/inputs/add".*?<button[^>]*>', page, re.S)[0]
+    assert first.endswith('<button type="submit" disabled hidden>')
     # An Output goes into the same groups
     assert add_output(client, tent.id).group_id == tent.id
 
@@ -420,6 +513,16 @@ def test_what_uses_a_device_is_on_its_page(client, daemon):
     # Two with the same number stay as they were shown, and no number is out of the order
     assert order(**{day.id: "1", night.id: "1"}) == [day.id, night.id]
     assert order(**{day.id: "", night.id: "first"}) == []
+    # A digit that isn't a number to count with, and more digits than there are places, are no number
+    assert order(**{day.id: "\u00b2", night.id: "9" * 5000}) == []
+    assert order(**{day.id: "\u0663", night.id: "0"}) == []
+    # A Function that only reads the Output's measurement asks nothing of it: it's listed, and isn't
+    # one of those that decide
+    watcher = {"also_watch": [{"measurement": relay.measurements[0].id}]}
+    client.devices.add("function", "test_regulator", name="Watcher", options=watcher)
+    page = client.get(f"/outputs/{relay.id}").text
+    assert 'Used by <span class="muted">(3)</span>' in page and "Watcher" in page
+    assert page.count('name="function"') == 2
     order(**{night.id: "2"})
     page = client.get(f"/outputs/{relay.id}", params={"saved": "order"}).text
     assert '<details class="card used-by" id="used-by" open>' in page
