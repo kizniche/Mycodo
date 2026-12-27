@@ -295,3 +295,68 @@ def test_the_groups_of_every_list_become_one_arrangement(new_database):
     assert order.index("o2") < order.index("o1")
     assert len(changed) == 1 and str(changed[0]).startswith("2026-12-02")
     assert "kind" not in columns
+
+
+def test_devices_keep_what_they_have_when_how_actions_run_is_added(new_database):
+    upgrade(new_database, "0005")
+    with new_database.write() as session:
+        session.execute(
+            text(
+                "INSERT INTO device_group (id, name, position, created_at) "
+                "VALUES ('g', 'Tent', 0, '2026-12-01 00:00:00')"
+            )
+        )
+        for device_id, kind, parent, group, period in (
+            ("f", "function", None, "g", 60.0),
+            ("a", "action", "f", None, None),
+            ("o", "output", None, None, None),
+        ):
+            session.execute(
+                text(
+                    "INSERT INTO device (id, kind, module, module_options_version, name, enabled, parent_id, "
+                    "group_id, position, period, start_offset, log_level, options, created_at, updated_at) "
+                    "VALUES (:id, :kind, 'm', 3, :id, 1, :parent, :group, 2, :period, 1.5, 'debug', :options, "
+                    "'2026-12-01 00:00:00', '2026-12-02 00:00:00')"
+                ),
+                {
+                    "id": device_id,
+                    "kind": kind,
+                    "parent": parent,
+                    "group": group,
+                    "period": period,
+                    "options": json.dumps({"level": 4}),
+                },
+            )
+        session.execute(
+            text("INSERT INTO channel (id, device_id, number, name, options) VALUES ('c', 'o', 0, '', '{}')")
+        )
+    upgrade(new_database)
+    with new_database.read() as session:
+        rows = {row.id: row for row in session.execute(text("SELECT * FROM device"))}
+        assert sorted(rows) == ["a", "f", "o"]
+        function, action = rows["f"], rows["a"]
+        assert (function.kind, function.module, function.module_options_version, function.enabled) == (
+            "function",
+            "m",
+            3,
+            1,
+        )
+        assert (function.group_id, function.position, function.period, function.start_offset) == ("g", 2, 60.0, 1.5)
+        assert (function.log_level, json.loads(function.options)) == ("debug", {"level": 4})
+        assert (function.created_at[:10], function.updated_at[:10]) == ("2026-12-01", "2026-12-02")
+        assert (action.parent_id, action.period) == ("f", None)
+        # An Action is in its parent's one list and waited for, and Actions that still run aren't started again
+        for row in rows.values():
+            assert (row.action_list, row.action_no_wait, row.actions_again) == ("", 0, "skip")
+        # What points at a device still does
+        assert session.execute(text("SELECT device_id FROM channel WHERE id = 'c'")).scalar() == "o"
+        assert session.execute(text("PRAGMA foreign_key_check")).all() == []
+    indexes = {index["name"] for index in inspect(new_database.engine).get_indexes("device")}
+    assert indexes == {"ix_device_kind_position", "ix_device_module", "ix_device_parent_id_position"}
+    with pytest.raises(Exception, match="ck_device_actions_again"), new_database.write() as session:
+        session.execute(text("UPDATE device SET actions_again = 'twice' WHERE id = 'f'"))
+    # Deleting a device still takes its Actions with it
+    with new_database.write() as session:
+        session.execute(text("DELETE FROM device WHERE id = 'f'"))
+    with new_database.read() as session:
+        assert session.execute(text("SELECT id FROM device ORDER BY id")).scalars().all() == ["o"]

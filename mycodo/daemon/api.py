@@ -92,6 +92,34 @@ def create_app(daemon: Daemon) -> Starlette:
             return _error(502, reason(error))
         return JSONResponse({"said": said})
 
+    async def run_actions(request: Request) -> Response:
+        """Start a Function's or an Input's Actions now: one of its lists."""
+        asked = await _asked(request)
+        if isinstance(asked, Response):
+            return asked
+        try:
+            started = await daemon.run_actions(
+                request.path_params["device_id"], str(asked.get("list", "")), by=str(asked.get("by", ""))[:200]
+            )
+        except LookupError as error:
+            return _error(404, str(error))
+        except Exception as error:
+            return _error(502, reason(error))
+        return JSONResponse({"started": started})
+
+    async def run_action(request: Request) -> Response:
+        """Run one Action now, and say what it did."""
+        asked = await _asked(request)
+        if isinstance(asked, Response):
+            return asked
+        try:
+            said = await daemon.run_action(request.path_params["device_id"], by=str(asked.get("by", ""))[:200])
+        except LookupError as error:
+            return _error(404, str(error))
+        except Exception as error:
+            return _error(502, reason(error))
+        return JSONResponse({"said": said})
+
     async def clock(request: Request) -> Response:
         """Whether the system's clock is right. Asked with POST, a user says that it is."""
         if request.method == "POST":
@@ -318,6 +346,8 @@ def create_app(daemon: Daemon) -> Starlette:
             Route("/devices/{device_id}/reload", reload, methods=["POST"]),
             Route("/devices/{device_id}/measure", measure, methods=["POST"]),
             Route("/devices/{device_id}/command", command, methods=["POST"]),
+            Route("/devices/{device_id}/actions/run", run_actions, methods=["POST"]),
+            Route("/devices/{device_id}/run", run_action, methods=["POST"]),
             Route("/clock", clock, methods=["GET", "POST"]),
             Route("/measurements/latest", latest),
             Route("/pins", pins),

@@ -8,6 +8,7 @@ from sqlalchemy import select
 from mycodo.db import Dashboard, Device, Method, MethodType, Reference, Widget
 from mycodo.registry import InvalidOptions
 from mycodo.services import DeviceService, Incomplete, InUse, NotAllowed, NotFound, ServiceError
+from mycodo.services.devices import action_lists
 
 
 @pytest.fixture
@@ -846,3 +847,143 @@ def test_a_period_is_ten_years_at_most(devices):
             devices.update(sensor.id, position=position)
     changed = devices.update(sensor.id, start_offset=30, position=3)
     assert (changed.start_offset, changed.position) == (30, 3)
+
+
+LISTS = """
+from mycodo.module import Function
+
+MODULE = {
+    "kind": "function",
+    "id": "two_lists",
+    "name": "Two lists",
+    "period": None,
+    "actions": [{"id": "high", "label": "Too high"}, {"id": "low", "label": "Too low"}],
+    "options": [{"id": "fan", "type": "channel", "label": "Fan", "controls": True}],
+}
+
+
+class TwoLists(Function):
+    def run(self):
+        pass
+"""
+TELL = """
+from mycodo.module import Action
+
+MODULE = {
+    "kind": "action",
+    "id": "tell",
+    "name": "Tell",
+    "applies_to": ["function", "input"],
+    "options": [{"id": "valve", "type": "channel", "label": "Valve"}],
+}
+
+
+class Tell(Action):
+    def run(self, values):
+        pass
+"""
+
+
+@pytest.fixture
+def lists(devices, registry, write_module):
+    """A Function with two lists of Actions, and an Action for Functions and Inputs."""
+    registry.add_file(write_module(LISTS, "two_lists.py"), "builtin")
+    registry.add_file(write_module(TELL, "tell.py"), "builtin")
+    assert registry.problems == {}
+    return devices.add("function", "two_lists", name="Climate")
+
+
+def test_an_action_is_in_one_of_its_functions_lists(devices, chamber, lists):
+    sensor, relays, regulator = chamber
+    assert action_lists("function", devices._registry.find("function", "two_lists")) == ("high", "low")
+    assert action_lists("function", devices._registry.find("function", "test_regulator")) == ("",)
+    assert action_lists("input", None) == ("",) and action_lists("output", None) == ()
+    assert action_lists("function", None) == ()
+    cool = devices.add("action", "tell", parent_id=lists.id, action_list="high")
+    heat = devices.add("action", "tell", parent_id=lists.id, action_list="low")
+    assert (cool.action_list, heat.action_list, cool.no_wait) == ("high", "low", False)
+    # Each list has its own order
+    assert (
+        cool.position,
+        heat.position,
+        devices.add("action", "tell", parent_id=lists.id, action_list="low").position,
+    ) == (
+        0,
+        1,
+        2,
+    )
+    with pytest.raises(NotAllowed, match="Climate has several lists of Actions: say which one it's in"):
+        devices.add("action", "tell", parent_id=lists.id)
+    with pytest.raises(NotAllowed, match="Climate has no list of Actions called middle"):
+        devices.add("action", "tell", parent_id=lists.id, action_list="middle")
+    with pytest.raises(NotAllowed, match="Regulator has no list of Actions called high"):
+        devices.add("action", "tell", parent_id=regulator.id, action_list="high")
+    with pytest.raises(NotAllowed, match="Only an Action is in a list of Actions"):
+        devices.add("input", "test_sensor", action_list="high")
+    # An Input has one list
+    tells = devices.add("action", "tell", parent_id=sensor.id)
+    assert tells.action_list == ""
+    with pytest.raises(NotAllowed):
+        devices.add("action", "tell", parent_id=sensor.id, action_list="high")
+
+    moved = devices.update(cool.id, action_list="low", no_wait=True)
+    assert (moved.action_list, moved.no_wait) == ("low", True) and devices.get(cool.id).no_wait
+    assert devices.update(cool.id, name="Cool").no_wait
+    with pytest.raises(NotAllowed, match="no list of Actions called other"):
+        devices.update(cool.id, action_list="other")
+    with pytest.raises(NotAllowed, match="Only an Action is in a list of Actions"):
+        devices.update(lists.id, action_list="low")
+    with pytest.raises(NotAllowed, match="Only an Action can be gone on from without waiting"):
+        devices.update(lists.id, no_wait=True)
+    with pytest.raises(ServiceError, match="true or false"):
+        devices.update(cool.id, no_wait="yes")
+
+
+def test_a_list_has_its_most_actions(devices, lists, monkeypatch):
+    monkeypatch.setattr("mycodo.services.devices.ACTIONS_MOST", 2)
+    first = devices.add("action", "tell", parent_id=lists.id, action_list="high")
+    devices.add("action", "tell", parent_id=lists.id, action_list="high")
+    low = devices.add("action", "tell", parent_id=lists.id, action_list="low")
+    with pytest.raises(NotAllowed, match="A list has 2 Actions at most"):
+        devices.add("action", "tell", parent_id=lists.id, action_list="high")
+    with pytest.raises(NotAllowed, match="A list has 2 Actions at most"):
+        devices.update(low.id, action_list="high")
+    # One that's in it already can be saved
+    assert devices.update(first.id, action_list="high", name="First").name == "First"
+
+
+def test_what_happens_when_actions_are_asked_for_again_is_a_setting_of_their_device(devices, chamber, lists):
+    sensor, relays, regulator = chamber
+    assert (lists.actions_again, sensor.actions_again) == ("skip", "skip")
+    assert devices.update(lists.id, actions_again="start_over").actions_again == "start_over"
+    assert devices.update(sensor.id, actions_again="start_over").actions_again == "start_over"
+    assert devices.update(lists.id, name="Climate").actions_again == "start_over"
+    with pytest.raises(ServiceError, match="skip or start_over"):
+        devices.update(lists.id, actions_again="twice")
+    with pytest.raises(NotAllowed, match="Humidifier has no Actions"):
+        devices.update(relays.id, actions_again="start_over")
+    tells = devices.add("action", "tell", parent_id=sensor.id)
+    with pytest.raises(NotAllowed, match="has no Actions"):
+        devices.update(tells.id, actions_again="start_over")
+
+
+def test_an_action_isnt_saved_to_switch_what_its_function_controls(devices, chamber, lists):
+    sensor, relays, regulator = chamber
+    fan, valve = relays.channels[0], relays.channels[1]
+    devices.update(lists.id, options={"fan": {"channel": fan.id}})
+    with pytest.raises(InvalidOptions) as error:
+        devices.add("action", "tell", parent_id=lists.id, action_list="high", options={"valve": {"channel": fan.id}})
+    assert error.value.errors == {"valve": "Climate controls this channel itself: its own Actions can't switch it"}
+    cool = devices.add(
+        "action", "tell", parent_id=lists.id, action_list="high", options={"valve": {"channel": valve.id}}
+    )
+    with pytest.raises(InvalidOptions):
+        devices.update(cool.id, options={"valve": {"channel": fan.id}})
+    assert devices.get(cool.id).options == {"valve": {"channel": valve.id}}
+    # Another device's Action can ask for it
+    devices.add("action", "tell", parent_id=sensor.id, options={"valve": {"channel": fan.id}})
+
+
+def test_a_function_that_says_itself_when_its_run_again_has_no_period(devices, lists):
+    assert lists.period is None
+    assert devices.update(lists.id, enabled=True).period is None

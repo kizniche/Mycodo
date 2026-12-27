@@ -76,6 +76,7 @@ class Device(Base):
         CheckConstraint("(kind = 'action') = (parent_id IS NOT NULL)", name="only_actions_have_a_parent"),
         CheckConstraint("period IS NULL OR period > 0", name="period_above_zero"),
         CheckConstraint("start_offset IS NULL OR start_offset >= 0", name="start_offset_not_negative"),
+        CheckConstraint("actions_again IN ('skip', 'start_over')", name="actions_again"),
         Index(None, "kind", "position"),
         Index(None, "parent_id", "position"),
         Index(None, "module"),
@@ -103,6 +104,12 @@ class Device(Base):
     options: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
+    # For an Action: which of its parent's lists it's in ("" where there's one), and whether the next one
+    # begins without waiting for it
+    action_list: Mapped[str] = mapped_column(default="")
+    action_no_wait: Mapped[bool] = mapped_column(default=False)
+    # For a Function or an Input: what happens when its Actions are asked for while they still run
+    actions_again: Mapped[str] = mapped_column(default="skip")
 
     parent: Mapped["Device | None"] = relationship(back_populates="actions", remote_side=[id])
     group: Mapped["DeviceGroup | None"] = relationship(back_populates="devices")

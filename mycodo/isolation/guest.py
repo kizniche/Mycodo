@@ -146,6 +146,10 @@ class Guest:
         elif do == "stop":
             if self.context is not None:
                 self.context.stopped.set()
+        elif do == "go_on":
+            # For an Action that was asked to end its run: the next one begins
+            if self.context is not None:
+                self.context.stopped.clear()
         elif do == "log_level":
             _set_level(str(message["level"]))
         elif do == "call" and self._is_async(message["method"]):
@@ -314,6 +318,7 @@ class GuestContext:
         self.state = GuestState(guest, "state", device["state"])
         self.run_state = GuestState(guest, "run_state", device["run_state"])
         self.outputs = GuestOutputs(guest)
+        self.devices = GuestDevices(guest)
         self.bus = GuestBus(guest)
         self.stopped = threading.Event()
 
@@ -355,8 +360,12 @@ class GuestContext:
     def waiting(self, why: str) -> None:
         self._guest.ask("waiting", str(why))
 
-    def run_actions(self, values: Mapping[str, Any]) -> list[str]:
-        return [str(line) for line in self._guest.ask("run_actions", values)]
+    @property
+    def clock_right(self) -> bool:
+        return bool(self._guest.ask("clock_right"))
+
+    def run_actions(self, which: str, values: Mapping[str, Any]) -> bool:
+        return bool(self._guest.ask("run_actions", str(which), dict(values)))
 
 
 class GuestState(MutableMapping[str, Any]):
@@ -411,6 +420,26 @@ class GuestOutputs:
     def state(self, channel: Any) -> str | float | None:
         state: str | float | None = self._guest.ask("outputs.state", _id(channel, "channel"))
         return state
+
+    def taken_over(self, channel: Any) -> str:
+        return str(self._guest.ask("outputs.taken_over", _id(channel, "channel")))
+
+
+class GuestDevices:
+    def __init__(self, guest: Guest) -> None:
+        self._guest = guest
+
+    def activate(self, device: Any, active: bool = True) -> None:
+        self._guest.ask("devices.activate", _chosen(device), active)
+
+    def command(self, device: Any, command: str, **fields: Any) -> str:
+        return str(self._guest.ask("devices.command", _chosen(device), str(command), fields))
+
+
+def _chosen(device: Any) -> str:
+    if device is None:
+        raise ModuleError("No device is chosen")
+    return _id(device, "device")
 
 
 class GuestBus:

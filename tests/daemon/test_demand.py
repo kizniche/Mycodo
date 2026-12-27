@@ -274,6 +274,31 @@ def test_a_function_started_again_keeps_its_request_a_moment():
     assert heater.decide(105).want == OFF
 
 
+def test_what_an_action_asked_for_isnt_ended_for_its_function_being_started_again():
+    valve = Demand()
+    valve.ask("p", "PID", ON, 0, action=True)
+    # The Function's first run after it was started again didn't ask for it: that's about its own requests
+    valve.withdraw("p", own=True)
+    # And its module's process ended: what the process asked for lasts a minute, not this
+    valve.lapse("p", 60)
+    assert shown(valve, 1000) == (ON, ASKED, ("PID",))
+    # It ends with the Function
+    valve.withdraw("p")
+    assert valve.decide(1000).source == DEFAULT
+    # What a run of the Function itself asks for is in its place: one request for a Function and a channel
+    valve.ask("p", "PID", ON, 0, action=True)
+    valve.ask("p", "PID", ON, 5)
+    valve.lapse("p", 60)
+    assert valve.decide(59).want == ON and valve.decide(60).source == DEFAULT
+    valve.ask("p", "PID", ON, 100)
+    valve.withdraw("p", own=True)
+    assert valve.decide(100).source == DEFAULT
+    # An Action's with a time ends at its time
+    valve.ask("p", "PID", ON, 200, lasts=30, action=True)
+    valve.lapse("p", 500)
+    assert valve.decide(229).want == ON and valve.decide(230).source == DEFAULT
+
+
 def test_a_manual_override_comes_before_the_functions():
     heater = Demand(order=("p",))
     heater.control("p", "PID", 0)

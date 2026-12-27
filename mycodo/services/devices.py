@@ -274,6 +274,11 @@ class DeviceInfo:
     measurements: tuple[MeasurementInfo, ...]
     created_at: datetime
     updated_at: datetime
+    # For an Action: which of its parent's lists it's in, and whether the next one begins without waiting
+    # for it. For a Function or an Input: what happens when its Actions are asked for while they still run.
+    action_list: str = ""
+    no_wait: bool = False
+    actions_again: str = "skip"
 
 
 class _Unset(Enum):
@@ -290,6 +295,12 @@ NAME_MAX = 100
 CHANNEL_SETTINGS: Final = "mycodo"
 # What a Function was in the middle of is saved with this before its name: it ends when it's deactivated
 RUN_KEY: Final = "run:"
+# What a Function or an Input does when its Actions are asked for while they still run: leave it, or end
+# the run and begin again from the first one
+SKIP: Final = "skip"
+START_OVER: Final = "start_over"
+# Actions one list can have
+ACTIONS_MOST: Final = 50
 # A channel's default state is what it's at when Mycodo starts, and whenever no Function controls it.
 # The other is what it's set to when its device stops. A PWM channel can have a duty cycle for either.
 # "keep" leaves it as it is when it stops. There's no "as it was" at the start: how long the system
@@ -380,15 +391,19 @@ class DeviceService:
         edit_code: bool = False,
         group_id: str | None = None,
         new_group: str | None = None,
+        action_list: str = "",
     ) -> DeviceInfo:
         """Add a device of a module, not active yet, with its channels and measurements as the module declares them.
 
         Options not given get the module's defaults. ``edit_code`` says whether the user may set
         options that hold Python code. It's listed last among those of its kind in its group (``group_id``),
         or in no group. With ``new_group``, a group of that name is made for it, as the last one: together
-        with the device, so no empty group stays when the device can't be added.
+        with the device, so no empty group stays when the device can't be added. An Action is the last of
+        its parent's, in the list that's named (``action_list``) where its parent has several.
         """
-        add = functools.partial(self._add, kind, module_id, name, parent_id, options, edit_code, group_id, new_group)
+        add = functools.partial(
+            self._add, kind, module_id, name, parent_id, options, edit_code, group_id, new_group, action_list
+        )
         return self._with_checks(add)
 
     def _add(
@@ -401,6 +416,7 @@ class DeviceService:
         edit_code: bool,
         group_id: str | None,
         new_group: str | None,
+        action_list: str,
         checked: str | None,
     ) -> DeviceInfo:
         module = self._module(kind, module_id)
@@ -427,6 +443,9 @@ class DeviceService:
                 )
                 if parent.kind not in declaration["applies_to"] or not runs_actions:
                     raise NotAllowed(f"{module.name} can't be added to {parent.name}")
+                self._check_list(session, parent, action_list)
+            elif action_list:
+                raise NotAllowed("Only an Action is in a list of Actions")
             position = session.scalar(
                 select(func.coalesce(func.max(Device.position) + 1, 0)).where(
                     Device.kind == kind,
@@ -443,6 +462,7 @@ class DeviceService:
                 group_id=group_id,
                 position=position or 0,
                 period=_default_period(module),
+                action_list=action_list,
             )
             session.add(device)
             channel_options = option_tools.to_stored(option_tools.validate(module.channel_options_model, {}))
@@ -484,8 +504,45 @@ class DeviceService:
             device.channels = [channels[number] for number in sorted(channels)]
             session.flush()
             self._set_options(session, device, module, options or {}, edit_code, checked)
+            self._not_its_functions_own(session, device, module)
             session.flush()
             return self._info(device, secrets=False)
+
+    def _check_list(self, session: Session, parent: Device, action_list: str, but: str = "") -> None:
+        """Raises NotAllowed when a parent has no such list of Actions, or the list is full.
+
+        :param but: the ID of an Action that's in it already, and isn't counted
+        """
+        lists = action_lists(parent.kind, self._registry.find(parent.kind, parent.module))
+        if action_list not in lists:
+            raise NotAllowed(
+                f"{parent.name} has several lists of Actions: say which one it's in"
+                if not action_list
+                else f"{parent.name} has no list of Actions called {action_list[:40]}"
+            )
+        there = session.scalar(
+            select(func.count())
+            .select_from(Device)
+            .where(Device.parent_id == parent.id, Device.action_list == action_list, Device.id != but)
+        )
+        if (there or 0) >= ACTIONS_MOST:
+            raise NotAllowed(f"A list has {ACTIONS_MOST} Actions at most")
+
+    def _not_its_functions_own(self, session: Session, device: Device, module: LoadedModule) -> None:
+        """Raises InvalidOptions for an Action that switches a channel its own Function controls: there it would
+        be the Function's own request, which the Function's next run takes away again."""
+        if device.parent_id is None:
+            return
+        parent = self._device(session, device.parent_id)
+        parent_module = self._registry.find(parent.kind, parent.module)
+        if parent_module is None:
+            return
+        controlled = set(option_tools.controlled(parent_module.options, parent.options))
+        for used in option_tools.references(module.options, device.options):
+            if used.target == "channel" and used.id in controlled:
+                raise InvalidOptions(
+                    {used.option: f"{parent.name} controls this channel itself: its own Actions can't switch it"}
+                )
 
     def update(
         self,
@@ -499,16 +556,31 @@ class DeviceService:
         position: int | _Unset = UNSET,
         options: Mapping[str, Any] | _Unset = UNSET,
         edit_code: bool = False,
+        action_list: str | _Unset = UNSET,
+        no_wait: bool | _Unset = UNSET,
+        actions_again: str | _Unset = UNSET,
     ) -> DeviceInfo:
         """Change what's given and leave the rest.
 
         ``options`` is all of the device's options. A password or key given as None keeps its
         saved value, since pages never get those to send back. Activating a device needs every
-        required option set.
+        required option set. ``action_list`` and ``no_wait`` are an Action's, ``actions_again`` is
+        for a device that has Actions.
         """
+        ran = (action_list, no_wait, actions_again)
         return self._with_checks(
             functools.partial(
-                self._update, device_id, name, enabled, period, start_offset, log_level, position, options, edit_code
+                self._update,
+                device_id,
+                name,
+                enabled,
+                period,
+                start_offset,
+                log_level,
+                position,
+                options,
+                edit_code,
+                ran,
             )
         )
 
@@ -523,10 +595,12 @@ class DeviceService:
         position: int | _Unset,
         options: Mapping[str, Any] | _Unset,
         edit_code: bool,
+        ran: tuple[str | _Unset, bool | _Unset, str | _Unset],
         checked: str | None,
     ) -> DeviceInfo:
         with self._database.write() as session:
             device = self._device(session, device_id)
+            self._set_how_actions_run(session, device, *ran)
             if not isinstance(name, _Unset):
                 if not name.strip():
                     raise ServiceError("A device needs a name")
@@ -561,6 +635,7 @@ class DeviceService:
                 if module is None:
                     raise ServiceError(f"The module {device.module} isn't installed, so its options can't be changed")
                 self._set_options(session, device, module, options, edit_code, checked)
+                self._not_its_functions_own(session, device, module)
                 # All of them, as this version of the module has them
                 device.module_options_version = module.options_version
             if not isinstance(enabled, _Unset | bool):
@@ -590,6 +665,32 @@ class DeviceService:
                     raise Incomplete(missing)
             session.flush()
             return self._info(device, secrets=False)
+
+    def _set_how_actions_run(
+        self,
+        session: Session,
+        device: Device,
+        action_list: str | _Unset,
+        no_wait: bool | _Unset,
+        actions_again: str | _Unset,
+    ) -> None:
+        if not isinstance(action_list, _Unset) and action_list != device.action_list:
+            if device.parent_id is None or not isinstance(action_list, str):
+                raise NotAllowed("Only an Action is in a list of Actions")
+            self._check_list(session, self._device(session, device.parent_id), action_list, but=device.id)
+            device.action_list = action_list
+        if not isinstance(no_wait, _Unset):
+            if not isinstance(no_wait, bool):
+                raise ServiceError("Whether the next Action waits for this one is true or false")
+            if no_wait and device.parent_id is None:
+                raise NotAllowed("Only an Action can be gone on from without waiting")
+            device.action_no_wait = no_wait
+        if not isinstance(actions_again, _Unset):
+            if actions_again not in (SKIP, START_OVER):
+                raise ServiceError(f"Actions asked for while they still run: {SKIP} or {START_OVER}")
+            if not action_lists(device.kind, self._registry.find(device.kind, device.module)):
+                raise NotAllowed(f"{device.name} has no Actions")
+            device.actions_again = actions_again
 
     def device_of_measurement(self, measurement_id: str) -> DeviceInfo:
         """The device a measurement belongs to."""
@@ -1587,6 +1688,9 @@ class DeviceService:
             ),
             created_at=device.created_at,
             updated_at=device.updated_at,
+            action_list=device.action_list,
+            no_wait=device.action_no_wait,
+            actions_again=device.actions_again,
         )
 
     def _storage_unit(self, kind: str, unit: str) -> str:
@@ -1687,9 +1791,22 @@ def _owner(row: Reference) -> tuple[str, Device | Widget | Method]:
     return "method", row.from_method
 
 
+def action_lists(kind: str, module: LoadedModule | None) -> tuple[str, ...]:
+    """The lists of Actions a device has, by their IDs: "" where it has one, and none for a device that
+    runs no Actions."""
+    if kind == DeviceKind.INPUT:
+        return ("",)
+    declared = module.declaration.get("actions", False) if module is not None and kind == DeviceKind.FUNCTION else False
+    if isinstance(declared, list):
+        return tuple(one["id"] for one in declared)
+    return ("",) if declared else ()
+
+
 def _default_period(module: LoadedModule) -> float | None:
     """Seconds between runs of a new device: the module's, or a usual one for modules that run periodically."""
     declared = module.declaration.get("period")
+    if "period" in module.declaration and declared is None:
+        return None
     if declared is not None:
         # A module can't ask for less than a user can set
         return max(float(declared), PERIOD_MIN)

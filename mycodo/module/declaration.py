@@ -117,8 +117,9 @@ class _Module(TypedDict, total=False):
     options_version: int
     # The versions of this API the module works with
     requires_api: list[int]
-    # Seconds between runs of a new device, for modules that run periodically
-    period: float
+    # Seconds between runs of a new device, for modules that run periodically. None, for a Function: it
+    # isn't run every period, and says itself when it's run again
+    period: float | None
     # "own": its libraries are installed for it alone, and not beside those of other modules
     environment: str
 
@@ -138,10 +139,18 @@ class OutputModule(_Module, total=False):
     measurements: list[Measurement]
 
 
+class ActionList(TypedDict):
+    """One of a Function's lists of Actions."""
+
+    id: str
+    label: str
+
+
 class FunctionModule(_Module, total=False):
     measurements: list[Measurement]
-    # True for a Function that runs Actions
-    actions: bool
+    # True for a Function that runs Actions. One with several lists of them names each: [{"id": "begins",
+    # "label": "When it begins"}, ...], and runs one with run_actions("begins").
+    actions: bool | list[ActionList]
     # True to run it whenever a measurement or a channel in its options has a new value, and not every
     # period unless one is declared. Not for the channels it controls itself.
     on_change: bool
@@ -153,3 +162,7 @@ class FunctionModule(_Module, total=False):
 class ActionModule(_Module, total=False):
     # The kinds of device it can be added to: function, input
     applies_to: Required[list[str]]
+    # Seconds one run can take: 60 when nothing is said. Or, for one that takes as long as a user says (a
+    # wait): the id of its duration option, which is its time then, and a little more.
+    time_limit: float
+    takes: str

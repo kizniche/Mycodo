@@ -71,6 +71,9 @@ class Calls(Protocol):
     def stop(self) -> None:
         """The device is being stopped: the module is told."""
 
+    def go_on(self) -> None:
+        """For an Action that was told to end its run: its next one begins."""
+
     async def start_over(self) -> None:
         """Give up the instance: the next call of begin() makes another. Not while it's stuck."""
 
@@ -169,6 +172,9 @@ class Here:
 
     def stop(self) -> None:
         # It looks at ``self.stopping``, which is the context's
+        pass
+
+    def go_on(self) -> None:
         pass
 
     async def start_over(self) -> None:

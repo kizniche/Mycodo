@@ -11,6 +11,7 @@ import json
 import logging
 import threading
 import time
+from collections import deque
 from collections.abc import Callable, Coroutine, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
@@ -24,12 +25,13 @@ from pydantic import BaseModel
 from mycodo import __version__
 from mycodo.boards import BoardError, choose
 from mycodo.config import Config
+from mycodo.daemon.actions import ActionRunner, Lists
 from mycodo.daemon.apart import Apart
 from mycodo.daemon.clock import Clock
-from mycodo.daemon.context import DeviceContext, DeviceOutputs, SavedState
+from mycodo.daemon.context import DeviceContext, DeviceOutputs, NoOutputs, OtherDevices, SavedState, log_of
 from mycodo.daemon.devicelog import DEVICE_LOGGER, DeviceLog, Line
 from mycodo.daemon.files import NotDone, UserFiles
-from mycodo.daemon.functions import CARRY_ON_FOR, FunctionOutputs, FunctionRunner
+from mycodo.daemon.functions import CARRY_ON_FOR, ActionOutputs, FunctionOutputs, FunctionRunner
 from mycodo.daemon.libraries import TYPED, Libraries, NoLibraries
 from mycodo.daemon.outputs import (
     OFF,
@@ -52,7 +54,9 @@ from mycodo.measurements import InfluxDBStore, MeasurementStore, MeasurementWrit
 from mycodo.module import ModuleError
 from mycodo.registry import InvalidOptions, LoadedModule, Registry, UnknownModule
 from mycodo.services import DeviceInfo, DeviceService, NotFound
-from mycodo.services.devices import RUN_KEY, STATE_MEASUREMENTS, CantCheck, check_failed
+from mycodo.services.devices import RUN_KEY, STATE_MEASUREMENTS, CantCheck, action_lists, check_failed
+from mycodo.services.devices import ServiceError as NotChanged
+from mycodo.units import UnitError
 from mycodo.units.database import load_units
 
 logger = logging.getLogger(__name__)
@@ -68,6 +72,12 @@ CLOCK_JUMP = 2.0
 CLOCK_INTERVAL, CLOCK_SAVED_EVERY = 5.0, 600.0
 # Devices are started in this order: what a Function uses is there when it runs
 _ORDER = (DeviceKind.OUTPUT, DeviceKind.INPUT, DeviceKind.FUNCTION)
+# How often modules can activate a device or run its commands in some seconds: more is refused, until
+# it's fewer. Two devices that run each other's commands would do nothing else.
+ASKS_MOST, ASKS_SECONDS = 30, 60.0
+ASKS_TEXT = (
+    f"Modules activated it or ran its commands {ASKS_MOST} times in a minute: more of that is refused until it's fewer"
+)
 # Seconds between the daemon's notes that it's running: how exactly it's known, after it ended
 # without stopping, when its outputs were last under its control
 RUNNING_FILE_INTERVAL = 30.0
@@ -179,6 +189,17 @@ class Daemon:
         # One change of a device at a time. A lock for each: one that takes long to stop doesn't keep
         # another from being started. Gone when nobody has it or waits for it.
         self._locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
+        # Actions: the Function or Input each belongs to, the lists of each of those that runs, and what
+        # each one's Actions were when they were last taken up. One taking up at a time for a parent.
+        self._parent_of: dict[str, str] = {}
+        self._lists: dict[str, Lists] = {}
+        self._actions_as: dict[str, tuple[Any, ...]] = {}
+        self._action_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
+        # When modules activated or commanded each device lately, and devices they asked to be taken up
+        # without waiting for it: their own, or their parent
+        self._asked_by_modules: dict[str, deque[float]] = {}
+        self._asked_often: set[str] = set()
+        self._taking_up: set[asyncio.Task[Any]] = set()
         # The one thread that reads and writes the settings database while devices run: it can wait
         # for another process's write, and the loop has timers to keep
         self._database_thread = ThreadPoolExecutor(max_workers=1, thread_name_prefix="database")
@@ -399,10 +420,14 @@ class Daemon:
         self._tasks.append(asyncio.create_task(self._watch_the_clock(), name="clock"))
         for device in listed:
             self._know(device)
+            if device.parent_id is not None:
+                self._parent_of[device.id] = device.parent_id
         # An Action is run by its Function or Input, not on its own
         active = [device for device in listed if device.enabled and device.kind != DeviceKind.ACTION]
         for device in sorted(active, key=lambda one: _ORDER.index(DeviceKind(one.kind))):
             await self._start(device)
+        for parent_id in list(self._lists):
+            await self._take_up_actions(parent_id)
         self._tasks.append(asyncio.create_task(self._read_users_files(listed), name="users-files"))
         # Once everything is started: it would take a device that isn't yet for one it wasn't told about
         self._tasks.append(asyncio.create_task(self._check_every_interval(), name="check-for-changes"))
@@ -425,13 +450,17 @@ class Daemon:
             # Whatever waits for libraries waits no longer: what was being installed is installed at the next
             # start. Nothing here waits for it to end: that's below, once the Outputs are stopped.
             self.libraries.stopping()
-        for lock in list(self._locks.values()):
+        for lock in (*self._locks.values(), *self._action_locks.values()):
             async with lock:
                 pass
-        for task in self._tasks:
+        for task in (*self._tasks, *self._taking_up):
             task.cancel()
-        await asyncio.gather(*self._tasks, return_exceptions=True)
+        await asyncio.gather(*self._tasks, *self._taking_up, return_exceptions=True)
         self._tasks = []
+        # No Action begins from here on, and what one is in the middle of is told to stop
+        for lists in self._lists.values():
+            lists.close("Mycodo is stopping")
+        self._lists = {}
         for runner in self._runners.values():
             if isinstance(runner, FunctionRunner):
                 # Before any Output is set to what it stops as: what still runs of a Function switches nothing
@@ -503,8 +532,301 @@ class Daemon:
         """Take up a device's settings as they are now: called after it's added, changed or deleted.
 
         Stops it if it's running and starts it again if it's active. Returns its status, or None
-        when it isn't active or doesn't exist any more.
+        when it isn't active or doesn't exist any more. With a Function or an Input, its Actions are
+        taken up: those that changed, were added, deleted or put in another order. An Action is taken up
+        with the others of its parent, and started again itself.
         """
+        if self._stopped:
+            # Nothing is looked up either: the database's thread ends with the daemon
+            return None
+        parent_id = await self._action_of(device_id)
+        if parent_id is not None:
+            await self._take_up_actions(parent_id, again=(device_id,))
+            return self.status_of(device_id)
+        status = await self._reload(device_id)
+        if self._may_have_actions(device_id):
+            await self._take_up_actions(device_id)
+        return status
+
+    def _may_have_actions(self, device_id: str) -> bool:
+        """Whether a device is one whose Actions there may be something to do about: it runs and can have
+        some, or it had some. An Output never has."""
+        return (
+            isinstance(self._runners.get(device_id), FunctionRunner | InputRunner)
+            or device_id in self._lists
+            or device_id in self._actions_as
+            or device_id in self._parent_of.values()
+        )
+
+    async def _action_of(self, device_id: str) -> str | None:
+        """The parent of a device that's an Action, also one that was deleted. None for another device."""
+        if device_id in self._parent_of:
+            return self._parent_of[device_id]
+        if device_id in self._runners or device_id in self._not_running or device_id in self._changed_at:
+            return None
+        try:
+            device = await self._in_database(lambda: self.devices.get(device_id))
+        except NotFound:
+            return None
+        if device.parent_id is not None:
+            self._parent_of[device_id] = device.parent_id
+        return device.parent_id
+
+    async def _take_up_actions(self, parent_id: str, again: Iterable[str] = ()) -> None:
+        """Bring the Actions of a Function or an Input to what they are now. Only here are they started and
+        stopped: one that's gone, deactivated or changed is stopped, and so is one that asks for outputs
+        through a runner of its Function that was replaced. The others go on. Then its lists have them in
+        their order.
+
+        :param again: Actions to start again whatever they are: their module's libraries changed
+        """
+        lock = self._action_locks.get(parent_id)
+        if lock is None:
+            lock = self._action_locks[parent_id] = asyncio.Lock()
+        async with lock:
+            if self._stopped:
+                return
+
+            def read() -> tuple[list[DeviceInfo], DeviceInfo | None]:
+                listed = self.devices.all(parent_id=parent_id, secrets=True)
+                try:
+                    return listed, self.devices.get(parent_id)
+                except NotFound:
+                    return listed, None
+
+            listed, parent_now = await self._in_database(read)
+            # Looked at after the database was read: its parent may have been started again meanwhile
+            parent = self._runners.get(parent_id)
+            lists = self._lists.get(parent_id) if isinstance(parent, FunctionRunner | InputRunner) else None
+            if lists is None and parent_id in self._lists:
+                self._lists.pop(parent_id).close("Its Function or Input isn't running any more")
+            wanted = {one.id: one for one in listed if one.enabled} if lists is not None else {}
+            known = {action_id for action_id, of in self._parent_of.items() if of == parent_id}
+            for action_id in known:
+                runner, now = self._runners.get(action_id), wanted.get(action_id)
+                if (
+                    now is not None
+                    and isinstance(runner, ActionRunner)
+                    and runner.owner is parent
+                    and self._changed_at.get(action_id) == now.updated_at
+                    and action_id not in again
+                ):
+                    continue
+                await self._stop_action(action_id)
+            for action_id in known:
+                # One that was stuck in a call when it was stopped: once the call has returned, its module
+                # releases what it holds, whether or not it's started again
+                stuck = self._stuck.get(action_id)
+                if stuck is not None and action_id not in self._runners and await stuck.finish():
+                    del self._stuck[action_id]
+            for action_id in known - {one.id for one in listed}:
+                del self._parent_of[action_id]
+                self._measurements.pop(action_id, None)
+                await self._forget_its_files(action_id)
+            for one in listed:
+                self._parent_of[one.id] = parent_id
+            if listed:
+                self._actions_as[parent_id] = _as_they_are(listed)
+            else:
+                self._actions_as.pop(parent_id, None)
+            if lists is None or parent is None:
+                return
+            for one in wanted.values():
+                if one.id not in self._runners and self._runners.get(parent_id) is parent:
+                    await self._start_action(one, parent)
+            if self._runners.get(parent_id) is not parent:
+                # Its parent was stopped or started again while its Actions were: taking them up for the
+                # runner that's there now, which waits for this one, sees to them
+                return
+            lists.take_up(parent_now or parent.device, listed)
+
+    async def _stop_action(self, action_id: str) -> None:
+        self._not_running.pop(action_id, None)
+        self._changed_at.pop(action_id, None)
+        runner = self._runners.pop(action_id, None)
+        if runner is None:
+            return
+        self._let_go(action_id)
+        try:
+            stopped = await runner.stop()
+        except BaseException:
+            self._stuck[action_id] = runner
+            raise
+        if not stopped:
+            self._stuck[action_id] = runner
+
+    async def _start_action(self, device: DeviceInfo, parent: Runner) -> None:
+        if device.id in self._stuck:
+            # Starting it again would have two of them at it
+            self._changed_at[device.id] = device.updated_at
+            self._cant_run(device, "A call of its module from before it was restarted still hasn't returned")
+            return
+        if self._is_older(device):
+            # Its module's file was changed while Mycodo runs
+            await self._convert([device.id])
+            try:
+                device = await self._in_database(lambda: self.devices.get(device.id, secrets=True))
+            except NotFound:
+                return
+        await self._start(device)
+        runner = self._runners.get(device.id)
+        if isinstance(runner, ActionRunner):
+            runner.owner = parent
+
+    def _action_runner(self, action_id: str) -> ActionRunner | None:
+        runner = self._runners.get(action_id)
+        return runner if isinstance(runner, ActionRunner) else None
+
+    def _why_no_action(self, action_id: str) -> str:
+        status = self._not_running.get(action_id)
+        return status.message if status is not None else ""
+
+    def _give_lists(self, runner: Runner, module: LoadedModule) -> None:
+        """A Function or an Input is started: the lists of its Actions are its runner's, and the ones of the
+        runner before it are over. Its Actions are started right after, and a run waits for that."""
+        before = self._lists.pop(runner.device.id, None)
+        if before is not None:
+            before.close(f"{runner.device.name} was started again")
+        ids = action_lists(runner.device.kind, module)
+        if not ids:
+            return
+        lists = Lists(runner.device, ids, runner.log, self._action_runner, self._why_no_action, runner.remark)
+        self._lists[runner.device.id] = lists
+        if isinstance(runner, FunctionRunner):
+            runner.lists = lists
+
+    async def run_actions(self, device_id: str, which: str = "", by: str = "") -> bool:
+        """Start a list of a Function's or an Input's Actions now, for a user. False when it was left out
+        because it still runs. Raises LookupError when the device isn't running or has no Actions, and
+        ModuleError for a list it doesn't have."""
+        lists, runner = self._lists.get(device_id), self._runners.get(device_id)
+        if lists is None or runner is None:
+            raise LookupError("The device isn't running, or has no Actions")
+        runner.log.info("Its Actions are run%s", f", by {by}" if by else "")
+        return lists.run(which, {"message": "Run now"})
+
+    async def run_action(self, action_id: str, by: str = "") -> str:
+        """Run one Action now, for a user, and return what it says. Raises LookupError when its Function or
+        Input isn't running or it isn't active itself, and what its run raises."""
+        lists = self._lists.get(self._parent_of.get(action_id, ""))
+        if lists is None:
+            raise LookupError(
+                "Its Function or Input isn't running" if action_id in self._parent_of else "No such Action"
+            )
+        return await lists.run_one(action_id, by)
+
+    def _run_for_input(self, device_id: str, points: list[Point]) -> None:
+        """An Input stored values: its Actions are run with them."""
+        lists, runner = self._lists.get(device_id), self._runners.get(device_id)
+        if lists is None or not lists.any or lists.closed or not isinstance(runner, InputRunner):
+            return
+        units, by_id = self.registry.units, {one.id: one for one in runner.device.measurements}
+        values: dict[int, float] = {}
+        words: list[str] = []
+        first: tuple[float, str] | None = None
+        for point in points:
+            measurement = by_id.get(point.measurement_id)
+            if measurement is None or measurement.channel is None or (point.value < 0 and measurement.on_change):
+                continue
+            try:
+                symbol = units.unit(measurement.storage_unit).symbol
+                name = measurement.name or units.kind(measurement.kind).name
+            except UnitError:
+                symbol, name = "", measurement.name or measurement.kind
+            values[measurement.channel] = point.value
+            words.append(f"{name} {point.value:.6g}{' ' + symbol if symbol else ''}")
+            first = first or (point.value, symbol)
+        if first is not None:
+            given = {"value": first[0], "unit": first[1], "message": ", ".join(words), "values": values}
+            lists.run("", given)
+
+    # What modules ask of other devices
+
+    def _asker(self, asker: DeviceInfo) -> str:
+        parent = self._runners.get(asker.parent_id or "")
+        of = f" of {parent.device.name}" if parent is not None else ""
+        return f"the {asker.kind} {asker.name}{of}"
+
+    def _count_ask(self, device_id: str) -> None:
+        """Raises ModuleError when modules activated or commanded a device very often lately."""
+        loop = asyncio.get_running_loop()
+        times = self._asked_by_modules.setdefault(device_id, deque())
+        while times and times[0] <= loop.time() - ASKS_SECONDS:
+            times.popleft()
+        if len(times) < ASKS_MOST:
+            times.append(loop.time())
+            return
+        runner = self._runners.get(device_id)
+        if device_id not in self._asked_often:
+            # Said once, on its page too, until it's fewer
+            self._asked_often.add(device_id)
+            if runner is not None:
+                runner.log.warning("%s", ASKS_TEXT)
+                runner.remark(ASKS_TEXT)
+            loop.call_later(ASKS_SECONDS, self._asked_less, device_id)
+        raise ModuleError(ASKS_TEXT)
+
+    def _asked_less(self, device_id: str) -> None:
+        loop = asyncio.get_running_loop()
+        times = self._asked_by_modules.get(device_id, deque())
+        while times and times[0] <= loop.time() - ASKS_SECONDS:
+            times.popleft()
+        runner = self._runners.get(device_id)
+        if len(times) >= ASKS_MOST and runner is not None and not self._stopped:
+            loop.call_later(ASKS_SECONDS / 4, self._asked_less, device_id)
+            return
+        self._asked_often.discard(device_id)
+        if not times or runner is None:
+            self._asked_by_modules.pop(device_id, None)
+        if runner is not None:
+            runner.remark("")
+
+    async def _asked_to_activate(self, asker: DeviceInfo, device_id: str, active: bool) -> None:
+        """A module activates a device chosen in its options, or deactivates it."""
+        self._count_ask(device_id)
+        try:
+            changed = await self._in_database(lambda: self.devices.update(device_id, enabled=active))
+        except InvalidOptions as error:
+            raise ModuleError(f"It can't be activated: {error}") from None
+        except NotChanged as error:
+            raise ModuleError(str(error)) from None
+        log_of(changed).info("%s by %s", "Activated" if active else "Deactivated", self._asker(asker))
+        if device_id not in (asker.id, asker.parent_id):
+            await self.reload(device_id)
+            return
+        if device_id == asker.parent_id and not active and device_id in self._lists:
+            self._lists[device_id].no_more(f"{changed.name} was deactivated by its own Action")
+        # Not waited for: taking it up waits for the one that asks
+        taking_up = asyncio.create_task(self.reload(device_id), name=f"asked-{device_id}")
+        self._taking_up.add(taking_up)
+        taking_up.add_done_callback(self._taken_up)
+
+    def _taken_up(self, task: "asyncio.Task[Any]") -> None:
+        self._taking_up.discard(task)
+        if not task.cancelled() and task.exception() is not None:
+            logger.error("A device a module activated or deactivated wasn't taken up", exc_info=task.exception())
+
+    async def _asked_to_command(
+        self, asker: DeviceInfo, device_id: str, command: str, fields: Mapping[str, Any]
+    ) -> str:
+        """A module runs a command of a device chosen in its options."""
+        if device_id == asker.id:
+            # It would wait for itself until its time is over
+            raise ModuleError("A device's own commands are its methods: self.devices is for other devices")
+        self._count_ask(device_id)
+        try:
+            return await self.command(device_id, command, fields, by=self._asker(asker))
+        except LookupError as error:
+            raise ModuleError(str(error)) from None
+        except InvalidOptions as error:
+            raise ModuleError(f"The command's fields aren't right: {error}") from None
+        except ModuleError:
+            raise
+        except Exception as error:
+            # Whatever the other device's module raised: for the one that asks it's what the command said
+            raise ModuleError(reason(error)) from None
+
+    async def _reload(self, device_id: str) -> Status | None:
         lock = self._locks.get(device_id)
         if lock is None:
             lock = self._locks[device_id] = asyncio.Lock()
@@ -673,6 +995,13 @@ class Daemon:
         runner = self._runners.get(device_id)
         if runner is None:
             raise LookupError("The device isn't running")
+        module = self.registry.find(runner.device.kind, runner.device.module)
+        declared = module.declaration.get("commands", []) if module is not None else []
+        if command == "measure" and isinstance(runner, InputRunner) and all(one["id"] != command for one in declared):
+            # Every Input has this one
+            runner.log.info("Measure now%s", f", by {by}" if by else "")
+            # What it measured is on its page, in the units it's stored in
+            return "Measured" if await runner.measure_now() else "Nothing was measured"
         return await runner.command(command, fields, by)
 
     async def clock_is_right(self, by: str = "") -> None:
@@ -1107,7 +1436,7 @@ class Daemon:
         if module.isolated and self._modules is None:
             self._cant_run(device, "Modules that aren't Mycodo's own can't be run on this system")
             return
-        if device.kind not in _ORDER:
+        if device.kind not in (*_ORDER, DeviceKind.ACTION):
             self._cant_run(device, f"Devices of kind {device.kind} aren't run by this version of Mycodo yet")
             return
         try:
@@ -1126,6 +1455,10 @@ class Daemon:
                 on_change=self._is_on_change,
                 holds=lambda measurement_id: measurement_id in self._holding,
                 outputs=lambda made, device=device: self._outputs_for(device, made),  # type: ignore[misc]
+                devices=lambda made, module=module: OtherDevices(  # type: ignore[misc]
+                    made, module, self._asked_to_activate, self._asked_to_command, asyncio.get_running_loop()
+                ),
+                clock_right=lambda: self.clock.right,
             )
         except Exception as error:
             self._cant_run(device, reason(error))
@@ -1158,6 +1491,10 @@ class Daemon:
                 stop_timeout=self._stop_timeout,
                 calls=apart,
             )
+        elif device.kind == DeviceKind.ACTION:
+            runner = ActionRunner(
+                module, context, on_change=self._publish_status, stop_timeout=self._stop_timeout, calls=apart
+            )
         else:
             runner = InputRunner(
                 module, context, on_change=self._publish_status, stop_timeout=self._stop_timeout, calls=apart
@@ -1167,6 +1504,8 @@ class Daemon:
         self._runners[device.id] = runner
         self._left.pop(device.id, None)
         self._hold(device)
+        if isinstance(runner, FunctionRunner | InputRunner):
+            self._give_lists(runner, module)
         runner.start()
         self._publish_status(device.id, runner.status)
 
@@ -1176,12 +1515,22 @@ class Daemon:
             return None
         return Apart(module, context, self._modules, self.libraries)
 
-    def _outputs_for(self, device: DeviceInfo, context: DeviceContext) -> FunctionOutputs | DeviceOutputs:
+    def _outputs_for(self, device: DeviceInfo, context: DeviceContext) -> FunctionOutputs | DeviceOutputs | NoOutputs:
         """What a device switches other devices' channels with: requests for a Function, and one switch at
         a time for the others."""
         loop = asyncio.get_running_loop()
         if device.kind == DeviceKind.FUNCTION:
             return FunctionOutputs(device, self.sharing, self.switch, self._channel_state, loop)
+        parent = self._runners.get(device.parent_id or "")
+        if isinstance(parent, FunctionRunner):
+            # Its Function's requests
+            return ActionOutputs(parent.outputs, parent.device, self.sharing, self.switch, self._channel_state, loop)
+        if parent is not None:
+            by = f"the action {device.name} of {parent.device.name}"
+            return DeviceOutputs(self.switch, self._channel_state, loop, by, context.log)
+        if device.kind == DeviceKind.ACTION:
+            # Its parent isn't running: it isn't run either, and switches nothing if it were
+            return NoOutputs()
         return DeviceOutputs(self.switch, self._channel_state, loop, f"the {device.kind} {device.name}", context.log)
 
     def _functions(self) -> list[FunctionRunner]:
@@ -1255,7 +1604,8 @@ class Daemon:
         wanted = {
             device.id: device.updated_at for device in listed if device.enabled and device.kind != DeviceKind.ACTION
         }
-        known = set(self._runners) | set(self._not_running)
+        # Actions are taken up with their parent
+        known = (set(self._runners) | set(self._not_running)) - set(self._parent_of)
         changed = [device_id for device_id in known if device_id not in wanted]
         changed += [device_id for device_id, at in wanted.items() if self._changed_at.get(device_id) != at]
         # A device that was stuck in a call when it was stopped, and whose call has returned since:
@@ -1268,6 +1618,16 @@ class Daemon:
         for device_id in changed:
             logger.info("Device %s changed without the daemon being told: taking it up now", device_id)
         await asyncio.gather(*(self.reload(device_id) for device_id in (*changed, *returned)))
+        actions: dict[str, list[DeviceInfo]] = {}
+        for device in listed:
+            if device.parent_id is not None:
+                actions.setdefault(device.parent_id, []).append(device)
+        others = [
+            parent_id
+            for parent_id in set(actions) | set(self._actions_as)
+            if self._actions_as.get(parent_id) != (_as_they_are(actions[parent_id]) if parent_id in actions else None)
+        ]
+        await asyncio.gather(*(self._take_up_actions(parent_id) for parent_id in others if parent_id not in changed))
 
     async def _check_every_interval(self) -> None:
         while True:
@@ -1473,6 +1833,7 @@ class Daemon:
 
     def _publish_points(self, device_id: str, points: list[Point]) -> None:
         self._tell_functions(points)
+        self._run_for_input(device_id, points)
         self._publish(
             {
                 "type": "measurements",
@@ -1511,6 +1872,13 @@ def _put(queue: "asyncio.Queue[Event | None]", event: Event | None) -> None:
         with contextlib.suppress(asyncio.QueueEmpty):
             queue.get_nowait()
     queue.put_nowait(event)
+
+
+def _as_they_are(actions: Sequence[DeviceInfo]) -> tuple[Any, ...]:
+    """What of a parent's Actions the daemon runs them by: when that's something else, they're taken up."""
+    return tuple(
+        sorted((one.id, one.updated_at, one.enabled, one.position, one.action_list, one.no_wait) for one in actions)
+    )
 
 
 class _Checks:

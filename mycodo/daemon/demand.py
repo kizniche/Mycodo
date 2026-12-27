@@ -75,6 +75,9 @@ class _Ask:
     ends: float | None = None
     # For as long as a rule's condition holds, not until the next Action
     holds: bool = False
+    # Made by one of the Function's Actions, not by its own runs: it doesn't end because the Function is
+    # started again, only with the Function
+    action: bool = False
 
     def live(self, now: float) -> bool:
         return self.ends is None or now < self.ends
@@ -153,16 +156,18 @@ class Demand:
         now: float,
         lasts: float | None = None,
         holds: bool = False,
+        action: bool = False,
     ) -> None:
         """Make a Function's request, or change the one it has.
 
         :param lasts: seconds from now. None: until it asks for something else.
         :param holds: for a rule, as long as its condition is true
+        :param action: one of its Actions asks
         """
         self._number += 1
         self._kept = None
         ends = None if lasts is None else now + lasts
-        self._asks[function] = _Ask(name, want, self._number, ends, holds)
+        self._asks[function] = _Ask(name, want, self._number, ends, holds, action)
         if ends is None and not holds and function not in self._controllers:
             # Of what Actions ask without an end, the last one counts: the ones before it are over
             self._hand = None
@@ -172,15 +177,21 @@ class Demand:
                 if other == function or other in self._controllers or ask.holds or ask.ends is not None
             }
 
-    def withdraw(self, function: str) -> None:
-        """A Function doesn't ask any more. One that controls the channel still does: it's off."""
-        self._asks.pop(function, None)
+    def withdraw(self, function: str, own: bool = False) -> None:
+        """A Function doesn't ask any more. One that controls the channel still does: it's off.
+
+        :param own: only what its own runs asked for. What one of its Actions asked for stays: that lasts
+            until the next Action, a switch by hand, or the Function's end.
+        """
+        ask = self._asks.get(function)
+        if ask is not None and not (own and ask.action):
+            del self._asks[function]
 
     def lapse(self, function: str, at: float) -> None:
         """End a Function's request at a time, unless it asks again before: one that's started again
-        with other settings has a moment to say what it wants now."""
+        with other settings has a moment to say what it wants now. Not what one of its Actions asked for."""
         ask = self._asks.get(function)
-        if ask is not None and (ask.ends is None or ask.ends > at):
+        if ask is not None and not ask.action and (ask.ends is None or ask.ends > at):
             self._asks[function] = replace(ask, ends=at)
 
     def uncontrol(self, function: str) -> None:

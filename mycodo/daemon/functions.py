@@ -18,11 +18,12 @@ import math
 from collections import deque
 from collections.abc import Callable, Coroutine, Mapping
 from datetime import UTC, datetime
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from mycodo.daemon.calling import Calls, Ended, TookTooLong
 from mycodo.daemon.clock import Clock
 from mycodo.daemon.context import ASKER_ENDED, ENDED_TEXT, DeviceContext
+from mycodo.daemon.demand import Want
 from mycodo.daemon.outputs import OFF, ON, check_duration
 from mycodo.daemon.runner import SETUP_TIMEOUT, STOP_TIMEOUT, Runner, Status
 from mycodo.daemon.sharing import Sharing
@@ -31,6 +32,9 @@ from mycodo.module import Answer, Change, ModuleError
 from mycodo.registry import InvalidOptions, LoadedModule
 from mycodo.registry import options as option_tools
 from mycodo.services import DeviceInfo
+
+if TYPE_CHECKING:
+    from mycodo.daemon.actions import Lists
 
 T = TypeVar("T")
 
@@ -57,6 +61,7 @@ SLOWED_TEXT = (
     "What it uses changes very often, so it's run once a second for now. Maybe another Function reacts to this one"
 )
 LATE_TEXT = "The run took too long: it can't switch anything until the next one"
+LATE_FOR_ACTIONS = "The run took too long: it can't start its Actions until the next one"
 LEFT_OUT_TEXT = "It can't keep up with what it uses: the oldest changes that waited were left out"
 FAILED_TEXT = "It failed before, so this counts once the run is over and has worked"
 
@@ -76,8 +81,10 @@ class FunctionOutputs:
         :param switch: the daemon's coroutine that sets a channel once, for an amount
         :param state: what a channel is at, by its ID
         """
-        self._id, self.name = device.id, device.name
+        self._id, self._name = device.id, device.name
         self._sharing, self._switch, self._state, self._loop = sharing, switch, state, loop
+        # For an Action: its Function's, whose requests these are
+        self._of: FunctionOutputs | None = None
         # Why nothing is switched for it any more: it was stopped, or its run took too long
         self.closed = self.late = ""
         # The channels it controls, whether or not they can be controlled now, and whether it has said
@@ -87,12 +94,23 @@ class FunctionOutputs:
         # What it asked for and keeps off since it was started
         self.asked: set[str] = set()
         self.kept_off: set[str] = set()
+        # What it last asked of each channel itself: an Action sees by it when its Function's request is
+        # another's by now
+        self._last: dict[str, Want] = {}
         # Its requests ended as it failed: until a run has worked, what's asked for is noted here
         self.failing = False
         self._noted: list[tuple[str, str | None, float | None, float | None]] = []
         # What a run switched, for the line in the device's log, and how much more than fits in one
         self._done: list[str] = []
         self._more = 0
+
+    @property
+    def name(self) -> str:
+        return self._name if self._of is None else self._of.name
+
+    @name.setter
+    def name(self, name: str) -> None:
+        self._name = name
 
     # From the Function's thread
 
@@ -115,6 +133,9 @@ class FunctionOutputs:
 
     def state(self, channel: Any) -> str | float | None:
         return self._state(_channel_id(channel))
+
+    def taken_over(self, channel: Any) -> str:
+        return self._wait_for(self._taken_over(_channel_id(channel)))
 
     def _wait_for(self, asked: Coroutine[Any, Any, T]) -> T:
         if _on_a_loop():
@@ -139,8 +160,19 @@ class FunctionOutputs:
         the next one may have begun already, and says itself what it wants."""
         if ASKER_ENDED.get()():
             raise ModuleError(ENDED_TEXT)
-        if self.closed or self.late:
-            raise ModuleError(self.closed or self.late)
+        of = self._of
+        if self.closed or self.late or (of is not None and of.closed):
+            raise ModuleError(self.closed or self.late or (of.closed if of is not None else ""))
+        if of is not None and of.failing:
+            # It would be a request of a Function that has none, with nothing to end it
+            raise ModuleError(f"{of.name} is failing: its Actions switch nothing until it works again")
+
+    def _not_its_own(self, channel_id: str) -> None:
+        """Raises ModuleError for an Action that asks for a channel its Function controls: there it would be
+        the Function's own request, which the Function's next run takes away again."""
+        if self._of is not None and channel_id in self._of.controlled:
+            _, label = self._shared(channel_id)
+            raise ModuleError(f"{self.name} controls {label} itself: its own Actions can't switch it")
 
     def _shared(self, channel_id: str) -> tuple[str, str]:
         try:
@@ -150,6 +182,7 @@ class FunctionOutputs:
 
     async def _set(self, channel_id: str, state: str | None, amount: float | None, duration: float | None) -> Answer:
         self._may()
+        self._not_its_own(channel_id)
         if duration is not None:
             check_duration(duration)
         shared = self._sharing.is_shared(channel_id)
@@ -167,14 +200,23 @@ class FunctionOutputs:
         self._ask(channel_id, state, amount, duration)
         return await self._answer(channel_id)
 
+    async def _taken_over(self, channel_id: str) -> str:
+        last = self._last.get(channel_id)
+        if last is None or not self._sharing.is_shared(channel_id):
+            # It asked for nothing that lasts: an amount is given once
+            return ""
+        return self._sharing.taken_over(channel_id, self._id, self.name, last)
+
     def _ask(self, channel_id: str, state: str | None, amount: float | None, duration: float | None) -> None:
         kind, label = self._shared(channel_id)
         on, wanted = _wanted(kind, label, state, amount)
         if not self.failing:
             self._take_control(channel_id)
         before = self._sharing.asked(channel_id, self._id)
-        self._sharing.ask(channel_id, self._id, self.name, on, wanted, duration)
+        self._sharing.ask(channel_id, self._id, self.name, on, wanted, duration, action=self._of is not None)
         self.asked.add(channel_id)
+        if (wants := self._sharing.wants(channel_id, self._id)) is not None:
+            self._last[channel_id] = wants
         if on != before and (on or before is not None):
             self._did(f"{label} {ON if on else OFF}")
 
@@ -215,6 +257,7 @@ class FunctionOutputs:
 
     async def _release(self, channel_id: str) -> None:
         self._may()
+        self._not_its_own(channel_id)
         _, label = self._shared(channel_id)
         self._forget_noted(channel_id)
         if self._sharing.asked(channel_id, self._id):
@@ -310,6 +353,32 @@ class FunctionOutputs:
             self._sharing.rename(self._id, name)
 
 
+class ActionOutputs(FunctionOutputs):
+    """``self.outputs`` in an Action of a Function. What it asks for is its Function's request, under the
+    Function's name: the last one counts, "off" doesn't win over another Function's "on", and all of it ends
+    when the Function is deactivated or fails. It's marked as an Action's, so it doesn't end because the
+    Function is started again with other settings. While the Function is stopped or failing, nothing is
+    asked for; nor once this Action's own run is over and its module goes on (``late``)."""
+
+    def __init__(
+        self,
+        of: FunctionOutputs,
+        function: DeviceInfo,
+        sharing: Sharing,
+        switch: Callable[..., Coroutine[Any, Any, Any]],
+        state: Callable[[str], str | float | None],
+        loop: asyncio.AbstractEventLoop,
+    ) -> None:
+        super().__init__(function, sharing, switch, state, loop)
+        self._of = of
+
+    async def _keep_off(self, channel_id: str, why: str) -> Answer:
+        raise ModuleError("An Action doesn't keep a channel off")
+
+    async def _free(self, channel_id: str) -> None:
+        raise ModuleError("An Action doesn't keep a channel off")
+
+
 class FunctionRunner(Runner):
     """A Function: its run() is called every period, at a time it asked for, and at changes."""
 
@@ -352,7 +421,47 @@ class FunctionRunner(Runner):
         self._new: DeviceInfo | None = None
         self._measurements: frozenset[str] = frozenset()
         self._channels: dict[str, str | float | None] = {}
+        # Its lists of Actions, when it has any: the daemon's. Those a run asked for while it's failing
+        # start once the run has worked, as what it asks of outputs counts then.
+        self.lists: Lists | None = None
+        self._lists_noted: dict[str, dict[str, Any]] = {}
+        context.on_actions = self.run_actions
         self._watch()
+
+    @property
+    def outputs(self) -> FunctionOutputs:
+        return self._outputs
+
+    # Its Actions
+
+    def run_actions(self, which: str, values: Mapping[str, Any]) -> bool:
+        """Start one of its lists of Actions, for its module. False when it was left out because it still
+        runs. Raises ModuleError when it has no such list, or can't start any now."""
+        lists = self.lists
+        if self._stopped or lists is None:
+            raise ModuleError(
+                f"{self.device.name} was stopped" if self._stopped else f"{self.device.name} has no Actions to run"
+            )
+        if self._outputs.late:
+            raise ModuleError(LATE_FOR_ACTIONS)
+        lists.check(which)
+        if self._outputs.failing:
+            self._lists_noted[which] = dict(values)
+            return True
+        return lists.run(which, values)
+
+    def _start_noted(self) -> None:
+        noted, self._lists_noted = self._lists_noted, {}
+        for which, values in noted.items():
+            if self.lists is not None and not self.lists.closed:
+                self.lists.run(which, values)
+
+    def _gave_up(self) -> None:
+        """It failed: its requests end, and what its Actions are in the middle of."""
+        self._outputs.leave(failed=True)
+        self._lists_noted.clear()
+        if self.lists is not None:
+            self.lists.stop_runs()
 
     # What it uses
 
@@ -487,7 +596,11 @@ class FunctionRunner(Runner):
     def _needs_the_clock(self) -> bool:
         if self._clock_option is None or self._clock.right:
             return False
-        return bool((self._new or self.device).options.get(self._clock_option, True))
+        options = (self._new or self.device).options
+        if self._clock_option not in option_tools.shown_options(self._module.options, options):
+            # It's for something that isn't chosen: a timer that doesn't go by the time of day
+            return False
+        return bool(options.get(self._clock_option, True))
 
     # Running it
 
@@ -504,6 +617,9 @@ class FunctionRunner(Runner):
         :param ended: it was deactivated or deleted, so its requests end, and what it was in the middle of
         """
         self._outputs.closed = f"{self.device.name} was stopped: it can't switch anything any more"
+        self._lists_noted.clear()
+        if self.lists is not None:
+            self.lists.close(f"{self.device.name} was stopped: its Actions aren't run any more")
         if ended:
             self._context.run_state.ended = True
             self._outputs.leave(failed=False)
@@ -515,13 +631,15 @@ class FunctionRunner(Runner):
     async def _in_its_turn(self, name: str, values: Mapping[str, Any]) -> Any:
         self._outputs.late = ""
         self._outputs.forget()
+        self._lists_noted.clear()
         try:
             said = await super()._in_its_turn(name, values)
             await self._outputs.count()
+            self._start_noted()
             return said
         except TookTooLong:
             self._outputs.late = LATE_TEXT
-            self._outputs.leave(failed=True)
+            self._gave_up()
             raise
         finally:
             # What it said, asked for and switched
@@ -615,6 +733,7 @@ class FunctionRunner(Runner):
         self._again = context.again = None
         context.waits = self._outputs.late = ""
         self._outputs.forget()
+        self._lists_noted.clear()
 
         self._in_a_run = True
         try:
@@ -661,6 +780,7 @@ class FunctionRunner(Runner):
         self._next_period(began)
         self._outputs.control(knows=not self._context.waits)
         await self._outputs.count()
+        self._start_noted()
         if not self._context.waits and not self._settled:
             self._settled = True
             self._outputs.settle()
@@ -693,11 +813,11 @@ class FunctionRunner(Runner):
         self._failures += 1
         self._failed(ModuleError(f"{error}{self._later()}") if isinstance(error, Ended) else error)
         if at_once or self._failures == 2:
-            self._outputs.leave(failed=True)
+            self._gave_up()
             self._context.log.warning("What it asked for has ended, until it works again. What it keeps off stays off")
         elif self._failures > 2:
             # One that asks before it fails: that doesn't last either
-            self._outputs.leave(failed=True)
+            self._gave_up()
         now = asyncio.get_running_loop().time()
         self._due = now + min(self.device.period or TRY_AGAIN_MOST, TRY_AGAIN_MOST)
         # Something that changes runs it sooner, and not over and over
@@ -706,10 +826,13 @@ class FunctionRunner(Runner):
 
     # What's said of it
 
+    def _remarked(self) -> None:
+        self._say()
+
     def _say(self) -> None:
         """Tell the pages what it's doing, when that's something else now."""
         status, context = self.status, self._context
-        note = SLOWED_TEXT if self._slowed else LEFT_OUT_TEXT if self._left_out else ""
+        note = SLOWED_TEXT if self._slowed else LEFT_OUT_TEXT if self._left_out else self._remark
         clock = context.waits == CLOCK_TEXT
         said = (context.shown, context.waits, note, clock)
         if said != (status.doing, status.waiting, status.note, status.waits_for_clock):

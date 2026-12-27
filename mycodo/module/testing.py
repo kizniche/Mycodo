@@ -36,6 +36,8 @@ class FakeOutputs:
 
         # What the next set(), off() and keep_off() answer
         self.answer = Answer("done")
+        # What took each channel over, by its ID: asked with taken_over()
+        self.taken: dict[str, str] = {}
 
     def set(
         self, channel: Any, state: str | None = None, amount: float | None = None, duration: float | None = None
@@ -63,6 +65,26 @@ class FakeOutputs:
 
     def state(self, channel: Any) -> str | float | None:
         return self.states.get(_id(channel))
+
+    def taken_over(self, channel: Any) -> str:
+        return self.taken.get(_id(channel), "")
+
+
+class FakeDevices:
+    """Records what a module asks of other devices: ``activated`` has each device's ID with True or False,
+    ``commands`` each device's ID with the command and its fields. ``says`` is what a command answers."""
+
+    def __init__(self) -> None:
+        self.activated: list[tuple[str, bool]] = []
+        self.commands: list[tuple[str, str, dict[str, Any]]] = []
+        self.says: dict[str, str] = {}
+
+    def activate(self, device: Any, active: bool = True) -> None:
+        self.activated.append((_id(device), active))
+
+    def command(self, device: Any, command: str, **fields: Any) -> str:
+        self.commands.append((_id(device), command, dict(fields)))
+        return self.says.get(command, "")
 
 
 class FakeI2C:
@@ -303,6 +325,11 @@ class FakeContext:
         self.shown = self.waits = ""
         self.again: float | datetime | None = None
         self.outputs = FakeOutputs()
+        self.devices = FakeDevices()
+        # Whether the system's clock is known to be right, and what run_actions() answers: whether they
+        # were started
+        self.clock_right = True
+        self.actions_start = True
         self.units = Units()
         self.bus = FakeBus(self)
         self.stopping = False
@@ -312,6 +339,8 @@ class FakeContext:
         self.stored: list[tuple[dict[int, float], datetime | None]] = []
         self.slept: list[float] = []
         self.actions_run: list[dict[str, Any]] = []
+        # Which list each of them was for: "" where a Function has one
+        self.lists_run: list[str] = []
         self.problems: list[str] = []
 
     def latest(self, measurement: Any, max_age: timedelta | float | None = None) -> float | None:
@@ -350,9 +379,10 @@ class FakeContext:
         """Doesn't wait: a test runs at once."""
         self.slept.append(seconds)
 
-    def run_actions(self, values: Mapping[str, Any]) -> list[str]:
+    def run_actions(self, which: str, values: Mapping[str, Any]) -> bool:
         self.actions_run.append(dict(values))
-        return []
+        self.lists_run.append(which)
+        return self.actions_start
 
     def problem(self, message: str) -> None:
         """What the module said is wrong, the newest last: "" when it was right again."""

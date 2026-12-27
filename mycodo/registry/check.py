@@ -29,8 +29,10 @@ _BY_KIND = {
     "input": {"measurements", "listens", "measurements_from"},
     "output": {"channels", "measurements"},
     "function": {"measurements", "actions", "on_change", "clock"},
-    "action": {"applies_to"},
+    "action": {"applies_to", "time_limit", "takes"},
 }
+# Lists of Actions one Function can have, and the longest one run of an Action can be let take: a day
+LISTS_MOST, TIME_LIMIT_MAX = 10, 86400.0
 
 
 # A declaration is read by the daemon and the web server, also a user's: how deep it can go, how many
@@ -144,6 +146,8 @@ def check_declaration(declaration: Any, units: Units) -> list[Problem]:
         isinstance(period, bool) or not isinstance(period, int | float) or not 0 < period <= PERIOD_MAX
     ):
         problem("period", "period is a number of seconds above 0, and 10 years at most")
+    if "period" in declaration and period is None and kind != "function":
+        problem("period", "Only a Function can have None for its period: it says itself when it's run again")
 
     for field in ("options", "channel_options"):
         if field in declaration:
@@ -167,8 +171,7 @@ def check_declaration(declaration: Any, units: Units) -> list[Problem]:
         channels = _check_channels(declaration.get("channels"), problems, _booleans(declaration))
         problems += _check_measurements(declaration.get("measurements", []), units, channels=channels)
     elif kind == "function":
-        if not isinstance(declaration.get("actions", False), bool):
-            problem("actions", "actions is True or False")
+        problems += _check_lists(declaration.get("actions", False))
         if not isinstance(declaration.get("on_change", False), bool):
             problem("on_change", "on_change is True or False")
         if "clock" in declaration:
@@ -182,7 +185,41 @@ def check_declaration(declaration: Any, units: Units) -> list[Problem]:
         applies_to = declaration.get("applies_to")
         if not _texts(applies_to) or not applies_to or not set(applies_to) <= ACTION_PARENTS:
             problem("applies_to", "applies_to lists what the Action can be added to: 'function', 'input' or both")
+        limit = declaration.get("time_limit")
+        if limit is not None and (
+            isinstance(limit, bool) or not isinstance(limit, int | float) or not 0 < limit <= TIME_LIMIT_MAX
+        ):
+            problem("time_limit", "time_limit is a number of seconds above 0, and a day at most")
+        if "takes" in declaration:
+            options = declaration.get("options", [])
+            listed = options if isinstance(options, list) else []
+            named = [one for one in listed if isinstance(one, Mapping) and one.get("id") == declaration["takes"]]
+            if not named or named[0].get("type") != "duration":
+                problem("takes", "takes names a duration option of the module: how long one run takes")
+            elif limit is not None:
+                problem("takes", "An Action has a time_limit, or takes as long as an option says, not both")
     return problems
+
+
+def _check_lists(actions: Any) -> list[Problem]:
+    """A Function's lists of Actions: True for one, or each with an id and a label."""
+    wrong = [Problem("actions", "actions is True or False, or a list of {'id': ..., 'label': ...}, one for each list")]
+    if isinstance(actions, bool):
+        return []
+    if not isinstance(actions, list) or not actions or len(actions) > LISTS_MOST:
+        return wrong
+    ids = []
+    for one in actions:
+        if not isinstance(one, Mapping) or set(one) != {"id", "label"}:
+            return wrong
+        if not isinstance(one["id"], str) or not METHOD_NAME.fullmatch(one["id"]):
+            return [Problem("actions", "A list's id is lowercase letters, digits and _, and begins with a letter")]
+        if not isinstance(one["label"], str) or not one["label"].strip():
+            return [Problem("actions", "Each list has a label: what a user reads above it")]
+        ids.append(one["id"])
+    if len(set(ids)) != len(ids):
+        return [Problem("actions", "Two lists have the same id")]
+    return []
 
 
 def _texts(value: Any) -> bool:

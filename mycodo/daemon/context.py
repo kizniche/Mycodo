@@ -64,6 +64,11 @@ class _Named(logging.LoggerAdapter[logging.Logger]):
         self.logger.log(level, f"{name}: {msg}", *args, **kwargs)
 
 
+def log_of(device: DeviceInfo) -> logging.LoggerAdapter[logging.Logger]:
+    """A device's log, for a line about one that may not be running."""
+    return _Named(logging.getLogger(f"mycodo.device.{device.id}"), {"device": device.name})
+
+
 class SavedState(MutableMapping[str, Any]):
     """A device's saved state: read once when the device starts, and written to the database on every change.
 
@@ -368,6 +373,10 @@ class DeviceOutputs:
     def state(self, channel: Any) -> str | float | None:
         return self._state(_channel_id(channel))
 
+    def taken_over(self, channel: Any) -> str:
+        # It asked for nothing that lasts
+        return ""
+
     def _seen(self, task: "asyncio.Task[Any]") -> None:
         if not task.cancelled() and task.exception() is not None:
             self._log.error("A channel wasn't switched: %s", task.exception())
@@ -400,6 +409,82 @@ class NoOutputs:
 
     def state(self, channel: Any) -> str | float | None:
         return None
+
+    def taken_over(self, channel: Any) -> str:
+        return ""
+
+
+NOT_CHOSEN = "A module activates and commands only the devices chosen in its own options"
+DEVICES_ON_THE_LOOP = "self.devices is for a plain def method: it waits for the other device"
+# Seconds a module's thread waits for the daemon to start its Actions
+ASKED_TIMEOUT = 30.0
+
+
+class OtherDevices:
+    """``self.devices``: other devices are activated and commanded by the daemon, for those the device's
+    own saved options name. What a module passes is only ever looked up among them."""
+
+    def __init__(
+        self,
+        context: "DeviceContext",
+        module: LoadedModule,
+        activate: Callable[[DeviceInfo, str, bool], Any],
+        command: Callable[[DeviceInfo, str, str, Mapping[str, Any]], Any],
+        loop: asyncio.AbstractEventLoop,
+    ) -> None:
+        """
+        :param activate: the daemon's coroutine that activates a device for another one, or deactivates it
+        :param command: the daemon's coroutine that runs a device's command for another one
+        """
+        self._context, self._module, self._loop = context, module, loop
+        self._activate, self._command = activate, command
+
+    def activate(self, device: Any, active: bool = True) -> None:
+        if not isinstance(active, bool):
+            raise ModuleError("A device is activated or deactivated: active is True or False")
+        self._wait_for(self._activate(self._context.device, self._chosen(device), active))
+
+    def command(self, device: Any, command: str, **fields: Any) -> str:
+        return str(self._wait_for(self._command(self._context.device, self._chosen(device), str(command), fields)))
+
+    def _chosen(self, device: Any) -> str:
+        if ASKER_ENDED.get()():
+            raise ModuleError(ENDED_TEXT)
+        if device is None:
+            raise ModuleError("No device is chosen")
+        device_id = str(getattr(device, "device", device))
+        used = option_tools.references(self._module.options, self._context.device.options)
+        if device_id not in {one.id for one in used if one.target == "device"}:
+            raise ModuleError(NOT_CHOSEN)
+        return device_id
+
+    def _wait_for(self, asked: Any) -> Any:
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            pass
+        else:
+            asked.close()
+            raise ModuleError(DEVICES_ON_THE_LOOP)
+        try:
+            waiting = asyncio.run_coroutine_threadsafe(asked, self._loop)
+        except RuntimeError:
+            asked.close()
+            raise ModuleError("Mycodo is stopping") from None
+        try:
+            return waiting.result()
+        except concurrent.futures.CancelledError:
+            raise ModuleError("Mycodo is stopping") from None
+
+
+class NoDevices:
+    """For a context that nothing activates or commands other devices for: a module's check."""
+
+    def activate(self, device: Any, active: bool = True) -> None:
+        raise ModuleError("No device can be activated here")
+
+    def command(self, device: Any, command: str, **fields: Any) -> str:
+        raise ModuleError("No device's command can be run here")
 
 
 def _transform(measurement: MeasurementInfo) -> Callable[[float], float] | None:
@@ -437,8 +522,12 @@ class DeviceContext:
         on_change: Callable[[str], bool] | None = None,
         holds: Callable[[str], bool] | None = None,
         state: SavedState | None = None,
+        devices: Callable[[Any], Any] | None = None,
+        clock_right: Callable[[], bool] | None = None,
     ) -> None:
         """
+        :param devices: makes what the module activates and commands other devices with, given this context
+        :param clock_right: says whether the system's clock is known to be right
         :param state: its saved state, read already: the daemon reads it in its database's thread
         :param device: the device with its passwords and keys, as the service gives it with ``secrets=True``
         :param on_change: says whether a measurement is stored only when it changes, so its value
@@ -499,6 +588,10 @@ class DeviceContext:
         self.on_refused: Callable[[dict[int, str]], None] | None = None
         self._holds = holds or (lambda measurement_id: False)
         self.outputs: Any = outputs(self) if outputs is not None else NoOutputs()
+        self.devices: Any = devices(self) if devices is not None else NoDevices()
+        self._clock_right = clock_right or (lambda: True)
+        # Starts the device's Actions, on the loop, and says whether they were started: its lists'
+        self.on_actions: Callable[[str, Mapping[str, Any]], bool] | None = None
         # Each recorded measurement's way from the value the module reports to the value that's stored
         self._steps: dict[int, list[Callable[[float], float]]] = {}
         for number, measurement in self.measurements.items():
@@ -517,6 +610,14 @@ class DeviceContext:
     def stop(self) -> None:
         """Ask the module to stop: its sleep() returns and ``stopping`` is true from now on."""
         self._stop.set()
+
+    def go_on(self) -> None:
+        """For an Action that was asked to end its run: the next one begins."""
+        self._stop.clear()
+
+    @property
+    def clock_right(self) -> bool:
+        return self._clock_right()
 
     def close(self) -> None:
         """The device's module has stopped: its hardware isn't used any more."""
@@ -683,8 +784,27 @@ class DeviceContext:
         except Exception as error:
             self.log.error("Values weren't stored: %s: %s", type(error).__name__, error)
 
-    def run_actions(self, values: Mapping[str, Any]) -> list[str]:
-        return []
+    def run_actions(self, which: str, values: Mapping[str, Any]) -> bool:
+        start = self.on_actions
+        if start is None:
+            raise ModuleError(f"{self.device.name} has no Actions to run")
+        if not isinstance(which, str) or not all(isinstance(name, str) for name in values):
+            raise ModuleError("run_actions() takes the list's id, and values by their names")
+        if self._on_the_loop():
+            return start(which, dict(values))
+        started: concurrent.futures.Future[bool] = concurrent.futures.Future()
+
+        def begin() -> None:
+            try:
+                started.set_result(start(which, dict(values)))
+            except Exception as error:
+                started.set_exception(error)
+
+        try:
+            self._loop.call_soon_threadsafe(begin)
+            return started.result(ASKED_TIMEOUT)
+        except (RuntimeError, TimeoutError):
+            raise ModuleError("Mycodo is stopping") from None
 
     def problem(self, message: str) -> None:
         told = self.on_problem
