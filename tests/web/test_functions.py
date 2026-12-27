@@ -104,7 +104,10 @@ def test_one_that_waits_for_the_right_time_says_so_with_the_button_for_it(client
     assert (said.status_code, said.headers["location"]) == (303, f"/functions/{timer.id}")
     assert daemon.asked_for == [("clock", "the user kyle")]
     # Back to a page of these, and nowhere else
-    for back in ("https://example.com/", "//example.com", "/functions/../logout", "/system", ""):
+    elsewhere = ("https://example.com/", "//example.com", "/functions/../logout", "/system", "")
+    # Two strokes at the start are another computer's address to a browser, also with a name of ours after them
+    as_ours = ("//devices", "//functions/abc", "///functions", "/functions//abc", "/functions/a/b", "/\\devices")
+    for back in elsewhere + as_ours:
         assert client.post("/clock/right", data={"csrf": client.csrf, "back": back}).headers["location"] == "/devices"
     assert client.post("/clock/right", data={"csrf": client.csrf, "back": "/functions"}).headers["location"] == (
         "/functions"
@@ -120,7 +123,7 @@ def test_one_that_waits_for_the_right_time_says_so_with_the_button_for_it(client
     assert ">The time is right</button>" not in client.get(f"/functions/{timer.id}").text
     assert "Waiting for the right time" in client.get("/functions").text
     assert client.post("/clock/right", data={"csrf": client.csrf, "back": "/functions"}).status_code == 403
-    assert len(daemon.asked_for) == 7
+    assert len(daemon.asked_for) == 13
 
 
 def test_an_action_is_added_inactive_set_up_and_then_activated(client, daemon):
