@@ -538,6 +538,15 @@ def test_saving_what_chooses_a_device_to_run_needs_the_permission_to_run_devices
     assert "Run now" not in listed and "Run them now" not in listed and ">Activate</button>" not in listed
     # It adds, orders and deletes
     assert client.post(wait_at + "/move", data={"csrf": client.csrf, "after": ""}).status_code == 303
+    # A Function whose own options choose a device: none of its settings is this role's to save, also what
+    # its Actions do when they're asked for again
+    regulator = client.devices.add("function", "test_regulator", name="Regulator")
+    again = {"csrf": client.csrf, "again": "start_over"}
+    assert client.post(f"/functions/{regulator.id}/actions/again", data=again).status_code == 403
+    assert client.devices.get(regulator.id).actions_again == "skip"
+    assert 'id="actions-again"' not in client.get(f"/functions/{regulator.id}").text
+    assert 'id="add-action"' in client.get(f"/functions/{regulator.id}").text
+    assert client.post(f"/functions/{function.id}/actions/again", data=again).status_code == 303
 
     # One that may run devices and not change settings activates and runs, and changes nothing
     custom_role(client, database, "Runs", "view_settings", "edit_controllers")
@@ -557,6 +566,9 @@ def test_saving_what_chooses_a_device_to_run_needs_the_permission_to_run_devices
 
     # With both, it's saved
     custom_role(client, database, "Both", "view_settings", "edit_settings", "edit_controllers")
+    again["csrf"] = client.csrf
+    assert client.post(f"/functions/{regulator.id}/actions/again", data=again).status_code == 303
+    assert 'id="actions-again"' in client.get(f"/functions/{regulator.id}").text
     assert client.post(stop_at, data=stops | {"csrf": client.csrf, "activate": "1"}).status_code == 303
     kept = client.devices.get(stop.id)
     assert kept.options["device"] == {"device": gauge.id} and kept.enabled

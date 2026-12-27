@@ -1733,6 +1733,8 @@ def _action_pages(
         form = await request.form()
         site.checked(request, login, _text(form, "csrf"))
         parent = await run_in_threadpool(find, device_id)
+        # One of the device's own settings, so under the rule for saving them
+        needs_run(login, registry.find(parent.kind, parent.module))
         try:
             await run_in_threadpool(lambda: devices.update(parent.id, actions_again=_text(form, "again")))
         except ServiceError as error:

@@ -120,6 +120,7 @@
     <button type="submit">{{ _("Add it") }}</button>
     <span class="muted small">{{ _("It isn't active when it's added: set it up, then activate it.") }}</span>
   </form>
+  {% if may_save %}
   <form method="post" action="{{ here }}/actions/again" class="bar">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <label for="actions-again">{{ _("Asked for again while they still run") }}</label>
@@ -129,6 +130,7 @@
     </select>
     <button type="submit">{{ _("Save") }}</button>
   </form>
+  {% endif %}
   {% endif %}
 </section>
 {% endif %}
