@@ -218,3 +218,80 @@ def test_a_mycodo_8_database_is_refused_and_named(new_database):
     with pytest.raises(MigrationError, match="Mycodo 8 database"):
         upgrade(new_database)
     assert set(inspect(new_database.engine).get_table_names()) == {"alembic_version", "input"}
+
+
+def test_the_groups_of_every_list_become_one_arrangement(new_database):
+    upgrade(new_database, "0004")
+    groups = [
+        # id, kind, name, position
+        ("in-tent", "input", "Tent", 0),
+        ("in-room", "input", "Room", 1),
+        ("in-tent-2", "input", "Tent", 2),
+        ("out-shed", "output", "Shed", 0),
+        ("out-tent", "output", "Tent", 1),
+        ("out-tent-2", "output", "Tent", 2),
+        ("out-tent-3", "output", "Tent", 3),
+        ("fn-room", "function", "Room", 0),
+    ]
+    listed = [
+        # id, kind, group, position
+        ("i1", "input", "in-tent", 0),
+        ("i2", "input", "in-tent-2", 0),
+        ("i3", "input", None, 0),
+        ("o1", "output", "out-tent", 1),
+        ("o2", "output", "out-tent", 0),
+        ("o3", "output", "out-tent-2", 0),
+        ("o4", "output", "out-tent-3", 0),
+        ("o5", "output", "out-shed", 0),
+        ("f1", "function", "fn-room", 0),
+    ]
+    with new_database.write() as session:
+        for group_id, kind, name, position in groups:
+            session.execute(
+                text(
+                    "INSERT INTO device_group (id, kind, name, position, created_at) "
+                    "VALUES (:id, :kind, :name, :position, '2026-12-01 00:00:00')"
+                ),
+                {"id": group_id, "kind": kind, "name": name, "position": position},
+            )
+        for device_id, kind, group_id, position in listed:
+            session.execute(
+                text(
+                    "INSERT INTO device (id, kind, module, module_options_version, name, enabled, position, "
+                    "log_level, options, group_id, created_at, updated_at) VALUES (:id, :kind, 'm', 1, :id, 0, "
+                    ":position, 'info', '{}', :group, '2026-12-01 00:00:00', '2026-12-02 00:00:00')"
+                ),
+                {"id": device_id, "kind": kind, "group": group_id, "position": position},
+            )
+    upgrade(new_database)
+    with new_database.read() as session:
+        left = session.execute(text("SELECT id, name, position FROM device_group ORDER BY position")).all()
+        where = dict(session.execute(text("SELECT id, group_id FROM device")).all())
+        order = [row.id for row in session.execute(text("SELECT id FROM device ORDER BY group_id, kind, position"))]
+        changed = session.execute(text("SELECT DISTINCT updated_at FROM device")).scalars().all()
+        columns = [row[1] for row in session.execute(text("PRAGMA table_info(device_group)"))]
+    # Groups of the same name on two lists are one now, in the order of the Inputs' list, then what only
+    # the Outputs had. Two of one list that were called the same stay two: each takes one of the other
+    # list's in turn, and a third stays alone.
+    assert [tuple(row) for row in left] == [
+        ("in-tent", "Tent", 0),
+        ("in-room", "Room", 1),
+        ("in-tent-2", "Tent", 2),
+        ("out-shed", "Shed", 3),
+        ("out-tent-3", "Tent", 4),
+    ]
+    assert where == {
+        "i1": "in-tent",
+        "i2": "in-tent-2",
+        "i3": None,
+        "o1": "in-tent",
+        "o2": "in-tent",
+        "o3": "in-tent-2",
+        "o4": "out-tent-3",
+        "o5": "out-shed",
+        "f1": "in-room",
+    }
+    # Each kind's order in a group is as it was, and no device counts as changed
+    assert order.index("o2") < order.index("o1")
+    assert len(changed) == 1 and str(changed[0]).startswith("2026-12-02")
+    assert "kind" not in columns

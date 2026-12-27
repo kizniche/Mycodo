@@ -1,33 +1,25 @@
 {% extends "base.html" %}
-{% block title %}{{ _(kind.plural) }} · Mycodo{% endblock %}
-{% block heading %}{{ _(kind.plural) }}{% endblock %}
+{% block title %}{{ _("Arrange") ~ " · " if arranging else "" }}{{ _(title) }} · Mycodo{% endblock %}
+{% block heading %}{% if arranging %}<a href="/{{ here }}">{{ _(title) }}</a> › {{ _("Arrange") }}{% else %}{{ _(title) }}{% endif %}{% endblock %}
 {% block content %}
 {% if not daemon_running %}
-<p class="error" role="alert">{% if kind.key == "output" %}{{ _("The daemon isn't running, so nothing can be switched. On the computer Mycodo runs on: sudo mycodo-admin service start") }}{% else %}{{ _("The daemon isn't running, so nothing is being measured. On the computer Mycodo runs on: sudo mycodo-admin service start") }}{% endif %}</p>
+<p class="error" role="alert">{% if not kind %}{{ _("The daemon isn't running, so nothing is being measured or switched. On the computer Mycodo runs on: sudo mycodo-admin service start") }}{% elif kind.key == "output" %}{{ _("The daemon isn't running, so nothing can be switched. On the computer Mycodo runs on: sudo mycodo-admin service start") }}{% else %}{{ _("The daemon isn't running, so nothing is being measured. On the computer Mycodo runs on: sudo mycodo-admin service start") }}{% endif %}</p>
 {% endif %}
-{% if may_edit %}
 <div class="bar">
-  <a class="button primary" href="/{{ kind.path }}/add">{{ _("Add") }}</a>
-  {% if any_rows %}<a class="button" href="/{{ kind.path }}/arrange">{{ _("Order and groups") }}</a>{% endif %}
+  {% if arranging %}
+  <a class="button primary" href="/{{ here }}">{{ _("Done") }}</a>
+  {% else %}
+  {% if may_edit %}
+  {% for one in shown %}<a class="button{% if loop.first %} primary{% endif %}" href="/{{ one.path }}/add">{{ _("Add") if kind else _("Add %(what)s", what=_(one.singular)) }}</a>{% endfor %}
+  {% if any_rows or groups %}<a class="button" href="/{{ here }}?arrange=1">{{ _("Arrange") }}</a>{% endif %}
+  {% endif %}
+  {% if any_rows %}
+  <form method="get" action="/{{ here }}" role="search" class="search">
+    <input type="search" name="q" value="{{ q }}" placeholder="{{ _('Search by name, module or group') }}" aria-label="{{ _('Search') }}" autocomplete="off" hx-get="/{{ here }}" hx-trigger="input changed delay:300ms" hx-target="#arrangement" hx-swap="outerHTML">
+    <noscript><button type="submit">{{ _("Search") }}</button></noscript>
+  </form>
+  {% endif %}
+  {% endif %}
 </div>
-{% endif %}
-{% if any_rows %}
-<div class="card flush" data-live>
-  <table class="list">
-    <thead><tr><th>{{ _("Name") }}</th><th>{{ _("State") }}</th><th>{% if kind.key == "output" %}{{ _("Channels") }}{% else %}{{ _("Newest values") }}{% endif %}</th><th></th></tr></thead>
-    {% for section in sections if section.group or section.rows %}
-    <tbody>
-      {% if section.group %}<tr class="group-row"><th colspan="4" scope="rowgroup">{{ section.group.name }}</th></tr>{% endif %}
-      {% for row in section.rows %}{% include "partials/device_row.html" %}{% endfor %}
-      {% if section.group and not section.rows %}<tr><td colspan="4" class="muted">{{ _("Nothing in this group.") }}</td></tr>{% endif %}
-    </tbody>
-    {% endfor %}
-  </table>
-</div>
-{% else %}
-<section class="card">
-  <p>{{ _("Nothing here yet.") }}</p>
-  {% if may_edit %}<p class="muted">{% if kind.key == "output" %}{{ _("Add one from the modules Mycodo has: it's set up on its own page and can be switched once it's activated.") }}{% else %}{{ _("Add one from the modules Mycodo has: it's set up on its own page and measures once it's activated.") }}{% endif %}</p>{% endif %}
-</section>
-{% endif %}
+{% include "partials/arrangement.html" %}
 {% endblock %}

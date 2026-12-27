@@ -38,6 +38,7 @@ from mycodo.services import (
     UserInfo,
     UserService,
 )
+from mycodo.services.devices import UNSET
 from mycodo.text import all_sound, json_bytes
 from mycodo.web.ages import age_of, is_old
 from mycodo.web.daemon import DaemonClient, DaemonDown, DaemonRefused
@@ -238,6 +239,9 @@ class DeviceIn(Taken):
     module: str = Field(description="The ID of a module, from /modules")
     name: str | None = Field(default=None, description="The module's name when left out")
     options: dict[str, Any] | None = Field(default=None, description="By option ID. The module's defaults for the rest")
+    group_id: str | None = Field(
+        default=None, description="The group to list it in, last of its kind. In none when left out"
+    )
 
 
 class DeviceChange(Taken):
@@ -251,8 +255,37 @@ class DeviceChange(Taken):
     options: dict[str, Any] | None = Field(
         default=None, description="All of the device's options. A password or key given as null keeps its saved value"
     )
-    group_id: str | None = Field(default=None, description="The group to list it under. null takes it out of its group")
-    position: int | None = Field(default=None, description="Its place among the devices of its group, 0 the first")
+
+
+class PlaceOut(BaseModel):
+    group_id: str | None = Field(description="null: in no group")
+    after: str | None = Field(description="The device of its kind that's before it there. null: it's the first")
+
+
+class DeviceMove(Taken):
+    group_id: str | None = Field(default=None, description="The group to list it in. null: in no group")
+    after: str | None = Field(
+        default=None,
+        description="The device of its kind to put it after, in that group. null: first. Left out: last. "
+        "After one that isn't there (any more), it's put last",
+    )
+
+
+class DeviceMoved(BaseModel):
+    """Where the device is now, and where it was: moving it there again undoes it."""
+
+    id: str
+    now: PlaceOut
+    before: PlaceOut
+
+
+class UsedByOut(BaseModel):
+    kind: str = Field(description="input, output, function, action, widget or method")
+    name: str
+    device_id: str | None = Field(description="The device it is, or the one an Action belongs to. null for the rest")
+    enabled: bool | None = Field(description="null for what isn't activated or deactivated")
+    what_for: str = Field(description="The option that names this device, or that the two are never on together")
+    target: str = Field(description="The channel or measurement it uses, by name. Empty for the device as a whole")
 
 
 class MeasurementChange(Taken):
@@ -265,19 +298,48 @@ class MeasurementChange(Taken):
 
 class GroupOut(BaseModel):
     id: str
-    kind: str
     name: str
-    position: int
+    position: int = Field(description="Its place among the groups, 0 the first")
 
 
 class GroupIn(Taken):
-    kind: Literal["input", "output"] = "input"
     name: str
+    after: str | None = Field(default=None, description="The group to put it after. null: first. Left out: last")
+    devices: list[str] = Field(
+        default_factory=list,
+        description="Devices to put in it, in this order. Only those in no group are: what deleting a group "
+        "answered makes it again, without what was put elsewhere since",
+    )
 
 
 class GroupChange(Taken):
     name: str | None = None
-    position: int | None = Field(default=None, description="Its place among the groups of its kind, 0 the first")
+    after: str | None = Field(
+        default=None,
+        description="The group to put it after. null: first. Left out: it stays where it is. After one "
+        "that isn't there (any more), it's put last",
+    )
+
+
+class GroupChanged(GroupOut):
+    """The group as it is now, with what it was: the same change with ``before`` undoes it."""
+
+    before: dict[str, str | None] = Field(description="name, and after: the group it came after (null: the first)")
+
+
+class GroupDeleted(BaseModel):
+    """What the group was. Adding a group with these makes it again."""
+
+    name: str
+    after: str | None
+    devices: list[str]
+
+
+class ArrangedOut(BaseModel):
+    group: GroupOut | None = Field(description="null: what's in no group, which is first")
+    inputs: list[str] = Field(description="The IDs of its Inputs, in their order")
+    outputs: list[str]
+    functions: list[str]
 
 
 class ValueOut(BaseModel):
@@ -347,10 +409,13 @@ def create_api(
     daemon: DaemonClient,
     store: Callable[[], MeasurementStore | None],
     version: str,
+    arranged: Callable[[], None] = lambda: None,
 ) -> FastAPI:
     """The API, to be mounted at /api/v1.
 
     :param store: gives where past values are read from, or None when InfluxDB isn't set up
+    :param arranged: called when what the lists show has changed: where a device or a group is, or which
+        there are. The open pages are told.
     """
     api = FastAPI(
         title="Mycodo API",
@@ -489,7 +554,7 @@ def create_api(
         return JSONResponse({"id": whole.id, "enabled": whole.enabled, "state": whole.state, "message": whole.message})
 
     def group_out(group: GroupInfo) -> GroupOut:
-        return GroupOut(id=group.id, kind=group.kind, name=group.name, position=group.position)
+        return GroupOut(id=group.id, name=group.name, position=group.position)
 
     # How Mycodo is doing, and what it has modules for
 
@@ -541,8 +606,10 @@ def create_api(
                 name=wanted.name,
                 options=wanted.options,
                 edit_code=user.may(Permission.EDIT_CODE),
+                group_id=wanted.group_id,
             )
         )
+        arranged()
         return await shown(device)
 
     @api.get("/devices/{device_id}", summary="One device", tags=["Devices"])
@@ -561,7 +628,7 @@ def create_api(
     async def change_device(request: Request, device_id: str, change: DeviceChange) -> DeviceOut | Response:
         sent = change.model_fields_set
         needed = []
-        if sent & {"name", "period", "start_offset", "log_level", "options", "group_id", "position"}:
+        if sent & {"name", "period", "start_offset", "log_level", "options"}:
             needed.append(Permission.EDIT_SETTINGS)
         if "enabled" in sent:
             needed.append(Permission.EDIT_CONTROLLERS)
@@ -578,17 +645,52 @@ def create_api(
             device = devices.get(device_id)
             if settings:
                 device = devices.update(device_id, edit_code=user.may(Permission.EDIT_CODE), **settings)
-            if "group_id" in sent:
-                device = devices.move(device_id, group_id=change.group_id, to=change.position)
-            elif change.position is not None:
-                device = devices.move(device_id, to=change.position)
             return device
 
         device = await run_in_threadpool(apply)
         if settings:
-            # Where a device is listed is nothing the daemon uses. The rest is.
             await daemon.reload(device.id)
         return await changed(user, device)
+
+    @api.post(
+        "/devices/{device_id}/move",
+        summary="Put a device after another of its kind, in a group or in none",
+        description="Changes where it's listed, on every page. Nothing about the device changes, and nothing "
+        "is started again.",
+        tags=["Devices"],
+    )
+    async def move_device(request: Request, device_id: str, to: DeviceMove) -> DeviceMoved:
+        await user_of(request, Permission.EDIT_SETTINGS)
+        after = to.after if "after" in to.model_fields_set else UNSET
+        moved = await run_in_threadpool(devices.move, device_id, to.group_id, after)
+        arranged()
+        return DeviceMoved(
+            id=moved.device.id,
+            now=PlaceOut(group_id=moved.now.group_id, after=moved.now.after),
+            before=PlaceOut(group_id=moved.before.group_id, after=moved.before.after),
+        )
+
+    @api.get(
+        "/devices/{device_id}/used_by",
+        summary="What uses a device",
+        description="Every device, Action, widget or method that names it in an option, deactivated ones too, "
+        "and Output channels that are never on together with one of its. Python code that reaches a device "
+        "without having it chosen, and programs that use this API, aren't in it.",
+        tags=["Devices"],
+    )
+    async def used_by(request: Request, device_id: str) -> list[UsedByOut]:
+        await user_of(request, Permission.VIEW_SETTINGS)
+        return [
+            UsedByOut(
+                kind=line.kind,
+                name=line.name,
+                device_id=line.page_id,
+                enabled=line.enabled,
+                what_for=line.what_for,
+                target=line.target,
+            )
+            for line in await run_in_threadpool(devices.used_by_lines, device_id)
+        ]
 
     @api.delete(
         "/devices/{device_id}",
@@ -603,6 +705,7 @@ def create_api(
         await user_of(request, Permission.EDIT_SETTINGS)
         await run_in_threadpool(devices.delete, device_id, clear_uses)
         await daemon.reload(device_id)
+        arranged()
         return Response(status_code=204)
 
     @api.post(
@@ -861,40 +964,67 @@ def create_api(
         await daemon.reload(device.id)
         return await shown(device)
 
-    # The groups of a list
+    # One arrangement for every kind of device
 
-    @api.get("/groups", summary="The named groups of a kind of device, in their order", tags=["Groups"])
-    async def list_groups(request: Request, kind: str = "input") -> list[GroupOut]:
+    @api.get(
+        "/arrangement",
+        summary="Everything as it's listed: what's in no group, then each group, with its devices by kind",
+        tags=["Groups"],
+    )
+    async def arrangement(request: Request) -> list[ArrangedOut]:
         await user_of(request, Permission.VIEW_SETTINGS)
-        return [group_out(group) for group in await run_in_threadpool(devices.groups, kind)]
+        return [
+            ArrangedOut(
+                group=group_out(part.group) if part.group is not None else None,
+                inputs=[device.id for device in part.devices["input"]],
+                outputs=[device.id for device in part.devices["output"]],
+                functions=[device.id for device in part.devices["function"]],
+            )
+            for part in await run_in_threadpool(devices.arrangement)
+        ]
 
-    @api.post("/groups", status_code=201, summary="Add a group, at the end", tags=["Groups"])
+    @api.get("/groups", summary="The groups, in their order", tags=["Groups"])
+    async def list_groups(request: Request) -> list[GroupOut]:
+        await user_of(request, Permission.VIEW_SETTINGS)
+        return [group_out(group) for group in await run_in_threadpool(devices.groups)]
+
+    @api.post("/groups", status_code=201, summary="Add a group", tags=["Groups"])
     async def add_group(request: Request, wanted: GroupIn) -> GroupOut:
         await user_of(request, Permission.EDIT_SETTINGS)
-        return group_out(await run_in_threadpool(devices.add_group, wanted.kind, wanted.name))
+        after = wanted.after if "after" in wanted.model_fields_set else UNSET
+        group = await run_in_threadpool(devices.add_group, wanted.name, after, wanted.devices)
+        arranged()
+        return group_out(group)
 
-    @api.patch("/groups/{group_id}", summary="Rename a group, or move it among the groups", tags=["Groups"])
-    async def change_group(request: Request, group_id: str, change: GroupChange) -> GroupOut:
+    @api.patch("/groups/{group_id}", summary="Rename a group, or put it after another", tags=["Groups"])
+    async def change_group(request: Request, group_id: str, change: GroupChange) -> GroupChanged:
         await user_of(request, Permission.EDIT_SETTINGS)
 
-        def apply() -> GroupInfo:
+        def apply() -> GroupChanged:
             group = devices.group(group_id)
+            before: dict[str, str | None] = {}
             if change.name is not None:
-                group = devices.rename_group(group_id, change.name)
-            if change.position is not None:
-                devices.move_group(group_id, change.position - group.position)
-                group = devices.group(group_id)
-            return group
+                before["name"] = devices.rename_group(group_id, change.name).name
+            if "after" in change.model_fields_set:
+                before["after"] = devices.move_group(group_id, change.after).after
+            group = devices.group(group_id)
+            return GroupChanged(id=group.id, name=group.name, position=group.position, before=before)
 
-        return group_out(await run_in_threadpool(apply))
+        changed_group = await run_in_threadpool(apply)
+        arranged()
+        return changed_group
 
     @api.delete(
-        "/groups/{group_id}", status_code=204, summary="Delete a group. Its devices stay, in no group", tags=["Groups"]
+        "/groups/{group_id}",
+        summary="Delete a group. Its devices stay, in no group",
+        description="No device is deleted with it. The answer has what it was, to make it again.",
+        tags=["Groups"],
     )
-    async def delete_group(request: Request, group_id: str) -> Response:
+    async def delete_group(request: Request, group_id: str) -> GroupDeleted:
         await user_of(request, Permission.EDIT_SETTINGS)
-        await run_in_threadpool(devices.delete_group, group_id)
-        return Response(status_code=204)
+        gone = await run_in_threadpool(devices.delete_group, group_id)
+        arranged()
+        return GroupDeleted(name=gone.name, after=gone.after, devices=list(gone.devices))
 
     return api
 

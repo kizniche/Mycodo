@@ -2,14 +2,12 @@
 <div class="grid">
   {% for module in modules %}
   {% set declared = module.declaration %}
-  <form class="card module" method="post" action="/{{ kind.path }}/add">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <input type="hidden" name="module" value="{{ module.id }}">
+  <div class="card module">
     <h2>{{ module.name }}</h2>
     <p class="muted small">{{ declared.get("manufacturer", "") }}{% for interface in declared.get("interfaces", []) if interface != "none" %} <span class="tag">{{ interface|upper }}</span>{% endfor %}{% if module.source != "builtin" %} <span class="tag">{{ _("added by you") if module.source == "custom" else _("from a package") }}</span>{% endif %}</p>
     <p>{{ declared.get("description", "") }}</p>
-    <button type="submit" class="primary">{{ _("Add") }}</button>
-  </form>
+    <button type="submit" class="primary" name="module" value="{{ module.id }}" aria-label="{{ _('Add %(name)s', name=module.name) }}">{{ _("Add") }}</button>
+  </div>
   {% endfor %}
 </div>
 {% else %}

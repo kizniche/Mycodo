@@ -1,0 +1,131 @@
+{# The one arrangement, as the overview or a kind's list shows it: what's in no group, then each group, with
+   the kinds of device the page shows. While arranging, with what moves them in place of how they're doing. #}
+{% macro handle(what) %}<span class="handle" data-sort-handle title="{{ _('Drag to move %(what)s', what=what) }}" aria-hidden="true">⠿</span>{% endmacro %}
+{% macro mover(action, key, up, down, what, group=none) %}
+<form method="post" action="{{ action }}" class="mover" data-arranges>
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="back" value="{{ here }}">
+  {% if group is not none %}<input type="hidden" name="group" value="{{ group }}">{% endif %}
+  <button type="submit" name="after" value="{{ up or '' }}" data-focus="up-{{ key }}" title="{{ _('Move %(what)s up', what=what) }}" aria-label="{{ _('Move %(what)s up', what=what) }}"{% if up is none %} disabled{% endif %}>↑</button>
+  <button type="submit" name="after" value="{{ down or '' }}" data-focus="down-{{ key }}" title="{{ _('Move %(what)s down', what=what) }}" aria-label="{{ _('Move %(what)s down', what=what) }}"{% if down is none %} disabled{% endif %}>↓</button>
+</form>
+{% endmacro %}
+<div id="arrangement" data-arrangement="{{ here }}"{% if arranging %} data-live data-arranging{% else %} data-live hx-get="/{{ here }}{% if q %}?q={{ q|urlencode }}{% endif %}" hx-trigger="refresh" hx-swap="outerHTML"{% endif %}{% if q %} data-searched{% endif %}>
+<p class="elsewhere-note note" role="status">{{ _("The arrangement was changed on another page.") }} <a href="/{{ here }}{% if arranging %}?arrange=1{% endif %}">{{ _("Show it as it is now") }}</a></p>
+{% if problem %}<p class="error" role="alert">{{ problem }}</p>{% endif %}
+{% if note %}
+<form class="note bar undo" method="post" action="{{ note.action }}" role="status" data-arranges>
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="back" value="{{ here }}">
+  {% for name, value in note.fields %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+  <span>
+    {%- if note.kind == "moved" and note.same %}{{ _("%(name)s was moved.", name=note.name) }}
+    {%- elif note.kind == "moved" and note.group %}{{ _("%(name)s is now in %(group)s, on every page.", name=note.name, group=note.group) }}
+    {%- elif note.kind == "moved" %}{{ _("%(name)s is now in no group, on every page.", name=note.name) }}
+    {%- elif note.kind == "group_moved" %}{{ _("The group %(name)s was moved.", name=note.name) }}
+    {%- elif note.kind == "renamed" %}{{ _("The group %(was)s is called %(name)s now.", was=note.was, name=note.name) }}
+    {%- elif note.kind == "added" %}{{ _("The group %(name)s was added.", name=note.name) }}
+    {%- elif note.kind == "deleted" %}{{ _("The group %(name)s was deleted. What was in it is in no group now.", name=note.name) }}
+    {%- endif -%}
+  </span>
+  <button type="submit" data-focus="undo">{{ _("Undo") }}</button>
+</form>
+{% endif %}
+{% if arranging %}
+<p class="muted">{{ _("Drag by the handle, use the arrows, or choose a group. Every page shows this one arrangement: the overview all of it, and a kind's list its part. A device keeps its place among those of its kind. Nothing here changes what a device does.") }}</p>
+<form class="bar" method="post" action="/devices/groups/new" data-arranges>
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="back" value="{{ here }}">
+  <input name="name" maxlength="100" required placeholder="{{ _('Name of a new group') }}" aria-label="{{ _('Name of a new group') }}" autocomplete="off">
+  <button type="submit" data-focus="new-group">{{ _("Add group") }}</button>
+</form>
+<div data-sort-list="group">
+{% for part in parts %}
+{% set group = part.group %}
+<section class="card flush" id="at-{{ group.id if group else 'none' }}" data-sort-holder{% if group %} data-sort-item="group" data-id="{{ group.id }}" data-move="/devices/groups/{{ group.id }}/move"{% endif %}>
+  <div class="group-head">
+    {% if group %}
+    {{ handle(group.name) }}
+    <form method="post" action="/devices/groups/{{ group.id }}/rename" class="rename" data-arranges>
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="back" value="{{ here }}">
+      <input name="name" value="{{ group.name }}" maxlength="100" required aria-label="{{ _('Name of the group') }}" autocomplete="off">
+      <button type="submit" data-focus="rename-{{ group.id }}">{{ _("Rename") }}</button>
+    </form>
+    {{ mover("/devices/groups/" ~ group.id ~ "/move", group.id, part.up, part.down, group.name) }}
+    <form method="post" action="/devices/groups/{{ group.id }}/delete" data-arranges>
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="back" value="{{ here }}">
+      <button type="submit" title="{{ _('What is in it stays, in no group') }}">{{ _("Delete group") }}</button>
+    </form>
+    {% else %}
+    <h2>{{ _("Ungrouped") }}</h2>
+    {% endif %}
+  </div>
+  {% for section in part.sections %}
+  {% if not kind %}<h3 class="kind-head">{{ _(section.kind.plural) }}</h3>{% endif %}
+  <table class="list">
+    <tbody data-sort-list="device-{{ section.kind.key }}" data-group="{{ group.id if group else '' }}">
+      {% for row in section.rows %}
+      {% set device = row.device %}
+      <tr id="at-{{ device.id }}" data-sort-item="device-{{ section.kind.key }}" data-id="{{ device.id }}" data-move="/devices/{{ device.id }}/move">
+        <td class="handle-cell">{{ handle(device.name) }}</td>
+        <td>
+          <a href="/{{ section.kind.path }}/{{ device.id }}">{{ device.name }}</a>
+          <div class="muted small">{{ row.module.name if row.module else device.module }}</div>
+        </td>
+        <td class="actions">
+          {{ mover("/devices/" ~ device.id ~ "/move", device.id, section.ways[device.id][0], section.ways[device.id][1], device.name, group.id if group else "") }}
+          {% if groups %}
+          <form method="post" action="/devices/{{ device.id }}/move" class="mover" data-arranges>
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="back" value="{{ here }}">
+            <select name="group" data-submit-on-change data-focus="group-{{ device.id }}" aria-label="{{ _('Group of %(name)s', name=device.name) }}">
+              <option value=""{% if not group %} selected{% endif %}>{{ _("Ungrouped") }}</option>
+              {% for one in groups %}<option value="{{ one.id }}"{% if group and group.id == one.id %} selected{% endif %}>{{ one.name }}</option>{% endfor %}
+            </select>
+            <noscript><button type="submit">{{ _("Move") }}</button></noscript>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+      <tr class="empty"><td colspan="3" class="muted">{{ _("No %(what)s here.", what=_(section.kind.plural)) }}</td></tr>
+    </tbody>
+  </table>
+  {% endfor %}
+</section>
+{% endfor %}
+</div>
+{% elif parts %}
+{% for part in parts %}
+{% set group = part.group %}
+<details class="card flush group" data-fold="{{ group.id if group else 'none' }}"{% if part.open %} open{% endif %}>
+  <summary>
+    <span class="group-name">{{ group.name if group else _("Ungrouped") }}</span>
+    <span class="muted small">{{ ngettext("%(num)d device", "%(num)d devices", part.devices) }}</span>
+    {% if part.errors %}<span class="tag error">{{ ngettext("%(num)d error", "%(num)d errors", part.errors) }}</span>{% endif %}
+  </summary>
+  {% for section in part.sections if section.rows %}
+  {% set kind = section.kind %}
+  {% if shown|length > 1 %}<h3 class="kind-head"><a href="/{{ kind.path }}">{{ _(kind.plural) }}</a></h3>{% endif %}
+  <table class="list">
+    <thead><tr><th>{{ _("Name") }}</th><th>{{ _("State") }}</th><th>{% if kind.key == "output" %}{{ _("Channels") }}{% else %}{{ _("Newest values") }}{% endif %}</th><th></th></tr></thead>
+    <tbody>{% for row in section.rows %}{% include "partials/device_row.html" %}{% endfor %}</tbody>
+  </table>
+  {% endfor %}
+  {% if not part.devices %}<p class="muted pad">{{ _("Nothing in this group.") }}</p>{% endif %}
+  {% if may_edit and group and not q %}
+  <p class="pad small">{% for one in shown %}<a href="/{{ one.path }}/add?group={{ group.id }}">{{ _("Add here") if shown|length == 1 else _("Add %(what)s here", what=_(one.singular)) }}</a>{% if not loop.last %} · {% endif %}{% endfor %}</p>
+  {% endif %}
+</details>
+{% endfor %}
+{% elif q %}
+<section class="card"><p class="muted">{{ _("Nothing matches that.") }}</p></section>
+{% else %}
+<section class="card">
+  <p>{{ _("Nothing here yet.") }}</p>
+  {% if may_edit %}<p class="muted">{% if not kind %}{{ _("Add an Input or an Output from the modules Mycodo has: it's set up on its own page and works once it's activated.") }}{% elif kind.key == "output" %}{{ _("Add one from the modules Mycodo has: it's set up on its own page and can be switched once it's activated.") }}{% else %}{{ _("Add one from the modules Mycodo has: it's set up on its own page and measures once it's activated.") }}{% endif %}</p>{% endif %}
+</section>
+{% endif %}
+</div>

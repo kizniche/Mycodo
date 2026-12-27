@@ -141,13 +141,19 @@ class Sharing:
             settings = channel.settings or {}
             label = channel_label(device.name, len(device.channels), channel.name, channel.number)
             share = self._shares.get(channel.id)
+            order = tuple(str(one) for one in settings.get("order") or ())
             if share is None:
                 share = self._shares[channel.id] = _Share(channel.id, device.id, label, channel.type)
                 share.demand.default = _want(settings.get("default", OFF))
+                share.demand.order = order
             else:
                 share.label = label
                 # Saving a setting switches nothing
                 share.demand.set_default(_want(settings.get("default", OFF)), _now())
+                if order != share.demand.order:
+                    # Except which Function decides: that's what the order is for, so the channel follows
+                    share.demand.order = order
+                    self._look_at(share)
             after = settings.get("after_max_on")
             share.demand.rest = float(after) if isinstance(after, int | float) else None
         for share in [one for one in self._shares.values() if one.device_id == device.id]:

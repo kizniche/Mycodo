@@ -110,6 +110,47 @@
 </form>
 {% endif %}
 
+<details class="card used-by" id="used-by"{% if request.query_params.get("saved") == "order" %} open{% endif %}>
+  <summary><h2>{{ _("Used by") }} <span class="muted">({{ used|length }})</span></h2></summary>
+  {% if used %}
+  <table class="list">
+    <thead><tr><th>{{ _("What") }}</th><th>{{ _("What for") }}</th><th>{{ _("State") }}</th></tr></thead>
+    <tbody>
+      {% for line in used %}
+      <tr>
+        <td>
+          {% if line.page_kind in pages %}<a href="/{{ pages[line.page_kind] }}/{{ line.page_id }}">{{ line.name }}</a>{% else %}{{ line.name }}{% endif %}
+          <div class="muted small">{{ {"input": _("Input"), "output": _("Output"), "function": _("Function"), "action": _("Action"), "widget": _("Dashboard widget"), "method": _("Method")}.get(line.kind, line.kind) }}</div>
+        </td>
+        <td>{{ _("Never on together with it") if line.interlock else line.what_for }}{% if line.target %} <span class="muted">· {{ line.target }}</span>{% endif %}</td>
+        <td>{% if line.enabled is none %}{% elif line.enabled %}<span class="tag running">{{ _("Activated") }}</span>{% else %}<span class="tag inactive">{{ _("Deactivated") }}</span>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">{{ _("Nothing has it chosen in an option.") }}</p>
+  {% endif %}
+  {% for order in orders %}
+  <form method="post" action="{{ here }}/channels/{{ order.channel.id }}/order" class="order">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <h3>{{ _("Which Function decides for %(channel)s", channel=order.label) if device.channels|length > 1 else _("Which Function decides") }}</h3>
+    <p class="muted small">{{ _("Give a number to the ones that decide alone: 1 decides, on and off, while it works. The next takes over when that one fails, is paused or deactivated, or can't know yet. The ones without a number count together after them: on while any of them asks.") }}</p>
+    <fieldset{% if not may_edit %} disabled{% endif %}>
+      {% for function_id, name, rank in order.functions %}
+      <label class="rank"><input type="hidden" name="function" value="{{ function_id }}">
+        <select name="rank.{{ function_id }}" aria-label="{{ _('Place of %(name)s', name=name) }}">
+          <option value=""{% if not rank %} selected{% endif %}>–</option>
+          {% for number in range(1, order.functions|length + 1) %}<option value="{{ number }}"{% if rank == number %} selected{% endif %}>{{ number }}</option>{% endfor %}
+        </select> {{ name }}</label>
+      {% endfor %}
+      {% if may_edit %}<div class="bar"><button type="submit">{{ _("Save the order") }}</button></div>{% endif %}
+    </fieldset>
+  </form>
+  {% endfor %}
+  <p class="muted small">{{ _("Listed is what has this chosen in one of its options. Python code that reaches a device without having it chosen, and programs that use the API, aren't.") }}</p>
+</details>
+
 {% if may_logs %}
 <section class="card" data-live>
   <h2>{{ _("Log") }}</h2>

@@ -595,7 +595,8 @@ async def test_a_time_it_asks_to_be_run_at(daemon, devices, steered):
     steered.does["PID"] = does
     function(devices, period=60)
     await daemon.start()
-    await eventually(lambda: len(steered.runs) == 2)
+    # On a busy machine the third run may have happened by the time this looks
+    await eventually(lambda: len(steered.runs) >= 2)
     await eventually(lambda: len(steered.runs) == 3)
     assert datetime.now(UTC) >= then and len(said) == 12
     # It counts for the next run only

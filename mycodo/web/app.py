@@ -71,6 +71,7 @@ SECURITY_HEADERS = {
 
 # The side menu. Each page says which permission it needs; None means every user who's logged in.
 MENU: list[dict[str, Any]] = [
+    {"id": "devices", "label": "Overview", "href": "/devices", "icon": "groups", "needs": Permission.VIEW_SETTINGS},
     {"id": "inputs", "label": "Inputs", "href": "/inputs", "icon": "chip", "needs": Permission.VIEW_SETTINGS},
     {"id": "outputs", "label": "Outputs", "href": "/outputs", "icon": "switch", "needs": Permission.VIEW_SETTINGS},
     {"id": "system", "label": "System", "href": "/system", "icon": "gauge", "needs": Permission.VIEW_SETTINGS},
@@ -448,7 +449,7 @@ def create_app(
     )
     device_pages.add_pages(app, site)
     # The API is an application of its own: its description lists its addresses and none of the pages'
-    api = create_api(users, devices, registry, daemon, past_values, __version__)
+    api = create_api(users, devices, registry, daemon, past_values, __version__, site.told.tell)
     account_pages.add_pages(
         app, site, users, lambda request: request.cookies.get(LOGIN_COOKIE), _browser_cookie, api.openapi
     )

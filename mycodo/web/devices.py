@@ -1,7 +1,8 @@
-"""The pages for devices: the list, adding one from a module, and a device's own page.
+"""The pages for devices: the lists, adding one from a module, and a device's own page.
 
-Inputs for now. Outputs and Functions are devices too, and get these same pages when the
-daemon runs them: a kind of device is one entry in KINDS.
+A kind of device that has pages is one entry in KINDS. All kinds share one arrangement, in named
+groups: the overview (/devices) shows all of it, and a kind's list is the same with the other kinds
+left out. It's arranged from any of them, and every open page follows.
 
 What a device is set to comes from the service layer. How it's doing, its newest values and
 its log lines come from the daemon, and a page keeps those up to date by asking for the part
@@ -18,6 +19,7 @@ from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
+from urllib.parse import urlencode
 
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response, StreamingResponse
@@ -35,9 +37,10 @@ from mycodo.services import (
     InUse,
     LoginInfo,
     MeasurementInfo,
+    NotFound,
     ServiceError,
 )
-from mycodo.services.devices import ChannelInfo, channel_label
+from mycodo.services.devices import UNSET, ChannelInfo, GroupDeleted, UsedBy, _Unset, channel_label
 from mycodo.units import UnitError, Units
 from mycodo.web import forms
 from mycodo.web.ages import age_of, is_old
@@ -63,6 +66,34 @@ class Kind:
 
 
 KINDS = (Kind("input", "inputs", "Inputs", "Input"), Kind("output", "outputs", "Outputs", "Output"))
+# The address of the page that shows all kinds
+OVERVIEW = "devices"
+
+
+class Told:
+    """The open pages, which are told when the arrangement changed: by a line on each one's stream of events.
+
+    The web server is one process, and every change to the arrangement goes through it, the API's too. So
+    it says so itself, and the daemon, which uses none of it, isn't asked to pass it on.
+    """
+
+    def __init__(self) -> None:
+        self._streams: set[asyncio.Queue[dict[str, Any] | None]] = set()
+
+    def add(self, stream: "asyncio.Queue[dict[str, Any] | None]") -> None:
+        self._streams.add(stream)
+
+    def remove(self, stream: "asyncio.Queue[dict[str, Any] | None]") -> None:
+        self._streams.discard(stream)
+
+    def tell(self, sender: str = "") -> None:
+        """
+        :param sender: what the page that made the change calls itself, so that it knows its own
+        """
+        for stream in self._streams:
+            if stream.full():
+                stream.get_nowait()
+            stream.put_nowait({"type": "arranged", "from": sender[:40]})
 
 
 @dataclass(frozen=True)
@@ -76,6 +107,7 @@ class Site:
     daemon: DaemonClient
     devices: DeviceService
     registry: Registry
+    told: Told = field(default_factory=Told)
 
 
 @dataclass
@@ -131,17 +163,178 @@ class ChannelView:
 
 @dataclass
 class Section:
-    """A part of a list: the devices of a group, or the ones in none (``group`` None)."""
+    """The devices of one kind in a group, as a page shows them."""
+
+    kind: Kind
+    rows: list[Row]
+    # While arranging, for each device: the one it comes after when it's moved up, and when it's moved
+    # down. "" is first, None is that it can't be.
+    ways: dict[str, tuple[str | None, str | None]]
+
+
+@dataclass
+class Part:
+    """A group as a page shows it (``group`` None: what's in no group), with the kinds the page shows."""
 
     group: GroupInfo | None
-    rows: list[Any]
+    sections: list[Section]
+    devices: int
+    errors: int
+    # Shown open at first, where the browser doesn't remember otherwise
+    open: bool
+    up: str | None = None
+    down: str | None = None
 
 
-def sections(groups: list[GroupInfo], items: list[Any], group_of: Callable[[Any], str | None]) -> list[Section]:
-    """A list in its parts: what's in no group first, then each group in its place, each in its own order."""
-    found = [Section(None, [item for item in items if group_of(item) is None])]
-    found += [Section(group, [item for item in items if group_of(item) == group.id]) for group in groups]
+def ways(ids: Sequence[str]) -> dict[str, tuple[str | None, str | None]]:
+    """For each of a list: what it comes after when it's moved up one place, and down one. Said as "after
+    that one" and not as a place, so two who arrange at once don't undo each other."""
+    found = {}
+    for at, one in enumerate(ids):
+        up = None if at == 0 else "" if at == 1 else ids[at - 2]
+        found[one] = (up, ids[at + 1] if at + 1 < len(ids) else None)
     return found
+
+
+async def arrangement_page(
+    site: Site,
+    rows: Callable[[list[DeviceInfo]], Any],
+    request: Request,
+    login: LoginInfo,
+    here: str,
+    status: int = 200,
+    problem: str = "",
+    note: Mapping[str, Any] | None = None,
+    arranging: bool | None = None,
+) -> Response:
+    """The overview, or a kind's list: the one arrangement, with the kinds the page shows.
+
+    :param here: the page's address, without the slash: "devices" for the overview, or a kind's
+    :param arranging: with what moves things, in place of what shows how they're doing. None: as the
+        address says
+    """
+    shown = [kind for kind in KINDS if here in (OVERVIEW, kind.path)]
+    user, asked = login.user, request.query_params
+    may_edit = user.may(Permission.EDIT_SETTINGS)
+    if arranging is None:
+        arranging = "arrange" in asked
+    arranging = arranging and may_edit
+    words = [] if arranging else asked.get("q", "").casefold().split()
+    arranged = await run_in_threadpool(site.devices.arrangement, [kind.key for kind in shown])
+    listed = [device for part in arranged for kind in shown for device in part.devices[kind.key]]
+    by_id = {row.device.id: row for row in await rows(listed)}
+    if note is None and arranging:
+        note = await run_in_threadpool(_note, site.devices, asked)
+    named = [part.group.id for part in arranged if part.group is not None]
+    group_ways = ways(named)
+    parts = []
+    for part in arranged:
+        group, found = part.group, []
+        whole = bool(words) and group is not None and all(word in group.name.casefold() for word in words)
+        for kind in shown:
+            its = [by_id[device.id] for device in part.devices[kind.key]]
+            if words and not whole:
+                its = [row for row in its if _row_matches(row, words)]
+            found.append(Section(kind, its, ways([row.device.id for row in its]) if arranging else {}))
+        count = sum(len(section.rows) for section in found)
+        if not count and not arranging and (group is None or words):
+            # What's in no group is only there when something is in it. A search shows what matches.
+            continue
+        errors = sum(row.state == "error" for section in found for row in section.rows)
+        opened = arranging or bool(words) or group is None or here != OVERVIEW
+        up, down = group_ways[group.id] if group is not None and arranging else (None, None)
+        parts.append(Part(group, found, count, errors, opened, up, down))
+    more = {
+        "active": here,
+        "here": here,
+        "title": "Overview" if here == OVERVIEW else shown[0].plural,
+        "shown": shown,
+        "kind": shown[0] if here != OVERVIEW else None,
+        "parts": parts,
+        "groups": [part.group for part in arranged if part.group is not None],
+        "any_rows": bool(listed),
+        "arranging": arranging,
+        "q": " ".join(words),
+        "problem": problem,
+        "note": note,
+        "daemon_running": await site.daemon.status() is not None,
+        "may_edit": may_edit,
+        "may_run": user.may(Permission.EDIT_CONTROLLERS),
+    }
+    template = "partials/arrangement.html" if request.headers.get("HX-Request") else "devices.html"
+    return site.page(request, template, login, status=status, **more)
+
+
+@dataclass
+class Order:
+    """The Functions that use one channel of an Output, for putting them in an order: each with its place
+    in it (0: not in it, so it counts together with the others that aren't)."""
+
+    channel: ChannelInfo
+    label: str
+    functions: list[tuple[str, str, int]]
+
+
+def _orders(device: DeviceInfo, used: Sequence[UsedBy]) -> list[Order]:
+    """For each channel that more than one Function uses: those Functions, the ones in its order first."""
+    found = []
+    for channel in device.channels if device.kind == "output" else ():
+        names: dict[str, str] = {}
+        for line in used:
+            # One that uses the Output as a whole may switch any of its channels
+            whole = line.channel_id is None and not line.target and not line.interlock
+            if line.function_id and line.page_kind == "function" and (line.channel_id == channel.id or whole):
+                names.setdefault(line.function_id, line.function_name)
+        if len(names) < 2:
+            continue
+        order = [one for one in (channel.settings or {}).get("order") or () if one in names]
+        ranked = [(one, names[one], at + 1) for at, one in enumerate(order)]
+        ranked += [(one, name, 0) for one, name in names.items() if one not in order]
+        found.append(Order(channel, channel.name or f"Channel {channel.number}", ranked))
+    return found
+
+
+def _row_matches(row: Row, words: Sequence[str]) -> bool:
+    text = f"{row.device.name} {row.module.name if row.module else row.device.module}".casefold()
+    return all(word in text for word in words)
+
+
+def _note(devices: DeviceService, asked: Mapping[str, str]) -> dict[str, Any] | None:
+    """What was just done to the arrangement, from the address the page was sent to after it, with what
+    undoes it: another change of the same kind, with what it was before. Nothing is kept for it."""
+    try:
+        if "moved" in asked:
+            device = devices.get(asked["moved"])
+            group = devices.group(device.group_id).name if device.group_id else None
+            was = [("group", asked.get("from_group", "")), ("after", asked.get("from_after", ""))]
+            same = asked.get("from_group", "") == (device.group_id or "")
+            return {
+                "kind": "moved",
+                "name": device.name,
+                "group": group,
+                "same": same,
+                "action": f"/devices/{device.id}/move",
+                "fields": was,
+            }
+        for kind, action in (("group_moved", "move"), ("renamed", "rename"), ("added", "delete")):
+            if kind in asked:
+                group_info = devices.group(asked[kind])
+                fields = {
+                    "group_moved": [("after", asked.get("from_after", ""))],
+                    "renamed": [("name", asked.get("from_name", ""))],
+                    "added": [],
+                }[kind]
+                return {
+                    "kind": kind,
+                    "name": group_info.name,
+                    "was": asked.get("from_name", ""),
+                    "action": f"/devices/groups/{group_info.id}/{action}",
+                    "fields": fields,
+                }
+    except ServiceError:
+        # Deleted since
+        return None
+    return None
 
 
 def number(value: float) -> str:
@@ -194,8 +387,11 @@ def shown_values(
 
 
 def add_pages(app: FastAPI, site: Site) -> None:
+    rows = None
     for kind in KINDS:
-        _kind_pages(app, site, kind)
+        rows = _kind_pages(app, site, kind)
+    assert rows is not None
+    _arrangement_pages(app, site, rows)
 
     @app.get("/live/events")
     async def events(request: Request) -> Response:
@@ -216,12 +412,16 @@ def add_pages(app: FastAPI, site: Site) -> None:
 
         # nginx passes each line on as it comes, and doesn't keep it for a fuller packet
         headers = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
-        stream = _relay(site.daemon, request, still_allowed)
+        stream = _relay(site.daemon, request, still_allowed, site.told)
         return StreamingResponse(stream, media_type="text/event-stream", headers=headers)
 
 
-async def _relay(daemon: DaemonClient, request: Request, still_allowed: Callable[[], bool]) -> AsyncIterator[str]:
+async def _relay(
+    daemon: DaemonClient, request: Request, still_allowed: Callable[[], bool], told: Told
+) -> AsyncIterator[str]:
     queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue(maxsize=200)
+    # What the web server itself has to say goes the same way
+    told.add(queue)
 
     async def read() -> None:
         with contextlib.suppress(DaemonDown):
@@ -256,13 +456,100 @@ async def _relay(daemon: DaemonClient, request: Request, still_allowed: Callable
                 return
             if event.get("type") in ("status", "measurements", "log", "channel") and event.get("device"):
                 yield f"event: {event['type']}\ndata: {json.dumps({'device': event['device']})}\n\n"
+            elif event.get("type") == "arranged":
+                yield f"event: arranged\ndata: {json.dumps({'from': event.get('from', '')})}\n\n"
     finally:
+        told.remove(queue)
         reader.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await reader
 
 
-def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
+def _arrangement_pages(app: FastAPI, site: Site, rows: Callable[[list[DeviceInfo]], Any]) -> None:
+    """The overview, and what changes the arrangement: from the overview and from each kind's list alike."""
+    devices = site.devices
+    pages = {OVERVIEW, *(kind.path for kind in KINDS)}
+
+    @app.get(f"/{OVERVIEW}", response_class=HTMLResponse)
+    async def overview(request: Request) -> Response:
+        login = await run_in_threadpool(site.logged_in, request, Permission.VIEW_SETTINGS)
+        return await arrangement_page(site, rows, request, login, OVERVIEW)
+
+    async def change(request: Request, do: Callable[[FormData], Mapping[str, str] | GroupDeleted]) -> Response:
+        """One change to the arrangement, then the page it was made on again, which says what was done and
+        has what undoes it. What can't be done is said on it. Every other open page is told."""
+        login = await run_in_threadpool(site.logged_in, request, Permission.EDIT_SETTINGS)
+        form = await request.form()
+        site.checked(request, login, _text(form, "csrf"))
+        here = _text(form, "back")
+        here = here if here in pages else OVERVIEW
+        try:
+            done = await run_in_threadpool(do, form)
+        except ServiceError as error:
+            status = 404 if isinstance(error, NotFound) else 400
+            return await arrangement_page(site, rows, request, login, here, status, str(error), arranging=True)
+        site.told.tell(_text(form, "from"))
+        if isinstance(done, GroupDeleted):
+            # With every device it had, which is more than an address should carry
+            note = {
+                "kind": "deleted",
+                "name": done.name,
+                "count": len(done.devices),
+                "action": "/devices/groups/restore",
+                "fields": [("name", done.name), ("after", done.after or "")]
+                + [("device", one) for one in done.devices],
+            }
+            return await arrangement_page(site, rows, request, login, here, note=note, arranging=True)
+        # To what was changed, so that someone without a mouse goes on from there
+        at = done.get("moved") or done.get("group_moved") or done.get("renamed") or done.get("added") or ""
+        return RedirectResponse(f"/{here}?{urlencode({'arrange': '1', **done})}#at-{at}", 303)
+
+    def after_of(form: FormData) -> str | None | _Unset:
+        """The one to put it after. Empty: first. Not sent at all: last."""
+        return (_text(form, "after") or None) if "after" in form else UNSET
+
+    @app.post("/devices/groups/new")
+    async def add_group(request: Request) -> Response:
+        return await change(request, lambda form: {"added": devices.add_group(_text(form, "name")).id})
+
+    @app.post("/devices/groups/restore")
+    async def restore_group(request: Request) -> Response:
+        def restore(form: FormData) -> Mapping[str, str]:
+            had = [one for one in form.getlist("device") if isinstance(one, str)]
+            return {"added": devices.add_group(_text(form, "name"), after_of(form), had).id}
+
+        return await change(request, restore)
+
+    @app.post("/devices/groups/{group_id}/rename")
+    async def rename_group(request: Request, group_id: str) -> Response:
+        def rename(form: FormData) -> Mapping[str, str]:
+            return {"renamed": group_id, "from_name": devices.rename_group(group_id, _text(form, "name")).name}
+
+        return await change(request, rename)
+
+    @app.post("/devices/groups/{group_id}/move")
+    async def move_group(request: Request, group_id: str) -> Response:
+        def move(form: FormData) -> Mapping[str, str]:
+            return {"group_moved": group_id, "from_after": devices.move_group(group_id, after_of(form)).after or ""}
+
+        return await change(request, move)
+
+    @app.post("/devices/groups/{group_id}/delete")
+    async def delete_group(request: Request, group_id: str) -> Response:
+        return await change(request, lambda form: devices.delete_group(group_id))
+
+    @app.post("/devices/{device_id}/move")
+    async def move_device(request: Request, device_id: str) -> Response:
+        def move(form: FormData) -> Mapping[str, str]:
+            # No group is a choice too: out of every group
+            moved = devices.move(device_id, _text(form, "group") or None, after_of(form))
+            was = moved.before
+            return {"moved": device_id, "from_group": was.group_id or "", "from_after": was.after or ""}
+
+        return await change(request, move)
+
+
+def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceInfo]], Any]:
     devices, daemon, registry = site.devices, site.daemon, site.registry
     base = f"/{kind.path}"
 
@@ -312,7 +599,7 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
         device: DeviceInfo, live: Mapping[str, Mapping[str, Any]] | None = None
     ) -> list[ChannelView]:
         """An Output's channels with what the daemon says each is at. Nothing for another kind."""
-        if kind.key != "output":
+        if device.kind != "output":
             return []
         if live is None:
             live = await daemon.channels() if device.enabled else {}
@@ -320,7 +607,7 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
 
     async def rows(listed: list[DeviceInfo]) -> list[Row]:
         states = await daemon.devices()
-        live = await daemon.channels() if kind.key == "output" else {}
+        live = await daemon.channels() if any(device.kind == "output" for device in listed) else {}
         wanted = [one.id for device in listed if device.enabled for one in device.measurements]
         latest = await daemon.latest(wanted)
         found = []
@@ -357,100 +644,52 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
             "may_run": user.may(Permission.EDIT_CONTROLLERS),
         } | more
 
-    # The list
+    # The list: the one arrangement, with the other kinds left out
 
     @app.get(base, response_class=HTMLResponse)
     async def device_list(request: Request) -> Response:
         login = await run_in_threadpool(may_see, request)
-        listed = await run_in_threadpool(devices.all, kind.key)
-        groups = await run_in_threadpool(devices.groups, kind.key)
-        running = await daemon.status() is not None
-        found = sections(groups, await rows(listed), lambda row: row.device.group_id)
-        more = context(login, sections=found, any_rows=bool(listed), daemon_running=running)
-        return site.page(request, "devices.html", login, **more)
+        return await arrangement_page(site, rows, request, login, kind.path)
 
-    # Putting the list in order, and in named groups
-
-    async def arrange_page(request: Request, login: LoginInfo, status: int = 200, problem: str = "") -> Response:
-        listed = await run_in_threadpool(devices.all, kind.key)
-        groups = await run_in_threadpool(devices.groups, kind.key)
-        found = sections(groups, listed, lambda device: device.group_id)
-        more = context(login, sections=found, groups=groups, problem=problem)
-        return site.page(request, "devices_arrange.html", login, status=status, **more)
-
-    async def arranged(request: Request, change: Callable[[FormData], Any]) -> Response:
-        """One change to the order or the groups, then the page again. What can't be done is said on it."""
-        login = await run_in_threadpool(site.logged_in, request, Permission.EDIT_SETTINGS)
-        form = await request.form()
-        site.checked(request, login, _text(form, "csrf"))
-        try:
-            await run_in_threadpool(change, form)
-        except ServiceError as error:
-            return await arrange_page(request, login, 400, str(error))
-        return RedirectResponse(f"{base}/arrange", 303)
-
-    @app.get(base + "/arrange", response_class=HTMLResponse)
+    @app.get(base + "/arrange")
     async def arrange(request: Request) -> Response:
-        login = await run_in_threadpool(site.logged_in, request, Permission.EDIT_SETTINGS)
-        return await arrange_page(request, login)
-
-    @app.post(base + "/groups/new")
-    async def add_group(request: Request) -> Response:
-        return await arranged(request, lambda form: devices.add_group(kind.key, _text(form, "name")))
-
-    @app.post(base + "/groups/{group_id}/rename")
-    async def rename_group(request: Request, group_id: str) -> Response:
-        return await arranged(request, lambda form: devices.rename_group(own_group(group_id), _text(form, "name")))
-
-    @app.post(base + "/groups/{group_id}/move")
-    async def move_group(request: Request, group_id: str) -> Response:
-        return await arranged(request, lambda form: devices.move_group(own_group(group_id), _steps(form)))
-
-    @app.post(base + "/groups/{group_id}/delete")
-    async def delete_group(request: Request, group_id: str) -> Response:
-        return await arranged(request, lambda form: devices.delete_group(own_group(group_id)))
-
-    def own_group(group_id: str) -> str:
-        """A group of this kind of device, or a refusal that reads as a missing page."""
-        if not any(group.id == group_id for group in devices.groups(kind.key)):
-            raise site.refused("There's no such group", 404)
-        return group_id
-
-    def move_device(device_id: str, form: FormData) -> None:
-        device = find(device_id)
-        # Dropped somewhere: the place it has there, counted from 0
-        to = _place_from(form)
-        if "group" in form:
-            # No group is a choice too: out of every group
-            chosen = _text(form, "group")
-            devices.move(device.id, group_id=own_group(chosen) if chosen else None, to=to)
-        elif to is not None:
-            devices.move(device.id, to=to)
-        else:
-            devices.move(device.id, by=_steps(form))
-
-    @app.post(base + "/{device_id}/move")
-    async def move(request: Request, device_id: str) -> Response:
-        return await arranged(request, lambda form: move_device(device_id, form))
+        # Where arranging was before there was one arrangement for all
+        return RedirectResponse(f"{base}?arrange=1", 303)
 
     @app.get(base + "/add", response_class=HTMLResponse)
-    async def add_page(request: Request, q: str = "") -> Response:
+    async def add_page(request: Request, q: str = "", group: str = "", new_group: str = "") -> Response:
         login = await run_in_threadpool(site.logged_in, request, Permission.EDIT_SETTINGS)
         words = q.casefold().split()
         modules = [module for module in registry.all(kind.key) if _matches(module, words)]
         template = "partials/module_list.html" if request.headers.get("HX-Request") else "device_add.html"
         problems = registry.problems if login.user.may(Permission.EDIT_CODE) else {}
-        return site.page(request, template, login, **context(login, modules=modules, q=q, problems=problems))
+        groups = await run_in_threadpool(devices.groups)
+        # In no group at first. One that's gone since counts as none.
+        chosen = group if group == "new" or any(one.id == group for one in groups) else ""
+        more = context(
+            login, modules=modules, q=q, problems=problems, groups=groups, group=chosen, new_group=new_group.strip()
+        )
+        return site.page(request, template, login, **more)
 
     @app.post(base + "/add")
     async def add(request: Request) -> Response:
         login = await run_in_threadpool(site.logged_in, request, Permission.EDIT_SETTINGS)
         form = await request.form()
         site.checked(request, login, _text(form, "csrf"))
+        module_id, chosen = _text(form, "module"), _text(form, "group")
+
+        def add_it() -> DeviceInfo:
+            if registry.find(kind.key, module_id) is None:
+                raise LookupError(f"There's no {kind.singular} module with the ID {module_id}")
+            # A new group is made with the first device that goes in it
+            group_id = devices.add_group(_text(form, "new_group")).id if chosen == "new" else chosen or None
+            return devices.add(kind.key, module_id, group_id=group_id)
+
         try:
-            device = await run_in_threadpool(devices.add, kind.key, _text(form, "module"))
+            device = await run_in_threadpool(add_it)
         except (ServiceError, LookupError) as error:
             raise site.refused(str(error), 400) from None
+        site.told.tell()
         return RedirectResponse(f"{base}/{device.id}?added=1", 303)
 
     # A device's own page
@@ -493,6 +732,7 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
             one.id: [(unit, _unit_name(units, unit)) for unit in devices.display_units(one.kind, one.storage_unit)]
             for one in device.measurements
         }
+        used = await run_in_threadpool(devices.used_by_lines, device.id)
         return site.page(
             request,
             "device.html",
@@ -513,6 +753,9 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
                 note=note,
                 may_logs=login.user.may(Permission.VIEW_LOGS),
                 others=await run_in_threadpool(other_channels, device) if kind.key == "output" else [],
+                used=used,
+                orders=_orders(device, used),
+                pages={one.key: one.path for one in KINDS},
                 lines=await daemon.log(device.id) if login.user.may(Permission.VIEW_LOGS) else [],
             ),
         )
@@ -647,7 +890,8 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
             return await device_page(request, login, device, 400, problem=f"Not activated. {error}")
         await daemon.reload(device.id)
         back = _text(form, "back")
-        return RedirectResponse(back if back in (base, f"{base}/{device.id}") else f"{base}/{device.id}", 303)
+        known = (base, f"{base}/{device.id}", f"/{OVERVIEW}")
+        return RedirectResponse(back if back in known else f"{base}/{device.id}", 303)
 
     @app.post(base + "/{device_id}/measure", response_class=HTMLResponse)
     async def measure_now(request: Request, device_id: str) -> Response:
@@ -735,6 +979,7 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
             )
             return page
         await daemon.reload(device.id)
+        site.told.tell()
         return RedirectResponse(base, 303)
 
     # An Output's channels: switched, held, and set up
@@ -897,6 +1142,28 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
                 problem = str(error)
             return await channels_answer(request, login, device, problem)
 
+        @app.post(base + "/{device_id}/channels/{channel_id}/order")
+        async def channel_order(request: Request, device_id: str, channel_id: str) -> Response:
+            """Which of the Functions that use a channel decide alone, and in which order."""
+            login = await run_in_threadpool(site.logged_in, request, Permission.EDIT_SETTINGS)
+            form = await request.form()
+            site.checked(request, login, _text(form, "csrf"))
+            device = await run_in_threadpool(find, device_id)
+            channel = own_channel(device, channel_id)
+            ranked = []
+            for at, function in enumerate(one for one in form.getlist("function") if isinstance(one, str)):
+                typed = _text(form, f"rank.{function}")
+                if typed.isdigit() and int(typed) > 0:
+                    # Two with the same number stay in the order they were shown in
+                    ranked.append((int(typed), at, function))
+            order = [function for _, _, function in sorted(ranked)]
+            try:
+                await run_in_threadpool(lambda: devices.update_channel(channel.id, settings={"order": order}))
+            except ServiceError as error:
+                return await device_page(request, login, device, 400, problem=f"Not saved. {error}")
+            await daemon.reload(device.id)
+            return RedirectResponse(f"{base}/{device.id}?saved=order#used-by", 303)
+
         @app.post(base + "/{device_id}/channels/{channel_id}/settings", response_class=HTMLResponse)
         async def channel_settings(request: Request, device_id: str, channel_id: str) -> Response:
             login = await run_in_threadpool(site.logged_in, request, Permission.EDIT_SETTINGS)
@@ -974,7 +1241,9 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
         device = await run_in_threadpool(find_for_part, device_id)
         if device is None:
             return site.page(request, "partials/gone.html", login, as_row=True)
-        return site.page(request, "partials/device_row.html", login, **context(login, row=await row(device)))
+        # The page the row is on: where its buttons lead back to
+        here = OVERVIEW if request.query_params.get("on") == OVERVIEW else kind.path
+        return site.page(request, "partials/device_row.html", login, **context(login, row=await row(device), here=here))
 
     @app.get(base + "/{device_id}/state", response_class=HTMLResponse)
     async def state_part(request: Request, device_id: str) -> Response:
@@ -993,20 +1262,7 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> None:
         lines = await daemon.log(device.id)
         return site.page(request, "partials/device_log.html", login, **context(login, lines=lines, device=device))
 
-
-def _steps(form: FormData) -> int:
-    """How many places to move something: up (below 0) or down."""
-    try:
-        return max(-1000, min(1000, int(_text(form, "by"))))
-    except ValueError:
-        return 0
-
-
-def _place_from(form: FormData) -> int | None:
-    try:
-        return max(0, min(100000, int(_text(form, "to")))) if "to" in form else None
-    except ValueError:
-        return None
+    return rows
 
 
 def _number(typed: str) -> float:

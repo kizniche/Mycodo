@@ -43,22 +43,17 @@ class LogLevel(StrEnum):
 
 
 class DeviceGroup(Base):
-    """A named group on a list of devices, so a user can keep together what belongs together.
+    """A named group of devices, so a user can keep together what belongs together.
 
-    Each kind of device has groups of its own: the Inputs' groups aren't the Outputs'.
+    It holds Inputs, Outputs and Functions alike: there's one arrangement, which every list shows its part of.
     """
 
     __tablename__ = "device_group"
-    __table_args__ = (
-        CheckConstraint("kind IN ('input', 'output', 'function')", name="kind"),
-        Index(None, "kind", "position"),
-    )
+    __table_args__ = (Index(None, "position"),)
 
     id: Mapped[str] = mapped_column(String(ID_LENGTH), primary_key=True, default=new_id)
-    # The kind of device it groups
-    kind: Mapped[str]
     name: Mapped[str]
-    # Order of the groups on the list
+    # Order of the groups
     position: Mapped[int] = mapped_column(default=0)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
@@ -98,7 +93,7 @@ class Device(Base):
     parent_id: Mapped[str | None] = mapped_column(String(ID_LENGTH), ForeignKey("device.id", ondelete="CASCADE"))
     # The group it's listed under, if any. A group that's deleted leaves its devices ungrouped.
     group_id: Mapped[str | None] = mapped_column(String(ID_LENGTH), ForeignKey("device_group.id", ondelete="SET NULL"))
-    # Order in lists (among the devices of its group), and of Actions under their parent
+    # Order in lists (among the devices of its kind in its group), and of Actions under their parent
     position: Mapped[int] = mapped_column(default=0)
     # Seconds between runs and before the first one, for devices that run periodically
     period: Mapped[float | None]

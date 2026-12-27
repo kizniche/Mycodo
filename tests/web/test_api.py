@@ -279,38 +279,123 @@ def test_past_values_need_influxdb(database, daemon, tmp_path):
     browser.close()
 
 
-def test_groups_and_the_order_of_the_list(api, daemon):
+def test_the_arrangement_its_groups_and_where_a_device_is(api, daemon):
     first, second, third = (api.post("/devices", json={"module": "gauge", "name": name}).json() for name in "ABC")
+    relay = api.post("/devices", json={"kind": "output", "module": "gpio_on_off", "name": "X"}).json()
     tent = api.post("/groups", json={"name": "Tent"})
-    assert tent.status_code == 201 and tent.json()["position"] == 0
-    room = api.post("/groups", json={"name": "Drying room"}).json()
-    assert [group["name"] for group in api.get("/groups").json()] == ["Tent", "Drying room"]
-    # A device's group and its place there
-    moved = api.patch(f"/devices/{third['id']}", json={"group_id": tent.json()["id"]}).json()
-    assert moved["group_id"] == tent.json()["id"]
-    api.patch(f"/devices/{first['id']}", json={"group_id": tent.json()["id"], "position": 0})
-    api.patch(f"/devices/{second['id']}", json={"position": 0})
-    listed = [(one["name"], one["group_id"], one["position"]) for one in api.get("/devices").json()]
-    assert sorted(listed, key=lambda one: (one[1] or "", one[2])) == [
-        ("B", None, 0),
-        ("A", tent.json()["id"], 0),
-        ("C", tent.json()["id"], 1),
+    assert (tent.status_code, tent.json()) == (201, {"id": tent.json()["id"], "name": "Tent", "position": 0})
+    tent = tent.json()["id"]
+    room = api.post("/groups", json={"name": "Drying room"}).json()["id"]
+    # After another one, first (null), or last when it isn't said
+    shed = api.post("/groups", json={"name": "Shed", "after": None}).json()["id"]
+    cellar = api.post("/groups", json={"name": "Cellar", "after": tent}).json()["id"]
+    assert [group["name"] for group in api.get("/groups").json()] == ["Shed", "Tent", "Cellar", "Drying room"]
+    # A device is put after another of its kind, in a group or in none. The answer has where it was.
+    moved = api.post(f"/devices/{third['id']}/move", json={"group_id": tent})
+    assert (moved.status_code, moved.json()) == (
+        200,
+        {
+            "id": third["id"],
+            "now": {"group_id": tent, "after": None},
+            "before": {"group_id": None, "after": second["id"]},
+        },
+    )
+    api.post(f"/devices/{first['id']}/move", json={"group_id": tent, "after": None})
+    api.post(f"/devices/{second['id']}/move", json={"group_id": tent, "after": first["id"]})
+    api.post(f"/devices/{relay['id']}/move", json={"group_id": tent})
+    assert api.get(f"/devices/{second['id']}").json()["group_id"] == tent
+    # A new device goes straight to a group, last of its kind there
+    fourth = api.post("/devices", json={"module": "gauge", "name": "D", "group_id": room}).json()
+    assert fourth["group_id"] == room
+    # Everything as every page lists it
+    assert api.get("/arrangement").json() == [
+        {"group": None, "inputs": [], "outputs": [], "functions": []},
+        {"group": {"id": shed, "name": "Shed", "position": 0}, "inputs": [], "outputs": [], "functions": []},
+        {
+            "group": {"id": tent, "name": "Tent", "position": 1},
+            "inputs": [first["id"], second["id"], third["id"]],
+            "outputs": [relay["id"]],
+            "functions": [],
+        },
+        {"group": {"id": cellar, "name": "Cellar", "position": 2}, "inputs": [], "outputs": [], "functions": []},
+        {
+            "group": {"id": room, "name": "Drying room", "position": 3},
+            "inputs": [fourth["id"]],
+            "outputs": [],
+            "functions": [],
+        },
     ]
-    assert api.patch(f"/devices/{first['id']}", json={"group_id": None}).json()["group_id"] is None
-    # Where a device is listed is nothing the daemon is told
+    # Moving it back to where it was undoes it
+    back = moved.json()["before"]
+    assert api.post(f"/devices/{third['id']}/move", json=back).json()["now"] == {"group_id": None, "after": None}
+    # Where a device is listed isn't one of its settings, and nothing the daemon is told
+    assert api.patch(f"/devices/{first['id']}", json={"group_id": None}).status_code == 400
     assert daemon.reloaded == []
-    # Groups are renamed, moved and deleted, and what's in one stays
-    assert api.patch(f"/groups/{room['id']}", json={"name": "Dry", "position": 0}).json() == {
-        "id": room["id"],
-        "kind": "input",
+    # A group is renamed and moved. The answer has what it was.
+    assert api.patch(f"/groups/{room}", json={"name": "Dry", "after": None}).json() == {
+        "id": room,
         "name": "Dry",
         "position": 0,
+        "before": {"name": "Drying room", "after": cellar},
     }
-    assert api.delete(f"/groups/{tent.json()['id']}").status_code == 204
-    assert [group["name"] for group in api.get("/groups").json()] == ["Dry"]
-    assert api.get(f"/devices/{third['id']}").json()["group_id"] is None
+    assert api.patch(f"/groups/{room}", json={"name": "Drying"}).json()["before"] == {"name": "Dry"}
+    # Deleted, with what was in it left in no group: the answer makes it again
+    gone = api.delete(f"/groups/{tent}")
+    assert (gone.status_code, gone.json()) == (
+        200,
+        {"name": "Tent", "after": shed, "devices": [first["id"], second["id"], relay["id"]]},
+    )
+    assert api.get(f"/devices/{first['id']}").json()["group_id"] is None
+    again = api.post("/groups", json=gone.json()).json()
+    assert again["position"] == 2 and api.get("/arrangement").json()[3] == {
+        "group": again,
+        "inputs": [first["id"], second["id"]],
+        "outputs": [relay["id"]],
+        "functions": [],
+    }
     assert api.post("/groups", json={"name": " "}).json() == {"error": "A group needs a name"}
     assert api.delete("/groups/no-such-group").status_code == 404
+    assert api.post(f"/devices/{first['id']}/move", json={"group_id": "no-such-group"}).status_code == 404
+    assert api.post("/devices/no-such-device/move", json={}).status_code == 404
+    assert api.post("/devices", json={"module": "gauge", "group_id": "no-such-group"}).status_code == 404
+    # Arranging is changing settings, and seeing the arrangement is seeing them
+    monitor = key_of(api, "monitor")
+    assert api.get("/arrangement", key=monitor).status_code == 200
+    for method, path, body in (
+        ("POST", f"/devices/{first['id']}/move", {}),
+        ("POST", "/groups", {"name": "x"}),
+        ("PATCH", f"/groups/{room}", {"name": "x"}),
+        ("DELETE", f"/groups/{room}", None),
+    ):
+        assert api.ask(method, path, json=body, key=monitor).status_code == 403, (method, path)
+
+
+def test_what_uses_a_device(api):
+    gauge = api.post("/devices", json={"module": "gauge"}).json()
+    relay = api.post("/devices", json={"kind": "output", "module": "gpio_on_off"}).json()
+    uses = {
+        "measurement": {"measurement": gauge["measurements"][0]["id"]},
+        "raise_output": {"channel": relay["channels"][0]["id"]},
+    }
+    regulator = api.devices.add("function", "test_regulator", name="Day", options=uses)
+    assert api.get(f"/devices/{relay['id']}/used_by").json() == [
+        {
+            "kind": "function",
+            "name": "Day",
+            "device_id": regulator.id,
+            "enabled": False,
+            "what_for": "Output to raise",
+            "target": "",
+        }
+    ]
+    assert api.get(f"/devices/{gauge['id']}/used_by").json()[0]["target"] == "Temperature"
+    assert api.get(f"/devices/{regulator.id}/used_by").json() == []
+    assert api.get("/devices/no-such-device/used_by").status_code == 404
+    # The order of the Functions on a channel is one of the channel's settings
+    channel = relay["channels"][0]["id"]
+    saved = api.patch(f"/channels/{channel}", json={"settings": {"order": [regulator.id]}})
+    assert saved.status_code == 200 and api.devices.get(relay["id"]).channels[0].settings["order"] == [regulator.id]
+    assert api.patch(f"/channels/{channel}", json={"settings": {"order": [relay["id"]]}}).status_code == 400
 
 
 def test_a_key_may_do_what_its_users_role_may(api, daemon):
@@ -467,7 +552,7 @@ def test_a_field_the_api_doesnt_have_and_a_daemon_that_refuses(api, daemon):
         ("PATCH", "/groups/any", {"title": "Tent"}),
     ):
         assert api.ask(method, path, json=body).status_code == 400, (method, path)
-    assert len(api.devices.all()) == 1 and api.devices.groups("input") == []
+    assert len(api.devices.all()) == 1 and api.devices.groups() == []
 
     # The daemon answers and can't: what it said, as JSON
     async def refuses():

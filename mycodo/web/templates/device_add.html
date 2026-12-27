@@ -4,7 +4,23 @@
 {% block content %}
 <form class="bar" method="get" action="/{{ kind.path }}/add" role="search">
   <input type="search" name="q" value="{{ q }}" placeholder="{{ _('Search by name, maker or what it measures') if kind.key == 'input' else _('Search by name or maker') }}" aria-label="{{ _('Search') }}" autofocus hx-get="/{{ kind.path }}/add" hx-trigger="input changed delay:300ms" hx-target="#modules" hx-swap="innerHTML">
+  {# Without a script the page is loaded anew for a search: the group that was chosen by its address stays #}
+  {% if group and group != "new" %}<input type="hidden" name="group" value="{{ group }}">{% endif %}
   <button type="submit">{{ _("Search") }}</button>
 </form>
-<div id="modules">{% include "partials/module_list.html" %}</div>
+{# One form for all the modules, so the group is chosen once: each module's button says which module #}
+<form method="post" action="/{{ kind.path }}/add" class="add-form">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="bar">
+    <label for="add-group">{{ _("List it in") }}</label>
+    <select id="add-group" name="group" class="group-choice">
+      <option value=""{% if not group %} selected{% endif %}>{{ _("Ungrouped") }}</option>
+      {% for one in groups %}<option value="{{ one.id }}"{% if group == one.id %} selected{% endif %}>{{ one.name }}</option>{% endfor %}
+      <option value="new"{% if group == "new" %} selected{% endif %}>{{ _("A new group…") }}</option>
+    </select>
+    <input class="new-group" name="new_group" value="{{ new_group }}" maxlength="100" placeholder="{{ _('Name of the new group') }}" aria-label="{{ _('Name of the new group') }}" autocomplete="off">
+    <span class="muted small">{{ _("It can be moved later, from Arrange on any list.") }}</span>
+  </div>
+  <div id="modules">{% include "partials/module_list.html" %}</div>
+</form>
 {% endblock %}

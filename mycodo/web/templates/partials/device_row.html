@@ -1,4 +1,4 @@
-<tr id="device-{{ row.device.id }}" data-device="{{ row.device.id }}" data-on="status measurements channel" hx-get="/{{ kind.path }}/{{ row.device.id }}/row" hx-trigger="refresh" data-every="60" hx-swap="outerHTML">
+<tr id="device-{{ row.device.id }}" data-device="{{ row.device.id }}" data-on="status measurements channel" hx-get="/{{ kind.path }}/{{ row.device.id }}/row{% if here == 'devices' %}?on=devices{% endif %}" hx-trigger="refresh" data-every="60" hx-swap="outerHTML">
   <td>
     <a href="/{{ kind.path }}/{{ row.device.id }}">{{ row.device.name }}</a>
     <div class="muted small">{{ row.module.name if row.module else row.device.module }}</div>
@@ -19,7 +19,7 @@
     {% if may_run %}
     <form method="post" action="/{{ kind.path }}/{{ row.device.id }}/active">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <input type="hidden" name="back" value="/{{ kind.path }}">
+      <input type="hidden" name="back" value="/{{ here }}">
       {% if row.device.enabled %}<button type="submit" name="active" value="off">{{ _("Deactivate") }}</button>
       {% else %}<button type="submit" name="active" value="on">{{ _("Activate") }}</button>{% endif %}
     </form>
