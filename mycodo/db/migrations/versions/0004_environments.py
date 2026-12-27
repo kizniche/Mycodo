@@ -29,6 +29,7 @@ def upgrade() -> None:
         sa.Column("choice", sa.String(), nullable=True),
         sa.Column("environment", sa.String(), nullable=True),
         sa.Column("conflict", sa.Boolean(), nullable=False),
+        sa.Column("own_because", sa.String(), nullable=False),
         sa.Column("problem", sa.String(), nullable=False),
         sa.Column("system", sa.JSON(), nullable=False),
         sa.PrimaryKeyConstraint("kind", "module_id", name=op.f("pk_module_libraries")),

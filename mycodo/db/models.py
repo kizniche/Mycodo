@@ -687,6 +687,8 @@ class ModuleLibraries(Base):
     environment: Mapped[str | None] = mapped_column(ForeignKey("environment.name", ondelete="SET NULL"))
     # It has one of its own only because what it needs didn't fit the shared one
     conflict: Mapped[bool] = mapped_column(default=False)
+    # And why that is, for its page: what didn't fit, or what couldn't be installed again
+    own_because: Mapped[str] = mapped_column(default="")
     # Why it has none that it can use, for its page
     problem: Mapped[str] = mapped_column(default="")
     # The system's packages for Python that it names (apt dependencies such as python3-picamera2): what's

@@ -163,7 +163,9 @@ async def test_modules_share_one_environment_and_what_they_have_stays(both, data
         "chose_own": False,
         "environment": "shared-2",
         "doesnt_fit_shared": False,
+        "own_because": "",
         "problem": "",
+        "tried_again_in": None,
         "system": [],
         "pending": False,
     }
@@ -199,6 +201,7 @@ async def test_a_module_that_doesnt_fit_gets_its_own_and_the_others_keep_theirs(
     assert await both.libraries.environment_of(A) == "shared-1"
     assert await both.libraries.environment_of(B) == "own-2"
     assert (await both.of(B))["doesnt_fit_shared"] and not (await both.of(B))["chose_own"]
+    assert "doesn't fit with what the other modules use" in (await both.of(B))["own_because"]
     assert await both.environments() == (
         {"shared-1": ["one==1.0", "two==1.0"], "own-2": ["one==2.0"]},
         ["own-2", "shared-1"],
@@ -233,6 +236,7 @@ async def test_one_with_its_own_for_not_fitting_goes_back_when_it_changes_and_fi
     assert await both.environments() == ({"shared-1": ["one==1.0"], "own-3": ["one==3.0"]}, ["own-3", "shared-1"])
     await need(both, B, module("one>=1"))
     assert await both.libraries.environment_of(B) == "shared-1" and not (await both.of(B))["doesnt_fit_shared"]
+    assert (await both.of(B))["own_because"] == ""
     assert await both.environments() == ({"shared-1": ["one==1.0"]}, ["shared-1"])
     assert builds(database) == 3
 
@@ -304,16 +308,35 @@ async def test_libraries_that_cant_be_had_say_why_and_are_tried_again(both, data
     with pytest.raises(LibrariesError):
         await both.libraries.environment_of(B)
     assert builds(database) == tried
-    # After a while, and when a user asks
-    monkeypatch.setattr(deciding, "AGAIN_AFTER", 0.0)
-    with pytest.raises(LibrariesError, match="Failed to build"):
-        await both.libraries.environment_of(B)
-    assert builds(database) == tried + 1
-    monkeypatch.setattr(deciding, "AGAIN_AFTER", 300.0)
+    assert 295 <= (await both.of(B))["tried_again_in"] <= 300
+
+    async def later(seconds, key=B):
+        """Whether it's tried again when a device of it is started that much later."""
+        both.libraries._decided_at[key] -= seconds
+        before = builds(database)
+        with pytest.raises(LibrariesError, match="Failed to build"):
+            await both.libraries.environment_of(key)
+        return builds(database) > before
+
+    # After a while, and after twice as long each time it fails again: not every few minutes for good
+    assert not await later(200) and await later(100)
+    assert not await later(500) and await later(100)
+    assert not await later(1100) and await later(100)
+    assert 2395 <= (await both.of(B))["tried_again_in"] <= 2400
+    # At once when a user asks, and from then on as after the first time
+    tried = builds(database)
     await both.libraries.try_again(B)
-    assert builds(database) == tried + 2
+    assert builds(database) == tried + 1
+    assert not await later(200) and await later(100) and not await later(500)
     with pytest.raises(LibrariesError, match="isn't there"):
         await both.libraries.try_again(("input", "unknown"))
+    # A file that's read again and says the same is tried when a device is next started, and counts on
+    await both.libraries.look_after(B, module("two", "breaks"))
+    assert (await both.of(B))["tried_again_in"] == 0
+    assert await later(0) and not await later(1100) and await later(100)
+    # One that says something else is new
+    await both.libraries.look_after(B, module("breaks", "one"))
+    assert await later(0) and not await later(200) and await later(100)
     # It changes, and can be had
     await need(both, B, module("two"))
     assert await both.libraries.environment_of(B) == await both.libraries.environment_of(A)
@@ -518,6 +541,7 @@ async def test_what_a_library_runs_when_its_found_is_tried_though_no_module_name
     await need(both, B, module("slow-pth==30"))
     assert await both.libraries.environment_of(A) == "shared-1"
     assert (await both.of(B))["environment"] == "own-3" and (await both.of(B))["doesnt_fit_shared"]
+    assert "can't run with the libraries the other modules share" in (await both.of(B))["own_because"]
     # Each import that's named has its time besides: here that's enough for what takes 2 seconds
     monkeypatch.setattr(deciding, "TRY_EACH", 60.0)
     await need(both, C, module("two"))
@@ -553,6 +577,81 @@ async def test_what_only_a_module_thats_gone_needed_goes_from_the_shared_ones(st
     assert builds(database) == 3
 
 
+async def test_what_cant_be_taken_out_now_is_at_another_start(start, database, installs):
+    both = await start()
+    await need(both, A, module("one"))
+    await need(both, B, module("two"))
+    # Nothing installs now, as without a network
+    standin, installs.uv = installs.uv, None
+    both = await start()
+    await both.libraries.look_after(A, module("one"))
+    await both.libraries.all_are_known(gone_for_sure=True)
+    await both.libraries.idle()
+    assert await both.environments() == ({"shared-2": ["one==1.0", "two==1.0"]}, ["shared-2"])
+    assert await both.libraries.environment_of(A) == "shared-2"
+    # The next start knows of nothing that's gone, and of what's still to do
+    installs.uv = standin
+    both = await start()
+    await both.libraries.look_after(A, module("one"))
+    await both.libraries.all_are_known(gone_for_sure=False)
+    await both.libraries.idle()
+    assert await both.environments() == ({"shared-3": ["one==1.0"]}, ["shared-3"])
+    # And once it's done, it's done
+    both = await start()
+    await both.libraries.look_after(A, module("one"))
+    await both.libraries.all_are_known(gone_for_sure=True)
+    await both.libraries.idle()
+    assert builds(database) == 3
+
+
+async def test_going_back_has_what_the_modules_need_now(both, database):
+    await need(both, A, module("one==1.5", "two"))
+    await need(both, A, module("one>=1", "two"))
+    assert await both.libraries.update("shared-1") == [A]
+    # One came since, and one needs less: the versions before stay kept through both
+    await need(both, C, module("three"))
+    await need(both, A, module("one>=1"))
+    now = await both.libraries.environment_of(A)
+    overview = (await both.libraries.overview())["environments"]
+    assert [(one["libraries"], one["before"]) for one in overview] == [
+        (["one==1.0", "three==1.0"], ["one==1.5", "two==1.0"])
+    ]
+    assert sorted(await both.libraries.go_back(now)) == sorted([A, C])
+    back = await both.libraries.environment_of(C)
+    overview = (await both.libraries.overview())["environments"]
+    assert [(one["name"], one["libraries"], one["before"]) for one in overview] == [
+        (back, ["one==1.5", "three==1.0"], ["one==1.0", "three==1.0"])
+    ]
+    # What the versions before don't fit any more can't be gone back to, and all stays
+    await need(both, A, module("one==1.0"))
+    now = await both.libraries.environment_of(A)
+    with database.write() as session:
+        session.get(Environment, now).before = ["one==1.5", "three==1.0"]
+    with pytest.raises(DontFit):
+        await both.libraries.go_back(now)
+    assert await both.libraries.environment_of(A) == await both.libraries.environment_of(C) == now
+
+
+def test_how_long_until_libraries_are_tried_again():
+    assert deciding.again_after(1, 0.0) == deciding.again_after(0, 2.0) == 300
+    assert [deciding.again_after(times, 10.0) for times in (2, 3, 4, 9)] == [600, 1200, 2400, 76800]
+    # One that took long to fail isn't what the system does from then on
+    assert deciding.again_after(1, 2400.0) == 7200 and deciding.again_after(2, 2400.0) == 14400
+    # A day at most
+    assert deciding.again_after(10, 0.0) == deciding.again_after(5000, 1e9) == 86400
+
+
+def test_a_proxys_password_isnt_shown():
+    for address, shown in (
+        ("http://192.0.2.2:3128", "http://192.0.2.2:3128"),
+        ("http://someone:secret@192.0.2.2:3128", "http://someone@192.0.2.2:3128"),
+        ("socks5h://someone:se:cr/et@[2001:db8::1]:1080/", "socks5h://someone@[2001:db8::1]:1080/"),
+        ("https://:secret@proxy.example", "https://proxy.example"),
+        ("https://someone@proxy.example", "https://someone@proxy.example"),
+    ):
+        assert deciding.without_password(address) == shown
+
+
 async def test_a_module_that_gets_its_own_keeps_the_versions_it_ran_with(both, database):
     await need(both, A, module("one==1.5", "two"))
     await need(both, B, module("one"))
@@ -584,6 +683,9 @@ async def test_one_library_that_cant_be_had_again_doesnt_stop_all_that_share(sta
     # The other one has its own from now on, with the version it had
     own = await both.libraries.environment_of(A)
     assert own.startswith("own") and (await both.of(A))["doesnt_fit_shared"]
+    # Which isn't that it didn't fit, and its page says so
+    why = (await both.of(A))["own_because"]
+    assert "shared with other modules couldn't be installed again" in why and "Failed to build `breaks`" in why
     assert (await both.environments())[0][own] == ["one==1.5"]
     # And the same at the next start, without anything being installed
     built = builds(database)
@@ -987,6 +1089,18 @@ async def test_libraries_over_the_control_api(begin, uses, installs, database):
         }
         assert (await post("index", **index))[0] == 200
         assert (await api.get("/libraries")).json()["index"] == index
+        # A proxy's password is kept and never given back. What's given back keeps it when it's sent again.
+        secret = {**index, "proxy": "http://someone:secret@192.0.2.2:3128"}
+        shown = {**index, "proxy": "http://someone@192.0.2.2:3128"}
+        for sent in (secret, shown):
+            assert (await post("index", **sent))[0] == 200
+            answer = await api.get("/libraries")
+            assert answer.json()["index"] == shown and "secret" not in answer.text
+            with database.read() as session:
+                assert session.get(Setting, "libraries.index").value == secret
+        assert (await post("index", **index))[0] == 200
+        with database.read() as session:
+            assert session.get(Setting, "libraries.index").value == index
         for wrong in (
             {"find_links": ["/home/someone/wheels"]},
             {"find_links": "https://example.com"},
