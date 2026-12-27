@@ -140,7 +140,7 @@ def test_an_action_is_added_inactive_set_up_and_then_activated(client, daemon):
 
     action, path = add_action(client, function, "output")
     # Not active: it may not be set up right yet, and switching what it shouldn't can do harm
-    assert not action.enabled and action.parent_id == function.id and daemon.reloaded[-1] == function.id
+    assert not action.enabled and action.parent_id == function.id and daemon.reloaded[-1] == ("actions of", function.id)
     own = client.get(path + "?added=1")
     assert "The Action is added, and not active yet. Set it up below, then save and activate it." in own.text
     assert f'<a href="/functions/{function.id}#actions">Evening</a> › Output' in own.text
@@ -209,6 +209,12 @@ def test_the_actions_of_a_device_are_listed_ordered_and_counted_on_its_page(clie
     # The part asks again when any of them, or the device, has news
     part = re.search(r'id="actions-list" data-devices="([^"]+)" data-on="status"', listed).group(1).split()
     assert part == [function.id, first.id, second.id, third.id]
+    # The part says so itself each time it's drawn: one added on another page is followed from then on
+    late = client.devices.add("action", "wait", parent_id=function.id)
+    drawn = client.get(here + "/actions").text
+    whole = re.search(r'<div id="actions-list" data-devices="([^"]+)"[^>]* hx-swap="outerHTML">', drawn)
+    assert whole.group(1).split() == [function.id, first.id, second.id, third.id, late.id]
+    client.devices.delete(late.id)
     client.devices.update(third.id, options={"seconds": 1}, enabled=True)
     assert "1 of the Actions isn't active: it's left out when the list runs." in client.get(here).text
     client.devices.update(second.id, enabled=True)
@@ -222,7 +228,7 @@ def test_the_actions_of_a_device_are_listed_ordered_and_counted_on_its_page(clie
     assert (moved.status_code, moved.headers["location"]) == (303, f"{here}#action-{second.id}")
     assert order() == ["Say so", "Let it run", "Wait"]
     # The order isn't the Action's own setting: the daemon takes it up with the device
-    assert daemon.reloaded[-1] == function.id
+    assert daemon.reloaded[-1] == ("actions of", function.id)
     client.post(f"{here}/actions/{second.id}/move", data={"csrf": client.csrf, "after": third.id})
     assert order() == ["Let it run", "Wait", "Say so"]
     # The first can't go up and the last can't go down
@@ -248,6 +254,8 @@ def test_the_actions_of_a_device_are_listed_ordered_and_counted_on_its_page(clie
     assert '<option value="skip" selected>' in client.get(here).text
     again = client.post(here + "/actions/again", data={"csrf": client.csrf, "again": "start_over"})
     assert again.status_code == 303 and client.devices.get(function.id).actions_again == "start_over"
+    # That one is the device's own setting, taken up as any other of its settings
+    assert daemon.reloaded[-1] == function.id
     assert '<option value="start_over" selected>' in client.get(here).text
     wrong = client.post(here + "/actions/again", data={"csrf": client.csrf, "again": "twice"})
     assert wrong.status_code == 400 and "Not saved." in wrong.text
@@ -255,7 +263,7 @@ def test_the_actions_of_a_device_are_listed_ordered_and_counted_on_its_page(clie
     # Deleted from its own page, and the daemon is told through its device
     gone = client.post(f"{here}/actions/{third.id}/delete", data={"csrf": client.csrf})
     assert (gone.status_code, gone.headers["location"]) == (303, f"{here}?deleted=1#actions")
-    assert order() == ["Let it run", "Say so"] and daemon.reloaded[-1] == function.id
+    assert order() == ["Let it run", "Say so"] and daemon.reloaded[-1] == ("actions of", function.id)
     assert "The Action is deleted." in client.get(f"{here}?deleted=1").text
     for address in (f"{here}/actions/{third.id}", f"{here}/actions/{function.id}", f"{here}/actions/nothing"):
         assert client.get(address).status_code == 404
@@ -356,6 +364,10 @@ def test_an_output_another_function_uses_is_said_where_its_chosen(client, daemon
     assert "Morning uses this output too. Morning decides for it while it works, by the order" in client.get(path).text
     client.devices.update_channel(channel, settings={"order": [evening.id, morning.id]})
     assert "Morning uses this output too. This Function decides for it while it works" in client.get(path).text
+    # One that's in the order and doesn't use the output any more decides nothing
+    idle = add_function(client, name="Idle")
+    client.devices.update_channel(channel, settings={"order": [idle.id, morning.id, evening.id]})
+    assert "Morning uses this output too. Morning decides for it while it works" in client.get(path).text
     # Three of them
     night = add_function(client, name="Night")
     third, _ = add_action(client, night, "output")

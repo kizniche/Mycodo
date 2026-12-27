@@ -821,7 +821,10 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
             }
             using = devices.others_using([pick.id for pick in channels], function.id)
             for channel_id, others in using.items():
-                first = next((one for one in orders.get(channel_id, ()) if one in names), "")
+                # Of those that use it: one that chose another output since is still in the order, and
+                # decides nothing here
+                users = {function.id, *(other_id for other_id, _ in others)}
+                first = next((one for one in orders.get(channel_id, ()) if one in users), "")
                 decides = "This Function" if first == function.id else names.get(first, "")
                 shared[channel_id] = shared_text([name for _, name in others], decides)
         listed = [
@@ -1719,7 +1722,8 @@ def _action_pages(
             )
         except ServiceError as error:
             return await device_page(request, login, parent, 400, problem=f"Not added. {error}")
-        await daemon.reload(parent.id)
+        # Only its Actions are taken up: an Input isn't started again for one that was added
+        await daemon.reload_actions(parent.id)
         return RedirectResponse(f"{base}/{parent.id}/actions/{action.id}?added=1", 303)
 
     @app.post(base + "/{device_id}/actions/again")
@@ -1733,6 +1737,7 @@ def _action_pages(
             await run_in_threadpool(lambda: devices.update(parent.id, actions_again=_text(form, "again")))
         except ServiceError as error:
             return await device_page(request, login, parent, 400, problem=f"Not saved. {error}")
+        # A setting of the device itself, taken up as any other of its settings
         await daemon.reload(parent.id)
         return RedirectResponse(f"{base}/{parent.id}?saved=1#actions", 303)
 
@@ -1899,8 +1904,8 @@ def _action_pages(
             await run_in_threadpool(devices.move_action, action.id, after, which)
         except ServiceError as error:
             return await device_page(request, login, parent, 400, problem=f"Not moved. {error}")
-        # The order is nothing an Action's own settings say: the daemon takes it up with its device
-        await daemon.reload(parent.id)
+        # The order is nothing an Action's own settings say: the daemon takes it up with its device's others
+        await daemon.reload_actions(parent.id)
         return RedirectResponse(f"{base}/{parent.id}#action-{action.id}", 303)
 
     @app.post(base + "/{device_id}/actions/{action_id}/run", response_class=HTMLResponse)
@@ -1931,7 +1936,7 @@ def _action_pages(
             users = ", ".join(dict.fromkeys(use.owner_name for use in error.uses))
             said = f"Not deleted: {users} has it chosen. Choose something else there first."
             return await action_page(request, login, parent, action, 409, problem=said)
-        await daemon.reload(parent.id)
+        await daemon.reload_actions(parent.id)
         return RedirectResponse(f"{base}/{parent.id}?deleted=1#actions", 303)
 
     @app.get(base + "/{device_id}/actions/{action_id}/state", response_class=HTMLResponse)

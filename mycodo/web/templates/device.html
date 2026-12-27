@@ -102,7 +102,7 @@
 <section class="card" id="actions" data-live>
   <h2>{{ _("Actions") }}</h2>
   <p class="muted small">{{ _("Run in order, each after the one before it, with every measurement that's stored.") if kind.key == "input" else _("Run in order, each after the one before it, when the Function asks for them.") }}</p>
-  <div id="actions-list" data-devices="{{ device.id }}{% for list in lists %}{% for view in list.actions %} {{ view.action.id }}{% endfor %}{% endfor %}" data-on="status" hx-get="{{ here }}/actions" hx-trigger="refresh" data-every="60" hx-swap="innerHTML">{% include "partials/actions.html" %}</div>
+  {% include "partials/actions.html" %}
   <div id="ran" aria-live="polite"></div>
   {% if may_edit %}
   <form method="post" action="{{ here }}/actions/add" class="bar add-action">

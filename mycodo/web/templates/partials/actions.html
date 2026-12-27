@@ -1,5 +1,7 @@
-{# The Actions of a Function or an Input, list by list in the order they run in #}
+{# The Actions of a Function or an Input, list by list in the order they run in. The part names the
+   devices it shows, and is drawn anew as a whole: one that was added elsewhere is followed from then on. #}
 {% set here = "/" ~ kind.path ~ "/" ~ device.id %}
+<div id="actions-list" data-devices="{{ device.id }}{% for list in lists %}{% for view in list.actions %} {{ view.action.id }}{% endfor %}{% endfor %}" data-on="status" hx-get="{{ here }}/actions" hx-trigger="refresh" data-every="60" hx-swap="outerHTML">
 {% if actions_inactive %}
 <p class="note warn not-active">{{ ngettext("%(num)d of the Actions isn't active: it's left out when the list runs.", "%(num)d of the Actions aren't active: they're left out when the list runs.", actions_inactive) }}</p>
 {% endif %}
@@ -53,3 +55,4 @@
 </form>
 {% endif %}
 {% endfor %}
+</div>

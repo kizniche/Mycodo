@@ -298,3 +298,93 @@ async def test_a_function_and_its_actions_are_set_up_and_run_from_the_pages(
         await eventually(lambda: daemon.status_of(says_id) is None)
         assert running(opens_id) and running(evening_id)
     await line.close()
+
+
+async def test_an_inputs_actions_are_added_ordered_and_deleted_without_starting_it_again(
+    daemon, database, registry, tmp_path
+):
+    from pathlib import Path
+
+    import mycodo.builtin
+
+    registry.add_directory(Path(mycodo.builtin.__file__).parent / "actions", "builtin")
+    assert registry.problems == {}
+    probe = registry.get("input", "probe").cls
+    await daemon.start()
+    line = DaemonClient(tmp_path / "daemon.sock")
+    await line.close()
+    line._client = httpx.AsyncClient(transport=httpx.ASGITransport(create_api(daemon)), base_url="http://daemon")
+    config = Config(data_dir=tmp_path, run_dir=tmp_path / "run")
+    web = create_web(config, database=database, daemon=line, hasher=QUICK, registry=registry)
+
+    def running(device_id):
+        return daemon.status_of(device_id) is not None and daemon.status_of(device_id).state == "running"
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=web), base_url="http://mycodo.test") as browser:
+        first = {"name": "kyle", "password": "correct horse", "password_again": "correct horse"}
+        await browser.post("/setup", data=first | {"csrf": token(await browser.get("/setup"))})
+        csrf = token(await browser.get("/system"))
+
+        async def added(address, module):
+            answer = await browser.post(address, data={"csrf": csrf, "module": module})
+            path = answer.headers["location"].split("?")[0]
+            return path, path.rsplit("/", 1)[1]
+
+        async def post(path, **sent):
+            answer = await browser.post(path, data={"csrf": csrf} | sent)
+            assert answer.status_code == 303, answer.text[-600:]
+
+        bench, bench_id = await added("/inputs/add", "probe")
+        # A period long enough that nothing is measured meanwhile but the first
+        await post(bench, name="Bench", period="3600", log_level="info")
+        await post(bench + "/active", active="on")
+        await eventually(lambda: running(bench_id) and daemon.status_of(bench_id).last_values)
+
+        def its_own():
+            """How often the sensor was set up and let go of."""
+            return probe.calls.count("setup"), probe.calls.count("teardown")
+
+        def order():
+            """The Input's Actions as the daemon has them."""
+            return [step.id for step in daemon._lists[bench_id]._steps[""]]
+
+        assert its_own() == (1, 0)
+        # Its Actions are added, set up, activated, put in another order and deleted: the sensor is left alone
+        says, says_id = await added(bench + "/actions/add", "log")
+        waits, waits_id = await added(bench + "/actions/add", "wait")
+        typed = {"shown.text": "1", "option.text": "It's {value}"}
+        await post(says, name="Say it", log_level="info", activate="1", **typed)
+        await post(
+            waits, name="A while", log_level="info", activate="1", **{"shown.seconds": "1", "option.seconds": "1"}
+        )
+        await eventually(lambda: running(says_id) and running(waits_id))
+        await post(waits + "/move", after="")
+        rows = (await browser.get(bench + "/actions")).text
+        assert re.findall(rf'<a href="{bench}/actions/[0-9a-f-]+">([^<]+)</a>', rows) == ["A while", "Say it"]
+        # The daemon has them in that order too
+        assert order() == [waits_id, says_id]
+        await post(waits + "/active", active="")
+        await eventually(lambda: daemon.status_of(waits_id) is None)
+        await post(waits + "/delete")
+        assert order() == [says_id]
+        assert its_own() == (1, 0) and running(bench_id) and running(says_id)
+
+        # Through the API the same
+        users = web.state.users
+        headers = {"Authorization": f"Bearer {users.add_api_key(users.all()[0].id, 'tests')[0]}"}
+        new = {"kind": "action", "module": "wait", "parent_id": bench_id, "options": {"seconds": 1}}
+        made = (await browser.post("/api/v1/devices", json=new, headers=headers)).json()
+        on = await browser.patch(f"/api/v1/devices/{made['id']}", json={"enabled": True}, headers=headers)
+        assert on.status_code == 200
+        await eventually(lambda: running(made["id"]))
+        moved = await browser.post(f"/api/v1/devices/{made['id']}/move", json={"after": None}, headers=headers)
+        assert moved.status_code == 200
+        assert order() == [made["id"], says_id]
+        assert (await browser.delete(f"/api/v1/devices/{made['id']}", headers=headers)).status_code == 204
+        await eventually(lambda: daemon.status_of(made["id"]) is None)
+        assert its_own() == (1, 0) and running(bench_id)
+
+        # What they do when asked for again is the Input's own setting: taken up as any of its settings is
+        await post(bench + "/actions/again", again="start_over")
+        await eventually(lambda: its_own() == (2, 1) and running(bench_id) and running(says_id))
+    await line.close()

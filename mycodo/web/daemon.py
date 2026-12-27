@@ -130,6 +130,15 @@ class DaemonClient:
         except DaemonDown:
             return
 
+    async def reload_actions(self, device_id: str) -> None:
+        """Tell the daemon that an Action of a Function or an Input was added, deleted or put in another
+        order. Its Actions are taken up, and the device itself isn't started again. Not an error when the
+        daemon isn't running, as for ``reload``."""
+        try:
+            await self._send("POST", f"/devices/{device_id}/actions/reload")
+        except DaemonDown:
+            return
+
     async def check_options(self, kind: str, module: str, digest: str, options: Mapping[str, Any]) -> dict[str, str]:
         """Have a user's module check options. Returns what's wrong with each, none when they're right. Raises
         DaemonDown, or DaemonRefused with why they couldn't be checked."""

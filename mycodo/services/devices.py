@@ -559,9 +559,12 @@ class DeviceService:
             if not option.get("command_of") or not named or not isinstance(of, Mapping):
                 continue
             target = session.get(Device, of.get("device"))
-            if target is None:
+            found = self._registry.find(target.kind, target.module) if target is not None else None
+            if target is None or found is None:
+                # Its module isn't there, or not yet (users' files are still being read at a start): what
+                # it has isn't known, and that's no reason not to save
                 continue
-            known = commands_of(target.kind, self._registry.find(target.kind, target.module))
+            known = commands_of(target.kind, found)
             if all(command != named for command, _ in known):
                 has = ", ".join(command for command, _ in known)
                 raise InvalidOptions(

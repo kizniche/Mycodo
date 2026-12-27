@@ -62,6 +62,11 @@ def create_app(daemon: Daemon) -> Starlette:
         found = await daemon.reload(request.path_params["device_id"])
         return JSONResponse({"active": found is not None, "status": found.as_dict() if found else None})
 
+    async def reload_actions(request: Request) -> Response:
+        """Take up a Function's or an Input's Actions as they are now. The device itself goes on as it is."""
+        await daemon.reload_actions(request.path_params["device_id"])
+        return JSONResponse({})
+
     async def measure(request: Request) -> Response:
         try:
             values = await daemon.measure(request.path_params["device_id"])
@@ -351,6 +356,7 @@ def create_app(daemon: Daemon) -> Starlette:
             Route("/devices/{device_id}/measure", measure, methods=["POST"]),
             Route("/devices/{device_id}/command", command, methods=["POST"]),
             Route("/devices/{device_id}/actions/run", run_actions, methods=["POST"]),
+            Route("/devices/{device_id}/actions/reload", reload_actions, methods=["POST"]),
             Route("/devices/{device_id}/run", run_action, methods=["POST"]),
             Route("/clock", clock, methods=["GET", "POST"]),
             Route("/measurements/latest", latest),

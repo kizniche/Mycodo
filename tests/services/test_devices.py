@@ -1125,7 +1125,7 @@ class Pump(Output):
 """
 
 
-def test_a_command_thats_named_is_one_the_chosen_device_has(devices, chamber, registry, write_module):
+def test_a_command_thats_named_is_one_the_chosen_device_has(devices, chamber, registry, write_module, database):
     sensor, relays, regulator = chamber
     registry.add_file(write_module(COMMANDER, "order.py"), "builtin")
     registry.add_file(write_module(PUMP, "pump.py"), "builtin")
@@ -1148,6 +1148,12 @@ def test_a_command_thats_named_is_one_the_chosen_device_has(devices, chamber, re
     with pytest.raises(InvalidOptions):
         devices.add("action", "order", parent_id=regulator.id, options=saved.options | {"command": "drain"})
     devices.update(order.id, options={"device": {"device": sensor.id}, "command": "measure"})
+    # A device whose module isn't there (not installed, or users' files not read yet): what it has isn't known
+    with database.write() as session:
+        session.get(Device, pump.id).module = "pump_not_read_yet"
+    devices.update(order.id, options={"device": {"device": pump.id}, "command": "anything"})
+    with database.write() as session:
+        session.get(Device, pump.id).module = "pump"
     # Nothing to check before both are chosen
     devices.update(order.id, options={"device": None, "command": "anything"})
     devices.update(order.id, options={"device": {"device": pump.id}, "command": None})

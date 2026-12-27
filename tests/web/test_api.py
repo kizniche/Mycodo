@@ -614,7 +614,7 @@ def test_functions_and_their_actions_through_the_api(api, daemon):
 
     # An Action is a device of its parent's, added as the last of its list and not active
     wait = api.post("/devices", json={"kind": "action", "module": "wait", "parent_id": function["id"]})
-    assert wait.status_code == 201 and daemon.reloaded[-1] == function["id"]
+    assert wait.status_code == 201 and daemon.reloaded[-1] == ("actions of", function["id"])
     wait = wait.json()
     assert (wait["parent_id"], wait["enabled"], wait["action_list"], wait["no_wait"], wait["group_id"]) == (
         function["id"],
@@ -658,7 +658,7 @@ def test_functions_and_their_actions_through_the_api(api, daemon):
             "before": {"group_id": None, "after": switch["id"], "action_list": ""},
         },
     )
-    assert daemon.reloaded[-1] == function["id"]
+    assert daemon.reloaded[-1] == ("actions of", function["id"])
     order = [one["id"] for one in api.get(f"/devices/{function['id']}/actions").json()]
     assert order == [said["id"], wait["id"], switch["id"]]
     assert api.post(f"/devices/{said['id']}/move", json=moved.json()["before"]).json()["now"]["after"] == switch["id"]
@@ -713,7 +713,10 @@ def test_functions_and_their_actions_through_the_api(api, daemon):
     daemon.up = True
 
     # Deleted: its parent is what the daemon is told of
-    assert api.delete(f"/devices/{said['id']}").status_code == 204 and daemon.reloaded[-1] == function["id"]
+    assert api.delete(f"/devices/{said['id']}").status_code == 204 and daemon.reloaded[-1] == (
+        "actions of",
+        function["id"],
+    )
     assert [one["id"] for one in api.get(f"/devices/{function['id']}/actions").json()] == [wait["id"], switch["id"]]
     # With its Function, its Actions go
     assert api.delete(f"/devices/{function['id']}").status_code == 204
@@ -768,14 +771,16 @@ def test_what_runs_devices_through_the_api_needs_the_permission_to(api, daemon, 
     refused = api.patch(f"/devices/{stop['id']}", json=stops, key=sets)
     assert (
         refused.status_code == 403
-        and "they choose a device to activate or to run a command of" in (refused.json()["error"])
+        and "its options choose a device to activate or to run a command of" in (refused.json()["error"])
     )
     new = {"kind": "action", "module": "activate", "parent_id": function["id"]}
     assert api.post("/devices", json=new | stops, key=sets).status_code == 403
     assert api.get(f"/devices/{stop['id']}").json()["options"]["device"] is None
-    # Without options it's added, and its name is its to change: neither runs anything
+    # Without options it's added. Saving it is refused whatever is changed, as its page refuses the whole form.
     assert api.post("/devices", json=new, key=sets).status_code == 201
-    assert api.patch(f"/devices/{stop['id']}", json={"name": "Stop it"}, key=sets).status_code == 200
+    for change in ({"name": "Stop it"}, {"no_wait": True}, {"log_level": "debug"}):
+        assert api.patch(f"/devices/{stop['id']}", json=change, key=sets).status_code == 403, change
+    assert api.get(f"/devices/{stop['id']}").json()["name"] != "Stop it"
     assert api.patch(f"/devices/{wait['id']}", json={"options": {"seconds": 5}}, key=sets).status_code == 200
     assert api.post(f"/devices/{wait['id']}/move", json={"after": None}, key=sets).status_code == 200
     for path, body in (

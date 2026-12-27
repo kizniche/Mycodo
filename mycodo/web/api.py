@@ -620,12 +620,13 @@ def create_api(
         )
 
     def may_choose(user: UserInfo, kind: str, module_id: str) -> None:
-        """Raises a refusal for options that choose a device to activate or to run a command of, from a role
-        that may not run devices: what it saved would do it in its place."""
+        """Raises a refusal for saving a device whose options choose a device to activate or to run a command
+        of, from a role that may not run devices: what it saved would do it in its place. As on the pages,
+        it's about the whole of its settings, not only the options."""
         if chooses_devices(registry.find(kind, module_id)) and not user.may(Permission.EDIT_CONTROLLERS):
             raise ApiError(
                 403,
-                f"The role {user.role.name} may not save these options: they choose a device to activate or to "
+                f"The role {user.role.name} may not save this: its options choose a device to activate or to "
                 f"run a command of (it needs {Permission.EDIT_CONTROLLERS})",
             )
 
@@ -710,8 +711,8 @@ def create_api(
             )
         )
         if device.parent_id is not None:
-            # Not active yet, and the daemon knows its place among the others
-            await daemon.reload(device.parent_id)
+            # Not active yet, and the daemon knows its place among the others. Its parent goes on as it is.
+            await daemon.reload_actions(device.parent_id)
         else:
             arranged()
         return await shown(device)
@@ -748,7 +749,7 @@ def create_api(
 
         def apply() -> DeviceInfo:
             device = devices.get(device_id)
-            if "options" in settings:
+            if settings.keys() - {"enabled"}:
                 may_choose(user, device.kind, device.module)
             if settings:
                 device = devices.update(device_id, edit_code=user.may(Permission.EDIT_CODE), **settings)
@@ -780,7 +781,7 @@ def create_api(
                 raise ApiError(400, "An Action is in no group: it's ordered under the device it belongs to")
             which = to.action_list if to.action_list is not None else UNSET
             moved = await run_in_threadpool(devices.move_action, device_id, after, which)
-            await daemon.reload(device.parent_id)
+            await daemon.reload_actions(device.parent_id)
         else:
             if to.action_list is not None:
                 raise ApiError(400, "Only an Action is in a list of Actions")
@@ -944,8 +945,11 @@ def create_api(
         await user_of(request, Permission.EDIT_SETTINGS)
         device = await run_in_threadpool(devices.get, device_id)
         await run_in_threadpool(devices.delete, device_id, clear_uses)
-        # An Action is taken out of its parent's lists, which the daemon runs
-        await daemon.reload(device.parent_id or device_id)
+        if device.parent_id is not None:
+            # An Action is taken out of its parent's lists, which the daemon runs. The parent goes on as it is.
+            await daemon.reload_actions(device.parent_id)
+        else:
+            await daemon.reload(device_id)
         arranged()
         return Response(status_code=204)
 
