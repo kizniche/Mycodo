@@ -56,11 +56,15 @@ def test_an_id_that_is_a_users_by_now_isnt_used(begin):
 
 
 def test_one_device_has_one_copy(service):
-    service.start(DEVICE)
+    # Kept: one that's let go of ends, and on a busy computer it has by the time the next is asked for
+    first = service.start(DEVICE)
+    time.sleep(0.3)
     with pytest.raises(RuntimeError, match="running already"):
         service.start(DEVICE)
     with pytest.raises(RuntimeError, match="isn't a device's ID"):
         service.start("../../etc")
+    # And the one that runs goes on
+    assert first.do("said = 1") == "1"
 
 
 def test_ending_one_ends_all_it_started_and_no_other(service):

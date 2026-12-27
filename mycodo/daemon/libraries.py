@@ -550,7 +550,9 @@ class Libraries:
             # What stays in the same version has the same files, as for any change of a shared one. One that
             # isn't there any more has nothing to compare with.
             like = name if is_ready and compare else None
-            new = await self._build(pins, built.shared, state.index, about["python"], like, tried=True, imports=imports)
+            new = await self._build(
+                pins, built.shared, state.index, about["python"], like, tried=True, imports=imports, way_out=True
+            )
             # In the same versions, built again for another Python or without comparing: what's gone back
             # to is what it was before they last changed
             before = list(built.pins) if not same else None if built.before is None else list(built.before)
@@ -928,7 +930,7 @@ class Libraries:
                 if set(pins) < set(shared.pins):
                     imports = sorted({one for key in its for one in self._imports.get(key, ())})
                     name = await self._build(
-                        pins, True, state.index, about["python"], shared.name, tried=True, imports=imports
+                        pins, True, state.index, about["python"], shared.name, True, imports, way_out=True
                     )
                     before = list(shared.before) if shared.before is not None else None
                     await self._in_database(_move_all, self._database, shared.name, name, before)
@@ -1029,18 +1031,23 @@ class Libraries:
         like: str | None = None,
         tried: bool = False,
         imports: Sequence[str] = (),
+        way_out: bool = False,
     ) -> str:
         """Build an environment beside those there are. Returns its name. Nothing uses it yet.
 
         :param like: the environment it takes the place of: what both have of a library has to be the same files
         :param tried: modules that run now will have it: it's tried before it's said to be built
         :param imports: what those modules import, which is part of what's tried
+        :param way_out: it has the libraries of the one it's like and no others, so when a file isn't the
+            same, that one built afresh without comparing is the way out, and it's said. Not for a module
+            that's being added: its library changed the file, or brings it too, and the same would come of
+            it after that.
 
         Raises Unusable when it was built and can't be used.
         """
         name = await self._in_database(_add, self._database, shared, list(pins))
         try:
-            await self._build_as(name, pins, index, like)
+            await self._build_as(name, pins, index, like, way_out)
             if tried:
                 await self._try(name, imports)
         except BaseException:
@@ -1099,7 +1106,12 @@ class Libraries:
         self._about = None
 
     async def _build_as(
-        self, name: str, pins: Sequence[str], index: Mapping[str, Any], like: str | None = None
+        self,
+        name: str,
+        pins: Sequence[str],
+        index: Mapping[str, Any],
+        like: str | None = None,
+        way_out: bool = False,
     ) -> None:
         await self._can_install()
         process = await self._modules.building(name)
@@ -1114,10 +1126,10 @@ class Libraries:
             except Refused as error:
                 # It looked at what's there, and won't have modules run with it
                 why = str(error)
-                if like is not None and SEAL_REFUSALS[6] in why:
-                    # Where two libraries bring one file and one of them is in another version now, whose is
-                    # there goes by the order they were installed in: the same can work the next time. Where
-                    # one changed another's file after both were there, nothing built since is like it.
+                if like is not None and way_out and SEAL_REFUSALS[6] in why:
+                    # One library changed another's file after both were there, and nothing built since is
+                    # like it. Or two bring one file and one of them is in another version now: whose is
+                    # there goes by the order they were installed in.
                     why += f". To have all of {like} installed afresh, update it without comparing"
                 raise Unusable(why) from None
         except asyncio.CancelledError:

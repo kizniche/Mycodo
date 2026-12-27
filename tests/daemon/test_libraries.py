@@ -398,8 +398,11 @@ async def test_a_library_cant_change_what_another_module_has(both, database, ins
     assert await both.libraries.environment_of(A) == "shared-1"
     assert (await both.of(B))["environment"] == "own-3" and (await both.of(B))["doesnt_fit_shared"]
     assert (installs.state / "environments/shared-1/venv").is_dir()
-    with pytest.raises(Unusable, match="a file of a library that other modules have already isn't what it was"):
+    with pytest.raises(Unusable, match="a file of a library that other modules have already isn't what it was") as said:
         await both.libraries.choose(B, module("overwrites"), own=False)
+    # Its own library did that: the shared ones installed afresh would be no other for it, and it isn't said
+    why = (await both.of(B))["own_because"]
+    assert "isn't what it was" in why and "afresh" not in why and "afresh" not in str(said.value)
     # What can't be let stand anywhere is said on the module, and nothing is left of it
     await need(both, C, module("leaves-a-link"))
     with pytest.raises(LibrariesError, match="couldn't be installed.*a link that leads out of where"):
@@ -644,7 +647,8 @@ async def test_what_cant_be_built_without_whats_left_over_isnt_tried_at_every_st
     await both.libraries.idle()
     # Built without it, that file isn't what it was: nobody is moved, and it's said why
     assert await both.libraries.environment_of(A) == "shared-1" and builds(database) == 2
-    assert "isn't what it was" in (await both.libraries.overview())["surplus_stays"]
+    stays = (await both.libraries.overview())["surplus_stays"]
+    assert "isn't what it was" in stays and "To have all of shared-1 installed afresh, update it" in stays
     # Not again at each start
     both = await start()
     await both.libraries.look_after(A, module("one"))
