@@ -5,7 +5,8 @@ import pytest
 from mycodo.db import Conversion as ConversionRow
 from mycodo.db import MeasurementKind as KindRow
 from mycodo.db import Unit as UnitRow
-from mycodo.units import Kind, Unit, UnitError, Units, load_units
+from mycodo.units import Kind, Unit, UnitError, Units
+from mycodo.units.database import load_units
 
 
 @pytest.mark.parametrize(

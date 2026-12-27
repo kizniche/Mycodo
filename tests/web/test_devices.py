@@ -156,7 +156,7 @@ def daemon():
 
 @pytest.fixture
 def client(database, daemon, tmp_path, write_module):
-    registry = Registry.with_builtin(packages=False)
+    registry = Registry.with_builtin()
     registry.add_file(write_module(GAUGE, "gauge.py"))
     registry.add_file(write_module(REGULATOR, "regulator.py"))
     assert registry.problems == {}
@@ -391,9 +391,11 @@ def test_how_a_device_is_doing_and_its_newest_values(client, daemon):
 
     # A device in error says why, on the list and on its page
     daemon.states[device.id] = RUNNING | {"state": "error", "message": "Nothing answers at 0x49 on bus 1", "errors": 3}
+    daemon.states[device.id]["next_try_at"] = "2026-12-20T08:00:30+00:00"
     assert "Nothing answers at 0x49 on bus 1" in client.get("/inputs").text
     state = client.get(f"/inputs/{device.id}/state").text
     assert ">Error<" in state and "3 failures since it started" in state and 'role="alert"' in state
+    assert 'Tried again at <time datetime="2026-12-20T08:00:30+00:00">08:00:30 UTC</time>' in state
 
     # A measurement shown in another unit, named, or not recorded
     changed = {
@@ -853,3 +855,20 @@ def test_a_pin_is_chosen_from_a_list_when_the_daemon_gives_one(client, daemon, w
     daemon.pin_list = None
     page = client.get(f"/inputs/{device.id}").text
     assert '<select name="option.pin"' not in page and 'name="option.pin" value="GPIO27"' in page
+
+
+def test_half_a_character_doesnt_fail_a_page(client, daemon):
+    """A module's words can have one (a lone surrogate), and so can what's sent to the API."""
+    from markupsafe import Markup
+
+    from mycodo.web.app import _shown
+
+    assert _shown("a\ud800b") == "a?b" and _shown(5) == 5 and _shown("°C") == "°C"
+    assert isinstance(_shown(Markup("<b>\udfff</b>")), Markup) and _shown(Markup("<b>\udfff</b>")) == "<b>?</b>"
+    device = client.devices.add("input", "gauge", name="Gauge", options={"label": "Tank"})
+    client.devices.update(device.id, enabled=True)
+    daemon.states[device.id] = {"state": "error", "message": "It said \ud800 and no more", "errors": 1}
+    for path in ("/inputs", f"/inputs/{device.id}", f"/inputs/{device.id}/state"):
+        page = client.get(path)
+        assert page.status_code == 200, path
+    assert "It said ? and no more" in client.get(f"/inputs/{device.id}/state").text

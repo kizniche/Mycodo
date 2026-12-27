@@ -40,6 +40,8 @@ class FakeSystem(System):
         # What whoever runs the command types when asked. None: nobody is there (not a terminal).
         self.typed: list[str] | None = None
         self.asked: list[str] = []
+        # The users, groups and ranges that have user IDs the modules' processes would run as
+        self.taken_ids: list[str] = []
         # What a command answers, by the words it starts with
         self.answers: dict[str, Result] = {}
         # Called with the words and the environment of each command, for the ones that have to do something
@@ -101,8 +103,11 @@ class FakeSystem(System):
                 result = answer
         units = {word for word in words[2:] if not word.startswith("-")} if words[0] == "systemctl" else set()
         if (words[:2] == ["systemctl", "start"] or words[:3] == ["systemctl", "enable", "--now"]) and result.ok:
-            # The web server needs its socket, so systemd starts that with it
+            # The web server needs its socket, so systemd starts that with it, and the daemon wants the
+            # one of the users' modules
             self.running |= units | ({"mycodo-web.socket"} if WEB in units else set())
+            if DAEMON in units and (self.path("/etc/systemd/system") / "mycodo-modules.socket").exists():
+                self.running.add("mycodo-modules.socket")
         if words[:2] == ["systemctl", "stop"] or words[:3] == ["systemctl", "disable", "--now"]:
             self.running -= units
         if words[:2] == ["systemctl", "is-active"]:
@@ -125,6 +130,10 @@ class FakeSystem(System):
     def ran(self, start: str) -> list[str]:
         """The commands that were run and start with these words."""
         return [" ".join(words) for words in self.commands if " ".join(words).startswith(start)]
+
+    def ids_taken(self, first, count):
+        self.looked_for_ids = (first, count)
+        return list(self.taken_ids)
 
     def user_exists(self, name):
         return name in self.users

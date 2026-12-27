@@ -57,7 +57,7 @@ def store():
 
 @pytest.fixture
 def api(database, daemon, store, tmp_path, write_module):
-    registry = Registry.with_builtin(packages=False)
+    registry = Registry.with_builtin()
     registry.add_file(write_module(GAUGE, "gauge.py"))
     registry.add_file(write_module(REGULATOR, "regulator.py"))
     config = Config(data_dir=tmp_path, run_dir=tmp_path / "run")
@@ -268,9 +268,7 @@ def test_values_stored_when_they_change_start_from_the_last_one_before(api, stor
 def test_past_values_need_influxdb(database, daemon, tmp_path):
     # An installation where InfluxDB isn't set up: said, not an error page
     config = Config(data_dir=tmp_path, run_dir=tmp_path / "run")
-    app = create_app(
-        config, database=database, daemon=daemon, hasher=QUICK, registry=Registry.with_builtin(packages=False)
-    )
+    app = create_app(config, database=database, daemon=daemon, hasher=QUICK, registry=Registry.with_builtin())
     browser = Browser(app)
     users = UserService(database, hasher=QUICK)
     admin = users.create_first_admin("kyle", "correct horse")
@@ -478,3 +476,19 @@ def test_a_field_the_api_doesnt_have_and_a_daemon_that_refuses(api, daemon):
     daemon.devices = refuses
     answer = api.get("/devices")
     assert (answer.status_code, answer.json()) == (502, {"error": "The daemon is stopping"})
+
+
+def test_text_with_half_a_character_is_refused_where_it_comes_in(api):
+    """A lone surrogate can be written in JSON, and can't be written out again later."""
+    json_text = {"Content-Type": "application/json"}
+    for sent in (
+        b'{"module": "gauge", "name": "Tank \\ud800"}',
+        b'{"module": "gauge", "options": {"label": "North \\udfff"}}',
+        b'{"module": "gauge", "options": {"la\\ud800bel": "North"}}',
+    ):
+        refused = api.post("/devices", content=sent, headers=json_text)
+        assert refused.status_code == 400 and "half a character" in refused.json()["error"], sent
+    assert api.get("/devices").json() == []
+    # A whole one, written the same way, is text like any other
+    made = api.post("/devices", content=b'{"module": "gauge", "name": "Tank \\ud83d\\udca7"}', headers=json_text)
+    assert made.status_code == 201 and made.json()["name"] == "Tank \U0001f4a7"

@@ -99,6 +99,8 @@ class _Share:
     told: tuple[float | None, int, float | None] | None = None
     # The running Output it was last seen on
     runner: OutputRunner | None = None
+    # How many times that had started: more once its module's process ended and it was set again
+    starts: int = 0
     # When something outside Mycodo last switched it, as far as that was taken up
     outside: datetime | None = None
     # When its Output last set it to its default state as it started, as far as that was taken up
@@ -233,19 +235,30 @@ class Sharing:
         if saving is not None and share.state is not None:
             saving.add_done_callback(share.state.written)
 
-    def starts_off(self, channel_id: str, held_on: bool = False) -> str | None:
+    def starts_off(self, channel_id: str, held_on: bool = False, by_hand: bool = False) -> str | None:
         """For an Output that starts: what says that a channel is off now, whatever it was at or is set
         to start as. None when nothing does.
 
         :param held_on: it was held on, which only what ends a hold on counts against
+        :param by_hand: also a user who switched it off since it began to start
         """
         share = self._shares.get(channel_id)
         if share is None:
             return None
         decision = share.demand.decide(_now())
-        if decision.want.on or decision.source in (HAND, DEFAULT, WAITING):
+        if decision.want.on or decision.source in ((DEFAULT, WAITING) if by_hand else (HAND, DEFAULT, WAITING)):
             return None
         if held_on and decision.source not in ENDS_HOLD_ON:
+            return None
+        return _by(decision)
+
+    def wants_off(self, channel_id: str, held_on: bool = False) -> str | None:
+        """For an Output whose module's process ended: what says that a channel that was on is off now."""
+        share = self._shares.get(channel_id)
+        if share is None:
+            return None
+        decision = share.demand.decide(_now())
+        if decision.want.on or held_on and decision.source not in ENDS_HOLD_ON:
             return None
         return _by(decision)
 
@@ -255,18 +268,21 @@ class Sharing:
             share.demand.restarted()
             share.told = None
 
-    def ran_out(self, channel_id: str) -> None:
-        """A channel's longest time on is over."""
+    def ran_out(self, channel_id: str, late: bool = False) -> None:
+        """A channel's longest time on is over.
+
+        :param late: told before, and only now it's off: if it rests, it does so from now
+        """
         share = self._shares.get(channel_id)
-        if share is not None:
+        if share is not None and (not late or share.demand.rests_until is not None):
             share.demand.ran_out(_now())
 
     def running(self, device_id: str) -> None:
         """An Output runs, or runs again."""
         for share in self._of(device_id):
             found = self._find(share.channel_id)
-            if found is not None and found[0] is not share.runner:
-                share.runner = found[0]
+            if found is not None and (found[0] is not share.runner or found[0].starts != share.starts):
+                share.runner, share.starts = found[0], found[0].starts
                 self._started(share, found[0].channels[found[1]])
             self._look_at(share)
 
@@ -398,6 +414,8 @@ class Sharing:
         ):
             return False, _in_the_way(share, decision)
         found = self._find(channel_id)
+        if found is not None and found[0].channels[found[1]].lost:
+            return None, found[0].channels[found[1]].problem
         if share.failed:
             return None, (found[0].channels[found[1]].problem if found is not None else "") or share.waiting
         if want is not None and not want.on and not share.waiting and found is not None:

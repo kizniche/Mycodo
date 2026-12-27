@@ -21,7 +21,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from mycodo import __version__
 from mycodo.config import Config, ConfigError, load
 from mycodo.daemon.api import create_app
-from mycodo.daemon.daemon import Daemon, DaemonError
+from mycodo.daemon.daemon import UNSET_FILE, Daemon, DaemonError
 from mycodo.db import Database, MigrationError, copy_to, current_revision, head_revision, upgrade
 
 logger = logging.getLogger("mycodo.daemon")
@@ -119,8 +119,8 @@ async def run(config: Config) -> None:
 
 async def stop_outputs(config: Config) -> bool:
     """After the daemon has ended: its outputs to what they stop as, if it didn't get to it itself."""
-    if not (config.data_dir / "running").exists():
-        # It stopped as it should. Nothing is loaded for that.
+    if not any((config.data_dir / name).exists() for name in ("running", UNSET_FILE)):
+        # It stopped as it should, with nothing left to set. Nothing is loaded for that.
         return True
     if _answers(config.daemon_socket):
         # Run by hand while the daemon runs: the outputs are the daemon's

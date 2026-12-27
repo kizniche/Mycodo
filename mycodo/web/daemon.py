@@ -8,17 +8,25 @@ error page.
 
 import json
 import logging
-from collections.abc import AsyncIterator, Iterable
+from collections.abc import AsyncIterator, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
 import httpx
+from anyio import from_thread
+from pydantic import BaseModel
+
+from mycodo.registry import InvalidOptions, LoadedModule
+from mycodo.registry import options as option_tools
+from mycodo.services.devices import CantCheck
 
 logger = logging.getLogger("mycodo.web")
 # Measurements asked about in one request for their newest values
 LATEST_AT_ONCE = 200
 # Seconds a channel is given to be switched: a module's own limit, and a little more
 SWITCH_TIMEOUT = 20.0
+# Seconds for a module's own check of its options: what the daemon gives it, and its process's start and end
+CHECK_TIMEOUT = 45.0
 
 
 class DaemonDown(Exception):
@@ -34,8 +42,12 @@ class DaemonRefused(Exception):
     ``kept`` is true when nothing is wrong: a channel that's held, or whose limit isn't over yet.
     """
 
-    def __init__(self, message: str, kept: bool = False, missing: bool = False) -> None:
+    def __init__(
+        self, message: str, kept: bool = False, missing: bool = False, errors: Mapping[str, str] | None = None
+    ) -> None:
         super().__init__(message)
+        # What's wrong with each option, where that's what it's about
+        self.errors = dict(errors or {})
         # missing: what it was asked about isn't there, or isn't running
         self.kept, self.missing = kept, missing
 
@@ -115,6 +127,18 @@ class DaemonClient:
             await self._send("POST", f"/devices/{device_id}/reload")
         except DaemonDown:
             return
+
+    async def check_options(self, kind: str, module: str, digest: str, options: Mapping[str, Any]) -> dict[str, str]:
+        """Have a user's module check options. Returns what's wrong with each, none when they're right. Raises
+        DaemonDown, or DaemonRefused with why they couldn't be checked."""
+        asked = {"kind": kind, "module": module, "digest": digest, "options": options}
+        try:
+            await self._send("POST", "/modules/check", json=asked, timeout=CHECK_TIMEOUT)
+        except DaemonRefused as error:
+            if error.errors:
+                return error.errors
+            raise
+        return {}
 
     async def measure(self, device_id: str) -> dict[str, float]:
         """Have a device measure now. Raises DaemonDown, or DaemonRefused with the device's reason."""
@@ -218,5 +242,30 @@ class DaemonClient:
                 str(answer.get("error") or f"The daemon answered {response.status_code}"),
                 kept=response.status_code == 409,
                 missing=response.status_code == 404,
+                errors=answer.get("errors"),
             )
         return answer
+
+
+class DaemonChecks:
+    """What the settings' rules ask users' modules: the daemon has it done, since no code of a user's runs in the
+    web server. From a thread of the server's own, which waits."""
+
+    def __init__(self, daemon: DaemonClient) -> None:
+        self._daemon = daemon
+
+    def validate(self, module: LoadedModule, options: BaseModel) -> None:
+        values = option_tools.to_stored(options)
+        try:
+            errors = from_thread.run(self._daemon.check_options, module.kind, module.id, module.digest, values)
+        except DaemonDown:
+            raise CantCheck(
+                f"{module.name} checks its options itself, which needs Mycodo's daemon, and that isn't running"
+            ) from None
+        except DaemonRefused as error:
+            raise CantCheck(f"{module.name} couldn't check its options, so they aren't saved: {error}") from None
+        if errors:
+            raise InvalidOptions(errors)
+
+    def upgrade(self, module: LoadedModule, version: int, options: dict[str, Any]) -> Any:
+        raise CantCheck("The daemon converts options, not the web server")

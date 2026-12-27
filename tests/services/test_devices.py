@@ -939,3 +939,18 @@ def test_an_output_kept_from_being_on_with_another_isnt_deleted_unseen(devices):
     # Nothing of it stays behind, and the Heater's settings can be saved
     assert devices.get(heater.id).channels[0].settings["interlocks"] == [{"channel": own[0]["channel"], "wait": 0.0}]
     assert devices.update_channel(heat, settings={"min_on": 5}).channels[0].settings["min_on"] == 5.0
+
+
+def test_a_period_is_ten_years_at_most(devices):
+    sensor = devices.add("input", "test_sensor")
+    with pytest.raises(ServiceError, match="10 years at most"):
+        devices.update(sensor.id, period=1e300)
+    assert devices.update(sensor.id, period=86400 * 365).period == 86400 * 365
+    # The same for when in its period it runs, and its place in the list has a largest too
+    with pytest.raises(ServiceError, match="start offset is 10 years at most"):
+        devices.update(sensor.id, start_offset=1e300)
+    for position in (10**30, -(10**30), 1.5, True):
+        with pytest.raises(ServiceError, match="position is a whole number"):
+            devices.update(sensor.id, position=position)
+    changed = devices.update(sensor.id, start_offset=30, position=3)
+    assert (changed.start_offset, changed.position) == (30, 3)

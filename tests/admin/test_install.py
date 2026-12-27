@@ -1,6 +1,7 @@
 """mycodo-admin install, uninstall, status and service, on a stand-in system."""
 
 import os
+import stat
 import subprocess
 import sys
 import tomllib
@@ -25,6 +26,11 @@ STOP, START = "systemctl stop mycodo-daemon.service", "systemctl start mycodo-da
 STOP_WEB, START_WEB = "systemctl stop mycodo-web.socket mycodo-web.service", "systemctl start mycodo-web.service"
 # On the way back, the web server and its socket are started as they were
 WEB_BACK = "systemctl start mycodo-web.socket mycodo-web.service"
+# After the daemon, which stops the users' Outputs through it: the service that runs users' modules
+STOP_MODULES = "systemctl stop mycodo-modules.socket mycodo-modules.service"
+MODULES_USER = (
+    "useradd --system --user-group --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin mycodo-modules"
+)
 
 
 @pytest.fixture
@@ -49,6 +55,7 @@ def ready(system, source, tmp_path, monkeypatch):
             (venv / "bin").mkdir(parents=True)
             (venv / "bin/mycodo-daemon").write_text("", encoding="utf-8")
             (venv / "bin/mycodo-web").write_text("", encoding="utf-8")
+            (venv / "bin/mycodo-modules").write_text("", encoding="utf-8")
             # uv leaves a lock file anyone can write
             (venv / ".lock").write_text("", encoding="utf-8")
             (venv / ".lock").chmod(0o666)
@@ -87,9 +94,12 @@ def test_a_first_install_lays_out_the_installation(system, ready, influx):
 
     # The mycodo user, in the groups that reach hardware and exist here
     assert system.ran("useradd") == [
-        "useradd --system --user-group --home-dir /var/lib/mycodo --no-create-home --shell /usr/sbin/nologin mycodo"
+        "useradd --system --user-group --home-dir /var/lib/mycodo --no-create-home --shell /usr/sbin/nologin mycodo",
+        # And the one that users' modules are run by: in no group, so it reaches no hardware by itself
+        MODULES_USER,
     ]
     assert system.users["mycodo"] == {"mycodo", "gpio", "i2c", "spi", "dialout", "video"}
+    assert system.users["mycodo-modules"] == {"mycodo-modules"}
 
     # One release, built from the lock file with the system's Python, and current points at it
     (release,) = releases(system)
@@ -104,6 +114,8 @@ def test_a_first_install_lays_out_the_installation(system, ready, influx):
     venv = system.path(f"/opt/mycodo/releases/{release}/venv")
     assert system.environments[sync]["UV_PROJECT_ENVIRONMENT"] == str(venv)
     assert system.environments[sync]["UV_PYTHON_DOWNLOADS"] == "never"
+    # And uv itself is in the release, for the libraries of users' modules
+    assert stat.S_IMODE((venv.parent / "uv").stat().st_mode) == 0o755 or sys.platform == "win32"
     assert system.environments[sync]["UV_CACHE_DIR"] == str(system.path("/var/cache/mycodo-admin"))
     assert current(system) == release
     assert os.readlink(system.path("/usr/local/bin/mycodo-admin")) == "/opt/mycodo/current/venv/bin/mycodo-admin"
@@ -133,15 +145,17 @@ def test_a_first_install_lays_out_the_installation(system, ready, influx):
     assert "Type=notify\n" in unit and "WatchdogSec=30\n" in unit and "StateDirectory=mycodo\n" in unit
     # /var/log/mycodo is Mycodo 8's: the service isn't given it
     assert "LogsDirectory" not in unit
-    assert system.ran("systemctl")[-12:] == [
+    assert system.ran("systemctl")[-14:] == [
         "systemctl daemon-reload",
-        "systemctl enable --quiet mycodo-daemon.service mycodo-web.socket mycodo-web.service",
+        "systemctl enable --quiet mycodo-modules.socket mycodo-daemon.service mycodo-web.socket mycodo-web.service",
+        "systemctl is-active --quiet mycodo-modules.socket",
         "systemctl is-active --quiet mycodo-daemon.service",
         "systemctl is-active --quiet mycodo-web.socket",
         "systemctl is-active --quiet mycodo-web.service",
         # The web server asks the daemon: it's stopped first and started last
         STOP_WEB,
         STOP,
+        STOP_MODULES,
         START,
         START_WEB,
         "systemctl is-active --quiet nginx",
@@ -170,7 +184,7 @@ def test_installing_again_switches_to_a_new_release_and_keeps_the_one_before(sys
     # The daemon was stopped for the switch, and the settings and the token are the ones from before
     assert "Stopping the daemon and the web server" in said and "Writing /etc/mycodo/mycodo.toml" not in said
     assert settings(system)["influxdb"]["token"] == token and len(influx.requests) == asked
-    assert system.ran("useradd") == system.ran("useradd")[:1]
+    assert len(system.ran("useradd")) == 2
     # A third: the oldest goes
     system.answers["git -C"] = Result(0, "bbbbbbbbb\n", "")
     install.install(system, options, said.append)
@@ -417,10 +431,11 @@ def test_a_first_install_that_doesnt_start_is_left_stopped_with_the_reason(syste
         install.install(system, install.Options(source=ready.source, uv=ready.uv, no_influxdb=True), said.append)
     assert "The settings database is at revision 0000" in str(error.value)
     # Not started again every few seconds: stopped, with the release there to look at
-    assert system.ran("systemctl")[-3:] == [
+    assert system.ran("systemctl")[-4:] == [
         STOP_WEB,
         STOP,
-        "systemctl disable --quiet mycodo-daemon.service mycodo-web.socket mycodo-web.service",
+        STOP_MODULES,
+        "systemctl disable --quiet mycodo-modules.socket mycodo-daemon.service mycodo-web.socket mycodo-web.service",
     ]
     assert said[-1] == "Mycodo is left stopped"
     assert len(releases(system)) == 1
@@ -576,7 +591,7 @@ def test_influxdb_can_be_left_for_later_and_the_settings_started_over(system, re
     (aside,) = [file.name for file in database.parent.iterdir()]
     assert aside.startswith("mycodo.db.before-dev-") and not database.exists()
     # It was moved while Mycodo was stopped
-    assert system.ran("systemctl st")[-4:] == [STOP_WEB, STOP, START, START_WEB]
+    assert system.ran("systemctl st")[-5:] == [STOP_WEB, STOP, STOP_MODULES, START, START_WEB]
     # Without starting: Mycodo is stopped, and that's said. Its site is in nginx for when it's started.
     install.install(
         system, install.Options(source=ready.source, uv=ready.uv, no_influxdb=True, no_start=True), said.append
@@ -646,7 +661,7 @@ def test_a_user_mycodo_8_made_is_used_and_has_only_the_groups_it_needs(system, r
     system.path("/opt/Mycodo").mkdir(parents=True)
     said = []
     install.install(system, install.Options(source=ready.source, uv=ready.uv, no_influxdb=True), said.append)
-    assert not system.ran("useradd") and system.ran("usermod") == ["usermod --append --groups spi mycodo"]
+    assert system.ran("useradd") == [MODULES_USER] and system.ran("usermod") == ["usermod --append --groups spi mycodo"]
     assert any(
         line.startswith("Note: the mycodo user is also in the groups root, adm, kmem, as Mycodo 8 set it up")
         for line in said
@@ -675,17 +690,30 @@ def test_uninstalling_keeps_what_the_user_made_unless_told(system, ready, influx
     assert not system.path("/opt/mycodo").exists() and not system.path("/var/cache/mycodo-admin").exists()
     assert not system.path("/etc/systemd/system/mycodo-daemon.service").exists()
     assert not system.path("/usr/local/bin/mycodo-admin").is_symlink()
-    stopped = "systemctl disable --now --quiet mycodo-web.service mycodo-web.socket mycodo-daemon.service"
-    assert stopped in system.ran("systemctl")
+    # A socket in one command with its service: stopped alone, a request on the socket would start the service
+    # again, which then runs on without its unit file. The daemon before the service it stops the users' Outputs
+    # through.
+    assert system.ran("systemctl disable --now") == [
+        "systemctl disable --now --quiet mycodo-web.service mycodo-web.socket",
+        "systemctl disable --now --quiet mycodo-daemon.service",
+        "systemctl disable --now --quiet mycodo-modules.socket mycodo-modules.service",
+    ]
     assert not list(system.path("/etc/systemd/system").iterdir())
     # Its site is out of nginx, which is told so. The folders of sites are nginx's own and stay.
     assert sorted(file.name for file in system.path("/etc/nginx").rglob("*")) == ["sites-available", "sites-enabled"]
     assert system.ran("systemctl")[-1] == "systemctl reload nginx" and "nginx" in system.running
     assert system.path("/var/lib/mycodo").exists() and system.path("/etc/mycodo/mycodo.toml").exists()
-    assert said[-1] == "Kept: /var/lib/mycodo and /etc/mycodo. To remove them too: mycodo-admin uninstall --purge"
+    # What users' modules kept for themselves is the user's too
+    kept = "Kept: /var/lib/mycodo, /var/lib/mycodo-modules and /etc/mycodo."
+    assert said[-1] == f"{kept} To remove them too: mycodo-admin uninstall --purge"
+    system.path("/var/lib/mycodo-modules/a-device").mkdir()
+    install.uninstall(system, say=said.append)
+    assert said[-1].startswith(kept) and system.path("/var/lib/mycodo-modules/a-device").exists()
     # With Mycodo 8 installed too, what it shares with it stays. Its logs are never Mycodo 9's to remove.
     install.uninstall(system, purge=True, say=said.append)
     assert not system.path("/var/lib/mycodo").exists() and not system.path("/etc/mycodo").exists()
+    assert not system.path("/var/lib/mycodo-modules").exists()
+    assert "Left as they are: the users mycodo and mycodo-modules" in said[-2]
     assert system.path("/var/cache/mycodo").exists() and system.path("/var/log/mycodo").exists()
     # The token that set InfluxDB up went with the settings, and that's said
     assert said[-1].endswith("Installing again needs a way in: --influxdb-recover or --influxdb-token-file")
@@ -704,15 +732,24 @@ def test_status_says_how_the_installation_is_doing(system, ready, influx, monkey
     said.clear()
     assert status.status(system, said.append) == 0
     (release,) = releases(system)
-    assert said[:6] == [
+    assert said[:7] == [
         f"Release: {release}",
         "Daemon service: active, enabled at boot",
         "Web service: active, enabled at boot",
+        # Started when the daemon first has a module of a user's to run
+        "Service for users' modules: ready, none is running",
         "Daemon: Mycodo 9.0.0.dev0, running since 2026-12-19T16:00:00+00:00",
         "Devices: 2 running",
         "Measurements: stored as they come (0 waiting to be written)",
     ]
-    assert said[6:8] == [f"InfluxDB: answers at {influx.url}, bucket mycodo", "Web interface: https://growbox/"]
+    system.running.add("mycodo-modules.service")
+    again = []
+    assert status.status(system, again.append) == 0 and "Service for users' modules: running" in again
+    system.running -= {"mycodo-modules.service", "mycodo-modules.socket"}
+    assert status.status(system, again.append) == 1
+    assert "Service for users' modules: its socket is inactive, so users' own modules can't run" in again
+    system.running.add("mycodo-modules.socket")
+    assert said[7:9] == [f"InfluxDB: answers at {influx.url}, bucket mycodo", "Web interface: https://growbox/"]
     assert settings(system)["influxdb"]["token"] not in "\n".join(said)
 
     # What needs looking at makes it fail: a device in error, InfluxDB down, the daemon stopped
@@ -1227,7 +1264,12 @@ def test_going_back_to_a_release_from_before_the_web_interface(system, ready, mo
     with pytest.raises(AdminError, match="didn't answer"):
         install.install(system, options(ready), quiet)
     # The daemon runs again. The web service has nothing to run there, so it isn't started at boot either.
-    assert system.ran("systemctl")[-2:] == ["systemctl disable --quiet mycodo-web.socket mycodo-web.service", START]
+    assert system.ran("systemctl")[-3:] == [
+        "systemctl disable --quiet mycodo-web.socket mycodo-web.service",
+        # The socket of the users' modules listened before, and does again
+        "systemctl start mycodo-modules.socket",
+        START,
+    ]
     assert system.active and not system.runs and current(system) == first
 
 
@@ -1364,3 +1406,196 @@ def test_a_command_that_fails_is_named_with_what_it_said():
     with pytest.raises(AdminError, match="no-such-program-here couldn't be run"):
         System().run(["no-such-program-here"])
     assert System().run(["sh", "-c", "exit 3"], check=False).code == 3
+
+
+@linux
+def test_the_service_that_runs_users_modules_is_set_up(system, ready):
+    install.install(system, install.Options(source=ready.source, uv=ready.uv, no_influxdb=True), quiet)
+    units = system.path("/etc/systemd/system")
+    service = (units / "mycodo-modules.service").read_text(encoding="utf-8")
+    socket = (units / "mycodo-modules.socket").read_text(encoding="utf-8")
+    assert "User=mycodo-modules\n" in service and "ExecStart=/opt/mycodo/current/venv/bin/mycodo-modules\n" in service
+    # Nothing of Mycodo's can be read by a module
+    assert "InaccessiblePaths=-/etc/mycodo -/var/lib/mycodo -/run/mycodo -/var/cache/mycodo" in service
+    # Only the daemon connects
+    assert "ListenSequentialPacket=/run/mycodo-modules.sock\n" in socket
+    assert "SocketUser=mycodo\n" in socket and "SocketMode=0600\n" in socket
+    # A shutdown of the system doesn't end them before the daemon has stopped the users' Outputs through them
+    assert "DefaultDependencies=no\n" in service and "DefaultDependencies=no\n" in socket
+    # And the service can be started while the system shuts down, for a daemon that ended without stopping them:
+    # systemd starts nothing before what it's ordered after has stopped. StateDirectory= orders after a unit that
+    # stops last (systemd-remount-fs.service), so the installer makes the folder.
+    assert not [line for line in service.splitlines() if line.startswith(("After=", "StateDirectory"))]
+    assert "Environment=STATE_DIRECTORY=/var/lib/mycodo-modules\n" in service
+    assert "ReadWritePaths=/var/lib/mycodo-modules\n" in service
+    assert system.path("/var/lib/mycodo-modules").is_dir()
+    assert system.owned["var/lib/mycodo-modules"] == ("mycodo-modules", "mycodo-modules", 0o711)
+    # The daemon is started after the socket, and not after the service: see the unit
+    daemon = (units / "mycodo-daemon.service").read_text(encoding="utf-8")
+    assert "After=network.target influxdb.service mycodo-modules.socket\n" in daemon
+    assert "Wants=mycodo-modules.socket\n" in daemon and "mycodo-modules.service" not in daemon
+    # The usual IDs: nothing about them in the unit or the settings
+    assert system.looked_for_ids == (70000, 6000)
+    assert "MYCODO_FIRST_ID" not in service and "modules" not in settings(system)
+    assert "mycodo-modules.socket" in system.running
+
+
+@linux
+def test_user_ids_that_are_in_use_are_said_before_anything_is_changed(system, ready):
+    system.taken_ids = ["the user backup-agent (70010)", "the group lab (70500)", "a's range", "b's range"]
+    with pytest.raises(AdminError) as refused:
+        install.install(system, install.Options(source=ready.source, uv=ready.uv, no_influxdb=True), quiet)
+    assert "the user IDs 70000 to 75999, each as its own" in str(refused.value)
+    assert "the user backup-agent (70010), the group lab (70500), a's range, and 1 more" in str(refused.value)
+    assert "--modules-first-id" in str(refused.value)
+    assert not system.ran("useradd") and not system.path("/opt/mycodo").exists()
+    # Another range, which is kept for the installs after it
+    system.taken_ids = []
+    chosen = install.Options(source=ready.source, uv=ready.uv, no_influxdb=True, modules_first_id=200000)
+    install.install(system, chosen, quiet)
+    assert system.looked_for_ids == (200000, 6000) and settings(system)["modules"] == {"first_id": 200000}
+    service = system.path("/etc/systemd/system/mycodo-modules.service").read_text(encoding="utf-8")
+    assert "Environment=MYCODO_FIRST_ID=200000\n" in service
+    install.install(system, install.Options(source=ready.source, uv=ready.uv, no_influxdb=True), quiet)
+    assert system.looked_for_ids == (200000, 6000) and settings(system)["modules"] == {"first_id": 200000}
+    # In use by now: said at the next install, also for the range that was chosen
+    system.taken_ids = ["the user late (200001)"]
+    with pytest.raises(AdminError, match="200000 to 205999"):
+        install.install(system, install.Options(source=ready.source, uv=ready.uv, no_influxdb=True), quiet)
+    # Back to the usual ones
+    system.taken_ids = []
+    usual = install.Options(source=ready.source, uv=ready.uv, no_influxdb=True, modules_first_id=70000)
+    install.install(system, usual, quiet)
+    assert "modules" not in settings(system)
+    assert "MYCODO_FIRST_ID" not in system.path("/etc/systemd/system/mycodo-modules.service").read_text()
+    # Nobody's ID is never a module's
+    nobody = install.Options(source=ready.source, uv=ready.uv, no_influxdb=True, modules_first_id=60000)
+    with pytest.raises(AdminError, match="65534 is nobody's"):
+        install.install(system, nobody, quiet)
+
+
+def test_the_ids_of_the_service_and_the_installer_are_the_same():
+    """The installer looks whether the IDs are free that the service then uses."""
+    from mycodo.admin import system as admin
+    from mycodo.config import Config
+
+    assert Config().modules_first_id == admin.MODULES_FIRST_ID == 70000
+    assert admin.MODULES_IDS == admin.MODULES_DEVICE_IDS + admin.MODULES_SHORT_IDS == 6000
+
+
+@linux
+def test_going_back_has_the_socket_of_the_users_modules_listen_again(system, ready, monkeypatch):
+    install.install(system, install.Options(source=ready.source, uv=ready.uv, no_influxdb=True), quiet)
+    system.answers["git -C"] = Result(0, "aaaaaaaaa\n", "")
+    system.answers[START] = Result(1, "", "Job for mycodo-daemon.service failed")
+    with pytest.raises(AdminError, match="The daemon didn't start"):
+        install.install(system, install.Options(source=ready.source, uv=ready.uv, no_influxdb=True), quiet)
+    assert "systemctl start mycodo-modules.socket" in system.ran("systemctl start")
+    assert "mycodo-modules.socket" in system.running
+
+
+@linux
+@pytest.mark.parametrize("first", [3_000_000_000, 2**32, 2_000_000_001, 999, 0, -5])
+def test_a_first_id_that_cant_be_one_is_refused_before_its_written(system, ready, first):
+    """Written into the settings, it would keep the daemon from starting, and every install after it."""
+    options = install.Options(source=ready.source, uv=ready.uv, no_influxdb=True)
+    wrong = install.Options(source=ready.source, uv=ready.uv, no_influxdb=True, modules_first_id=first)
+    with pytest.raises(AdminError, match=f"--modules-first-id is a user ID from 1000 to 2000000000, and {first} isn't"):
+        install.install(system, wrong, quiet)
+    assert not system.ran("useradd") and not system.path("/etc/mycodo").exists()
+    # On an installation that runs: the settings stay as they were, and the next install works
+    install.install(system, options, quiet)
+    before = system.path("/etc/mycodo/mycodo.toml").read_text(encoding="utf-8")
+    with pytest.raises(AdminError, match="--modules-first-id is a user ID"):
+        install.install(system, wrong, quiet)
+    assert system.path("/etc/mycodo/mycodo.toml").read_text(encoding="utf-8") == before
+    install.install(system, options, quiet)
+
+
+@linux
+def test_a_mistake_in_the_settings_is_said_and_not_something_about_ids(system, ready):
+    """The IDs to look at are in that file: with the usual ones looked at instead, the advice would be about them."""
+    chosen = install.Options(source=ready.source, uv=ready.uv, no_influxdb=True, modules_first_id=200000)
+    install.install(system, chosen, quiet)
+    file = system.path("/etc/mycodo/mycodo.toml")
+    right = file.read_text(encoding="utf-8")
+    # The usual range is in use here, and the chosen one isn't
+    system.taken_ids = ["the user backup-agent (70010)"]
+    system.ids_taken = lambda first, count: system.taken_ids if first == 70000 else []
+    options = install.Options(source=ready.source, uv=ready.uv, no_influxdb=True)
+    install.install(system, options, quiet)
+    for mistake, said in (
+        ("[modules\n", "/etc/mycodo/mycodo.toml can't be read"),
+        (right + "[nothing]\n", "/etc/mycodo/mycodo.toml: unknown section [nothing]"),
+        (right.replace("first_id = 200000", 'first_id = "200000"'), "first_id in [modules] is a user ID from 1000"),
+    ):
+        file.write_text(mistake, encoding="utf-8")
+        ran = len(system.commands)
+        with pytest.raises(AdminError) as refused:
+            install.install(system, options, quiet)
+        assert said in str(refused.value) and "--modules-first-id" not in str(refused.value)
+        # Before anything is built or stopped
+        assert not [words for words in system.commands[ran:] if words[0] == "systemctl" or words[1:2] == ["sync"]]
+
+
+@linux
+def test_every_line_of_the_ranges_given_out_is_read(system):
+    """One line that can't be read doesn't hide the ranges after it: the install is refused, and names the line."""
+    from mycodo.admin.system import System
+
+    def taken(first, count):
+        return [one for one in System.ids_taken(system, first, count) if "range in" in one]
+
+    etc = system.path("/etc")
+    etc.mkdir(parents=True, exist_ok=True)
+    (etc / "subuid").write_text("# who has what\n\nkiz:100000:65536\nlab:3000500:2000\n", encoding="utf-8")
+    assert taken(3_000_000, 6000) == ["lab's range in /etc/subuid (3000500 to 3002499)"]
+    assert taken(3_002_500, 6000) == [] and taken(2_994_501, 6000) == [
+        "lab's range in /etc/subuid (3000500 to 3002499)"
+    ]
+    (etc / "subgid").write_text("lab:3000500:2000\n", encoding="utf-8")
+    assert len(taken(3_000_000, 6000)) == 2
+    for wrong in ("what is this", "lab:3000500:2000:more", "lab:many:2000", "lab:3000500"):
+        (etc / "subuid").write_text(f"kiz:100000:65536\n{wrong}\nlab:3000500:2000\n", encoding="utf-8")
+        with pytest.raises(AdminError, match="Line 2 of /etc/subuid can't be read"):
+            taken(3_000_000, 6000)
+
+
+@linux
+def test_going_back_to_a_release_from_before_users_modules_ran_apart(system, ready, monkeypatch):
+    install.install(system, install.Options(source=ready.source, uv=ready.uv, no_influxdb=True), quiet)
+    (first,) = releases(system)
+    system.path(f"/opt/mycodo/releases/{first}/venv/bin/mycodo-modules").unlink()
+    system.answers["git -C"] = Result(0, "aaaaaaaaa\n", "")
+    system.answers[START] = Result(1, "", "Job for mycodo-daemon.service failed")
+    with pytest.raises(AdminError, match="The daemon didn't start"):
+        install.install(system, install.Options(source=ready.source, uv=ready.uv, no_influxdb=True), quiet)
+    assert current(system) == first
+    # Its socket doesn't listen for a service that has nothing to run. The daemon's unit wants the socket, so the
+    # unit files go: a unit that isn't there is wanted in vain.
+    units = system.path("/etc/systemd/system")
+    assert not (units / "mycodo-modules.socket").exists() and not (units / "mycodo-modules.service").exists()
+    assert "systemctl disable --quiet mycodo-modules.socket" in system.ran("systemctl disable")
+    assert "systemctl start mycodo-modules.socket" not in system.ran("systemctl start")
+    assert "mycodo-modules.socket" not in system.running
+    # The next install has them again
+    system.answers.pop(START)
+    install.install(system, install.Options(source=ready.source, uv=ready.uv, no_influxdb=True), quiet)
+    assert (units / "mycodo-modules.socket").exists() and "mycodo-modules.socket" in system.running
+
+
+@linux
+def test_changing_the_first_id_says_that_devices_keep_theirs(system, ready):
+    said = []
+    install.install(system, install.Options(source=ready.source, uv=ready.uv, no_influxdb=True), said.append)
+    assert not [line for line in said if "user IDs" in line]
+    system.path("/var/lib/mycodo-modules/ids.json").write_text('{"a": 70000, "b": 70001}', encoding="ascii")
+    chosen = install.Options(source=ready.source, uv=ready.uv, no_influxdb=True, modules_first_id=200000)
+    install.install(system, chosen, said.append)
+    assert "Users' modules run as the user IDs 200000 to 205999 from now on" in said
+    (note,) = [line for line in said if line.startswith("Note: 2 of the devices that run users' modules")]
+    assert "keep it" in note
+    # The same again changes nothing, and says nothing
+    said.clear()
+    install.install(system, chosen, said.append)
+    assert not [line for line in said if "user IDs" in line]

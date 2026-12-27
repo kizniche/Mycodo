@@ -95,7 +95,7 @@ def test_a_module_gets_pwm_or_is_told_what_to_run(pins, tmp_path):
 async def test_the_daemon_runs_a_module_on_its_pin_and_says_who_has_which(
     database, registry, store, devices, write_module, chips, pins, tmp_path
 ):
-    registry.add_file(write_module(SWITCH, "switch.py"))
+    registry.add_file(write_module(SWITCH, "switch.py"), "builtin")
     assert registry.problems == {}
     pwm_chip(tmp_path, 1, "pwm-gpio", gpios=(7, 26, 0))
     daemon = Daemon(database, registry, store, pending_file=tmp_path / "pending.jsonl", write_interval=0.02, pins=pins)
@@ -182,7 +182,7 @@ class Fussy(Input):
 async def test_a_module_that_starts_again_gets_its_pin_again(
     database, registry, store, devices, write_module, pins, tmp_path
 ):
-    fussy = registry.add_file(write_module(FUSSY, "fussy.py")).cls
+    fussy = registry.add_file(write_module(FUSSY, "fussy.py"), "builtin").cls
     daemon = Daemon(database, registry, store, pending_file=tmp_path / "pending.jsonl", write_interval=0.02, pins=pins)
     device = devices.update(devices.add("input", "fussy", options={"pin": "GPIO17"}).id, enabled=True)
     await daemon.start()

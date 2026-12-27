@@ -52,7 +52,7 @@ async def stored(daemon, device, channel):
 
 
 async def test_a_value_out_of_range_is_a_failed_read(daemon, devices, registry, write_module):
-    weather = registry.add_file(write_module(WEATHER, "weather.py")).cls
+    weather = registry.add_file(write_module(WEATHER, "weather.py"), "builtin").cls
     device = devices.update(devices.add("input", "weather").id, enabled=True)
     assert [one.range for one in device.measurements] == [(-40, 257), (0, None)]
     await daemon.start()
@@ -78,7 +78,7 @@ async def test_a_value_out_of_range_is_a_failed_read(daemon, devices, registry, 
 
 
 async def test_a_listening_input_goes_on_after_a_value_out_of_range(daemon, devices, registry, write_module):
-    station = registry.add_file(write_module(STATION, "station.py")).cls
+    station = registry.add_file(write_module(STATION, "station.py"), "builtin").cls
     device = devices.update(devices.add("input", "station").id, enabled=True)
     await daemon.start()
     await eventually(lambda: daemon.status_of(device.id) and daemon.status_of(device.id).state == "running")

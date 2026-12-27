@@ -12,7 +12,7 @@ MODULE: OutputModule = {
     "position. Off publishes 0.",
     "interfaces": ["network"],
     "dependencies": DEPENDENCIES,
-    "channels": [{"channel": 0, "type": "amount"}],
+    "channels": [{"channel": 0, "type": "amount", "level": "level"}],
     "options": [
         *BROKER,
         {
@@ -22,6 +22,14 @@ MODULE: OutputModule = {
             "default": "{value}",
             "required": True,
             "help": '{value} is the value, and {seconds} the time it\'s on for, if any: such as {"volume": {value}}.',
+        },
+        {
+            "id": "level",
+            "type": "boolean",
+            "label": "Publish it again after a restart",
+            "default": False,
+            "help": "For a setpoint or a position: the value is published again when this Output is started again, "
+            "as after a change of its settings. Not for a volume, which would be given twice.",
         },
         *DELIVERY,
     ],

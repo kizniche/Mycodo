@@ -26,6 +26,7 @@ from fastapi import FastAPI, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from markupsafe import Markup
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 
@@ -34,13 +35,15 @@ from mycodo.config import Config
 from mycodo.db import Database, Permission, current_revision, upgrade
 from mycodo.measurements import InfluxDBStore, MeasurementStore
 from mycodo.registry import Registry
+from mycodo.registry.kept import KeptRegistry
 from mycodo.services import DeviceService, LoginInfo, ServiceError, UserInfo, UserService
 from mycodo.services.users import DENSITIES, NAME_MAX, THEMES
-from mycodo.units import load_units
+from mycodo.text import is_sound, sound
+from mycodo.units.database import load_units
 from mycodo.web import account as account_pages
 from mycodo.web import devices as device_pages
 from mycodo.web.api import create_api
-from mycodo.web.daemon import DaemonClient
+from mycodo.web.daemon import DaemonChecks, DaemonClient
 
 logger = logging.getLogger("mycodo.web")
 HERE = Path(__file__).parent
@@ -86,6 +89,14 @@ class Refused(Exception):
         self.status = status
 
 
+def _shown(value: Any) -> Any:
+    """A value as a page shows it: a text with half a character in it (see ``mycodo.text``) has a question
+    mark for each."""
+    if isinstance(value, str) and not is_sound(value):
+        return Markup(sound(value)) if isinstance(value, Markup) else sound(value)
+    return value
+
+
 def create_app(
     config: Config,
     *,
@@ -123,8 +134,9 @@ def create_app(
     if registry is None:
         with database.read() as session:
             units = load_units(session)
-        # Loaded once, as the daemon loads them: the pages read what each module declares
-        registry = Registry.with_builtin(units, custom=config.custom_modules)
+        # The pages read what each module declares. Of a user's modules that's what the daemon has read of them:
+        # none of their files is run here
+        registry = KeptRegistry(Registry.with_builtin(units), config.kept_modules)
         for where, problems in registry.problems.items():
             logger.warning("A module can't be used: %s: %s", where, "; ".join(str(one) for one in problems))
     daemon = daemon or DaemonClient(config.daemon_socket)
@@ -132,6 +144,8 @@ def create_app(
     templates.env.add_extension("jinja2.ext.i18n")
     # English only for now: the texts are marked, so translations can be added without touching the pages
     templates.env.install_null_translations(newstyle=True)  # type: ignore[attr-defined]
+    # What's shown can always be sent: a name or a module's words with half a character don't fail the page
+    templates.env.finalize = _shown
     templates.env.filters["clock"] = device_pages.clock
     templates.env.filters["plain"] = device_pages.plain
 
@@ -422,7 +436,7 @@ def create_app(
         login = await run_in_threadpool(_logged_in, request)
         return _page(request, "partials/daemon.html", login, daemon=await daemon.status())
 
-    devices = DeviceService(database, registry)
+    devices = DeviceService(database, registry, checks=DaemonChecks(daemon))
     site = device_pages.Site(
         page=_page,
         logged_in=_logged_in,

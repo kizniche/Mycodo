@@ -1036,6 +1036,10 @@ async def test_whatever_is_asked_of_hardware_that_fails(daemon, devices, valves,
     def not_at_rest():
         """What's wrong with the first channel that isn't at what it should be."""
         for number in range(3):
+            # Nothing ends by itself any more: a time it's asked for, or a rest. Looked at first: one that ended
+            # after what's wanted was read would be missed.
+            demand = share._shares[pump.channels[number].id].demand
+            ends = demand.decide(asyncio.get_running_loop().time()).again
             channel, wants = state_of(daemon, pump, number), wanted(daemon, pump, number)
             is_at = channel.state if wants["amount"] is None or channel.state == "off" else channel.amount
             if channel.hold is not None:
@@ -1043,8 +1047,6 @@ async def test_whatever_is_asked_of_hardware_that_fails(daemon, devices, valves,
             else:
                 right = is_at == (wants["amount"] or wants["state"]) or "never on together" in wants["waiting"]
             same = valves.hardware[number] == (channel.amount if number == 2 else channel.on)
-            # Nothing ends by itself any more: a time it's asked for, or a rest
-            ends = share._shares[channel.id].demand.decide(asyncio.get_running_loop().time()).again
             if not right or not same or channel.overdue or ends is not None:
                 told = share._shares[channel.id].told
                 return f"{number}: {channel}, told {told}, hardware {valves.hardware[number]}, {wants}, {history[-8:]}"

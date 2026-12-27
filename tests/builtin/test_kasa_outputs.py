@@ -74,7 +74,7 @@ def found(monkeypatch):
 
 
 def test_they_load_with_the_other_modules_that_come_with_mycodo():
-    registry = Registry.with_builtin(packages=False)
+    registry = Registry.with_builtin()
     assert registry.problems == {}
     counts = {
         module.id: len(module.declaration["channels"]) for module in registry.all("output") if "kasa" in module.id

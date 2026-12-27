@@ -5,8 +5,11 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
+from mycodo.isolation.libraries import LibraryError, needs_of
 from mycodo.module.base import API_VERSION
-from mycodo.registry.options import InvalidOptions, Problem, build_model, check_options, validate
+from mycodo.module.loading import Problem
+from mycodo.registry.options import InvalidOptions, build_model, check_options, validate
+from mycodo.text import all_sound
 from mycodo.units import UnitError, Units
 
 KINDS = ("input", "output", "function", "action")
@@ -20,7 +23,7 @@ ACTION_PARENTS = {"function", "input"}
 
 _COMMON = {
     "kind", "id", "name", "manufacturer", "description", "links", "interfaces", "dependencies",
-    "options", "channel_options", "commands", "options_version", "requires_api", "period",
+    "options", "channel_options", "commands", "options_version", "requires_api", "period", "environment",
 }  # fmt: skip
 _BY_KIND = {
     "input": {"measurements", "listens", "measurements_from"},
@@ -30,10 +33,64 @@ _BY_KIND = {
 }
 
 
+# A declaration is read by the daemon and the web server, also a user's: how deep it can go, how many
+# values it can have, and how much text
+DEEPEST, VALUES_MOST, TEXT_MOST = 20, 5000, 256 * 1024
+# The largest whole number anywhere in it: what the database holds
+WHOLE_MOST = 2**63 - 1
+# Seconds between two runs at most: times that far ahead can still be worked out
+PERIOD_MAX = 10 * 366 * 86400.0
+
+
+def _too_much(declaration: Any) -> str:
+    """What a declaration has too much of, or nothing."""
+    waiting, values, text = [(declaration, 1)], 0, 0
+    while waiting:
+        value, depth = waiting.pop()
+        values += 1
+        if isinstance(value, str | bytes):
+            text += len(value)
+        elif isinstance(value, Mapping | list | tuple):
+            if depth >= DEEPEST:
+                return f"It goes deeper than {DEEPEST} levels"
+            if isinstance(value, Mapping):
+                waiting += [(key, depth + 1) for key in value]
+                value = list(value.values())
+            waiting += [(one, depth + 1) for one in value]
+        if values + len(waiting) > VALUES_MOST:
+            return f"It has more than {VALUES_MOST} values"
+        if text > TEXT_MOST:
+            return f"It has more than {TEXT_MOST // 1024} kB of text"
+    return ""
+
+
+def _too_large(declaration: Any) -> bool:
+    """Whether a whole number in a declaration is more than can be stored. Its depth and size were looked at."""
+    waiting = [declaration]
+    while waiting:
+        value = waiting.pop()
+        if isinstance(value, int):
+            if abs(value) > WHOLE_MOST:
+                return True
+        elif isinstance(value, Mapping):
+            waiting += [*value, *value.values()]
+        elif isinstance(value, list | tuple):
+            waiting += value
+    return False
+
+
 def check_declaration(declaration: Any, units: Units) -> list[Problem]:
     """Everything wrong with a module's MODULE dict. An empty list means it can be used."""
     if not isinstance(declaration, Mapping):
         return [Problem("MODULE", "MODULE is a dict: MODULE = {'kind': 'input', 'id': ..., 'name': ...}")]
+    if too_much := _too_much(declaration):
+        return [Problem("MODULE", too_much)]
+    if not all_sound(declaration):
+        # Not said with the text itself: that couldn't be shown either
+        return [Problem("MODULE", "A text in it has half a character (a lone surrogate), which can't be shown")]
+    if _too_large(declaration):
+        # Not said with the number itself: that can be thousands of digits
+        return [Problem("MODULE", "A whole number in it is too large to be stored: 64 bits is the most")]
     kind = declaration.get("kind")
     if kind not in KINDS:
         return [Problem("kind", f"kind is one of {', '.join(KINDS)}, not {kind!r}")]
@@ -54,8 +111,11 @@ def check_declaration(declaration: Any, units: Units) -> list[Problem]:
     for field in ("manufacturer", "description"):
         if field in declaration and not isinstance(declaration[field], str):
             problem(field, "This is text")
-    if not isinstance(declaration.get("links", {}), Mapping):
-        problem("links", "links is a dict, such as {'datasheet': 'https://...'}")
+    links = declaration.get("links", {})
+    if not isinstance(links, Mapping) or not all(
+        isinstance(label, str) and (isinstance(link, str) or _texts(link)) for label, link in links.items()
+    ):
+        problem("links", "links is a dict of addresses, or lists of them, such as {'datasheet': 'https://...'}")
     interfaces = declaration.get("interfaces", [])
     if not _texts(interfaces) or not set(interfaces) <= INTERFACES:
         problem("interfaces", f"interfaces is a list that can hold: {', '.join(sorted(INTERFACES))}")
@@ -64,6 +124,13 @@ def check_declaration(declaration: Any, units: Units) -> list[Problem]:
         isinstance(dependency, Mapping) and ("pip" in dependency or "apt" in dependency) for dependency in dependencies
     ):
         problem("dependencies", "dependencies is a list of {'pip': name, 'imports': module} or {'apt': name}")
+    else:
+        try:
+            needs_of(declaration)
+        except LibraryError as error:
+            problem("dependencies", str(error))
+    if declaration.get("environment", "shared") not in ("shared", "own"):
+        problem("environment", "environment is 'own' for a module that has its libraries to itself, or 'shared'")
     version = declaration.get("options_version", 1)
     if isinstance(version, bool) or not isinstance(version, int) or version < 1:
         problem("options_version", "options_version is a whole number, 1 or more")
@@ -73,8 +140,10 @@ def check_declaration(declaration: Any, units: Units) -> list[Problem]:
     elif API_VERSION not in requires:
         problem("requires_api", f"The module is for API version {requires}; this Mycodo has API version {API_VERSION}")
     period = declaration.get("period")
-    if period is not None and (isinstance(period, bool) or not isinstance(period, int | float) or period <= 0):
-        problem("period", "period is a number of seconds above 0")
+    if period is not None and (
+        isinstance(period, bool) or not isinstance(period, int | float) or not 0 < period <= PERIOD_MAX
+    ):
+        problem("period", "period is a number of seconds above 0, and 10 years at most")
 
     for field in ("options", "channel_options"):
         if field in declaration:
@@ -95,7 +164,7 @@ def check_declaration(declaration: Any, units: Units) -> list[Problem]:
         # Measurements the user lists take the place of declared ones
         problems += _check_measurements(declaration.get("measurements", []), units, required=listed is None)
     elif kind == "output":
-        channels = _check_channels(declaration.get("channels"), problems)
+        channels = _check_channels(declaration.get("channels"), problems, _booleans(declaration))
         problems += _check_measurements(declaration.get("measurements", []), units, channels=channels)
     elif kind == "function":
         if not isinstance(declaration.get("actions", False), bool):
@@ -178,7 +247,14 @@ def _check_commands(commands: Any) -> list[Problem]:
     return problems
 
 
-def _check_channels(channels: Any, problems: list[Problem]) -> set[int]:
+def _booleans(declaration: Mapping[str, Any]) -> set[Any]:
+    """The ids of the options that are on or off, of the module and of each channel."""
+    listed = [declaration.get(field) for field in ("options", "channel_options")]
+    options = [option for one in listed if isinstance(one, list) for option in one if isinstance(option, Mapping)]
+    return {option["id"] for option in options if option.get("type") == "boolean" and isinstance(option.get("id"), str)}
+
+
+def _check_channels(channels: Any, problems: list[Problem], booleans: set[Any]) -> set[int]:
     if not isinstance(channels, list) or not channels:
         problems.append(Problem("channels", "An Output lists its channels: [{'channel': 0, 'type': 'on_off'}]"))
         return set()
@@ -195,8 +271,14 @@ def _check_channels(channels: Any, problems: list[Problem]) -> set[int]:
             numbers.add(number)
         if channel.get("type") not in CHANNEL_TYPES:
             problems.append(Problem(where, f"type is one of {', '.join(sorted(CHANNEL_TYPES))}"))
-        if set(channel) - {"channel", "type", "name"}:
-            problems.append(Problem(where, "A channel has a channel number, a type and optionally a name"))
+        if "level" in channel:
+            level = channel["level"]
+            if channel.get("type") != "amount":
+                problems.append(Problem(where, "level is for a channel of type amount"))
+            elif not isinstance(level, bool) and not (isinstance(level, str) and level in booleans):
+                problems.append(Problem(where, "level is True, False, or the id of a boolean option"))
+        if set(channel) - {"channel", "type", "name", "level"}:
+            problems.append(Problem(where, "A channel has a channel number, a type, and optionally a name and level"))
     return numbers
 
 

@@ -214,8 +214,9 @@ async def test_a_run_that_fails_while_its_started_again_ends_nothing(daemon, dev
     daemon._runners[pid.id]._failures = 1
     calls = len(sets(valves, 0))
     devices.update(pid.id, options={"fan": on(fan.channels[0]), "size": 5})
+    runner = daemon._runners[pid.id]
     again = asyncio.create_task(daemon.reload(pid.id))
-    await asyncio.sleep(0.05)
+    await eventually(lambda: runner._stopped)
     go.set()
     await again
     await ran(steered, 3)
@@ -674,7 +675,9 @@ class Counter(Input):
         return "Cleared"
 """
     for name, listens in (("counter", "False"), ("hearer", "True")):
-        registry.add_file(write_module(text.replace("MODULE_ID", name).replace("LISTENS", listens), f"{name}.py"))
+        registry.add_file(
+            write_module(text.replace("MODULE_ID", name).replace("LISTENS", listens), f"{name}.py"), "builtin"
+        )
     assert registry.problems == {}
     counter, hearer = devices.add("input", "counter"), devices.add("input", "hearer")
     for one in (counter, hearer):
@@ -689,12 +692,16 @@ class Counter(Input):
         await daemon.command(counter.id, "clear", {"what": 1})
 
 
-async def test_a_function_that_isnt_mycodos_own_isnt_run(daemon, devices, registry, write_module):
+@pytest.mark.parametrize("source", ["custom", "builtin"])
+async def test_a_function_with_code_of_a_users_isnt_run_in_the_daemon(daemon, devices, registry, write_module, source):
     text = STEERED.replace('"ID"', '"mine"').replace("DECLARED", "").replace("CHANGED", "")
-    cls = registry.add_file(write_module(text, "mine.py"), "custom").cls
+    if source == "builtin":
+        # One that comes with Mycodo, and runs what a user types in
+        text += '\nMODULE["options"] = [*MODULE["options"], {"id": "code", "type": "code", "label": "Code"}]\n'
+    cls = registry.add_file(write_module(text, "mine.py"), source).cls
     mine = function(devices, module="mine")
     await daemon.start()
-    assert daemon.status_of(mine.id).state == "error" and "don't come with Mycodo" in daemon.status_of(mine.id).message
+    assert daemon.status_of(mine.id).state == "error" and "aren't Mycodo's own" in daemon.status_of(mine.id).message
     assert cls.runs == []
 
 
@@ -950,7 +957,7 @@ class Plug(Output):
         Plug.calls.append("blink")
         return "Blinked"
 """
-    plug = registry.add_file(write_module(text, "plug.py"), "custom").cls
+    plug = registry.add_file(write_module(text, "plug.py"), "builtin").cls
     assert registry.problems == {}
     lamp = devices.add("output", "plug", name="Lamp")
     devices.update(lamp.id, enabled=True)
@@ -983,7 +990,7 @@ class Doser(Output):
         Doser.given.append(amount)
 """
     text = text.replace("import Output", "import ModuleError, Output")
-    doser = registry.add_file(write_module(text, "doser.py"), "custom").cls
+    doser = registry.add_file(write_module(text, "doser.py"), "builtin").cls
     assert registry.problems == {}
     acid = devices.add("output", "doser", name="Acid pump")
     devices.update(acid.id, enabled=True)

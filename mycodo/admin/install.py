@@ -30,6 +30,7 @@ from typing import Any
 
 from mycodo import config
 from mycodo.admin import influxdb, web
+from mycodo.admin import modules as modules_service
 from mycodo.admin.status import daemon_status, web_ready
 from mycodo.admin.system import (
     ADMIN_CACHE,
@@ -41,10 +42,16 @@ from mycodo.admin.system import (
     DATA,
     ETC,
     LOCK,
+    MODULES_IDS,
+    MODULES_SOCKET_UNIT,
+    MODULES_STATE,
+    MODULES_UNIT,
+    MODULES_USER,
     MYCODO_8,
     OPERATOR_TOKEN,
     OPT,
     RELEASES,
+    RUN,
     UNITS,
     USER,
     WEB_RUN,
@@ -66,14 +73,19 @@ SPACE_NEEDED = 300 * 1024 * 1024
 HEALTH_TIMEOUT = 90.0
 # In the order they're started: the web server asks the daemon
 SERVICES = (DAEMON_UNIT, WEB_UNIT)
-# Every unit of Mycodo's. The web server's socket is one of its own (see mycodo.admin.web).
-ALL_UNITS = (DAEMON_UNIT, WEB_SOCKET_UNIT, WEB_UNIT)
+# Every unit of Mycodo's that's there from when the system starts. The web server's socket is one of its own (see
+# mycodo.admin.web). The service that runs users' modules (see mycodo.admin.modules) is started through its
+# socket, when the daemon first needs it.
+ALL_UNITS = (MODULES_SOCKET_UNIT, DAEMON_UNIT, WEB_SOCKET_UNIT, WEB_UNIT)
 
 DAEMON_SERVICE = f"""\
 [Unit]
 Description=Mycodo daemon
 Documentation=https://kizniche.github.io/Mycodo/
-After=network.target influxdb.service
+After=network.target influxdb.service {MODULES_SOCKET_UNIT}
+# Where users' modules run: reached when the daemon first has one to run. Only after its socket, not after
+# the service: ordered after that, a daemon that's being stopped couldn't have it started to stop Outputs.
+Wants={MODULES_SOCKET_UNIT}
 
 [Service]
 Type=notify
@@ -134,6 +146,8 @@ class Options:
     # The site nginx was installed with, which has port 80: True turns it off, False keeps it,
     # None asks whoever runs the install (and leaves it where there's nobody to ask)
     nginx_default_off: bool | None = None
+    # The first of the user IDs that users' modules run as. None: the one from before, or the usual one.
+    modules_first_id: int | None = None
 
 
 Say = Callable[[str], None]
@@ -149,6 +163,7 @@ def install(system: System, options: Options, say: Say = say_aloud) -> None:
 
 def _install(system: System, options: Options, uv: str, say: Say) -> None:
     _user(system, say)
+    _modules_user(system, say)
     # Before the release is built: what can be wrong here is quick to find and to put right
     settings, web_before, default_off = _settings(system, options, say)
     try:
@@ -164,7 +179,7 @@ def _install_release(
 ) -> None:
     previous = _current(system)
     release = _build_release(system, options.source, uv, say)
-    _units(system, say)
+    _units(system, settings, say)
     was_running = [
         unit for unit in ALL_UNITS if system.run(["systemctl", "is-active", "--quiet", unit], check=False).ok
     ]
@@ -276,7 +291,39 @@ def _check(system: System, options: Options) -> str:
                 "or put the web interface behind a web server of your own with --no-nginx-site"
             )
         web.site_files(system)
+    modules_service.check_ids(system, _first_id(system, options))
     return _find_uv(system, options.uv)
+
+
+def _first_id(system: System, options: Options) -> int:
+    """The first user ID for users' modules: as asked, else as the settings have it.
+
+    Raises AdminError for a number that can't be one, before it's written where the daemon reads it, and for
+    settings with a mistake in them: the IDs to look at would be a guess.
+    """
+    asked = options.modules_first_id
+    if asked is not None and not config.is_first_id(asked):
+        raise AdminError(
+            f"--modules-first-id is a user ID from {config.FIRST_ID_LEAST} to {config.FIRST_ID_MOST}, and {asked} isn't"
+        )
+    first = _saved(system).get("modules", {}).get("first_id", config.Config().modules_first_id)
+    return first if asked is None else asked
+
+
+def _saved(system: System) -> dict[str, dict[str, Any]]:
+    """What the settings file has, checked as the daemon checks it. Nothing when there's no file yet."""
+    file = system.path(CONFIG)
+    if not file.exists():
+        return {}
+    try:
+        # So a mistake in it is said the same way
+        config.load(file)
+        with file.open("rb") as opened:
+            return tomllib.load(opened)
+    except config.ConfigError as error:
+        raise AdminError(str(error).replace(str(file), CONFIG)) from None
+    except (OSError, tomllib.TOMLDecodeError) as error:
+        raise AdminError(f"{CONFIG} can't be read: {error}") from None
 
 
 def _wants_site(system: System, options: Options) -> bool:
@@ -310,6 +357,35 @@ def _find_uv(system: System, given: str | None) -> str:
         "uv builds Mycodo's environment, and it isn't installed. Install it "
         "(https://docs.astral.sh/uv/getting-started/installation/) or say where it is with --uv"
     )
+
+
+def _say_new_ids(system: System, first: int, say: Say) -> None:
+    """Say which user IDs users' modules run as from now on, and that a device which has one keeps it."""
+    say(f"Users' modules run as the user IDs {first} to {first + MODULES_IDS - 1} from now on")
+    try:
+        have = len(json.loads((system.path(MODULES_STATE) / "ids.json").read_text(encoding="ascii")))
+    except (OSError, ValueError, TypeError):
+        have = 0
+    if have:
+        say(
+            f"Note: {have} of the devices that run users' modules have a user ID from before, and keep it: what "
+            "they wrote belongs to it. Such a device is refused, and says so, once a user of the system has its ID."
+        )
+
+
+def _modules_user(system: System, say: Say) -> None:
+    """The user of the service that runs users' modules: in no group but its own. Nothing is its own but the
+    folder its modules keep things in, each in a folder only its own user ID can open."""
+    if not system.user_exists(MODULES_USER):
+        say(f"Creating the {MODULES_USER} user")
+        system.run(
+            ["useradd", "--system", "--user-group", "--home-dir", "/nonexistent", "--no-create-home",
+             "--shell", "/usr/sbin/nologin", MODULES_USER]
+        )  # fmt: skip
+    # Not systemd's StateDirectory=: see the unit. Others can go through it, and can't list it.
+    folder = system.path(MODULES_STATE)
+    folder.mkdir(parents=True, exist_ok=True)
+    system.own(folder, MODULES_USER, MODULES_USER, 0o711)
 
 
 def _user(system: System, say: Say) -> None:
@@ -364,6 +440,10 @@ def _build_release(system: System, source: Path, uv: str, say: Say) -> Path:
             },
         )  # fmt: skip
         system.run([release / "venv/bin/mycodo-daemon", "--version"])
+        # It installs the libraries of users' modules later, in the service for them, which can't reach
+        # anyone's home. With the release, so each release goes on with the uv it was built with.
+        shutil.copyfile(uv, release / "uv")
+        (release / "uv").chmod(0o755)
         _read_only(release)
     except BaseException:
         # Also when it's interrupted: half a release isn't left to be taken for a whole one
@@ -407,17 +487,7 @@ def _settings(system: System, options: Options, say: Say) -> tuple[config.Config
     folder, file = system.path(ETC), system.path(CONFIG)
     folder.mkdir(parents=True, exist_ok=True)
     system.own(folder, "root", USER, 0o750)
-    saved: dict[str, dict[str, Any]] = {}
-    if file.exists():
-        try:
-            # Checked as the daemon checks it, so a mistake in it is said the same way
-            config.load(file)
-            with file.open("rb") as opened:
-                saved = tomllib.load(opened)
-        except config.ConfigError as error:
-            raise AdminError(str(error).replace(str(file), CONFIG)) from None
-        except (OSError, tomllib.TOMLDecodeError) as error:
-            raise AdminError(f"{CONFIG} can't be read: {error}") from None
+    saved = _saved(system)
     database = dict(saved.get("influxdb", {}))
     if options.influxdb_url:
         database["url"] = options.influxdb_url
@@ -446,6 +516,15 @@ def _settings(system: System, options: Options, say: Say) -> tuple[config.Config
         served["nginx_site"] = False
         default_off = False
     saved["web"] = served
+    if options.modules_first_id is not None:
+        usual = config.Config().modules_first_id
+        before = saved.get("modules", {}).get("first_id", usual)
+        if options.modules_first_id == usual:
+            saved.pop("modules", None)
+        else:
+            saved["modules"] = {"first_id": options.modules_first_id}
+        if options.modules_first_id != before:
+            _say_new_ids(system, options.modules_first_id, say)
     text = _toml(saved)
     if not file.exists() or file.read_text(encoding="utf-8") != text:
         say(f"Writing {CONFIG}")
@@ -583,9 +662,10 @@ def _write_private(file: Path, text: str) -> None:
         opened.write(text)
 
 
-def _units(system: System, say: Say) -> None:
+def _units(system: System, settings: config.Config, say: Say) -> None:
     changed = False
-    for name, text in ((DAEMON_UNIT, DAEMON_SERVICE), *web.units(system).items()):
+    texts = {DAEMON_UNIT: DAEMON_SERVICE, **web.units(system), **modules_service.units(settings.modules_first_id)}
+    for name, text in texts.items():
         unit = system.path(UNITS) / name
         if not unit.exists() or unit.read_text(encoding="utf-8") != text:
             say(f"Writing {UNITS}/{name}")
@@ -602,6 +682,9 @@ def _stop(system: System) -> None:
     arrives on that would start the web server again."""
     system.run(["systemctl", "stop", WEB_SOCKET_UNIT, WEB_UNIT], check=False)
     system.run(["systemctl", "stop", DAEMON_UNIT], check=False)
+    # After the daemon, which has the users' Outputs set to what they stop as through it. Its socket too: the
+    # next daemon starts it as its unit file is now, and with the release that runs then.
+    system.run(["systemctl", "stop", MODULES_SOCKET_UNIT, MODULES_UNIT], check=False)
 
 
 def _current(system: System) -> Path | None:
@@ -748,11 +831,23 @@ def _put_back(
         if not (previous / "venv/bin/mycodo-web").exists():
             # A release from before the web interface: its service has nothing to run
             system.run(["systemctl", "disable", "--quiet", WEB_SOCKET_UNIT, WEB_UNIT], check=False)
-            was_running = [unit for unit in was_running if unit == DAEMON_UNIT]
-        # The daemon, then the web server with its socket: each as it was. A socket that listened
-        # while the web server was stopped listens again.
+            was_running = [unit for unit in was_running if unit in (DAEMON_UNIT, MODULES_SOCKET_UNIT)]
+        if not (previous / "venv/bin/mycodo-modules").exists():
+            # And one from before users' modules ran apart. Its unit files go: the daemon's unit wants the socket,
+            # so only disabled it would listen again, for a service that has nothing to run.
+            system.run(["systemctl", "disable", "--quiet", MODULES_SOCKET_UNIT], check=False)
+            for unit in (MODULES_SOCKET_UNIT, MODULES_UNIT):
+                (system.path(UNITS) / unit).unlink(missing_ok=True)
+            system.run(["systemctl", "daemon-reload"], check=False)
+            was_running = [unit for unit in was_running if unit != MODULES_SOCKET_UNIT]
+        # The socket of the users' modules, the daemon, then the web server with its socket: each as it
+        # was. A socket that listened while its service was stopped listens again.
         web_units = [unit for unit in (WEB_SOCKET_UNIT, WEB_UNIT) if unit in was_running]
-        for units in ([DAEMON_UNIT] if DAEMON_UNIT in was_running else [], web_units):
+        for units in (
+            [MODULES_SOCKET_UNIT] if MODULES_SOCKET_UNIT in was_running else [],
+            [DAEMON_UNIT] if DAEMON_UNIT in was_running else [],
+            web_units,
+        ):
             if units and not system.run(["systemctl", "start", *units], check=False).ok:
                 say(f"{units[-1]} didn't start either. Its log: journalctl -u {units[-1]} -n 50")
 
@@ -788,12 +883,18 @@ def uninstall(system: System, purge: bool = False, say: Say = say_aloud) -> None
     if not system.is_root():
         raise AdminError("Uninstalling needs root: run it with sudo")
     with _one_at_a_time(system):
-        units = [unit for unit in reversed(ALL_UNITS) if (system.path(UNITS) / unit).exists()]
-        if units:
+        # A socket in one command with its service: stopped alone, the service is started again by what arrives
+        # on the socket, and then runs on without its unit file. The daemon before the service that runs users'
+        # modules: it stops their Outputs through it.
+        together = ((WEB_UNIT, WEB_SOCKET_UNIT), (DAEMON_UNIT,), (MODULES_SOCKET_UNIT, MODULES_UNIT))
+        groups = [[unit for unit in group if (system.path(UNITS) / unit).exists()] for group in together]
+        if any(groups):
             say("Stopping and removing Mycodo's services")
-            system.run(["systemctl", "disable", "--now", "--quiet", *units], check=False)
-            for unit in units:
-                (system.path(UNITS) / unit).unlink()
+            for units in filter(None, groups):
+                system.run(["systemctl", "disable", "--now", "--quiet", *units], check=False)
+            for units in groups:
+                for unit in units:
+                    (system.path(UNITS) / unit).unlink()
             system.run(["systemctl", "daemon-reload"])
         web.remove_site(system, say)
         command = system.path(ADMIN_LINK)
@@ -801,18 +902,21 @@ def uninstall(system: System, purge: bool = False, say: Say = say_aloud) -> None
             command.unlink()
         say("Removing /opt/mycodo")
         shutil.rmtree(system.path(OPT), ignore_errors=True)
-        for folder in ("/run/mycodo", WEB_RUN, ADMIN_CACHE):
+        for folder in (RUN, WEB_RUN, ADMIN_CACHE):
             shutil.rmtree(system.path(folder), ignore_errors=True)
         if not purge:
-            say(f"Kept: {DATA} and {ETC}. To remove them too: mycodo-admin uninstall --purge")
+            # With what users' modules kept for themselves, where there is any
+            kept = f"{DATA}, {MODULES_STATE} and {ETC}" if system.path(MODULES_STATE).exists() else f"{DATA} and {ETC}"
+            say(f"Kept: {kept}. To remove them too: mycodo-admin uninstall --purge")
             return
         had_operator_token = system.path(OPERATOR_TOKEN).exists()
         say("Removing the settings and the data")
-        for folder in (ETC, DATA):
+        # With what users' modules kept for themselves
+        for folder in (ETC, DATA, MODULES_STATE):
             shutil.rmtree(system.path(folder), ignore_errors=True)
         if not system.path(MYCODO_8).exists():
             shutil.rmtree(system.path(CACHE), ignore_errors=True)
-        say(f"Left as they are: the {USER} user, and Mycodo's bucket and measurements in InfluxDB")
+        say(f"Left as they are: the users {USER} and {MODULES_USER}, and Mycodo's bucket and measurements in InfluxDB")
         if had_operator_token:
             say(
                 "The token that could do everything in InfluxDB went with the settings. Installing again "

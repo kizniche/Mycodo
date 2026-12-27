@@ -32,6 +32,11 @@ class Channel(TypedDict, total=False):
     channel: Required[int]
     type: Required[Literal["on_off", "pwm", "amount"]]
     name: str
+    # For an amount: whether it's a level (a voltage, a position) rather than a dose (a volume). A dose is
+    # given once. A level is set again when the Output is started again, after its settings changed or its
+    # process ended: one that isn't declared is lost then, until something sets it. The id of a boolean
+    # option where only the user knows.
+    level: bool | str
 
 
 class Option(TypedDict, total=False):
@@ -114,6 +119,8 @@ class _Module(TypedDict, total=False):
     requires_api: list[int]
     # Seconds between runs of a new device, for modules that run periodically
     period: float
+    # "own": its libraries are installed for it alone, and not beside those of other modules
+    environment: str
 
 
 class InputModule(_Module, total=False):

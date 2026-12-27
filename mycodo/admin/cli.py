@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -32,6 +33,11 @@ def build_parser() -> argparse.ArgumentParser:
         "so only check files you would also install.",
     )
     check.add_argument("files", nargs="+", type=Path, metavar="file")
+    check.add_argument(
+        "--as-root",
+        action="store_true",
+        help="run the files' code also when this is root. Mycodo itself never runs a module as root",
+    )
 
     install = commands.add_parser(
         "install",
@@ -69,6 +75,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     install.add_argument(
         "--https-port", type=int, metavar="PORT", help="the web interface's port for https (default: 443, or 8443)"
+    )
+    install.add_argument(
+        "--modules-first-id",
+        type=int,
+        metavar="ID",
+        help="the first of the 6000 user IDs that users' own modules run as, each device's as its own, for "
+        "a system that has the usual ones in use (default: 70000)",
     )
     install.add_argument(
         "--nginx-site",
@@ -165,6 +178,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(__version__)
         return 0
     if args.command == "module":
+        if not args.as_root and hasattr(os, "geteuid") and os.geteuid() == 0:
+            # sudo is a habit from the other commands. Mycodo runs a user's module as a user that can do little.
+            print(
+                "mycodo-admin: checking a module file runs its code, and this would run it as root. Run it "
+                "without sudo, or add --as-root if that's what you want.",
+                file=sys.stderr,
+            )
+            return 2
         return check_modules(args.files)
     if args.command in ("install", "uninstall", "status", "service", "user", "hardware"):
         return _system_command(args)
@@ -204,6 +225,7 @@ def _system_command(args: argparse.Namespace) -> int:
                     new_database=args.new_database,
                     no_start=args.no_start,
                     http_port=args.http_port,
+                    modules_first_id=args.modules_first_id,
                     https_port=args.https_port,
                     nginx_site=args.nginx_site,
                     nginx_default_off=args.nginx_default_off,

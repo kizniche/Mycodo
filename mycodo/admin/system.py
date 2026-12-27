@@ -30,6 +30,8 @@ CONFIG = "/etc/mycodo/mycodo.toml"
 OPERATOR_TOKEN = "/etc/mycodo/influxdb-operator-token"
 DATA = "/var/lib/mycodo"
 CACHE = "/var/cache/mycodo"
+# The daemon's own socket is in it
+RUN = "/run/mycodo"
 # What the admin tool downloads to build releases from. Root's own: the service can't change
 # what's installed from it.
 ADMIN_CACHE = "/var/cache/mycodo-admin"
@@ -47,6 +49,17 @@ NGINX = "/etc/nginx"
 # There while nginx's own first site is turned off for Mycodo's, so uninstalling turns it on again
 NGINX_DEFAULT_OFF = "/etc/mycodo/nginx-default-site-off"
 ADMIN_LINK = "/usr/local/bin/mycodo-admin"
+# The service that runs users' modules (see mycodo.isolation.host): its units, its user, which can't read or
+# change anything of Mycodo's, the socket the daemon reaches it on, and what its modules keep
+MODULES_UNIT, MODULES_SOCKET_UNIT = "mycodo-modules.service", "mycodo-modules.socket"
+MODULES_USER = "mycodo-modules"
+MODULES_SOCKET = "/run/mycodo-modules.sock"
+MODULES_STATE = "/var/lib/mycodo-modules"
+# The first user ID its processes run as, unless the settings name another, and how many follow: one for each
+# device, then the ones for what's done once. systemd and Debian both leave 65536 to 99999 alone, but nobody
+# has them reserved for Mycodo.
+MODULES_FIRST_ID, MODULES_DEVICE_IDS, MODULES_SHORT_IDS = 70000, 5000, 1000
+MODULES_IDS = MODULES_DEVICE_IDS + MODULES_SHORT_IDS
 # Where Mycodo 8 is, on a system that has it
 MYCODO_8 = "/opt/Mycodo"
 # Held by an install or uninstall while it runs
@@ -146,6 +159,40 @@ class System:
 
         primary = grp.getgrgid(pwd.getpwnam(user).pw_gid).gr_name
         return {primary} | {group.gr_name for group in grp.getgrall() if user in group.gr_mem}
+
+    def ids_taken(self, first: int, count: int) -> list[str]:
+        """The users and groups of the system that have an ID from ``first`` on, ``count`` of them, and the
+        ranges given out for containers (/etc/subuid, /etc/subgid) that reach into them. Each as words."""
+        import grp
+        import pwd
+
+        last = first + count - 1
+        taken = [f"the user {user.pw_name} ({user.pw_uid})" for user in pwd.getpwall() if first <= user.pw_uid <= last]
+        taken += [f"the group {one.gr_name} ({one.gr_gid})" for one in grp.getgrall() if first <= one.gr_gid <= last]
+        for name in ("/etc/subuid", "/etc/subgid"):
+            try:
+                lines = self.path(name).read_text(encoding="utf-8", errors="replace").splitlines()
+            except FileNotFoundError:
+                continue
+            except OSError as error:
+                raise AdminError(
+                    f"{name} can't be read, so Mycodo can't tell which IDs are given out: {error}"
+                ) from None
+            for number, line in enumerate(lines, 1):
+                if not line.strip() or line.lstrip().startswith("#"):
+                    continue
+                try:
+                    owner, start_text, size_text = line.split(":")
+                    start, size = int(start_text), int(size_text)
+                except ValueError:
+                    # Not skipped: the lines after it would be looked at, but this one could be a range too
+                    raise AdminError(
+                        f"Line {number} of {name} can't be read (a name, a first ID and a count, with a colon "
+                        "between them), so Mycodo can't tell which IDs are given out. Correct or remove it."
+                    ) from None
+                if start <= last and first < start + size:
+                    taken.append(f"{owner}'s range in {name} ({start} to {start + size - 1})")
+        return taken
 
     def owner(self, path: Path) -> str:
         return path.owner()

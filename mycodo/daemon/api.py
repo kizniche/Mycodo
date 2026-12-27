@@ -8,24 +8,37 @@ Settings themselves are read and changed through the service layer, not here.
 
 import asyncio
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
-from starlette.responses import JSONResponse, Response, StreamingResponse
+from starlette.responses import JSONResponse as _JSONResponse
+from starlette.responses import Response, StreamingResponse
 from starlette.routing import Route
 
 from mycodo.daemon.daemon import Daemon
+from mycodo.daemon.libraries import DontFit, LibrariesError, NoLibraries, NothingBefore, Unusable
 from mycodo.daemon.outputs import Refused
 from mycodo.daemon.runner import reason
+from mycodo.isolation.libraries import LibraryError
 from mycodo.measurements.types import check_id
 from mycodo.module import ModuleError
 from mycodo.registry import InvalidOptions
+from mycodo.services.devices import CantCheck
+from mycodo.text import json_bytes
 
 # Seconds between comment lines on an idle event stream, which keep the connection open
 KEEPALIVE = 15.0
+
+
+class JSONResponse(_JSONResponse):
+    """An answer that can always be sent: what a module says can have half a character in it (see
+    ``mycodo.text``), which would make the whole answer fail, also for the devices of other modules."""
+
+    def render(self, content: Any) -> bytes:
+        return json_bytes(content)
 
 
 def create_app(daemon: Daemon) -> Starlette:
@@ -100,6 +113,100 @@ def create_app(daemon: Daemon) -> Starlette:
                 for measurement_id, point in found.items()
             }
         )
+
+    async def check(request: Request) -> Response:
+        """Have a user's module check options, in its own process, before the web server saves them."""
+        asked = await _asked(request)
+        if isinstance(asked, Response):
+            return asked
+        options = asked.get("options")
+        try:
+            await daemon.check_options(
+                str(asked.get("kind", "")),
+                str(asked.get("module", "")),
+                str(asked.get("digest", "")),
+                options if isinstance(options, dict) else {},
+            )
+        except InvalidOptions as error:
+            return JSONResponse({"error": "Some options aren't right", "errors": dict(error.errors)}, status_code=400)
+        except LookupError as error:
+            return _error(404, str(error))
+        except CantCheck as error:
+            return _error(502, str(error))
+        return JSONResponse({"right": True})
+
+    async def libraries(request: Request) -> Response:
+        """The libraries of users' modules: which each one has, and the versions."""
+        if daemon.libraries is None:
+            return _error(404, "Users' modules aren't run on this system, so there are no libraries for them")
+        return JSONResponse(await daemon.libraries.overview())
+
+    async def _libraries(request: Request, do: Callable[[dict[str, Any]], Awaitable[Any]]) -> Response:
+        """Change something about libraries. It answers once that's done, which can be after minutes of
+        installing, with all there is to know then."""
+        asked = await _asked(request)
+        if isinstance(asked, Response):
+            return asked
+        try:
+            await do(asked)
+        except LookupError as error:
+            return _error(404, str(error))
+        except NoLibraries as error:
+            return _error(404, str(error))
+        except (DontFit, Unusable, NothingBefore) as error:
+            # Nothing is wrong: what was asked for can't be, and what there was stays
+            return _error(409, str(error))
+        except LibraryError as error:
+            return _error(400, str(error))
+        except LibrariesError as error:
+            return _error(502, str(error))
+        return await libraries(request)
+
+    async def typed_libraries(request: Request) -> Response:
+        async def do(asked: dict[str, Any]) -> None:
+            given = asked.get("libraries")
+            if not isinstance(given, list):
+                raise LibraryError("libraries is a list of names, each with the versions that will do")
+            await daemon.set_typed_libraries(given)
+
+        return await _libraries(request, do)
+
+    async def libraries_index(request: Request) -> Response:
+        async def do(asked: dict[str, Any]) -> None:
+            if daemon.libraries is None:
+                raise NoLibraries("Users' modules aren't run on this system, so there are no libraries for them")
+            await daemon.libraries.set_index(asked)
+
+        return await _libraries(request, do)
+
+    async def libraries_choice(request: Request) -> Response:
+        async def do(asked: dict[str, Any]) -> None:
+            if not isinstance(asked.get("own"), bool):
+                raise LibraryError("own is true for libraries of its own, and false for the shared ones")
+            await daemon.choose_libraries(request.path_params["kind"], request.path_params["module"], asked["own"])
+
+        return await _libraries(request, do)
+
+    async def libraries_update(request: Request) -> Response:
+        async def do(asked: dict[str, Any]) -> None:
+            compare = asked.get("compare", True)
+            if not isinstance(compare, bool):
+                raise LibraryError("compare is true or false")
+            await daemon.update_libraries(request.path_params["name"], compare=compare)
+
+        return await _libraries(request, do)
+
+    async def libraries_back(request: Request) -> Response:
+        async def do(asked: dict[str, Any]) -> None:
+            await daemon.libraries_as_before(request.path_params["name"])
+
+        return await _libraries(request, do)
+
+    async def libraries_again(request: Request) -> Response:
+        async def do(asked: dict[str, Any]) -> None:
+            await daemon.try_libraries_again(request.path_params["kind"], request.path_params["module"])
+
+        return await _libraries(request, do)
 
     async def channels(request: Request) -> Response:
         """Every running Output's channels: what each is set to, since when, by what."""
@@ -215,6 +322,14 @@ def create_app(daemon: Daemon) -> Starlette:
             Route("/measurements/latest", latest),
             Route("/pins", pins),
             Route("/i2c/{bus:int}/ask", bus, methods=["POST"]),
+            Route("/modules/check", check, methods=["POST"]),
+            Route("/libraries", libraries),
+            Route("/libraries/typed", typed_libraries, methods=["POST"]),
+            Route("/libraries/index", libraries_index, methods=["POST"]),
+            Route("/libraries/modules/{kind}/{module}/choice", libraries_choice, methods=["POST"]),
+            Route("/libraries/modules/{kind}/{module}/again", libraries_again, methods=["POST"]),
+            Route("/libraries/environments/{name}/update", libraries_update, methods=["POST"]),
+            Route("/libraries/environments/{name}/back", libraries_back, methods=["POST"]),
             Route("/channels", channels),
             Route("/channels/{channel_id}/set", switch, methods=["POST"]),
             Route("/channels/{channel_id}/hold", hold, methods=["POST"]),

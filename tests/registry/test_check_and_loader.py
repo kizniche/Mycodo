@@ -52,11 +52,31 @@ def test_a_complete_declaration_has_no_problems(declaration):
         (INPUT, {"channels": []}, "channels", "kind input has no field"),
         (INPUT, {"description": 5}, "description", "text"),
         (INPUT, {"links": "https://example.com"}, "links", "dict"),
+        (INPUT, {"links": {"datasheet": 5}}, "links", "dict of addresses"),
+        (INPUT, {"links": {"datasheet": None}}, "links", "dict of addresses"),
+        (INPUT, {"links": {"datasheet": [1, 2]}}, "links", "dict of addresses"),
+        (INPUT, {"links": {5: "https://example.com"}}, "links", "dict of addresses"),
+        # Half a character can't be shown: nowhere, so also not in what says so
+        (INPUT, {"name": "BME\ud800280"}, "MODULE", "half a character"),
+        (INPUT, {"links": {"data\udfffsheet": "https://example.com"}}, "MODULE", "half a character"),
+        (INPUT, {"options": [{"id": "a", "type": "text", "label": "A", "help": ["x", ("\ud800",)]}]}, "MODULE", "half"),
         (INPUT, {"interfaces": ["wifi"]}, "interfaces", "can hold"),
         (INPUT, {"dependencies": [{"name": "x"}]}, "dependencies", "pip"),
+        (INPUT, {"dependencies": [{"pip": "x", "version": "1.2"}]}, "dependencies", "says how it compares"),
+        (INPUT, {"dependencies": [{"pip": "x", "version": 2}]}, "dependencies", "are text"),
+        (INPUT, {"dependencies": [{"pip": "https://example.com/x.whl"}]}, "dependencies", "isn't a library's name"),
+        (INPUT, {"dependencies": [{"pip": "x --index-url=http://example.com"}]}, "dependencies", "isn't a library"),
+        (INPUT, {"dependencies": [{"pip": "x", "version": ">=1; os_name == 'nt'"}]}, "dependencies", "isn't a library"),
+        (INPUT, {"environment": "mine"}, "environment", "'own'"),
         (INPUT, {"options_version": 0}, "options_version", "1 or more"),
         (INPUT, {"requires_api": [2, 3]}, "requires_api", "this Mycodo has API version 1"),
         (INPUT, {"period": 0}, "period", "above 0"),
+        (INPUT, {"period": 1e300}, "period", "10 years at most"),
+        # More than can be stored, wherever it is
+        (INPUT, {"period": 10**4000}, "MODULE", "too large to be stored"),
+        (INPUT, {"options_version": 10**30}, "MODULE", "too large to be stored"),
+        (INPUT, {"measurements": [{"channel": -(10**30), "kind": "temperature", "unit": "celsius"}]}, "MODULE", "large"),
+        (INPUT, {"options": [{"id": "a", "type": "integer", "label": "A", "max": 2**63}]}, "MODULE", "too large"),
         (INPUT, {"listens": "yes"}, "listens", "True or False"),
         (INPUT, {"measurements": []}, "measurements", "lists what the module records"),
         (INPUT, {"measurements": [{"channel": 0, "kind": "temperature", "unit": "C"}]}, "measurements[0]", "Unknown unit 'C'"),
@@ -99,6 +119,9 @@ def test_a_complete_declaration_has_no_problems(declaration):
         (INPUT, {"commands": [{"id": "tare"}]}, "commands.tare", "Add a label"),
         (OUTPUT, {"channels": []}, "channels", "lists its channels"),
         (OUTPUT, {"channels": [{"channel": 0, "type": "relay"}]}, "channels[0]", "type is one of"),
+        (OUTPUT, {"channels": [{"channel": 0, "type": "pwm", "level": True}]}, "channels[0]", "of type amount"),
+        (OUTPUT, {"channels": [{"channel": 0, "type": "amount", "level": "no"}]}, "channels[0]", "a boolean option"),
+        (OUTPUT, {"channels": [{"channel": 0, "type": "amount", "level": 1}]}, "channels[0]", "a boolean option"),
         (OUTPUT, {"channels": [{"channel": 0, "type": "pwm"}, {"channel": 0, "type": "pwm"}]}, "channels[1]", "used once"),
         (OUTPUT, {"measurements": [{"channel": 4, "kind": "duration_time", "unit": "second"}]}, "measurements[0]",
          "no channel 4"),
@@ -189,7 +212,7 @@ def test_two_files_with_the_same_name_are_two_modules(write_module):
 
 
 def test_the_registry_has_the_modules_that_come_with_mycodo():
-    registry = Registry.with_builtin(packages=False)
+    registry = Registry.with_builtin()
     assert registry.problems == {}
     cpu_load = registry.get("input", "system_cpu_load")
     assert (cpu_load.source, cpu_load.name) == ("builtin", "CPU load")
@@ -206,7 +229,8 @@ def test_the_registry_loads_a_folder_and_keeps_what_is_wrong_with_the_rest(write
     write_module("INPUT_INFORMATION = {}\n", "old.py", folder="custom/inputs")
     write_module(SENSOR, "copy_of_sensor.py", folder="custom/inputs")
     write_module("raise RuntimeError('not a module')\n", "_helpers.py", folder="custom/inputs")
-    registry = Registry.with_builtin(custom=tmp_path / "custom", packages=False)
+    registry = Registry.with_builtin()
+    registry.add_directory(tmp_path / "custom", "custom")
     modules = [(module.kind, module.id, module.source) for module in registry.all()]
     assert ("input", "system_cpu_load", "builtin") in modules
     assert [module for module in modules if module[2] != "builtin"] == [
@@ -220,28 +244,6 @@ def test_the_registry_loads_a_folder_and_keeps_what_is_wrong_with_the_rest(write
     assert registry.find("input", "nothing") is None
     with pytest.raises(UnknownModule, match="no input module with the id nothing"):
         registry.get("input", "nothing")
-
-
-def test_modules_of_installed_packages_are_found_by_their_entry_point(write_module, monkeypatch, tmp_path):
-    import importlib.metadata
-    import sys
-
-    write_module(RELAYS.replace("test_relays", "packaged_relays"), "packaged_module.py", folder="site")
-    write_module("MODULE = {'kind': 'output'}\n", "broken_module.py", folder="site")
-    monkeypatch.syspath_prepend(str(tmp_path / "site"))
-    found = [
-        importlib.metadata.EntryPoint("relays", "packaged_module", "mycodo.modules"),
-        importlib.metadata.EntryPoint("broken", "broken_module", "mycodo.modules"),
-        importlib.metadata.EntryPoint("missing", "a_package_that_isnt_installed", "mycodo.modules"),
-    ]
-    monkeypatch.setattr(importlib.metadata, "entry_points", lambda group: found if group == "mycodo.modules" else [])
-    registry = Registry()
-    registry.add_entry_points()
-    assert registry.get("output", "packaged_relays").source == "package"
-    assert set(registry.problems) == {"broken = broken_module", "missing = a_package_that_isnt_installed"}
-    assert "ModuleNotFoundError" in registry.problems["missing = a_package_that_isnt_installed"][0].message
-    for name in ("packaged_module", "broken_module"):
-        sys.modules.pop(name, None)
 
 
 @pytest.mark.parametrize(
@@ -319,7 +321,8 @@ def test_one_bad_file_never_stops_the_others(write_module, tmp_path):
     for name, text in BAD_FILES.items():
         write_module(text, name)
     write_module(RELAYS, "relays.py")
-    registry = Registry.with_builtin(custom=tmp_path / "custom", packages=False)
+    registry = Registry.with_builtin()
+    registry.add_directory(tmp_path / "custom", "custom")
     assert [module.id for module in registry.all() if module.source != "builtin"] == ["test_relays"]
     assert registry.get("input", "system_cpu_load").source == "builtin"
     assert {where.replace("\\", "/").rsplit("/", 1)[-1] for where in registry.problems} == set(BAD_FILES)
@@ -338,3 +341,43 @@ def test_an_error_nobody_expected_is_still_that_files_problem(write_module, monk
     assert registry.add_file(write_module(SENSOR)) is None
     ((problem,),) = registry.problems.values()
     assert "can't be checked: RuntimeError: a bug in the check" in problem.message
+
+
+def test_a_declaration_has_its_limits():
+    deep: list = []
+    for _ in range(100_000):
+        deep = [deep]
+    itself: list = []
+    itself.append(itself)
+    for given in (deep, itself, "x" * 300_000, list(range(6000))):
+        (problem,) = check_declaration(INPUT | {"description": given}, units)
+        assert problem.field == "MODULE" and ("more than" in problem.message or "deeper" in problem.message)
+
+
+def test_what_a_user_wrote_is_isolated_wherever_it_is(write_module):
+    text = 'MODULE["options"] = [{"id": "code", "type": "code", "label": "Code"}]\n'
+    path = write_module(SENSOR)
+    assert not load_file(path, units, "builtin").isolated
+    assert load_file(path, units, "custom").isolated and load_file(path, units, "package").isolated
+    # Also in a module that comes with Mycodo, for a device's options or its channels'
+    for name, added in (("one.py", text), ("two.py", text.replace("options", "channel_options"))):
+        assert load_file(write_module(SENSOR + "\n" + added, name), units, "builtin").isolated
+    # And for what's typed into a command
+    command = (
+        text.replace('["options"] = [', '["commands"] = [{"id": "try_it", "label": "Try", "fields": [').strip() + "}]\n"
+    )
+    command = SENSOR + "\n    def try_it(self, code):\n        pass\n\n" + command
+    assert load_file(write_module(command, "three.py"), units, "builtin").isolated
+
+
+def test_a_module_says_which_methods_it_has(write_module):
+    methods = (
+        "    async def setup(self):\n        pass\n\n    @classmethod\n    def validate(cls, options):\n        pass\n"
+    )
+    module = load_file(write_module(SENSOR + "\n" + methods), units)
+    assert module.methods == {"setup": True, "measure": False, "validate": False}
+
+
+def test_the_largest_whole_number_that_can_be_stored_is_taken():
+    option = {"id": "a", "type": "integer", "label": "A", "max": 2**63 - 1, "min": -(2**63) + 1}
+    assert check_declaration(copy.deepcopy(INPUT) | {"options": [option]}, units) == []

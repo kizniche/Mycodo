@@ -17,6 +17,7 @@ from mycodo.config import Config
 from mycodo.daemon import Daemon, DaemonError
 from mycodo.daemon.api import _events, create_app
 from mycodo.daemon.cli import main, notify
+from mycodo.daemon.runner import Status
 from mycodo.db import Database, Device, current_revision, head_revision, upgrade
 from mycodo.measurements import InfluxDBStore
 from mycodo.registry import Registry
@@ -82,7 +83,7 @@ async def test_what_cant_be_run_says_why_without_stopping_the_rest(daemon, devic
     await eventually(lambda: daemon.status_of(probe.id).state == "running")
     await eventually(lambda: daemon.status_of(relay.id).state == "running")
     assert "saved options don't fit the module" in daemon.status_of(stale.id).message
-    assert daemon.status_of(gone.id).message == "The module removed_module isn't installed"
+    assert daemon.status_of(gone.id).message == "The module removed_module isn't installed, or its file can't be used"
     assert daemon.status()["devices"] == {"error": 2, "running": 2}
 
 
@@ -452,9 +453,10 @@ def test_leaving_gives_the_module_threads_a_moment_to_end(monkeypatch, caplog):
 
 def write_config(tmp_path, url="http://127.0.0.1:9"):
     file = tmp_path / "mycodo.toml"
-    data, run = (tmp_path / "data").as_posix(), (tmp_path / "run").as_posix()
+    data, run, cache = ((tmp_path / name).as_posix() for name in ("data", "run", "cache"))
     file.write_text(
-        f'[paths]\ndata = "{data}"\nrun = "{run}"\n\n[influxdb]\nurl = "{url}"\ntoken = "not-a-real-token"\n',
+        f'[paths]\ndata = "{data}"\nrun = "{run}"\ncache = "{cache}"\n\n'
+        f'[influxdb]\nurl = "{url}"\ntoken = "not-a-real-token"\n',
         encoding="utf-8",
     )
     (tmp_path / "data").mkdir()
@@ -467,18 +469,21 @@ async def test_an_installations_daemon_is_made_from_its_settings(tmp_path, write
     file = write_config(tmp_path)
     custom = tmp_path / "data" / "custom" / "inputs"
     custom.mkdir(parents=True)
-    (custom / "probe.py").write_text(PROBE, encoding="utf-8")
+    (custom / "probe.py").write_text("raise RuntimeError('run in the daemon')\n" + PROBE, encoding="utf-8")
     from mycodo.config import load
 
     daemon = Daemon.from_config(load(file))
     try:
-        # A new installation's database is created, with the modules that come with Mycodo and the user's own
+        # A new installation's database is created, with the modules that come with Mycodo
         assert (tmp_path / "data" / "mycodo.db").exists()
-        assert {module.id for module in daemon.registry.all()} >= {"system_cpu_load", "probe"}
-        assert [module.id for module in daemon.registry.all() if module.source != "builtin"] == ["probe"]
+        assert "system_cpu_load" in {module.id for module in daemon.registry.all()}
+        assert all(module.source == "builtin" for module in daemon.registry.all())
         assert isinstance(daemon.store, InfluxDBStore)
         await daemon.start()
         assert daemon.status()["devices"] == {}
+        # The user's own is read in a process of its own, which there's no service for here
+        await eventually(lambda: daemon.registry.problems)
+        assert "run in the daemon" not in str(daemon.registry.problems)
     finally:
         await daemon.stop()
 
@@ -555,7 +560,7 @@ async def test_the_real_daemon_measures_answers_on_its_socket_and_stops_cleanly(
     config = Config(data_dir=tmp_path / "data", run_dir=tmp_path / "run")
     database = Database(config.database)
     upgrade(database)
-    devices = DeviceService(database, Registry.with_builtin(packages=False))
+    devices = DeviceService(database, Registry.with_builtin())
     cpu = devices.add("input", "system_cpu_load")
     devices.update(cpu.id, enabled=True, period=0.2)
     database.close()
@@ -716,3 +721,12 @@ async def test_the_loop_doesnt_wait_for_another_process_writing_to_the_database(
     await meanwhile
     # Not a wait of the whole time: half of it leaves room for a slow system
     assert max(late) < 0.25
+
+
+async def test_half_a_character_in_what_a_device_says_fails_no_answer(daemon, devices):
+    """One device's words (a lone surrogate in them) don't cost the status of all."""
+    device = devices.add("input", "probe")
+    daemon._not_running[device.id] = Status(state="error", message="It said \ud800", errors=1)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(create_app(daemon)), base_url="http://daemon") as api:
+        answer = await api.get("/devices")
+        assert answer.status_code == 200 and answer.json()[device.id]["message"] == "It said ?"

@@ -14,9 +14,10 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
-from fastapi import FastAPI, Query, Request
+from fastapi import Depends, FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse as _JSONResponse
+from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
@@ -37,11 +38,20 @@ from mycodo.services import (
     UserInfo,
     UserService,
 )
+from mycodo.text import all_sound, json_bytes
 from mycodo.web.ages import age_of, is_old
 from mycodo.web.daemon import DaemonClient, DaemonDown, DaemonRefused
 
 # Past values given by one request, unless it asks for fewer, and the most it can ask for
 VALUES_DEFAULT, VALUES_MOST = 1000, 10000
+
+
+class JSONResponse(_JSONResponse):
+    """An answer that can always be sent: a text with half a character in it (see ``mycodo.text``) would make
+    the whole answer fail."""
+
+    def render(self, content: Any) -> bytes:
+        return json_bytes(content)
 
 
 class ApiError(Exception):
@@ -50,6 +60,20 @@ class ApiError(Exception):
     def __init__(self, status: int, error: str, **more: Any) -> None:
         super().__init__(error)
         self.status, self.error, self.more = status, error, more
+
+
+async def _sound_body(request: Request) -> None:
+    """Refuse what has half a character in a text (see ``mycodo.text``): it would be stored, and whatever writes
+    it out later would fail as a whole."""
+    if request.method not in ("POST", "PUT", "PATCH"):
+        return
+    try:
+        sent = await request.json()
+    except ValueError:
+        # Said where it's read as what the address takes
+        return
+    if not all_sound(sent):
+        raise ApiError(400, "A text in what was sent has half a character (a lone surrogate): it can't be stored")
 
 
 class Taken(BaseModel):
@@ -339,6 +363,8 @@ def create_api(
         # Mycodo's version, which the login page's own addresses say too
         openapi_url="/openapi.json",
         responses=_PROBLEMS,
+        default_response_class=JSONResponse,
+        dependencies=[Depends(_sound_body)],
     )
 
     @api.exception_handler(ApiError)

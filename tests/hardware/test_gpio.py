@@ -8,7 +8,7 @@ import pytest
 
 from mycodo import boards
 from mycodo.hardware import gpio
-from mycodo.hardware.gpio import Edge, LineInfo, Pins, find_pwm, pwm_line
+from mycodo.hardware.gpio import Edge, LineInfo, Pins, _LinuxLine, find_pwm, pwm_line
 from mycodo.module import ModuleError, NoSuchPin, PinError, PinInUse, PwmNotSetUp
 
 CM4 = boards.boards()["raspberry_pi_cm4"]
@@ -534,3 +534,19 @@ def test_a_software_pwm_on_another_chips_line_isnt_this_boards(tmp_path):
     for frequency in ("100", True):
         with pytest.raises(PinError, match="A frequency is a number of cycles per second"):
             fan.set(50, frequency)
+
+
+def test_two_that_wait_for_one_pins_edges_dont_wait_for_each_other():
+    pytest.importorskip("gpiod")
+    waits = []
+
+    class Request:
+        def wait_edge_events(self, timeout):
+            waits.append(timeout)
+            # There are some, and then another thread has taken them
+            return timeout != 0
+
+        def read_edge_events(self):
+            raise AssertionError("This would wait for the next, and nothing could let go of the pin meanwhile")
+
+    assert _LinuxLine(Request(), 17).edges(0.2) == [] and waits == [0.2, 0]

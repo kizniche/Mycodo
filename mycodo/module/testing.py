@@ -375,11 +375,13 @@ def create(cls: type[Module], options: Mapping[str, Any] | None = None, context:
     """
     # Imported here: a module file imports mycodo.module, which this package is part of
     from mycodo.registry.loader import ModuleLoadError, from_namespace
+    from mycodo.registry.options import finished
 
     try:
         loaded = from_namespace(sys.modules[cls.__module__], Units(), "test", cls.__module__)
     except ModuleLoadError as error:
         raise AssertionError(str(error)) from None
     context = context or FakeContext()
-    context.options = loaded.validate(options or {})
+    context.options = finished(loaded.validate(options or {}))
+    assert loaded.cls is not None
     return loaded.cls(context)

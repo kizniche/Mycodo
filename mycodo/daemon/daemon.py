@@ -7,9 +7,11 @@ listens what's happening: new values, and devices starting, failing and stopping
 
 import asyncio
 import contextlib
+import json
 import logging
+import threading
 import time
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Coroutine, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
@@ -17,24 +19,41 @@ from pathlib import Path
 from typing import Any, TypeVar
 from weakref import WeakValueDictionary
 
+from pydantic import BaseModel
+
 from mycodo import __version__
 from mycodo.boards import BoardError, choose
 from mycodo.config import Config
+from mycodo.daemon.apart import Apart
 from mycodo.daemon.clock import Clock
 from mycodo.daemon.context import DeviceContext, DeviceOutputs, SavedState
 from mycodo.daemon.devicelog import DEVICE_LOGGER, DeviceLog, Line
+from mycodo.daemon.files import NotDone, UserFiles
 from mycodo.daemon.functions import CARRY_ON_FOR, FunctionOutputs, FunctionRunner
-from mycodo.daemon.outputs import OFF, ON, UNKNOWN, ChannelState, OutputRunner, Refused, Resume, check_duration
+from mycodo.daemon.libraries import TYPED, Libraries, NoLibraries
+from mycodo.daemon.outputs import (
+    OFF,
+    ON,
+    UNKNOWN,
+    ChannelState,
+    NotKnown,
+    OutputRunner,
+    Refused,
+    Resume,
+    check_duration,
+)
 from mycodo.daemon.runner import ERROR, RUNNING, STOP_TIMEOUT, STOPPED, InputRunner, Runner, Status, in_words, reason
 from mycodo.daemon.sharing import Sharing
 from mycodo.db import Database, DeviceKind, current_revision, head_revision, upgrade
 from mycodo.hardware.gpio import Pins
 from mycodo.hardware.i2c import Answers, Buses, ask
+from mycodo.isolation.service import SOCKET, Modules, ServiceError
 from mycodo.measurements import InfluxDBStore, MeasurementStore, MeasurementWriter, Point
-from mycodo.registry import Registry
+from mycodo.module import ModuleError
+from mycodo.registry import InvalidOptions, LoadedModule, Registry, UnknownModule
 from mycodo.services import DeviceInfo, DeviceService, NotFound
-from mycodo.services.devices import RUN_KEY, STATE_MEASUREMENTS
-from mycodo.units import load_units
+from mycodo.services.devices import RUN_KEY, STATE_MEASUREMENTS, CantCheck, check_failed
+from mycodo.units.database import load_units
 
 logger = logging.getLogger(__name__)
 
@@ -52,8 +71,12 @@ _ORDER = (DeviceKind.OUTPUT, DeviceKind.INPUT, DeviceKind.FUNCTION)
 # Seconds between the daemon's notes that it's running: how exactly it's known, after it ended
 # without stopping, when its outputs were last under its control
 RUNNING_FILE_INTERVAL = 30.0
+# Beside that file: the deactivated Outputs that couldn't be set to what they stop as, each with its pins
+UNSET_FILE = "unset-outputs"
 # Seconds one Output gets to be set to what it stops as, after a daemon that ended without stopping
 STOP_OUTPUT_TIMEOUT = 30.0
+# Seconds an Output waits then for its module's file to be read, when that's new or has changed
+READING_TIMEOUT = 30.0
 
 Event = dict[str, Any]
 T = TypeVar("T")
@@ -87,20 +110,37 @@ class Daemon:
         pins: Pins | None = None,
         running_file: Path | None = None,
         clock: Clock | None = None,
+        modules_socket: Path | None = None,
+        user_files: Path | None = None,
+        kept_modules: Path | None = None,
     ) -> None:
         """
+        :param user_files: the folder of the users' own module files. They're read when the daemon starts
+        :param kept_modules: the file that what was read of them is kept in, for the next start and for the web server
+        :param modules_socket: the socket of the service that has a process for each module that isn't
+            Mycodo's own. None: there's none, and those modules aren't run
         :param clock: whether the system's clock is right. None: the system is asked
         :param write_interval: seconds between writes to the store
         :param check_interval: seconds between looks at the database for changes the daemon wasn't told about
         :param stop_timeout: seconds a device being stopped is waited for
         :param pins: the system's pins, when not the ones of the board it's recognized as
         :param running_file: a file that's there while the daemon runs: one found at the start says
-            the daemon ended without stopping, so what its outputs were set to isn't known from then
+            the daemon ended without stopping, so what its outputs were set to isn't known from then.
+            The Outputs that are still to be set are noted beside it
         """
         self.database = database
         self.registry = registry
         self.store = store
-        self.devices = DeviceService(database, registry)
+        self._modules = (
+            Modules(modules_socket, self._device_ids, self._environments) if modules_socket is not None else None
+        )
+        # Which libraries each of the users' modules runs with
+        self.libraries = (
+            Libraries(database, self._modules) if self._modules is not None else None
+        )  # The users' module files: read in processes of their own, which their check of options is done in too
+        self.files = UserFiles(registry, self._modules, user_files, kept_modules, self.libraries)
+        self._reading: asyncio.Task[None] | None = None
+        self.devices = DeviceService(database, registry, checks=_Checks(self))
         self.writer = MeasurementWriter(store, pending_file, interval=write_interval)
         # The system's buses: one lock each, shared by the devices on it
         self.buses = Buses()
@@ -117,8 +157,13 @@ class Daemon:
         # Devices that were stopped while a call of their module hadn't returned
         self._stuck: dict[str, Runner] = {}
         self._running_file = running_file
-        # An Output that was stopped while the daemon runs and couldn't set every channel
-        self._unset_outputs = False
+        # The Outputs that were deactivated, and couldn't be set to what they stop as then, each with the
+        # pins it had. Kept in a file until they are: what one switches may be on, whether or not the
+        # daemon stops as it should.
+        self._unset_outputs: dict[str, frozenset[str]] = {}
+        self._unset_file = running_file.with_name(UNSET_FILE) if running_file is not None else None
+        # For both files: they're written in threads, which go on when what waits for them is ended
+        self._files_lock = threading.Lock()
         self._measurements: dict[str, tuple[str, ...]] = {}
         # Whether each measurement the daemon has seen is stored only when it changes, and those of
         # the running devices, whose last value is what they are now. Read from modules' threads:
@@ -144,6 +189,8 @@ class Daemon:
         # What each Output's channels should be at, from all that want something of them
         self.clock = clock if clock is not None else Clock()
         self.sharing = Sharing(self._running_channel, self._publish_channel, lambda: self.clock.right)
+        # Why options that an older version of a module saved couldn't be converted
+        self._not_converted: dict[str, str] = {}
         self._stopped = False
         self._streams_ended = False
         # Each device's newest log lines, for its page
@@ -160,7 +207,7 @@ class Daemon:
             upgrade(database)
         with database.read() as session:
             units = load_units(session)
-        registry = Registry.with_builtin(units, custom=config.custom_modules)
+        registry = Registry.with_builtin(units)
         for where, problems in registry.problems.items():
             logger.warning("A module can't be used: %s: %s", where, "; ".join(str(problem) for problem in problems))
         store = InfluxDBStore(config.influxdb_url, config.influxdb_token, config.influxdb_org, config.influxdb_bucket)
@@ -176,6 +223,9 @@ class Daemon:
             pins=Pins(board),
             running_file=config.data_dir / "running",
             clock=Clock(config.data_dir / "clock"),
+            modules_socket=Path(SOCKET),
+            user_files=config.custom_modules,
+            kept_modules=config.kept_modules,
         )
 
     def pin_states(self) -> dict[str, Any]:
@@ -192,35 +242,114 @@ class Daemon:
 
         A pin stays as it was last set when the process that drove it ends: a relay that was on
         is still on. systemd runs this after the daemon has ended, however it ended, so nothing
-        stays on that the daemon would have switched off. Nothing is started, and nothing is
-        done when the daemon stopped as it should. Returns whether every Output was set.
+        stays on that the daemon would have switched off. When the daemon stopped as it should,
+        only the deactivated Outputs it couldn't set then are tried again. Nothing is started.
+        Returns whether every Output was set.
         """
-        if self._running_file is None or not self._running_file.exists():
+        ended_badly = self._running_file is not None and self._running_file.exists()
+        self._unset_outputs = self._noted_unset()
+        if not ended_badly and not self._unset_outputs:
             return True
-        logger.warning("The daemon ended without stopping its outputs: setting each to what it stops as")
-        outputs = [
-            device for device in self.devices.all(secrets=True) if device.kind == DeviceKind.OUTPUT and device.enabled
-        ]
-        results = await asyncio.gather(*(self._only_stop(device) for device in outputs))
-        every = all(results)
+        self._loop = asyncio.get_running_loop()
+        await asyncio.to_thread(self.files.take_known)
+        if self.files.unread:
+            # Only the Outputs whose module that is wait for it
+            self._reading = asyncio.create_task(self.files.read_the_rest(in_order=False), name="users-files")
+        if ended_badly:
+            logger.warning("The daemon ended without stopping its outputs: setting each to what it stops as")
+        devices = self.devices.all(secrets=True)
+        outputs = [device for device in devices if device.kind == DeviceKind.OUTPUT]
+        # A pin can be another device's by now
+        taken = {pin: device.name for device in devices if device.enabled for pin in self._pins_of(device)}
+        self._give_up_what_changed(outputs, taken)
+        left = [device for device in outputs if not device.enabled and device.id in self._unset_outputs]
+        earlier = {device.id: asyncio.create_task(self._only_stop_left(device, taken)) for device in left}
+
+        def may_be(device: DeviceInfo) -> list[DeviceInfo]:
+            """The ones left that could switch the same as an active Output: a topic or an address isn't one's own."""
+            return [one for one in left if one.module == device.module and not self._pins_of(one)]
+
+        async def set_active(device: DeviceInfo) -> bool:
+            # Active Outputs have the last word
+            await asyncio.gather(*(earlier[one.id] for one in may_be(device)))
+            return await self._only_stop(device)
+
+        active = [device for device in outputs if device.enabled and (ended_badly or may_be(device))]
+        results = await asyncio.gather(*(set_active(device) for device in active))
+        done = {device_id for device_id, task in earlier.items() if await task}
+        done |= {device.id for device, worked in zip(active, results, strict=True) if worked}
+        self._forget_unset(done)
+        every = all(results) and done >= set(earlier)
+        if self._reading is not None:
+            self._reading.cancel()
+            await asyncio.gather(self._reading, return_exceptions=True)
+        if self._modules is not None:
+            self._modules.close()
         for step in (self.writer.stop, self.store.close):
             try:
                 await step()
             except Exception:
                 logger.exception("Couldn't finish %s", step.__qualname__)
         self.database.close()
-        if every:
-            # What every output is at is known again
+        if all(results) and self._running_file is not None:
+            # What every active output is at is known again
             with contextlib.suppress(OSError):
                 self._running_file.unlink(missing_ok=True)
         return every
 
+    async def _only_stop_left(self, device: DeviceInfo, taken: Mapping[str, str]) -> bool:
+        """The same for an Output that was deactivated. Not for one whose pins others have by now.
+
+        :param taken: the pins of the active Outputs, each with whose it is
+        """
+        pins = self._pins_of(device)
+        others = [f"{pin} is used by {taken[pin]}" for pin in sorted(pins & set(taken))]
+        if not others:
+            return await self._only_stop(device)
+        if pins <= set(taken):
+            logger.info("%s isn't set to what it stops as: %s", device.name, ", ".join(others))
+            return True
+        logger.error("%s couldn't be set to what it stops as: %s", device.name, ", ".join(others))
+        return False
+
+    def _pins_of(self, device: DeviceInfo) -> set[str]:
+        """The pins a device's options name, by the board's names for them."""
+        module = self.registry.find(device.kind, device.module)
+        if module is None:
+            return set()
+
+        def chosen(options: Iterable[Mapping[str, Any]], values: Mapping[str, Any]) -> Iterator[str]:
+            for option in options:
+                value = values.get(option["id"])
+                if option["type"] == "gpio_pin" and value:
+                    pin = self.pins.board.pin(str(value))
+                    yield pin.name if pin is not None else str(value).strip().upper()
+                elif option["type"] == "group_list":
+                    for item in value or []:
+                        yield from chosen(option["options"], item)
+
+        found = set(chosen(module.options, device.options))
+        for channel in device.channels:
+            found.update(chosen(module.declaration.get("channel_options", []), channel.options))
+        return found
+
     async def _only_stop(self, device: DeviceInfo) -> bool:
         """One Output to what it stops as, for stop_outputs()."""
         module = self.registry.find(device.kind, device.module)
+        if module is None and self._reading is not None:
+            # For its own file, not for all of them: another's can hang
+            loop = asyncio.get_running_loop()
+            until = loop.time() + READING_TIMEOUT
+            while module is None and not self._reading.done() and (left := until - loop.time()) > 0:
+                await self.files.taken(left)
+                module = self.registry.find(device.kind, device.module)
+            if module is not None:
+                device = self.devices.get(device.id, secrets=True)
         try:
-            if module is None or not device.options_valid:
+            if module is None or not device.options_valid or self._is_older(device):
                 raise DaemonError("its module isn't installed, or its options don't fit it")
+            if module.isolated and self._modules is None:
+                raise DaemonError("modules that aren't Mycodo's own can't be run on this system")
             context = DeviceContext(
                 device,
                 module,
@@ -232,7 +361,7 @@ class Daemon:
                 buses=self.buses,
                 pins=self.pins,
             )
-            runner = OutputRunner(module, context, stop_timeout=self._stop_timeout)
+            runner = OutputRunner(module, context, stop_timeout=self._stop_timeout, calls=self._apart(module, context))
             async with asyncio.timeout(STOP_OUTPUT_TIMEOUT):
                 if not await runner.only_stop():
                     raise DaemonError("its module didn't return, or a channel couldn't be set")
@@ -249,16 +378,21 @@ class Daemon:
                 f"The settings database is at revision {current} and this version of Mycodo needs {needed}. "
                 "Upgrade it, as the mycodo user: mycodo-daemon --upgrade-database"
             )
-        for device_id, problem in (await self._in_database(self.devices.upgrade_options)).items():
-            if problem is not None:
-                logger.warning("The options of device %s couldn't be converted: %s", device_id, problem)
-        self.started_at = datetime.now(UTC)
         self._loop = asyncio.get_running_loop()
+        await asyncio.to_thread(self.files.take_known)
+        if self.libraries is not None:
+            self.libraries.begin()
+        self._look_after_libraries(self.registry.all())
+        self._say_converted(await self._in_database(self.devices.upgrade_options))
+        self.started_at = datetime.now(UTC)
         logging.getLogger(DEVICE_LOGGER).addHandler(self.device_log)
         self.writer.start()
         self._tasks = [asyncio.create_task(self._watch_the_loop(), name="loop-delay")]
         listed = await self._in_database(lambda: self.devices.all(secrets=True))
         await self._mark_outputs_not_known(listed)
+        self._unset_outputs = await asyncio.to_thread(self._noted_unset)
+        taken = {pin: device.name for device in listed if device.enabled for pin in self._pins_of(device)}
+        await asyncio.to_thread(self._give_up_what_changed, listed, taken)
         await self._read_partners()
         self._tasks.append(asyncio.create_task(self._say_its_running(), name="running-file"))
         await asyncio.to_thread(self.clock.look)
@@ -269,6 +403,7 @@ class Daemon:
         active = [device for device in listed if device.enabled and device.kind != DeviceKind.ACTION]
         for device in sorted(active, key=lambda one: _ORDER.index(DeviceKind(one.kind))):
             await self._start(device)
+        self._tasks.append(asyncio.create_task(self._read_users_files(listed), name="users-files"))
         # Once everything is started: it would take a device that isn't yet for one it wasn't told about
         self._tasks.append(asyncio.create_task(self._check_every_interval(), name="check-for-changes"))
         logger.info("Mycodo %s is running %s devices", __version__, len(self._runners))
@@ -284,6 +419,12 @@ class Daemon:
         # No change is taken up from here on. One that is under way is finished first: an Output that's
         # between being stopped and started again is one of those that are stopped below.
         self._stopped = True
+        # That can be a device whose options its module is converting: the Outputs aren't kept waiting for it
+        self.files.close()
+        if self.libraries is not None:
+            # Whatever waits for libraries waits no longer: what was being installed is installed at the next
+            # start. Nothing here waits for it to end: that's below, once the Outputs are stopped.
+            self.libraries.stopping()
         for lock in list(self._locks.values()):
             async with lock:
                 pass
@@ -314,14 +455,27 @@ class Daemon:
         for runner, result in zip(owed, results, strict=True):
             if isinstance(result, BaseException):
                 logger.error("%s didn't stop cleanly: %s", runner.device.name, result)
+        if self.libraries is not None:
+            try:
+                await self.libraries.close()
+            except Exception:
+                logger.exception("What was being installed didn't end cleanly")
+        if self._modules is not None:
+            self._modules.close()
         logging.getLogger(DEVICE_LOGGER).removeHandler(self.device_log)
-        unset = self._unset_outputs or any(
-            isinstance(runner, OutputRunner) and runner.unset for runner in runners.values()
-        )
-        if self._running_file is not None and not owed and not unset:
-            # Every output was set to what it stops as: what they're at is known
-            with contextlib.suppress(OSError):
-                self._running_file.unlink(missing_ok=True)
+        outputs = {device_id: runner for device_id, runner in runners.items() if isinstance(runner, OutputRunner)}
+        # Also those that were to be started again, and couldn't be
+        unset = any(runner.unset for runner in outputs.values()) or any(one.owes for one in self._left.values())
+        late = {runner.device.id for runner in owed}
+        self._forget_unset({one for one, runner in outputs.items() if not runner.unset and one not in late})
+        if self._running_file is not None:
+            with contextlib.suppress(OSError), self._files_lock:
+                if owed or unset:
+                    # It can be that the daemon didn't run long enough to say so
+                    self._running_file.touch()
+                else:
+                    # Every output was set to what it stops as: what they're at is known
+                    self._running_file.unlink(missing_ok=True)
         for step in (self.writer.stop, self.store.close):
             try:
                 await step()
@@ -401,7 +555,6 @@ class Daemon:
                 # doesn't return ends at its time limit, or leaves the runner not stopped and not resumed
                 and runner.drives_same(changed)
             )
-            resume = None
             if runner is not None:
                 try:
                     stopped = await (
@@ -413,22 +566,23 @@ class Daemon:
                     raise
                 if not stopped:
                     self._stuck[device_id] = runner
-                elif keep and isinstance(runner, OutputRunner):
-                    resume = runner.kept
                 if isinstance(runner, FunctionRunner):
                     if changed is not None and changed.enabled:
                         # Started again: it has a moment to say what it wants now
                         self.sharing.lapse(device_id, CARRY_ON_FOR)
                     else:
                         await self._in_database(self._forget_run, device_id)
-                elif resume is None:
+                elif not isinstance(runner, OutputRunner) or runner.kept is None:
                     self.sharing.left(device_id)
                 self._not_known_from_now(runner, held)
                 if isinstance(runner, OutputRunner):
                     self._left[device_id] = runner
                     if runner.unset:
                         # A channel that couldn't be set to what it stops as: what it's at isn't known
-                        self._unset_outputs = True
+                        self._unset_outputs[device_id] = frozenset(self._pins_of(runner.device))
+                        await asyncio.to_thread(self._keep_unset)
+                    elif stopped and not keep:
+                        await asyncio.to_thread(self._forget_unset, {device_id})
             # A device that was stuck in a call: once the call has returned, its module releases
             # its hardware, whether or not the device is started again
             stuck = self._stuck.get(device_id)
@@ -440,19 +594,39 @@ class Daemon:
             try:
                 device = await self._in_database(lambda: self.devices.get(device_id, secrets=True))
             except NotFound:
+                noted = self._wont_go_on(device_id)
                 self._left.pop(device_id, None)
+                if self._give_up(device_id, None, self._pins_in_use()) or noted:
+                    await asyncio.to_thread(self._keep_unset)
                 self.sharing.forget(device_id)
                 self.sharing.leave(device_id)
+                await self._forget_its_files(device_id)
                 for measurement_id in self._measurements.pop(device_id, ()):
                     self.writer.forget(measurement_id)
                     self._on_change.pop(measurement_id, None)
                 return None
             self._know(device)
             left = self._left.get(device_id)
-            if left is not None and not left.drives_same(device):
+            other = left is not None and not left.drives_same(device)
+            # What the one before was left at, also when that was a while ago: its module was still in a call,
+            # or it couldn't be started again
+            resume = left.kept if left is not None and not other and device.enabled else None
+            noted = resume is None and self._wont_go_on(device_id)
+            if other:
                 # Another pin or address now: what the one before was left at says nothing about it
                 del self._left[device_id]
+            if self._give_up(device_id, device, self._pins_in_use(), other) or noted:
+                await asyncio.to_thread(self._keep_unset)
             self._changed_at[device_id] = device.updated_at
+            if device.enabled and self._is_older(device):
+                # It can take a while, in which its page says so
+                message = "Its options are from an older version of its module, and are being converted"
+                self._not_running[device_id] = Status(state=ERROR, message=message)
+                self._publish_status(device_id, self._not_running[device_id])
+                await self._convert([device_id])
+                self._not_running.pop(device_id, None)
+                device = await self._in_database(lambda: self.devices.get(device_id, secrets=True))
+                self._changed_at[device_id] = device.updated_at
             if not device.enabled or device.kind == DeviceKind.ACTION:
                 # Also one that couldn't be started any more, and still kept something off
                 self.sharing.leave(device_id)
@@ -463,6 +637,29 @@ class Daemon:
                 return self._not_running[device_id]
             await self._start(device, resume=resume)
             return self.status_of(device_id)
+
+    async def _device_ids(self) -> list[str]:
+        return [device.id for device in await self._in_database(self.devices.all)]
+
+    async def _environments(self) -> list[str]:
+        assert self.libraries is not None
+        return await self.libraries.names()
+
+    def _look_after_libraries(self, modules: Iterable[LoadedModule]) -> None:
+        """Have the libraries ready that users' modules declare. Their devices wait for it when they start,
+        and nothing else does."""
+        if self.libraries is not None:
+            for module in modules:
+                if module.source != "builtin":
+                    self.libraries.look_after((module.kind, module.id), module.declaration)
+
+    async def _forget_its_files(self, device_id: str) -> None:
+        """A device was deleted: what its module wrote in its own folder goes too."""
+        if self._modules is not None:
+            try:
+                await self._modules.forget(device_id)
+            except ServiceError as error:
+                logger.warning("What the module of a deleted device kept wasn't deleted: %s", error)
 
     def _forget_run(self, device_id: str) -> None:
         """A Function that was deactivated has stopped: what it saved of its run since then ends too."""
@@ -503,6 +700,8 @@ class Daemon:
         """Set an Output's channel, by hand or for an Input. Raises LookupError when its Output isn't
         running, Refused when a Function controls it (then ``override()`` does it), and what
         OutputRunner.switch() raises."""
+        if duration is None:
+            self._keep_an_off(channel_id, state, amount, by)
         runner, number = self._channel(channel_id)
         if name := self.sharing.controlled_by(channel_id):
             label = runner.channels[number].label
@@ -514,6 +713,8 @@ class Daemon:
     async def hold(self, channel_id: str, hold: str | None, by: str = "") -> ChannelState:
         """Keep a channel off or on until it's released (None). One that a Function controls isn't held
         on: that's a manual override."""
+        if hold == OFF:
+            self._keep_an_off(channel_id, OFF, None, by, hold=True)
         runner, number = self._channel(channel_id)
         name = self.sharing.controlled_by(channel_id)
         if hold == ON and name:
@@ -539,11 +740,18 @@ class Daemon:
 
         :param despite: the Functions that keep it off, which the user was told about and doesn't mind
         """
-        runner, number = self._channel(channel_id)
+        waiting = self._waiting_channel(channel_id)
+        runner, number = waiting or self._channel(channel_id)
         on, wanted = runner.wanted(number, state, amount)
         if duration is not None:
             check_duration(duration)
+        if on and waiting is not None:
+            self._channel(channel_id)
         await self.sharing.take_over(channel_id, on, wanted, by, duration, despite)
+        if self._waiting_channel(channel_id) is not None:
+            # The override is there when it starts
+            why = self._not_running[runner.device.id].message
+            raise NotKnown(f"{runner.channels[number].label} is off as soon as its Output runs again: {why}")
         return runner.channels[number]
 
     async def give_back(self, channel_id: str) -> ChannelState:
@@ -574,8 +782,40 @@ class Daemon:
     def _channel(self, channel_id: str) -> tuple[OutputRunner, int]:
         found = self._running_channel(channel_id)
         if found is None:
+            if waiting := self._waiting_channel(channel_id):
+                runner, number = waiting
+                raise LookupError(
+                    f"{runner.channels[number].label} can't be switched now: its Output isn't running. "
+                    f"{self._not_running[runner.device.id].message}"
+                )
             raise LookupError("There's no such channel of an Output that's running")
         return found
+
+    def _waiting_channel(self, channel_id: str) -> tuple[OutputRunner, int] | None:
+        """A channel of an Output that was to be started again and couldn't be yet: at what it was left at."""
+        for device_id, runner in self._left.items():
+            if device_id in self._not_running and runner.kept is not None:
+                for number, channel in runner.kept.channels.items():
+                    if channel.id == channel_id:
+                        return runner, number
+        return None
+
+    def _keep_an_off(
+        self, channel_id: str, state: str | None, amount: float | None, by: str, hold: bool = False
+    ) -> None:
+        """An off by hand for an Output that couldn't be started again yet is kept, and done when it starts.
+        Raises that it isn't done now. Returns for all else."""
+        found = self._waiting_channel(channel_id)
+        if found is None:
+            return
+        runner, number = found
+        name = self.sharing.controlled_by(channel_id)
+        if runner.wanted(number, state, amount)[0] or (name and not hold):
+            return
+        kept = runner.off_for_the_next(number, by, self._not_running[runner.device.id].message, hold)
+        if runner.kept is not None and (taken := self.sharing.taken(channel_id, False, None, by)) is not None:
+            taken(runner.kept.channels[number])
+        raise kept
 
     def _running_channel(self, channel_id: str) -> tuple[OutputRunner, int] | None:
         for runner in self._runners.values():
@@ -710,6 +950,138 @@ class Daemon:
     def unsubscribe(self, queue: "asyncio.Queue[Event | None]") -> None:
         self._listeners.discard(queue)
 
+    async def _read_users_files(self, listed: Iterable[DeviceInfo]) -> None:
+        """Read the new and changed files of users, while all that doesn't need them runs already. Each device
+        whose module was read is started then."""
+        try:
+            # Of modules that are known, and whose devices were saved by an older version all the same
+            older = {(device.kind, device.module) for device in listed if self._is_older(device)}
+            for kind, module_id in older:
+                await self._module_is_there(self.registry.get(kind, module_id))
+            if self.files.unread:
+                await self.files.read_the_rest(self._module_is_there)
+                for device_id in list(self._not_running):
+                    # Its file couldn't be used, or there's none: that's what its page says now
+                    if self.registry.find(*await self._in_database(self._module_of, device_id)) is None:
+                        await self.reload(device_id)
+            if self.libraries is not None and not self._stopped:
+                # A module whose file is gone keeps no libraries. One whose file can't be used keeps them, and
+                # so do all of them when the folder itself isn't there or can't be listed: a disk that isn't
+                # mounted yet doesn't cost every module its versions.
+                self.libraries.all_are_known(gone_for_sure=self.files.listed and not self.registry.problems)
+        except Exception:
+            logger.exception("Reading the users' module files failed")
+
+    def _module_of(self, device_id: str) -> tuple[str, str]:
+        try:
+            device = self.devices.get(device_id)
+        except NotFound:
+            return "", ""
+        return device.kind, device.module
+
+    async def _module_is_there(self, module: LoadedModule) -> None:
+        """A user's module was read: what an older version of it saved is converted, and its devices start."""
+        self._look_after_libraries([module])
+        its = [one for one in await self._in_database(self.devices.all, module.kind) if one.module == module.id]
+        # Those that are active are converted as they're started
+        await asyncio.gather(*(self.reload(device.id) for device in its if device.enabled))
+        await self._convert([device.id for device in its if not device.enabled and self._is_older(device)])
+
+    def _is_older(self, device: DeviceInfo) -> bool:
+        module = self.registry.find(device.kind, device.module)
+        return module is not None and device.options_version < module.options_version
+
+    async def _convert(self, device_ids: list[str]) -> None:
+        """Convert options of users' modules. Not in the database's thread: their processes are waited for."""
+        if device_ids:
+            self._say_converted(await asyncio.to_thread(self.devices.upgrade_options, device_ids))
+
+    def _say_converted(self, results: Mapping[str, str | None]) -> None:
+        for device_id, problem in results.items():
+            if problem is None:
+                self._not_converted.pop(device_id, None)
+            else:
+                self._not_converted[device_id] = problem
+                logger.warning("The options of device %s couldn't be converted: %s", device_id, problem)
+
+    def _why_older(self, device: DeviceInfo) -> str:
+        problem = self._not_converted.get(device.id)
+        return f"and couldn't be converted: {problem}" if problem else "and are being converted"
+
+    async def check_options(self, kind: str, module_id: str, digest: str, values: Mapping[str, Any]) -> None:
+        """Have a user's module look at options, for the web server. Raises InvalidOptions, CantCheck, and
+        LookupError when there's no such module or its file isn't the one that was read."""
+        module = self.registry.get(kind, module_id)
+        if module.digest != digest:
+            raise UnknownModule(f"{module.name} has changed: load the page again")
+        await self._look_at(module, module.validate(values))
+
+    def _libraries(self) -> Libraries:
+        if self.libraries is None:
+            raise NoLibraries("Users' modules aren't run on this system, so there are no libraries for them")
+        return self.libraries
+
+    async def choose_libraries(self, kind: str, module_id: str, own: bool) -> None:
+        """A user's choice for one of their modules: libraries of its own, or the ones that modules share. Its
+        devices are started again with them. Raises LookupError, and LibrariesError when that can't be: it has
+        what it had then."""
+        module = self.registry.get(kind, module_id)
+        if module.source == "builtin":
+            raise UnknownModule(f"{module.name} comes with Mycodo, and has Mycodo's libraries")
+        await self._libraries().choose((kind, module_id), module.declaration, own)
+        await self._start_again([module])
+
+    async def try_libraries_again(self, kind: str, module_id: str) -> None:
+        """Try again now to install what a module needs, and start its devices. Raises LookupError."""
+        module = self.registry.get(kind, module_id)
+        await self._libraries().try_again((kind, module_id))
+        await self._start_again([module])
+
+    async def set_typed_libraries(self, libraries: Sequence[str]) -> None:
+        """The libraries for the Python that's typed into Mycodo. The devices that run such are started again
+        with them. Raises LibraryError and LibrariesError: what there was stays as it is then."""
+        await self._libraries().set_typed(libraries)
+        await self._start_again([one for one in self.registry.all() if one.source == "builtin" and one.isolated])
+
+    async def update_libraries(self, name: str, compare: bool = True) -> None:
+        """Find the newest versions that fit for one environment, and start the devices of its modules again
+        when it has others then. Raises LibrariesError: nothing has changed then.
+
+        :param compare: False: built afresh whatever the files of the one there are like
+        """
+        await self._moved(await self._libraries().update(name, compare=compare))
+
+    async def libraries_as_before(self, name: str) -> None:
+        """Have the versions again that an environment had before its last update, and start the devices of
+        its modules again. Raises LibrariesError: nothing has changed then."""
+        await self._moved(await self._libraries().go_back(name))
+
+    async def _moved(self, keys: Iterable[tuple[str, str]]) -> None:
+        moved = set(keys)
+        typed = TYPED in moved
+        await self._start_again(
+            one
+            for one in self.registry.all()
+            if (one.kind, one.id) in moved or (typed and one.source == "builtin" and one.isolated)
+        )
+
+    async def _start_again(self, modules: Iterable[LoadedModule]) -> None:
+        """Start the active devices of modules again: a process has the libraries it was started with."""
+        keys = {(module.kind, module.id) for module in modules}
+        listed = await self._in_database(self.devices.all)
+        its = [device for device in listed if device.enabled and (device.kind, device.module) in keys]
+        await asyncio.gather(*(self.reload(device.id) for device in its))
+
+    async def _look_at(self, module: LoadedModule, options: BaseModel) -> None:
+        try:
+            await self.files.check_options(module, options)
+        except NotDone as error:
+            raise CantCheck(str(error)) from None
+        except ModuleError as error:
+            raise InvalidOptions({"options": str(error)}) from None
+        except Exception as error:
+            raise check_failed(str(error)) from None
+
     async def _start(self, device: DeviceInfo, resume: Resume | None = None) -> None:
         """
         :param resume: for an Output started again while the daemon runs, still driving what it did: its
@@ -719,14 +1091,21 @@ class Daemon:
         self._changed_at[device.id] = device.updated_at
         module = self.registry.find(device.kind, device.module)
         if module is None:
-            self._cant_run(device, f"The module {device.module} isn't installed")
+            self._cant_run(
+                device,
+                "The files of users' modules are being read: it starts once its own was"
+                if self.files.unread
+                else f"The module {device.module} isn't installed, or its file can't be used",
+            )
+            return
+        if device.options_version < module.options_version:
+            self._cant_run(device, f"Its options are from an older version of its module, {self._why_older(device)}")
             return
         if not device.options_valid:
             self._cant_run(device, "Its saved options don't fit the module any more: save the device's options again")
             return
-        if device.kind == DeviceKind.FUNCTION and module.source != "builtin":
-            # Code that isn't Mycodo's own runs in a process of its own, which there isn't yet
-            self._cant_run(device, "Functions that don't come with Mycodo aren't run by this version yet")
+        if module.isolated and self._modules is None:
+            self._cant_run(device, "Modules that aren't Mycodo's own can't be run on this system")
             return
         if device.kind not in _ORDER:
             self._cant_run(device, f"Devices of kind {device.kind} aren't run by this version of Mycodo yet")
@@ -752,6 +1131,7 @@ class Daemon:
             self._cant_run(device, reason(error))
             return
         runner: Runner
+        apart = self._apart(module, context)
         if device.kind == DeviceKind.OUTPUT:
             self.sharing.restore(device.id, context.state)
             runner = OutputRunner(
@@ -761,9 +1141,12 @@ class Daemon:
                 on_channel=self._channel_changed,
                 blocked=self._blocked,
                 resume=resume,
+                not_known=device.id in self._unset_outputs,
                 starts_off=self.sharing.starts_off,
+                wants_off=self.sharing.wants_off,
                 on_longest=self.sharing.ran_out,
                 stop_timeout=self._stop_timeout,
+                calls=apart,
             )
         elif device.kind == DeviceKind.FUNCTION:
             runner = FunctionRunner(
@@ -773,14 +1156,25 @@ class Daemon:
                 self.clock,
                 on_change=self._publish_status,
                 stop_timeout=self._stop_timeout,
+                calls=apart,
             )
         else:
-            runner = InputRunner(module, context, on_change=self._publish_status, stop_timeout=self._stop_timeout)
+            runner = InputRunner(
+                module, context, on_change=self._publish_status, stop_timeout=self._stop_timeout, calls=apart
+            )
+        if apart is not None:
+            apart.on_ended = runner.ended
         self._runners[device.id] = runner
         self._left.pop(device.id, None)
         self._hold(device)
         runner.start()
         self._publish_status(device.id, runner.status)
+
+    def _apart(self, module: LoadedModule, context: DeviceContext) -> Apart | None:
+        """A process of its own for a module that runs in one. None for Mycodo's own."""
+        if not module.isolated or self._modules is None:
+            return None
+        return Apart(module, context, self._modules, self.libraries)
 
     def _outputs_for(self, device: DeviceInfo, context: DeviceContext) -> FunctionOutputs | DeviceOutputs:
         """What a device switches other devices' channels with: requests for a Function, and one switch at
@@ -949,10 +1343,103 @@ class Daemon:
             return
         while True:
             try:
-                await asyncio.to_thread(self._running_file.touch)
+                await asyncio.to_thread(self._say_so)
             except OSError as error:
                 logger.warning("%s couldn't be written: %s", self._running_file, error)
             await asyncio.sleep(RUNNING_FILE_INTERVAL)
+
+    def _say_so(self) -> None:
+        with self._files_lock:
+            # Not once it's being stopped, which removes the file
+            if self._running_file is not None and not self._stopped:
+                self._running_file.touch()
+
+    def _wont_go_on(self, device_id: str) -> bool:
+        """An Output that was left as it was, for the next one to carry on from, isn't started again as that.
+        Returns whether it's noted now as one that's still to be set to what it stops as."""
+        left = self._left.get(device_id)
+        if left is None or left.kept is None:
+            return False
+        self.sharing.left(device_id)
+        left.wont_go_on()
+        if left.unset:
+            self._unset_outputs[device_id] = frozenset(self._pins_of(left.device))
+        return bool(left.unset)
+
+    def _pins_in_use(self) -> dict[str, str]:
+        """The pins of the devices that run, each with whose it is."""
+        return {pin: one.device.name for one in self._runners.values() for pin in self._pins_of(one.device)}
+
+    def _give_up(
+        self, device_id: str, device: DeviceInfo | None, taken: Mapping[str, str], other: bool = False
+    ) -> bool:
+        """See whether a noted Output still has what it couldn't set. With other settings it can't be set any
+        more, which is said once. Returns whether the note changed.
+
+        :param device: as it is now, or None when it was deleted
+        :param taken: pins that others set by now
+        :param other: it's known to drive something else now, also where it has no pins
+        """
+        pins = self._unset_outputs.get(device_id)
+        if pins is None or (device is not None and self.registry.find(device.kind, device.module) is None):
+            # Which pins it has isn't known while its module isn't installed
+            return False
+        left = pins & self._pins_of(device) if device is not None else frozenset[str]()
+        if device is not None and (left == pins if pins else not other):
+            return False
+        if left:
+            self._unset_outputs[device_id] = left
+        else:
+            del self._unset_outputs[device_id]
+        lost = sorted(pins - left - set(taken))
+        if lost or not pins:
+            why = "its Output was deleted" if device is None else f"{device.name} has other settings now"
+            logging.getLogger(f"{DEVICE_LOGGER}.{device_id}").error(
+                "%s may still be on: it couldn't be switched off before, and %s",
+                " and ".join(lost) if lost else "What an Output switched",
+                why,
+            )
+        return True
+
+    def _give_up_what_changed(self, devices: Iterable[DeviceInfo], taken: Mapping[str, str]) -> None:
+        """The same for all that are noted, after a time in which no daemon ran."""
+        there = {device.id: device for device in devices}
+        if any([self._give_up(device_id, there.get(device_id), taken) for device_id in list(self._unset_outputs)]):
+            self._keep_unset()
+
+    def _noted_unset(self) -> dict[str, frozenset[str]]:
+        """The Outputs a daemon noted, each with its pins."""
+        if self._unset_file is None:
+            return {}
+        try:
+            noted = json.loads(self._unset_file.read_text(encoding="utf-8"))
+            return {str(device_id): frozenset(map(str, pins)) for device_id, pins in noted.items()}
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError, AttributeError, TypeError) as error:
+            logger.warning("%s couldn't be read: %s", self._unset_file, error)
+            return {}
+
+    def _forget_unset(self, device_ids: set[str]) -> None:
+        """Those are at what they stop as now."""
+        if any([self._unset_outputs.pop(device_id, None) is not None for device_id in device_ids]):
+            self._keep_unset()
+
+    def _keep_unset(self) -> None:
+        """Write down which are noted now. One at a time: Outputs are deactivated side by side."""
+        if self._unset_file is None:
+            return
+        beside = self._unset_file.with_suffix(".new")
+        with self._files_lock:
+            noted = {device_id: sorted(pins) for device_id, pins in self._unset_outputs.copy().items()}
+            try:
+                if noted:
+                    beside.write_text(json.dumps(noted), encoding="utf-8")
+                    beside.replace(self._unset_file)
+                else:
+                    self._unset_file.unlink(missing_ok=True)
+            except OSError as error:
+                logger.warning("%s couldn't be written: %s", self._unset_file, error)
 
     async def _watch_the_clock(self) -> None:
         """Until the clock is right, see whether it is; then keep a note of the time. And see when it
@@ -1024,3 +1511,28 @@ def _put(queue: "asyncio.Queue[Event | None]", event: Event | None) -> None:
         with contextlib.suppress(asyncio.QueueEmpty):
             queue.get_nowait()
     queue.put_nowait(event)
+
+
+class _Checks:
+    """What the settings' rules ask users' modules, from a thread."""
+
+    def __init__(self, daemon: Daemon) -> None:
+        self._daemon = daemon
+
+    def _wait_for(self, asked: Coroutine[Any, Any, T]) -> T:
+        loop = self._daemon._loop
+        if loop is None or not loop.is_running():
+            asked.close()
+            raise CantCheck("Mycodo's daemon isn't running")
+        return asyncio.run_coroutine_threadsafe(asked, loop).result()
+
+    def validate(self, module: LoadedModule, options: BaseModel) -> None:
+        self._wait_for(self._daemon._look_at(module, options))
+
+    def upgrade(self, module: LoadedModule, version: int, options: dict[str, Any]) -> Any:
+        try:
+            return self._wait_for(self._daemon.files.upgrade_options(module, version, options))
+        except NotDone as error:
+            raise CantCheck(str(error)) from None
+        except Exception as error:
+            raise ModuleError(str(error)) from None

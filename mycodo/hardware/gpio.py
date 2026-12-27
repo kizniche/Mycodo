@@ -199,31 +199,42 @@ class LinuxChips:
 
 
 class _LinuxLine:
+    """A line libgpiod has open. One thread at a time: letting go of it frees its memory, also under a
+    thread that's reading it."""
+
     def __init__(self, request: Any, offset: int) -> None:
         self._request, self._offset = request, offset
+        self._lock = threading.Lock()
 
     def set(self, on: bool) -> None:
         from gpiod.line import Value
 
-        self._request.set_value(self._offset, Value.ACTIVE if on else Value.INACTIVE)
+        with self._lock:
+            self._request.set_value(self._offset, Value.ACTIVE if on else Value.INACTIVE)
 
     def get(self) -> bool:
         from gpiod.line import Value
 
-        return bool(self._request.get_value(self._offset) == Value.ACTIVE)
+        with self._lock:
+            return bool(self._request.get_value(self._offset) == Value.ACTIVE)
 
     def edges(self, timeout: float | None) -> list[tuple[bool, int, int]]:
         from gpiod import EdgeEvent
 
         if not self._request.wait_edge_events(timeout):
             return []
-        return [
-            (event.event_type == EdgeEvent.Type.RISING_EDGE, event.timestamp_ns, event.line_seqno)
-            for event in self._request.read_edge_events()
-        ]
+        with self._lock:
+            # Once more: another thread may have taken them, and reading would wait for the next
+            if not self._request.wait_edge_events(0):
+                return []
+            return [
+                (event.event_type == EdgeEvent.Type.RISING_EDGE, event.timestamp_ns, event.line_seqno)
+                for event in self._request.read_edge_events()
+            ]
 
     def close(self) -> None:
-        self._request.release()
+        with self._lock:
+            self._request.release()
 
 
 @dataclass(frozen=True)
@@ -245,6 +256,12 @@ class PinState:
     pwm_possible: str = "software"
 
 
+EDGES_ON_THE_LOOP = (
+    "edges() with a wait is for a plain def method: it would hold up every other device from an "
+    "async def one. There: edges(0), and await asyncio.sleep() between"
+)
+
+
 class _Handle:
     """What a module holds of a pin. Once it's closed it does nothing more: the pin may be another device's."""
 
@@ -257,6 +274,10 @@ class _Handle:
         if not self._closed:
             self._closed = True
             self._close()
+
+    @property
+    def closed(self) -> bool:
+        return self._closed
 
     def _open(self) -> None:
         if self._closed:
@@ -318,10 +339,7 @@ class InputPin(_Handle):
         if not self._watched:
             raise PinError(f"{self.name} wasn't asked for with edges=True, so its edges aren't kept")
         if (timeout is None or timeout > 0) and self._on_the_loop is not None and self._on_the_loop():
-            raise PinError(
-                "edges() with a wait is for a plain def method: it would hold up every other device from an "
-                "async def one. There: edges(0), and await asyncio.sleep() between"
-            )
+            raise PinError(EDGES_ON_THE_LOOP)
         until = None if timeout is None else time.monotonic() + max(0.0, timeout)
         while True:
             # In pieces, so a wait for a switch nobody presses ends when the device is stopped
@@ -404,6 +422,8 @@ class _Hold:
     def __init__(self, owner: tuple[str, str]) -> None:
         self.owner = owner
         self.handle: _Handle | None = None
+        # The device's module ended: the pin stays as it is until the device asks for it again
+        self.left = False
         # The PWM chip and channel, for a pin taken with PWM: two pins can be one channel
         self.channel: tuple[Path, int] | None = None
 
@@ -554,6 +574,13 @@ class Pins:
         hold.handle = handle
         return handle
 
+    def leave(self, device_id: str) -> None:
+        """A device's module ended, and is started again: its pins stay as they are, and nobody else's."""
+        with self._lock:
+            for hold in self._held.values():
+                if hold.owner[0] == device_id and hold.handle is not None:
+                    hold.left = True
+
     def release(self, device_id: str) -> None:
         """A device has stopped: what it still holds is let go of."""
         with self._lock:
@@ -584,9 +611,13 @@ class Pins:
             holder = self._held.get(pin.name)
             if holder is not None and holder.owner[0] != owner[0]:
                 raise PinInUse(f"{pin.name} is used by {holder.owner[1]}: one device has a pin at a time")
-            if holder is not None:
+            if holder is not None and not holder.left:
                 raise PinInUse(f"{pin.name} is taken twice by {owner[1]}: a device asks for a pin once")
             self._held[pin.name] = hold
+        if holder is not None and holder.handle is not None:
+            # The line is let go of for a moment, as when a device is started again
+            with contextlib.suppress(Exception):
+                holder.handle.close()
         return pin, hold
 
     def _let_go(self, name: str, hold: _Hold) -> None:

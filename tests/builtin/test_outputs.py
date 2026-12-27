@@ -9,7 +9,7 @@ from mycodo.registry import InvalidOptions, Registry
 
 
 def test_they_load_with_the_other_modules_that_come_with_mycodo():
-    registry = Registry.with_builtin(packages=False)
+    registry = Registry.with_builtin()
     assert registry.problems == {}
     assert sorted(module.id for module in registry.all("output")) == [
         "gpio_on_off",

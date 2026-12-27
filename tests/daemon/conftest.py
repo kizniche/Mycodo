@@ -202,7 +202,7 @@ def registry(write_module):
         ("relay", RELAY),
     )
     for name, text in sources:
-        registry.add_file(write_module(text, f"{name}.py"))
+        registry.add_file(write_module(text, f"{name}.py"), "builtin")
     assert registry.problems == {}
     return registry
 

@@ -13,6 +13,7 @@ import logging
 import math
 import threading
 from collections.abc import Callable, Iterator, Mapping, MutableMapping
+from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -37,6 +38,15 @@ logger = logging.getLogger(__name__)
 
 # Seconds a module waits for past values before it's told the store didn't answer
 HISTORY_TIMEOUT = 30.0
+# How the keys begin that Mycodo itself keeps in a device's saved state: what a Function's run is in the
+# middle of, a channel that's held, and a manual override
+OWN_KEYS = (RUN_KEY, "hold:", "override:")
+I2C_ON_THE_LOOP = (
+    "self.bus.i2c() is for a plain def method: talking to a bus waits for the device, "
+    "which holds up every other device from an async def one"
+)
+HISTORY_ON_THE_LOOP = "history() waits for the store, so it's for a plain def method, not an async def one"
+ENDED_TEXT = "The module's process has ended"
 # Characters of the line a Function says of what it's doing
 SHOWN_MOST = 300
 
@@ -191,13 +201,12 @@ class DeviceBus:
         self._devices: dict[tuple[int, int, str | None], Device] = {}
         self._pins, self._owner, self._stopping = pins, owner, stopping
         self._held: list[InputPin | OutputPin | PwmPin] = []
+        # For an Output whose module can end: its pins stay as they are until the next one takes them
+        self.keeps_pins = False
 
     def i2c(self, option: Any = None) -> Device:
         if self._on_the_loop():
-            raise ModuleError(
-                "self.bus.i2c() is for a plain def method: talking to a bus waits for the device, "
-                "which holds up every other device from an async def one"
-            )
+            raise ModuleError(I2C_ON_THE_LOOP)
         value = option if option is not None else getattr(self._options, "i2c", None)
         address, number = getattr(value, "address", None), getattr(value, "bus", None)
         if address is None or number is None:
@@ -206,11 +215,11 @@ class DeviceBus:
             )
         path = getattr(value, "path", None)
         key = (int(number), int(str(address), 16), path)
-        if key not in self._devices:
-            self._devices[key] = Device(self._system, key[0], key[1], path, self._on_the_loop, self._moved)
+        device = self._devices.get(key) or Device(self._system, key[0], key[1], path, self._on_the_loop, self._moved)
         # Said at once, in setup(), when the bus isn't there
-        self._devices[key].find()
-        return self._devices[key]
+        device.find()
+        self._devices[key] = device
+        return device
 
     def addresses(self) -> list[tuple[int, int]]:
         """The I2C buses and addresses the module has asked for. From any thread."""
@@ -218,7 +227,7 @@ class DeviceBus:
 
     def output_pin(self, option: Any = None, active_low: bool = False, on: bool | None = None) -> OutputPin:
         pin = self._system_pins().output(self._pin_name(option), self._owner, active_low=active_low, on=on)
-        self._held.append(pin)
+        self._has(pin)
         return pin
 
     def input_pin(
@@ -239,13 +248,16 @@ class DeviceBus:
             stopping=self._stopping,
             on_the_loop=self._on_the_loop,
         )
-        self._held.append(pin)
+        self._has(pin)
         return pin
 
     def pwm(self, option: Any = None) -> PwmPin:
         pin = self._system_pins().pwm(self._pin_name(option), self._owner)
-        self._held.append(pin)
+        self._has(pin)
         return pin
+
+    def _has(self, pin: InputPin | OutputPin | PwmPin) -> None:
+        self._held = [*(held for held in self._held if not held.closed), pin]
 
     def _system_pins(self) -> Pins:
         if self._pins is None:
@@ -260,6 +272,16 @@ class DeviceBus:
                 "one that's given"
             )
         return value
+
+    def let_go(self) -> None:
+        """The module has ended, or couldn't be set up. It asks again for what it uses."""
+        if not self.keeps_pins or self._pins is None:
+            self.close()
+            return
+        for device in self._devices.values():
+            device.close()
+        self._devices = {}
+        self._pins.leave(self._owner[0])
 
     def close(self) -> None:
         """The device has stopped: what its module still holds can't be used any more."""
@@ -282,6 +304,11 @@ class DeviceBus:
 # Seconds a module waits for a channel to be switched before it's told it wasn't
 OUTPUT_TIMEOUT = 30.0
 ONLY_A_FUNCTION = "Only a Function has requests: another device's switch is done once"
+
+
+# In a thread that asks for a module's process: whether that process has ended. What's asked for on the
+# loop from such a thread knows it too, so it can look right before it changes something.
+ASKER_ENDED: ContextVar[Callable[[], bool]] = ContextVar("asker_ended", default=lambda: False)
 
 
 class DeviceOutputs:
@@ -455,8 +482,12 @@ class DeviceContext:
             pins,
             (device.id, device.name),
             # Looked up when it's asked: the device's stop is made further down
-            lambda: self._stop.is_set(),
+            lambda: self._stop.is_set() or self.halted,
         )
+        # Whether the module's process has ended, for one that has its own: a wait for a pin's edges ends then
+        self.halted = False
+        # Whether the log has room for one more line of what the module says
+        self.may_log: Callable[[], bool] = lambda: True
         self._writer = writer
         self._store = store
         self._stop = threading.Event()
@@ -531,14 +562,25 @@ class DeviceContext:
         self.waits = str(why)[:SHOWN_MOST] or "It can't know yet what it wants"
 
     def history(
-        self, measurement: Any, since: datetime, until: datetime | None = None, every: timedelta | None = None
+        self,
+        measurement: Any,
+        since: datetime,
+        until: datetime | None = None,
+        every: timedelta | None = None,
+        limit: int | None = None,
     ) -> list[tuple[datetime, float]]:
         if self._on_the_loop():
-            raise ModuleError("history() waits for the store, so it's for a plain def method, not an async def one")
+            raise ModuleError(HISTORY_ON_THE_LOOP)
         measurement_id, end = _measurement_id(measurement), until or datetime.now(UTC)
         # One stored when it changes starts from its last point before ``since``: what it was then
         request = read_values(
-            self._store, measurement_id, since, end, every=every, on_change=self._is_on_change(measurement_id)
+            self._store,
+            measurement_id,
+            since,
+            end,
+            every=every,
+            on_change=self._is_on_change(measurement_id),
+            limit=limit,
         )
         asked = asyncio.run_coroutine_threadsafe(request, self._loop)
         try:
@@ -589,7 +631,8 @@ class DeviceContext:
                 if not math.isfinite(converted):
                     raise ValueError(f"{value!r} isn't a number")
             except (ValueError, TypeError, ArithmeticError, ExpressionError, UnitError) as error:
-                self.log.warning("Channel %s: the value %r wasn't stored: %s", number, value, error)
+                if self.may_log():
+                    self.log.warning("Channel %s: the value %.200r wasn't stored: %.200s", number, value, error)
                 continue
             points.append(Point(measurement.id, time, converted))
         if points and self._on_the_loop():

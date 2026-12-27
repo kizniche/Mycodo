@@ -8,6 +8,7 @@ import pytest
 from mycodo.builtin.outputs import _mqtt, mqtt_duty_cycle, mqtt_on_off, mqtt_value
 from mycodo.module import ModuleError, SetupError
 from mycodo.module.testing import FakeContext, create
+from mycodo.module.values import Values
 
 from .played_broker import PlayedBroker
 
@@ -69,7 +70,7 @@ async def test_on_and_off_are_published(broker):
         await timed.teardown()
     # Payloads the device can't tell apart
     with pytest.raises(ModuleError, match="are different"):
-        mqtt_on_off.MqttOnOff.validate(valve.options.model_copy(update={"payload_off": "on"}))
+        mqtt_on_off.MqttOnOff.validate(Values({**dict(valve.options), "payload_off": "on"}))
 
 
 @pytest.fixture
