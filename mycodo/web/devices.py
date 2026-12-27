@@ -556,16 +556,14 @@ def add_pages(app: FastAPI, site: Site) -> None:
         # A daemon that isn't running has nothing waiting, and looks at the clock itself when it starts
         with contextlib.suppress(DaemonDown, DaemonRefused):
             await site.daemon.clock_is_right(by=f"the user {login.user.name}")
-        # Back to the page the button was on: one of the lists, or a device's own
-        back = _text(form, "back")
-        pages = {OVERVIEW, *(kind.path for kind in KINDS)}
-        parts = back.strip("/").split("/")
-        ours = (
-            back.startswith("/")
-            and parts[0] in pages
-            and (len(parts) == 1 or (len(parts) == 2 and parts[1].replace("-", "").isalnum()))
-        )
-        return RedirectResponse(back if ours else f"/{OVERVIEW}", 303)
+        # Back to the page the button was on: one of the lists, or a device's own. The address is put together
+        # from the list's own name, and never what was sent: "//devices" would be another computer's address.
+        empty, _, rest = _text(form, "back").partition("/")
+        name, _, device_id = rest.partition("/")
+        page = next((one for one in (OVERVIEW, *(kind.path for kind in KINDS)) if one == name), None)
+        if empty or page is None or (device_id and not device_id.replace("-", "").isalnum()):
+            return RedirectResponse(f"/{OVERVIEW}", 303)
+        return RedirectResponse(f"/{page}/{device_id}" if device_id else f"/{page}", 303)
 
     @app.get("/live/events")
     async def events(request: Request) -> Response:
