@@ -1,5 +1,6 @@
 """The program in a module's own process, with the daemon's side played by the test."""
 
+import os
 import signal
 import socket
 import subprocess
@@ -612,30 +613,44 @@ STARTS_PYTHON = """
             print(sys.executable)
             print(done.stdout + done.stderr)
             print(os.environ.get("VIRTUAL_ENV"), os.environ["PATH"].split(os.pathsep)[0])
+            print(os.environ["PATH"])
             return {0: 1.0}
 """
+MYCODOS = os.path.join(sys.prefix, "bin")
 
 
-def test_a_python_it_starts_itself_has_its_libraries_and_not_mycodos(with_libraries, tmp_path):
+@pytest.fixture
+def from_mycodos_environment(monkeypatch):
+    """Mycodo started by hand from its activated environment, as `uv run` does too: a module's process is
+    told of that environment unless it's taken out."""
+    monkeypatch.setenv("VIRTUAL_ENV", sys.prefix)
+    monkeypatch.setenv("PATH", f"{MYCODOS}{os.pathsep}{os.environ.get('PATH', os.defpath)}")
+
+
+def test_a_python_it_starts_itself_has_its_libraries_and_not_mycodos(
+    from_mycodos_environment, with_libraries, tmp_path
+):
     venv = environment(tmp_path)
     (libraries.site_packages(venv) / "mine.py").write_text("MINE = 7")
     process = with_libraries()
     process.loaded(STARTS_PYTHON)
     process.call("measure")
-    its_python, *said, has = process.lines()
+    its_python, *said, has, path = process.lines()
     assert its_python == str(venv / "bin/python")
     assert said[:2] == [str(venv), "7"]
     assert "No module named 'pydantic'" in said[-1]
     assert has == f"{venv} {venv / 'bin'}"
+    assert MYCODOS not in path.split(os.pathsep)
 
 
-def test_without_libraries_of_its_own_the_python_it_starts_isnt_mycodos_either(process):
+def test_without_libraries_of_its_own_the_python_it_starts_isnt_mycodos_either(from_mycodos_environment, process):
     process.loaded(STARTS_PYTHON)
     process.call("measure")
-    its_python, *said, has = process.lines()
+    its_python, *said, has, path = process.lines()
     assert its_python == libraries.base_python() != sys.executable
     assert "No module named 'mine'" in said[-1]
     assert has.startswith("None ")
+    assert MYCODOS not in path.split(os.pathsep)
 
 
 def test_libraries_for_another_python_arent_used(with_libraries, tmp_path):
