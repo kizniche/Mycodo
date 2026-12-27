@@ -32,5 +32,7 @@ MODULE: ActionModule = {
 class Activate(Action):
     def run(self, values: Mapping[str, Any]) -> str:
         active = self.options.do == "activate"
-        self.devices.activate(self.options.device, active)
+        if not self.devices.activate(self.options.device, active):
+            # Nothing was done: a device that runs isn't started again
+            return "It was active already" if active else "It wasn't active"
         return "Activated" if active else "Deactivated"

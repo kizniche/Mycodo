@@ -291,19 +291,101 @@ async def test_one_that_isnt_waited_for_runs_beside_the_rest_and_ends_with_a_sta
     assert await daemon.run_actions(pid.id)
     await eventually(lambda: sorted(names(act)) == ["After", "Beside"])
     await eventually(lambda: not daemon._lists[pid.id].running())
-    # The list is through, the one beside it still runs: it's left out of the next run
+    # The list is through, the one beside it still runs: a start over ends that too, and it runs again
+    assert await daemon.run_actions(pid.id)
+    await eventually(lambda: ended == ["stopped"])
+    await eventually(lambda: names(act).count("After") == 2 and names(act).count("Beside") == 2)
+    assert "PID: Its Actions are started over" in told() and "left out" not in told()
+    # And so does one while the list runs
+    act.does["After"], after_go, after_ended = held()
+    assert await daemon.run_actions(pid.id)
+    await eventually(lambda: names(act).count("After") == 3 and ended == ["stopped"] * 2)
+    assert await daemon.run_actions(pid.id)
+    await eventually(lambda: ended == ["stopped"] * 3 and after_ended == ["stopped"])
+    after_go.set()
+    go.set()
+    await eventually(lambda: names(act).count("Beside") == 4 and "PID: Beside: let go" in told())
+
+
+async def test_one_beside_that_outlives_its_list_is_left_out_of_the_next_run_and_ended_with_the_rest(
+    daemon, devices, valves, acts, act, told
+):
+    pid = function(devices)
+    action(devices, pid, "Beside", no_wait=True)
+    action(devices, pid, "After")
+    act.does["Beside"], _, ended = held()
+    await daemon.start()
+    await running(daemon, pid)
+    assert await daemon.run_actions(pid.id)
+    await eventually(lambda: sorted(names(act)) == ["After", "Beside"])
+    await eventually(lambda: not daemon._lists[pid.id].running())
+    # Nothing is started over here: the list is through, so it runs again, without the one that still runs
     assert await daemon.run_actions(pid.id)
     await eventually(lambda: names(act).count("After") == 2)
     assert "Beside: left out: it's still busy with its last run" in told() and ended == []
-    # A start over while the list runs ends it too
-    act.does["After"], after_go, _ = held()
-    assert await daemon.run_actions(pid.id)
-    await eventually(lambda: names(act).count("After") == 3)
-    assert await daemon.run_actions(pid.id)
+    await eventually(lambda: not daemon._lists[pid.id].running())
+    # Its Function fails: the one from two runs ago is told that its run is over, too
+    daemon._lists[pid.id].stop_runs()
     await eventually(lambda: ended == ["stopped"])
-    after_go.set()
-    go.set()
-    await eventually(lambda: names(act).count("Beside") == 2)
+    assert daemon.status_of(pid.id).state == "running"
+
+
+async def test_starting_one_list_over_leaves_the_others_and_a_run_by_hand_alone(
+    daemon, devices, valves, make, act, told
+):
+    declared = '"actions": [{"id": "high", "label": "Too high"}, {"id": "low", "label": "Too low"}],'
+    make(declared=declared)
+    pid = function(devices)
+    devices.update(pid.id, actions_again="start_over")
+    action(devices, pid, "Cool", action_list="high", no_wait=True)
+    quick = action(devices, pid, "Quick", action_list="low")
+    action(devices, pid, "Heat", action_list="low")
+    act.does["Cool"], cool_go, cool_ended = held()
+    act.does["Heat"], heat_go, heat_ended = held()
+    await daemon.start()
+    await running(daemon, pid)
+    assert await daemon.run_actions(pid.id, "high") and await daemon.run_actions(pid.id, "low")
+    await eventually(lambda: sorted(names(act)) == ["Cool", "Heat", "Quick"])
+    # Quick has done its part in the list. It's run by hand, which is no part of the list's run
+    act.does["Quick"], quick_go, quick_ended = held()
+    by_hand = asyncio.create_task(daemon.run_action(quick.id))
+    await eventually(lambda: names(act).count("Quick") == 2)
+    assert await daemon.run_actions(pid.id, "low")
+    await eventually(lambda: heat_ended == ["stopped"] and names(act).count("Heat") == 2)
+    await asyncio.sleep(0.1)
+    # Only what the list's own run began was ended
+    assert cool_ended == [] and quick_ended == []
+    assert "PID: Quick: left out: it's still busy with its last run" in told()
+    for go in (cool_go, quick_go, heat_go):
+        go.set()
+    assert await by_hand == "let go"
+    await eventually(lambda: "PID: Cool: let go" in told() and "PID: Heat: let go" in told())
+
+
+async def test_a_list_ends_at_an_action_that_is_changed_in_the_middle_of_its_run(
+    daemon, devices, valves, acts, act, told
+):
+    pid = function(devices)
+    waits = action(devices, pid, "Waits")
+    action(devices, pid, "After")
+    action(devices, pid, "Beside", no_wait=True)
+    act.does["Waits"], _, ended = held()
+    await daemon.start()
+    await running(daemon, pid)
+    assert await daemon.run_actions(pid.id)
+    await eventually(lambda: names(act) == ["Waits"])
+    devices.update(waits.id, options={"seconds": 3})
+    await daemon.reload(waits.id)
+    await eventually(lambda: not daemon._lists[pid.id].running())
+    # What comes after a wait doesn't come early
+    assert ended == ["stopped"] and names(act) == ["Waits"]
+    assert "PID: Waits: its run was ended: it was changed, moved or stopped while it ran" in told()
+    assert "PID: The Actions after Waits aren't run this time" in told()
+    # The next run is whole again, with the Action as it is now
+    act.does["Waits"] = lambda self, values: f"waited {self.options.seconds:g}"
+    assert await daemon.run_actions(pid.id)
+    await eventually(lambda: sorted(names(act)) == ["After", "Beside", "Waits", "Waits"])
+    assert "PID: Waits: waited 3" in told()
 
 
 async def test_a_list_started_over_very_often_is_slowed(daemon, devices, valves, acts, act, told, monkeypatch):
@@ -318,10 +400,27 @@ async def test_a_list_started_over_very_often_is_slowed(daemon, devices, valves,
     await daemon.start()
     await running(daemon, pid)
     assert await daemon.run_actions(pid.id)
+    loop, later = asyncio.get_running_loop(), []
+    call_later = loop.call_later
+
+    def counted(delay, callback, *given):
+        later.append(getattr(callback, "__name__", ""))
+        return call_later(delay, callback, *given)
+
+    monkeypatch.setattr(loop, "call_later", counted)
     started = [await daemon.run_actions(pid.id) for _ in range(8)]
     # The first ones start it over, then it's once in a while
     assert started[:3] == [True, True, True] and started.count(True) == 4
     assert daemon.status_of(pid.id).note == actions.OVER_TEXT and told().count(actions.OVER_TEXT) == 1
+    # However often it's asked, one timer looks at it again
+    assert later.count("_look_again") == 1
+    monkeypatch.setattr(loop, "call_later", call_later)
+    # Something else that's said of it isn't taken back with this, nor the other way round
+    runner = daemon._runners[pid.id]
+    runner.remark("asks", "Asked a lot")
+    assert daemon.status_of(pid.id).note == f"{actions.OVER_TEXT}. Asked a lot"
+    runner.remark("asks", "")
+    assert daemon.status_of(pid.id).note == actions.OVER_TEXT
     await asyncio.sleep(0.35)
     assert await daemon.run_actions(pid.id) is True
     assert await daemon.run_actions(pid.id) is False
@@ -579,7 +678,7 @@ async def test_an_action_activates_and_commands_the_devices_chosen_in_its_option
     starts = action(devices, pid, "Starts", other={"device": other.id})
     action(devices, pid, "Raises", other={"device": other.id})
     action(devices, pid, "Reaches", other={"device": other.id})
-    act.does["Starts"] = lambda self, values: self.devices.activate(self.options.other)
+    act.does["Starts"] = lambda self, values: f"changed: {self.devices.activate(self.options.other)}"
     act.does["Raises"] = lambda self, values: said.append(self.devices.command(self.options.other, "raise_it", by=2))
 
     def reaches(self, values):
@@ -613,11 +712,18 @@ async def test_an_action_activates_and_commands_the_devices_chosen_in_its_option
     # Who did it is in the device's own log
     assert "Other: Activated by the action Starts of PID" in told()
     assert "Other: Raise, by the action Raises of PID" in told()
+    assert "PID: Starts: changed: True" in told()
+    # Activating what's active already does nothing: it isn't started again, and nothing is said of it
+    runs = daemon._runners[other.id]
+    assert await daemon.run_action(starts.id) == "changed: False"
+    assert daemon._runners[other.id] is runs and told().count("Other: Activated by") == 1
 
-    act.does["Starts"] = lambda self, values: self.devices.activate(self.options.other, False)
-    assert await daemon.run_action(starts.id) == "done"
+    act.does["Starts"] = lambda self, values: f"changed: {self.devices.activate(self.options.other, False)}"
+    assert await daemon.run_action(starts.id) == "changed: True"
     assert daemon.status_of(other.id) is None and not devices.get(other.id).enabled
     assert "Other: Deactivated by the action Starts of PID" in told()
+    assert await daemon.run_action(starts.id) == "changed: False"
+    assert told().count("Other: Deactivated by") == 1
 
 
 NEEDY = """
@@ -684,6 +790,8 @@ async def test_a_device_doesnt_command_itself_and_too_many_asks_are_refused(
     assert daemon.status_of(other.id).note == daemon_module.ASKS_TEXT
     assert told().count(f"Other: {daemon_module.ASKS_TEXT}") == 1
     await eventually(lambda: daemon.status_of(other.id).note == "")
+    # Nothing is kept of it once its times are over
+    await eventually(lambda: daemon._asked_by_modules == {} and daemon._asks_looked_at == {})
     # Those of the last moments still count
     await asyncio.sleep(0.45)
     await daemon.run_action(many.id)
@@ -705,7 +813,7 @@ async def test_an_action_that_deactivates_its_own_function_ends_the_list(daemon,
     assert names(act) == ["Open", "Ends"] and not devices.get(pid.id).enabled
     await at(daemon, tank, "off")
     await eventually(lambda: not [one for one in daemon._runners.values() if one.device.kind == "action"])
-    assert "PID: Deactivated by the action Ends of PID" in told() and "PID: Ends: done" in told()
+    assert "PID: Deactivated by the action Ends of PID" in told() and "PID: Ends: True" in told()
 
 
 async def test_actions_are_taken_up_as_theyre_added_changed_moved_and_deleted(daemon, devices, valves, acts, act, told):
@@ -955,6 +1063,44 @@ async def test_taken_over_says_why_a_request_isnt_what_was_asked(daemon, devices
     await daemon.run_action(second.id)
     # It was the last to ask, so before and after it asks again nothing is said
     assert said[-3:] == ["", "", "what it asked for has ended"]
+    # Who took over is said: a user who switched it, or another Function whose Action asked
+    act.does["Second"] = asks(30)
+    await daemon.run_action(second.id)
+    await daemon.switch(dimmer.id, amount=80, by="kyle")
+    act.does["Second"] = looks
+    await daemon.run_action(second.id)
+    assert said[-1] == "kyle switched it"
+    other = function(devices, "Other")
+    theirs = action(devices, other, "Theirs", valve=on(dimmer))
+    await daemon.reload(other.id)
+    await running(daemon, other)
+    act.does["Second"] = asks(30)
+    await daemon.run_action(second.id)
+    act.does["Theirs"] = asks(70)
+    await daemon.run_action(theirs.id)
+    act.does["Second"] = looks
+    await daemon.run_action(second.id)
+    assert said[-1] == "Other asked for something else"
+
+
+async def test_a_parents_actions_are_taken_up_when_taking_it_up_fails(daemon, devices, valves, acts, act, monkeypatch):
+    pid = function(devices)
+    first = action(devices, pid, "First")
+    await daemon.start()
+    await running(daemon, pid)
+    assert await daemon.run_action(first.id) == "done"
+    reload = daemon._reload
+
+    async def fails(device_id):
+        await reload(device_id)
+        raise OSError("The disk is full")
+
+    monkeypatch.setattr(daemon, "_reload", fails)
+    devices.update(pid.id, enabled=False)
+    with pytest.raises(OSError, match="The disk is full"):
+        await daemon.reload(pid.id)
+    # Nothing else would stop them
+    assert daemon.status_of(pid.id) is None and first.id not in daemon._runners and pid.id not in daemon._lists
 
 
 async def test_one_changed_or_deleted_while_it_hangs_releases_what_it_holds_once_it_returns(

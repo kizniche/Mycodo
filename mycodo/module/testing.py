@@ -72,15 +72,20 @@ class FakeOutputs:
 
 class FakeDevices:
     """Records what a module asks of other devices: ``activated`` has each device's ID with True or False,
-    ``commands`` each device's ID with the command and its fields. ``says`` is what a command answers."""
+    ``commands`` each device's ID with the command and its fields. ``says`` is what a command answers, and
+    ``active`` which devices are active: a test sets what they are before."""
 
     def __init__(self) -> None:
         self.activated: list[tuple[str, bool]] = []
+        self.active: dict[str, bool] = {}
         self.commands: list[tuple[str, str, dict[str, Any]]] = []
         self.says: dict[str, str] = {}
 
-    def activate(self, device: Any, active: bool = True) -> None:
+    def activate(self, device: Any, active: bool = True) -> bool:
         self.activated.append((_id(device), active))
+        was = self.active.get(_id(device))
+        self.active[_id(device)] = active
+        return was is not active
 
     def command(self, device: Any, command: str, **fields: Any) -> str:
         self.commands.append((_id(device), command, dict(fields)))

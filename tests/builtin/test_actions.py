@@ -1,5 +1,6 @@
 """The Actions that come with Mycodo, and the Function that only runs its Actions."""
 
+import logging
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
@@ -45,6 +46,9 @@ def test_an_action_that_waits_has_the_time_it_waits_for_and_some_more():
     assert limit_of(waits, Device) == 90 + TAKES_MORE and limit_of(ramps, Device) == 600 + TAKES_MORE
     assert limit_of(registry.find("action", "command"), Device) == 150
     assert limit_of(registry.find("action", "log"), Device) == 60
+    # However long its option allows, no longer than a module can say itself
+    Device.options = {"seconds": 10 * 365 * 86400}
+    assert limit_of(waits, Device) == 86400 + TAKES_MORE
 
 
 def switch(options, context=None):
@@ -160,6 +164,10 @@ def test_a_device_is_activated_or_deactivated():
     action = create(activate.Activate, {"device": PUMP, "do": "activate"}, context)
     assert action.run({}) == "Activated"
     assert context.devices.activated == [(PUMP_ID, False), (PUMP_ID, True)]
+    # Nothing is done to one that's active already, and that's what it says
+    assert action.run({}) == "It was active already"
+    context.devices.active[PUMP_ID] = False
+    assert create(activate.Activate, {"device": PUMP, "do": "deactivate"}, context).run({}) == "It wasn't active"
     # What it does is always chosen
     assert missing_required(activate.MODULE["options"], {"device": PUMP}) == ["do"]
 
@@ -194,6 +202,19 @@ def test_a_line_is_logged_with_the_values_in_it():
     assert said == f"Tank: 21.4568 °C at {at.astimezone():%Y-%m-%d %H:%M:%S}, {{other}}"
     # What it has when nothing is typed
     assert create(log.LogLine).run({"message": "Temperature 21.5 °C"}) == "Temperature 21.5 °C"
+
+
+def test_a_line_can_be_a_warning_or_an_error(caplog):
+    caplog.set_level(logging.DEBUG)
+    assert create(log.LogLine, {"text": "Fine"}).run({}) == "Fine"
+    assert caplog.records == []
+    for level in ("warning", "error"):
+        # It's a line of its parent's log like any other, and one of its own at that level
+        assert create(log.LogLine, {"text": "Too {message}", "level": level}).run({"message": "warm"}) == "Too warm"
+    assert [(record.levelname, record.getMessage()) for record in caplog.records] == [
+        ("WARNING", "Too warm"),
+        ("ERROR", "Too warm"),
+    ]
     assert create(log.LogLine, {"text": "{message}"}).run({"message": ""}) == "(nothing)"
 
 

@@ -396,6 +396,11 @@ class Sharing:
             return f"{' and '.join(decision.by) or 'a user'} set a manual override"
         wants = demand.asked(function, now)
         if wants is None:
+            taken = demand.taken_from(function)
+            if taken is not None:
+                # Who took over, not only that it's over
+                how, by = taken
+                return f"{by or 'a user'} switched it" if how == HAND else f"{by} asked for something else"
             return "what it asked for has ended"
         return "" if wants == last else f"{name} asks for something else by now"
 

@@ -110,17 +110,19 @@ class Outputs(Protocol):
 
     def taken_over(self, channel: Any) -> str:
         """For a Function or its Action: why what this last asked of the channel isn't what's asked of it any
-        more, in words: a user set a manual override, another Action of the Function asked for something
-        else, or its time is over. Nothing while it still is. Something that asks in steps (a ramp) looks at
-        this before each, so it doesn't go on against a switch by hand."""
+        more, in words: a user set a manual override or switched it, another Function's Action or another
+        Action of this Function asked for something else, or its time is over. Nothing while it still is.
+        Something that asks in steps (a ramp) looks at this before each, so it doesn't go on against a
+        switch by hand."""
 
 
 class Devices(Protocol):
     """Other devices, each an option of type ``device`` of this one: only those chosen in its own options."""
 
-    def activate(self, device: Any, active: bool = True) -> None:
-        """Activate a device, or deactivate it, as a user does on its page. Raises ModuleError with the
-        reason when it can't be (an option it needs is missing)."""
+    def activate(self, device: Any, active: bool = True) -> bool:
+        """Activate a device, or deactivate it, as a user does on its page. False when it was that already:
+        nothing is done then, so a device that runs isn't started again. Raises ModuleError with the reason
+        when it can't be (an option it needs is missing)."""
 
     def command(self, device: Any, command: str, **fields: Any) -> str:
         """Run one of the commands a device's module declares, by its id, and return what it says. An

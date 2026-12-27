@@ -9,8 +9,9 @@ is right now. It never waits longer than one interval.
 import time
 from datetime import UTC, datetime, timedelta
 from datetime import time as time_of_day
+from typing import Any
 
-from mycodo.module import Function, FunctionModule
+from mycodo.module import Function, FunctionModule, ModuleError
 
 MODULE: FunctionModule = {
     "kind": "function",
@@ -82,6 +83,14 @@ def within(now: time_of_day, first: time_of_day, last: time_of_day) -> bool:
 
 
 class Timer(Function):
+    @classmethod
+    def validate(cls, options: Any) -> None:
+        if options.between and options.from_time is not None and options.from_time == options.to_time:
+            raise ModuleError(
+                "From and To are the same time, so it would never run. For the whole day, leave "
+                '"Only between two times of day" off'
+            )
+
     def setup(self) -> None:
         # When it's run next, on the clock that isn't set, and whether the system's clock was right at the
         # last run

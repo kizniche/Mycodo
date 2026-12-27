@@ -429,8 +429,8 @@ class GuestDevices:
     def __init__(self, guest: Guest) -> None:
         self._guest = guest
 
-    def activate(self, device: Any, active: bool = True) -> None:
-        self._guest.ask("devices.activate", _chosen(device), active)
+    def activate(self, device: Any, active: bool = True) -> bool:
+        return bool(self._guest.ask("devices.activate", _chosen(device), active))
 
     def command(self, device: Any, command: str, **fields: Any) -> str:
         return str(self._guest.ask("devices.command", _chosen(device), str(command), fields))

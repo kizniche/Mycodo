@@ -110,6 +110,9 @@ class Demand:
         # Why each of them keeps it off, by the Function's ID
         self._keep_off: dict[str, tuple[str, str]] = {}
         self._hand: _Ask | None = None
+        # Functions whose request was ended by something else, until they ask again: how (ASKED by another
+        # Function's Action, or HAND), and by whom
+        self._taken: dict[str, tuple[str, str]] = {}
         # What the channel was at when a Function that controls it began to wait, until something else
         # has a say or its time is over
         self._kept: _Ask | None = None
@@ -168,14 +171,18 @@ class Demand:
         self._kept = None
         ends = None if lasts is None else now + lasts
         self._asks[function] = _Ask(name, want, self._number, ends, holds, action)
+        self._taken.pop(function, None)
         if ends is None and not holds and function not in self._controllers:
             # Of what Actions ask without an end, the last one counts: the ones before it are over
             self._hand = None
-            self._asks = {
-                other: ask
+            over = [
+                other
                 for other, ask in self._asks.items()
-                if other == function or other in self._controllers or ask.holds or ask.ends is not None
-            }
+                if not (other == function or other in self._controllers or ask.holds or ask.ends is not None)
+            ]
+            for other in over:
+                del self._asks[other]
+                self._taken[other] = (ASKED, name)
 
     def withdraw(self, function: str, own: bool = False) -> None:
         """A Function doesn't ask any more. One that controls the channel still does: it's off.
@@ -186,6 +193,8 @@ class Demand:
         ask = self._asks.get(function)
         if ask is not None and not (own and ask.action):
             del self._asks[function]
+        if not own:
+            self._taken.pop(function, None)
 
     def lapse(self, function: str, at: float) -> None:
         """End a Function's request at a time, unless it asks again before: one that's started again
@@ -213,6 +222,11 @@ class Demand:
         ask = self._asks.get(function)
         return ask.want if ask is not None and ask.live(now) else None
 
+    def taken_from(self, function: str) -> tuple[str, str] | None:
+        """What ended a Function's request since it last asked, when that wasn't the Function itself or
+        the request's time: ASKED with the Function whose Action asked, or HAND with who switched."""
+        return self._taken.get(function)
+
     def keep_off(self, function: str, name: str, why: str) -> None:
         """Keep the channel off whoever asks, until ``free()``."""
         self._keep_off[function] = (name, why)
@@ -230,6 +244,7 @@ class Demand:
         """
         self._controllers.pop(function, None)
         self._asks.pop(function, None)
+        self._taken.pop(function, None)
         if not failed:
             self._keep_off.pop(function, None)
 
@@ -284,7 +299,9 @@ class Demand:
         if self.controlled(now):
             raise ValueError("A Function controls this channel: a manual override switches it")
         self._number += 1
-        self._asks = {function: ask for function, ask in self._asks.items() if ask.holds}
+        for function in [function for function, ask in self._asks.items() if not ask.holds]:
+            del self._asks[function]
+            self._taken[function] = (HAND, by)
         self._hand = _Ask(by, want, self._number, None if lasts is None else now + lasts)
         self.override = None
         if want.on:

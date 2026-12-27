@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from mycodo.daemon import actions, functions
+from mycodo.daemon import actions, apart, functions
 from mycodo.daemon.daemon import Daemon
 from mycodo.daemon.runner import RUNNING
 from mycodo.module import ModuleError
@@ -290,3 +290,50 @@ async def test_a_users_action_of_an_input_gets_what_was_measured(daemon, tank, t
     await eventually(lambda: "Probe: Tell: [(0, 100.0), (1, 55.0)] °C UTC done" in told())
     # It switches as a user's module of an Input does: one switch, under its own name
     await at(daemon, tank, "on", "the action Tell of Probe")
+
+
+@pytest.mark.parametrize("held_at", ["its start", "its loading"])
+async def test_one_changed_while_its_process_starts_isnt_run(daemon, function, action, told, monkeypatch, held_at):
+    slow = await action("Slow", "said = 'ran'")
+    start, end, load = daemon._modules.start, daemon._modules.end, apart.Apart._load
+    held, go, started, ended = asyncio.Event(), asyncio.Event(), [], []
+
+    async def end_noted(process):
+        await end(process)
+        ended.append(process)
+
+    async def start_slowly(key=None, *given, **named):
+        if key == slow.id and held_at == "its start" and not go.is_set():
+            # As while its libraries are installed
+            held.set()
+            await go.wait()
+        process = await start(key, *given, **named)
+        if key == slow.id:
+            started.append(process)
+        return process
+
+    async def load_slowly(self, guest, text):
+        if self._context.device.id == slow.id and held_at == "its loading" and not go.is_set():
+            held.set()
+            await go.wait()
+        await load(self, guest, text)
+
+    daemon._modules.start, daemon._modules.end = start_slowly, end_noted
+    monkeypatch.setattr(apart.Apart, "_load", load_slowly)
+    first = asyncio.create_task(daemon.run_action(slow.id))
+    await held.wait()
+    daemon.devices.update(slow.id, name="Slower")
+    await daemon.reload(slow.id)
+    go.set()
+    (said,) = await asyncio.gather(first, return_exceptions=True)
+    await asyncio.sleep(0.5)
+    # The run that was asked of the one before isn't done by it after all, in a process nothing ends
+    assert slow.steps.calls("run") == []
+    assert isinstance(said, ModuleError) and "was stopped" in str(said)
+    before = len(started)
+    assert before == (0 if held_at == "its start" else 1) and ended == started
+    assert await daemon.run_action(slow.id) == "ran"
+    assert len(slow.steps.calls("run")) == 1 and len(started) == before + 1
+    daemon.devices.update(slow.id, enabled=False)
+    await daemon.reload(slow.id)
+    await eventually(lambda: not is_there(process_of(slow)) and ended == started)

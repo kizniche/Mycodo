@@ -1,9 +1,10 @@
 """Actions: the steps a Function or an Input has done, in order, beside its own work.
 
 An Action is a device with a module, as the others: set up before its first run, in a thread of its own or,
-a user's, in a process of its own. It has no task that runs it: its list does, one Action after the other,
+a user's, in a process of its own. Nothing runs it by itself: its list does, one Action after the other,
 so a wait of 90 seconds holds up neither the Function nor another list. One that fails, or takes longer than
-its time, doesn't stop the next.
+its time, doesn't stop the next. Each run is a task of the Action's own, so stopping the Action ends its
+run wherever that is, also while its module's process is still being started.
 
 What an Action of a Function asks of an output is its Function's request (``ActionOutputs``): it ends when
 the Function is deactivated or fails, like everything else the Function asks for.
@@ -13,16 +14,17 @@ import asyncio
 import logging
 from collections import deque
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from mycodo.daemon.calling import Calls, TookTooLong
+from mycodo.daemon.calling import Calls, TookTooLong, seen
 from mycodo.daemon.context import SHOWN_MOST, DeviceContext
 from mycodo.daemon.functions import ActionOutputs
 from mycodo.daemon.runner import RUNNING, SETUP_TIMEOUT, STOP_TIMEOUT, Runner, Status, reason
 from mycodo.module import ModuleError
 from mycodo.registry import LoadedModule
+from mycodo.registry.check import TIME_LIMIT_MAX
 from mycodo.services import DeviceInfo
 from mycodo.services.devices import START_OVER
 
@@ -46,12 +48,17 @@ class StillBusy(ModuleError):
     """An Action is asked to run while it does: it never runs twice at once."""
 
 
+class Stopped(ModuleError):
+    """An Action was stopped while it ran, or before it could: it was changed, moved, deactivated or deleted."""
+
+
 def limit_of(module: LoadedModule, device: DeviceInfo) -> float:
     """Seconds one run of an Action can take."""
     takes = module.declaration.get("takes")
     if takes is not None:
         said = device.options.get(takes)
-        return (float(said) if isinstance(said, int | float) else 0.0) + TAKES_MORE
+        # No longer than a module can say itself, whatever its option allows
+        return min(float(said) if isinstance(said, int | float) else 0.0, TIME_LIMIT_MAX) + TAKES_MORE
     return float(module.declaration.get("time_limit", ACTION_TIMEOUT))
 
 
@@ -76,24 +83,61 @@ class ActionRunner(Runner):
         outputs = context.outputs
         # What it asks of outputs, when it's a Function's: refused once its run is over and it goes on
         self._outputs: ActionOutputs | None = outputs if isinstance(outputs, ActionOutputs) else None
+        # Its runs, each a task of its own: stop() ends them as it ends any device's task, also while the
+        # module's process is still being started
+        self._runs: set[asyncio.Task[str]] = set()
+        # The run its module was last called for
+        self._last: asyncio.Task[str] | None = None
+        # A run that's being told that it's over, with the task that does it
+        self._ending: tuple[asyncio.Task[str], asyncio.Task[None]] | None = None
 
     def start(self) -> None:
         """It's ready: its module is set up when its list first comes to it."""
         if not self._stopped:
             self._set(RUNNING)
 
+    def _tasks(self) -> set[asyncio.Task[Any]]:
+        ending: set[asyncio.Task[Any]] = {self._ending[1]} if self._ending is not None else set()
+        return super()._tasks() | self._runs | ending
+
     @property
     def busy(self) -> bool:
-        return self._lock.locked() or self.stuck
+        return self._lock.locked() or self.stuck or any(not run.done() for run in self._runs)
 
-    async def run(self, values: Mapping[str, Any]) -> str:
-        """One run, with the values of whatever has it run. Returns its line for the log. Raises StillBusy
-        when it runs already, TookTooLong, and what its module raises."""
+    def begin(self, values: Mapping[str, Any]) -> "asyncio.Task[str]":
+        """Begin one run, with the values of whatever has it run. ``result()`` waits for it. Raises Stopped,
+        and StillBusy when it runs already."""
         if self._stopped:
-            raise ModuleError(f"{self.device.name} was stopped")
+            raise Stopped(f"{self.device.name} was stopped")
         if self.busy:
             raise StillBusy(STILL_BUSY)
+        run = asyncio.create_task(self._run(dict(values)), name=f"run-{self.device.id}")
+        self._runs.add(run)
+        run.add_done_callback(self._runs.discard)
+        # One that nobody waits for any more may still fail
+        run.add_done_callback(seen)
+        return run
+
+    async def result(self, run: "asyncio.Task[str]") -> str:
+        """Wait for a run, and return its line for the log. Whoever waits and is ended, ends the run. Raises
+        Stopped when the Action was stopped meanwhile, TookTooLong, and what its module raises."""
+        try:
+            return await run
+        except asyncio.CancelledError:
+            me = asyncio.current_task()
+            if self._stopped and not (me is not None and me.cancelling()):
+                raise Stopped(f"{self.device.name} was stopped") from None
+            raise
+
+    async def run(self, values: Mapping[str, Any]) -> str:
+        """One run, from its beginning to its line for the log."""
+        return await self.result(self.begin(values))
+
+    async def _run(self, values: dict[str, Any]) -> str:
         async with self._lock:
+            if self._stopped:
+                raise Stopped(f"{self.device.name} was stopped")
+            self._last = asyncio.current_task()
             # Its last run may have been told to end: this is another one
             self._context.go_on()
             self._calls.go_on()
@@ -103,7 +147,11 @@ class ActionRunner(Runner):
             try:
                 # Not in its time: a module's process takes a while to start
                 await self._set_up()
-                said = await self._calls.call("run", self.limit, dict(values))
+                if self._stopped:
+                    raise Stopped(f"{self.device.name} was stopped")
+                said = await self._calls.call("run", self.limit, values)
+            except Stopped:
+                raise
             except TookTooLong as error:
                 self._is_late()
                 self._ran(error)
@@ -133,18 +181,42 @@ class ActionRunner(Runner):
         if self._on_change is not None and not self._stopped:
             self._on_change(self.device.id, self.status)
 
-    async def end_run(self, wait: float = END_WAIT) -> None:
-        """Its list was ended while it ran. It's told to stop and has a moment to return: one that doesn't
-        can switch nothing more, and a user's has its process ended."""
-        if not self.stuck:
+    def at(self, run: "asyncio.Task[str]") -> bool:
+        """Whether a run is still at it: its task runs, or the call of its module it made hasn't returned.
+        Not a later run, which is another one's."""
+        return not self._stopped and (not run.done() or (self._last is run and self.stuck))
+
+    async def end_run(self, run: "asyncio.Task[str]", wait: float = END_WAIT) -> None:
+        """A run's list was ended while it ran. It's told to stop and has a moment to return: one that
+        doesn't can switch nothing more, and a user's has its process ended. Whoever asks needn't stay:
+        it's done all the same, once for a run."""
+        if not self.at(run):
+            return
+        if self._ending is None or self._ending[0] is not run:
+            self._ending = (run, asyncio.create_task(self._end_run(run, wait), name=f"end-run-{self.device.id}"))
+        telling = self._ending[1]
+        try:
+            await asyncio.shield(telling)
+        except asyncio.CancelledError:
+            me = asyncio.current_task()
+            if telling.cancelled() and not (me is not None and me.cancelling()):
+                # The Action was stopped meanwhile, which ends all of it
+                return
+            raise
+
+    async def _end_run(self, run: "asyncio.Task[str]", wait: float) -> None:
+        if not run.done():
+            run.cancel()
+            await asyncio.wait({run})
+        if self._stopped or self._last is not run or not self.stuck:
             return
         self._context.stop()
         self._calls.stop()
         running = self._calls.running
         if running is not None:
             await asyncio.wait({running}, timeout=wait)
-        if running is None or running.done() or self._stopped:
-            # It returned. Another call that runs by now isn't this one: its teardown(), or its next run.
+        if running is None or running.done() or self._stopped or self._last is not run:
+            # It returned. Another call that runs by now isn't this run's: its teardown(), or its next run.
             return
         self._is_late()
         why = f"Its run was ended, and it didn't return in {wait:g} seconds"
@@ -160,6 +232,35 @@ class Step:
 
     id: str
     no_wait: bool
+
+
+@dataclass
+class _List:
+    """One list of a parent, and how it's run."""
+
+    # Its run
+    task: "asyncio.Task[None] | None" = None
+    # The runs of Actions it began that may still be at it, also of a run of it before this one
+    began: list[tuple[ActionRunner, "asyncio.Task[str]"]] = field(default_factory=list)
+    # Those it didn't wait for
+    beside: set["asyncio.Task[bool]"] = field(default_factory=set)
+    # Whether it was said that it still runs, until it doesn't
+    said: bool = False
+    # When it was asked to start over lately, when it last did, and whether that's slowed
+    overs: deque[float] = field(default_factory=lambda: deque(maxlen=OVER_OFTEN + 1))
+    last_over: float = -OVER_SLOWED_TO
+    slowed: bool = False
+    # Looks again whether it's still asked that often, when nothing asks any more
+    look: asyncio.TimerHandle | None = None
+
+    @property
+    def running(self) -> bool:
+        return self.task is not None and not self.task.done()
+
+    @property
+    def still_beside(self) -> bool:
+        """Whether an Action it didn't wait for still runs, of this run or one before."""
+        return any(not task.done() for task in self.beside)
 
 
 class Lists:
@@ -184,18 +285,9 @@ class Lists:
         self.name, self.ids, self.again = parent.name, ids, parent.actions_again
         self._log, self._runner_of, self._why_not, self._remark = log, runner_of, why_not, remark
         self._steps: dict[str, list[Step]] = {}
-        # The run of each list, the Actions it has started, and those that it didn't wait for
-        self._runs: dict[str, asyncio.Task[None]] = {}
-        self._ran: dict[str, list[ActionRunner]] = {}
-        self._beside: set[asyncio.Task[None]] = set()
+        self._of = {which: _List() for which in ids}
         # Actions that are being told that their run is over
         self._ending: set[asyncio.Task[Any]] = set()
-        # Lists it was said of that they still run, until they don't
-        self._said: set[str] = set()
-        # When each list was asked to start over lately, when it last did, and which are slowed
-        self._overs: dict[str, deque[float]] = {}
-        self._last_over: dict[str, float] = {}
-        self._slowed: set[str] = set()
         # Why nothing is run any more
         self.closed = ""
         # Set once its Actions are started: a run that's asked for before waits for them
@@ -216,8 +308,8 @@ class Lists:
         return not self._ready.is_set() or any(self._steps.values())
 
     def running(self, which: str = "") -> bool:
-        run = self._runs.get(which)
-        return run is not None and not run.done()
+        one = self._of.get(which)
+        return one is not None and one.running
 
     def check(self, which: str) -> None:
         """Raises ModuleError for a list there isn't."""
@@ -235,16 +327,20 @@ class Lists:
         if self.closed:
             raise ModuleError(self.closed)
         given = {"name": self.name} | dict(values) | {"time": datetime.now(UTC)}
-        running = self._runs.get(which)
-        if running is None or running.done():
-            self._runs[which] = asyncio.create_task(self._go(which, given), name=f"actions-{which}")
-            return True
-        if self.again != START_OVER or self._too_often(which):
-            if which not in self._said:
-                self._said.add(which)
-                self._log.info("Its Actions still run: they're not started again until they're done")
-            return False
-        self._runs[which] = asyncio.create_task(self._start_over(which, running, given), name=f"actions-{which}")
+        one = self._of[which]
+        over = self.again == START_OVER
+        if one.running or (over and one.still_beside):
+            # Started over: what still runs of its last run ends, also when that's only an Action it
+            # didn't wait for
+            if over and not self._too_often(which):
+                one.task = asyncio.create_task(self._start_over(which, one.task, given), name=f"actions-{which}")
+                return True
+            if one.running:
+                if not one.said:
+                    one.said = True
+                    self._log.info("Its Actions still run: they're not started again until they're done")
+                return False
+        one.task = asyncio.create_task(self._go(which, given), name=f"actions-{which}")
         return True
 
     async def run_one(self, action_id: str, by: str = "") -> str:
@@ -269,7 +365,8 @@ class Lists:
 
     async def _go(self, which: str, values: Mapping[str, Any]) -> None:
         """One run of a list."""
-        ran = self._ran[which] = []
+        one = self._of[which]
+        one.began = [(runner, run) for runner, run in one.began if runner.at(run)]
         try:
             await self._ready.wait()
             for step in list(self._steps.get(which, ())):
@@ -282,89 +379,104 @@ class Lists:
                 if runner is None:
                     self._log.warning("An Action wasn't run: %s", self._why_not(step.id) or "it isn't running")
                     continue
-                ran.append(runner)
                 if step.no_wait:
-                    beside = asyncio.create_task(self._one(runner, values), name=f"action-{step.id}")
-                    self._beside.add(beside)
-                    beside.add_done_callback(self._beside.discard)
-                else:
-                    await self._one(runner, values)
+                    beside = asyncio.create_task(self._one(one, runner, values), name=f"action-{step.id}")
+                    one.beside.add(beside)
+                    beside.add_done_callback(one.beside.discard)
+                elif not await self._one(one, runner, values):
+                    # What comes after a wait would come early
+                    self._log.warning("The Actions after %s aren't run this time", runner.device.name)
+                    return
         finally:
-            self._said.discard(which)
+            one.said = False
 
-    async def _one(self, runner: ActionRunner, values: Mapping[str, Any]) -> None:
+    async def _one(self, one: _List, runner: ActionRunner, values: Mapping[str, Any]) -> bool:
+        """Run an Action and say what came of it. False when it was stopped in the middle of its run."""
         name = runner.device.name
         try:
-            line = await runner.run(values)
-        except StillBusy as error:
+            run = runner.begin(values)
+        except ModuleError as error:
             self._log.warning("%s: left out: %s", name, error)
+            return True
+        one.began.append((runner, run))
+        try:
+            line = await runner.result(run)
+        except Stopped:
+            self._log.warning("%s: its run was ended: it was changed, moved or stopped while it ran", name)
+            return False
         except Exception as error:
             self._log.warning("%s: failed: %s", name, reason(error))
         else:
             self._log.info("%s: %s", name, line)
+        return True
 
-    async def _start_over(self, which: str, running: asyncio.Task[None], values: Mapping[str, Any]) -> None:
-        ran = self._ran.get(which, [])
-        beside = {task for task in self._beside if not task.done()}
-        for task in (running, *beside):
+    async def _start_over(self, which: str, running: "asyncio.Task[None] | None", values: Mapping[str, Any]) -> None:
+        one = self._of[which]
+        # This list's, and no other's: the run, and the Actions it didn't wait for
+        tasks = {task for task in (running, *one.beside) if task is not None and not task.done()}
+        for task in tasks:
             task.cancel()
-        await asyncio.wait({running, *beside})
-        # Every Action of the run that's still at it, also one that wasn't waited for
-        await asyncio.gather(*(runner.end_run() for runner in ran))
+        if tasks:
+            await asyncio.wait(tasks)
+        # Every Action it began that's still at it. They stay noted until they've returned: if this is
+        # ended first, by the next start over, that one waits for them too.
+        await asyncio.gather(*(runner.end_run(run) for runner, run in list(one.began)))
         self._log.info("Its Actions are started over")
         await self._go(which, values)
 
     def _too_often(self, which: str) -> bool:
         """Whether a list isn't started over this time: it was, very often, a moment ago."""
-        loop = asyncio.get_running_loop()
-        now = loop.time()
-        times = self._overs.setdefault(which, deque(maxlen=OVER_OFTEN + 1))
-        times.append(now)
+        one, now = self._of[which], asyncio.get_running_loop().time()
+        one.overs.append(now)
         self._look(which)
-        if which not in self._slowed:
+        if not one.slowed:
             return False
-        if now - self._last_over.get(which, -OVER_SLOWED_TO) < OVER_SLOWED_TO:
+        if now - one.last_over < OVER_SLOWED_TO:
             return True
-        self._last_over[which] = now
+        one.last_over = now
         return False
 
     def _look(self, which: str) -> None:
         """See whether a list is asked to start over very often, and say so when that's something else now."""
         if self.closed:
             return
-        loop = asyncio.get_running_loop()
-        times = self._overs.get(which, deque())
-        while times and times[0] <= loop.time() - OVER_SECONDS:
-            times.popleft()
-        slowed = len(times) > OVER_OFTEN
-        if slowed and which not in self._slowed:
-            self._slowed.add(which)
+        one, loop = self._of[which], asyncio.get_running_loop()
+        while one.overs and one.overs[0] <= loop.time() - OVER_SECONDS:
+            one.overs.popleft()
+        slowed = len(one.overs) > OVER_OFTEN
+        if slowed and not one.slowed:
             self._log.warning("%s", OVER_TEXT)
-        elif not slowed:
-            self._slowed.discard(which)
-        if slowed:
-            # Looked at again when nothing asks any more
-            loop.call_later(OVER_SECONDS, self._look, which)
-        self._remark(OVER_TEXT if self._slowed else "")
+        one.slowed = slowed
+        if slowed and one.look is None:
+            # Looked at again when nothing asks any more: one timer for a list, however often it's asked
+            one.look = loop.call_later(OVER_SECONDS, self._look_again, which)
+        self._remark(OVER_TEXT if any(each.slowed for each in self._of.values()) else "")
+
+    def _look_again(self, which: str) -> None:
+        self._of[which].look = None
+        self._look(which)
 
     def stop_runs(self) -> None:
         """End the runs there are: the parent failed, or is stopped. What an Action was in the middle of
         is told to stop."""
-        tasks = [run for run in self._runs.values() if not run.done()] + list(self._beside)
+        tasks: list[asyncio.Task[Any]] = []
+        began: list[tuple[ActionRunner, asyncio.Task[str]]] = []
+        for one in self._of.values():
+            tasks += [task for task in (one.task, *one.beside) if task is not None and not task.done()]
+            began += one.began
+            one.began = []
         for task in tasks:
             task.cancel()
-        ran = [runner for runners in self._ran.values() for runner in runners]
-        self._ran = {}
-        if tasks or ran:
-            ending = asyncio.create_task(self._end(tasks, ran), name="actions-end")
+        if tasks or began:
+            ending = asyncio.create_task(self._end(tasks, began), name="actions-end")
             self._ending.add(ending)
             ending.add_done_callback(self._ending.discard)
 
     @staticmethod
-    async def _end(tasks: list[asyncio.Task[None]], ran: list[ActionRunner]) -> None:
+    async def _end(tasks: list["asyncio.Task[Any]"], began: list[tuple[ActionRunner, "asyncio.Task[str]"]]) -> None:
         if tasks:
             await asyncio.wait(tasks)
-        await asyncio.gather(*(runner.end_run() for runner in ran), return_exceptions=True)
+        await asyncio.gather(*(runner.end_run(run) for runner, run in began), return_exceptions=True)
 
     def no_more(self, why: str) -> None:
         """No further Action is begun: the one that runs deactivated its own parent."""
@@ -373,6 +485,10 @@ class Lists:
     def close(self, why: str) -> None:
         """The parent is stopped: its runs end, and none is started."""
         self.closed = why
+        for one in self._of.values():
+            if one.look is not None:
+                one.look.cancel()
+                one.look = None
         self.stop_runs()
 
     async def ended(self) -> None:

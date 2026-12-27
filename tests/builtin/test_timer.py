@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from mycodo.builtin.functions import timer
+from mycodo.module import ModuleError
 from mycodo.module.testing import FakeContext, create
 from mycodo.registry import InvalidOptions
 from mycodo.registry.options import missing_required
@@ -238,3 +239,11 @@ def test_its_options():
     # Waiting for the clock is for a timer that goes by the time of day
     assert timer.MODULE["clock"] == "wait_for_clock"
     assert timer.MODULE["options"][-1]["show_if"] == {"option": "between", "equals": True}
+    # Between a time and the same time is never: refused when it's saved
+    function, _ = made(between=True, from_time="08:00", to_time="08:00")
+    with pytest.raises(ModuleError, match="From and To are the same time"):
+        timer.Timer.validate(function.options)
+    function, _ = made(between=False, from_time="08:00", to_time="08:00")
+    timer.Timer.validate(function.options)
+    timer.Timer.validate(made(between=True, from_time="22:00", to_time="06:00")[0].options)
+    timer.Timer.validate(made()[0].options)

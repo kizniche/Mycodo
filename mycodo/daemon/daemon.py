@@ -7,6 +7,7 @@ listens what's happening: new values, and devices starting, failing and stopping
 
 import asyncio
 import contextlib
+import functools
 import json
 import logging
 import threading
@@ -199,6 +200,7 @@ class Daemon:
         # without waiting for it: their own, or their parent
         self._asked_by_modules: dict[str, deque[float]] = {}
         self._asked_often: set[str] = set()
+        self._asks_looked_at: dict[str, asyncio.TimerHandle] = {}
         self._taking_up: set[asyncio.Task[Any]] = set()
         # The one thread that reads and writes the settings database while devices run: it can wait
         # for another process's write, and the loop has timers to keep
@@ -461,6 +463,9 @@ class Daemon:
         for lists in self._lists.values():
             lists.close("Mycodo is stopping")
         self._lists = {}
+        for looked_at in self._asks_looked_at.values():
+            looked_at.cancel()
+        self._asks_looked_at = {}
         for runner in self._runners.values():
             if isinstance(runner, FunctionRunner):
                 # Before any Output is set to what it stops as: what still runs of a Function switches nothing
@@ -543,10 +548,12 @@ class Daemon:
         if parent_id is not None:
             await self._take_up_actions(parent_id, again=(device_id,))
             return self.status_of(device_id)
-        status = await self._reload(device_id)
-        if self._may_have_actions(device_id):
-            await self._take_up_actions(device_id)
-        return status
+        try:
+            return await self._reload(device_id)
+        finally:
+            # Also when that failed: for a parent that's deactivated nothing else stops its Actions
+            if self._may_have_actions(device_id):
+                await self._take_up_actions(device_id)
 
     def _may_have_actions(self, device_id: str) -> bool:
         """Whether a device is one whose Actions there may be something to do about: it runs and can have
@@ -690,7 +697,8 @@ class Daemon:
         ids = action_lists(runner.device.kind, module)
         if not ids:
             return
-        lists = Lists(runner.device, ids, runner.log, self._action_runner, self._why_no_action, runner.remark)
+        remark = functools.partial(runner.remark, "actions")
+        lists = Lists(runner.device, ids, runner.log, self._action_runner, self._why_no_action, remark)
         self._lists[runner.device.id] = lists
         if isinstance(runner, FunctionRunner):
             runner.lists = lists
@@ -753,38 +761,49 @@ class Daemon:
         times = self._asked_by_modules.setdefault(device_id, deque())
         while times and times[0] <= loop.time() - ASKS_SECONDS:
             times.popleft()
+        if device_id not in self._asks_looked_at:
+            # Its times are looked at again, and forgotten when they're over: one timer for a device
+            self._asks_looked_at[device_id] = loop.call_later(ASKS_SECONDS, self._asked_less, device_id)
         if len(times) < ASKS_MOST:
             times.append(loop.time())
             return
         runner = self._runners.get(device_id)
-        if device_id not in self._asked_often:
-            # Said once, on its page too, until it's fewer
-            self._asked_often.add(device_id)
-            if runner is not None:
+        if runner is not None:
+            if device_id not in self._asked_often:
+                # Said once in its log, and on its page until it's a good deal fewer
                 runner.log.warning("%s", ASKS_TEXT)
-                runner.remark(ASKS_TEXT)
-            loop.call_later(ASKS_SECONDS, self._asked_less, device_id)
+            runner.remark("asks", ASKS_TEXT)
+        self._asked_often.add(device_id)
         raise ModuleError(ASKS_TEXT)
 
     def _asked_less(self, device_id: str) -> None:
+        self._asks_looked_at.pop(device_id, None)
+        if self._stopped:
+            return
         loop = asyncio.get_running_loop()
         times = self._asked_by_modules.get(device_id, deque())
         while times and times[0] <= loop.time() - ASKS_SECONDS:
             times.popleft()
         runner = self._runners.get(device_id)
-        if len(times) >= ASKS_MOST and runner is not None and not self._stopped:
-            loop.call_later(ASKS_SECONDS / 4, self._asked_less, device_id)
+        if len(times) <= ASKS_MOST // 2 or runner is None:
+            # Not when one more is let through: that would be said again with each
+            self._asked_often.discard(device_id)
+            if runner is not None:
+                runner.remark("asks", "")
+        if not times:
+            # Also a device that was deleted since: nothing of it is kept
+            del self._asked_by_modules[device_id]
             return
-        self._asked_often.discard(device_id)
-        if not times or runner is None:
-            self._asked_by_modules.pop(device_id, None)
-        if runner is not None:
-            runner.remark("")
+        rest = max(times[0] + ASKS_SECONDS - loop.time(), 0.05)
+        self._asks_looked_at[device_id] = loop.call_later(rest, self._asked_less, device_id)
 
-    async def _asked_to_activate(self, asker: DeviceInfo, device_id: str, active: bool) -> None:
-        """A module activates a device chosen in its options, or deactivates it."""
-        self._count_ask(device_id)
+    async def _asked_to_activate(self, asker: DeviceInfo, device_id: str, active: bool) -> bool:
+        """A module activates a device chosen in its options, or deactivates it. False when it was that
+        already: nothing is done then, since taking it up would start a running device again."""
         try:
+            if (await self._in_database(lambda: self.devices.get(device_id))).enabled == active:
+                return False
+            self._count_ask(device_id)
             changed = await self._in_database(lambda: self.devices.update(device_id, enabled=active))
         except InvalidOptions as error:
             raise ModuleError(f"It can't be activated: {error}") from None
@@ -793,13 +812,14 @@ class Daemon:
         log_of(changed).info("%s by %s", "Activated" if active else "Deactivated", self._asker(asker))
         if device_id not in (asker.id, asker.parent_id):
             await self.reload(device_id)
-            return
+            return True
         if device_id == asker.parent_id and not active and device_id in self._lists:
             self._lists[device_id].no_more(f"{changed.name} was deactivated by its own Action")
         # Not waited for: taking it up waits for the one that asks
         taking_up = asyncio.create_task(self.reload(device_id), name=f"asked-{device_id}")
         self._taking_up.add(taking_up)
         taking_up.add_done_callback(self._taken_up)
+        return True
 
     def _taken_up(self, task: "asyncio.Task[Any]") -> None:
         self._taking_up.discard(task)

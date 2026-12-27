@@ -122,8 +122,8 @@ class Runner:
         self._late_setup: asyncio.Future[Any] | None = None
         # Commands that were asked for and wait for their turn or run now
         self._commands: set[asyncio.Task[Any]] = set()
-        # What Mycodo says of how the device is used, on its page
-        self._remark = ""
+        # What Mycodo says of how the device is used, on its page: each text by what it's about
+        self._remarks: dict[str, str] = {}
 
     def _tasks(self) -> set[asyncio.Task[Any]]:
         """What of the device is running on the loop now: ended when the device is stopped."""
@@ -187,12 +187,23 @@ class Runner:
         """The device's log."""
         return self._context.log
 
-    def remark(self, text: str) -> None:
+    def remark(self, about: str, text: str) -> None:
         """Say something of how the device is used, on its page, until it's taken back with nothing: that
-        its Actions are started over very often, or that modules run its commands very often."""
-        if text != self._remark:
-            self._remark = text
-            self._remarked()
+        its Actions are started over very often, or that modules run its commands very often.
+
+        :param about: what it's about: taking one back leaves the others
+        """
+        if text == self._remarks.get(about, ""):
+            return
+        if text:
+            self._remarks[about] = text
+        else:
+            del self._remarks[about]
+        self._remarked()
+
+    @property
+    def _remark(self) -> str:
+        return ". ".join(self._remarks.values())
 
     def _remarked(self) -> None:
         if self.status.note != self._remark:

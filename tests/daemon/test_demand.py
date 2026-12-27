@@ -299,6 +299,28 @@ def test_what_an_action_asked_for_isnt_ended_for_its_function_being_started_agai
     assert valve.decide(229).want == ON and valve.decide(230).source == DEFAULT
 
 
+def test_what_ended_a_request_is_known_until_its_function_asks_again():
+    valve = Demand()
+    valve.ask("a", "Light", ON, 0, action=True)
+    assert valve.taken_from("a") is None
+    # Another Function's Action asks without an end: the last one counts
+    valve.ask("b", "Fan", OFF, 1, action=True)
+    assert valve.asked("a", 2) is None and valve.taken_from("a") == (ASKED, "Fan")
+    assert valve.taken_from("b") is None
+    # A user switches it
+    valve.switch(ON, "kyle", 3)
+    assert valve.taken_from("b") == (HAND, "kyle") and valve.taken_from("a") == (ASKED, "Fan")
+    # Asking again, or ending for another reason, is something else
+    valve.ask("a", "Light", ON, 4, lasts=10, action=True)
+    assert valve.taken_from("a") is None
+    assert valve.asked("a", 20) is None and valve.taken_from("a") is None
+    valve.leave("b")
+    assert valve.taken_from("b") is None
+    # One with a time isn't ended by another's Action, so nothing took it over
+    valve.ask("b", "Fan", OFF, 21, action=True)
+    assert valve.taken_from("a") is None
+
+
 def test_a_manual_override_comes_before_the_functions():
     heater = Demand(order=("p",))
     heater.control("p", "PID", 0)

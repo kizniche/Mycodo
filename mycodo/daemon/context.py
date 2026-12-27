@@ -439,10 +439,10 @@ class OtherDevices:
         self._context, self._module, self._loop = context, module, loop
         self._activate, self._command = activate, command
 
-    def activate(self, device: Any, active: bool = True) -> None:
+    def activate(self, device: Any, active: bool = True) -> bool:
         if not isinstance(active, bool):
             raise ModuleError("A device is activated or deactivated: active is True or False")
-        self._wait_for(self._activate(self._context.device, self._chosen(device), active))
+        return bool(self._wait_for(self._activate(self._context.device, self._chosen(device), active)))
 
     def command(self, device: Any, command: str, **fields: Any) -> str:
         return str(self._wait_for(self._command(self._context.device, self._chosen(device), str(command), fields)))
