@@ -25,9 +25,10 @@ MODULE: ActionModule = {
                 {"value": "amount", "label": "To give an amount"},
             ],
             "required": True,
-            "help": "Of what Actions ask for until something switches it, the last one counts, also another "
-            "Function's. Off doesn't end more than that: a PID, a schedule or an Action that asks for on for a "
-            "time keeps it on. To let one decide alone, set an order on the output's page.",
+            "help": "Off ends what this Function asked for, also for a time. Of what Actions ask for until "
+            "something switches it, the last one counts, also another Function's. A PID, a schedule or another "
+            "Function's Action that asks for on for a time keeps it on. To let one decide alone, set an order on "
+            "the output's page.",
         },
         {
             "id": "duty",
