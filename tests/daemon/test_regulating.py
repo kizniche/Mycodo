@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from mycodo.daemon.daemon import Daemon
+from mycodo.module import ModuleError
 from mycodo.registry import InvalidOptions
 
 from ..helpers import eventually
@@ -164,6 +165,26 @@ async def test_its_setpoint_by_a_command_is_saved(daemon, devices, valves, built
     )
     assert said == "Kp 10, Ki 2, Kd 2.5. Saved, and used from now"
     assert devices.get(pid.id).options["kd"] == 2.5
+
+
+async def test_its_method_by_a_command(daemon, devices, valves, builtin, probe, air, service, clock):
+    dimmer = add(devices, "Heater").channels[2]
+    pid = made(devices, "pid", probe, period=60, setpoint=24, raise_output=on(dimmer), ki=0)
+    mash = service.add("program", "Mash", {"kind": "temperature"})
+    service.set_rows(mash.id, [{"name": "Rest", "length": 3600, "value": 27}])
+    lights = service.add("schedule", "Lights", {"on_off": True})
+    service.set_rows(lights.id, [{"time": "00:00:00", "value": True}])
+    await daemon.start()
+    await eventually(lambda: daemon._channel_state(dimmer.id) == 40.0)
+    assert "follows it" in await daemon.command(pid.id, "choose_method", {"method": {"method": mash.id}})
+    await goes_to(daemon, dimmer, 70.0)
+    assert devices.get(pid.id).options["setpoint_source"] == "method"
+    # One that doesn't give a temperature isn't taken, and it goes on with the one it has
+    with pytest.raises(ModuleError, match="on and off"):
+        await daemon.command(pid.id, "choose_method", {"method": {"method": lights.id}})
+    assert devices.get(pid.id).options["setpoint_method"] == {"method": mash.id}
+    with pytest.raises(ModuleError, match="under Methods"):
+        await daemon.command(pid.id, "set_setpoint", {"to": 25.0})
 
 
 async def test_two_pids_on_one_fan(daemon, devices, valves, builtin, probe, air):

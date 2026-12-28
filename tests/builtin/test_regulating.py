@@ -179,7 +179,7 @@ def test_the_integral_doesnt_grow_for_an_output_that_doesnt_follow(play):
 def test_the_integral_over_a_restart(play):
     options = {"kp": 1, "ki": 1, "types": {"heater": "pwm"}}
 
-    def again(after, **changed):
+    def again(after, boot="", **changed):
         """What it is in the first run after a stop of so many seconds."""
         play.make("pid", FakeContext(), **options)
         for _ in range(11):
@@ -187,6 +187,8 @@ def test_the_integral_over_a_restart(play):
         play.function.teardown()
         kept = json.loads(json.dumps(play.context.run_state))
         play.now += after
+        if boot:
+            play.boot.write_text(boot)
         context = FakeContext()
         context.run_state = kept
         context.latest_values[_id("other")] = 20.0
@@ -198,8 +200,7 @@ def test_the_integral_over_a_restart(play):
     # Too long ago, of another output or measurement, or from before the computer was started
     assert again(700) == 0 and again(60, raise_output=FAN) == 0
     assert again(60, measurement=OTHER) == 0
-    play.boot.write_text("two")
-    assert again(0) == pytest.approx(20)
+    assert again(60, boot="two") == 0
 
 
 def test_hold_pause_and_resume(play):
@@ -207,6 +208,10 @@ def test_hold_pause_and_resume(play):
     play.run(20)
     assert "Held" in play.function.hold() and play.context.again == 0
     assert play.run(10) == [("set", "heater", None, 40, 35)] and play.shown.endswith("raising at 40 %, held")
+    # Without a measurement it goes off, and then on as it was held
+    play.context.latest_values.clear()
+    assert play.run() == [] and play.context.stands_down
+    assert play.run(23) == [("set", "heater", None, 40, 35)]
     play.function.pause()
     assert play.run() == [] and play.shown == "Paused"
     with pytest.raises(ModuleError, match="resume it first"):

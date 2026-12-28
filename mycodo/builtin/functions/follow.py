@@ -197,7 +197,6 @@ class Follow(Driving, Function):
     def setup(self) -> None:
         self._began = time.monotonic()
         self._had = False
-        self._gave = 0.0
         self._driven = {"": Driven(self, "", "output", steady=True)}
         super().setup()
 
@@ -225,8 +224,8 @@ class Follow(Driving, Function):
             return
         self._had = True
         self.problem("")
-        if self.held:
-            self._give(self._gave, now, "held")
+        if self.held is not None:
+            self._give(self.held[""], now, "held")
             return
         if percent is None:
             # Nothing for now, not begun yet, or over: off, also for one that's never off otherwise
@@ -283,14 +282,14 @@ class Follow(Driving, Function):
             return
         self.problem(why)
         if o.without == DEFAULT:
-            self._gave = 0.0
+            self.gave = {"": 0.0}
             self.show("The output is at its default state")
             self.stand_aside(why)
             return
         self._give(float(o.without_percent or 0), now, "without a value")
 
     def _give(self, percent: float, now: float, said: str) -> None:
-        self._gave = percent
+        self.gave = {"": percent}
         blocked = self.give([(self._driven[""], percent)], now)
         self.store({0: percent})
         on_off = self._driven[""].about().type == ON_OFF

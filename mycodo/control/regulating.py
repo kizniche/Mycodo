@@ -181,8 +181,6 @@ class Regulating(Driving):
         self._had = False
         sides = (RAISE, LOWER) if self.options.direction == BOTH else (self.options.direction,)
         self._driven = {side: Driven(self, f"{side}_", f"{side}_output", self.steady) for side in sides}
-        # What was asked for last, by side
-        self._gave = dict.fromkeys(sides, 0.0)
         super().setup()
 
     @classmethod
@@ -231,9 +229,9 @@ class Regulating(Driving):
         self._had = True
         self.problem("")
         value = float(setpoint.value)
-        if self.held:
+        if self.held is not None:
             self.hold_on(now, reading)
-            wanted = dict(self._gave)
+            wanted = dict(self.held)
         else:
             wanted = self.work_out(now, value, reading)
         said = self._give(wanted, now)
@@ -243,7 +241,7 @@ class Regulating(Driving):
             f"setpoint {self.with_unit(self.options.measurement, value)}",
             self._in_words(wanted),
         ]
-        self.show(", ".join([*parts, *(["held"] if self.held else [])]) + (f". {said}" if said else ""))
+        self.show(", ".join([*parts, *(["held"] if self.held is not None else [])]) + (f". {said}" if said else ""))
 
     def _now(self, reading: Reading) -> str:
         return self.with_unit(self.options.measurement, reading.value)
@@ -260,8 +258,8 @@ class Regulating(Driving):
         return " and ".join(parts) or "off"
 
     def _give(self, wanted: Mapping[str, float], now: float) -> str:
-        self._gave = {side: wanted.get(side, 0.0) for side in self._driven}
-        return self.give([(one, self._gave[side]) for side, one in self._driven.items()], now)
+        self.gave = {side: wanted.get(side, 0.0) for side in self._driven}
+        return self.give([(one, self.gave[side]) for side, one in self._driven.items()], now)
 
     def _off(self, setpoint: MethodAnswer, now: float) -> None:
         """Its schedule says nothing for now, or its program hasn't begun or is over."""
@@ -285,7 +283,7 @@ class Regulating(Driving):
             return
         self.problem(why)
         if o.without == DEFAULT:
-            self._gave = dict.fromkeys(self._gave, 0.0)
+            self.gave = dict.fromkeys(self._driven, 0.0)
             self.show("The outputs are at their default state")
             self.stand_aside(why)
             return

@@ -147,7 +147,7 @@ class Driven:
 
     def passed_over(self) -> None:
         """What was wanted of it wasn't asked for, since the other one isn't off yet."""
-        self._ledger, self._did = not_given(self._ledger, time.monotonic()), False
+        self._ledger, self._did = not_given(self._ledger, time.monotonic(), self.about().min_on), False
 
     def give(self, percent: float, now: float, on_time: bool) -> tuple[str, str]:
         """Ask for so much. Returns what became of it: "done", "waiting" or "failed", and why."""
@@ -218,7 +218,9 @@ class Driving(Function):
     """A Function that drives outputs, and can be held and paused."""
 
     def setup(self) -> None:
-        self.held = False
+        # What was asked of each output last, and what it's held at, by what the output is for
+        self.gave = dict.fromkeys(self.driven(), 0.0)
+        self.held: dict[str, float] | None = None
         for one in self.driven().values():
             one.look()
 
@@ -256,20 +258,21 @@ class Driving(Function):
     def hold(self) -> str:
         if self.paused:
             raise ModuleError("It's paused: resume it first")
-        self.held = True
+        # Kept apart from what it gives: without a measurement it goes off, and then on as it was held
+        self.held = self.held or dict(self.gave)
         self.run_again(0)
         return "Held at what it gives now"
 
     def pause(self) -> str:
-        self.held = False
+        self.held = None
         self.run_state[PAUSED] = True
         self.run_again(0)
         return "Paused"
 
     def resume(self) -> str:
-        if not self.paused and not self.held:
+        if not self.paused and self.held is None:
             return "It wasn't held or paused"
-        self.held = False
+        self.held = None
         self.run_state.pop(PAUSED, None)
         self.run_again(0)
         return "It goes on"
