@@ -106,13 +106,19 @@ class _Reading:
         # something wrong with one shows always, not only at some times of day
         self.open.append(id)
         try:
-            read = [(entry, *self._laid(method, entry, laid_over)) for entry in method.laid]
+            read = [(entry, *self._laid(method, entry, laid_over, last_goes_on)) for entry in method.laid]
         finally:
             self.open.pop()
-        return _together(method, own, read)
+        return _together(method, own, read, last_goes_on)
 
-    def _laid(self, method: Schedule, entry: Laid, laid_over: bool) -> tuple[Schedule | None, Answer]:
-        """The method an entry names, and what it gives."""
+    def _laid(
+        self, method: Schedule, entry: Laid, laid_over: bool, last_goes_on: bool
+    ) -> tuple[Schedule | None, Answer]:
+        """The method an entry names, and what it gives.
+
+        A method that's asked for its last value to go on asks the same of everything laid over it,
+        whatever their entries say: its end is the end of none of it.
+        """
         laid = self.methods.get(entry.method)
         if laid is None:
             over = _named(method) if laid_over else "it"
@@ -124,10 +130,13 @@ class _Reading:
         wrong = _entry_fault(method, entry, laid)
         if wrong:
             return laid, Answer(Is.NO_VALUE, why=wrong)
-        return laid, self.of(entry.method, laid, last_goes_on=entry.finished is After.LAST, laid_over=True)
+        goes_on = last_goes_on or entry.finished is After.LAST
+        return laid, self.of(entry.method, laid, last_goes_on=goes_on, laid_over=True)
 
 
-def _together(method: Schedule, own: Answer, read: list[tuple[Laid, Schedule | None, Answer]]) -> Answer:
+def _together(
+    method: Schedule, own: Answer, read: list[tuple[Laid, Schedule | None, Answer]], last_goes_on: bool
+) -> Answer:
     """A method's own value with what's laid over it."""
     answers = [answer for _, _, answer in read]
     changes = [each for each in (own.next_change, *(answer.next_change for answer in answers)) if each]
@@ -158,7 +167,7 @@ def _together(method: Schedule, own: Answer, read: list[tuple[Laid, Schedule | N
             if entry.how is not how:
                 continue
             assert laid is not None
-            if entry.finished is After.FINISHED:
+            if entry.finished is After.FINISHED and not last_goes_on:
                 ends.append(answer.finishes)
             if answer.what is Is.NOTHING or answer.value is None:
                 # One that gives nothing just now is left out
@@ -225,8 +234,10 @@ def _entry_fault(method: Schedule, entry: Laid, laid: Schedule) -> str:
 def check_laid(method: Schedule, methods: Methods) -> None:
     """Raises MethodError, in words, for a method whose laid-over methods can't be used as they are.
 
-    ``methods`` has every method that's laid over it, and over those, by their IDs. The row of the
-    error is the entry's number, counted from 1.
+    ``methods`` has every method there is, by ID: those laid over it and over those, and those it's
+    laid over itself, since how deep methods are laid over each other counts from the top one. The
+    method that's checked needn't be in it, or can be there as it was before a change. The row of
+    the error is the entry's number, counted from 1.
     """
     if not method.laid:
         return
@@ -244,20 +255,45 @@ def check_laid(method: Schedule, methods: Methods) -> None:
         wrong = _entry_fault(method, entry, laid)
         if wrong:
             raise MethodError(f"Entry {row}: {wrong}", row)
-    if _deep(method.id, method, methods, [], {}) > MOST_DEEP:
-        raise MethodError(_too_deep())
+    below = _deep(method.id, method, methods, [], {})
+    if below + _above(method.id, methods) > MOST_DEEP:
+        raise MethodError(f"With the methods it's laid over itself, more than {MOST_DEEP} are laid over each other")
+
+
+def _above(id: str, methods: Methods) -> int:
+    """How many deep a method is laid over others: the longest way up from it, or one more than the most."""
+    over: dict[str, set[str]] = {}
+    for each_id, each in methods.items():
+        for entry in each.laid:
+            if each_id != id:
+                over.setdefault(entry.method, set()).add(each_id)
+    deep = 0
+    level = {id}
+    # Level by level, which stops at the most also where two of them lead to each other
+    while deep <= MOST_DEEP:
+        level = {parent for each_id in level for parent in over.get(each_id, ())}
+        if not level:
+            break
+        deep += 1
+    return deep
 
 
 def _deep(id: str, method: Schedule, methods: Methods, way: list[tuple[str, Schedule]], known: dict[str, int]) -> int:
-    """How many deep methods are laid over one. Raises for one that leads back to itself."""
+    """How many deep methods are laid over one.
+
+    Raises for one that leads back to itself, for one that isn't there, and as soon as it's deeper
+    than the most: a chain of thousands from a database that was restored isn't walked to its end.
+    """
     if id in known:
         return known[id]
+    if len(way) > MOST_DEEP:
+        raise MethodError(_too_deep())
     way.append((id, method))
     deepest = 0
     for entry in method.laid:
         laid = methods.get(entry.method)
         if laid is None:
-            continue
+            raise MethodError(f"A method that's laid over {_named(method)} isn't there any more")
         if any(entry.method == each for each, _ in way):
             through = ", ".join(_named(each) for _, each in way[1:])
             raise MethodError("It leads back to itself" + (f", through {through}" if through else ""))

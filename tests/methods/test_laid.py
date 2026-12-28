@@ -20,6 +20,7 @@ from mycodo.methods import (
     Schedule,
     Sine,
     Then,
+    TooMuchToDraw,
     check,
     check_laid,
     curve,
@@ -420,3 +421,108 @@ def test_a_method_missing_two_deep_is_said_with_the_one_its_missing_from():
     middle = steady(100, id="middle", name="Middle", laid=(Laid(TIMES, "gone"),))
     answer = value(steady(20, laid=(Laid(TIMES, "middle"),)), NOON, methods=among(middle))
     assert answer.why == "A method that's laid over 'Middle' isn't there any more"
+
+
+def test_how_deep_counts_from_the_top_one_also_when_the_bottom_one_is_changed():
+    # Ten deep as it is. One more laid over the last passes for the last alone, and would leave the
+    # first eleven deep, where nobody saved anything wrong.
+    ten = chain(MOST_DEEP)
+    more = {**ten, "more": steady(50, id="more", name="More")}
+    last = steady(50, id=str(MOST_DEEP), name=str(MOST_DEEP), laid=(Laid(TIMES, "more"),))
+    with pytest.raises(
+        MethodError, match="With the methods it's laid over itself, more than 10 are laid over each other"
+    ):
+        check_laid(last, more)
+    # In the middle of a shorter chain there's room for it
+    five = {**chain(5), "more": steady(50, id="more", name="More")}
+    check_laid(steady(50, id="5", name="5", laid=(Laid(TIMES, "more"),)), five)
+    # Two that lead to each other above it don't keep the check going
+    one = steady(100, id="one", name="One", laid=(Laid(TIMES, "two"), Laid(TIMES, "low")))
+    two = steady(100, id="two", name="Two", laid=(Laid(TIMES, "one"),))
+    low = steady(100, id="low", name="Low", laid=(Laid(TIMES, "more"),))
+    with pytest.raises(MethodError, match="more than 10 are laid over each other"):
+        check_laid(low, among(one, two, low, steady(50, id="more", name="More")))
+
+
+def test_a_last_value_that_goes_on_goes_on_through_every_level():
+    # Over A is L, whose last value goes on. Over L is X, and L says it's finished when X is.
+    over = Schedule(
+        Cycle.ONCE,
+        (Point(50, LINE, at=datetime.datetime(2026, 6, 1)), Point(100, at=datetime.datetime(2026, 6, 16))),
+        id="x",
+        name="X",
+    )
+    middle = steady(100, id="l", name="L", laid=(Laid(TIMES, "x", After.FINISHED),))
+    top = steady(80, laid=(Laid(TIMES, "l", After.LAST),))
+    methods = among(over, middle)
+    assert value(top, utc("2026-06-08 12:00"), methods=methods).value == pytest.approx(60)
+    after = value(top, utc("2026-07-01 12:00"), methods=methods)
+    assert (after.what, after.value, after.finishes) == (Is.VALUE, 80, None)
+    # Asked by itself, L is finished when X is, as it says
+    alone = value(middle, utc("2026-07-01 12:00"), methods=methods)
+    assert (alone.what, alone.why) == (Is.FINISHED, "'X' has finished")
+    # And a top that says the whole is finished with L is finished with X
+    strict = steady(80, laid=(Laid(TIMES, "l", After.FINISHED),))
+    assert value(strict, utc("2026-07-01 12:00"), methods=methods).what is Is.FINISHED
+    assert value(strict, utc("2026-06-08 12:00"), methods=methods).finishes == utc("2026-06-16 00:00")
+
+
+def test_what_the_whole_is_when_its_own_value_isnt_a_number():
+    ended = Schedule(
+        Cycle.ONCE,
+        (Point(50, at=datetime.datetime(2026, 6, 1)), Point(100, at=datetime.datetime(2026, 6, 2))),
+        id="ended",
+        name="Ended",
+    )
+    empty = Schedule(Cycle.DAY, id="moon", name="Moon")
+    # Its own nothing, with one laid over that has finished: it's over
+    nothing = steady(None, laid=(Laid(TIMES, "ended", After.FINISHED),))
+    assert value(nothing, NOON, methods=among(ended)).what is Is.FINISHED
+    assert value(steady(None, laid=(Laid(TIMES, "ended"),)), NOON, methods=among(ended)).what is Is.NOTHING
+    # Not started itself, with one laid over that has no value: what can't be said comes first
+    unstarted = Schedule(Cycle.EVERY, (Point(1),), length=3600, laid=(Laid(TIMES, "moon"),))
+    answer = value(unstarted, NOON, methods=among(empty))
+    assert (answer.what, answer.why) == (Is.NO_VALUE, "'Moon': It has no points yet")
+    # Not started itself, with one laid over that has finished: not started
+    waiting = Schedule(Cycle.EVERY, (Point(1),), length=3600, laid=(Laid(TIMES, "ended", After.FINISHED),))
+    assert value(waiting, NOON, methods=among(ended)).what is Is.NOT_STARTED
+
+
+def test_a_chain_of_thousands_is_refused_in_words():
+    long = chain(3000)
+    with pytest.raises(MethodError, match="More than 10 methods are laid over each other"):
+        check_laid(long["0"], long)
+    assert value(long["0"], NOON, methods=long).why == "More than 10 methods are laid over each other"
+    day = utc("2026-06-15 00:00")
+    assert {number for _, number in curve(long["0"], day, day + datetime.timedelta(days=1), methods=long)} == {None}
+
+
+def test_a_method_missing_two_deep_is_refused_too():
+    middle = steady(100, id="middle", name="Middle", laid=(Laid(TIMES, "gone"),))
+    with pytest.raises(MethodError, match="A method that's laid over 'Middle' isn't there any more"):
+        check_laid(steady(20, laid=(Laid(TIMES, "middle"),)), among(middle))
+
+
+@pytest.mark.parametrize(
+    ("schedule", "says"),
+    [
+        (Schedule(Cycle.DAY, (Point(True),), on_off=True, kind="temperature"), "On and off is no kind of measurement"),
+        (Schedule(Cycle.DAY, (Point(True),), on_off=True, difference=True), "On and off is no kind of measurement"),
+        (Schedule(Cycle.DAY, (Point(1),), difference=True), "Only values of a kind of measurement can be differences"),
+    ],
+)
+def test_what_a_methods_values_cant_be(schedule, says):
+    with pytest.raises(MethodError, match=says):
+        check(schedule)
+    assert says in value(schedule, NOON).why
+
+
+def test_a_cycle_of_a_second_over_a_year_is_counted_and_not_listed():
+    began = datetime.datetime.now(UTC)
+    year = datetime.timedelta(days=365)
+    quick = Schedule(Cycle.EVERY, (Point(1), Point(2, after=0.5)), length=1, start=utc("2026-01-01 00:00"))
+    with pytest.raises(TooMuchToDraw):
+        curve(quick, utc("2026-01-01 00:00"), utc("2026-01-01 00:00") + year)
+    wave = Schedule(Cycle.EVERY, shape=Sine(1, 1, 0, 0), length=1, start=utc("2026-01-01 00:00"))
+    assert len(curve(wave, utc("2026-01-01 00:00"), utc("2026-01-01 00:00") + year, spread=100)) == 101
+    assert datetime.datetime.now(UTC) - began < datetime.timedelta(seconds=2)

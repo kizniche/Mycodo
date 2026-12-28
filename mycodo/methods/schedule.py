@@ -436,6 +436,10 @@ def check(schedule: Schedule) -> None:
             raise MethodError("Its lowest and highest have to be numbers")
     if schedule.on_off and (schedule.lowest is not None or schedule.highest is not None):
         raise MethodError("On and off have no lowest and highest")
+    if schedule.on_off and (schedule.kind or schedule.difference):
+        raise MethodError("On and off is no kind of measurement, and has no differences")
+    if schedule.difference and not schedule.kind:
+        raise MethodError("Only values of a kind of measurement can be differences")
     if not 0 <= schedule.week_begins <= 6:
         raise MethodError("A week begins on one of its seven days")
     if schedule.cycle is Cycle.EVERY:
@@ -590,12 +594,13 @@ def marks(
     if schedule.cycle is Cycle.EVERY and origin is None:
         return found
     if schedule.cycle is Cycle.ONCE:
-        turns = [0]
+        turns = range(1)
     else:
         step = _next(schedule)
         first = _turn(schedule, begin.astimezone(zone), origin) - step
         last = _turn(schedule, end.astimezone(zone), origin) + step
-        turns = list(range(first, last + 1, step))
+        # Not a list: a cycle of a second over a year has 31 million turns, which are only counted
+        turns = range(first, last + 1, step)
 
     if schedule.shape is not None:
         found.spread = True
