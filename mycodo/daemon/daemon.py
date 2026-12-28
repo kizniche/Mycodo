@@ -192,6 +192,8 @@ class Daemon:
         self._on_change: dict[str, bool] = {}
         # The unit each measurement's values are stored in, read from modules' threads too
         self._stored_in: dict[str, str] = {}
+        # And the one it's shown in
+        self._shown_in: dict[str, str] = {}
         self._held: dict[str, tuple[str, ...]] = {}
         self._holding: frozenset[str] = frozenset()
         # When each device the daemon knows was last changed, to notice a change it wasn't told about
@@ -979,6 +981,34 @@ class Daemon:
             # Whatever the other device's module raised: for the one that asks it's what the command said
             raise ModuleError(reason(error)) from None
 
+    async def _save_its_options(self, device_id: str, values: dict[str, Any]) -> None:
+        """A Function changes options of its own, which its module has when this returns. The lock a reload
+        holds isn't waited for: that can be waiting for the command this is asked from."""
+        runner = self._runners.get(device_id)
+        if not isinstance(runner, FunctionRunner) or runner.closed:
+            raise ModuleError("The Function was stopped: its options aren't changed any more")
+        before = runner.device.options
+        if all(before.get(name) == value for name, value in values.items()):
+            return
+        self._count_ask(device_id)
+        try:
+            changed = await self._in_database(lambda: self.devices.change_options(device_id, values))
+        except InvalidOptions as error:
+            raise ModuleError(f"It can't be set: {error}") from None
+        except NotChanged as error:
+            raise ModuleError(str(error)) from None
+        module = self.registry.get(changed.kind, changed.module)
+        picked, _ = await self._with_methods(changed, module, lambda picked: None)
+        if self._runners.get(device_id) is not runner or runner.closed:
+            return
+        for option in module.options:
+            name = option["id"]
+            if name in values and changed.options.get(name) != before.get(name):
+                now, was = (runner.option_in_words(option, one.get(name)) for one in (changed.options, before))
+                runner.log.info("%s: %s, was %s", option["label"], now, was)
+        runner.take_up_now(changed, picked)
+        self._changed_at[device_id] = changed.updated_at
+
     async def _reload(self, device_id: str) -> Status | None:
         lock = self._locks.get(device_id)
         if lock is None:
@@ -1084,6 +1114,7 @@ class Daemon:
                     self.writer.forget(measurement_id)
                     self._on_change.pop(measurement_id, None)
                     self._stored_in.pop(measurement_id, None)
+                    self._shown_in.pop(measurement_id, None)
                 return None
             self._know(device)
             left = self._left.get(device_id)
@@ -1625,6 +1656,7 @@ class Daemon:
                 clock_right=lambda: self.clock.right,
                 methods=self.methods,
                 stored_in=self._stored_in.get,
+                shown_in=self._shown_in.get,
             )
             context.methods.use(picked, last)
         except Exception as error:
@@ -1649,6 +1681,7 @@ class Daemon:
                 calls=apart,
             )
         elif device.kind == DeviceKind.FUNCTION:
+            context.on_save_options = lambda values, device_id=device.id: self._save_its_options(device_id, values)
             runner = FunctionRunner(
                 module,
                 context,
@@ -1709,6 +1742,7 @@ class Daemon:
         for measurement in device.measurements:
             self._on_change[measurement.id] = measurement.on_change
             self._stored_in[measurement.id] = measurement.storage_unit
+            self._shown_in[measurement.id] = measurement.display_unit or measurement.storage_unit
         if device.kind == DeviceKind.OUTPUT:
             self.sharing.know(device)
 

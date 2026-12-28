@@ -22,7 +22,7 @@ from mycodo.daemon.daemon import Daemon
 from mycodo.daemon.runner import ERROR, RUNNING
 from mycodo.isolation.wire import ModuleFault
 from mycodo.measurements import Point
-from mycodo.module import ModuleError
+from mycodo.module import About, ModuleError
 from mycodo.services import MethodService
 
 from ..helpers import eventually
@@ -693,7 +693,7 @@ async def test_it_follows_methods_and_its_place_is_kept_by_mycodo(daemon, regist
     says = says.replace("self.program('plan').previous_step()", "self.method('plan')")
     # The place is Mycodo's: it isn't among what the module kept, and can't be written by it
     assert await do(daemon, device, "said = dict(self.run_state)") == "{}"
-    with pytest.raises(ModuleError, match="that's Mycodo's"):
+    with pytest.raises(ModuleError, match="those are Mycodo's"):
         await do(daemon, device, "self.run_state['method:plan'] = {}; self.run_state.save()")
     with pytest.raises(ModuleError, match="no value 'plan' to track"):
         await do(daemon, device, "self.tracked('plan')")
@@ -702,3 +702,24 @@ async def test_it_follows_methods_and_its_place_is_kept_by_mycodo(daemon, regist
     await eventually(lambda: daemon.status_of(device.id).state == RUNNING, timeout=20)
     await ran(steps)
     assert await do(daemon, device, says) == "value 70.0 2"
+
+
+async def test_what_a_regulating_one_asks_from_a_process_of_its_own(daemon, add, fan, steps):
+    channel = fan.channels[0]
+    device = await add("outputs.set(fan, 'on')", fan=channel)
+    await eventually(lambda: daemon._channel_state(channel.id) == "on")
+    assert await do(daemon, device, "said = str(outputs.about(fan))") == str(About("on_off"))
+
+    # It has the option it saved at once, and its next runs have it
+    code = "self.save_options(setpoint=self.options.setpoint + 1); said = f'{self.options.setpoint:g}'"
+    assert await do(daemon, device, code) == "21"
+    assert daemon.devices.get(device.id).options["setpoint"] == 21
+    await eventually(lambda: steps.calls("run")[-1].endswith(" 21"))
+    with pytest.raises(ModuleError, match="isn't one that a module can change"):
+        await do(daemon, device, "self.save_options(folder='/')")
+
+    steps.does("self.stand_down('Paused' if self.on_time else 'Paused between')")
+    await eventually(lambda: daemon._channel_state(channel.id) == "off")
+    await daemon.switch(channel.id, state="on")
+    await ran(steps)
+    assert daemon._channel_state(channel.id) == "on"

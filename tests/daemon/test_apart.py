@@ -483,7 +483,7 @@ async def test_what_it_keeps_is_its_own(daemon, add, monkeypatch):
     state = daemon._runners[device.id]._context.state
     state["hold:x"] = 1
     for key in ("hold:x", "run:x", "override:x"):
-        with pytest.raises(ModuleError, match="that's Mycodo's"):
+        with pytest.raises(ModuleError, match="those are Mycodo's"):
             await do(daemon, device, f"self.state['{key}'] = 2")
     for _ in range(3):
         # The same one again isn't more

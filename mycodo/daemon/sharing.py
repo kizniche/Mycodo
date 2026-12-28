@@ -49,7 +49,7 @@ from mycodo.daemon.outputs import (
     Step,
 )
 from mycodo.daemon.runner import reason
-from mycodo.module import ModuleError
+from mycodo.module import About, ModuleError
 from mycodo.services import DeviceInfo
 from mycodo.services.devices import channel_label
 
@@ -80,6 +80,9 @@ class _Share:
     label: str
     type: str
     demand: Demand = field(default_factory=Demand)
+    # Its shortest times on and off, in seconds
+    min_on: float = 0.0
+    min_off: float = 0.0
     # Why it isn't at what it should be yet
     waiting: str = ""
     # The same as it was found in the channel's turn: it's said once it's known what came of that
@@ -154,6 +157,7 @@ class Sharing:
                     # Except which Function decides: that's what the order is for, so the channel follows
                     share.demand.order = order
                     self._look_at(share)
+            share.min_on, share.min_off = (float(settings.get(name) or 0.0) for name in ("min_on", "min_off"))
             after = settings.get("after_max_on")
             share.demand.rest = float(after) if isinstance(after, int | float) else None
         for share in [one for one in self._shares.values() if one.device_id == device.id]:
@@ -367,6 +371,15 @@ class Sharing:
         """Whether a channel is one that can be asked for: on or off, or a duty cycle, not an amount."""
         return channel_id in self._shares
 
+    def about(self, channel_id: str) -> About:
+        """What's set for a channel. One that isn't known here takes amounts."""
+        share = self._shares.get(channel_id)
+        if share is None:
+            return About("amount")
+        decision = share.demand.decide(_now())
+        override = " and ".join(decision.by) or "a user" if decision.source == OVERRIDE else ""
+        return About(share.type, share.min_on, share.min_off, override)
+
     def last_amount(self, channel_id: str) -> float:
         """The duty cycle that "on" alone means."""
         found = self._find(channel_id)
@@ -461,6 +474,14 @@ class Sharing:
     def withdraw(self, channel_id: str, function: str) -> None:
         share = self._share(channel_id)
         share.demand.withdraw(function)
+        self._look_at(share)
+
+    def stand_down(self, channel_id: str, function: str) -> None:
+        """A Function wants no say over a channel for now: its request ends, and it doesn't control it. What
+        one of its Actions asked for stays, and what it keeps off."""
+        share = self._share(channel_id)
+        share.demand.withdraw(function, own=True)
+        share.demand.uncontrol(function)
         self._look_at(share)
 
     def lapse(self, function: str, after: float) -> None:

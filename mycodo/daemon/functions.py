@@ -22,14 +22,14 @@ from typing import TYPE_CHECKING, Any, TypeVar
 
 from mycodo.daemon.calling import Calls, Ended, TookTooLong
 from mycodo.daemon.clock import Clock
-from mycodo.daemon.context import ASKER_ENDED, ENDED_TEXT, DeviceContext
+from mycodo.daemon.context import ASKER_ENDED, ENDED_TEXT, STANDS_DOWN_KEY, DeviceContext, number_in_words
 from mycodo.daemon.demand import Want
 from mycodo.daemon.methods import Picked
 from mycodo.daemon.outputs import OFF, ON, check_duration
 from mycodo.daemon.runner import SETUP_TIMEOUT, STOP_TIMEOUT, Runner, Status
 from mycodo.daemon.sharing import Sharing
 from mycodo.measurements import Point
-from mycodo.module import Answer, Change, ModuleError
+from mycodo.module import About, Answer, Change, ModuleError
 from mycodo.registry import InvalidOptions, LoadedModule
 from mycodo.registry import options as option_tools
 from mycodo.services import DeviceInfo
@@ -135,6 +135,9 @@ class FunctionOutputs:
     def state(self, channel: Any) -> str | float | None:
         return self._state(_channel_id(channel))
 
+    def about(self, channel: Any) -> About:
+        return self._wait_for(self._about(_channel_id(channel)))
+
     def taken_over(self, channel: Any) -> str:
         return self._wait_for(self._taken_over(_channel_id(channel)))
 
@@ -200,6 +203,9 @@ class FunctionOutputs:
             return await self._give(channel_id, state, amount, duration)
         self._ask(channel_id, state, amount, duration)
         return await self._answer(channel_id)
+
+    async def _about(self, channel_id: str) -> About:
+        return self._sharing.about(channel_id)
 
     async def _taken_over(self, channel_id: str) -> str:
         last = self._last.get(channel_id)
@@ -304,12 +310,26 @@ class FunctionOutputs:
             if not answer.done:
                 self._did(f"{amount:g} not given: {answer.why}" if amount is not None else answer.why)
 
-    def begin(self, controlled: list[str]) -> None:
+    def begin(self, controlled: list[str], stands_down: bool = False) -> None:
         """It's about to run, maybe again with other settings: it controls these channels, and can't
-        know yet what it wants. What it asked for before stays for its first run."""
+        know yet what it wants. What it asked for before stays for its first run.
+
+        :param stands_down: it wanted no say over them as it ran last: it takes none of them over
+        """
         self.controlled = tuple(controlled)
         self._sharing.controls_only(self._id, self.controlled)
-        self.control(knows=False)
+        if not stands_down:
+            self.control(knows=False)
+
+    def stand_down(self) -> None:
+        """It wants no say over its channels, until it asks for one or a run doesn't say so any more."""
+        self._controls.clear()
+        for channel_id in {*self.controlled, *self.asked}:
+            if self._sharing.is_shared(channel_id):
+                if self._sharing.asked(channel_id, self._id):
+                    self._did(f"{self._shared(channel_id)[1]} not asked for any more")
+                self._sharing.stand_down(channel_id, self._id)
+        self.asked.clear()
 
     def control(self, knows: bool) -> None:
         """Say that it controls its channels, and whether it knows what it wants of them."""
@@ -586,6 +606,9 @@ class FunctionRunner(Runner):
 
         :param picked: the methods picked in those options. None: the ones it has
         """
+        if device.updated_at < (self._new or self.device).updated_at:
+            # Read before it changed its own options, which counts
+            return
         self._new = device
         if picked is not None:
             self._new_methods = picked
@@ -593,6 +616,14 @@ class FunctionRunner(Runner):
         # Not after the time that the next process waits for
         self._calls.hurry()
         self._wake.set()
+
+    def take_up_now(self, device: DeviceInfo, picked: Mapping[str, Picked]) -> None:
+        """Take up options its module saved itself, in the middle of a call of it, which waits for this. It's
+        run after a command that does, and not after a run: one that did it each time would run without end."""
+        self.refresh(device, picked)
+        self._take_up()
+        if self._in_a_run:
+            self._at_once = False
 
     def _take_up(self) -> None:
         device, self._new = self._new, None
@@ -666,7 +697,8 @@ class FunctionRunner(Runner):
         """Run it, now and then on, in the background. Returns at once."""
         if self._task is None and not self._stopped:
             self._due = asyncio.get_running_loop().time() + (self.device.start_offset or 0.0)
-            self._outputs.begin(option_tools.controlled(self._module.options, self.device.options))
+            controlled = option_tools.controlled(self._module.options, self.device.options)
+            self._outputs.begin(controlled, self._stands_down)
             self._task = asyncio.create_task(self._run(), name=f"device-{self.device.id}")
 
     def close(self, ended: bool) -> None:
@@ -733,11 +765,49 @@ class FunctionRunner(Runner):
                     continue
                 await self._go()
 
+    @property
+    def closed(self) -> bool:
+        """Whether it was stopped, or is about to be."""
+        return self._stopped or bool(self._outputs.closed)
+
+    def option_in_words(self, option: Mapping[str, Any], value: Any) -> str:
+        """An option's value for a line in the log."""
+        if value is None:
+            return "nothing"
+        if isinstance(value, bool):
+            return "yes" if value else "no"
+        if option["type"] == "method":
+            picked = next((one for one in self.picked.values() if one.id == value.get("method")), None)
+            return picked.method.name if picked is not None and picked.method is not None else "another"
+        if not isinstance(value, int | float):
+            return str(value)
+        of = self.device.options.get(option.get("of", ""))
+        if isinstance(of, Mapping) and not option.get("difference"):
+            return self._context.with_unit(of["measurement"], value)
+        return number_in_words(value)
+
+    @property
+    def _stands_down(self) -> bool:
+        """Whether it wanted no say over its channels as it ran last, maybe before a restart."""
+        return bool(self._context.state.get(STANDS_DOWN_KEY))
+
+    def _see_to_its_channels(self) -> None:
+        """What a run that worked says of its channels: it controls them, can't know yet, or stands down."""
+        context = self._context
+        if bool(context.stands_down) != self._stands_down and not context.run_state.ended:
+            writing = context.state.save(STANDS_DOWN_KEY, True, gone=not context.stands_down)
+            writing.add_done_callback(context.state.written)
+        if context.stands_down:
+            self._outputs.stand_down()
+        else:
+            self._outputs.control(knows=not context.waits)
+
     async def _wait_for_the_clock(self) -> None:
         self._wake.clear()
         self._take_up()
         self._context.waits = CLOCK_TEXT
-        self._outputs.control(knows=False)
+        if not self._stands_down:
+            self._outputs.control(knows=False)
         self._running()
         self._say()
         await self._wake.wait()
@@ -782,6 +852,7 @@ class FunctionRunner(Runner):
     async def _go(self) -> None:
         """One run, with the changes that wait."""
         self._at_once = False
+        self._context.on_time = self._due is not None and self._due <= asyncio.get_running_loop().time()
         self._take_up()
         loop, context = asyncio.get_running_loop(), self._context
         began = loop.time()
@@ -793,7 +864,7 @@ class FunctionRunner(Runner):
             self._earliest = began + SLOWED_TO
         self._again = context.again = None
         context.methods.begin_run()
-        context.waits = self._outputs.late = ""
+        context.waits = context.stands_down = self._outputs.late = ""
         self._outputs.forget()
         self._forget_noted()
 
@@ -840,7 +911,7 @@ class FunctionRunner(Runner):
         self.status.last_run_at = datetime.now(UTC)
         self._ask_again()
         self._next_period(began)
-        self._outputs.control(knows=not self._context.waits)
+        self._see_to_its_channels()
         await self._outputs.count()
         self._start_noted()
         if not self._context.waits and not self._settled:

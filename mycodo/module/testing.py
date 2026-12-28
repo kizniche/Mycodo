@@ -25,9 +25,10 @@ from mycodo.hardware.gpio import Edge
 from mycodo.methods import Answer as MethodAnswer
 from mycodo.methods import Is, Passed
 from mycodo.module import tracking
-from mycodo.module.base import Answer, Module, ModuleError, Reading
+from mycodo.module.base import About, Answer, Module, ModuleError, Reading
 from mycodo.module.hardware import Bytes, PinError, PinInUse, PwmNotSetUp
 from mycodo.module.program import Run
+from mycodo.module.values import Values
 from mycodo.units import Units
 
 
@@ -37,7 +38,8 @@ class FakeOutputs:
     def __init__(self) -> None:
         self.calls: list[tuple[Any, ...]] = []
         self.states: dict[str, str | float] = {}
-
+        # What about() says of each channel, by its ID: on or off without limits for one that isn't here
+        self.channels: dict[str, About] = {}
         # What the next set(), off() and keep_off() answer
         self.answer = Answer("done")
         # What took each channel over, by its ID: asked with taken_over()
@@ -69,6 +71,9 @@ class FakeOutputs:
 
     def state(self, channel: Any) -> str | float | None:
         return self.states.get(_id(channel))
+
+    def about(self, channel: Any) -> About:
+        return self.channels.get(_id(channel), About("on_off"))
 
     def taken_over(self, channel: Any) -> str:
         return self.taken.get(_id(channel), "")
@@ -336,6 +341,10 @@ class FakeContext:
         self.run_state: dict[str, Any] = {}
         self.shown = self.waits = ""
         self.again: float | datetime | None = None
+        # Why it wants no say over its channels, whether a run is its period's own, and the options it saved
+        self.stands_down = ""
+        self.on_time = True
+        self.saved_options: list[dict[str, Any]] = []
         self.outputs = FakeOutputs()
         self.devices = FakeDevices()
         # Whether the system's clock is known to be right, and what run_actions() answers: whether they
@@ -413,6 +422,17 @@ class FakeContext:
 
     def waiting(self, why: str) -> None:
         self.waits = why
+
+    def stand_down(self, why: str) -> None:
+        self.stands_down = why
+
+    def save_options(self, values: Mapping[str, Any]) -> Any:
+        """The options with these, not checked: noted in ``saved_options``."""
+        self.saved_options.append(dict(values))
+        return Values({**vars(self.options), **values})
+
+    def with_unit(self, measurement: Any, value: float) -> str:
+        return f"{round(value, 2):g}"
 
     def history(
         self, measurement: Any, since: datetime, until: datetime | None = None, every: timedelta | None = None

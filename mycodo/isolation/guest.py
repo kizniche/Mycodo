@@ -37,7 +37,7 @@ from typing import Any, NoReturn
 
 import mycodo
 from mycodo.isolation import libraries, wire
-from mycodo.module import Answer, Change, Function, MethodAnswer, Module, ModuleError, Reading
+from mycodo.module import About, Answer, Change, Function, MethodAnswer, Module, ModuleError, Reading
 from mycodo.module.hardware import Bytes
 from mycodo.module.loading import (
     ModuleLoadError,
@@ -372,6 +372,19 @@ class GuestContext:
         self._guest.ask("waiting", str(why))
 
     @property
+    def on_time(self) -> bool:
+        return bool(self._guest.ask("on_time"))
+
+    def stand_down(self, why: str) -> None:
+        self._guest.ask("stand_down", str(why))
+
+    def save_options(self, values: Mapping[str, Any]) -> Any:
+        return self._guest.ask("save_options", dict(values))
+
+    def with_unit(self, measurement: Any, value: float) -> str:
+        return str(self._guest.ask("with_unit", _id(measurement, "measurement"), float(value)))
+
+    @property
     def clock_right(self) -> bool:
         return bool(self._guest.ask("clock_right"))
 
@@ -434,6 +447,10 @@ class GuestOutputs:
     def state(self, channel: Any) -> str | float | None:
         state: str | float | None = self._guest.ask("outputs.state", _id(channel, "channel"))
         return state
+
+    def about(self, channel: Any) -> About:
+        about: About = self._guest.ask("outputs.about", _id(channel, "channel"))
+        return about
 
     def taken_over(self, channel: Any) -> str:
         return str(self._guest.ask("outputs.taken_over", _id(channel, "channel")))

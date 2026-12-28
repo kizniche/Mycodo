@@ -639,6 +639,15 @@ class DeviceService:
             )
         )
 
+    def change_options(self, device_id: str, values: Mapping[str, Any]) -> DeviceInfo:
+        """Change some of a device's options and leave the others as they are at that moment. For its own
+        module. Returns the device with its passwords and keys, as the daemon has it."""
+        nothing = (UNSET, UNSET, UNSET, UNSET, UNSET, UNSET)
+        self._with_checks(
+            functools.partial(self._update, device_id, *nothing, values, False, (UNSET, UNSET, UNSET), some=True)
+        )
+        return self.get(device_id, secrets=True)
+
     def _update(
         self,
         device_id: str,
@@ -652,7 +661,11 @@ class DeviceService:
         edit_code: bool,
         ran: tuple[str | _Unset, bool | _Unset, str | _Unset],
         checked: str | None,
+        some: bool = False,
     ) -> DeviceInfo:
+        """
+        :param some: the options given are some of them, and the others stay
+        """
         with self._database.write() as session:
             device = self._device(session, device_id)
             self._set_how_actions_run(session, device, *ran)
@@ -689,6 +702,8 @@ class DeviceService:
             if not isinstance(options, _Unset):
                 if module is None:
                     raise ServiceError(f"The module {device.module} isn't installed, so its options can't be changed")
+                if some:
+                    options = {**(device.options or {}), **options}
                 self._set_options(session, device, module, options, edit_code, checked)
                 self._not_its_functions_own(session, device, module)
                 self._commands_there_are(session, device, module)

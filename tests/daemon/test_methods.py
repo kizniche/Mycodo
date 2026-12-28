@@ -535,7 +535,7 @@ def test_a_module_neither_sees_nor_writes_its_place(database, devices, follows):
     run_state["step"] = 2
     assert dict(run_state) == {"step": 2} and len(run_state) == 1
     assert "method:method" not in run_state
-    with pytest.raises(ModuleError, match="that's Mycodo's"):
+    with pytest.raises(ModuleError, match="those are Mycodo's"):
         run_state["method:method"] = {}
     with pytest.raises(KeyError):
         del run_state["method:method"]

@@ -33,6 +33,7 @@ from mycodo.hardware.i2c import Device
 from mycodo.isolation import wire
 from mycodo.module import ModuleError
 from mycodo.module.hardware import I2CError, PinError
+from mycodo.registry import options as option_tools
 from mycodo.services.devices import RUN_KEY
 
 # Questions of one module that are answered at the same time. One that waits for a pin's edges takes long.
@@ -94,6 +95,9 @@ class Questions:
                 [(str(which), _named(values)) for which, values in lists]
             ),
             "clock_right": lambda: context.clock_right,
+            "on_time": lambda: context.on_time,
+            "stand_down": context.stand_down,
+            "with_unit": lambda measurement, value: context.with_unit(str(measurement), float(value)),
             "outputs.state": lambda channel: context.outputs.state(str(channel)),
         }
         self._slow: dict[str, Callable[..., Any]] = {
@@ -108,6 +112,8 @@ class Questions:
             "outputs.release": lambda channel: context.outputs.release(str(channel)),
             "outputs.keep_off": lambda channel, why: context.outputs.keep_off(str(channel), str(why)[:SHOWN_MOST]),
             "outputs.free": lambda channel: context.outputs.free(str(channel)),
+            "save_options": lambda values: option_tools.finished(context.save_options(_named(values))),
+            "outputs.about": lambda channel: context.outputs.about(str(channel)),
             "outputs.taken_over": lambda channel: context.outputs.taken_over(str(channel)),
             "devices.activate": lambda device, active: context.devices.activate(str(device), active),
             "devices.command": lambda device, command, fields: context.devices.command(
