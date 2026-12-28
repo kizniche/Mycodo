@@ -213,7 +213,7 @@ def test_a_method_is_laid_over_another(service, database, day):
     with pytest.raises(NotFound):
         service.unlay(day.id, "nothing")
     assert [(use.owner_kind, use.owner_name, use.option) for use in service.used_by(factor.id)] == [
-        ("method", "Day and night", f"laid.{entry.id}")
+        ("method", "Day and night", "laid over it")
     ]
     assert service.unlay(day.id, entry.id).laid == ()
     assert references(database) == []
@@ -322,3 +322,90 @@ def test_a_method_has_at_most_a_thousand_points(service):
     with pytest.raises(InvalidMethod, match="1000"):
         service.set_rows(made.id, [{"value": 1, "after": index} for index in range(1001)])
     assert len(service.set_rows(made.id, [{"value": 1, "after": index} for index in range(1000)]).rows) == 1000
+
+
+def test_a_point_is_changed_and_moved_in_one_change(service, day):
+    morning, evening = (row.id for row in day.rows)
+    # Neither half can be done by itself
+    with pytest.raises(InvalidMethod, match="Point 2 is at"):
+        service.change_row(day.id, evening, {"time": "03:00:00"})
+    with pytest.raises(InvalidMethod, match="Point 2 is at"):
+        service.move_row(day.id, evening, None)
+    both = service.change_row(day.id, evening, {"time": "03:00:00"}, after=None)
+    assert [(row.id, row.options["time"]) for row in both.rows] == [(evening, "03:00:00"), (morning, "08:00:00")]
+    # One that's refused changes nothing, the options neither
+    with pytest.raises(NotFound):
+        service.change_row(day.id, evening, {"value": 1}, after="nothing")
+    assert service.get(day.id) == both
+
+
+def test_what_uses_a_method_says_where_as_a_person_finds_it(service, grow, day):
+    assert [(use.owner_name, use.option) for use in service.used_by(day.id)] == [("Grow", "step 2, Grow")]
+    service.change_row(grow.id, grow.rows[1].id, {"name": ""})
+    service.add_row(grow.id, {"length": 60, "value": 1}, after=None)
+    assert [use.option for use in service.used_by(day.id)] == ["step 3"]
+
+
+def test_a_value_has_to_be_said_and_nothing_is_one(service, day, grow):
+    with pytest.raises(InvalidMethod, match="Point 3: value is missing: a number, on or off, or null") as refused:
+        service.add_row(day.id, {"time": "22:00:00"})
+    assert refused.value.row == 3
+    assert service.add_row(day.id, {"time": "22:00:00", "value": None}).rows[2].options["value"] is None
+    with pytest.raises(InvalidMethod, match="Step 3: value is missing") as refused:
+        service.add_row(grow.id, {"length": 60})
+    assert refused.value.row == 3
+    with pytest.raises(InvalidMethod, match="Step 1: value is missing"):
+        service.set_rows(grow.id, [{"length": 60, "does": "line"}])
+    assert service.add_row(grow.id, {"length": 60, "value": None}).rows[2].options["value"] is None
+    # A step that follows a schedule has none to say
+    assert service.get(grow.id).rows[1].options["value"] is None
+
+
+def test_a_new_method_is_the_last_after_one_was_deleted(service):
+    first, second, third = (service.add("schedule", name) for name in ("B", "C", "A"))
+    service.delete(first.id)
+    service.add("schedule", "Aa")
+    service.copy(second.id, "Ab")
+    assert [one.name for one in service.all()] == ["C", "A", "Aa", "Ab"]
+
+
+def test_one_that_is_wrong_in_two_places_is_mended_a_part_at_a_time(service, database):
+    with database.write() as session:
+        old = Method(type="schedule", name="Old", options={"cycle": "daily"})
+        session.add(old)
+        session.flush()
+        session.execute(
+            text("INSERT INTO method_step (id, method_id, position, options) VALUES ('p', :id, 0, :options)"),
+            {"id": old.id, "options": '{"colour": "red"}'},
+        )
+        old_id = old.id
+    assert "cycle: one of" in service.get(old_id).fault
+    renamed = service.change(old_id, name="Older")
+    assert renamed.name == "Older" and "cycle: one of" in renamed.fault
+    half = service.change(old_id, settings={"cycle": "day"})
+    # Its settings are right now, and its point isn't yet
+    assert half.settings["cycle"] == "day" and half.fault.startswith("Point 1: ")
+    # What's written is still checked by itself
+    with pytest.raises(InvalidMethod, match="cycle: one of"):
+        service.change(old_id, settings={"cycle": "hourly"})
+    mended = service.set_rows(old_id, [{"time": "08:00:00", "value": 20}])
+    assert mended.fault == ""
+    # Sound again, it can't be made unsound
+    with pytest.raises(InvalidMethod, match="Point 2 is at"):
+        service.add_row(old_id, {"time": "07:00:00", "value": 1})
+
+
+def test_whole_numbers_are_whole_numbers_and_too_many_rows_are_counted_first(service):
+    week = service.add("schedule", "Week", {"cycle": "week"})
+    for wrong in (True, "3", 2.0):
+        with pytest.raises(InvalidMethod, match="Point 1: weekday"):
+            service.add_row(week.id, {"weekday": wrong, "value": 1})
+    with pytest.raises(InvalidMethod, match="week_begins"):
+        service.change(week.id, settings={"week_begins": "1"})
+    program = service.add("program", "P")
+    with pytest.raises(InvalidMethod, match="times"):
+        service.change(program.id, settings={"repeat": "times", "times": True})
+    # Not one of them is looked at: none is what a step is
+    with pytest.raises(InvalidMethod, match="It has 1001 steps; the most is 1000") as refused:
+        service.set_rows(program.id, [{"nothing": "right"}] * 1001)
+    assert refused.value.row is None

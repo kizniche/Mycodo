@@ -22,6 +22,7 @@ from pydantic import (
     NaiveDatetime,
     PlainValidator,
     StrictBool,
+    StrictInt,
     ValidationError,
     model_validator,
 )
@@ -51,6 +52,7 @@ from mycodo.methods import (
     Step,
     Then,
 )
+from mycodo.methods.types import MOST_POINTS
 from mycodo.registry import Registry
 from mycodo.services.devices import (
     NAME_MAX,
@@ -150,14 +152,14 @@ class ScheduleSettings(_Settings):
     # Seconds, for a cycle of any length
     length: _Number = 0.0
     start: AwareDatetime | None = None
-    week_begins: int = 0
+    week_begins: StrictInt = 0
     end: End = End.FINISHED
     end_value: _Value = None
 
 
 class ProgramSettings(_Settings):
     repeat: Repeat = Repeat.ONCE
-    times: int = 1
+    times: StrictInt = 1
     # Seconds
     lasts: _Number = 0.0
     until: AwareDatetime | None = None
@@ -166,13 +168,14 @@ class ProgramSettings(_Settings):
 
 
 class PointStored(_Stored):
-    value: _Value = None
+    # Nothing (None) is a value too: nothing is given from here. So it has to be said, not left out.
+    value: _Value
     then: Then = Then.STAY
     time: datetime.time = datetime.time(0)
-    weekday: int = 0
+    weekday: StrictInt = 0
     # 0 is the month's last
-    day: int = 1
-    month: int = 1
+    day: StrictInt = 1
+    month: StrictInt = 1
     # By the wall clock
     at: NaiveDatetime | None = None
     # Seconds
@@ -194,9 +197,13 @@ class StepStored(_Stored):
     def _only_what_follows_names_one(self) -> "StepStored":
         if self.does is not Does.FOLLOW:
             self.schedule = ""
+            if "value" not in self.model_fields_set:
+                # As for a point: nothing has to be said
+                raise ValueError(_NO_VALUE)
         return self
 
 
+_NO_VALUE = "value is missing: a number, on or off, or null for nothing from here"
 _SETTINGS: Mapping[str, type[_Settings]] = {SCHEDULE: ScheduleSettings, PROGRAM: ProgramSettings}
 _ROWS: Mapping[str, type[_Stored]] = {SCHEDULE: PointStored, PROGRAM: StepStored}
 _ROW_NAMES: Mapping[str, str] = {SCHEDULE: "Point", PROGRAM: "Step"}
@@ -213,7 +220,7 @@ def _words(error: ValidationError, about: str = "") -> str:
     elif first["type"] == "enum":
         said = f"{name}: one of {str(first.get('ctx', {}).get('expected', '')).replace(' or ', ', ')}"
     elif first["type"] == "missing":
-        said = f"{name} is missing"
+        said = _NO_VALUE if name == "value" else f"{name} is missing"
     else:
         for begins in ("Value error, ", "Input should be "):
             message = message.removeprefix(begins)
@@ -397,11 +404,11 @@ class MethodService:
             raise ServiceError("A method is a schedule or a program")
         with self._database.write() as session:
             rows = self._rows(session)
-            row = db.Method(type=type, name=_name(name), position=len(rows), options={})
+            row = db.Method(type=type, name=_name(name), position=_last(rows), options={})
             row.options = self._settings(type, {}, settings or {})
             session.add(row)
             session.flush()
-            self._save(session, row, self._every(rows), None)
+            self._save(session, row, self._every(rows), None, new=True)
             return self._info_after(session, row.id)
 
     def change(
@@ -435,13 +442,13 @@ class MethodService:
             made = db.Method(
                 type=row.type,
                 name=_name(name if name is not None else f"{row.name} (copy)"[:NAME_MAX]),
-                position=len(rows),
+                position=_last(rows),
                 options=options,
             )
             made.steps = [db.MethodStep(position=step.position, options=dict(step.options)) for step in row.steps]
             session.add(made)
             session.flush()
-            self._save(session, made, self._every(rows), None)
+            self._save(session, made, self._every(rows), None, new=True)
             return self._info_after(session, made.id)
 
     def delete(self, method_id: str) -> None:
@@ -472,32 +479,39 @@ class MethodService:
             self._save(session, row, was, was.get(row.id))
             return self._info_after(session, row.id)
 
-    def change_row(self, method_id: str, row_id: str, options: Mapping[str, Any]) -> MethodInfo:
-        """Changes a point or step. What's given changes; the rest stays."""
+    def change_row(
+        self,
+        method_id: str,
+        row_id: str,
+        options: Mapping[str, Any] | None = None,
+        after: str | None | _Unset = UNSET,
+    ) -> MethodInfo:
+        """Changes a point or step, moves it, or both, checked once as it is after both.
+
+        Of ``options``, what's given changes; the rest stays. With ``after`` it's put after another of the
+        method's, or with None in the first place. So a point changed from 12:00 to 03:00 and put first
+        is one change, which neither half would be by itself.
+        """
         with self._database.write() as session:
             rows = self._rows(session)
             row = self._one(rows, method_id)
             was = self._every(rows)
             index, step = self._step(row, row_id)
-            about = f"{_ROW_NAMES[row.type]} {index + 1}"
-            step.options = _checked(_ROWS[row.type], {**step.options, **options}, about, index + 1)
+            if options is not None:
+                about = f"{_ROW_NAMES[row.type]} {index + 1}"
+                step.options = _checked(_ROWS[row.type], {**step.options, **options}, about, index + 1)
+            if after is not UNSET:
+                if after == row_id:
+                    raise NotAllowed("It can't be moved after itself")
+                steps = [one for one in row.steps if one.id != row_id]
+                steps.insert(self._after(steps, after), step)
+                self._arrange(row, steps)
             self._save(session, row, was, was.get(row.id))
             return self._info_after(session, row.id)
 
     def move_row(self, method_id: str, row_id: str, after: str | None) -> MethodInfo:
         """Moves a point or step after another of the method's, or with None to the first place."""
-        with self._database.write() as session:
-            rows = self._rows(session)
-            row = self._one(rows, method_id)
-            was = self._every(rows)
-            _, step = self._step(row, row_id)
-            if after == row_id:
-                raise NotAllowed("It can't be moved after itself")
-            steps = [one for one in row.steps if one.id != row_id]
-            steps.insert(self._after(steps, after), step)
-            self._arrange(row, steps)
-            self._save(session, row, was, was.get(row.id))
-            return self._info_after(session, row.id)
+        return self.change_row(method_id, row_id, after=after)
 
     def delete_row(self, method_id: str, row_id: str) -> MethodInfo:
         with self._database.write() as session:
@@ -519,6 +533,10 @@ class MethodService:
             all_rows = self._rows(session)
             row = self._one(all_rows, method_id)
             was = self._every(all_rows)
+            if len(rows) > MOST_POINTS:
+                # Before each is looked at: a million of them aren't read to say so
+                named = _ROW_NAMES[row.type].lower()
+                raise InvalidMethod(f"It has {len(rows)} {named}s; the most is {MOST_POINTS}")
             there = {step.id: step for step in row.steps}
             steps: list[db.MethodStep] = []
             for index, given in enumerate(rows):
@@ -673,27 +691,50 @@ class MethodService:
             return str(error)
         return ""
 
+    def _wrong(self, method: methods.Method, every: Mapping[str, methods.Method]) -> InvalidMethod | None:
+        """Why a method can't be saved like that, with the methods there are, or None."""
+        try:
+            methods.check(method)
+            if method.kind:
+                try:
+                    self._registry.units.kind(method.kind)
+                except UnitError:
+                    return InvalidMethod("Choose a kind of measurement that there is")
+            methods.check_laid(method, every)
+        except MethodError as error:
+            return InvalidMethod(str(error), error.row)
+        return None
+
     def _save(
-        self, session: Session, row: db.Method, was: Mapping[str, methods.Method], before: methods.Method | None
+        self,
+        session: Session,
+        row: db.Method,
+        was: Mapping[str, methods.Method],
+        before: methods.Method | None,
+        new: bool = False,
     ) -> None:
         """Checks a method that's been changed, with the others, and writes who it uses.
+
+        One that couldn't be used before the change (a restored database can hold one, wrong in more than
+        one place) is saved all the same: its settings and its rows are changed by calls of their own, so
+        it's mended a part at a time. What's written was checked by itself, and the answer's ``fault`` says
+        what's still wrong.
 
         :param was: every method as it was before this change
         :param before: this one as it was, or None for a new one or one that couldn't be built
         """
         session.flush()
-        now = self._build(row)
+        mending = not new and (before is None or bool(self._fault(before, was)))
         try:
-            methods.check(now)
-            if now.kind:
-                try:
-                    self._registry.units.kind(now.kind)
-                except UnitError:
-                    raise InvalidMethod("Choose a kind of measurement that there is") from None
-            every = {**was, now.id: now}
-            methods.check_laid(now, every)
-        except MethodError as error:
-            raise InvalidMethod(str(error), error.row) from None
+            now = self._build(row)
+        except InvalidMethod:
+            if mending:
+                return
+            raise
+        every = {**was, now.id: now}
+        wrong_now = self._wrong(now, every)
+        if wrong_now is not None and not mending:
+            raise wrong_now
         for holder in was.values():
             # Refused only when this change breaks what holds it: one that was unsound already doesn't
             # stop a change to what it holds
@@ -727,7 +768,8 @@ class MethodService:
                 continue
             owner_kind, owner = _owner(reference)
             name = owner.name or f"a {getattr(owner, 'module', owner_kind)} {owner_kind}"
-            uses.append(Use(owner_kind, owner.id, name, reference.option, "method", row.id))
+            option = _where(owner, reference.option) if isinstance(owner, db.Method) else reference.option
+            uses.append(Use(owner_kind, owner.id, name, option, "method", row.id))
         return uses
 
     def _info(self, row: db.Method, every: Mapping[str, methods.Method], names: Mapping[str, str]) -> MethodInfo:
@@ -769,6 +811,23 @@ class MethodService:
 
 
 _DEFAULTS: Mapping[str, Any] = {"on_off": False, "kind": "", "difference": False}
+
+
+def _last(rows: Sequence[db.Method]) -> int:
+    """The place after the last: after a delete, the count is a place that's taken."""
+    return max((row.position for row in rows), default=-1) + 1
+
+
+def _where(owner: db.Method, key: str) -> str:
+    """Where a method uses another, as a person finds it: the step by its number and name, or that it's
+    laid over it. The reference's own key has the row's ID, which nobody reads."""
+    part, _, part_id = key.partition(".")
+    if part == "step":
+        for index, step in enumerate(owner.steps):
+            if step.id == part_id:
+                name = str(step.options.get("name") or "")
+                return f"step {index + 1}" + (f", {name}" if name else "")
+    return "laid over it"
 
 
 def _name(name: Any) -> str:

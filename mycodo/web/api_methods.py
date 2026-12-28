@@ -41,7 +41,10 @@ class MethodOut(BaseModel):
     settings: dict[str, Any] = Field(description="What its values are, and what its type has beside")
     rows: list[dict[str, Any]] = Field(description="Its points or steps in order, each with its id")
     laid: list[LaidOut] = Field(description="The methods laid over it")
-    fault: str = Field(description="Why it can't be used as it is. Empty: it can")
+    fault: str = Field(
+        description="Why it can't be used as it is. Empty: it can. A change that would make a sound method "
+        "unsound is refused; one that was unsound already is changed all the same, and this says what's left"
+    )
 
 
 class MethodIn(_Taken):
@@ -134,7 +137,8 @@ def add_methods(
     """
 
     async def changed(request: Request, change: Callable[..., MethodInfo], *given: Any) -> MethodOut:
-        await user_of(request, Permission.EDIT_SETTINGS)
+        # The answer is the method as it is then: for a role that may change settings and see them
+        await user_of(request, Permission.EDIT_SETTINGS, Permission.VIEW_SETTINGS)
         info = await run_in_threadpool(change, *given)
         # What uses it goes by it as it is now
         await daemon.method_changed(info.id)
@@ -185,7 +189,9 @@ def add_methods(
         "/methods/{method_id}/rows",
         summary="These are its points or steps",
         description="All of them at once, in this order, checked as a whole. One with an id of the method's "
-        "keeps its row, so a program that's running stays in its step. One without is new. Those not listed go.",
+        "keeps its row, so a program that's running stays in its step. One without is new, and those not "
+        "listed go: sent without ids, every step is new, and a program that's running in one of them begins "
+        "the step that's then at its number anew.",
         tags=["Methods"],
     )
     async def set_rows(request: Request, method_id: str, rows: list[dict[str, Any]]) -> MethodOut:
@@ -198,15 +204,9 @@ def add_methods(
 
     @api.patch("/methods/{method_id}/rows/{row_id}", summary="Change or move a point or a step", tags=["Methods"])
     async def change_row(request: Request, method_id: str, row_id: str, change: RowChange) -> MethodOut:
-        def apply() -> MethodInfo:
-            info = methods.get(method_id)
-            if change.options is not None:
-                info = methods.change_row(method_id, row_id, change.options)
-            if "after" in change.model_fields_set:
-                info = methods.move_row(method_id, row_id, change.after)
-            return info
-
-        return await changed(request, apply)
+        # Both at once, checked as it is after both: a point given another time and another place
+        after = change.after if "after" in change.model_fields_set else UNSET
+        return await changed(request, methods.change_row, method_id, row_id, change.options, after)
 
     @api.delete("/methods/{method_id}/rows/{row_id}", summary="Delete a point or a step", tags=["Methods"])
     async def delete_row(request: Request, method_id: str, row_id: str) -> MethodOut:
@@ -245,7 +245,8 @@ def add_methods(
         summary="What a method gives between two moments, to draw it",
         description="A schedule is drawn as it goes by the clock in the zone. A program is drawn as it would "
         "go when started at `start`, each day beginning at that time of day. For a stretch with too many "
-        "points to draw one by one, the answer has `band` in place of `points`.",
+        "points to draw one by one, the answer has `band` in place of `points`. `begin`, `end` and `start` "
+        "have their offset; in an address its + is written %2B.",
         tags=["Methods"],
     )
     async def curve(

@@ -90,10 +90,10 @@ def test_a_method_is_laid_over_and_what_uses_one_is_listed(api):  # noqa: F811
     entry = laid.json()["laid"][0]
     assert entry | {"how": "times", "method": factor["id"], "name": "Factor", "finished": "last"} == entry
     uses = api.get(f"/methods/{factor['id']}/used_by").json()
-    assert uses == [{"by": "Day and night", "kind": "method", "id": day["id"], "option": f"laid.{entry['id']}"}]
+    assert uses == [{"by": "Day and night", "kind": "method", "id": day["id"], "option": "laid over it"}]
     in_use = api.delete(f"/methods/{factor['id']}")
     assert in_use.status_code == 409 and in_use.json()["error"] == "Factor is used by Day and night"
-    assert in_use.json()["uses"] == [{"by": "Day and night", "option": f"laid.{entry['id']}", "kind": "method"}]
+    assert in_use.json()["uses"] == [{"by": "Day and night", "option": "laid over it", "kind": "method"}]
     changed = api.patch(f"/methods/{day['id']}/laid/{entry['id']}", json={"finished": "finished"})
     assert changed.json()["laid"][0]["finished"] == "finished"
     wrong = api.patch(f"/methods/{day['id']}/laid/{entry['id']}", json={"how": "plus"})
@@ -189,3 +189,29 @@ def test_the_systems_zone_is_found_by_name(tmp_path):
     assert find_zone({"TZ": "Not/AZone"}, nothing, named) == ZoneInfo("Asia/Tokyo")
     assert find_zone({}, nothing, nothing) is None
     assert zone_named("../etc/passwd") is None and zone_named("") is None and zone_named(str(Path("/etc"))) is None
+
+
+def test_a_point_is_changed_and_moved_in_one_request(api):  # noqa: F811
+    day = day_and_night(api)
+    morning, evening = (row["id"] for row in day["rows"])
+    address = f"/methods/{day['id']}/rows/{evening}"
+    assert api.patch(address, json={"options": {"time": "03:00:00"}}).status_code == 400
+    both = api.patch(address, json={"options": {"time": "03:00:00"}, "after": None})
+    assert both.status_code == 200
+    assert [(row["id"], row["time"]) for row in both.json()["rows"]] == [(evening, "03:00:00"), (morning, "08:00:00")]
+    missing = api.post(f"/methods/{day['id']}/rows", json={"options": {"time": "22:00:00"}})
+    assert missing.status_code == 400 and missing.json()["row"] == 3
+    assert missing.json()["error"].startswith("Point 3: value is missing")
+
+
+def test_a_role_that_may_change_settings_and_not_see_them_is_not_given_a_method(api, database):  # noqa: F811
+    from mycodo.db import Permission
+
+    from .test_api import custom_key
+
+    day = day_and_night(api)
+    blind = custom_key(api, database, "Blind", Permission.EDIT_SETTINGS)
+    refused = api.patch(f"/methods/{day['id']}", key=blind, json={"name": "Seen"})
+    assert refused.status_code == 403 and "view_settings" in refused.json()["error"]
+    assert api.post("/methods", key=blind, json={"type": "schedule", "name": "X"}).status_code == 403
+    assert api.get(f"/methods/{day['id']}").json() == day
