@@ -30,7 +30,8 @@ MODULE: FunctionModule = {
             "label": "When a step ends",
             "undoes": "begins",
             "help": 'By itself or with "Next step". Not when the run is put on another step or day, moved or started '
-            "over: what a step switched on stays on then, unless the Actions of the step it's put on see to it.",
+            "over, or when the step it's in is taken out of the program: what that step switched on stays on then, "
+            "unless the Actions of the step it goes on with see to it.",
         },
         {"id": "finished", "label": "When it's finished"},
     ],
@@ -175,44 +176,46 @@ class RunProgram(Function):
         return self._changed(lambda run: run.next_step())
 
     def previous_step(self) -> str:
-        return self._changed(lambda run: run.previous_step(), again=True)
+        return self._changed(lambda run: run.previous_step(), again=True, elsewhere=True)
 
     def at_day(self, day: int) -> str:
-        return self._changed(lambda run: run.at_day(day))
+        return self._changed(lambda run: run.at_day(day), elsewhere=True)
 
     def move(self, by: float, unit: str) -> str:
         if unit == "days":
             if by != int(by):
                 raise ModuleError("Days are whole ones: 1, 2 or -1. A part of a day is moved by hours")
-            return self._changed(lambda run: run.moved(days=int(by)))
-        return self._changed(lambda run: run.moved(seconds=by * SECONDS[unit]))
+            return self._changed(lambda run: run.moved(days=int(by)), elsewhere=True)
+        return self._changed(lambda run: run.moved(seconds=by * SECONDS[unit]), elsewhere=True)
 
     def start_over(self, on: date | None = None) -> str:
-        return self._changed(lambda run: run.start_over(on), again=True)
+        return self._changed(lambda run: run.start_over(on), again=True, elsewhere=True)
 
-    def _changed(self, change: Any, again: bool = False) -> str:
+    def _changed(self, change: Any, again: bool = False, elsewhere: bool = False) -> str:
         """Change it, see to what follows from that at once, and say where it is now.
 
         :param again: the step it's in begins again, also when that's the one it was in
+        :param elsewhere: it's put elsewhere, which doesn't end the step it was in. One that's resumed can be
+            over at once, in the middle of its step: that one ends.
         """
         run = self.program(self.options.program)
         # What passed before that is seen to first
         self._follow(run.look())
         change(run)
         said, look = run.said, run.look()
-        self._follow(look, again, by_a_command=True)
+        self._follow(look, again, elsewhere)
         return ". ".join(part for part in (says(look.answer), said) if part)
 
     # What it does as it goes
 
-    def _follow(self, look: Look, again: bool = False, by_a_command: bool = False) -> None:
-        lists = self._lists(look, again, by_a_command)
+    def _follow(self, look: Look, again: bool = False, elsewhere: bool = False) -> None:
+        lists = self._lists(look, again, elsewhere)
         self.show(says(look.answer))
         self._record(look.answer)
         if lists:
             self.run_actions_in_order(*lists)
 
-    def _lists(self, look: Look, again: bool, by_a_command: bool) -> list[tuple[str, Mapping[str, Any]]]:
+    def _lists(self, look: Look, again: bool, elsewhere: bool) -> list[tuple[str, Mapping[str, Any]]]:
         """The lists of Actions that are due, in order, and note that they were seen to: each is run once, also
         when Mycodo stops before they're done."""
         answer, stands, was = look.answer, look.answer.stands, self.run_state.get(AT)
@@ -224,7 +227,7 @@ class RunProgram(Function):
         if isinstance(was, list) and was[0] in look.carried:
             # Another program was picked, and goes on in the step of its number: that one has begun
             was = self.run_state[AT] = [look.carried[was[0]], was[1]]
-        passed = look.passed if by_a_command or was == OVER else self._with_the_last(look)
+        passed = look.passed if elsewhere or was == OVER else self._with_the_last(look)
         now: Any = OVER if stands.finished else [stands.step, stands.round]
         # One that never began here is late too: it was activated after the date it starts on
         late, wanted = len(passed) > (0 if was is None else 1), self.options.after_time_off

@@ -266,6 +266,23 @@ async def test_the_step_its_over_in_ends(daemon, devices, notes, clock, service,
     await noted(notes, "Step 2, Vegetative, ends", "It's finished")
 
 
+async def test_the_step_ends_too_when_its_resumed_after_the_date_it_runs_until(daemon, devices, notes, clock, service):
+    until = {"repeat": "until", "until": "2026-03-05T00:00:00+00:00"}
+    method = program(service, "Grow", [("Germinate", 2, 24), ("Vegetative", 3, 22)], **until)
+    device = run(devices, method)
+    await daemon.start()
+    await noted(notes, "Step 1, Germinate, begins")
+    await on(daemon, device, clock, days=2, seconds=1)
+    await noted(notes, "Step 1, Germinate, ends", "Step 2, Vegetative, begins")
+    await daemon.command(device.id, "freeze", {})
+    await on(daemon, device, clock, days=5)
+    await shows(daemon, device, "frozen")
+    assert notes.ran == []
+    await daemon.command(device.id, "resume", {})
+    await shows(daemon, device, "Finished 2026-03-0")
+    await noted(notes, "Step 2, Vegetative, ends", "It's finished")
+
+
 async def test_a_step_its_moved_out_of_doesnt_end(daemon, devices, notes, clock, grow):
     device = run(devices, grow)
     await daemon.start()
