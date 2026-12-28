@@ -22,7 +22,8 @@ def is_there(pid):
     try:
         with open(f"/proc/{pid}/stat") as file:
             return file.read().rsplit(") ", 1)[1][0] != "Z"
-    except FileNotFoundError:
+    except (FileNotFoundError, ProcessLookupError):
+        # The second when it ends between being opened and read
         return False
 
 
