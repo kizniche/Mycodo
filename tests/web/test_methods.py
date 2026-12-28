@@ -167,6 +167,12 @@ def test_what_is_changed_is_drawn_and_nothing_is_saved(client, methods, day, dae
     # One that isn't there, or isn't one, does nothing
     for odd in ("remove.7", "remove.x", "up.0", "what", "add.99999999999"):
         assert ask(odd).status_code == 200, odd
+    # Enter in a field sends the form with its first button: that's one that saves, also once a part of the
+    # page was swapped, where what's for browsers without a script is a button like any other
+    for text in (client.get(f"/methods/{day.id}").text, ask("draw").text + ask("add").text):
+        first = re.search(r"<button\b[^>]*>", text[text.index('id="rows-form"') :])[0]
+        assert 'class="unseen"' in first and "name=" not in first
+        assert not [one for one in re.findall(r"<button\b[^>]*>", text) if 'form="rows-form"' in one]
     # Without a script it's a page
     page = client.post(f"/methods/{day.id}/rows", data=form | {"do": "add"})
     assert page.status_code == 200 and "<html" in page.text and 'name="row.2.time"' in page.text

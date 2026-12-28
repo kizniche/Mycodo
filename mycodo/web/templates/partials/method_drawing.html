@@ -10,7 +10,6 @@
       {% for key, (label, days) in span_choices.items() %}<option value="{{ key }}"{% if page.span == key %} selected{% endif %}>{{ _(label) }}</option>{% endfor %}
     </select>
   </label>
-  <noscript><button type="submit" form="rows-form" name="do" value="draw">{{ _("Draw") }}</button></noscript>
   {% elif method.type == "schedule" and not d.about %}
   <form method="get" action="/methods/{{ method.id }}" class="bar">
     <select name="span" aria-label="{{ _('Show') }}">

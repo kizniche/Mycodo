@@ -26,8 +26,10 @@ SPANS: Mapping[str, tuple[str, int]] = {
     "month": ("31 days from today", 31),
     "year": ("A year from today", 366),
 }
-# The most points that are drawn one by one: with more it's the lowest and highest of each stretch
-MOST_DRAWN = 2000
+# The most points that are drawn one by one: a line with more is a solid block, so it's the lowest and highest of
+# each stretch then
+MOST_DRAWN = 600
+MOST_CURVE = 900
 
 # How often each wave of a curve is looked at, and into how many parts a stretch is cut at most
 LOOKS = 24
@@ -326,12 +328,12 @@ class _Picture:
         band: list[Stretch] = []
         # Asked for in the zone whose clock it goes by: that's how the calculation knows which one it is
         begin, end = self.begin.astimezone(self.zone), self.end.astimezone(self.zone)
-        fewest, most, wide = (60, 400, 75) if self.small else (240, MOST_DRAWN, 240)
+        fewest, most, wide = (60, 200, 75) if self.small else (240, MOST_DRAWN, 240)
         # Looked at too rarely, a wave is drawn as a slower one that isn't there
         waves = _waves(method, held, self.seconds)
         spread = max(fewest, math.ceil(waves * LOOKS))
         try:
-            if spread > most:
+            if spread > (most if self.small else MOST_CURVE):
                 raise TooMuchToDraw("It has too many waves to draw each")
             found = methods.curve(method, begin, end, start, spread=spread, most=most, **given)
             points = [(when, self._number(value)) for when, value in found]

@@ -83,7 +83,8 @@ def test_the_day_the_clock_changes_is_as_long_as_it_is():
 
 @pytest.mark.parametrize(("span", "days"), [("day", 1), ("week", 7), ("month", 31), ("year", 366)])
 def test_a_stretch_begins_today_and_is_as_long_as_it_says(span, days):
-    said = data(draw(day(("08:00", 20), ("20:00", 15)), {}, NOON, CELSIUS, span).svg)
+    # A value that's the same all day: a year of anything else is a field, which isn't read under the pointer
+    said = data(draw(day(("08:00", 20)), {}, NOON, CELSIUS, span).svg)
     begin = datetime.datetime.fromtimestamp(float(said["from"]), BERLIN)
     end = datetime.datetime.fromtimestamp(float(said["to"]), BERLIN)
     assert begin.replace(tzinfo=None) == datetime.datetime(2026, 6, 15)
@@ -173,7 +174,7 @@ def test_what_cant_be_drawn_says_why():
 
 def test_a_year_of_days_and_a_year_of_a_fast_cycle_stay_small():
     days = draw(day(("08:00", 20), ("20:00", 15)), {}, NOON, CELSIUS, "year")
-    assert days.svg and len(days.svg) < 100_000
+    assert 'class="area"' in days.svg and len(days.svg) < 100_000
     fast = Schedule(Cycle.EVERY, shape=Sine(1, 1, 0, 0), length=60, start=NOON)
     assert draw(fast, {}, NOON, Values(), "year").problem == drawing.TOO_MUCH
     assert draw(fast, {}, NOON, Values()).svg

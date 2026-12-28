@@ -101,6 +101,8 @@
   <div class="bar padded">
     <button type="submit" class="primary">{{ _("Save the steps") if steps else _("Save the points") }}</button>
     {% if page.unsaved %}<a class="button" href="/methods/{{ method.id }}" data-drop>{{ _("Back to what's saved") }}</a>{% endif %}
+    {# Not beside the drawing: that's before the table, so Enter would draw in place of saving #}
+    <noscript><button type="submit" name="do" value="draw">{{ _("Draw it") }}</button></noscript>
     <span class="muted small">{{ _("What uses it goes by it at once.") }}</span>
   </div>
   {% endif %}
