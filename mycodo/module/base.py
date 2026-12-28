@@ -68,6 +68,9 @@ class Answer:
     state: str
     # What it waits for, or what went wrong
     why: str = ""
+    # It's to be off, nothing else asks for it to be on, and only for a moment it isn't yet: its shortest time
+    # on isn't over, or its Output is at it. What must not be on together with it waits for that
+    going_off: bool = False
 
     @property
     def done(self) -> bool:
@@ -87,6 +90,8 @@ class About:
     override: str = ""
     # For an amount: it's a level that stays, such as a valve's position, and not a dose that's given once
     level: bool = False
+    # Whether what this Function asked of it last still counts: its time isn't over, and no failure ended it
+    asked: bool = False
 
 
 class Outputs(Protocol):
@@ -473,7 +478,8 @@ class Function(Module):
     @property
     def run_state(self) -> MutableMapping[str, Any]:
         """What the Function was in the middle of (the step of a method, the time that's left). As
-        ``state``, but emptied when a user deactivates it, so it begins anew when it's activated again."""
+        ``state``, but emptied when a user deactivates it, so it begins anew when it's activated again.
+        What ``teardown()`` writes to it then isn't kept."""
         return self._context.run_state
 
     def run_again(self, when: float | datetime) -> None:

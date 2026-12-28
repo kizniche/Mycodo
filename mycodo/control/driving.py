@@ -9,7 +9,7 @@ from typing import Any
 
 from mycodo.control.pid import Reach
 from mycodo.control.portions import Doses, Ledger, dose, margin, not_given, on_for, rest_of
-from mycodo.module import About, Function, ModuleError, uptime
+from mycodo.module import About, Answer, Function, ModuleError, uptime
 
 DEFAULT, PERCENT = "default", "percent"
 PAUSED = "paused"
@@ -53,7 +53,8 @@ def limits(prefix: str, output: str, section: str) -> list[Any]:
             "label": "At least",
             "default": 0,
             "show_if": shown(PWM),
-            "help": "The lowest duty cycle it's set to when it's on, for a fan that doesn't turn below 20 %.",
+            "help": "The lowest duty cycle it's set to when it's on, for a fan that doesn't turn below 20 %. No more "
+            "than At most.",
         },
         percent
         | {
@@ -106,6 +107,8 @@ class Driven:
         self._began = time.monotonic()
         # Whether it did what was asked of it last
         self._did = True
+        # What it was asked to be set to last, and what became of that
+        self._last: tuple[float, Answer] | None = None
 
     def _option(self, name: str, otherwise: Any) -> Any:
         value = getattr(self._function.options, f"{self._prefix}{name}", None)
@@ -143,72 +146,80 @@ class Driven:
 
     def rest(self) -> None:
         """Nothing is asked of it for now, and it owes nothing."""
-        self._ledger, self._doses, self._did = Ledger(), Doses(), True
+        self._ledger, self._doses, self._did, self._last = Ledger(), Doses(), True, None
 
     def passed_over(self) -> None:
         """What was wanted of it wasn't asked for, since the other one isn't off yet."""
         self._ledger, self._did = not_given(self._ledger, time.monotonic(), self.about().min_on), False
 
-    def give(self, percent: float, now: float, on_time: bool) -> tuple[str, str]:
-        """Ask for so much. Returns what became of it: "done", "waiting" or "failed", and why."""
+    def give(self, percent: float, now: float, on_time: bool) -> Answer:
+        """Ask for so much. Returns what became of it."""
         outputs, about = self._function.outputs, self.about()
         period = self._function.period or PERIOD
         lasts = period + margin(period)
         if about.type == AMOUNT:
-            return self._give_amount(percent, on_time)
+            return self._give_amount(percent, now, on_time)
         if percent <= 0:
             self.rest()
-            answer = outputs.off(self.channel)
-            return answer.state, answer.why
-        if about.type == PWM:
-            answer = outputs.set(self.channel, amount=round(min(percent, 100.0), 3), duration=lasts)
-        elif self._steady:
-            answer = outputs.set(self.channel, "on", duration=lasts)
+            return outputs.off(self.channel)
+        if about.type == PWM or self._steady:
+            wanted = round(min(percent, 100.0), 3) if about.type == PWM else 100.0
+            last, answer = self._last or (0.0, Answer("waiting"))
+            if not on_time and about.asked and last == wanted and answer.state != "waiting":
+                # Asked already, for longer than until the period's own run. One that's run at each change
+                # would switch its output as often otherwise. One that failed is tried again by Mycodo.
+                return answer
+            if about.type == PWM:
+                answer = outputs.set(self.channel, amount=wanted, duration=lasts)
+            else:
+                answer = outputs.set(self.channel, "on", duration=lasts)
+            self._last = wanted, answer
         else:
             if on_time:
                 self._ledger, seconds = on_for(self._ledger, percent, now, period, about.min_on, about.min_off)
             else:
                 self._ledger, seconds = rest_of(self._ledger, percent, now)
             if seconds <= 0:
-                answer = outputs.off(self.channel)
                 self._did = True
-                return answer.state, answer.why
+                return outputs.off(self.channel)
             answer = outputs.set(self.channel, "on", duration=seconds)
             if not answer.done:
                 self._ledger = not_given(self._ledger, now, about.min_on)
         self._did = answer.done
-        return answer.state, answer.why
+        return answer
 
-    def _give_amount(self, percent: float, on_time: bool) -> tuple[str, str]:
+    def _give_amount(self, percent: float, now: float, on_time: bool) -> Answer:
         self.look()
         if percent <= 0:
             self.rest()
-            return "done", ""
-        if not on_time or self._too_soon():
-            return "done", ""
+            return Answer("done")
+        if not on_time or self._too_soon(now):
+            return Answer("done")
         most, least = float(self._option("amount", 0)), float(self._option("dose", 0))
         self._doses, amount = dose(self._doses, percent, most, least)
         if amount <= 0:
-            return "done", ""
-        # Before it's given: one that Mycodo is stopped in counts as given
-        self._function.state[self._given_key] = uptime.now().plain()
+            return Answer("done")
+        # Before it's given: one that Mycodo is stopped in counts as given. When this run began, not now: what
+        # came before it in this one can have taken a while, and the next would be too soon then
+        given = uptime.now()
+        given = uptime.Moment(given.boot, given.seconds - max(time.monotonic() - now, 0.0))
+        self._function.state[self._given_key] = given.plain()
         answer = self._function.outputs.set(self.channel, amount=round(amount, 6))
         self._did = answer.done
-        return answer.state, answer.why
+        return answer
 
     @property
     def _given_key(self) -> str:
         return f"{self._prefix}given"
 
-    def _too_soon(self) -> bool:
+    def _too_soon(self, now: float) -> bool:
         """Whether less than a period has passed since the last amount, also over a restart. Where that can't be
         said, since the computer was started anew, a period is waited."""
         saved = self._function.state.get(self._given_key)
         if saved is None:
             return False
         ago = uptime.since(saved)
-        if ago is None:
-            ago = time.monotonic() - self._began
+        ago = now - self._began if ago is None else ago - max(time.monotonic() - now, 0.0)
         period = self._function.period or PERIOD
         # A run can begin a moment sooner after the last than a period
         return ago < period - min(period / 10, 1.0)
@@ -239,17 +250,18 @@ class Driving(Function):
         self.stand_down(why)
 
     def give(self, wanted: Sequence[tuple[Driven, float]], now: float) -> str:
-        """Ask for these percentages. What isn't wanted is set off first, and while that one can't be off yet
-        nothing is asked of the other. Returns what there is to say about it."""
+        """Ask for these percentages. What isn't wanted is set off first, and while that one is still going off
+        nothing is asked of the other. One that's on since something else asks for it doesn't count: how long
+        that lasts isn't known. Returns what there is to say about it."""
         said, first = "", True
         for one, percent in sorted(wanted, key=lambda each: each[1] > 0):
             if percent > 0 and not first:
                 one.passed_over()
                 continue
-            state, why = one.give(percent, now, self.on_time)
-            if state != "done":
-                said = said or why
-            if percent <= 0 and state == "waiting":
+            answer = one.give(percent, now, self.on_time)
+            if not answer.done:
+                said = said or answer.why
+            if percent <= 0 and answer.going_off:
                 first = False
         return said
 

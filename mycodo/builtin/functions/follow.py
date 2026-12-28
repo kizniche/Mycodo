@@ -205,8 +205,6 @@ class Follow(Driving, Function):
         by_points = options.source == MEASUREMENT and options.scale == POINTS
         if by_points and options.from_value is not None and options.from_value == options.to_value:
             raise ModuleError("The two values are the same: how much it gives in between can't be said")
-        if options.most is not None and (options.least or 0) > options.most:
-            raise ModuleError(f"The output can't be at least {options.least:g} % and at most {options.most:g} %")
 
     def driven(self) -> Mapping[str, Driven]:
         return self._driven

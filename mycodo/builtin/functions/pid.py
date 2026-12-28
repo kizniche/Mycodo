@@ -142,8 +142,8 @@ MODULE: FunctionModule = {
                     "type": "number",
                     "min": 0,
                     "label": "Most per run",
-                    "help": "Only for an output that gives an amount or has a duty cycle: what the output's highest "
-                    "was in Mycodo 8, such as 5 ml, or 100 for a duty cycle. Empty for one that's on or off.",
+                    "help": "Only for an output that gives an amount: the most it's to give in one run, such as "
+                    "5 ml. Empty for one that's on or off or has a duty cycle.",
                 },
                 {
                     "id": "use_them",
@@ -244,6 +244,11 @@ class PID(Regulating):
         return pid.State(integral=self._saved, side=int(saved["side"]), ran_at=None)
 
     def convert(self, p: float, i: float, d: float, period: float, most: float | None, use_them: bool) -> str:
+        gives = [one.about().type == AMOUNT for one in self.driven().values()]
+        if most is not None and not any(gives):
+            raise ModuleError("Leave the most per run empty: this PID's output doesn't give an amount")
+        if most is None and all(gives):
+            raise ModuleError("Set the most per run too: this PID's output gives an amount")
         try:
             gains = pid.from_mycodo_8(pid.Gains(p, i, d), period, most)
         except ValueError as error:

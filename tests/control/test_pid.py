@@ -205,6 +205,20 @@ def test_the_integral_doesnt_grow_while_the_output_cant_follow_but_comes_down() 
     assert after(24, lowering_follows=False) == 36
 
 
+def test_what_an_output_that_cant_follow_leaves_to_the_other_one() -> None:
+    control = settings(Gains(1, 20), "both", period=60)
+
+    def after(integral: float, value: float, **follows: bool) -> float:
+        return step(control, State(integral=integral, ran_at=0), 60, 25, Value(value, 60, 1), **follows).i
+
+    # Too cold while the cooler still has 40 %: that comes down, whatever the heater does
+    assert after(-40, 24, raising_follows=False) == -20
+    # And no further than to 0
+    assert after(-10, 24, raising_follows=False) == 0 and after(-10, 24) == 10
+    assert after(40, 26, lowering_follows=False) == 20
+    assert after(10, 26, lowering_follows=False) == 0 and after(10, 26) == -10
+
+
 def test_the_integral_stays_within_what_the_output_gives() -> None:
     control = settings(Gains(0, 100), "raise", Reach(most=60), period=60)
     results = ran(control, [20] * 5 + [26])

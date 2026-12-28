@@ -127,6 +127,23 @@ def test_an_amount_is_a_part_of_the_most_and_the_time_of_the_last_one_is_kept(pl
     assert play.run() == [] and play.run() == [("set", "heater", None, 2, None)]
 
 
+def test_an_amount_isnt_left_out_after_a_run_that_took_long(play):
+    options = {"direction": "both", "raise_amount": 5, "types": {"heater": "amount"}}
+    play.make("pid", kp=10, ki=0, **options)
+    off = play.context.outputs.off
+
+    def slow(channel):
+        play.now += 4
+        return off(channel)
+
+    play.context.outputs.off = slow
+    given = [("off", "fan"), ("set", "heater", None, 2, None)]
+    assert play.run(20, wait=26) == given
+    # The next period begins 26 seconds after that one was over
+    play.context.outputs.off = off
+    assert play.run(20) == given
+
+
 def test_an_amount_that_failed_counts_as_given(play):
     play.make("pid", kp=10, ki=0, raise_amount=5, types={"heater": "amount"})
     play.context.outputs.answer = Answer("failed", "The pump doesn't answer")
@@ -150,12 +167,16 @@ def test_the_one_that_isnt_wanted_goes_off_first(play):
 
     # While that one can't be off yet, the other isn't asked for
     play.run(20)
-    answers = {"heater": Answer("waiting", "Its shortest time on")}
+    answers = {"heater": Answer("waiting", "Its shortest time on", going_off=True)}
     outputs = play.context.outputs
     off = outputs.off
     outputs.off = lambda channel: (off(channel), answers.get(NAMES[channel.channel], Answer("done")))[1]
     assert play.run(28) == [("off", "heater")]
     assert play.shown.endswith("Its shortest time on")
+    # One that something else wants on is no reason: that can last for hours
+    answers["heater"] = Answer("waiting", "Heater is on: that's what Damp asks for")
+    assert play.run(28) == [("off", "heater"), ("set", "fan", None, 35, 35)]
+    assert play.shown.endswith("lowering at 35 %. Heater is on: that's what Damp asks for")
     answers.clear()
     assert play.run(28) == [("off", "heater"), ("set", "fan", None, 35, 35)]
 
@@ -283,8 +304,34 @@ def test_the_gains_of_mycodo_8(play):
     play.make("pid")
     said = play.function.convert(10, 1, 5, 30, None, False)
     assert said == "Kp 33.33, Ki 6.67, Kd 8.33. Not saved" and not play.context.saved_options
-    assert "Saved" in play.function.convert(10, 1, 5, 30, 100, True)
-    assert play.context.saved_options == [{"kp": 10, "ki": 2, "kd": 2.5}]
+    with pytest.raises(ModuleError, match="doesn't give an amount"):
+        play.function.convert(10, 1, 5, 30, 100, True)
+    # A duty cycle was a part of the period there too
+    play.make("pid", types={"heater": "pwm"})
+    assert play.function.convert(10, 1, 5, 30, None, False) == said
+    with pytest.raises(ModuleError, match="doesn't give an amount"):
+        play.function.convert(10, 1, 5, 30, 100, True)
+    # An amount was in its own unit: at most 5 ml here
+    play.make("pid", raise_amount=5, types={"heater": "amount"})
+    with pytest.raises(ModuleError, match="most per run too"):
+        play.function.convert(1, 0.1, 0.5, 30, None, True)
+    assert "Saved" in play.function.convert(1, 0.1, 0.5, 30, 5, True)
+    assert play.context.saved_options == [{"kp": 20, "ki": 4, "kd": 5}]
+
+
+def test_a_method_isnt_chosen_under_a_run(play):
+    play.make("pid", setpoint_run={"device": _id("tent")})
+    with pytest.raises(ModuleError, match="Goes by the run"):
+        play.function.choose_method(PLAN)
+    assert not play.context.saved_options
+
+
+def test_at_least_is_no_more_than_at_most(play):
+    # For an output that's on or off by now, "At least" isn't shown: it isn't refused
+    found = Registry.with_builtin().get("function", "pid")
+    found.cls.validate(found.validate({"raise_least": 30, "raise_most": 20}))
+    play.make("pid", kp=10, ki=0, raise_least=30, raise_most=20, types={"heater": "pwm"})
+    assert play.run(20) == [("set", "heater", None, 20, 35)]
 
 
 @pytest.mark.parametrize("module", ["pid", "on_off"])
@@ -309,6 +356,26 @@ def test_it_goes_on_below_and_off_above(play):
     play.make("on_off", FakeContext(), period=60, direction="lower", setpoint=24, below=0.5, above=1)
     on, off = [("set", "fan", "on", None, 66)], [("off", "fan")]
     assert [play.run(air) for air in (24, 25, 25.1, 24, 23.5, 23.4, 24)] == [off, off, on, on, on, off, off]
+
+
+def test_one_thats_on_isnt_switched_on_again_at_each_value(play):
+    play.make("on_off", period=60, setpoint=24, below=0.5, above=1)
+    on, asked = [("set", "heater", "on", None, 66)], play.context.outputs.asked
+    assert play.run(20, wait=2) == on
+    assert play.run(20.1, on_time=False, wait=2) == [] and play.run(20.2, on_time=False, wait=2) == []
+    assert play.shown.endswith("raising")
+    # The period's own run asks for longer
+    assert play.run(20.3) == on and play.run(20.3, on_time=False) == []
+    # Nothing is asked for any more after two runs that failed
+    asked.clear()
+    assert play.run(20.4, on_time=False) == on
+    # Off in between
+    assert play.run(26, on_time=False) == [("off", "heater")] and play.run(20, on_time=False) == on
+    # One that waits for something says what's so now, and one that failed is tried again by Mycodo
+    play.context.outputs.answer = Answer("waiting", "The tank is empty")
+    assert play.run(20) == on and play.run(20, on_time=False) == on
+    play.context.outputs.answer = Answer("failed", "No answer")
+    assert play.run(20) == on and play.run(20, on_time=False) == [] and play.shown.endswith("raising. No answer")
 
 
 def test_with_both_each_goes_on_until_the_setpoint(play):
@@ -374,8 +441,9 @@ def test_it_follows_on_and_off_and_a_percentage(play):
         play.run()
     play.make("follow", period=60, method=PLAN, output=FAN, least=20, most=80, types={"fan": "pwm"})
     assert play.run() == [("set", "fan", None, 40, 66)] and play.shown == "40 %" and play.stored() == {0: 40}
+    assert play.run(on_time=False) == []
     methods["method"] = 5.0
-    assert play.run() == [("set", "fan", None, 20, 66)]
+    assert play.run(on_time=False) == [("set", "fan", None, 20, 66)]
     methods["method"] = None
     assert play.run() == [("off", "fan")] and play.shown == "Off, the method has nothing for now"
 

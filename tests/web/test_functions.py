@@ -648,3 +648,11 @@ def test_a_pids_page_offers_what_goes_with_its_output(client):
     assert "Set the setpoint" in first and "Convert gains" not in first and "Convert gains" in more
     assert "Start over" not in card
     assert 'name="option.raise_least"' not in page and 'name="option.raise_amount"' not in page
+
+
+def test_a_number_that_isnt_one_comes_back_with_whats_wrong(client):
+    follow = add_function(client, "follow")
+    for typed in ("inf", "-inf", "nan", "1e400"):
+        form = action_form(client, name="Fan", without="percent", without_percent=typed)
+        said = client.post(f"/functions/{follow.id}", data=form)
+        assert said.status_code == 400 and 'class="field invalid"' in said.text, typed

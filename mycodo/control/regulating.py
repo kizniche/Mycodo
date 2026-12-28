@@ -71,7 +71,7 @@ COMMANDS: list[Any] = [
     {
         "id": "choose_method",
         "label": "Follow this method",
-        "help": "The setpoint then comes from this schedule or program, which begins now.",
+        "help": "The setpoint then comes from this schedule or program. A program begins now, at its first step.",
         "advanced": True,
         "fields": [{"id": "method", "type": "method", "label": "Method", "required": True}],
     },
@@ -192,10 +192,6 @@ class Regulating(Driving):
             and options.raise_output.channel == options.lower_output.channel
         ):
             raise ModuleError("The same output can't both raise and lower it: choose another one for one of them")
-        for side in (RAISE, LOWER):
-            least, most = getattr(options, f"{side}_least", None) or 0, getattr(options, f"{side}_most", None)
-            if most is not None and least > most:
-                raise ModuleError(f"The output that {side}s it can't be at least {least:g} % and at most {most:g} %")
 
     def driven(self) -> Mapping[str, Driven]:
         return self._driven
@@ -328,9 +324,18 @@ class Regulating(Driving):
             raise ModuleError(f"The setpoint comes from {where}. To type it, set Setpoint from to A number")
 
     def choose_method(self, method: Any) -> str:
+        if self.options.setpoint_run is not None:
+            raise ModuleError(
+                'It goes by a run, which says where a method is: clear "Goes by the run" on this Function\'s page '
+                "first, or choose the method there"
+            )
         self.save_options(setpoint_source=METHOD, setpoint_method=method)
         self.run_again(0)
         answer = self.tracked("setpoint")
+        if answer.stands is not None:
+            # One it has followed before would go on where it was
+            self.program(self.options.setpoint_method).start_over()
+            answer = self.tracked("setpoint")
         if answer.what is Is.VALUE and answer.value is not None:
             return f"The setpoint follows it: {self.with_unit(self.options.measurement, float(answer.value))} now"
         return "The setpoint follows it"

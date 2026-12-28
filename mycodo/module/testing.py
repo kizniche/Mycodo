@@ -18,6 +18,7 @@ import contextlib
 import logging
 import sys
 from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -44,6 +45,8 @@ class FakeOutputs:
         self.answer = Answer("done")
         # What took each channel over, by its ID: asked with taken_over()
         self.taken: dict[str, str] = {}
+        # What was asked of and counts still, which about() says too: a test empties it as time passes
+        self.asked: set[str] = set()
 
     def set(
         self, channel: Any, state: str | None = None, amount: float | None = None, duration: float | None = None
@@ -51,15 +54,18 @@ class FakeOutputs:
         self.calls.append(("set", _id(channel), state, amount, duration))
         if state is not None or amount is not None:
             self.states[_id(channel)] = state if state is not None else amount  # type: ignore[assignment]
+        self.asked.add(_id(channel))
         return self.answer
 
     def off(self, channel: Any) -> Answer:
         self.calls.append(("off", _id(channel)))
+        self.asked.add(_id(channel))
         self.states[_id(channel)] = "off"
         return self.answer
 
     def release(self, channel: Any) -> None:
         self.calls.append(("release", _id(channel)))
+        self.asked.discard(_id(channel))
 
     def keep_off(self, channel: Any, why: str) -> Answer:
         self.calls.append(("keep_off", _id(channel), why))
@@ -73,7 +79,8 @@ class FakeOutputs:
         return self.states.get(_id(channel))
 
     def about(self, channel: Any) -> About:
-        return self.channels.get(_id(channel), About("on_off"))
+        about = self.channels.get(_id(channel), About("on_off"))
+        return replace(about, asked=about.type != "amount" and _id(channel) in self.asked)
 
     def taken_over(self, channel: Any) -> str:
         return self.taken.get(_id(channel), "")

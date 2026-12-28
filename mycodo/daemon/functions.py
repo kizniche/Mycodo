@@ -205,7 +205,7 @@ class FunctionOutputs:
         return await self._answer(channel_id)
 
     async def _about(self, channel_id: str) -> About:
-        return self._sharing.about(channel_id)
+        return self._sharing.about(channel_id, self._id)
 
     async def _taken_over(self, channel_id: str) -> str:
         last = self._last.get(channel_id)
@@ -257,10 +257,10 @@ class FunctionOutputs:
     async def _answer(self, channel_id: str, keep_off: bool = False) -> Answer:
         try:
             async with asyncio.timeout(ANSWER_TIMEOUT):
-                done, why = await self._sharing.answer(channel_id, self._id, keep_off)
+                return await self._sharing.answer(channel_id, self._id, keep_off)
         except TimeoutError:
-            return Answer("waiting", "The Output hasn't answered yet")
-        return Answer("failed" if done is None else "done" if done else "waiting", why)
+            why = "The Output hasn't answered yet"
+            return Answer("waiting", why, going_off=self._sharing.to_be_off(channel_id))
 
     async def _release(self, channel_id: str) -> None:
         self._may()
@@ -425,6 +425,8 @@ class FunctionRunner(Runner):
         self._clock_option = module.declaration.get("clock")
         # What it's run for: a period, a time it asked for, or changes that wait
         self._due: float | None = None
+        # When a run that failed between two periods is tried again
+        self._retry: float | None = None
         self._at_once = False
         self._again: float | datetime | None = None
         self._changes: deque[Change] = deque()
@@ -438,6 +440,9 @@ class FunctionRunner(Runner):
         self._settled = False
         # Whether it's in a run, which fails by itself when the module's process ends
         self._in_a_run = False
+        # How often settings were given to it. Whoever reads some to give them to it reads them again when
+        # it was given others meanwhile. By their time it can't be told which are newer: the clock can be set
+        self.taken_up = 0
         # Settings to take up before the next run
         self._new: DeviceInfo | None = None
         self._new_methods: Mapping[str, Picked] | None = None
@@ -606,9 +611,7 @@ class FunctionRunner(Runner):
 
         :param picked: the methods picked in those options. None: the ones it has
         """
-        if device.updated_at < (self._new or self.device).updated_at:
-            # Read before it changed its own options, which counts
-            return
+        self.taken_up += 1
         self._new = device
         if picked is not None:
             self._new_methods = picked
@@ -838,7 +841,7 @@ class FunctionRunner(Runner):
         soonest = now + self._calls.rest()
         if self._at_once:
             return soonest
-        times = [] if self._due is None else [self._due]
+        times = [at for at in (self._due, self._retry) if at is not None]
         if isinstance(self._again, datetime):
             times.append(now + (self._again - datetime.now(UTC)).total_seconds())
         elif self._again is not None:
@@ -852,7 +855,7 @@ class FunctionRunner(Runner):
 
     async def _go(self) -> None:
         """One run, with the changes that wait."""
-        self._at_once = False
+        self._at_once, self._retry = False, None
         self._context.on_time = self._due is not None and self._due <= asyncio.get_running_loop().time()
         self._take_up()
         loop, context = asyncio.get_running_loop(), self._context
@@ -880,12 +883,12 @@ class FunctionRunner(Runner):
                 self._in_a_run = False
         except TookTooLong as error:
             self._outputs.late = LATE_TEXT
-            self._try_again(error, at_once=True)
+            self._try_again(error, at_once=True, between=not context.on_time)
         except Exception as error:
             # What it hadn't come to yet. The one that failed isn't given to it again.
             self._changes.extendleft(reversed(given))
             self._changed = self._changed or bool(given)
-            self._try_again(error)
+            self._try_again(error, between=not context.on_time)
         else:
             await self._worked(began)
         self._log_what_it_did()
@@ -902,7 +905,7 @@ class FunctionRunner(Runner):
         self._outputs.lapse()
         if self._in_a_run:
             return
-        self._try_again(Ended(why))
+        self._try_again(Ended(why), between=True)
         self._at_once = True
         self._wake.set()
 
@@ -939,10 +942,11 @@ class FunctionRunner(Runner):
         if self._due < now:
             self._due += period * ((now - self._due) // period + 1)
 
-    def _try_again(self, error: Exception, at_once: bool = False) -> None:
+    def _try_again(self, error: Exception, at_once: bool = False, between: bool = False) -> None:
         """A run failed. Its requests stay for one, and end at the second in a row.
 
         :param at_once: they end now: it isn't known what the run that's still going on would do
+        :param between: it wasn't the period's own run, which still comes when it's due
         """
         self._failures += 1
         self._failed(ModuleError(f"{error}{self._later()}") if isinstance(error, Ended) else error)
@@ -953,7 +957,11 @@ class FunctionRunner(Runner):
             # One that asks before it fails: that doesn't last either
             self._gave_up()
         now = asyncio.get_running_loop().time()
-        self._due = now + min(self.device.period or TRY_AGAIN_MOST, TRY_AGAIN_MOST)
+        again = now + min(self.device.period or TRY_AGAIN_MOST, TRY_AGAIN_MOST)
+        if between:
+            self._retry = again
+        else:
+            self._due = again
         # Something that changes runs it sooner, and not over and over
         self._earliest = now + SLOWED_TO
         self._say()

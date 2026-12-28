@@ -991,6 +991,7 @@ class Daemon:
         if all(before.get(name) == value for name, value in values.items()):
             return
         self._count_ask(device_id)
+        given = runner.taken_up
         try:
             changed = await self._in_database(lambda: self.devices.change_options(device_id, values))
         except InvalidOptions as error:
@@ -999,15 +1000,27 @@ class Daemon:
             raise ModuleError(str(error)) from None
         module = self.registry.get(changed.kind, changed.module)
         picked, _ = await self._with_methods(changed, module, lambda picked: None)
+        latest = changed
+        while given != runner.taken_up:
+            # It was given a user's meanwhile, which can be from after this was saved
+            given = runner.taken_up
+            try:
+                latest = await self._in_database(lambda: self.devices.get(device_id, secrets=True))
+            except NotFound:
+                return
+            picked, _ = await self._with_methods(latest, module, lambda picked: None)
         if self._runners.get(device_id) is not runner or runner.closed:
+            return
+        if not runner.same_work(latest):
+            # A user saved something else too that it's about to be started again for, with this
             return
         for option in module.options:
             name = option["id"]
             if name in values and changed.options.get(name) != before.get(name):
                 now, was = (runner.option_in_words(option, one.get(name)) for one in (changed.options, before))
                 runner.log.info("%s: %s, was %s", option["label"], now, was)
-        runner.take_up_now(changed, picked)
-        self._changed_at[device_id] = changed.updated_at
+        runner.take_up_now(latest, picked)
+        self._changed_at[device_id] = latest.updated_at
 
     async def _reload(self, device_id: str) -> Status | None:
         lock = self._locks.get(device_id)
@@ -1021,14 +1034,20 @@ class Daemon:
             runner = self._runners.get(device_id)
             changed: DeviceInfo | None = None
             if isinstance(runner, FunctionRunner):
-                try:
-                    changed = await self._in_database(lambda: self.devices.get(device_id, secrets=True))
-                except NotFound:
-                    changed = None
-                if changed is not None and changed.enabled and runner.same_work(changed):
+                while True:
+                    given = runner.taken_up
+                    try:
+                        changed = await self._in_database(lambda: self.devices.get(device_id, secrets=True))
+                    except NotFound:
+                        changed = None
+                    if changed is None or not changed.enabled or not runner.same_work(changed):
+                        break
                     # Its name, when it runs, and options such as a setpoint are taken up as it runs
                     module = self.registry.get(changed.kind, changed.module)
                     picked, _ = await self._with_methods(changed, module, lambda picked: None)
+                    if given != runner.taken_up:
+                        # It changed its own options meanwhile, which these may be from before
+                        continue
                     runner.refresh(changed, picked)
                     self._changed_at[device_id] = changed.updated_at
                     return runner.status

@@ -5,9 +5,11 @@ and what's known of a channel and a measurement."""
 
 import asyncio
 import dataclasses
+from datetime import timedelta
 
 import pytest
 
+from mycodo.daemon import functions
 from mycodo.module import About, ModuleError, uptime
 
 from ..conftest import SENSOR
@@ -64,6 +66,30 @@ def function(devices, name="PID", period=0.1, **options):
 
 def on(channel):
     return {"channel": channel.id}
+
+
+class Holds:
+    """Holds up the first of what reads a Function's settings, between reading and giving them to it."""
+
+    def __init__(self, daemon):
+        self.reached, self.go = asyncio.Event(), asyncio.Event()
+        goes_on = daemon._with_methods
+
+        async def held(*given):
+            if not self.reached.is_set():
+                self.reached.set()
+                await self.go.wait()
+            return await goes_on(*given)
+
+        daemon._with_methods = held
+
+
+async def setpoint(daemon, regulator, device):
+    """The setpoint the module has."""
+    await asyncio.sleep(0.05)
+    regulator.asked = lambda self: self.options.setpoint
+    await daemon.command(device.id, "command", {})
+    return regulator.said[-1]
 
 
 async def ran(cls, times=2):
@@ -200,15 +226,131 @@ async def test_settings_read_before_it_changed_one_dont_put_the_old_one_back(dae
     pid = function(devices, period=60)
     await daemon.reload(pid.id)
     await eventually(lambda: regulator.runs)
-    old = devices.get(pid.id, secrets=True)
+    holds = Holds(daemon)
+    devices.update(pid.id, name="Tent")
+    reloading = asyncio.create_task(daemon.reload(pid.id))
+    await holds.reached.wait()
     regulator.asked = lambda self: self.save_options(setpoint=25)
     await daemon.command(pid.id, "command", {})
+    holds.go.set()
+    await reloading
+    runner = daemon._runners[pid.id]
+    await eventually(lambda: runner.device.name == "Tent")
+    assert (await setpoint(daemon, regulator, pid), devices.get(pid.id).options["setpoint"]) == (25, 25)
 
-    daemon._runners[pid.id].refresh(old)
-    await asyncio.sleep(0.05)
-    regulator.asked = lambda self: self.options.setpoint
+
+async def test_what_a_user_saved_after_it_changed_one_counts(daemon, devices, regulator):
+    await daemon.start()
+    pid = function(devices, period=60)
+    await daemon.reload(pid.id)
+    await eventually(lambda: regulator.runs)
+    holds = Holds(daemon)
+    regulator.asked = lambda self: self.save_options(setpoint=25)
+    saving = asyncio.create_task(daemon.command(pid.id, "command", {}))
+    await holds.reached.wait()
+    devices.update(pid.id, options=devices.get(pid.id).options | {"setpoint": 22})
+    await daemon.reload(pid.id)
+    holds.go.set()
+    await saving
+    assert await setpoint(daemon, regulator, pid) == 22
+
+
+async def test_one_that_changes_an_option_leaves_another_to_its_start(daemon, devices, regulator):
+    await daemon.start()
+    pid = function(devices, period=60)
+    await daemon.reload(pid.id)
+    await eventually(lambda: regulator.runs)
+    # Saved by a user, who isn't at the daemon yet: it's set up with the gain, so it's started again with it
+    devices.update(pid.id, options=devices.get(pid.id).options | {"gain": 3})
+    before = daemon._runners[pid.id]
+    regulator.asked = lambda self: self.save_options(setpoint=25)
     await daemon.command(pid.id, "command", {})
-    assert regulator.said[-1] == 25
+    await daemon.reload(pid.id)
+    assert daemon._runners[pid.id] is not before
+    regulator.asked = lambda self: (self.options.setpoint, self.options.gain)
+    await daemon.command(pid.id, "command", {})
+    assert regulator.said[-1] == (25, 3)
+
+
+async def test_settings_are_taken_up_after_the_clock_was_set_back(daemon, devices, regulator):
+    await daemon.start()
+    pid = function(devices, period=60)
+    await daemon.reload(pid.id)
+    await eventually(lambda: regulator.runs)
+    runner = daemon._runners[pid.id]
+    runner.device = dataclasses.replace(runner.device, updated_at=runner.device.updated_at + timedelta(hours=1))
+    devices.update(pid.id, options=devices.get(pid.id).options | {"setpoint": 27})
+    await daemon.reload(pid.id)
+    assert await setpoint(daemon, regulator, pid) == 27
+
+
+async def test_a_run_between_two_periods_that_failed_doesnt_move_them(daemon, devices, regulator, monkeypatch):
+    monkeypatch.setattr(functions, "TRY_AGAIN_MOST", 0.05)
+    await daemon.start()
+    pid = function(devices, period=60)
+    await daemon.reload(pid.id)
+    await eventually(lambda: daemon.status_of(pid.id).last_run_at)
+    runner = daemon._runners[pid.id]
+    due = runner._due
+
+    def fails(self):
+        raise ValueError("no")
+
+    regulator.does = fails
+    runner.look_again()
+    await eventually(lambda: len(regulator.runs) >= 4)
+    regulator.does = None
+    await eventually(lambda: runner._failures == 0)
+    # None of the tries is the period's own run, which comes when it would have
+    assert [on_time for _, on_time in regulator.runs] == [True] + [False] * (len(regulator.runs) - 1)
+    assert runner._due == due and runner._retry is None
+
+    # One that was the period's own is made up for
+    regulator.runs.clear()
+    regulator.does = fails
+    runner._due = asyncio.get_running_loop().time()
+    runner.look_again()
+    await eventually(lambda: len(regulator.runs) >= 2)
+    regulator.does = None
+    await eventually(lambda: runner._failures == 0)
+    assert all(on_time for _, on_time in regulator.runs) and runner._due > due
+
+
+async def test_what_teardown_saves_of_a_run_thats_over_is_let_go(daemon, devices, regulator, caplog):
+    regulator.teardown = lambda self: self.run_state.update(step=2)
+    await daemon.start()
+    pid = function(devices)
+    await daemon.reload(pid.id)
+    await eventually(lambda: regulator.runs)
+    devices.update(pid.id, enabled=False)
+    await daemon.reload(pid.id)
+    assert "teardown() failed" not in caplog.text
+    regulator.asked = lambda self: dict(self.run_state)
+    devices.update(pid.id, enabled=True)
+    await daemon.reload(pid.id)
+    await daemon.command(pid.id, "command", {})
+    assert regulator.said[-1] == {}
+
+
+async def test_whether_what_it_asked_for_counts(daemon, devices, valves, regulator):
+    channel = add(devices, "Fan").channels[0]
+    regulator.does = lambda self: self.outputs.set(self.options.fan, "on", duration=60)
+    await daemon.start()
+    pid = function(devices, period=60, fan=on(channel))
+    await daemon.reload(pid.id)
+    await eventually(lambda: daemon._channel_state(channel.id) == "on")
+    regulator.asked = lambda self: self.outputs.about(self.options.fan).asked
+    await daemon.command(pid.id, "command", {})
+    assert regulator.said[-1] is True and not daemon.sharing.about(channel.id, "another").asked
+
+    def fails(self):
+        raise ValueError("no")
+
+    regulator.does = fails
+    for _ in range(2):
+        daemon._runners[pid.id].look_again()
+        await asyncio.sleep(0.1)
+    await eventually(lambda: not daemon.sharing.about(channel.id, pid.id).asked)
 
 
 async def test_a_run_that_changes_an_option_isnt_run_again_for_it(daemon, devices, regulator):

@@ -105,7 +105,8 @@ def step(
     :param now: seconds, by a clock that's never set
     :param on_time: False for a run between two periods: the slope isn't worked out there, since two values
         a second apart differ by their noise
-    :param raising_follows: False when the output didn't do what was asked last: the integral doesn't grow then
+    :param raising_follows: False when the output didn't do what was asked last: the integral doesn't grow to
+        that side then
     """
     since = None if state.ran_at is None else max(now - state.ran_at, 0.0)
     if since is not None and since > max(KEPT_FOR, 2 * settings.period):
@@ -141,9 +142,14 @@ def step(
     out = p + integral + d
     # Up to what the output can give, and no further
     if more > 0:
-        more = min(more, max(high - out, 0.0)) if raising_follows else 0.0
+        more = min(more, max(high - out, 0.0))
+        if not raising_follows:
+            # Back to 0 all the same: that's less for the other one
+            more = min(more, max(-integral, 0.0))
     elif more < 0:
-        more = max(more, min(low - out, 0.0)) if lowering_follows else 0.0
+        more = max(more, min(low - out, 0.0))
+        if not lowering_follows:
+            more = max(more, min(-integral, 0.0))
     integral = min(max(integral + more, low), high)
     out = min(max(p + integral + d, low), high)
     return Result(

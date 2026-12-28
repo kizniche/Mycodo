@@ -794,7 +794,7 @@ class DeviceService:
             measurement = session.get(Measurement, measurement_id)
             if measurement is None:
                 raise NotFound("There's no such measurement")
-            self._change_measurement(measurement, given)
+            self._change_measurement(session, measurement, given)
             session.flush()
             return self._info(measurement.device, secrets=False)
 
@@ -962,11 +962,23 @@ class DeviceService:
             for measurement_id, given in changes.items():
                 if measurement_id not in own:
                     raise NotFound("There's no such measurement")
-                self._change_measurement(own[measurement_id], given)
+                self._change_measurement(session, own[measurement_id], given)
             session.flush()
             return self._info(device, secrets=False)
 
-    def _change_measurement(self, measurement: Measurement, given: Mapping[str, Any]) -> None:
+    def _go_by(self, session: Session, measurement: Measurement) -> list[Measurement]:
+        """The measurements of other devices that are of this one (``values_of``), such as the setpoints for it."""
+        found = []
+        rows = select(Reference).where(Reference.to_measurement_id == measurement.id)
+        for row in session.scalars(rows.where(Reference.from_device_id.is_not(None))):
+            device = session.get_one(Device, row.from_device_id)
+            module = self._registry.find(device.kind, device.module)
+            declared = module.declaration.get("measurements", ()) if module is not None else ()
+            channels = {one["channel"] for one in declared if one.get("values_of") == row.option}
+            found += [one for one in device.measurements if one.channel and one.channel.number in channels]
+        return found
+
+    def _change_measurement(self, session: Session, measurement: Measurement, given: Mapping[str, Any]) -> None:
         unknown = set(given) - {"name", "enabled", "display_unit"}
         if unknown:
             raise ServiceError(f"A measurement has no {', '.join(sorted(unknown))} to set")
@@ -980,6 +992,10 @@ class DeviceService:
             stored_in = self._storage_unit(measurement.kind, measurement.source_unit)
             if unit is not None and unit not in self.display_units(measurement.kind, stored_in):
                 raise ServiceError(f"Values stored in {stored_in} can't be shown in {unit}")
+            for other in self._go_by(session, measurement):
+                # One that was given another unit of its own keeps it
+                if other.kind == measurement.kind and other.display_unit == measurement.display_unit:
+                    other.display_unit = unit
             measurement.display_unit = unit
         if "enabled" in given:
             enabled = given["enabled"]
@@ -1626,16 +1642,17 @@ class DeviceService:
             for measurement in device.measurements:
                 if measurement.channel is None or measurement.channel.number != declared["channel"]:
                     continue
-                if measurement.kind == kind:
+                same = measurement.kind == kind
+                if same and units.storage_unit(kind, measurement.source_unit) == units.storage_unit(kind, unit):
                     continue
                 if session.get(DeviceState, (device.id, RECORDED_KEY)) is not None:
-                    was, now = (units.kind(one).name.lower() for one in (measurement.kind, kind))
-                    raise InvalidOptions(
-                        {
-                            declared["values_of"]: f"{device.name} has recorded values of the kind {was}. Add another "
-                            f"{module.name} for one of the kind {now}"
-                        }
-                    )
+                    if same:
+                        # A kind can have units that don't convert into each other
+                        why = f"in {measurement.source_unit}. Add another {module.name} for one in {unit}"
+                    else:
+                        was, now = (units.kind(one).name.lower() for one in (measurement.kind, kind))
+                        why = f"of the kind {was}. Add another {module.name} for one of the kind {now}"
+                    raise InvalidOptions({declared["values_of"]: f"{device.name} has recorded values {why}"})
                 measurement.kind, measurement.source_unit, measurement.display_unit = kind, unit, shown
 
     def _listed_measurements(

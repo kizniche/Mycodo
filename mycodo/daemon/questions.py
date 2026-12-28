@@ -228,10 +228,10 @@ class Questions:
         if not isinstance(key, str):
             raise TypeError("A key of the saved state is text")
         if name == "run_state":
-            if self._context.run_state.ended:
-                raise ModuleError("The Function was deactivated: what it was in the middle of isn't saved any more")
             if not self._context.run_state.is_its_own(key):
                 raise ModuleError(MYCODOS_KEY)
+            if self._context.run_state.ended:
+                return
             key = RUN_KEY + key
         elif key.startswith(OWN_KEYS):
             raise ModuleError(f"A key of the saved state can't begin with {key.partition(':')[0]}: that's Mycodo's")

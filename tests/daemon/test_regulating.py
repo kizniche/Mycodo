@@ -9,13 +9,15 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from mycodo.daemon.daemon import Daemon
+from mycodo.db import DeviceState
 from mycodo.module import ModuleError
 from mycodo.registry import InvalidOptions
+from mycodo.services.devices import RECORDED_KEY
 
 from ..helpers import eventually
 from .test_builtin_actions import builtin  # noqa: F401
 from .test_methods import probe, service, temperature  # noqa: F401
-from .test_outputs import add, daemon, recorded, valves  # noqa: F401
+from .test_outputs import add, daemon, recorded, sets, valves  # noqa: F401
 from .test_run_program import clock, grow, notes, program, run  # noqa: F401
 
 pytestmark = pytest.mark.anyio
@@ -160,9 +162,7 @@ async def test_its_setpoint_by_a_command_is_saved(daemon, devices, valves, built
     assert devices.get(pid.id).options["setpoint"] == 26.0
     await daemon.command(pid.id, "change_setpoint", {"by": -1.0})
     await goes_to(daemon, dimmer, 50.0)
-    said = await daemon.command(
-        pid.id, "convert", {"p": 10, "i": 1, "d": 5, "period": 30, "most": 100, "use_them": True}
-    )
+    said = await daemon.command(pid.id, "convert", {"p": 3, "i": 0.3, "d": 1.5, "period": 30, "use_them": True})
     assert said == "Kp 10, Ki 2, Kd 2.5. Saved, and used from now"
     assert devices.get(pid.id).options["kd"] == 2.5
 
@@ -179,12 +179,89 @@ async def test_its_method_by_a_command(daemon, devices, valves, builtin, probe, 
     assert "follows it" in await daemon.command(pid.id, "choose_method", {"method": {"method": mash.id}})
     await goes_to(daemon, dimmer, 70.0)
     assert devices.get(pid.id).options["setpoint_source"] == "method"
+    # Again later: it begins at its first step, not where it was
+    clock.on(hours=2)
+    daemon._runners[pid.id].look_again()
+    await goes_to(daemon, dimmer, "off")
+    await daemon.command(pid.id, "choose_method", {"method": {"method": mash.id}})
+    await goes_to(daemon, dimmer, 70.0)
     # One that doesn't give a temperature isn't taken, and it goes on with the one it has
     with pytest.raises(ModuleError, match="on and off"):
         await daemon.command(pid.id, "choose_method", {"method": {"method": lights.id}})
     assert devices.get(pid.id).options["setpoint_method"] == {"method": mash.id}
     with pytest.raises(ModuleError, match="under Methods"):
         await daemon.command(pid.id, "set_setpoint", {"to": 25.0})
+
+
+async def test_a_fan_that_something_else_wants_on_doesnt_keep_the_heater_off(
+    daemon, devices, valves, builtin, probe, air
+):
+    tent = add(devices, "Tent")
+    fan, heater = tent.channels[0], tent.channels[1]
+    both = {"direction": "both", "setpoint": 24, "below": 1, "above": 1}
+    control = made(devices, "on_off_control", probe, name="Heat", raise_output=on(heater), lower_output=on(fan), **both)
+    await daemon.start()
+    await goes_to(daemon, heater, "on")
+    await goes_to(daemon, fan, "off")
+    air(24)
+    await goes_to(daemon, heater, "off")
+    # A user has the fan on
+    await daemon.override(fan.id, "on", by="kyle")
+    air(20)
+    await goes_to(daemon, heater, "on")
+    await shows(daemon, control, "raising", "overridden by kyle")
+    await daemon.give_back(fan.id)
+    await goes_to(daemon, fan, "off")
+    air(24)
+    await goes_to(daemon, heater, "off")
+    # Another Function does
+    damp = made(
+        devices,
+        "on_off_control",
+        probe,
+        name="Damp",
+        direction="lower",
+        setpoint=10,
+        lower_output=on(fan),
+        below=1,
+        above=1,
+    )
+    await daemon.reload(damp.id)
+    await goes_to(daemon, fan, "on")
+    air(20)
+    await goes_to(daemon, heater, "on")
+    await shows(daemon, control, "raising", "that's what Damp asks for")
+
+
+async def test_the_heater_waits_for_a_fan_that_cant_be_off_yet(daemon, devices, valves, builtin, probe, air):
+    tent = add(devices, "Tent", settings={0: {"min_on": 1}})
+    fan, heater = tent.channels[0], tent.channels[1]
+    air(28)
+    both = {"direction": "both", "setpoint": 24, "below": 1, "above": 1}
+    made(devices, "on_off_control", probe, raise_output=on(heater), lower_output=on(fan), **both)
+    await daemon.start()
+    await goes_to(daemon, fan, "on")
+    air(20)
+    together = []
+
+    def is_on():
+        together.append(daemon._channel_state(fan.id) == daemon._channel_state(heater.id) == "on")
+        return daemon._channel_state(heater.id) == "on"
+
+    await eventually(is_on)
+    assert not any(together) and daemon._channel_state(fan.id) == "off"
+
+
+async def test_an_output_isnt_switched_on_again_at_each_value(daemon, devices, valves, builtin, probe, air):
+    inlet = add(devices, "Heater").channels[0]
+    made(devices, "on_off_control", probe, period=60, setpoint=24, raise_output=on(inlet), below=1, above=1)
+    await daemon.start()
+    await goes_to(daemon, inlet, "on")
+    before = len(sets(valves, 0))
+    for celsius in (20.5, 21, 21.5, 22):
+        air(celsius)
+        await asyncio.sleep(0.15)
+    assert daemon._channel_state(inlet.id) == "on" and len(sets(valves, 0)) == before
 
 
 async def test_two_pids_on_one_fan(daemon, devices, valves, builtin, probe, air):
@@ -288,3 +365,43 @@ def test_what_a_setpoint_is_recorded_as_cant_change_kind(devices, valves, builti
     humidity = {"measurement": probe.measurements[1].id}
     pid = devices.update(pid.id, options={"measurement": humidity, "raise_output": on(dimmer)})
     assert (pid.measurements[0].kind, pid.measurements[0].source_unit) == ("humidity", "percent")
+
+
+LIGHT = """
+from mycodo.module import Input
+
+MODULE = {
+    "kind": "input", "id": "light", "name": "Light", "period": 60,
+    "measurements": [
+        {"channel": 0, "kind": "light", "unit": "lux"},
+        {"channel": 1, "kind": "light", "unit": "infrared"},
+    ],
+}
+
+
+class Light(Input):
+    def measure(self):
+        return {}
+"""
+
+
+def test_a_setpoint_in_a_unit_that_doesnt_convert_is_another_one(devices, builtin, write_module, database):
+    builtin.add_file(write_module(LIGHT, "light.py"), "builtin")
+    lux, infrared = (one.id for one in devices.add("input", "light").measurements)
+    pid = devices.add("function", "pid", options={"measurement": {"measurement": lux}})
+    assert pid.measurements[0].source_unit == "lux"
+    pid = devices.update(pid.id, options={"measurement": {"measurement": infrared}})
+    assert (pid.measurements[0].kind, pid.measurements[0].source_unit) == ("light", "infrared")
+    with database.write() as session:
+        session.add(DeviceState(device_id=pid.id, key=RECORDED_KEY, value=True))
+    with pytest.raises(InvalidOptions, match="recorded values in infrared"):
+        devices.update(pid.id, options={"measurement": {"measurement": lux}})
+
+
+def test_a_setpoint_is_shown_in_the_unit_its_measurement_is(devices, valves, builtin, probe):
+    pids = [devices.add("function", "pid", options={"measurement": temperature(probe)}) for _ in range(2)]
+    # One was given a unit of its own
+    devices.update_measurement(pids[1].measurements[0].id, display_unit="kelvin")
+    for unit, shown in (("fahrenheit", ["fahrenheit", "kelvin"]), (None, [None, "kelvin"])):
+        devices.update_measurement(probe.measurements[0].id, display_unit=unit)
+        assert [devices.get(pid.id).measurements[0].display_unit for pid in pids] == shown

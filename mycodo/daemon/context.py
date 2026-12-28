@@ -177,7 +177,7 @@ class RunState(MutableMapping[str, Any]):
 
     def __init__(self, state: SavedState) -> None:
         self._state = state
-        # True once the Function was deactivated: what still runs of it saves nothing any more
+        # True once the Function was deactivated: what still runs of it, and its teardown(), save nothing any more
         self.ended = False
 
     def __getitem__(self, key: str) -> Any:
@@ -186,10 +186,10 @@ class RunState(MutableMapping[str, Any]):
         return self._state[RUN_KEY + key]
 
     def __setitem__(self, key: str, value: Any) -> None:
-        if self.ended:
-            raise ModuleError("The Function was deactivated: what it was in the middle of isn't saved any more")
         if not self.is_its_own(key):
             raise ModuleError(MYCODOS_KEY)
+        if self.ended:
+            return
         self._state[RUN_KEY + key] = value
 
     def __delitem__(self, key: str) -> None:
