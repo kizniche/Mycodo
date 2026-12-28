@@ -239,7 +239,7 @@ def time_at(program: Program, index: int, round: int, step_time: float) -> float
 
 
 @functools.lru_cache(maxsize=1024)
-def _day_changes(zone: datetime.tzinfo, begins: datetime.time, day: datetime.date) -> datetime.datetime:
+def day_changes(zone: datetime.tzinfo, begins: datetime.time, day: datetime.date) -> datetime.datetime:
     """When the day changes to a date, in UTC.
 
     Kept: a place in a step of days asks for about twenty of them, the same ones each time, and a drawing asks for
@@ -256,7 +256,7 @@ class _Days:
         self.begins = begins.replace(tzinfo=None)
 
     def _change(self, day: datetime.date) -> datetime.datetime:
-        return _day_changes(self.zone, self.begins, day)
+        return day_changes(self.zone, self.begins, day)
 
     # A date that a zone leaves out whole (Samoa, 30 December 2011) still has its change here, at the
     # moment the day after begins, so two changes fall on one moment. Counting by dates then counts one
@@ -534,7 +534,7 @@ def place(
             behind = True
             break
         walked += 1
-        passed.append(Passed(step.id, index, record.round, record.entered, ends))
+        passed.append(Passed(step.id, index, record.round, record.entered, ends, step.name))
         record = _after(program, record, index, ends)
         if whole_rounds and record.finished is None and record.number == 0:
             skipped = _rounds_to_skip(program, record, now)
@@ -655,7 +655,8 @@ def next_step(
     if not _runs(found):
         return found
     now = at.astimezone(UTC)
-    left = Passed(found.record.step, found.index, found.record.round, found.record.entered, now)
+    step = program.steps[found.index]
+    left = Passed(step.id, found.index, found.record.round, found.record.entered, now, step.name)
     after = _after(program, dataclasses.replace(found.record, waiting=False), found.index, now)
     return _then((*found.passed, left), program, after, at, day_begins)
 

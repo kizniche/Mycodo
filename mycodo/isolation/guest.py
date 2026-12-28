@@ -48,6 +48,7 @@ from mycodo.module.loading import (
     run_entry_point,
     run_text,
 )
+from mycodo.module.program import Run
 from mycodo.units import Units
 
 # Bytes of a thread's stack. The usual 8 MB each counts against what a module may use of the memory.
@@ -345,6 +346,10 @@ class GuestContext:
     def tracked(self, name: str) -> MethodAnswer:
         return MethodAnswer.from_plain(self._guest.ask("tracked", str(name)))
 
+    def program(self, option: Any) -> Run:
+        named = "" if option is None else _id(option, "method")
+        return Run(lambda do, given: self._guest.ask("program", named, do, dict(given)))
+
     def history(
         self, measurement: Any, since: datetime, until: datetime | None = None, every: timedelta | None = None
     ) -> list[tuple[datetime, float]]:
@@ -372,6 +377,9 @@ class GuestContext:
 
     def run_actions(self, which: str, values: Mapping[str, Any]) -> bool:
         return bool(self._guest.ask("run_actions", str(which), dict(values)))
+
+    def run_actions_in_order(self, lists: Sequence[tuple[str, Mapping[str, Any]]]) -> None:
+        self._guest.ask("run_actions_in_order", [[str(which), dict(values)] for which, values in lists])
 
 
 class GuestState(MutableMapping[str, Any]):

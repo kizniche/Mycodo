@@ -11,9 +11,11 @@ answer goes out.
 """
 
 from mycodo.methods.program import (
+    MOMENTS,
     at_day,
     begin,
     carried,
+    day_changes,
     freeze,
     moved,
     next_step,
@@ -65,6 +67,7 @@ from mycodo.methods.types import (
 __all__ = [
     "LAST_DAY",
     "LONGEST",
+    "MOMENTS",
     "MOST_DEEP",
     "MOST_LAID",
     "MOST_POINTS",
@@ -104,6 +107,7 @@ __all__ = [
     "check",
     "check_laid",
     "curve",
+    "day_changes",
     "freeze",
     "in_order",
     "moved",

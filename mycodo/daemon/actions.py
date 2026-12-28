@@ -14,7 +14,7 @@ import asyncio
 import functools
 import logging
 from collections import deque
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -293,6 +293,9 @@ class Lists:
         self.closed = ""
         # Set once its Actions are started: a run that's asked for before waits for them
         self._ready = asyncio.Event()
+        # Runs that are to come one after the other, and what sees to them
+        self._line: deque[tuple[str, dict[str, Any]]] = deque()
+        self._in_line: asyncio.Task[None] | None = None
 
     def take_up(self, parent: DeviceInfo, actions: Sequence[DeviceInfo]) -> None:
         """Its Actions as they are now, in their order. A run that's under way goes on with them."""
@@ -345,6 +348,34 @@ class Lists:
         one.task = asyncio.create_task(self._go(which, given), name=f"actions-{which}")
         one.task.add_done_callback(self._looked_at)
         return True
+
+    def run_in_order(self, runs: Iterable[tuple[str, Mapping[str, Any]]]) -> None:
+        """Start lists one after the other, on the loop: the next begins when the one before it is done. Raises
+        ModuleError for a list there isn't, and once nothing is run any more."""
+        wanted = [(which, dict(values) | {"time": datetime.now(UTC)}) for which, values in runs]
+        for which, _ in wanted:
+            self.check(which)
+        if self.closed:
+            raise ModuleError(self.closed)
+        self._line += wanted
+        if self._line and (self._in_line is None or self._in_line.done()):
+            self._in_line = asyncio.create_task(self._go_through(), name="actions-in-order")
+            self._in_line.add_done_callback(self._looked_at)
+
+    async def _go_through(self) -> None:
+        while self._line and not self.closed:
+            which, values = self._line[0]
+            one = self._of[which]
+            if one.running and self.again != START_OVER:
+                # From before. Not said as left out: it comes after it
+                assert one.task is not None
+                await asyncio.wait({one.task})
+                continue
+            self._line.popleft()
+            if self._steps.get(which) or not self._ready.is_set():
+                self.run(which, values)
+                if one.task is not None:
+                    await asyncio.wait({one.task})
 
     def _looked_at(self, task: "asyncio.Task[None]") -> None:
         """A run of a list is over: what nobody foresaw is a line of the parent's log, not lost."""
@@ -493,6 +524,10 @@ class Lists:
     def stop_runs(self) -> None:
         """End the runs there are: the parent failed, or is stopped. What an Action was in the middle of
         is told to stop."""
+        self._line.clear()
+        if self._in_line is not None:
+            self._in_line.cancel()
+            self._in_line = None
         tasks: list[asyncio.Task[Any]] = []
         began: list[tuple[ActionRunner, asyncio.Task[str]]] = []
         for one in self._of.values():

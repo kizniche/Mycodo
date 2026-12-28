@@ -228,7 +228,8 @@ class _Reading:
             # Its own place
             stands = self.place
             if stands.what in (Is.NO_VALUE, Is.NOT_STARTED):
-                return Answer(stands.what, why=stands.why)
+                began = stands.record.began if stands.what is Is.NOT_STARTED else None
+                return Answer(stands.what, why=stands.why, next_change=began)
             index, time, round = stands.index, stands.step_time, stands.record.round
             finished = stands.what is Is.FINISHED
             entered, ends, finishes = stands.record.entered, stands.ends, stands.record.finished
@@ -288,6 +289,7 @@ class _Reading:
             ends=ends,
             frozen=frozen,
             waiting=waiting,
+            finished=finished,
         )
         if finished:
             if program.end is End.VALUE and program.end_value is not None:

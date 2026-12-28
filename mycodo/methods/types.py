@@ -437,6 +437,7 @@ class Passed:
     round: int
     entered: datetime.datetime | None
     left: datetime.datetime
+    name: str = ""
 
     def plain(self) -> dict[str, Any]:
         entered = self.entered.isoformat() if self.entered else None
@@ -446,6 +447,7 @@ class Passed:
             "round": self.round,
             "entered": entered,
             "left": self.left.isoformat(),
+            "name": self.name,
         }
 
     @classmethod
@@ -460,6 +462,7 @@ class Passed:
             _whole(data.get("round")),
             _when(data.get("entered")),
             left,
+            str(data.get("name") or ""),
         )
 
 
@@ -529,6 +532,8 @@ class Stands:
     # It's a value also while it's frozen, or waits at a step's end for the user
     frozen: bool = False
     waiting: bool = False
+    # It's over, also where it still gives a value: its last, or the one it has for its end
+    finished: bool = False
 
     def plain(self) -> dict[str, Any]:
         return {
@@ -544,6 +549,7 @@ class Stands:
             "ends": self.ends.isoformat() if self.ends else None,
             "frozen": self.frozen,
             "waiting": self.waiting,
+            "finished": self.finished,
         }
 
     @classmethod
@@ -561,6 +567,7 @@ class Stands:
             ends=_when(data.get("ends")),
             frozen=data.get("frozen") is True,
             waiting=data.get("waiting") is True,
+            finished=data.get("finished") is True,
         )
 
 

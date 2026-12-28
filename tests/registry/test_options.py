@@ -260,8 +260,8 @@ def test_the_methods_in_use_are_found_by_where_theyre_picked():
     ]
     assert tools.check_options(options, "options") == []
     values = {"by": "method", "plan": {"method": "m"}, "zones": [{"id": "z", "plan": {"method": "n"}}, {"id": "y"}]}
-    assert tools.methods_chosen(options, values) == {"plan": "m", "zones.z.plan": "n"}
-    assert tools.methods_chosen(options, values | {"by": "number"}) == {"zones.z.plan": "n"}
+    assert tools.methods_chosen(options, values) == {"plan": tools.Chosen("m"), "zones.z.plan": tools.Chosen("n")}
+    assert tools.methods_chosen(options, values | {"by": "number"}) == {"zones.z.plan": tools.Chosen("n")}
 
 
 def test_required_options_without_a_value_are_listed(model):

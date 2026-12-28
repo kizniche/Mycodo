@@ -124,7 +124,7 @@ def test_a_place_is_walked_forward_and_says_the_steps_it_passed():
     assert found.what is Is.VALUE
     assert (found.index, found.step_time, found.time) == (1, 100.0, 700.0)
     assert found.ends == after(START, 900)
-    assert found.passed == (Passed("a", 0, 0, START.astimezone(UTC), after(START, 600)),)
+    assert found.passed == (Passed("a", 0, 0, START.astimezone(UTC), after(START, 600), "Up"),)
     assert (found.record.step, found.record.number, found.record.entered) == ("b", 1, after(START, 600))
 
     # Walked again from where it stands, nothing is passed twice
@@ -531,7 +531,7 @@ def test_a_step_that_waits_stands_at_its_end_until_the_user_says_next():
 
     gone_on = next_step(WAITS, waiting.record, after(START, 5000))
     assert (gone_on.index, gone_on.waiting, gone_on.time) == (1, False, 600.0)
-    assert gone_on.passed == (Passed("heat", 0, 0, START.astimezone(UTC), after(START, 5000)),)
+    assert gone_on.passed == (Passed("heat", 0, 0, START.astimezone(UTC), after(START, 5000), "Heat"),)
     assert gone_on.record.entered == after(START, 5000)
     assert gone_on.ends == after(START, 5300)
     assert value(READER, after(START, 5000), by=gone_on).value == 2.0

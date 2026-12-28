@@ -16,7 +16,7 @@ import concurrent.futures
 import contextlib
 import math
 from collections import deque
-from collections.abc import Callable, Coroutine, Mapping
+from collections.abc import Callable, Coroutine, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, TypeVar
 
@@ -427,7 +427,8 @@ class FunctionRunner(Runner):
         # start once the run has worked, as what it asks of outputs counts then.
         self.lists: Lists | None = None
         self._lists_noted: dict[str, dict[str, Any]] = {}
-        context.on_actions = self.run_actions
+        self._line_noted: list[tuple[str, Mapping[str, Any]]] = []
+        context.on_actions, context.on_actions_in_order = self.run_actions, self.run_actions_in_order
         self._watch()
 
     @property
@@ -439,29 +440,48 @@ class FunctionRunner(Runner):
     def run_actions(self, which: str, values: Mapping[str, Any]) -> bool:
         """Start one of its lists of Actions, for its module. False when it was left out because it still
         runs. Raises ModuleError when it has no such list, or can't start any now."""
-        lists = self.lists
-        if self._stopped or lists is None:
-            raise ModuleError(
-                f"{self.device.name} was stopped" if self._stopped else f"{self.device.name} has no Actions to run"
-            )
-        if self._outputs.late:
-            raise ModuleError(LATE_FOR_ACTIONS)
+        lists = self._its_lists()
         lists.check(which)
         if self._outputs.failing:
             self._lists_noted[which] = dict(values)
             return True
         return lists.run(which, values)
 
+    def run_actions_in_order(self, runs: Sequence[tuple[str, Mapping[str, Any]]]) -> None:
+        """Start lists of its Actions one after the other. Raises ModuleError as ``run_actions()``."""
+        lists = self._its_lists()
+        for which, _ in runs:
+            lists.check(which)
+        if self._outputs.failing:
+            self._line_noted += runs
+        else:
+            lists.run_in_order(runs)
+
+    def _its_lists(self) -> "Lists":
+        if self._stopped or self.lists is None:
+            raise ModuleError(
+                f"{self.device.name} was stopped" if self._stopped else f"{self.device.name} has no Actions to run"
+            )
+        if self._outputs.late:
+            raise ModuleError(LATE_FOR_ACTIONS)
+        return self.lists
+
     def _start_noted(self) -> None:
-        noted, self._lists_noted = self._lists_noted, {}
-        for which, values in noted.items():
-            if self.lists is not None and not self.lists.closed:
+        noted, line = dict(self._lists_noted), list(self._line_noted)
+        self._forget_noted()
+        if self.lists is not None and not self.lists.closed:
+            for which, values in noted.items():
                 self.lists.run(which, values)
+            self.lists.run_in_order(line)
+
+    def _forget_noted(self) -> None:
+        self._lists_noted.clear()
+        self._line_noted.clear()
 
     def _gave_up(self) -> None:
         """It failed: its requests end, and what its Actions are in the middle of."""
         self._outputs.leave(failed=True)
-        self._lists_noted.clear()
+        self._forget_noted()
         if self.lists is not None:
             self.lists.stop_runs()
 
@@ -584,6 +604,8 @@ class FunctionRunner(Runner):
             # With the options they're picked in: a run doesn't have the ones of the other
             self._context.methods.use(self._new_methods)
             self._new_methods = None
+        else:
+            self._context.methods.renamed()
         if device.period != self.device.period:
             # From now on, not from when it would have been run next
             self._due = asyncio.get_running_loop().time()
@@ -653,7 +675,7 @@ class FunctionRunner(Runner):
         :param ended: it was deactivated or deleted, so its requests end, and what it was in the middle of
         """
         self._outputs.closed = f"{self.device.name} was stopped: it can't switch anything any more"
-        self._lists_noted.clear()
+        self._forget_noted()
         if self.lists is not None:
             self.lists.close(f"{self.device.name} was stopped: its Actions aren't run any more")
         if ended:
@@ -667,7 +689,7 @@ class FunctionRunner(Runner):
     async def _in_its_turn(self, name: str, values: Mapping[str, Any]) -> Any:
         self._outputs.late = ""
         self._outputs.forget()
-        self._lists_noted.clear()
+        self._forget_noted()
         try:
             said = await super()._in_its_turn(name, values)
             await self._outputs.count()
@@ -773,7 +795,7 @@ class FunctionRunner(Runner):
         context.methods.begin_run()
         context.waits = self._outputs.late = ""
         self._outputs.forget()
-        self._lists_noted.clear()
+        self._forget_noted()
 
         self._in_a_run = True
         try:

@@ -145,6 +145,10 @@ async def test_a_users_action_runs_in_a_process_of_its_own(daemon, function, act
     # The next run is in the same process
     before = process_of(opens)
     assert await daemon.run_action(opens.id) == "done for Told"
+    # Several lists, one after the other
+    await do(daemon, function, "self.run_actions_in_order(('', {'value': 1}), ('', {'value': 2}))")
+    await eventually(lambda: "Told: Tell: 2 at " in told())
+    assert told().index("Told: Tell: 1 at ") < told().index("Told: Tell: 2 at ")
     assert process_of(opens) == before
     # Deactivated, its process ends, and its Function's doesn't
     daemon.devices.update(opens.id, enabled=False)

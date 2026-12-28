@@ -17,16 +17,17 @@ catches a declaration that wouldn't load.
 import contextlib
 import logging
 import sys
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from mycodo.hardware.gpio import Edge
 from mycodo.methods import Answer as MethodAnswer
-from mycodo.methods import Is
+from mycodo.methods import Is, Passed
 from mycodo.module import tracking
 from mycodo.module.base import Answer, Module, ModuleError, Reading
 from mycodo.module.hardware import Bytes, PinError, PinInUse, PwmNotSetUp
+from mycodo.module.program import Run
 from mycodo.units import Units
 
 
@@ -347,6 +348,9 @@ class FakeContext:
         self.latest_values = dict(latest or {})
         self.history_values = dict(history or {})
         self.method_values = dict(methods or {})
+        # What was done with a program, in order, and the steps it passed that weren't asked for yet
+        self.program_asked: list[tuple[str, dict[str, Any]]] = []
+        self.program_passed: list[Passed] = []
         # What the module recorded with store(), slept for, and passed to its Actions
         self.stored: list[tuple[dict[int, float], datetime | None]] = []
         self.slept: list[float] = []
@@ -377,6 +381,20 @@ class FakeContext:
         """As in Mycodo, from the options, ``method_values`` and ``latest_values``. Nothing is converted: the
         values given for a test are in the unit of the measurement that's controlled."""
         return tracking.read(self, name)
+
+    def program(self, option: Any) -> Run:
+        """What ``method_values`` has for it, whatever is done with it: that's noted in ``program_asked``. The
+        steps in ``program_passed`` are given once."""
+
+        def ask(do: str, given: Mapping[str, Any]) -> Mapping[str, Any]:
+            if do == "passed":
+                passed, self.program_passed = self.program_passed, []
+                return {"passed": [one.plain() for one in passed]}
+            if do != "answer":
+                self.program_asked.append((do, dict(given)))
+            return {"answer": self.method(option).plain()}
+
+        return Run(ask)
 
     def run_again(self, when: float | datetime) -> None:
         self.again = when
@@ -410,6 +428,10 @@ class FakeContext:
         self.actions_run.append(dict(values))
         self.lists_run.append(which)
         return self.actions_start
+
+    def run_actions_in_order(self, lists: Sequence[tuple[str, Mapping[str, Any]]]) -> None:
+        for which, values in lists:
+            self.run_actions(which, values)
 
     def problem(self, message: str) -> None:
         """What the module said is wrong, the newest last: "" when it was right again."""

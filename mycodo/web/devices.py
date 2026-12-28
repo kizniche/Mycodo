@@ -251,12 +251,15 @@ class CommandView:
 
 def chooses_devices(module: LoadedModule | None) -> bool:
     """Whether a module's options choose a device to activate or to run a command of: saving them is a
-    way to run that device, and needs the permission that running it does."""
+    way to run that device, and needs the permission that running it does. One that's only read isn't one."""
     if module is None:
         return False
 
     def has(options: Sequence[Mapping[str, Any]]) -> bool:
-        return any(option["type"] == "device" or has(option.get("options", ())) for option in options)
+        return any(
+            (option["type"] == "device" and not option.get("reads")) or has(option.get("options", ()))
+            for option in options
+        )
 
     return has(module.options)
 

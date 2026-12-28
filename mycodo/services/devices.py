@@ -11,7 +11,7 @@ import math
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import datetime, time
 from enum import Enum
 from pathlib import Path
 from typing import Any, Final, Protocol, TypeVar
@@ -20,6 +20,7 @@ from pydantic import BaseModel
 from sqlalchemy import Select, delete, func, or_, select, update
 from sqlalchemy.orm import Session, object_session, selectinload
 
+from mycodo import methods
 from mycodo.db import (
     Channel,
     Database,
@@ -44,6 +45,7 @@ from mycodo.registry import options as option_tools
 from mycodo.registry.check import PERIOD_MAX
 from mycodo.registry.commands import commands as declared_commands
 from mycodo.units import UnitError, Units
+from mycodo.zone import system_zone
 
 
 class ServiceError(Exception):
@@ -320,6 +322,8 @@ RUN_KEY: Final = "run:"
 # And in that, the place it has in each method it follows, by the option. The daemon's own: its module
 # doesn't see it.
 METHOD_KEY: Final = f"{RUN_KEY}method:"
+# Under this, whether a device that records what a method gives was ever active with one
+RECORDED_KEY: Final = "recorded:method"
 # What a Function or an Input does when its Actions are asked for while they still run: leave it, or end
 # the run and begin again from the first one
 # The command every Input has
@@ -717,6 +721,9 @@ class DeviceService:
                 missing = option_tools.missing_required(module.options, device.options)
                 if missing:
                     raise Incomplete(missing)
+            records = device.enabled and module is not None and _measures_methods(module)
+            if records and session.get(DeviceState, (device.id, RECORDED_KEY)) is None:
+                session.add(DeviceState(device_id=device.id, key=RECORDED_KEY, value=True))
             session.flush()
             return self._info(device, secrets=False)
 
@@ -1514,6 +1521,8 @@ class DeviceService:
         if module.cls is None and "validate" in module.methods and key != checked:
             # Only now: a user's code isn't run for what can't be saved anyway
             raise _ToCheck(module, validated, key)
+        self._goes_on(session, device, module, before, stored)
+        self._measures_a_method(session, device, module, stored)
         device.options = stored
         self._listed_measurements(session, device, module, stored)
         for reference in found:
@@ -1533,6 +1542,73 @@ class DeviceService:
                 device.references.append(rows[option])
             for target in ("device", "channel", "measurement", "method"):
                 setattr(rows[option], f"to_{target}_id", reference.id if target == reference.target else None)
+
+    def _goes_on(
+        self,
+        session: Session,
+        device: Device,
+        module: LoadedModule,
+        before: Mapping[str, Any],
+        stored: Mapping[str, Any],
+    ) -> None:
+        """Another program picked for a device that goes on with it at the place of the one before
+        (``keeps_place``): refused when it can't, with why."""
+        now = option_tools.methods_chosen(module.options, stored)
+        for option, was in option_tools.methods_chosen(module.options, before).items():
+            to = now.get(option)
+            if to is None or to.method == was.method or not to.keeps_place:
+                continue
+            state = session.get(DeviceState, (device.id, METHOD_KEY + option))
+            record = state.value.get("record") if state is not None and isinstance(state.value, dict) else None
+            old, new = session.get(Method, was.method), session.get(Method, to.method)
+            if not isinstance(record, Mapping) or old is None or new is None:
+                # It hasn't started, and begins with this one
+                continue
+            begins = was.day_begins or (time() if state is not None and state.value.get("starts") else None)
+            try:
+                had, gets = _method(old), _method(new)
+                if isinstance(had, methods.Program) and isinstance(gets, methods.Program):
+                    at = datetime.now(system_zone())
+                    methods.carried(had, methods.Record.from_plain(record), gets, at, begins)
+            except methods.MethodError as error:
+                raise InvalidOptions(
+                    {option: f"{error}. To begin with that one from its start, deactivate this first"}
+                ) from None
+            except ServiceError:
+                # One of the two can't be used as it's stored: the device says so itself
+                continue
+
+    def _measures_a_method(
+        self, session: Session, device: Device, module: LoadedModule, stored: Mapping[str, Any]
+    ) -> None:
+        """A measurement of what a method gives (``values_of``) is of the kind and in the unit of the method
+        that's picked. Once the device was active with one, its values are recorded: another kind would mix
+        with them."""
+        chosen = option_tools.methods_chosen(module.options, stored)
+        for declared in module.declaration.get("measurements", ()):
+            picked = chosen.get(declared.get("values_of", ""))
+            method = session.get(Method, picked.method) if picked is not None else None
+            if method is None:
+                continue
+            units, kind = self._registry.units, str(method.options.get("kind") or "")
+            unit = units.values_in(kind) if kind else declared["unit"]
+            if method.options.get("on_off"):
+                kind, unit = STATE_MEASUREMENTS["on_off"]
+            kind = kind or declared["kind"]
+            for measurement in device.measurements:
+                if measurement.channel is None or measurement.channel.number != declared["channel"]:
+                    continue
+                if measurement.kind == kind:
+                    continue
+                if session.get(DeviceState, (device.id, RECORDED_KEY)) is not None:
+                    was, now = (units.kind(one).name.lower() for one in (measurement.kind, kind))
+                    raise InvalidOptions(
+                        {
+                            declared["values_of"]: f"{device.name} has recorded values of the kind {was}. Add another "
+                            f"{module.name} for a method of the kind {now}"
+                        }
+                    )
+                measurement.kind, measurement.source_unit, measurement.display_unit = kind, unit, None
 
     def _listed_measurements(
         self, session: Session, device: Device, module: LoadedModule, stored: Mapping[str, Any]
@@ -1907,6 +1983,17 @@ class DeviceService:
 def check_failed(said: str) -> InvalidOptions:
     """A mistake in a module's own check of its options: what whoever saves them is told."""
     return InvalidOptions({"options": f"The module's check of the options failed: {said}"})
+
+
+def _method(row: Method) -> methods.Method:
+    """What's stored as a method, as it's worked with. Raises ServiceError for what isn't stored as one is."""
+    from mycodo.services.methods import build
+
+    return build(row.type, row.id, row.name, row.options, [(step.id, step.options) for step in row.steps])
+
+
+def _measures_methods(module: LoadedModule) -> bool:
+    return any("values_of" in declared for declared in module.declaration.get("measurements", ()))
 
 
 def _declared(module: LoadedModule, saved: Mapping[str, Any]) -> dict[str, Any]:

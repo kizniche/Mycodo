@@ -21,6 +21,7 @@ from mycodo.measurements import Point
 from mycodo.methods import Is
 from mycodo.module import ModuleError
 from mycodo.registry import InvalidOptions
+from mycodo.registry.options import Chosen
 from mycodo.services import MethodService
 from mycodo.services.devices import METHOD_KEY
 
@@ -573,7 +574,7 @@ def test_many_ask_at_the_same_time(database, devices, follows, service, mash):
     methods.now = lambda *_: time.now
     state = SavedState(database, device.id)
     its = DeviceMethods(methods, state, part.logger, lambda: None)
-    its.use(methods.pick({device.id: {"method": mash.id}})[device.id])
+    its.use(methods.pick({device.id: {"method": Chosen(mash.id)}})[device.id])
     time.on(minutes=90)
     found, wrong = [], []
 
@@ -863,7 +864,7 @@ def test_one_that_was_closed_saves_no_place(database, devices, follows, service,
     methods, time = Methods(database, service), Time()
     methods.now = lambda *_: time.now
     its = DeviceMethods(methods, SavedState(database, device.id), part.logger, lambda: None)
-    its.use(methods.pick({device.id: {"method": mash.id}})[device.id])
+    its.use(methods.pick({device.id: {"method": Chosen(mash.id)}})[device.id])
     its.answer("method")
     its.close()
     kept = saved(database, device)

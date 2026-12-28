@@ -2,7 +2,7 @@
 
 import math
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from typing import Any
 
 from mycodo.isolation.libraries import LibraryError, needs_of
@@ -182,7 +182,13 @@ def check_declaration(declaration: Any, units: Units) -> list[Problem]:
             named = [one for one in listed if isinstance(one, Mapping) and one.get("id") == declaration["clock"]]
             if not named or named[0].get("type") != "boolean":
                 problem("clock", "clock names a boolean option of the module: whether to wait until the clock is right")
-        problems += _check_measurements(declaration.get("measurements", []), units)
+        listed = declaration.get("options", [])
+        methods = [
+            one.get("id")
+            for one in (listed if isinstance(listed, list) else [])
+            if isinstance(one, Mapping) and one.get("type") == "method"
+        ]
+        problems += _check_measurements(declaration.get("measurements", []), units, methods=methods)
     else:
         applies_to = declaration.get("applies_to")
         if not _texts(applies_to) or not applies_to or not set(applies_to) <= ACTION_PARENTS:
@@ -372,7 +378,11 @@ def _check_listed(listed: Any, options: Any) -> list[Problem]:
 
 
 def _check_measurements(
-    measurements: Any, units: Units, required: bool = False, channels: set[int] | None = None
+    measurements: Any,
+    units: Units,
+    required: bool = False,
+    channels: set[int] | None = None,
+    methods: Collection[Any] = (),
 ) -> list[Problem]:
     if not isinstance(measurements, list) or (required and not measurements):
         example = "[{'channel': 0, 'kind': 'temperature', 'unit': 'celsius'}]"
@@ -413,7 +423,9 @@ def _check_measurements(
                         f"{', '.join(dimension.units)}",
                     )  # fmt: skip
                 )
-        if set(measurement) - {"channel", "kind", "unit", "name", "enabled", "on_change", "range"}:
+        if "values_of" in measurement and measurement["values_of"] not in methods:
+            problems.append(Problem(where, "values_of names an option of type method of the module"))
+        if set(measurement) - {"channel", "kind", "unit", "name", "enabled", "on_change", "range", "values_of"}:
             problems.append(
                 Problem(
                     where, "A measurement has a channel, a kind, a unit, and optionally name, enabled, on_change, range"

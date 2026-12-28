@@ -35,7 +35,7 @@ from mycodo.daemon.devicelog import DEVICE_LOGGER, DeviceLog, Line
 from mycodo.daemon.files import NotDone, UserFiles
 from mycodo.daemon.functions import CARRY_ON_FOR, ActionOutputs, FunctionOutputs, FunctionRunner
 from mycodo.daemon.libraries import TYPED, Libraries, NoLibraries
-from mycodo.daemon.methods import CLOCK_JUMP, Methods, Picked, Seen
+from mycodo.daemon.methods import CLOCK_JUMP, Methods, Picked, RunAsKept, Seen
 from mycodo.daemon.outputs import (
     OFF,
     ON,
@@ -55,10 +55,11 @@ from mycodo.hardware.i2c import Answers, Buses, ask
 from mycodo.isolation.service import SOCKET, Modules, ServiceError
 from mycodo.measurements import InfluxDBStore, MeasurementStore, MeasurementWriter, Point
 from mycodo.module import ModuleError
+from mycodo.module.program import PROGRAM, RUN_MODULE, WAIT_FOR_CLOCK
 from mycodo.registry import InvalidOptions, LoadedModule, Registry, UnknownModule
 from mycodo.registry import options as option_tools
 from mycodo.services import DeviceInfo, DeviceService, MethodService, NotFound
-from mycodo.services.devices import RUN_KEY, STATE_MEASUREMENTS, CantCheck, action_lists, check_failed
+from mycodo.services.devices import METHOD_KEY, RUN_KEY, STATE_MEASUREMENTS, CantCheck, action_lists, check_failed
 from mycodo.services.devices import ServiceError as NotChanged
 from mycodo.units import UnitError
 from mycodo.units.database import load_units
@@ -216,6 +217,7 @@ class Daemon:
         self.clock = clock if clock is not None else Clock()
         # The methods that devices follow, and what time it is for them
         self.methods = Methods(database, MethodService(database, registry))
+        self.methods.on_run = self._run_changed
         # The methods as they were at the last check for changes that the daemon wasn't told of
         self._methods_stamp = ""
         self.sharing = Sharing(self._running_channel, self._publish_channel, lambda: self.clock.right)
@@ -560,6 +562,8 @@ class Daemon:
         try:
             return await self._reload(device_id)
         finally:
+            if device_id in self.methods.runs:
+                await self._look_at_runs((device_id,))
             # Also when that failed: for a parent that's deactivated nothing else stops its Actions
             if self._may_have_actions(device_id):
                 await self._take_up_actions(device_id)
@@ -574,8 +578,9 @@ class Daemon:
     async def _take_up_methods(self) -> None:
         """Give each running device its methods as they are in the database. Nothing happens to one that has
         them so already."""
+        await self._look_at_runs(self.methods.runs)
         wanted = {
-            device_id: {option: one.id for option, one in picked.items()}
+            device_id: {option: one.chosen for option, one in picked.items()}
             for device_id, runner in self._runners.items()
             if (picked := runner.picked)
         }
@@ -585,11 +590,13 @@ class Daemon:
         for device_id, picked in found.items():
             runner = self._runners.get(device_id)
             # Not one whose options were changed meanwhile: it was given its methods with them
-            if runner is not None and wanted[device_id] == {option: one.id for option, one in runner.picked.items()}:
+            if runner is not None and wanted[device_id] == {
+                option: one.chosen for option, one in runner.picked.items()
+            }:
                 runner.take_up_methods(picked)
 
     async def _with_methods(
-        self, device: DeviceInfo, module: LoadedModule, read: Callable[[], T]
+        self, device: DeviceInfo, module: LoadedModule, read: Callable[[dict[str, Picked]], T]
     ) -> tuple[dict[str, Picked], T]:
         """The methods picked in a device's options, and something else that's read after them. Read again when
         a method was changed or the clock was set in the meantime: whoever was told of that didn't have this
@@ -598,9 +605,60 @@ class Daemon:
         while True:
             before = self.methods.changes
             picked = await self._in_database(self.methods.pick, wanted) if wanted[device.id] else {device.id: {}}
-            found = await self._in_database(read)
+            by = {chosen.by for chosen in wanted[device.id].values() if chosen.by}
+            await self._look_at_runs(by - set(self.methods.runs))
+            found = await self._in_database(read, picked[device.id])
             if before == self.methods.changes:
                 return picked[device.id], found
+
+    def _state_of(self, device_id: str, picked: Mapping[str, Picked]) -> tuple[SavedState, dict[str, Picked]]:
+        """What's saved of a device that's started, and the programs it had where another was picked meanwhile
+        that goes on at the place of the one before."""
+        state, before = SavedState(self.database, device_id, self._database_thread), {}
+        for option, one in picked.items():
+            kept = state.get(METHOD_KEY + option)
+            if one.chosen.keeps_place and isinstance(kept, dict) and kept.get("method") != one.id:
+                before[option] = dataclasses.replace(one.chosen, method=str(kept.get("method")))
+        return state, self.methods.pick({"": before})[""] if before else {}
+
+    # The runs of programs that Functions read by
+
+    def _run_changed(self, run_id: str) -> None:
+        """A run was changed: what reads by it is run at once. Called from any thread."""
+        if self._loop is not None:
+            with contextlib.suppress(RuntimeError):
+                self._loop.call_soon_threadsafe(self._run_readers, run_id)
+
+    def _run_readers(self, run_id: str) -> None:
+        for runner in self._functions():
+            if any(one.chosen.by == run_id for one in runner.picked.values()):
+                runner.look_again()
+
+    async def _look_at_runs(self, run_ids: Iterable[str]) -> None:
+        """Take up runs that aren't running as they're saved: one is read by also then. A running one says
+        itself how it is."""
+        for run_id in [run_id for run_id in run_ids if run_id not in self._runners]:
+            before = self.methods.runs.get(run_id)
+            found = await self._in_database(self._saved_run, run_id)
+            if run_id in self._runners or found == before:
+                continue
+            if found is None:
+                self.methods.runs.pop(run_id, None)
+            else:
+                self.methods.runs[run_id] = found
+            self._run_readers(run_id)
+
+    def _saved_run(self, run_id: str) -> RunAsKept | None:
+        try:
+            device = self.devices.get(run_id)
+        except NotFound:
+            return None
+        module = self.registry.find(device.kind, device.module)
+        if module is None or module.id != RUN_MODULE:
+            return None
+        chosen = option_tools.methods_chosen(module.options, device.options).get(PROGRAM)
+        waits = device.options.get(WAIT_FOR_CLOCK) is not False
+        return self.methods.saved_run(run_id, device.name, chosen, waits)
 
     async def reload_actions(self, device_id: str) -> None:
         """Take up the Actions of a Function or an Input as they are now: called after one was added, deleted
@@ -931,7 +989,7 @@ class Daemon:
                 if changed is not None and changed.enabled and runner.same_work(changed):
                     # Its name, when it runs, and options such as a setpoint are taken up as it runs
                     module = self.registry.get(changed.kind, changed.module)
-                    picked, _ = await self._with_methods(changed, module, lambda: None)
+                    picked, _ = await self._with_methods(changed, module, lambda picked: None)
                     runner.refresh(changed, picked)
                     self._changed_at[device_id] = changed.updated_at
                     return runner.status
@@ -1534,8 +1592,8 @@ class Daemon:
             self._cant_run(device, f"Devices of kind {device.kind} aren't run by this version of Mycodo yet")
             return
         try:
-            picked, state = await self._with_methods(
-                device, module, lambda: SavedState(self.database, device.id, self._database_thread)
+            picked, (state, last) = await self._with_methods(
+                device, module, lambda picked: self._state_of(device.id, picked)
             )
             context = DeviceContext(
                 device,
@@ -1559,7 +1617,7 @@ class Daemon:
                 methods=self.methods,
                 stored_in=self._stored_in.get,
             )
-            context.methods.use(picked)
+            context.methods.use(picked, last)
         except Exception as error:
             self._cant_run(device, reason(error))
             return
@@ -1957,6 +2015,7 @@ class Daemon:
             await self._in_database(self.methods.move_saved, seconds, was_right, right, frozenset(self._runners))
         except Exception:
             logger.exception("The places in methods that were saved couldn't be moved with the clock")
+        await self._look_at_runs(self.methods.runs)
         self.sharing.clock_was_set()
         for runner in self._functions():
             runner.clock_was_set()
