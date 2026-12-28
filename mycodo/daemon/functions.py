@@ -217,7 +217,7 @@ class FunctionOutputs:
             return Answer("waiting", FAILED_TEXT)
         if not shared:
             return await self._give(channel_id, state, amount, duration)
-        self._ask(channel_id, state, amount, duration, lapses)
+        self._ask(channel_id, state, amount, duration, lapses, going_on)
         number = self._last[channel_id]
         answer = await self._answer(channel_id)
         if not self.closed and (other := self._sharing.replaced(channel_id, self._id, self.name, number)):
@@ -242,6 +242,7 @@ class FunctionOutputs:
         amount: float | None,
         duration: float | None,
         lapses: float | None = None,
+        going_on: bool = False,
     ) -> None:
         kind, label = self._shared(channel_id)
         on, wanted = _wanted(kind, label, state, amount)
@@ -250,7 +251,7 @@ class FunctionOutputs:
         before = self._sharing.asked(channel_id, self._id)
         action = self._of is not None
         self._last[channel_id] = self._sharing.ask(
-            channel_id, self._id, self.name, on, wanted, duration, action=action, lapses=lapses
+            channel_id, self._id, self.name, on, wanted, duration, action=action, lapses=lapses, going_on=going_on
         )
         self.asked.add(channel_id)
         if on != before and (on or before is not None):

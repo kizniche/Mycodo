@@ -53,6 +53,9 @@ MODULE: ActionModule = {
 class Ramp(Action):
     def run(self, values: Mapping[str, Any]) -> str:
         options = self.options
+        if who := self.outputs.about(options.channel).override:
+            # Asking would only take the place of what others asked for, which counts again after the override
+            return f"Not begun: {who} set a manual override"
         at = self.outputs.state(options.channel)
         begin = float(at) if isinstance(at, int | float) and not isinstance(at, bool) else 0.0
         steps = max(1, min(STEPS_MOST, round(options.over / STEP)))

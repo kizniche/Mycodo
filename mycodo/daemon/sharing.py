@@ -357,6 +357,7 @@ class Sharing:
         holds: bool = False,
         action: bool = False,
         lapses: float | None = None,
+        going_on: bool = False,
     ) -> int:
         """Make a Function's request for a channel, or change it, and return its number. See ``Demand.ask()``."""
         share = self._share(channel_id)
@@ -365,7 +366,7 @@ class Sharing:
         if share.type == "pwm" and on and amount is None:
             amount = self.last_amount(channel_id)
         want = Want(on, amount if share.type == "pwm" and on else None)
-        number = share.demand.ask(function, name, want, _now(), lasts, holds, action, lapses)
+        number = share.demand.ask(function, name, want, _now(), lasts, holds, action, lapses, going_on)
         self._look_at(share)
         return number
 

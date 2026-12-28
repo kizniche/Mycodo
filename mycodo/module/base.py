@@ -128,8 +128,9 @@ class Outputs(Protocol):
 
         :param going_on: ask only while what this last asked of the channel still counts. Otherwise nothing is
             asked, and the answer is "taken_over" with why: a user set a manual override or switched it, another
-            Function's Action or another Action of this Function asked for something else, or its time is over.
-            So it doesn't go on against them.
+            Action of this Function asked for something else, or its time is over. So it doesn't go on against
+            them. Another Function's Action only takes its place where both ask without a duration: the last one
+            counts then.
         :param lapses: without a duration, the seconds after which it ends all the same unless it's asked again.
             It counts as asked for without an end, so another Action that asks so takes its place, and nothing
             is left on when the one that asks in steps ends in the middle.

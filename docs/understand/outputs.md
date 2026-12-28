@@ -10,6 +10,7 @@ A Function doesn't switch an output. It *asks* for it: "on", "at 40 %", "on for 
 | --- | --- |
 | Several want something on or off | It's on while any of them asks for on. |
 | Several want a duty cycle | It gets the highest one. |
+| Several Actions want something "until something switches it" | The last one counts, also when it says "off". |
 | Nobody asks, and a Function that holds or follows something is in charge of it | It's off. |
 | Nobody asks, and nobody is in charge | Its **Default state**. |
 

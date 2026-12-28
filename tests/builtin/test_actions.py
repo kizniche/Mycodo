@@ -9,7 +9,7 @@ import pytest
 from mycodo.builtin.actions import activate, command, log, output, ramp, wait
 from mycodo.builtin.functions import run_actions
 from mycodo.daemon.actions import TAKES_MORE, limit_of
-from mycodo.module import Answer, ModuleError
+from mycodo.module import About, Answer, ModuleError
 from mycodo.module.testing import FakeContext, create
 from mycodo.registry import InvalidOptions, Registry
 from mycodo.registry.options import missing_required
@@ -130,6 +130,14 @@ def test_a_ramp_ends_at_its_value_for_the_chosen_time_and_starts_at_zero_from_of
     assert sets == [(0.0, 17.0), (50.0, 17.0), (100.0, 3600.0)]
     assert None not in {call[4] for call in context.outputs.calls}
     assert said == "From 0 to 100 % in 2 s, for 3600 s"
+
+
+def test_a_ramp_isnt_begun_under_a_manual_override():
+    # It would only end what others asked for, and nothing would come of it
+    context = FakeContext()
+    context.outputs.channels[ID] = About("pwm", override="kyle")
+    said, sets, _ = ramped({"to": 80, "over": 4}, context)
+    assert sets == [] and said == "Not begun: kyle set a manual override"
 
 
 def test_a_ramp_from_what_isnt_known_asks_for_nothing_before_its_first_step(monkeypatch):

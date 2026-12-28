@@ -102,6 +102,13 @@ async def test_a_ramp_goes_up_in_steps_and_ends_at_a_manual_override(
     await asyncio.sleep(0.3)
     assert state_of(daemon, tank, 2).amount == 80.0
 
+    # Under a manual override it isn't begun, and what was asked for before counts again afterwards
+    await daemon.override(dimmer.id, amount=30, duration=60, by="kyle")
+    assert await daemon.run_actions(lights.id)
+    await eventually(lambda: "Lights: Sunrise: Not begun: kyle set a manual override" in told())
+    await daemon.give_back(dimmer.id)
+    await eventually(lambda: state_of(daemon, tank, 2).amount == 80.0)
+
     # From what it's at now, down, and a user takes the channel over in the middle
     devices.update(
         daemon._lists[lights.id]._steps[""][0].id,
