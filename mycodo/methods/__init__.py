@@ -1,0 +1,45 @@
+"""Methods: a value that changes over time, for a setpoint or an output to follow.
+
+A method is a schedule or a program. A schedule is points that repeat by the clock, over a day, a week,
+a month, a year or any length, and what it gives follows from the time alone. A program is steps that
+run once it's started.
+
+This package works the values out and nothing else: it has no database and no clock of its own. A
+method comes in as plain data and a time with its zone, and an answer goes out.
+"""
+
+from mycodo.methods.schedule import check, curve, value
+from mycodo.methods.types import (
+    LAST_DAY,
+    MOST_POINTS,
+    Answer,
+    Bezier,
+    Cycle,
+    End,
+    Is,
+    MethodError,
+    Point,
+    Schedule,
+    Sine,
+    Then,
+    Value,
+)
+
+__all__ = [
+    "LAST_DAY",
+    "MOST_POINTS",
+    "Answer",
+    "Bezier",
+    "Cycle",
+    "End",
+    "Is",
+    "MethodError",
+    "Point",
+    "Schedule",
+    "Sine",
+    "Then",
+    "Value",
+    "check",
+    "curve",
+    "value",
+]
