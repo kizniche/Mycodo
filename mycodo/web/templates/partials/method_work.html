@@ -1,0 +1,116 @@
+{# A method's drawing and the table of its points or steps, which is drawn again as it's changed #}
+{% set steps = method.type == "program" %}
+{% set on_off = method.settings.on_off %}
+{% set cycle = method.settings.cycle %}
+{% set here = "/methods/" ~ method.id ~ "/rows" %}
+{% macro choices(name, listed, chosen, label) %}<select name="{{ name }}" aria-label="{{ label }}">{% for value, text in listed %}<option value="{{ value }}"{% if value|string == chosen %} selected{% endif %}>{{ text }}</option>{% endfor %}</select>{% endmacro %}
+{% macro act(do, text, label) %}<button type="submit" name="do" value="{{ do }}" id="do-{{ do|replace('.', '-') }}" formnovalidate hx-post="{{ here }}" hx-vals='{"do": "{{ do }}"}' title="{{ label }}" aria-label="{{ label }}">{{ text }}</button>{% endmacro %}
+{% macro schedule_choice(at, row) %}
+<span class="if-follow"><select name="{{ at }}schedule" aria-label="{{ _('Schedule') }}">
+  <option value="">{{ _("Choose a schedule") }}</option>
+  {% for one in schedules %}<option value="{{ one.id }}"{% if one.id == row.schedule %} selected{% endif %}>{{ one.name }}</option>{% endfor %}
+</select></span>
+{% endmacro %}
+<section class="card" id="drawing">{% include "partials/method_drawing.html" %}</section>
+{% if method.settings.shape and not page.rows %}
+<p class="card muted">{{ _("It follows a curve in place of points. The curve is set below.") }}</p>
+<form id="rows-form" method="post" action="{{ here }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="mark" value="{{ mark }}"></form>
+{% else %}
+<form class="card flush rows" id="rows-form" method="post" action="{{ here }}" hx-target:inherited="#work" hx-swap:inherited="innerHTML" hx-include:inherited="#rows-form">
+  {# Enter in a field sends a form with its first button: that has to be Save, and not a row's #}
+  <button type="submit" class="unseen" tabindex="-1" aria-hidden="true">{{ _("Save") }}</button>
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="mark" value="{{ mark }}">
+  <h2 class="padded">{{ _("Steps") if steps else _("Points") }}</h2>
+  <fieldset{% if not may_edit %} disabled{% endif %}>
+  <div class="table-frame" hx-post="{{ here }}" hx-trigger="change" hx-target="#drawing" hx-vals='{"do": "draw"}'>
+  <table class="list points">
+    <thead><tr>
+      <th></th>
+      {% if steps %}<th>{{ _("Name") }}</th><th>{{ _("Lasts") }}</th><th>{{ _("The value, and then") }}</th>
+      {% else %}
+      {% if cycle == "once" %}<th>{{ _("Date and time") }}</th>{% elif cycle == "every" %}<th>{{ _("After it begins") }}</th>
+      {% else %}{% if cycle in ("week", "month", "year") %}<th>{{ _("Day") }}</th>{% endif %}<th>{{ _("Time") }}</th>{% endif %}
+      <th>{{ _("The value") }}</th>{% if not on_off %}<th></th>{% endif %}
+      {% endif %}
+      {% if may_edit %}<th></th>{% endif %}
+    </tr></thead>
+    <tbody>
+      {% for row in page.rows %}
+      {% set at = "row." ~ loop.index0 ~ "." %}
+      {% set i = loop.index0 %}
+      <tr{% if page.wrong_row == loop.index %} class="wrong"{% endif %}>
+        <td class="muted">{{ loop.index }}<input type="hidden" name="{{ at }}id" value="{{ row.id }}">{% if row.like %}<input type="hidden" name="{{ at }}like" value="{{ row.like }}">{% endif %}</td>
+        {% if steps %}
+        <td><input name="{{ at }}name" value="{{ row.name }}" maxlength="100" aria-label="{{ _('Name') }}" autocomplete="off"></td>
+        <td>
+          <span class="with-unit"><input class="short" name="{{ at }}length" value="{{ row.length }}" inputmode="decimal" aria-label="{{ _('Lasts') }}" autocomplete="off">
+          {{ choices(at ~ "length_unit", [("seconds", _("seconds")), ("minutes", _("minutes")), ("hours", _("hours")), ("days", _("days"))], row.length_unit, _("Unit")) }}</span>
+          {% if page.spans[i] %}<div class="small muted">{{ page.spans[i] }}</div>{% endif %}
+        </td>
+        {% elif cycle == "once" %}
+        <td><input type="datetime-local" step="1" name="{{ at }}at" value="{{ row.at }}" aria-label="{{ _('Date and time') }}"></td>
+        {% elif cycle == "every" %}
+        <td><span class="with-unit"><input class="short" name="{{ at }}after" value="{{ row.after }}" inputmode="decimal" aria-label="{{ _('After it begins') }}" autocomplete="off">
+          {{ choices(at ~ "after_unit", [("seconds", _("seconds")), ("minutes", _("minutes")), ("hours", _("hours")), ("days", _("days"))], row.after_unit, _("Unit")) }}</span></td>
+        {% else %}
+        {% if cycle == "week" %}<td>{{ choices(at ~ "weekday", weekdays, row.weekday, _("Day")) }}</td>
+        {% elif cycle == "month" %}<td><select name="{{ at }}day" aria-label="{{ _('Day') }}">{% for number in range(1, 32) %}<option value="{{ number }}"{% if number|string == row.day %} selected{% endif %}>{{ number }}</option>{% endfor %}<option value="0"{% if row.day == "0" %} selected{% endif %}>{{ _("the last") }}</option></select></td>
+        {% elif cycle == "year" %}<td><span class="with-unit"><select name="{{ at }}day" aria-label="{{ _('Day') }}">{% for number in range(1, 32) %}<option value="{{ number }}"{% if number|string == row.day %} selected{% endif %}>{{ number }}</option>{% endfor %}</select>{{ choices(at ~ "month", months, row.month, _("Month")) }}</span></td>{% endif %}
+        <td><input type="time" step="1" name="{{ at }}time" value="{{ row.time }}" aria-label="{{ _('Time') }}"></td>
+        {% endif %}
+        {% set value %}<span class="with-unit if-value"><input class="short" name="{{ at }}value" value="{{ row.value }}" inputmode="decimal" aria-label="{{ _('Value') }}" autocomplete="off">{% if shown.symbol %} <span class="muted">{{ shown.symbol }}</span>{% endif %}</span>{% endset %}
+        {% set does = [("on", _("On")), ("off", _("Off"))] if on_off else [("stay", _("Stays at")), ("line", _("Goes in a line from"))] %}
+        {% if steps %}
+        <td><div class="step-value">
+          {{ choices(at ~ "does", does + [("nothing", _("Nothing in this step")), ("follow", _("Follows a schedule"))], row.does, _("What it does")) }}
+          {% if not on_off %}{{ value }}{% endif %}
+          {{ schedule_choice(at, row) }}
+          {{ choices(at ~ "ends", [("time", _("then the next step")), ("user", _("then it waits for you"))], row.ends, _("Then")) }}
+        </div></td>
+        {% else %}
+        <td>{{ choices(at ~ "does", does + [("nothing", _("Nothing from here"))], row.does, _("What it does")) }}</td>
+        {% if not on_off %}<td>{{ value }}</td>{% endif %}
+        {% endif %}
+        {% if may_edit %}
+        <td class="actions">
+          {% if steps %}{{ act("up." ~ i, "↑", _("Move step %(number)s up", number=loop.index)) }}{{ act("down." ~ i, "↓", _("Move step %(number)s down", number=loop.index)) }}{% endif %}
+          {{ act("add." ~ i, "+", _("Add one after %(number)s", number=loop.index)) }}
+          {{ act("remove." ~ i, "✕", _("Take away %(number)s", number=loop.index)) }}
+        </td>
+        {% endif %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% if may_edit %}
+  <div class="bar padded">
+    {{ act("add", _("Add a step") if steps else _("Add a point"), _("Add one at the end")) }}
+    {% if cycle == "week" %}
+    <details class="copy-day"><summary>{{ _("Copy a day to others") }}</summary>
+      <div class="bar">
+        {{ choices("copy_from", weekdays, "", _("The day to copy")) }} {{ _("to") }}
+        {% for number, name in weekdays %}<label class="check"><input type="checkbox" name="copy_to" value="{{ number }}"> {{ name }}</label>{% endfor %}
+        {{ act("copy", _("Copy"), _("Copy the day to those")) }}
+      </div>
+      <span class="help muted small">{{ _("The points those days have are replaced.") }}</span>
+    </details>
+    {% endif %}
+  </div>
+  <div class="bar padded">
+    <button type="submit" class="primary">{{ _("Save the steps") if steps else _("Save the points") }}</button>
+    {% if page.unsaved %}<a class="button" href="/methods/{{ method.id }}" data-drop>{{ _("Back to what's saved") }}</a>{% endif %}
+    {# Not beside the drawing: that's before the table, so Enter would draw in place of saving #}
+    <noscript><button type="submit" name="do" value="draw">{{ _("Draw it") }}</button></noscript>
+    <span class="muted small">{{ _("What uses it goes by it at once.") }}</span>
+  </div>
+  {% endif %}
+  </fieldset>
+  <p class="pad muted small">
+    {% if steps %}{{ _("A step of whole days is over when the day changes after its last one. Hours, minutes and seconds are counted exactly. A step that waits for you stands at its end until you say \"next step\".") }}
+    {% elif cycle == "every" %}{{ _("They're put in order when they're saved.") }}
+    {% else %}{{ _("Times are those of the system's clock, %(zone)s. They're put in order when they're saved.", zone=zone) }}{% if cycle == "month" %} {{ _("In a month without that day, it's the last day.") }}{% endif %}{% endif %}
+  </p>
+</form>
+{% endif %}

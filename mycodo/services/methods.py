@@ -144,6 +144,9 @@ class _Settings(_Stored):
     difference: StrictBool = False
     lowest: _Number | None = None
     highest: _Number | None = None
+    # The unit the pages show and take its values in. Empty for the one they're stored in, which is what
+    # the rest of this and the API have them in, whatever is set here.
+    unit: str = ""
     laid: list[LaidStored] = []
 
 
@@ -310,6 +313,18 @@ def _held(method: methods.Method) -> list[str]:
     return held
 
 
+def all_held(method: methods.Method, every: Mapping[str, methods.Method]) -> dict[str, methods.Method]:
+    """Every method one holds, and those hold, by ID. One that isn't there is left out."""
+    held: dict[str, methods.Method] = {}
+    look = _held(method)
+    while look:
+        one = every.get(look.pop())
+        if one is not None and one.id not in held and one.id != method.id:
+            held[one.id] = one
+            look += _held(one)
+    return held
+
+
 # What's given back
 
 
@@ -383,14 +398,44 @@ class MethodService:
             rows = self._rows(session)
             found = self._build(self._one(rows, method_id))
             every = self._every(rows)
-        held: dict[str, methods.Method] = {}
-        look = _held(found)
-        while look:
-            one = every.get(look.pop())
-            if one is not None and one.id not in held and one.id != found.id:
-                held[one.id] = one
-                look += _held(one)
-        return found, held
+        return found, all_held(found, every)
+
+    def tried(
+        self, method_id: str, rows: Sequence[Mapping[str, Any]]
+    ) -> tuple[methods.Method, dict[str, methods.Method], InvalidMethod | None]:
+        """What a method would be with these points or steps, as ``built()`` gives one, and why it couldn't
+        be used like that, or None. Nothing is saved.
+
+        :param rows: as ``set_rows()`` takes them
+        Raises InvalidMethod for what a point or a step can't be.
+        """
+        with self._database.read() as session:
+            stored = self._rows(session)
+            row = self._one(stored, method_id)
+            every = self._every(stored)
+            given = []
+            for index, one in enumerate(rows):
+                options = {key: value for key, value in one.items() if key != "id"}
+                # A step that isn't saved yet has no ID, and a step needs one
+                given.append((str(one.get("id") or f"new {index + 1}"), options))
+            found = build(row.type, row.id, row.name, row.options, given)
+        return found, all_held(found, every), self._wrong(found, {**every, found.id: found})
+
+    def units_for(self, kind: str, difference: bool = False) -> list[str]:
+        """The units that values of a kind can be shown and typed in, the one they're stored in first.
+
+        :param difference: they're differences, which only a conversion by a factor and an offset can take
+        """
+        units = self._registry.units
+        stored = units.values_in(kind)
+        found = [stored]
+        for unit in units.kind(kind).units:
+            if unit in found or not (units.convertible(stored, unit) and units.convertible(unit, stored)):
+                continue
+            if difference and not (units.conversion(stored, unit).linear and units.conversion(unit, stored).linear):
+                continue
+            found.append(unit)
+        return found
 
     def every(self) -> dict[str, methods.Method]:
         """Every method that's stored as one is, by ID."""
@@ -423,13 +468,22 @@ class MethodService:
             return self._info_after(session, row.id)
 
     def change(
-        self, method_id: str, *, name: str | None = None, settings: Mapping[str, Any] | None = None
+        self,
+        method_id: str,
+        *,
+        name: str | None = None,
+        settings: Mapping[str, Any] | None = None,
+        rows: Sequence[Mapping[str, Any]] | None = None,
     ) -> MethodInfo:
-        """Another name, other settings, or both. The settings that are given change; the rest stay."""
+        """Another name, other settings, other points or steps, or all of it, checked as it is after all.
+
+        The settings that are given change; the rest stay. ``rows`` are all of them, as for ``set_rows()``:
+        points of a day don't fit a schedule of another cycle, and neither would be a change by itself.
+        """
         with self._database.write() as session:
-            rows = self._rows(session)
-            row = self._one(rows, method_id)
-            was = self._every(rows)
+            stored = self._rows(session)
+            row = self._one(stored, method_id)
+            was = self._every(stored)
             if name is not None:
                 row.name = _name(name)
             if settings is not None:
@@ -440,8 +494,29 @@ class MethodService:
                 if uses:
                     users = ", ".join(sorted({use.owner_name for use in uses}))
                     raise NotAllowed(f"What its values are can't be changed while something uses it: {users}")
+                # One that wasn't stored as a method is had no cycle that its points were set for
+                if rows is None and row.type == SCHEDULE and row.steps and row.id in was:
+                    self._keep_points(row, before)
+            if rows is not None:
+                self._replace(row, rows)
             self._save(session, row, was, was.get(row.id))
             return self._info_after(session, row.id)
+
+    def _keep_points(self, row: db.Method, before: Mapping[str, Any]) -> None:
+        """Its points after its settings changed and they weren't given anew.
+
+        In another cycle they'd stand somewhere else, all of them on a Monday or at the cycle's beginning, and
+        what goes by it would go by that at once. So for that they're given with it. A week that begins on another
+        day has the same points, in another order.
+        """
+        cycle, was = row.options["cycle"], before.get("cycle", Cycle.DAY.value)
+        if cycle != was:
+            raise InvalidMethod("Its points were set for another cycle, and they'd stand somewhere else in this one")
+        if cycle == Cycle.WEEK.value and row.options["week_begins"] != before.get("week_begins", 0):
+            made = self._build(row)
+            assert isinstance(made, Schedule)
+            steps = list(row.steps)
+            self._arrange(row, [steps[index] for index in methods.in_order(made)])
 
     def copy(self, method_id: str, name: str | None = None) -> MethodInfo:
         """Another method like this one, the last in the list. It holds the same methods."""
@@ -546,36 +621,7 @@ class MethodService:
         One with an ``id`` that's one of the method's keeps its row, so a place stays in its step. One
         without is new. Those of the method that aren't listed go.
         """
-        with self._database.write() as session:
-            all_rows = self._rows(session)
-            row = self._one(all_rows, method_id)
-            was = self._every(all_rows)
-            if len(rows) > MOST_POINTS:
-                # Before each is looked at: a million of them aren't read to say so
-                named = _ROW_NAMES[row.type].lower()
-                raise InvalidMethod(f"It has {len(rows)} {named}s; the most is {MOST_POINTS}")
-            there = {step.id: step for step in row.steps}
-            steps: list[db.MethodStep] = []
-            for index, given in enumerate(rows):
-                about = f"{_ROW_NAMES[row.type]} {index + 1}"
-                if not isinstance(given, Mapping):
-                    raise InvalidMethod(f"{about} isn't a {_ROW_NAMES[row.type].lower()}", index + 1)
-                options = {key: value for key, value in given.items() if key != "id"}
-                checked = _checked(_ROWS[row.type], options, about, index + 1)
-                row_id = given.get("id")
-                if row_id is None:
-                    steps.append(db.MethodStep(options=checked))
-                    continue
-                step = there.pop(row_id, None) if isinstance(row_id, str) else None
-                if step is None:
-                    raise InvalidMethod(
-                        f"{about} has an ID that isn't one of this method's, or is there twice", index + 1
-                    )
-                step.options = checked
-                steps.append(step)
-            self._arrange(row, steps)
-            self._save(session, row, was, was.get(row.id))
-            return self._info_after(session, row.id)
+        return self.change(method_id, rows=rows)
 
     # What's laid over it
 
@@ -663,6 +709,31 @@ class MethodService:
             step.position = position
         row.steps = steps
 
+    def _replace(self, row: db.Method, rows: Sequence[Mapping[str, Any]]) -> None:
+        """Puts these in the place of a method's points or steps."""
+        named = _ROW_NAMES[row.type]
+        if len(rows) > MOST_POINTS:
+            # Before each is looked at: a million of them aren't read to say so
+            raise InvalidMethod(f"It has {len(rows)} {named.lower()}s; the most is {MOST_POINTS}")
+        there = {step.id: step for step in row.steps}
+        steps: list[db.MethodStep] = []
+        for index, given in enumerate(rows):
+            about = f"{named} {index + 1}"
+            if not isinstance(given, Mapping):
+                raise InvalidMethod(f"{about} isn't a {named.lower()}", index + 1)
+            options = {key: value for key, value in given.items() if key != "id"}
+            checked = _checked(_ROWS[row.type], options, about, index + 1)
+            row_id = given.get("id")
+            if row_id is None:
+                steps.append(db.MethodStep(options=checked))
+                continue
+            step = there.pop(row_id, None) if isinstance(row_id, str) else None
+            if step is None:
+                raise InvalidMethod(f"{about} has an ID that isn't one of this method's, or is there twice", index + 1)
+            step.options = checked
+            steps.append(step)
+        self._arrange(row, steps)
+
     @staticmethod
     def _entry(entries: list[Any], entry_id: str) -> Any:
         for entry in entries:
@@ -677,11 +748,23 @@ class MethodService:
             checked.append(_checked(LaidStored, entry, f"Entry {index + 1}", index + 1))
         row.options = {**row.options, "laid": checked}
 
-    @staticmethod
-    def _settings(type: str, stored: Mapping[str, Any], given: Mapping[str, Any]) -> dict[str, Any]:
+    def _settings(self, type: str, stored: Mapping[str, Any], given: Mapping[str, Any]) -> dict[str, Any]:
         if "laid" in given:
             raise InvalidMethod("What's laid over a method is changed by itself, not with its settings")
-        return _checked(_SETTINGS[type], {**stored, **given})
+        checked = _checked(_SETTINGS[type], {**stored, **given})
+        if checked["unit"]:
+            try:
+                fits = not checked["on_off"] and checked["unit"] in self.units_for(
+                    checked["kind"], checked["difference"]
+                )
+            except UnitError:
+                fits = False
+            if not fits and given.get("unit"):
+                raise InvalidMethod("Its values can't be shown in that unit")
+            if not fits:
+                # Values of another kind now: the unit of the one before isn't one of theirs
+                checked["unit"] = ""
+        return checked
 
     @staticmethod
     def _build(row: db.Method) -> methods.Method:

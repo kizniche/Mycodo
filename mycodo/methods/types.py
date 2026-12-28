@@ -11,6 +11,11 @@ Value = float | bool | None
 
 # The most points a schedule can have
 MOST_POINTS = 1000
+# The longest a cycle, a program's round or its running for so long can be, in seconds: 100 years. And the years a
+# date can be in. Far past what anyone needs, and far within what a date can be counted to: a year typed as 0026
+# isn't one, and what's worked out from one leaves the calendar.
+LONGEST = 36525 * 86400.0
+YEARS = (1900, 2200)
 # The most methods that can be laid over one, and how many deep they can be laid over each other
 MOST_LAID = 20
 MOST_DEEP = 10
@@ -25,6 +30,13 @@ class MethodError(ValueError):
     def __init__(self, message: str, row: int | None = None) -> None:
         super().__init__(message)
         self.row = row
+
+
+def check_year(when: datetime.datetime, what: str, row: int | None = None) -> None:
+    """Raises MethodError for a date that's too far away to be meant."""
+    first, last = YEARS
+    if not first <= when.year <= last:
+        raise MethodError(f"{what} is in the year {when.year}: it has to be from {first} to {last}", row)
 
 
 class TooMuchToDraw(ValueError):

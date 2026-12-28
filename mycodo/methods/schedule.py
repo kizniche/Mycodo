@@ -36,6 +36,7 @@ import math
 
 from mycodo.methods.types import (
     LAST_DAY,
+    LONGEST,
     MOST_POINTS,
     Answer,
     Bezier,
@@ -50,6 +51,7 @@ from mycodo.methods.types import (
     Then,
     TooMuchToDraw,
     Value,
+    check_year,
 )
 
 UTC = datetime.UTC
@@ -150,6 +152,31 @@ def _day_of(schedule: Schedule, turn: int, point: Point) -> datetime.date:
         last = calendar.monthrange(turn, point.month)[1]
         return datetime.date(turn, point.month, min(point.day, last))
     return first
+
+
+def turn_at(
+    schedule: Schedule, at: datetime.datetime, start: datetime.datetime | None = None
+) -> tuple[datetime.datetime, datetime.datetime] | None:
+    """When the turn of the cycle a moment is in begins and ends, in UTC: what a drawing of it goes over.
+
+    None for one that runs once, and for a cycle of any length that has no start and is given none.
+    """
+    origin = _origin(schedule, start)
+    if schedule.cycle is Cycle.ONCE or (schedule.cycle is Cycle.EVERY and origin is None):
+        return None
+    turn = _turn(schedule, at, origin)
+    if origin is not None:
+        length = datetime.timedelta(seconds=schedule.length)
+        return origin + turn * length, origin + (turn + 1) * length
+    assert at.tzinfo is not None
+    begin, end = (_first_day(schedule, each) for each in (turn, turn + _next(schedule)))
+    return moment(at.tzinfo, begin, datetime.time(0)), moment(at.tzinfo, end, datetime.time(0))
+
+
+def in_order(schedule: Schedule) -> list[int]:
+    """Its points in the order they stand in the cycle, each by its number, counted from 0. Two at one place
+    stay as they're listed: the first is where a jump begins and the second where it goes to."""
+    return sorted(range(len(schedule.points)), key=lambda index: _place(schedule, schedule.points[index]))
 
 
 @functools.lru_cache(maxsize=128)
@@ -451,8 +478,12 @@ def check(schedule: Schedule) -> None:
     if schedule.cycle is Cycle.EVERY:
         if not (math.isfinite(schedule.length) and schedule.length >= SHORTEST_CYCLE):
             raise MethodError("A cycle of any length lasts at least a second")
-        if schedule.start is not None and schedule.start.tzinfo is None:
-            raise MethodError("The cycle's start needs its zone")
+        if schedule.length > LONGEST:
+            raise MethodError("A cycle lasts at most 100 years")
+        if schedule.start is not None:
+            if schedule.start.tzinfo is None:
+                raise MethodError("The cycle's start needs its zone")
+            check_year(schedule.start, "The cycle's start")
     if schedule.cycle is Cycle.ONCE and schedule.end is End.VALUE:
         check_value(schedule, schedule.end_value, "The value after its end", None)
         if schedule.end_value is None:
@@ -500,6 +531,7 @@ def _check_place(schedule: Schedule, point: Point, row: int) -> None:
             raise MethodError(f"Point {row} needs a date and time", row)
         if point.at.tzinfo is not None:
             raise MethodError(f"Point {row}: its date and time are by the wall clock, without a zone", row)
+        check_year(point.at, f"Point {row}", row)
 
 
 def check_value(schedule: Method, value: Value, what: str, row: int | None) -> None:

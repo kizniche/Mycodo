@@ -42,6 +42,7 @@ from mycodo.text import is_sound, sound
 from mycodo.units.database import load_units
 from mycodo.web import account as account_pages
 from mycodo.web import devices as device_pages
+from mycodo.web import methods as method_pages
 from mycodo.web.api import create_api
 from mycodo.web.daemon import DaemonChecks, DaemonClient
 
@@ -75,6 +76,7 @@ MENU: list[dict[str, Any]] = [
     {"id": "inputs", "label": "Inputs", "href": "/inputs", "icon": "chip", "needs": Permission.VIEW_SETTINGS},
     {"id": "outputs", "label": "Outputs", "href": "/outputs", "icon": "switch", "needs": Permission.VIEW_SETTINGS},
     {"id": "functions", "label": "Functions", "href": "/functions", "icon": "flow", "needs": Permission.VIEW_SETTINGS},
+    {"id": "methods", "label": "Methods", "href": "/methods", "icon": "curve", "needs": Permission.VIEW_SETTINGS},
     {"id": "system", "label": "System", "href": "/system", "icon": "gauge", "needs": Permission.VIEW_SETTINGS},
 ]
 
@@ -440,6 +442,7 @@ def create_app(
         return _page(request, "partials/daemon.html", login, daemon=await daemon.status())
 
     devices = DeviceService(database, registry, checks=DaemonChecks(daemon))
+    methods = MethodService(database, registry)
     site = device_pages.Site(
         page=_page,
         logged_in=_logged_in,
@@ -447,11 +450,12 @@ def create_app(
         refused=Refused,
         daemon=daemon,
         devices=devices,
+        methods=methods,
         registry=registry,
     )
     device_pages.add_pages(app, site)
+    method_pages.add_pages(app, site)
     # The API is an application of its own: its description lists its addresses and none of the pages'
-    methods = MethodService(database, registry)
     api = create_api(users, devices, methods, registry, daemon, past_values, __version__, site.told.tell)
     account_pages.add_pages(
         app, site, users, lambda request: request.cookies.get(LOGIN_COOKIE), _browser_cookie, api.openapi

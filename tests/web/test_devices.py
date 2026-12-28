@@ -47,6 +47,7 @@ MODULE = {
         {"id": "formula", "type": "code", "label": "Formula"},
         {"id": "source", "type": "measurement", "label": "Compensate with"},
         {"id": "plan", "type": "method", "label": "Follows"},
+        {"id": "target", "type": "measurement_value", "of": "source", "label": "Target"},
     ],
 }
 
@@ -306,11 +307,13 @@ def test_a_devices_page_is_drawn_from_what_its_module_declares(client):
     # Folded away
     assert re.search(r'<details class="advanced">\s*<summary>Advanced</summary>.*option\.heater', page, re.S)
     # An option of a sort the pages don't edit yet is shown as it is
-    assert "Follows" in page and "Can't be changed on this page yet." in page
+    assert "Target" in page and "Can't be changed on this page yet." in page
+    # A method is chosen from those there are: none yet
+    assert "Follows" in page and '<option value="">Choose a method</option>' in page
     # A measurement of another device is chosen from those there are: none yet
     assert "Compensate with" in page and '<option value="">Choose a measurement</option>' in page
     # A field that can't be changed doesn't say it's on the form, so it's never read from it
-    assert 'name="shown.plan"' not in page and 'name="shown.source"' in page
+    assert 'name="shown.target"' not in page and 'name="shown.source"' in page
     # What the device is, from the module: links are only made of addresses of the web
     assert "How full a tank is." in page and 'href="https://example.com/gauge.pdf"' in page
     assert "javascript:alert(1)" in page and 'href="javascript:' not in page

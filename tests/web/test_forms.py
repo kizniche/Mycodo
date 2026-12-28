@@ -30,6 +30,7 @@ OPTIONS = [
     {"id": "formula", "type": "code"},
     {"id": "source", "type": "measurement"},
     {"id": "plan", "type": "method"},
+    {"id": "target", "type": "measurement_value", "of": "source"},
     {"id": "settle", "type": "duration", "show_if": {"option": "mode", "equals": "exact"}},
 ]
 
@@ -68,9 +69,10 @@ def test_what_was_typed_becomes_values_of_each_options_type():
         tag__address="aa:bb:cc:dd:ee:ff",
         formula="value * 2\n",
         source="2f0e7b0c-5d1c-4f0e-9f43-0a3c1c6f7b11",
+        plan="a-method",
         settle="5",
     )
-    values = forms.read(OPTIONS, typed, {"plan": {"method": "kept"}}, may_edit_code=True)
+    values = forms.read(OPTIONS, typed, {"target": 21.5}, may_edit_code=True)
     assert values == {
         "label": "North",
         "notes": "first\nsecond\n",
@@ -93,10 +95,11 @@ def test_what_was_typed_becomes_values_of_each_options_type():
         "tag": {"address": "AA:BB:CC:DD:EE:FF"},
         "formula": "value * 2\n",
         "settle": 5.0,
-        # An option the pages can't edit keeps what it had
-        # What's chosen of another device is kept by its ID
+        # What's chosen of another device, and a method, is kept by its ID
         "source": {"measurement": "2f0e7b0c-5d1c-4f0e-9f43-0a3c1c6f7b11"},
-        "plan": {"method": "kept"},
+        "plan": {"method": "a-method"},
+        # An option the pages can't edit keeps what it had
+        "target": 21.5,
     }
 
 
@@ -154,9 +157,9 @@ def test_the_fields_of_a_form(tmp_path):
     # No bus on this system: a number is typed
     assert by_id["i2c"].buses == []
     # Code only for a role that may set it. What's chosen of another device needs the others to choose
-    # from, and a method isn't edited on these pages yet.
+    # from, and so does a method. A value of a measurement isn't edited on these pages yet.
     assert not by_id["formula"].editable and not by_id["source"].editable and by_id["label"].editable
-    assert not by_id["plan"].editable
+    assert not by_id["plan"].editable and not by_id["target"].editable
     assert {one.id: one for one in forms.fields(OPTIONS, values, may_edit_code=True, sys=tmp_path)}["formula"].editable
 
 

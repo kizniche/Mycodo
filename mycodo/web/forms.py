@@ -6,26 +6,27 @@ pages can't edit yet are shown as they are and keep their saved value.
 """
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from markupsafe import Markup
 from starlette.datastructures import FormData
 
 from mycodo.hardware.i2c import SYS, buses, identity, what
 from mycodo.registry import options as option_tools
 from mycodo.units import UnitError
 
-# The option types a page has a field for. The rest (several measurements, a method, a value of a
-# measurement) come with the Functions that have them.
+# The option types a page has a field for. The rest (several measurements, a value of a measurement) come
+# with the Functions that have them.
 EDITABLE = {
     "text", "multiline_text", "secret", "integer", "number", "duration", "boolean", "select", "multi_select",
     "time_of_day", "date", "gpio_pin", "i2c", "spi", "uart", "bluetooth", "code", "group_list", "kind", "unit",
-    "channel", "device", "measurement",
+    "channel", "device", "measurement", "method",
 }  # fmt: skip
 # The types that choose something of another device, which a page needs the others for (Picks)
-CHOSEN = {"channel", "device", "measurement"}
+CHOSEN = {"channel", "device", "measurement", "method"}
 # A list's item: its ID, and that it's to be removed
 ITEM_ID, REMOVE = option_tools.ITEM_ID, "remove"
 PREFIX = "option."
@@ -46,16 +47,18 @@ class Choice:
 
 @dataclass(frozen=True)
 class Pick:
-    """Something of another device that an option can choose: a device, a channel or a measurement."""
+    """Something that an option can choose: another device, one of its channels or measurements, or a method."""
 
     id: str
     label: str
-    # A channel's type. A device's kind, or what a measurement measures.
+    # A channel's type. A device's kind, what a measurement measures, or schedule or program.
     type: str = ""
     kind: str = ""
     # A device's module, and for a measurement the kind of the device it's of
     module: str = ""
     device_kind: str = ""
+    # What to say under the option that has chosen it
+    note: str = ""
 
 
 @dataclass(frozen=True)
@@ -69,6 +72,9 @@ class Picks:
     commands: Mapping[str, Sequence[tuple[str, str]]] = field(default_factory=dict)
     # By channel ID: what to say under a channel that another Function uses too
     shared: Mapping[str, str] = field(default_factory=dict)
+    methods: Sequence[Pick] = ()
+    # Draws a method, by its ID, for under the option that has chosen it
+    draw: Callable[[str], Markup] | None = None
 
 
 @dataclass
@@ -106,6 +112,8 @@ class Field:
     note: str = ""
     # For a list: its items, and an empty one at the end to add another
     items: list[Item] = field(default_factory=list)
+    # For a method: the one that's chosen, drawn
+    drawing: Markup = Markup("")
 
     @property
     def name(self) -> str:
@@ -145,7 +153,7 @@ def fields(
     controlling |= {option["id"] for option in options if option["type"] == "kind"}
     # So do the commands, on the device. And what's said under a channel is about the one that's chosen.
     controlling |= {option["command_of"] for option in options if option.get("command_of")}
-    controlling |= {option["id"] for option in options if option["type"] == "channel"}
+    controlling |= {option["id"] for option in options if option["type"] in ("channel", "method")}
     found = []
     for option in options:
         if option["id"] not in shown:
@@ -181,11 +189,16 @@ def fields(
             ]
             if chosen_id and not any(choice.selected for choice in one.choices):
                 # Saved before the module asked for another type or kind: kept until another is chosen
-                every = (*picks.devices, *picks.channels, *picks.measurements)
+                every = (*picks.devices, *picks.channels, *picks.measurements, *picks.methods)
                 label = next((pick.label for pick in every if pick.id == chosen_id), chosen_id)
                 one.choices.insert(0, Choice(chosen_id, label, True))
             if kind == "channel":
                 one.note = picks.shared.get(chosen_id, "")
+            elif kind == "method":
+                chosen_method = next((pick for pick in picks.methods if pick.id == chosen_id), None)
+                if chosen_method is not None:
+                    one.note = chosen_method.note
+                    one.drawing = picks.draw(chosen_id) if picks.draw is not None else Markup("")
         elif kind == "text" and option.get("command_of") and picks is not None:
             of = values.get(option["command_of"])
             device = str(of.get("device", "")) if isinstance(of, Mapping) else ""
@@ -251,12 +264,15 @@ def fields(
 
 
 def _offered(option: Mapping[str, Any], picks: Picks, device_id: str | None) -> list[Pick]:
-    """What an option that chooses a channel, a device or a measurement offers: those the module asks for."""
+    """What an option that chooses a channel, a device, a measurement or a method offers: those the module
+    asks for."""
     kind = option["type"]
     if kind == "channel":
         types = option.get("types")
         return [pick for pick in picks.channels if not types or pick.type in types]
     kinds = option.get("kinds")
+    if kind == "method":
+        return [pick for pick in picks.methods if not kinds or pick.kind in kinds]
     if kind == "device":
         modules = option.get("modules")
         return [

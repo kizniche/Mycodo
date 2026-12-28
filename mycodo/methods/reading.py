@@ -34,6 +34,7 @@ from mycodo.methods.types import (
     MOST_LAID,
     After,
     Answer,
+    Cycle,
     Does,
     End,
     How,
@@ -374,6 +375,25 @@ def _holds(method: Method) -> list[tuple[str, bool]]:
     return held
 
 
+def counts_from_start(method: Method, methods: Methods | None = None) -> bool:
+    """Whether what a method gives goes by when what reads it started, and not only by the clock: a program does,
+    a cycle of any length without a start of its own does, and so does what one of them is laid over."""
+    look: list[Method] = [method]
+    seen = {method.id}
+    while look:
+        each = look.pop()
+        if isinstance(each, Program):
+            return True
+        if isinstance(each, Schedule) and each.cycle is Cycle.EVERY and each.start is None:
+            return True
+        for entry in each.laid:
+            laid = (methods or {}).get(entry.method)
+            if laid is not None and entry.method not in seen:
+                seen.add(entry.method)
+                look.append(laid)
+    return False
+
+
 def _together(
     method: Method, own: Answer, read: list[tuple[Laid, Method | None, Answer]], last_goes_on: bool
 ) -> Answer:
@@ -558,6 +578,19 @@ def _deep(id: str, method: Method, methods: Methods, way: list[tuple[str, Method
     return deepest
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class _Led:
+    """A stretch in which the time that programs without a place of their own go by runs with the clock."""
+
+    since: datetime.datetime
+    until: datetime.datetime
+    # That time, at its beginning
+    time: float
+    # When the step was entered of the program that has the place, which a cycle in their steps counts from.
+    # None where they go by the time since a start: it's when their own step began then.
+    entered: datetime.datetime | None = None
+
+
 class _Looked:
     """A method between two moments: where a drawing has to look, and what the method gives there."""
 
@@ -592,6 +625,10 @@ class _Looked:
         self.near: set[datetime.datetime] = set()
         # Something in it follows a shape, or goes by a time that isn't the clock's
         self.evenly = False
+        self.led: list[_Led] = []
+        if self.record is None and start is not None and start < self.end:
+            since = max(start.astimezone(UTC), self.begin)
+            self.led = [_Led(since, self.end, (since - start).total_seconds())]
         # The record walked forward, and up to when: moments are asked in order
         self.walked: tuple[datetime.datetime, Record] | None = None
         self.seen: set[tuple[str, datetime.datetime, datetime.datetime, datetime.datetime | None]] = set()
@@ -621,9 +658,12 @@ class _Looked:
             start = start or self.record.began
             self._look_at_steps(each, self.record, deep)
         else:
-            # A program without a place of its own goes by the time of the one that has it, and its
-            # steps begin where that time says: not at moments known from here
+            # A program without a place of its own goes by the time of the one that has it, or by the time
+            # since the start. Evenly too: where the clock changes, a day of the one that has the place
+            # isn't 24 hours, and its time is a little off here.
+            assert isinstance(each, Program)
             self.evenly = True
+            self._look_at_held_steps(each, begin, end, deep)
         self._count()
         for entry in each.laid:
             if entry.method in self.methods:
@@ -646,6 +686,7 @@ class _Looked:
         self.moments |= {edge for edge in edges if edge is not None and self.begin < edge < self.end}
         if at_end.what is Is.NOT_STARTED:
             return
+        self.led = self._leads(program, at_end)
         # Each step it's in between the two moments, with when it was entered and left
         spans = [(each.number, each.entered, each.left) for each in at_end.passed]
         if at_end.record.finished is None:
@@ -656,6 +697,69 @@ class _Looked:
                 continue
             since = max(entered or self.begin, self.begin)
             self._look(self.methods[step.schedule], since, min(left, self.end), entered or self.start, deep + 1)
+
+    def _leads(self, program: Program, at_end: Place) -> list[_Led]:
+        """How the time of the program that has the place runs, step by step, up to the end. Each is counted back
+        from where the step was left: the time it was in it before that is only known there."""
+        found = []
+
+        def add(entered: datetime.datetime | None, left: datetime.datetime, time: float, had: float) -> None:
+            since = max(entered or self.begin, self.begin, left - datetime.timedelta(seconds=had))
+            if since < left:
+                found.append(_Led(since, left, time - (left - since).total_seconds(), entered))
+
+        for each in at_end.passed:
+            had = programs.nominal(program.steps[each.number])
+            add(each.entered, each.left, programs.time_at(program, each.number, each.round, had), had)
+        record = at_end.record
+        if not at_end.frozen:
+            left = record.finished or (record.counting_since if at_end.waiting else None) or self.end
+            add(record.entered, min(left, self.end), at_end.time, at_end.step_time)
+        return found
+
+    def _look_at_held_steps(
+        self, program: Program, begin: datetime.datetime, end: datetime.datetime, deep: int
+    ) -> None:
+        """Notes where the steps of a program without a place of its own begin, and where to look in the
+        schedules they follow."""
+        length = programs.round_length(program)
+        if programs.fault(program) or length <= 0:
+            return
+        over = programs.limit(program)
+        marks = [program.until.astimezone(UTC)] if program.repeat is Repeat.UNTIL and program.until else []
+        for led in self.led:
+            first, last = max(led.since, begin), min(led.until, end)
+            if last <= first:
+                continue
+            at_first = led.time + (first - led.since).total_seconds()
+            at_last = at_first + (last - first).total_seconds()
+
+            def when(time: float, first: datetime.datetime = first, at: float = at_first) -> datetime.datetime:
+                return first + datetime.timedelta(seconds=time - at)
+
+            if over is not None and over < at_last:
+                at_last = over
+                marks.append(when(max(over, at_first)))
+            if at_last < at_first:
+                continue
+            rounds = range(int(at_first // length), int(at_last // length) + 1)
+            if len(rounds) * len(program.steps) > self.most:
+                raise TooMuchToDraw("That's too long a stretch to draw point by point")
+            for round in rounds:
+                begins = round * length
+                for step in program.steps:
+                    ends = begins + programs.nominal(step)
+                    if at_first < begins < at_last:
+                        marks.append(when(begins))
+                    follows = step.does is Does.FOLLOW and step.schedule in self.methods
+                    if follows and ends > at_first and begins < at_last:
+                        since, until = when(max(begins, at_first)), when(min(ends, at_last))
+                        self._look(self.methods[step.schedule], since, until, led.entered or when(begins), deep + 1)
+                    begins = ends
+            # Each time around: a program of many steps with a quick one laid over it has many of these
+            if len(self.moments) + len(self.near) + len(marks) > self.most:
+                raise TooMuchToDraw("That's too long a stretch to draw point by point")
+        self.near |= {each for each in marks if begin < each < end}
 
     def at(self, when: datetime.datetime, before: bool = False) -> Value:
         """What the method gives at a moment, None where that's no number and nothing."""
@@ -738,9 +842,9 @@ def curve(
     isn't drawn: asked for a moment before it entered its step, it's in that step all the same. A whole
     program is drawn from ``begin()`` at its start.
 
-    A program without a place of its own (one laid over what's drawn) is drawn by points spread
-    evenly, since where its steps begin isn't known from here. A method read by a run isn't drawn
-    here yet.
+    A program without a place of its own (one laid over what's drawn) is drawn from where its steps
+    begin, by the time it goes by, and by points spread evenly too. A method read by a run isn't
+    drawn here yet.
 
     Raises TooMuchToDraw for a stretch with more than ``most`` points in it: ``band()`` is for those.
     """

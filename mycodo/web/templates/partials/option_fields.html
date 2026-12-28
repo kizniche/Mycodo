@@ -11,14 +11,15 @@
     <span class="label">{{ f.label }}</span>
     <code class="readonly">{{ f.value|tojson if f.value is not none else "–" }}</code>
     <span class="help">{{ _("Your role can't change code.") if f.type == "code" else _("Can't be changed on this page yet.") }}</span>
-  {% elif f.type in ("channel", "device", "measurement") or (f.type == "text" and d.get("command_of")) %}
+  {% elif f.type in ("channel", "device", "measurement", "method") or (f.type == "text" and d.get("command_of")) %}
     <label>{{ f.label }}{% if f.required %} <span class="needed">*</span>{% endif %}
       <select name="{{ f.name }}"{{ redraw(f) }}>
-        <option value="">{{ {"channel": _("Choose an output"), "device": _("Choose a device"), "measurement": _("Choose a measurement")}.get(f.type, _("Choose a command")) }}</option>
+        <option value="">{{ {"channel": _("Choose an output"), "device": _("Choose a device"), "measurement": _("Choose a measurement"), "method": _("Choose a method")}.get(f.type, _("Choose a command")) }}</option>
         {% for choice in f.choices %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
       </select>
     </label>
     {% if f.note %}<span class="help{% if f.type == "channel" %} shared{% endif %}">{{ f.note }}</span>{% endif %}
+    {% if f.type == "method" %}<span class="help">{% if f.drawing %}<a class="drawing-link" href="/methods/{{ f.value.method }}" title="{{ _('Open the method') }}">{{ f.drawing }}</a>{% elif f.value and f.value.method %}<a href="/methods/{{ f.value.method }}">{{ _("Open the method") }}</a>{% else %}<a href="/methods">{{ _("The methods there are") }}</a>{% endif %}</span>{% endif %}
   {% elif f.type == "boolean" %}
     <label class="check"><input type="checkbox" name="{{ f.name }}" value="1"{% if f.value %} checked{% endif %}{{ redraw(f) }}> {{ f.label }}</label>
   {% elif f.type == "gpio_pin" and f.choices %}

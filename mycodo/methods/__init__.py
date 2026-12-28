@@ -22,9 +22,11 @@ from mycodo.methods.program import (
     settled,
     where,
 )
-from mycodo.methods.reading import band, check, check_laid, curve, value
+from mycodo.methods.reading import band, check, check_laid, counts_from_start, curve, value
+from mycodo.methods.schedule import in_order, turn_at
 from mycodo.methods.types import (
     LAST_DAY,
+    LONGEST,
     MOST_DEEP,
     MOST_LAID,
     MOST_POINTS,
@@ -60,6 +62,7 @@ from mycodo.methods.types import (
 
 __all__ = [
     "LAST_DAY",
+    "LONGEST",
     "MOST_DEEP",
     "MOST_LAID",
     "MOST_POINTS",
@@ -94,16 +97,19 @@ __all__ = [
     "band",
     "begin",
     "carried",
+    "counts_from_start",
     "check",
     "check_laid",
     "curve",
     "freeze",
+    "in_order",
     "moved",
     "next_step",
     "place",
     "previous_step",
     "resume",
     "settled",
+    "turn_at",
     "value",
     "where",
 ]
