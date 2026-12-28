@@ -1,0 +1,163 @@
+{% extends "base.html" %}
+{% block title %}{{ method.name }} · {{ _("Methods") }} · Mycodo{% endblock %}
+{% block heading %}<a href="/methods">{{ _("Methods") }}</a> › {{ method.name }}{% endblock %}
+{% import "partials/method_fields.html" as f with context %}
+{% block content %}
+{% set here = "/methods/" ~ method.id %}
+{% set steps = method.type == "program" %}
+{% if note %}<p class="note" role="status">{{ note }}</p>{% endif %}
+{% if problem %}<p class="error" role="alert">{{ problem }}</p>{% endif %}
+{% if method.fault %}<p class="error" role="alert">{{ _("It can't be used as it is: %(why)s", why=method.fault) }}</p>{% endif %}
+<p class="muted">{{ _("A program") if steps else _("A schedule") }} · {{ summary }} · {{ shown.words }}</p>
+
+<div id="work">{% include "partials/method_work.html" %}</div>
+
+<form class="card form method-settings" method="post" action="{{ here }}" id="settings">
+  <h2>{{ _("Settings") }}</h2>
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="mark" value="{{ mark }}">
+  <fieldset{% if not may_edit %} disabled{% endif %}>
+    {{ f.name_field() }}
+    {% if users %}
+    {% if typed.get("difference") %}<input type="hidden" name="difference" value="1">{% endif %}
+    <div class="field">
+      {% if shown.unit %}
+      <label>{{ _("What its values are") }}<select name="values">{% for kind, units in value_choices %}{{ f.options(units, typed.get("values")) }}{% endfor %}</select></label>
+      <span class="help">{{ _("While something uses it, only the unit can be changed.") }}</span>
+      {% else %}
+      <input type="hidden" name="values" value="{{ typed['values'] }}">
+      <span class="label">{{ _("What its values are") }}</span><span>{{ shown.words }}</span>
+      <span class="help">{{ _("This can't be changed while something uses it.") }}</span>
+      {% endif %}
+    </div>
+    {% else %}{{ f.values_fields() }}{% endif %}
+    {% if not steps %}
+    {{ f.cycle_fields() }}
+    <div class="if-every field{% if errors.get('start') %} invalid{% endif %}">
+      <label>{{ _("Its first cycle began") }}<input type="datetime-local" step="1" name="start" value="{{ typed.get('start', '') }}"></label>
+      <span class="help">{{ _("Left empty, it counts from when what follows it is activated.") }}</span>
+      {{ f.wrong("start") }}
+    </div>
+    <div class="if-week field"><label>{{ _("The week begins on") }}<select name="week_begins">{{ f.options(all_weekdays, typed.get("week_begins")) }}</select></label></div>
+    {% else %}
+    <div class="field">
+      <label>{{ _("It runs") }}<select name="repeat">{{ f.options([("once", _("Once")), ("times", _("A number of times")), ("for", _("Again and again, for so long")), ("until", _("Again and again, until a date")), ("forever", _("Again and again, until it's stopped"))], typed.get("repeat")) }}</select></label>
+    </div>
+    <div class="if-times field{% if errors.get('times') %} invalid{% endif %}"><label>{{ _("How many times") }}<input name="times" value="{{ typed.get('times', '') }}" inputmode="numeric" autocomplete="off"></label>{{ f.wrong("times") }}</div>
+    <div class="if-for group-fields">{{ f.length_field("lasts", _("For")) }}</div>
+    <div class="if-until field{% if errors.get('until') %} invalid{% endif %}"><label>{{ _("Until") }}<input type="datetime-local" step="1" name="until" value="{{ typed.get('until', '') }}"></label>{{ f.wrong("until") }}</div>
+    {% endif %}
+    <div class="{% if not steps %}if-once {% endif %}field">
+      <label>{{ _("When it's over") if steps else _("After its last point") }}<select name="end">{{ f.options([("finished", _("It's finished: what follows it turns its outputs off")), ("last", _("Its last value goes on")), ("value", _("Another value goes on"))], typed.get("end")) }}</select></label>
+    </div>
+    <div class="if-end-value{% if not steps %} if-once{% endif %} field{% if errors.get('end_value') %} invalid{% endif %}">
+      <label>{{ _("The value that goes on") }}
+        {% if shown.on_off %}<select name="end_value">{{ f.options([("on", _("On")), ("off", _("Off"))], typed.get("end_value")) }}</select>
+        {% else %}<span class="with-unit"><input name="end_value" value="{{ typed.get('end_value', '') }}" inputmode="decimal" autocomplete="off">{% if shown.symbol %} <span class="muted">{{ shown.symbol }}</span>{% endif %}</span>{% endif %}
+      </label>
+      {{ f.wrong("end_value") }}
+    </div>
+    {% if not steps %}
+    <div class="field if-cycle if-not-on-off">
+      <label>{{ _("Its value goes by") }}<select name="shape">{{ f.options([("points", _("Points, in the table above")), ("sine", _("A wave: up and down, evenly")), ("bezier", _("A Bezier curve, as in Mycodo 8"))], typed.get("shape")) }}</select></label>
+    </div>
+    <div class="if-sine group-fields">
+      {% for name, label, symbol, help in [
+        ("lowest", _("Between"), shown.symbol, ""),
+        ("highest", _("and"), shown.symbol, ""),
+        ("waves", _("How many waves in a cycle"), "", ""),
+        ("peak", _("First highest at"), "", _("A time of day such as 14:00, or how far through the cycle: 50 %% is its middle.")),
+      ] %}
+      {% set name = "sine." ~ name %}
+      <div class="field{% if errors.get(name) %} invalid{% endif %}"><label>{{ label }}<span class="with-unit"><input name="{{ name }}" value="{{ typed.get(name, '1' if name == 'sine.waves' else '') }}" autocomplete="off">{% if symbol %} <span class="muted">{{ symbol }}</span>{% endif %}</span></label>{% if help %}<span class="help">{{ help }}</span>{% endif %}{{ f.wrong(name) }}</div>
+      {% endfor %}
+    </div>
+    <div class="if-bezier group-fields">
+      <span class="help">{{ _("Mycodo 8's numbers: the curve goes from x3, y3 at the cycle's beginning to x0, y0 at its end, drawn toward the two points between. The shift, 0 to 360, moves it along the cycle.") }}</span>
+      <div class="parts">
+      {% for name in bezier %}
+      {% set label, name = name, "bezier." ~ name %}
+      <label{% if errors.get(name) %} class="invalid"{% endif %}>{{ _("Shift") if label == "shift_angle" else label }}<input class="short" name="{{ name }}" value="{{ typed.get(name, '') }}" inputmode="decimal" autocomplete="off">{{ f.wrong(name) }}</label>
+      {% endfor %}
+      </div>
+    </div>
+    {% endif %}
+    <details class="advanced if-not-on-off"{% if errors.get("lowest") or errors.get("highest") or typed.get("lowest") or typed.get("highest") %} open{% endif %}>
+      <summary>{{ _("Limits") }}</summary>
+      {% for name, label in [("lowest", _("The lowest it can give")), ("highest", _("The highest it can give"))] %}
+      <div class="field{% if errors.get(name) %} invalid{% endif %}"><label>{{ label }}<span class="with-unit"><input name="{{ name }}" value="{{ typed.get(name, '') }}" inputmode="decimal" autocomplete="off">{% if shown.symbol %} <span class="muted">{{ shown.symbol }}</span>{% endif %}</span></label>{{ f.wrong(name) }}</div>
+      {% endfor %}
+      <span class="help">{{ _("A value beyond them can't be typed, and what scales or shifts it can't take it past them.") }}</span>
+    </details>
+    {% if take_rows %}<label class="check notice"><input type="checkbox" name="take_rows" value="1"> {{ _("Take away its steps, and save these settings") if steps else _("Take away its points, and save these settings") }}</label>{% endif %}
+    {% if may_edit %}<div class="bar"><button type="submit" class="primary">{{ _("Save the settings") }}</button></div>{% endif %}
+  </fieldset>
+</form>
+
+{% if not shown.on_off %}
+<section class="card" id="laid">
+  <h2>{{ _("Scaled or shifted by others") }}</h2>
+  <p class="muted small">{{ _("Another method can be laid over this one: a percentage scales it, as moonlight does a night, and a difference shifts it, as the seasons do a day.") }}</p>
+  {% if method.laid %}
+  <table class="list">
+    <thead><tr><th>{{ _("How") }}</th><th>{{ _("Method") }}</th><th>{{ _("When that one has finished") }}</th><th></th></tr></thead>
+    <tbody>
+    {% for entry in method.laid %}
+    <tr>
+      <td>{{ _("times") if entry.how == "times" else _("plus") }}</td>
+      <td>{% if entry.method_name %}<a href="/methods/{{ entry.method }}">{{ entry.method_name }}</a>{% else %}<span class="bad-text">{{ _("not there any more") }}</span>{% endif %}</td>
+      <td colspan="2">
+        <form method="post" action="{{ here }}/laid/{{ entry.id }}" class="bar">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <select name="finished" aria-label="{{ _('When that one has finished') }}"{% if not may_edit %} disabled{% endif %}>{{ f.options([("last", _("its last value goes on")), ("finished", _("this one is finished too"))], entry.finished) }}</select>
+          {% if may_edit %}<button type="submit">{{ _("Save") }}</button> <button type="submit" name="remove" value="1">{{ _("Take away") }}</button>{% endif %}
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+  {% if may_edit %}
+  {% if laid_choices["times"] or laid_choices.plus %}
+  <form method="post" action="{{ here }}/laid" class="bar">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <select name="laid" aria-label="{{ _('Method') }}" required>
+      <option value="">{{ _("Choose a method") }}</option>
+      {% if laid_choices["times"] %}<optgroup label="{{ _('Scales it: times, as a percentage') }}">{% for one in laid_choices["times"] %}<option value="times|{{ one.id }}">{{ one.name }}</option>{% endfor %}</optgroup>{% endif %}
+      {% if laid_choices.plus %}<optgroup label="{{ _('Shifts it: plus') }}">{% for one in laid_choices.plus %}<option value="plus|{{ one.id }}">{{ one.name }}</option>{% endfor %}</optgroup>{% endif %}
+    </select>
+    <button type="submit">{{ _("Lay it over") }}</button>
+  </form>
+  {% else %}
+  <p class="muted small">{{ _("There's no method that can: one that scales has plain numbers, and one that shifts has differences of the same kind.") }}</p>
+  {% endif %}
+  {% endif %}
+</section>
+{% endif %}
+
+<section class="card" id="used-by">
+  <h2>{{ _("Used by") }} <span class="muted">({{ users|length }})</span></h2>
+  {% if users %}
+  <table class="list">
+    <thead><tr><th>{{ _("What") }}</th><th>{{ _("Where") }}</th><th>{{ _("State") }}</th></tr></thead>
+    <tbody>
+      {% for user in users %}
+      <tr>
+        <td>{% if user.href %}<a href="{{ user.href }}">{{ user.name }}</a>{% else %}{{ user.name }}{% endif %}<div class="muted small">{{ user.what }}</div></td>
+        <td>{{ user.where }}</td>
+        <td>{% if user.enabled is none %}{% elif user.enabled %}<span class="tag running">{{ _("Activated") }}</span>{% else %}<span class="tag inactive">{{ _("Deactivated") }}</span>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted">{{ _("Nothing uses it yet.") }}</p>{% endif %}
+</section>
+
+{% if may_edit %}
+<div class="bar">
+  <form method="post" action="{{ here }}/copy"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">{{ _("Make a copy") }}</button></form>
+  <a href="{{ here }}/delete">{{ _("Delete this method") }}…</a>
+</div>
+{% endif %}
+{% endblock %}

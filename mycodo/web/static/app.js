@@ -218,6 +218,89 @@
   document.addEventListener("DOMContentLoaded", function () { localTimes(document); });
   document.addEventListener("htmx:after:swap", function (event) { localTimes(event.target || document); });
 
+  // A method's table is saved by its own button. Leaving the page before that, also by saving something
+  // else on it, asks first.
+  var unsaved = false;
+  document.addEventListener("DOMContentLoaded", function () {
+    // It was typed and refused
+    unsaved = !!document.querySelector("form.rows [data-drop]");
+  });
+  document.addEventListener("input", function (event) {
+    if (event.target.closest("form.rows") && event.target.name !== "copy_to") { unsaved = true; }
+  });
+  document.addEventListener("click", function (event) {
+    if (event.target.closest("form.rows button[name=do]")) { unsaved = true; }
+    if (event.target.closest("[data-drop]")) { unsaved = false; }
+  });
+  document.addEventListener("submit", function (event) {
+    if (event.target.matches("form.rows")) { unsaved = false; }
+  });
+  window.addEventListener("beforeunload", function (event) {
+    if (unsaved) { event.preventDefault(); }
+  });
+
+  // What a method gives under the pointer: its line is read at that place, and said under the drawing with
+  // the time there. The numbers in the drawing's data say which times and values its edges stand for.
+  function heightAt(line, x) {
+    // The line only goes to the right, so where it is at x is found by halving its length. At a jump
+    // that's the lower or the upper end, whichever is nearer.
+    var low = 0;
+    var high = line.getTotalLength();
+    for (var turn = 0; turn < 30; turn += 1) {
+      var middle = (low + high) / 2;
+      if (line.getPointAtLength(middle).x < x) { low = middle; } else { high = middle; }
+    }
+    var at = line.getPointAtLength(high);
+    return Math.abs(at.x - x) > 1.5 ? null : at.y;
+  }
+  function timeText(data, seconds) {
+    if (data.elapsed === "days") {
+      var day = Math.floor(seconds / 86400);
+      return "Day " + (day + 1) + ", " + clockText(seconds - day * 86400).slice(0, 5);
+    }
+    if (data.elapsed) { return clockText(seconds) + " after it begins"; }
+    var long = data.to - data.from > 90000;
+    try {
+      return new Date((Number(data.from) + seconds) * 1000).toLocaleString([], {
+        timeZone: data.zone, weekday: long ? "short" : undefined, day: long ? "numeric" : undefined,
+        month: long ? "short" : undefined, hour: "2-digit", minute: "2-digit"
+      });
+    } catch (error) { return ""; }
+  }
+  function clockText(seconds) {
+    var whole = Math.round(seconds);
+    var parts = [Math.floor(whole / 3600), Math.floor(whole % 3600 / 60), whole % 60];
+    return parts.map(function (part) { return (part < 10 ? "0" : "") + part; }).join(":");
+  }
+  function readDrawing(event) {
+    var picture = event.target.closest && event.target.closest("svg[data-drawing]");
+    if (!picture) { return; }
+    var data = picture.dataset;
+    var line = picture.querySelector("path.line");
+    var said = picture.parentNode.parentNode.querySelector(".readout");
+    var place = picture.getScreenCTM();
+    if (!line || !said || !place) { return; }
+    var x = (event.clientX - place.e) / place.a;
+    var left = Number(data.left);
+    var right = Number(data.right);
+    if (x < left || x > right) { return; }
+    var seconds = (x - left) / (right - left) * (data.to - data.from);
+    var y = heightAt(line, x);
+    var value = "nothing";
+    if (y !== null) {
+      var part = (data.bottom - y) / (data.bottom - data.top);
+      var number = Number(data.low) + part * (data.high - data.low);
+      value = data.values === "on-off" ? (number > 0.5 ? "on" : "off") :
+        String(Number(number.toPrecision(3))) + (data.symbol ? " " + data.symbol : "");
+    }
+    said.textContent = timeText(data, seconds) + ": " + value;
+    var cross = picture.querySelector(".cross");
+    cross.setAttribute("x1", x);
+    cross.setAttribute("x2", x);
+  }
+  document.addEventListener("pointermove", readDrawing);
+  document.addEventListener("pointerdown", readDrawing);
+
   // Parts of a page keep themselves up to date by asking for themselves again (htmx fetches them on
   // "refresh"). A part asks at most once a second, however often it has reason to: a device that
   // measures many times a second doesn't make every open page ask as often.

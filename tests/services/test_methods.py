@@ -438,3 +438,43 @@ def test_a_step_that_stops_following_has_to_say_its_value(service, grow):
     assert service.change_row(grow.id, following, {"does": "stay", "value": None}).rows[1].options["value"] is None
     # One that stays and has its value keeps it when something else of it changes
     assert service.change_row(grow.id, grow.rows[0].id, {"name": "Seed"}).rows[0].options["value"] == 18.0
+
+
+def test_a_unit_is_only_for_showing_and_goes_with_the_kind(service, day):
+    changed = service.change(day.id, settings={"unit": "fahrenheit"})
+    assert (changed.settings["unit"], changed.rows) == ("fahrenheit", day.rows)
+    with pytest.raises(InvalidMethod, match="Its values can't be shown in that unit"):
+        service.change(day.id, settings={"unit": "percent"})
+    # Another kind has other units
+    service.set_rows(day.id, [])
+    assert service.change(day.id, settings={"kind": "humidity"}).settings["unit"] == ""
+    assert service.units_for("temperature")[0] == "celsius"
+    assert "fahrenheit" in service.units_for("temperature", difference=True)
+
+
+def test_rows_are_tried_without_saving_them(service, day, grow):
+    made, held, wrong = service.tried(day.id, [{"time": "10:00", "value": 5}])
+    assert ([point.value for point in made.points], held, wrong) == ([5], {}, None)
+    # A program's comes with the schedules its steps follow
+    steps = [{"length": 60, "does": "follow", "schedule": day.id}]
+    _, held, wrong = service.tried(grow.id, steps)
+    assert (list(held), wrong) == ([day.id], None)
+    # One that can be read and not used says why, and one that can't be read is refused
+    _, _, wrong = service.tried(grow.id, [{"length": 60, "does": "follow", "schedule": "gone"}])
+    assert (wrong.row, "isn't there" in str(wrong)) == (1, True)
+    with pytest.raises(InvalidMethod) as refused:
+        service.tried(day.id, [{"time": "10:00", "value": 5}, {"time": "25:00", "value": 5}])
+    assert refused.value.row == 2
+    assert (service.get(day.id), service.get(grow.id)) == (day, grow)
+
+
+def test_a_cycle_changes_together_with_its_points(service, day):
+    # Points without a date can't be of one that runs once, so neither can change alone
+    with pytest.raises(InvalidMethod):
+        service.change(day.id, settings={"cycle": "once"})
+    changed = service.change(day.id, settings={"cycle": "once"}, rows=[{"at": "2026-06-01T08:00", "value": 3}])
+    assert (changed.settings["cycle"], len(changed.rows), changed.fault) == ("once", 1, "")
+    # What's wrong with one stops both
+    with pytest.raises(InvalidMethod):
+        service.change(day.id, name="Other", settings={"cycle": "day"}, rows=[{"time": "x", "value": 1}])
+    assert service.get(day.id) == changed

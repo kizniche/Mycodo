@@ -39,6 +39,7 @@ from mycodo.services import (
     InUse,
     LoginInfo,
     MeasurementInfo,
+    MethodService,
     NotFound,
     ServiceError,
 )
@@ -124,6 +125,7 @@ class Site:
     refused: type[Exception]
     daemon: DaemonClient
     devices: DeviceService
+    methods: MethodService
     registry: Registry
     told: Told = field(default_factory=Told)
 
@@ -246,6 +248,15 @@ def chooses_devices(module: LoadedModule | None) -> bool:
         return any(option["type"] == "device" or has(option.get("options", ())) for option in options)
 
     return has(module.options)
+
+
+def chooses_a(module: LoadedModule | None, type: str) -> bool:
+    """Whether a module has an option of a type, also in the items of a list."""
+
+    def has(options: Sequence[Mapping[str, Any]]) -> bool:
+        return any(one["type"] == type or has(one.get("options", ())) for one in options)
+
+    return module is not None and has(module.options)
 
 
 def shared_text(names: Sequence[str], decides: str) -> str:
@@ -790,6 +801,11 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
 
         :param parent: for an Action: the Function or Input it belongs to
         """
+        # Methods and devices are each other's pages' to show, so neither can ask for the other when it's loaded
+        from mycodo.web.methods import method_picks
+
+        module = registry.find(device.kind, device.module)
+        listed_methods, draw = method_picks(site) if chooses_a(module, "method") else ([], None)
         top = [one for one in devices.all() if one.parent_id is None]
         called = {one.key: one.singular for one in KINDS}
         channels = [
@@ -830,7 +846,7 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
             forms.Pick(one.id, f"{one.name} · {called.get(one.kind, one.kind)}", kind=one.kind, module=one.module)
             for one in top
         ]
-        return forms.Picks(listed, channels, measurements, commands, shared)
+        return forms.Picks(listed, channels, measurements, commands, shared, listed_methods, draw)
 
     def lists_of(device: DeviceInfo) -> list[tuple[str, str]]:
         """The lists of Actions a device has, each as its ID and what its module calls it ("" where

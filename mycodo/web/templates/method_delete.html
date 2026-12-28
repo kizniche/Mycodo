@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Delete") }} · {{ method.name }} · Mycodo{% endblock %}
+{% block heading %}<a href="/methods">{{ _("Methods") }}</a> › <a href="/methods/{{ method.id }}">{{ method.name }}</a> › {{ _("Delete") }}{% endblock %}
+{% block content %}
+<form class="card" method="post" action="/methods/{{ method.id }}/delete">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <h2>{{ _("Delete %(name)s?", name=method.name) }}</h2>
+  {% if users %}
+  <p class="error" role="alert">{{ _("It can't be deleted while something uses it. Choose something else there first:") }}</p>
+  <ul>{% for user in users %}<li>{% if user.href %}<a href="{{ user.href }}">{{ user.name }}</a>{% else %}{{ user.name }}{% endif %} <span class="muted">({{ user.where }})</span></li>{% endfor %}</ul>
+  <div class="bar"><a class="button" href="/methods/{{ method.id }}">{{ _("Back") }}</a></div>
+  {% else %}
+  <p>{{ _("It goes with its steps.") if method.type == "program" else _("It goes with its points.") }} {{ _("Nothing uses it.") }}</p>
+  <div class="bar">
+    <button type="submit" class="danger">{{ _("Delete") }}</button>
+    <a class="button" href="/methods/{{ method.id }}">{{ _("Keep it") }}</a>
+  </div>
+  {% endif %}
+</form>
+{% endblock %}

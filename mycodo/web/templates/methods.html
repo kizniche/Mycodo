@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Methods") }} · Mycodo{% endblock %}
+{% block heading %}{{ _("Methods") }}{% endblock %}
+{% block content %}
+{% if note %}<p class="note" role="status">{{ note }}</p>{% endif %}
+<p class="muted">{{ _("A method is a value that changes over time: a setpoint that goes from day to night, a mash that climbs in steps, a light that brightens in the morning. A Function follows it.") }}</p>
+{% macro listed(title, what, lines, type, empty) %}
+<section class="card flush" id="{{ type }}s">
+  <div class="group-head"><h2>{{ title }}</h2>{% if may_edit %}<a class="button" href="/methods/add?type={{ type }}">{{ _("Add") }}</a>{% endif %}</div>
+  <p class="pad muted small">{{ what }}</p>
+  {% if lines %}
+  <table class="list">
+    <thead><tr><th>{{ _("Name") }}</th><th>{{ _("How it goes") }}</th><th>{{ _("Its values") }}</th><th>{{ _("Used by") }}</th></tr></thead>
+    <tbody>
+      {% for line in lines %}
+      <tr>
+        <td><a href="/methods/{{ line.info.id }}">{{ line.info.name }}</a>{% if line.info.fault %}<div class="small bad-text">{{ _("Can't be used as it is: %(why)s", why=line.info.fault) }}</div>{% endif %}</td>
+        <td><a class="drawing-link" href="/methods/{{ line.info.id }}" tabindex="-1" aria-hidden="true">{{ line.drawing.svg }}</a><div class="small muted">{{ line.summary }}</div></td>
+        <td>{{ line.values }}</td>
+        <td>{% if line.users %}<span class="when-narrow">{{ _("Used by") }} </span>{{ line.users }}{% else %}<span class="when-narrow muted">{{ _("Used by") }} </span><span class="muted">{{ _("nothing") }}</span>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="padded muted">{{ empty }}</p>{% endif %}
+</section>
+{% endmacro %}
+{{ listed(_("Schedules"), _("They repeat by the clock: a day and night, a week, the seasons, the moon."), schedules, "schedule", _("Nothing here yet.")) }}
+{{ listed(_("Programs"), _("They're started and run through steps: a mash, an incubation, the phases of a grow."), programs, "program", _("Nothing here yet.")) }}
+{% endblock %}

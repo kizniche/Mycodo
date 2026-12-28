@@ -20,6 +20,8 @@ from mycodo.methods import (
     TooMuchToDraw,
     check,
     curve,
+    in_order,
+    turn_at,
     value,
 )
 from mycodo.methods.schedule import moment
@@ -773,3 +775,38 @@ def test_an_answer_from_plain_data_that_isnt_what_it_should_be():
     assert Answer.from_plain({"what": ["value"], "next_change": "soon", "finishes": 5}) == Answer()
     assert Answer.from_plain({"what": "value", "value": 3}).value == 3.0
     assert isinstance(Answer.from_plain({"what": "value", "value": 3}).value, float)
+
+
+def test_when_the_turn_of_a_cycle_begins_and_ends():
+    noon = at("2026-03-29 12:00", BERLIN)
+    points = (Point(1, time=clock("06:00")),)
+    # The day the clock goes forward has 23 hours, and both ends are midnight by the clock
+    begin, end = turn_at(Schedule(Cycle.DAY, points), noon)
+    assert (begin, end) == (at("2026-03-28 23:00"), at("2026-03-29 22:00"))
+    begin, end = turn_at(Schedule(Cycle.WEEK, points, week_begins=0), noon)
+    assert (begin.astimezone(BERLIN).date(), end.astimezone(BERLIN).date()) == (
+        datetime.date(2026, 3, 23),
+        datetime.date(2026, 3, 30),
+    )
+    begin, end = turn_at(Schedule(Cycle.YEAR, points), noon)
+    assert (begin.astimezone(BERLIN).date(), end.astimezone(BERLIN).date()) == (
+        datetime.date(2026, 1, 1),
+        datetime.date(2027, 1, 1),
+    )
+    every = Schedule(Cycle.EVERY, (Point(1, after=0),), length=3600)
+    assert turn_at(every, noon) is None
+    start = noon - datetime.timedelta(minutes=90)
+    assert turn_at(every, noon, start) == (
+        start + datetime.timedelta(hours=1),
+        start + datetime.timedelta(hours=2),
+    )
+    assert turn_at(Schedule(Cycle.ONCE, (Point(1, at=datetime.datetime(2026, 1, 1)),)), noon) is None
+
+
+def test_points_are_put_in_order_and_two_at_one_time_stay_as_listed():
+    listed = (Point(1, time=clock("20:00")), Point(2, time=clock("06:00")), Point(3, time=clock("20:00")))
+    assert in_order(Schedule(Cycle.DAY, listed)) == [1, 0, 2]
+    # A week is in the order of its first day
+    days = (Point(1, time=clock("06:00"), weekday=0), Point(2, time=clock("06:00"), weekday=6))
+    assert in_order(Schedule(Cycle.WEEK, days, week_begins=6)) == [1, 0]
+    assert in_order(Schedule(Cycle.WEEK, days)) == [0, 1]

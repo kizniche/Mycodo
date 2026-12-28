@@ -23,6 +23,7 @@ from mycodo.methods.program import (
     where,
 )
 from mycodo.methods.reading import band, check, check_laid, curve, value
+from mycodo.methods.schedule import in_order, turn_at
 from mycodo.methods.types import (
     LAST_DAY,
     MOST_DEEP,
@@ -98,12 +99,14 @@ __all__ = [
     "check_laid",
     "curve",
     "freeze",
+    "in_order",
     "moved",
     "next_step",
     "place",
     "previous_step",
     "resume",
     "settled",
+    "turn_at",
     "value",
     "where",
 ]

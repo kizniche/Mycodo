@@ -1,0 +1,29 @@
+{# A method as it's drawn, as saved or as typed. The choice of the stretch belongs to the table's form, so what's
+   typed there is drawn over it. #}
+{% set d = page.drawing %}
+<div class="drawing-head">
+  <h2>{{ _("How it would be") if page.unsaved else _("How it goes") }}{% if d.now %} <span class="muted">{{ _("now %(value)s", value=d.now) }}</span>{% endif %}</h2>
+  {% if method.type == "schedule" and not d.about and may_edit %}
+  <label class="inline-field">{{ _("Show") }}
+    <select name="span" form="rows-form" hx-post="/methods/{{ method.id }}/rows" hx-trigger="change" hx-target="#drawing" hx-swap="innerHTML" hx-include="#rows-form" hx-vals='{"do": "draw"}'>
+      <option value="">{{ _("Its cycle") if method.settings.cycle != "once" else _("All of it") }}</option>
+      {% for key, (label, days) in span_choices.items() %}<option value="{{ key }}"{% if page.span == key %} selected{% endif %}>{{ _(label) }}</option>{% endfor %}
+    </select>
+  </label>
+  <noscript><button type="submit" form="rows-form" name="do" value="draw">{{ _("Draw") }}</button></noscript>
+  {% elif method.type == "schedule" and not d.about %}
+  <form method="get" action="/methods/{{ method.id }}" class="bar">
+    <select name="span" aria-label="{{ _('Show') }}">
+      <option value="">{{ _("Its cycle") if method.settings.cycle != "once" else _("All of it") }}</option>
+      {% for key, (label, days) in span_choices.items() %}<option value="{{ key }}"{% if page.span == key %} selected{% endif %}>{{ _(label) }}</option>{% endfor %}
+    </select>
+    <button type="submit">{{ _("Show") }}</button>
+  </form>
+  {% endif %}
+</div>
+{% if page.unsaved %}<p class="small warn-text">{{ _("Not saved yet.") }}</p>{% endif %}
+{% if page.problem %}<p class="error" role="alert">{{ page.problem }}</p>{% endif %}
+{% if d.svg %}<div class="drawing-frame">{{ d.svg }}</div>
+<p class="readout small muted" aria-hidden="true">&nbsp;</p>
+{% elif d.problem and not page.problem %}<p class="muted">{{ d.problem }}</p>{% endif %}
+{% if d.about %}<p class="small muted">{{ d.about }}</p>{% endif %}

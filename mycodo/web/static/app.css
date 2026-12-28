@@ -8,12 +8,14 @@
 }
 :root[data-density="comfortable"] { --gap: 14px; --pad: 16px; --row: 36px; --font: 15px; }
 :root[data-theme="dark"] {
+  color-scheme: dark;
   --bg: #12151a; --panel: #1a1f27; --line: #2c3440; --text: #e3e7ee; --muted: #94a0b2;
   --accent: #3fb68b; --accent-text: #08130f; --good: #4cc38a; --warn: #f0b03f; --bad: #ff6b5e;
   --menu-bg: #0d1014; --menu-text: #94a0b2; --menu-current: #ffffff; --menu-hover: rgba(255, 255, 255, .07);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]) {
+    color-scheme: dark;
     --bg: #12151a; --panel: #1a1f27; --line: #2c3440; --text: #e3e7ee; --muted: #94a0b2;
     --accent: #3fb68b; --accent-text: #08130f; --good: #4cc38a; --warn: #f0b03f; --bad: #ff6b5e;
     --menu-bg: #0d1014; --menu-text: #94a0b2; --menu-current: #ffffff; --menu-hover: rgba(255, 255, 255, .07);
@@ -245,3 +247,73 @@ details.delete form { margin-top: var(--gap); }
 /* The mark of a field that's needed stays beside the field's name, and what's typed in goes under both */
 label:has(> .needed) { grid-template-columns: max-content 1fr; column-gap: 4px; }
 label:has(> .needed) > :not(.needed) { grid-column: 1 / -1; }
+
+/* Methods: their drawings, and the table of their points or steps */
+.drawing { display: block; width: 100%; height: auto; }
+.drawing .line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
+.drawing .area { fill: var(--accent); fill-opacity: .35; stroke: var(--accent); stroke-width: 1; }
+.drawing .rule, .drawing .tick { stroke: var(--line); stroke-width: 1; }
+.drawing .step { fill: var(--text); fill-opacity: .045; }
+.drawing text { fill: var(--muted); font-size: 12px; }
+.drawing .up { text-anchor: end; }
+.drawing .along, .drawing .step-name { text-anchor: middle; }
+.drawing .along.first { text-anchor: start; }
+.drawing .along.last { text-anchor: end; }
+.drawing line.now { stroke: var(--text); stroke-width: 1; stroke-dasharray: 4 3; }
+.drawing circle.now { fill: var(--accent); stroke: var(--panel); stroke-width: 2; }
+.drawing .cross { stroke: var(--muted); stroke-width: 1; }
+.drawing.small { width: 150px; height: 34px; }
+.drawing.small .line { stroke-width: 1.5; }
+.drawing.small .area { stroke-width: .5; }
+.drawing-link { display: inline-block; }
+.when-narrow { display: none; }
+@media (max-width: 700px) { .when-narrow { display: inline; } }
+/* A long name in a list to pick from doesn't make the page wider than the screen */
+.method-settings fieldset, .method-settings .group-fields, .method-settings .field, form.rows fieldset { grid-template-columns: minmax(0, 1fr); }
+.method-settings .field label { grid-template-columns: minmax(0, 1fr); }
+.method-settings select { min-width: 0; max-width: 100%; }
+#work { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap); }
+#work > p { margin: 0; }
+/* On a narrow page a drawing is scrolled, not shrunk until its text can't be read */
+.drawing-frame, .table-frame { overflow-x: auto; }
+.drawing-frame .drawing { min-width: 620px; }
+.drawing-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--gap); }
+.readout { margin: 0; min-height: 1.4em; }
+.unseen { position: absolute; left: -9999px; }
+form.rows { position: relative; }
+.step-value { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+table.points input[name$=".name"] { width: 11em; }
+table.points td { padding: 4px 6px; }
+table.points td:first-child, table.points th:first-child { padding-left: var(--pad); }
+table.points th { padding: 6px; }
+table.points .with-unit input { flex: none; }
+table.points td.actions button { min-width: var(--row); padding: 0 6px; }
+input.short { width: 6em; }
+tr.wrong > td { background: color-mix(in srgb, var(--bad) 12%, transparent); }
+details.copy-day > summary { cursor: pointer; color: var(--muted); }
+details.copy-day[open] { flex-basis: 100%; }
+.group-fields { display: grid; gap: var(--gap); }
+/* What only counts for one of the choices is shown with it */
+@supports selector(:has(*)) {
+  .method-settings .if-every, .method-settings .if-week, .method-settings .if-once, .method-settings .if-times,
+  .method-settings .if-for, .method-settings .if-until, .method-settings .if-sine, .method-settings .if-bezier,
+  .method-settings .if-schedule, .method-settings .if-end-value, tr .if-follow { display: none; }
+  .method-settings:has([name="cycle"] [value="every"]:checked) .if-every,
+  .method-settings:has([name="cycle"] [value="week"]:checked) .if-week,
+  .method-settings:has([name="cycle"] [value="once"]:checked) .if-once:not(.if-end-value),
+  .method-settings:has([name="repeat"] [value="times"]:checked) .if-times,
+  .method-settings:has([name="repeat"] [value="for"]:checked) .if-for,
+  .method-settings:has([name="repeat"] [value="until"]:checked) .if-until,
+  .method-settings:has([name="type"][value="schedule"]:checked) .if-schedule,
+  .method-settings:has([name="end"] [value="value"]:checked) .if-end-value:not(.if-once),
+  .method-settings:has([name="cycle"] [value="once"]:checked):has([name="end"] [value="value"]:checked) .if-end-value,
+  .method-settings:not(:has([name="cycle"] [value="once"]:checked)):has([name="shape"] [value="sine"]:checked) .if-sine,
+  .method-settings:not(:has([name="cycle"] [value="once"]:checked)):has([name="shape"] [value="bezier"]:checked) .if-bezier { display: grid; }
+  .method-settings:has([name="cycle"] [value="once"]:checked) .if-cycle,
+  .method-settings:has([name="values"] [value="on_off"]:checked) .if-not-on-off,
+  .method-settings:has([name="values"][value="on_off"]) .if-not-on-off,
+  .method-settings:has([name="values"] [value="on_off"]:checked) .if-numbers,
+  .method-settings:has([name="values"] [value="plain"]:checked) .if-numbers { display: none; }
+  tr:has([name$=".does"] [value="nothing"]:checked) .if-value, tr:has([name$=".does"] [value="follow"]:checked) .if-value { display: none; }
+  tr:has([name$=".does"] [value="follow"]:checked) .if-follow { display: inline; }
+}

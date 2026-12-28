@@ -1,0 +1,41 @@
+{# The fields for a method's settings, on the page that adds one and on its own. What only counts for one choice
+   is shown with it (if-..., in app.css). Without a browser that can do that, every field is there. #}
+{% macro wrong(name) %}{% if errors.get(name) %}<span class="error" role="alert">{{ errors.get(name) }}</span>{% endif %}{% endmacro %}
+{% macro options(choices, chosen) %}{% for value, label in choices %}<option value="{{ value }}"{% if value|string == chosen|string %} selected{% endif %}>{{ label }}</option>{% endfor %}{% endmacro %}
+{% macro name_field() %}
+<div class="field{% if errors.get('name') %} invalid{% endif %}">
+  <label>{{ _("Name") }}<input name="name" value="{{ typed.get('name', '') }}" required maxlength="100" autocomplete="off"></label>
+  {{ wrong("name") }}
+</div>
+{% endmacro %}
+{% macro values_fields() %}
+<div class="field">
+  <label>{{ _("What its values are") }}
+    <select name="values">
+      <option value="on_off"{% if typed.get("values") == "on_off" %} selected{% endif %}>{{ _("On and off") }}</option>
+      <option value="plain"{% if typed.get("values") == "plain" %} selected{% endif %}>{{ _("Plain numbers: a duty cycle, or a percentage that scales another method") }}</option>
+      {% for kind, units in value_choices %}<optgroup label="{{ kind }}">{{ options(units, typed.get("values")) }}</optgroup>{% endfor %}
+    </select>
+  </label>
+</div>
+<div class="field if-numbers">
+  <label class="check"><input type="checkbox" name="difference" value="1"{% if typed.get("difference") %} checked{% endif %}> {{ _("They're differences, to shift another method by") }}</label>
+  <span class="help">{{ _("2 is then two above the other method, and -2 two below.") }}</span>
+</div>
+{% endmacro %}
+{% macro length_field(name, label, help="") %}
+<div class="field{% if errors.get(name) %} invalid{% endif %}">
+  <label>{{ label }}
+    <span class="with-unit"><input name="{{ name }}" value="{{ typed.get(name, '') }}" inputmode="decimal" autocomplete="off">
+    <select name="{{ name }}_unit" aria-label="{{ _('Unit') }}">{% for unit in lengths %}<option value="{{ unit }}"{% if typed.get(name ~ "_unit", "days") == unit %} selected{% endif %}>{{ _(unit) }}</option>{% endfor %}</select></span>
+  </label>
+  {% if help %}<span class="help">{{ help }}</span>{% endif %}
+  {{ wrong(name) }}
+</div>
+{% endmacro %}
+{% macro cycle_fields() %}
+<div class="field">
+  <label>{{ _("It repeats") }}<select name="cycle">{{ options(cycles.items(), typed.get("cycle")) }}</select></label>
+</div>
+<div class="if-every group-fields">{{ length_field("length", _("Its cycle lasts"), _("Any length, such as 29.53 days for the moon, or 36 hours.")) }}</div>
+{% endmacro %}

@@ -1,0 +1,1098 @@
+"""The pages for methods: the schedules and programs there are, adding one, and a method's own page.
+
+A method's points or steps are one table, which is saved as a whole. Until it's saved, every change to it is
+drawn: the table is sent here, and what comes back is what it would be. The buttons that add, move and take
+away a row work the same way, so they need no script: without one the page is loaded with the table as it
+was typed.
+
+Values are stored in one unit for each kind of measurement, and typed and shown here in the one the method
+is set to. What was shown and is sent back as it was keeps its stored value to the last digit.
+"""
+
+import dataclasses
+import hashlib
+import math
+import re
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import datetime, time
+from typing import Any
+
+from fastapi import FastAPI, Request
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from markupsafe import Markup
+from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import FormData
+
+from mycodo import methods as calculation
+from mycodo.db import Permission
+from mycodo.methods import MOST_POINTS, How, Laid
+from mycodo.methods.schedule import MONTHS, WEEKDAYS
+from mycodo.registry import LoadedModule
+from mycodo.services import DeviceInfo, InUse, LoginInfo, MethodInfo, NotFound, ServiceError
+from mycodo.services.methods import PROGRAM, SCHEDULE, InvalidMethod, build
+from mycodo.units import UnitError, Units
+from mycodo.web import drawing, forms
+from mycodo.web.devices import KINDS, Site, _number, _text, plain
+from mycodo.web.drawing import DAY, HOUR, MINUTE, SPANS, Drawing, Values
+from mycodo.zone import system_zone
+
+PATH = "/methods"
+# A table of the most points there can be has this many fields, and some
+MOST_FIELDS = MOST_POINTS * 12
+CYCLES = {
+    "day": "Every day",
+    "week": "Every week",
+    "month": "Every month",
+    "year": "Every year",
+    "every": "Every so long, of any length",
+    "once": "Once, by the date",
+}
+LENGTHS = {"seconds": 1, "minutes": MINUTE, "hours": HOUR, "days": DAY}
+ON_OFF, PLAIN = "on_off", "plain"
+SINE = ("lowest", "highest", "waves", "peak")
+BEZIER = ("shift_angle", "x0", "y0", "x1", "y1", "x2", "y2", "x3", "y3")
+_ROW = re.compile(r"row\.(\d{1,6})\.(\w+)")
+
+Typed = dict[str, str]
+
+
+class _Wrong(ValueError):
+    """What was typed can't be read, in words."""
+
+
+# How values are shown and typed
+
+
+@dataclass(frozen=True)
+class Shown:
+    """What a method's values are, and the unit they're shown and typed in."""
+
+    on_off: bool = False
+    kind: str = ""
+    kind_name: str = ""
+    difference: bool = False
+    unit: str = ""
+    symbol: str = ""
+    out: Callable[[float], float] = float
+    back: Callable[[float], float] = float
+
+    @classmethod
+    def of(cls, units: Units, settings: Mapping[str, Any]) -> "Shown":
+        kind, difference = str(settings.get("kind") or ""), bool(settings.get("difference"))
+        if settings.get("on_off"):
+            return cls(on_off=True)
+        if not kind:
+            return cls()
+        try:
+            name, stored = units.kind(kind).name, units.values_in(kind)
+        except UnitError:
+            # A kind that was removed: its numbers are shown as they're stored
+            return cls(kind=kind, kind_name=kind, difference=difference)
+        unit = str(settings.get("unit") or stored)
+        try:
+            out, back = units.conversion(stored, unit), units.conversion(unit, stored)
+            symbol = units.unit(unit).symbol
+        except UnitError:
+            unit = stored
+            out, back = units.conversion(stored, stored), units.conversion(stored, stored)
+            symbol = units.unit(stored).symbol
+        if difference:
+            # 2 above is 3.6 above, not 35.6: a difference is converted without the offset
+            return cls(False, kind, name, True, unit, symbol, lambda x: x * out.factor, lambda x: x * back.factor)
+        return cls(False, kind, name, False, unit, symbol, out, back)
+
+    @property
+    def values(self) -> Values:
+        return Values(self.out, self.symbol, self.on_off)
+
+    @property
+    def words(self) -> str:
+        """What the values are, for a list."""
+        if self.on_off:
+            return "On and off"
+        if not self.kind:
+            return "Numbers"
+        named = f"{self.kind_name}, {self.symbol}" if self.symbol else self.kind_name
+        return f"{named}, as differences" if self.difference else named
+
+    def text(self, value: Any) -> str:
+        """A stored number as it goes in a field."""
+        if value is None or isinstance(value, bool):
+            return ""
+        return plain(float(f"{self.out(float(value)):.10g}"))
+
+    def number(self, typed: str) -> float:
+        """What a number that was typed is stored as."""
+        try:
+            return float(f"{self.back(_number(typed)):.12g}")
+        except ValueError:
+            raise _Wrong("a number is needed") from None
+
+
+def length_typed(seconds: float, days: bool = True) -> tuple[str, str]:
+    """A length of time as it's typed: a number and the largest unit it reads well in. That's one that makes it
+    a whole number, as in 90 minutes, or else the largest one, as in 29.53 days."""
+    sizes = [(unit, size) for unit, size in reversed(LENGTHS.items()) if days or unit != "days"]
+    for unit, size in sizes:
+        if seconds and seconds % size == 0 and seconds / size < 1000:
+            return plain(seconds / size), unit
+    for unit, size in sizes:
+        count = seconds / size
+        if count < 1:
+            continue
+        if math.isclose(round(count, 4) * size, seconds, rel_tol=1e-12, abs_tol=1e-6):
+            return plain(round(count, 4)), unit
+    return plain(seconds), "seconds" if seconds else "minutes"
+
+
+def length_stored(number: str, unit: str) -> float:
+    try:
+        seconds = _number(number) * LENGTHS[unit]
+    except (ValueError, KeyError):
+        raise _Wrong("it needs a length of time") from None
+    # 1.1 hours are 3960 seconds, and not a ten millionth more
+    return round(seconds, 6)
+
+
+# A method's points or steps, as a table
+
+
+class Table:
+    """The points or steps of a method as they're typed: each a row of texts, by the fields' names."""
+
+    def __init__(self, info: MethodInfo, shown: Shown) -> None:
+        self.info, self.shown = info, shown
+        self.steps = info.type == PROGRAM
+        self.cycle = str(info.settings.get("cycle", ""))
+        self.named = "Step" if self.steps else "Point"
+        self.saved = {row.id: row.options for row in info.rows}
+
+    def rows(self) -> list[Typed]:
+        return [self.typed(row.options) | {"id": row.id} for row in self.info.rows]
+
+    def typed(self, options: Mapping[str, Any]) -> Typed:
+        """A stored point or step as it's typed. What can't be shown is empty: a restored database can hold it."""
+        value, does = options.get("value"), str(options.get("does" if self.steps else "then") or "stay")
+        if does != "follow":
+            if self.shown.on_off and isinstance(value, bool):
+                does = "on" if value else "off"
+            elif value is None:
+                does = "nothing"
+        found = {"does": does, "value": self.shown.text(value) if _is_number(value) else ""}
+        if self.steps:
+            length = options.get("length") or 0
+            in_days = options.get("counted") == "days"
+            number, unit = (plain(length), "days") if in_days else length_typed(length, days=False)
+            return found | {
+                "name": str(options.get("name") or ""),
+                "length": number,
+                "length_unit": unit,
+                "schedule": str(options.get("schedule") or ""),
+                "ends": str(options.get("ends") or "time"),
+            }
+        after, unit = length_typed(options.get("after") or 0)
+        return found | {
+            "weekday": str(options.get("weekday", 0)),
+            "month": str(options.get("month", 1)),
+            "day": str(options.get("day", 1)),
+            "time": _clock(str(options.get("time") or "")),
+            "at": _clock(str(options.get("at") or "")),
+            "after": after,
+            "after_unit": unit,
+        }
+
+    def new(self, before: Typed | None) -> Typed:
+        """An empty row to fill in, after another: the day it's on and what's likely to be next are filled in."""
+        empty = self.typed({"value": None}) | {"id": "", "length": "", "length_unit": "minutes"}
+        empty |= {"time": "", "after": "", "after_unit": "minutes"}
+        empty["does"] = "on" if self.shown.on_off else "stay"
+        if before is not None:
+            for name in ("weekday", "month", "day", "after_unit", "length_unit"):
+                empty[name] = before.get(name, empty.get(name, ""))
+            if before["does"] == "on":
+                empty["does"] = "off"
+        return empty
+
+    def read(self, form: FormData) -> list[Typed]:
+        """The rows a form has, in its order, without those nothing was typed in."""
+        found: dict[int, Typed] = {}
+        for key, typed in form.multi_items():
+            match = _ROW.fullmatch(key)
+            if match and isinstance(typed, str):
+                found.setdefault(int(match[1]), {})[match[2]] = typed.strip()
+        empty = self.new(None)
+        return [empty | row for _, row in sorted(found.items())]
+
+    @staticmethod
+    def is_empty(row: Typed) -> bool:
+        """A new row that nothing was typed in."""
+        return not any(row.get(name) for name in ("id", "name", "value", "length", "time", "at", "after", "schedule"))
+
+    def stored(self, row: Typed) -> dict[str, Any]:
+        """A typed row as it's stored. Raises _Wrong for what can't be read."""
+        before = self.saved.get(row["id"])
+        was = self.typed(before) if before is not None else {}
+
+        def kept(*names: str) -> bool:
+            """Whether these are as they were shown. What's stored for them then stays: a value has digits
+            that aren't shown, and a time can have a part of a second."""
+            return before is not None and all(row[name] == was[name] for name in names)
+
+        found: dict[str, Any] = {"id": row["id"]} if row["id"] else {}
+        does = row["does"]
+        if kept("does", "value"):
+            assert before is not None
+            found["value"] = before.get("value")
+        elif does in ("on", "off"):
+            found["value"] = does == "on"
+        elif does in ("nothing", "follow"):
+            found["value"] = None
+        elif not row["value"]:
+            raise _Wrong('it needs a value, or to say "nothing from here"')
+        else:
+            found["value"] = self.shown.number(row["value"])
+        how = does if does in ("line", "follow") else "stay"
+        if self.steps:
+            if kept("length", "length_unit"):
+                assert before is not None
+                found |= {name: before[name] for name in ("length", "counted") if name in before}
+            elif not row["length"]:
+                raise _Wrong("it needs a length of time")
+            else:
+                in_days = row["length_unit"] == "days"
+                seconds = length_stored(row["length"], row["length_unit"])
+                found["counted"] = "days" if in_days else "time"
+                found["length"] = seconds / DAY if in_days else seconds
+            schedule = row["schedule"] if does == "follow" else ""
+            return found | {"name": row["name"], "does": how, "schedule": schedule, "ends": row["ends"]}
+        found["then"] = how
+        if self.cycle == "once":
+            if not row["at"]:
+                raise _Wrong("it needs a date and time")
+            found["at"] = before["at"] if before is not None and kept("at") else row["at"]
+            return found
+        if self.cycle == "every":
+            if not row["after"]:
+                raise _Wrong("it needs to say how long after the cycle begins it is")
+            stored = (
+                before["after"] if before is not None and kept("after", "after_unit") and "after" in before else None
+            )
+            found["after"] = length_stored(row["after"], row["after_unit"]) if stored is None else stored
+            return found
+        if not row["time"]:
+            raise _Wrong("it needs a time of day")
+        found["time"] = before["time"] if before is not None and kept("time") and "time" in before else row["time"]
+        for name in {"week": ("weekday",), "month": ("day",), "year": ("month", "day")}.get(self.cycle, ()):
+            try:
+                found[name] = int(row[name])
+            except ValueError:
+                raise _Wrong("it needs a day") from None
+        return found
+
+    def all_stored(self, rows: list[Typed]) -> tuple[list[Typed], list[dict[str, Any]]]:
+        """Every row that isn't empty, as typed and as stored. The points of a schedule are put in the order of
+        the clock: it's no use to a person to be told that they aren't. Raises InvalidMethod, with the number the
+        row has among those that were given."""
+        kept, stored = [], []
+        for number, row in enumerate(rows, start=1):
+            if self.is_empty(row):
+                continue
+            kept.append(row)
+            try:
+                stored.append(self.stored(row))
+            except _Wrong as error:
+                raise InvalidMethod(f"{self.named} {number}: {error}", number) from None
+        rows = kept
+        if self.steps:
+            return rows, stored
+        given = [(str(index), {k: v for k, v in one.items() if k != "id"}) for index, one in enumerate(stored)]
+        made = build(SCHEDULE, self.info.id, self.info.name, self.info.settings, given)
+        assert isinstance(made, calculation.Schedule)
+        order = calculation.in_order(made)
+        return [rows[index] for index in order], [stored[index] for index in order]
+
+    def placed(self, error: InvalidMethod, kept: list[Typed], rows: list[Typed]) -> InvalidMethod:
+        """An error about one of the rows as they'd be saved, with the number that row has on the page."""
+        if error.row is None or not 0 < error.row <= len(kept):
+            return error
+        number = next(at for at, row in enumerate(rows, start=1) if row is kept[error.row - 1])
+        said = str(error)
+        begins = f"{self.named} {error.row}"
+        if said.startswith(begins):
+            said = f"{self.named} {number}{said.removeprefix(begins)}"
+        return InvalidMethod(said, number)
+
+    def changed(self, rows: list[Typed], do: str, form: FormData) -> tuple[list[Typed], str]:
+        """The rows after one of the table's buttons, and what to say when it couldn't be done."""
+        what, _, which = do.partition(".")
+        at = int(which) if which.isdecimal() and len(which) < 7 else len(rows)
+        rows = list(rows)
+        if what == "add":
+            rows.insert(at + 1, self.new(rows[min(at, len(rows) - 1)] if rows else None))
+        elif what == "remove" and at < len(rows):
+            del rows[at]
+        elif what in ("up", "down") and at < len(rows):
+            to = at - 1 if what == "up" else at + 1
+            if 0 <= to < len(rows):
+                rows[at], rows[to] = rows[to], rows[at]
+        elif what == "copy":
+            day, to_days = _text(form, "copy_from"), {one for one in form.getlist("copy_to") if isinstance(one, str)}
+            to_days -= {day}
+            copied = [row for row in rows if row["weekday"] == day and not self.is_empty(row)]
+            if not copied or day not in map(str, range(7)):
+                return rows, "The day to copy has no points."
+            if not to_days:
+                return rows, "Choose the days to copy it to."
+            rows = [row for row in rows if row["weekday"] not in to_days]
+            for to_day in sorted(to_days & set(map(str, range(7)))):
+                rows += [row | {"id": "", "weekday": to_day} for row in copied]
+            first = int(self.info.settings.get("week_begins", 0))
+            rows.sort(key=lambda row: ((int(row["weekday"] or 0) - first) % 7, row["time"]))
+        return rows, ""
+
+    def spans(self, rows: Sequence[Typed]) -> list[str]:
+        """Which part of a program each step is, from its lengths: "day 15 to 42", or "to 1 h 30 min"."""
+        if not self.steps:
+            return []
+        found, had = [], 0.0
+        try:
+            lengths = [0 if self.is_empty(row) else length_stored(row["length"], row["length_unit"]) for row in rows]
+        except _Wrong:
+            return [""] * len(rows)
+        whole = bool(lengths) and all(row["length_unit"] == "days" or self.is_empty(row) for row in rows)
+        for length in lengths:
+            if whole and length:
+                first, last = had / DAY + 1, (had + length) / DAY
+                found.append(f"day {first:.0f} to {last:.0f}" if last > first else f"day {first:.0f}")
+            else:
+                found.append(f"to {drawing.lasts(had + length)}" if length else "")
+            had += length
+        return found
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool)
+
+
+def _clock(stored: str) -> str:
+    """A stored time, or date and time, as the browser's field takes it: seconds only where there are some."""
+    text = stored.partition(".")[0]
+    return text.removesuffix(":00") if text.count(":") == 2 else text
+
+
+def _mark(info: MethodInfo) -> str:
+    """What the settings and the points or steps are, in short, as "settings.rows": a page that was loaded before
+    they were changed says another."""
+    rows = [(row.id, sorted(row.options.items())) for row in info.rows]
+    return ".".join(
+        hashlib.sha256(repr(what).encode()).hexdigest()[:16] for what in (sorted(info.settings.items()), rows)
+    )
+
+
+def _settings_changed(info: MethodInfo, form: FormData) -> bool:
+    """Whether the settings aren't those the page was drawn with any more. The numbers typed on it can then be in
+    another unit than the one that's set."""
+    return _text(form, "mark").partition(".")[0] != _mark(info).partition(".")[0]
+
+
+CHANGED_ELSEWHERE = "Its settings were changed elsewhere since this page was loaded."
+
+
+# The settings, as they're typed
+
+
+def settings_typed(info: MethodInfo, shown: Shown) -> Typed:
+    """A method's settings as its form shows them."""
+    saved = info.settings
+    zone = system_zone()
+
+    def moment(name: str) -> str:
+        try:
+            return _clock(datetime.fromisoformat(str(saved[name])).astimezone(zone).replace(tzinfo=None).isoformat())
+        except (KeyError, ValueError, OverflowError):
+            return ""
+
+    length, length_unit = length_typed(saved.get("length") or 0)
+    lasts, lasts_unit = length_typed(saved.get("lasts") or 0)
+    end_value = saved.get("end_value")
+    typed = {
+        "name": info.name,
+        "values": ON_OFF if shown.on_off else f"{shown.kind}|{shown.unit}" if shown.kind else PLAIN,
+        "difference": "1" if saved.get("difference") else "",
+        "lowest": shown.text(saved.get("lowest")),
+        "highest": shown.text(saved.get("highest")),
+        "cycle": str(saved.get("cycle", "")),
+        "length": length if saved.get("length") else "",
+        "length_unit": length_unit,
+        "start": moment("start"),
+        "week_begins": str(saved.get("week_begins", 0)),
+        "repeat": str(saved.get("repeat", "")),
+        "times": str(saved.get("times", 1)),
+        "lasts": lasts if saved.get("lasts") else "",
+        "lasts_unit": lasts_unit,
+        "until": moment("until"),
+        "end": str(saved.get("end", "")),
+        "end_value": ("on" if end_value else "off") if isinstance(end_value, bool) else shown.text(end_value),
+        "shape": "points",
+    }
+    shape = saved.get("shape")
+    if isinstance(shape, Mapping):
+        typed |= {"shape": str(shape.get("type", ""))} | _shape_typed(shape, shown, typed["cycle"])
+    return typed
+
+
+def _shape_typed(shape: Mapping[str, Any], shown: Shown, cycle: str) -> Typed:
+    try:
+        if shape["type"] == "sine":
+            size, waves = abs(shape["amplitude"]), shape["frequency"]
+            peak = 0.0
+            if waves:
+                # Where in the cycle it's first at its highest. One that's upside down is half a wave on.
+                angle = shape["shift_angle"] + (90 if shape["amplitude"] >= 0 else 270) / waves
+                peak = angle % abs(360 / waves) / 360
+            minutes = peak * 1440
+            is_time = cycle == "day" and math.isclose(minutes, round(minutes), abs_tol=1e-6)
+            clock = divmod(round(minutes) % 1440, 60)
+            return {
+                "sine.lowest": shown.text(shape["shift_y"] - size),
+                "sine.highest": shown.text(shape["shift_y"] + size),
+                "sine.waves": plain(waves),
+                "sine.peak": f"{clock[0]:02d}:{clock[1]:02d}" if is_time else f"{plain(round(peak * 100, 4))} %",
+            }
+        return {f"bezier.{name}": shown.text(shape[name]) if name[0] == "y" else plain(shape[name]) for name in BEZIER}
+    except (KeyError, TypeError, ValueError):
+        return {}
+
+
+def _shape_stored(kind: str, form: Typed, shown: Shown, errors: dict[str, str]) -> dict[str, Any] | None:
+    numbers: dict[str, float] = {}
+    for name in SINE if kind == "sine" else BEZIER:
+        typed = form.get(f"{kind}.{name}", "")
+        try:
+            if name in ("lowest", "highest") or name[0] == "y":
+                numbers[name] = shown.number(typed)
+            elif name == "peak":
+                numbers[name] = _peak(typed)
+            else:
+                numbers[name] = _number(typed)
+        except (_Wrong, ValueError):
+            errors[f"{kind}.{name}"] = "A number is needed"
+    if errors:
+        return None
+    if kind == "bezier":
+        return {"type": "bezier"} | numbers
+    lowest, highest, waves = numbers["lowest"], numbers["highest"], numbers["waves"]
+    if highest < lowest:
+        errors["sine.highest"] = "The highest is above the lowest"
+    if waves <= 0:
+        errors["sine.waves"] = "At least part of a wave: more than 0"
+    if errors:
+        return None
+    angle = (numbers["peak"] * 360 - 90 / waves) % (360 / waves)
+    return {
+        "type": "sine",
+        "amplitude": (highest - lowest) / 2,
+        "frequency": waves,
+        "shift_angle": float(f"{angle:.12g}"),
+        "shift_y": (highest + lowest) / 2,
+    }
+
+
+def _peak(typed: str) -> float:
+    """Where in the cycle a wave is highest, 0 to 1: typed as a time of day, or as how far through it is."""
+    if ":" in typed:
+        at = time.fromisoformat(typed.zfill(5))
+        return (at.hour * 3600 + at.minute * 60 + at.second) / DAY
+    return _number(typed.removesuffix("%").strip()) / 100
+
+
+def settings_read(
+    form: FormData, units: Units, info: MethodInfo | None, type: str
+) -> tuple[Typed, dict[str, Any], dict[str, str]]:
+    """The settings a form has: as they were typed, as they're stored, and what's wrong, by the field.
+
+    Only what counts for what was chosen is read: the length of a cycle isn't looked at for one of a day.
+
+    :param info: the method as it's saved, or None for a new one
+    """
+    typed = {key: value.strip() for key, value in form.items() if isinstance(value, str) and not _ROW.fullmatch(key)}
+    typed.setdefault("difference", "")
+    errors: dict[str, str] = {}
+    found: dict[str, Any] = {}
+    was = Shown.of(units, info.settings) if info is not None else None
+    before = settings_typed(info, was) if info is not None and was is not None else {}
+
+    def kept(*names: str) -> bool:
+        return info is not None and all(typed.get(name, "") == before.get(name) for name in names)
+
+    values = typed.get("values", "")
+    if values:
+        kind, _, unit = values.partition("|")
+        numbers = values not in (ON_OFF, PLAIN)
+        found["on_off"] = values == ON_OFF
+        found["kind"], found["unit"] = (kind, unit) if numbers else ("", "")
+        found["difference"] = numbers and bool(typed["difference"])
+    new = Shown.of(units, {**(info.settings if info is not None else {}), **found})
+    same = was is not None and (was.on_off, was.kind, was.difference) == (new.on_off, new.kind, new.difference)
+    # The unit beside a field is the one the page was drawn with, also when another is chosen on it
+    shown = was if same and was is not None else new
+
+    def number(name: str) -> float | bool | None:
+        text = typed.get(name, "")
+        if shown.on_off:
+            if text not in ("on", "off"):
+                raise _Wrong("on or off is needed")
+            return text == "on"
+        return shown.number(text)
+
+    def moment(name: str) -> str | None:
+        if not typed.get(name):
+            return None
+        try:
+            return datetime.fromisoformat(typed[name]).replace(tzinfo=system_zone()).isoformat()
+        except ValueError:
+            errors[name] = "A date and time is needed"
+            return None
+
+    for name in ("lowest", "highest"):
+        if name not in typed or (same and kept(name)):
+            continue
+        try:
+            found[name] = shown.number(typed[name]) if typed[name] and not new.on_off else None
+        except _Wrong:
+            errors[name] = "A number is needed, or nothing"
+
+    def length(name: str) -> None:
+        if kept(name, f"{name}_unit"):
+            return
+        try:
+            found[name] = length_stored(typed.get(name, ""), typed.get(f"{name}_unit", ""))
+        except _Wrong:
+            errors[name] = "A length of time is needed"
+
+    if type == SCHEDULE:
+        cycle = found["cycle"] = typed.get("cycle") or "day"
+        if cycle == "week" and typed.get("week_begins", "").isdecimal():
+            found["week_begins"] = int(typed["week_begins"])
+        if cycle == "every":
+            length("length")
+            if "start" in typed and not kept("start"):
+                found["start"] = moment("start")
+        shape = typed.get("shape", "")
+        if shape == "points":
+            found["shape"] = None
+        elif shape in ("sine", "bezier"):
+            names = [f"{shape}.{name}" for name in (SINE if shape == "sine" else BEZIER)]
+            if not (same and kept("shape", "cycle", *names)):
+                found["shape"] = _shape_stored(shape, typed, shown, errors)
+    else:
+        repeat = found["repeat"] = typed.get("repeat") or "once"
+        if repeat == "times" and not kept("times"):
+            text = typed.get("times", "")
+            if text.isdecimal() and 0 < len(text) < 10:
+                found["times"] = int(text)
+            else:
+                errors["times"] = "A whole number is needed, at least 1"
+        elif repeat == "for":
+            length("lasts")
+        elif repeat == "until" and not kept("until"):
+            found["until"] = moment("until")
+    if typed.get("end") and (type == PROGRAM or found.get("cycle") == "once"):
+        found["end"] = typed["end"]
+        if typed["end"] == "value" and not (same and kept("end_value")):
+            try:
+                found["end_value"] = number("end_value")
+            except _Wrong as error:
+                errors["end_value"] = str(error).capitalize()
+    return typed, found, errors
+
+
+# What a page shows of a method
+
+
+@dataclass(frozen=True)
+class User:
+    """Something that uses a method, with where to look at it."""
+
+    name: str
+    what: str
+    where: str
+    href: str
+    enabled: bool | None = None
+
+
+@dataclass(frozen=True)
+class Line:
+    """A method in the list."""
+
+    info: MethodInfo
+    values: str
+    summary: str
+    users: int
+    drawing: Drawing
+
+
+@dataclass
+class Page:
+    """What a method's own page shows of its table, as saved or as typed."""
+
+    rows: list[Typed]
+    drawing: Drawing
+    # Which row something's wrong with, counted from 1, and what
+    problem: str = ""
+    wrong_row: int | None = None
+    unsaved: bool = False
+    span: str = ""
+    spans: list[str] = field(default_factory=list)
+
+
+def summary_of(info: MethodInfo) -> str:
+    """How a method goes, in a few words."""
+    saved, count = info.settings, len(info.rows)
+    if info.type == SCHEDULE:
+        cycle = str(saved.get("cycle", ""))
+        how = {"every": f"Every {drawing.lasts(saved.get('length') or 0)}", "once": "Once"}.get(
+            cycle, CYCLES.get(cycle, cycle)
+        )
+        shape = saved.get("shape")
+        if shape:
+            return f"{how}, {'a sine wave' if shape.get('type') == 'sine' else 'a Bezier curve'}"
+        return f"{how}, {count} point{'' if count == 1 else 's'}"
+    seconds = sum(
+        (row.options.get("length") or 0) * (DAY if row.options.get("counted") == "days" else 1) for row in info.rows
+    )
+    how = f"{count} step{'' if count == 1 else 's'}, {drawing.lasts(seconds)}"
+    repeat = str(saved.get("repeat", "once"))
+    more = {
+        "times": f"{saved.get('times')} times",
+        "for": f"repeated for {drawing.lasts(saved.get('lasts') or 0)}",
+        "until": "repeated until a date",
+        "forever": "repeated until it's stopped",
+    }.get(repeat, "")
+    return f"{how}, {more}" if more else how
+
+
+def label_of(units: Units, info: MethodInfo) -> str:
+    """A method in a list to pick from."""
+    return f"{info.name} · {info.type} · {Shown.of(units, info.settings).words}"
+
+
+def note_of(info: MethodInfo) -> str:
+    """What to say of a method where it's picked: what's wrong with it, or from when it counts."""
+    if info.fault:
+        return f"It can't be used as it is: {info.fault}"
+    if info.type == PROGRAM or (info.settings.get("cycle") == "every" and not info.settings.get("start")):
+        return "It begins when this is activated with it, and goes on after a restart. Start over begins it again."
+    return ""
+
+
+def small_drawing(site: Site, method_id: str, every: Mapping[str, calculation.Method] | None = None) -> Drawing:
+    """A method's line, for beside its name. Nothing for one that can't be drawn."""
+    every = site.methods.every() if every is None else every
+    method = every.get(method_id)
+    if method is None:
+        return Drawing()
+    try:
+        calculation.check(method)
+        calculation.check_laid(method, every)
+    except calculation.MethodError as error:
+        return Drawing(problem=str(error))
+    values = Values(on_off=method.on_off)
+    return drawing.draw(method, every, datetime.now(system_zone()), values, small=True)
+
+
+def method_picks(site: Site) -> tuple[list[forms.Pick], Callable[[str], Markup]]:
+    """The methods an option can choose from, and what draws one."""
+    units = site.registry.units
+    listed = [
+        forms.Pick(info.id, label_of(units, info), kind=info.type, note=note_of(info)) for info in site.methods.all()
+    ]
+    return listed, lambda method_id: small_drawing(site, method_id).svg
+
+
+def add_pages(app: FastAPI, site: Site) -> None:
+    methods, units = site.methods, site.registry.units
+
+    def context(login: LoginInfo, **more: Any) -> dict[str, Any]:
+        return {"active": "methods", "may_edit": login.user.may(Permission.EDIT_SETTINGS)} | more
+
+    def find(method_id: str) -> MethodInfo:
+        try:
+            return methods.get(method_id)
+        except NotFound as error:
+            raise site.refused(str(error), 404) from None
+
+    async def sent(request: Request) -> tuple[LoginInfo, FormData]:
+        """A form of someone who may change methods."""
+        login = await run_in_threadpool(site.logged_in, request, Permission.EDIT_SETTINGS)
+        form = await request.form(max_fields=MOST_FIELDS)
+        site.checked(request, login, _text(form, "csrf"))
+        return login, form
+
+    def value_choices(only: str = "") -> list[tuple[str, list[tuple[str, str]]]]:
+        """Every kind of measurement, or only one, with the units its values can be typed in."""
+        found = []
+        listed = [one for one in units.kinds.values() if only in ("", one.key)]
+        for kind in sorted(listed, key=lambda one: one.name.lower()):
+            offered = []
+            # The kind's own first, which is the one its sensors report
+            for unit in sorted(methods.units_for(kind.key), key=lambda one: one != kind.units[0]):
+                one = units.unit(unit)
+                offered.append((f"{kind.key}|{unit}", f"{kind.name}, {one.symbol or one.name}"))
+            found.append((kind.name, offered))
+        return found
+
+    def users_of(method_id: str) -> list[User]:
+        """What uses a method, one line each, a Function's option by the name it has on its page."""
+        found = []
+        for use in methods.used_by(method_id):
+            try:
+                if use.owner_kind == "method":
+                    other = methods.get(use.owner_id)
+                    found.append(User(use.owner_name, other.type.capitalize(), use.option, f"{PATH}/{use.owner_id}"))
+                    continue
+                device = site.devices.get(use.owner_id)
+                top = site.devices.get(device.parent_id) if device.parent_id else device
+            except NotFound:
+                # Deleted since
+                continue
+            found.append(_device_user(device, top, use.option, site.registry.find(device.kind, device.module)))
+        return found
+
+    def drawn(method: calculation.Method, held: Mapping[str, calculation.Method], shown: Shown, span: str) -> Drawing:
+        return drawing.draw(method, held, datetime.now(system_zone()), shown.values, span)
+
+    def page_of(info: MethodInfo, shown: Shown, span: str) -> Page:
+        """The table and the drawing as they're saved."""
+        table = Table(info, shown)
+        rows = table.rows()
+        try:
+            method, held = methods.built(info.id)
+            picture = Drawing() if info.fault else drawn(method, held, shown, span)
+        except InvalidMethod:
+            picture = Drawing()
+        return Page(rows, picture, span=span, spans=table.spans(rows))
+
+    def page_typed(info: MethodInfo, shown: Shown, rows: list[Typed], span: str) -> Page:
+        """The table and the drawing as they'd be with these rows. Nothing is saved."""
+        table = Table(info, shown)
+        made = Page(rows, Drawing(), unsaved=True, span=span, spans=table.spans(rows))
+        try:
+            kept, stored = table.all_stored(rows)
+            method, held, wrong = methods.tried(info.id, stored)
+            if wrong is not None:
+                raise table.placed(wrong, kept, rows)
+            made.drawing = drawn(method, held, shown, span)
+        except InvalidMethod as error:
+            made.problem = str(error)
+        return made
+
+    def laid_choices(info: MethodInfo) -> dict[str, list[MethodInfo]]:
+        """The methods that can scale this one, and those that can shift it."""
+        every = methods.every()
+        this = every.get(info.id)
+        found: dict[str, list[MethodInfo]] = {"times": [], "plus": []}
+        if this is None or info.settings.get("on_off"):
+            return found
+        for other in methods.all():
+            if other.id == info.id or other.fault:
+                continue
+            for how, listed in found.items():
+                try:
+                    laid = dataclasses.replace(this, laid=(*this.laid, Laid(How(how), other.id)))
+                    calculation.check_laid(laid, {**every, info.id: laid})
+                except calculation.MethodError:
+                    continue
+                listed.append(other)
+        return found
+
+    async def method_page(
+        request: Request,
+        login: LoginInfo,
+        info: MethodInfo,
+        page: Page | None = None,
+        status: int = 200,
+        *,
+        typed: Typed | None = None,
+        errors: Mapping[str, str] | None = None,
+        **more: Any,
+    ) -> Response:
+        """A method's page, as saved or with what was typed and what's wrong with it."""
+
+        def gather() -> dict[str, Any]:
+            shown = Shown.of(units, info.settings)
+            span = request.query_params.get("span", "")
+            every = methods.all() if info.type == PROGRAM else []
+            users = users_of(info.id)
+            return {
+                "method": info,
+                "shown": shown,
+                "page": page or page_of(info, shown, span if span in SPANS else ""),
+                "typed": settings_typed(info, shown) | (typed or {}),
+                "users": users,
+                "laid_choices": laid_choices(info),
+                "summary": summary_of(info),
+                "schedules": [one for one in every if one.type == SCHEDULE],
+                # While it's used its values stay of the kind they are, in any unit of it
+                "value_choices": value_choices(shown.kind if users else ""),
+            }
+
+        found = await run_in_threadpool(gather)
+        found |= _fixed(info) | {"errors": errors or {}, "problem": "", "note": "", "take_rows": False} | more
+        return site.page(request, "method.html", login, status=status, **context(login, **found))
+
+    # The lists
+
+    @app.get(PATH, response_class=HTMLResponse)
+    async def method_list(request: Request, deleted: str = "") -> Response:
+        login = await run_in_threadpool(site.logged_in, request, Permission.VIEW_SETTINGS)
+
+        def lines() -> list[Line]:
+            every = methods.every()
+            return [
+                Line(
+                    info,
+                    Shown.of(units, info.settings).words,
+                    summary_of(info),
+                    len({(use.owner_kind, use.owner_id) for use in methods.used_by(info.id)}),
+                    Drawing() if info.fault else small_drawing(site, info.id, every),
+                )
+                for info in methods.all()
+            ]
+
+        found = await run_in_threadpool(lines)
+        schedules = [line for line in found if line.info.type == SCHEDULE]
+        programs = [line for line in found if line.info.type == PROGRAM]
+        note = "The method is deleted." if deleted else ""
+        return site.page(
+            request, "methods.html", login, **context(login, schedules=schedules, programs=programs, note=note)
+        )
+
+    @app.get(PATH + "/add", response_class=HTMLResponse)
+    async def add_page(request: Request, type: str = "") -> Response:
+        login = await run_in_threadpool(site.logged_in, request, Permission.EDIT_SETTINGS)
+        return await add_form(request, login, {"type": type, "cycle": "day", "values": "temperature|celsius"}, {}, "")
+
+    async def add_form(
+        request: Request, login: LoginInfo, typed: Typed, errors: Mapping[str, str], problem: str, status: int = 200
+    ) -> Response:
+        choices = await run_in_threadpool(value_choices)
+        more = context(login, typed=typed, errors=errors, problem=problem, value_choices=choices, cycles=CYCLES)
+        return site.page(request, "method_add.html", login, status=status, **more, lengths=LENGTHS)
+
+    @app.post(PATH + "/add", response_class=HTMLResponse)
+    async def add(request: Request) -> Response:
+        login, form = await sent(request)
+        type = _text(form, "type")
+        if type not in (SCHEDULE, PROGRAM):
+            typed = {key: value for key, value in form.items() if isinstance(value, str)}
+            return await add_form(request, login, typed, {"type": "Choose one of the two"}, "", 400)
+        typed, settings, errors = settings_read(form, units, None, type)
+        if errors:
+            return await add_form(request, login, typed, errors, "", 400)
+        try:
+            info = await run_in_threadpool(methods.add, type, typed.get("name", ""), settings)
+        except ServiceError as error:
+            return await add_form(request, login, typed, {}, f"Not added. {error}", 400)
+        return RedirectResponse(f"{PATH}/{info.id}?added=1", 303)
+
+    # A method's own page
+
+    @app.get(PATH + "/{method_id}", response_class=HTMLResponse)
+    async def show(request: Request, method_id: str, added: str = "", saved: str = "", copied: str = "") -> Response:
+        login = await run_in_threadpool(site.logged_in, request, Permission.VIEW_SETTINGS)
+        info = await run_in_threadpool(find, method_id)
+        page = None
+        if not info.rows and not info.settings.get("shape") and login.user.may(Permission.EDIT_SETTINGS):
+            # An empty table begins with a row to fill in
+            shown = Shown.of(units, info.settings)
+            empty = "It has no steps yet." if info.type == PROGRAM else "It has no points yet."
+            page = Page([Table(info, shown).new(None)], Drawing(problem=empty), spans=[""])
+        steps = "steps" if info.type == PROGRAM else "points"
+        note = f"The {info.type} is added. Fill in its {steps} and save them." if added else ""
+        note = note or ("Saved." if saved else "This is the copy." if copied else "")
+        return await method_page(request, login, info, page, note=note)
+
+    @app.post(PATH + "/{method_id}", response_class=HTMLResponse)
+    async def save(request: Request, method_id: str) -> Response:
+        """Its name and settings."""
+        login, form = await sent(request)
+        info = await run_in_threadpool(find, method_id)
+        if _settings_changed(info, form):
+            problem = f"Not saved. {CHANGED_ELSEWHERE} This is how they are now."
+            return await method_page(request, login, info, None, 409, problem=problem)
+        typed, settings, errors = settings_read(form, units, info, info.type)
+        if errors:
+            problem = "Not saved: see what's marked in its settings."
+            return await method_page(request, login, info, None, 400, typed=typed, errors=errors, problem=problem)
+        # Asked for where the points don't fit what's set: they go, and the settings are saved
+        rows: list[Any] | None = [] if "take_rows" in form else None
+        try:
+            await run_in_threadpool(
+                lambda: methods.change(info.id, name=typed.get("name", ""), settings=settings, rows=rows)
+            )
+        except ServiceError as error:
+            fits = not info.rows or rows is not None or await run_in_threadpool(_fits_empty, info, settings)
+            return await method_page(
+                request, login, info, None, 400, typed=typed, problem=f"Not saved. {error}", take_rows=not fits
+            )
+        await site.daemon.method_changed(info.id)
+        return RedirectResponse(f"{PATH}/{info.id}?saved=1", 303)
+
+    def _fits_empty(info: MethodInfo, settings: Mapping[str, Any]) -> bool:
+        """Whether it's something else than its points or steps that stops these settings from being saved."""
+        try:
+            made = build(info.type, info.id, info.name, {**info.settings, **settings}, [])
+            calculation.check(made)
+        except (InvalidMethod, calculation.MethodError):
+            return True
+        return False
+
+    @app.post(PATH + "/{method_id}/rows", response_class=HTMLResponse)
+    async def rows(request: Request, method_id: str) -> Response:
+        """Its table: saved, or with ``do`` changed and drawn as it would be."""
+        login, form = await sent(request)
+        info = await run_in_threadpool(find, method_id)
+        shown = Shown.of(units, info.settings)
+        table = Table(info, shown)
+        typed, do = table.read(form), _text(form, "do")
+        span = _text(form, "span") if _text(form, "span") in SPANS else ""
+        mark = _text(form, "mark")
+        stale = _settings_changed(info, form)
+        if stale and not do:
+            problem = f"Not saved. {CHANGED_ELSEWHERE} This is how it is now."
+            return await method_page(request, login, info, None, 409, problem=problem)
+        if do:
+            if stale:
+                page = await run_in_threadpool(page_of, info, shown, span)
+                page.problem, mark = f"{CHANGED_ELSEWHERE} Load it again.", _mark(info)
+            else:
+                typed, problem = table.changed(typed, do, form)
+                page = await run_in_threadpool(page_typed, info, shown, typed, span)
+                page.problem = problem or page.problem
+            if not request.headers.get("HX-Request"):
+                return await method_page(request, login, info, page, mark=mark)
+            template = "partials/method_drawing.html" if do == "draw" else "partials/method_work.html"
+            every = await run_in_threadpool(methods.all) if info.type == PROGRAM else []
+            more = {"method": info, "shown": shown, "page": page} | _fixed(info) | {"mark": mark}
+            more["schedules"] = [one for one in every if one.type == SCHEDULE]
+            return site.page(request, template, login, **context(login, **more))
+
+        async def again(problem: str, row: int | None = None, status: int = 400) -> Response:
+            page = await run_in_threadpool(page_typed, info, shown, typed, span)
+            page.problem, page.wrong_row = "", row
+            return await method_page(request, login, info, page, status, problem=problem)
+
+        if mark != _mark(info):
+            # Someone else's points would go without a word, and a step's ID may not be there any more
+            for row in typed:
+                row["id"] = row["id"] if row["id"] in table.saved else ""
+            changed = f"Not saved: its {table.named.lower()}s were changed elsewhere since this page was loaded. "
+            return await again(changed + "Below is what you typed. Save again to put it in their place.", status=409)
+        try:
+            typed, stored = await run_in_threadpool(table.all_stored, typed)
+            await run_in_threadpool(methods.set_rows, info.id, stored)
+        except InvalidMethod as error:
+            return await again(f"Not saved. {error}", error.row)
+        except ServiceError as error:
+            return await again(f"Not saved. {error}")
+        await site.daemon.method_changed(info.id)
+        return RedirectResponse(f"{PATH}/{info.id}?saved=1" + (f"&span={span}" if span else ""), 303)
+
+    # What's laid over it
+
+    async def laid_change(request: Request, method_id: str, change: Callable[[MethodInfo, FormData], Any]) -> Response:
+        login, form = await sent(request)
+        info = await run_in_threadpool(find, method_id)
+        try:
+            await run_in_threadpool(change, info, form)
+        except ServiceError as error:
+            status = 404 if isinstance(error, NotFound) else 400
+            return await method_page(request, login, info, None, status, problem=f"Not saved. {error}")
+        await site.daemon.method_changed(info.id)
+        return RedirectResponse(f"{PATH}/{info.id}?saved=1#laid", 303)
+
+    @app.post(PATH + "/{method_id}/laid", response_class=HTMLResponse)
+    async def lay(request: Request, method_id: str) -> Response:
+        def change(info: MethodInfo, form: FormData) -> None:
+            how, _, laid = _text(form, "laid").partition("|")
+            if not laid:
+                raise ServiceError("Choose a method to lay over this one")
+            methods.lay(info.id, how, laid, _text(form, "finished") or "last")
+
+        return await laid_change(request, method_id, change)
+
+    @app.post(PATH + "/{method_id}/laid/{entry_id}", response_class=HTMLResponse)
+    async def change_laid(request: Request, method_id: str, entry_id: str) -> Response:
+        def change(info: MethodInfo, form: FormData) -> None:
+            if "remove" in form:
+                methods.unlay(info.id, entry_id)
+            else:
+                methods.change_laid(info.id, entry_id, finished=_text(form, "finished"))
+
+        return await laid_change(request, method_id, change)
+
+    # The whole of it
+
+    @app.post(PATH + "/{method_id}/copy")
+    async def copy(request: Request, method_id: str) -> Response:
+        await sent(request)
+        info = await run_in_threadpool(find, method_id)
+        try:
+            made = await run_in_threadpool(methods.copy, info.id)
+        except ServiceError as error:
+            raise site.refused(f"Not copied. {error}", 400) from None
+        return RedirectResponse(f"{PATH}/{made.id}?copied=1", 303)
+
+    @app.get(PATH + "/{method_id}/delete", response_class=HTMLResponse)
+    async def delete_page(request: Request, method_id: str) -> Response:
+        login = await run_in_threadpool(site.logged_in, request, Permission.EDIT_SETTINGS)
+        info = await run_in_threadpool(find, method_id)
+        users = await run_in_threadpool(users_of, info.id)
+        return site.page(request, "method_delete.html", login, **context(login, method=info, users=users))
+
+    @app.post(PATH + "/{method_id}/delete", response_class=HTMLResponse)
+    async def delete(request: Request, method_id: str) -> Response:
+        login, _ = await sent(request)
+        info = await run_in_threadpool(find, method_id)
+        try:
+            await run_in_threadpool(methods.delete, info.id)
+        except InUse:
+            users = await run_in_threadpool(users_of, info.id)
+            more = context(login, method=info, users=users)
+            return site.page(request, "method_delete.html", login, status=409, **more)
+        await site.daemon.method_changed(info.id)
+        return RedirectResponse(f"{PATH}?deleted=1", 303)
+
+
+def _fixed(info: MethodInfo) -> dict[str, Any]:
+    """What a method's page needs that's the same for every method."""
+    first = info.settings.get("week_begins", 0)
+    first = first if isinstance(first, int) else 0
+    return {
+        "mark": _mark(info),
+        "zone": str(system_zone()),
+        "cycles": CYCLES,
+        "lengths": LENGTHS,
+        "span_choices": SPANS,
+        # In the order of its week
+        "weekdays": [((first + index) % 7, WEEKDAYS[(first + index) % 7]) for index in range(7)],
+        "all_weekdays": list(enumerate(WEEKDAYS)),
+        "months": list(enumerate(MONTHS))[1:],
+        "bezier": BEZIER,
+    }
+
+
+def _device_user(device: DeviceInfo, top: DeviceInfo, option: str, module: LoadedModule | None) -> User:
+    """A device that uses a method, or the Function an Action that does belongs to."""
+    # An option in a list is named with its item: the list's own label says where to look
+    first = option.split(".")[0]
+    declared = module.declaration.get("options", ()) if module is not None else ()
+    where = next((str(one.get("label") or first) for one in declared if one["id"] == first), first)
+    path, singular = next(((one.path, one.singular) for one in KINDS if one.key == top.kind), ("", top.kind))
+    href = f"/{path}/{top.id}" if path else ""
+    if device is top:
+        return User(device.name, singular, where, href, device.enabled)
+    href = f"{href}/actions/{device.id}" if href else ""
+    return User(f"{device.name} ({top.name})", "Action", where, href, device.enabled and top.enabled)
