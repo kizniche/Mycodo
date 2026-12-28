@@ -22,6 +22,10 @@
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <input type="hidden" name="mark" value="{{ mark }}">
   <h2 class="padded">{{ _("Steps") if steps else _("Points") }}</h2>
+  <p class="pad muted small">
+    {%- if steps %}{{ _("They run from the first to the last once it's started. Each says how long it lasts and what the value is in it.") }}{% if not on_off %} {{ _("A step that goes in a line ends at the next step's value.") }}{% endif %} {{ _('With "Nothing in this step", what follows this turns its outputs off for that long.') }}
+    {%- else %}{{ _("Each says what the value is from then on, until the next point.") }}{% if not on_off %} {{ _("One that goes in a line changes little by little to the next point's value.") }}{% endif %} {{ _('With "Nothing from here", what follows this turns its outputs off until the next point.') }}{% endif -%}
+  </p>
   <fieldset{% if not may_edit %} disabled{% endif %}>
   <div class="table-frame" hx-post="{{ here }}" hx-trigger="change" hx-target="#drawing" hx-vals='{"do": "draw"}'>
   <table class="list points">

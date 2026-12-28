@@ -17,6 +17,7 @@
       {% for kind, units in value_choices %}<optgroup label="{{ kind }}">{{ options(units, typed.get("values")) }}</optgroup>{% endfor %}
     </select>
   </label>
+  <span class="help">{{ _("For a setpoint, what the sensor measures: a temperature for a heater, a humidity for a humidifier. It can only be used where that fits.") }}</span>
 </div>
 <div class="field if-numbers">
   <label class="check"><input type="checkbox" name="difference" value="1"{% if typed.get("difference") %} checked{% endif %}> {{ _("They're differences, to shift another method by") }}</label>

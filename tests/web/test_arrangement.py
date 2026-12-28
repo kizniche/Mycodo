@@ -485,10 +485,7 @@ def test_what_uses_a_device_is_on_its_page(client, daemon):
     assert re.search(
         r'<details class="card used-by" id="used-by">\s*<summary><h2>Used by <span class="muted">\(0\)</span>', nothing
     )
-    assert (
-        nothing.index('id="used-by"') < nothing.index('<div id="log"')
-        and "Nothing has it chosen in an option." in nothing
-    )
+    assert nothing.index('id="used-by"') < nothing.index('<div id="log"') and "Nothing uses it yet." in nothing
     assert "and programs that use the API" in nothing
     uses = {"measurement": {"measurement": gauge.measurements[0].id}, "raise_output": {"channel": channel.id}}
     day = client.devices.add("function", "test_regulator", name="Day", options=uses)

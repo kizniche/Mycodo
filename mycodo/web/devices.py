@@ -252,6 +252,7 @@ class CommandView:
 
     id: str
     label: str
+    help: str
     confirm: str
     fields: list[forms.Field]
 
@@ -534,6 +535,15 @@ def number(value: float) -> str:
     if size >= 1:
         return f"{value:.2f}"
     return f"{value:.3g}" if value else "0"
+
+
+def _measured_help(device: DeviceInfo, module: LoadedModule | None) -> dict[str, str]:
+    """What the module says of each measurement, by the measurement's ID."""
+    declared = module.declaration.get("measurements", ()) if module is not None else ()
+    said = {one["channel"]: str(one.get("help", "")) for one in declared}
+    return {
+        one.id: said[one.channel] for one in device.measurements if one.channel is not None and said.get(one.channel)
+    }
 
 
 def shown_values(
@@ -937,7 +947,8 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
             for one in asked:
                 # The device's own form is the one that's drawn again when an option changes
                 one.controls = False
-            found.append(CommandView(command["id"], str(command["label"]), str(command.get("confirm", "")), asked))
+            label, says, confirm = (str(command.get(name, "")) for name in ("label", "help", "confirm"))
+            found.append(CommandView(command["id"], label, says, confirm, asked))
         return found
 
     def context(login: LoginInfo, **more: Any) -> dict[str, Any]:
@@ -1111,6 +1122,7 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
                 # Saving options that choose a device to run needs the permission to run one
                 may_save=may_edit and (may_run or not chooses_devices(module)),
                 commands=command_views(device, module, picks),
+                measured_help=_measured_help(device, module),
                 uses=await run_in_threadpool(devices.uses_lines, device.id) if kind.key in WITH_ACTIONS else [],
                 list_choices=lists_of(device) if kind.key in WITH_ACTIONS else [],
                 in_order=bool(lists_undone(module)),
@@ -1140,7 +1152,7 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
         if added:
             note = f"The {kind.singular} is added. Set it up below, then activate it."
         elif saved:
-            note = "Saved."
+            note = "Saved and activated." if saved == "active" else "Saved."
         elif request.query_params.get("deleted"):
             note = "The Action is deleted."
         return await device_page(request, login, device, note=note)
@@ -1153,6 +1165,9 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
         device = await run_in_threadpool(find, device_id)
         module = registry.find(device.kind, device.module)
         needs_run(login, module)
+        activate = "activate" in form
+        if activate and not login.user.may(Permission.EDIT_CONTROLLERS):
+            raise site.refused("Activating needs the permission to run devices, which your role hasn't", 403)
         may_code = login.user.may(Permission.EDIT_CODE)
         typed: dict[str, Any] = {
             "name": _text(form, "name"),
@@ -1196,8 +1211,23 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
             together = errors.pop("options", "")
             problem = f"Not saved: {together}" if together else "Not saved: see what's marked below."
             return await device_page(request, login, device, 400, typed, errors, problem=problem)
+        if activate:
+            # Saved first, so what was typed is kept when it can't be activated yet
+            missing: dict[str, str] = {}
+            problem = ""
+            try:
+                await run_in_threadpool(lambda: devices.update(device.id, enabled=True))
+            except Incomplete as error:
+                missing = dict.fromkeys(error.missing, "Needed before the device can be activated")
+                problem = "Saved, and not activated: set what's marked below first."
+            except (ServiceError, InvalidOptions) as error:
+                problem = f"Saved, and not activated. {error}"
+            if problem:
+                await daemon.reload(device.id)
+                device = await run_in_threadpool(find, device_id)
+                return await device_page(request, login, device, 400, errors=missing, problem=problem)
         await daemon.reload(device.id)
-        return RedirectResponse(f"{base}/{device.id}?saved=1", 303)
+        return RedirectResponse(f"{base}/{device.id}?saved={'active' if activate else '1'}", 303)
 
     @app.post(base + "/{device_id}/form", response_class=HTMLResponse)
     async def redraw(request: Request, device_id: str) -> Response:

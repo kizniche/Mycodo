@@ -153,7 +153,7 @@
       {% endfor %}
     </tbody>
   </table>
-  {% else %}<p class="muted">{{ _("Nothing uses it yet.") }}</p>{% endif %}
+  {% else %}<p class="muted">{{ _("Nothing uses it yet, and by itself a method does nothing: a Function that has it picked in its settings goes by it.") }}{% if steps %} {{ _("To run this program by itself, add the Function \"Run a Program\" and pick it there.") }} <a href="/functions/add">{{ _("Add a Function") }}</a>{% endif %}</p>{% endif %}
 </section>
 
 {% if may_edit %}

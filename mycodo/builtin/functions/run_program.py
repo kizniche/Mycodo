@@ -18,10 +18,23 @@ MODULE: FunctionModule = {
     "id": "run_program",
     "name": "Run a Program",
     "manufacturer": "Mycodo",
-    "description": "Runs a program through its steps, such as the phases of a grow, and runs Actions as each step "
-    "begins and ends. It can be frozen, put on another step or day, and other Functions can go by it.",
-    # How often it records where it is. It runs at every change besides.
+    "description": "Starts a program and takes it through its steps: the phases of a grow, an incubation, a mash. "
+    "It counts the days, and runs Actions as each step begins and ends.",
+    "guide": [
+        "A program is a list of steps that you make under Methods, such as 14 days at 24 °C and then 60 days at "
+        "26 °C. It only says what should happen. This Function runs it: it starts it, knows which step and day it's "
+        "at, and goes on to the next step when it's time.",
+        "By itself this switches nothing. What the program does is up to you: add Actions below that run when a "
+        "step begins or ends (switch the lights, write in the log), or have other Functions go by it, so all of them "
+        "are at the same day of the grow. Freeze it, or put it on another day, and they follow.",
+        "If all you want is a setpoint that changes over time for one Function, you don't need this: pick the "
+        "method in that Function's own settings.",
+        "To set it up: make a program under Methods, pick it here under Program, save, add Actions if you want any, "
+        "and activate. It begins when it's activated, or on the date you set.",
+    ],
+    # It runs at every change besides
     "period": 60,
+    "period_help": "How often it records the day, the step and the value. A step begins on time whatever this is.",
     "clock": "wait_for_clock",
     "actions": [
         {"id": "begins", "label": "When a step begins"},
@@ -36,10 +49,35 @@ MODULE: FunctionModule = {
         {"id": "finished", "label": "When it's finished"},
     ],
     "measurements": [
-        {"channel": 0, "kind": "unitless", "unit": "none", "name": "Day"},
-        {"channel": 1, "kind": "unitless", "unit": "none", "name": "Step"},
-        {"channel": 2, "kind": "unitless", "unit": "none", "name": "Day of the step"},
-        {"channel": 3, "kind": "setpoint", "unit": "none", "name": "Value", "values_of": "program"},
+        {
+            "channel": 0,
+            "kind": "unitless",
+            "unit": "none",
+            "name": "Day",
+            "help": "The day of the whole program, from 1. Not recorded for one of minutes and hours, such as a mash.",
+        },
+        {
+            "channel": 1,
+            "kind": "unitless",
+            "unit": "none",
+            "name": "Step",
+            "help": "The number of the step it's in, from 1.",
+        },
+        {
+            "channel": 2,
+            "kind": "unitless",
+            "unit": "none",
+            "name": "Day of the step",
+            "help": "The day of the step it's in, from 1. Not recorded for a step of less than a day.",
+        },
+        {
+            "channel": 3,
+            "kind": "setpoint",
+            "unit": "none",
+            "name": "Value",
+            "values_of": "program",
+            "help": "What the program says now, such as the temperature of this step.",
+        },
     ],
     "options": [
         {
@@ -52,34 +90,37 @@ MODULE: FunctionModule = {
             "day_begins": "day_begins",
             "starts_on": "starts_on",
             "keeps_place": True,
-            "help": "Another one that's picked while it runs goes on at the same step and the same day of it. "
-            '"Start over" begins it from its start.',
+            "help": "The one to run. You make programs under Methods. If you pick another while it runs, that one goes "
+            'on at the same step and the same day. "Start over" begins it from its start.',
         },
         {
             "id": "starts_on",
             "type": "date",
             "label": "Starts on",
             "live": True,
-            "help": "Without a date it starts when it's activated.",
+            "help": "The date of day 1. A date that's past is fine: it goes on at the day it would be at by now. "
+            "Without a date it starts when it's activated.",
         },
         {
             "id": "day_begins",
             "type": "time_of_day",
             "label": "A new day begins at",
             "live": True,
-            "help": "For steps that are counted in days. Without a time, a day begins at the time of day it was "
+            "help": "The time of day at which day 1 becomes day 2, for steps that are counted in days. Without a time, "
+            "a day begins at the time of day it was "
             "started, or at midnight if it started on a date.",
         },
         {
             "id": "after_time_off",
             "type": "select",
-            "label": "Actions, when several steps passed while Mycodo was off",
+            "label": "If steps passed while Mycodo was off, run the Actions of",
             "live": True,
-            "help": "Also when it starts on a date that's past.",
+            "help": "After a power cut it goes on at the day and step it would be at by now. This says whether the "
+            "Actions it missed on the way still run. It counts too when it starts on a date that's past.",
             "choices": [
-                {"value": "current", "label": "Those of the step it's in now, late"},
-                {"value": "every", "label": "Those of every step that passed, in order"},
-                {"value": "none", "label": "None"},
+                {"value": "current", "label": "Only the step it's in now, late"},
+                {"value": "every", "label": "Every step that passed, in order"},
+                {"value": "none", "label": "None of them"},
             ],
             "default": "current",
         },
@@ -94,22 +135,38 @@ MODULE: FunctionModule = {
         },
     ],
     "commands": [
-        {"id": "freeze", "label": "Freeze"},
-        {"id": "resume", "label": "Resume"},
-        {"id": "next_step", "label": "Next step", "confirm": "It goes to the next step now. Go on?"},
+        {
+            "id": "freeze",
+            "label": "Freeze",
+            "help": "Stops its time. It stays at this step and day until it's resumed.",
+        },
+        {
+            "id": "resume",
+            "label": "Resume",
+            "help": "Lets its time go on after a freeze, from where it stopped.",
+        },
+        {
+            "id": "next_step",
+            "label": "Next step",
+            "help": "Ends the step it's in, also when its time isn't over, and begins the next one.",
+            "confirm": "End this step now?",
+        },
         {
             "id": "previous_step",
             "label": "Previous step",
-            "confirm": "It goes back to the beginning of the step before, or of the first. Go on?",
+            "help": "Goes back to the beginning of the step before this one. In the first step it begins that again.",
+            "confirm": "Go back a step?",
         },
         {
             "id": "at_day",
             "label": "Put it on that day",
+            "help": "Goes to a day of the program, forward or back: 15 is the first day after two weeks.",
             "fields": [{"id": "day", "type": "integer", "label": "Day of the program", "min": 1, "required": True}],
         },
         {
             "id": "move",
             "label": "Move it",
+            "help": "Goes forward or back by so much, for one that was started late or is ahead.",
             "fields": [
                 {
                     "id": "by",
@@ -135,7 +192,8 @@ MODULE: FunctionModule = {
         {
             "id": "start_over",
             "label": "Start over",
-            "confirm": "It begins again from its first step. Go on?",
+            "help": "Begins the program again from its first step, now or on a date.",
+            "confirm": "Begin again from the first step?",
             "fields": [
                 {
                     "id": "on",

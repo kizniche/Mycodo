@@ -331,6 +331,7 @@ class UsesOut(BaseModel):
 class CommandOut(BaseModel):
     id: str
     label: str
+    help: str = Field(description="What it does, where its label doesn't say it all")
     confirm: str = Field(description="What a page asks before it runs. Empty for most")
     fields: list[dict[str, Any]] = Field(description="What it asks for, declared as a module's options are")
 
@@ -444,6 +445,7 @@ class ModuleOut(BaseModel):
     name: str
     manufacturer: str
     description: str
+    guide: list[str] = Field(description="What it's for and how to set it up, by paragraph. Empty for most")
     interfaces: list[str]
     source: str = Field(description="builtin, custom or package")
     period: float | None
@@ -680,6 +682,7 @@ def create_api(
                     name=module.name,
                     manufacturer=str(declared.get("manufacturer", "")),
                     description=str(declared.get("description", "")),
+                    guide=list(declared.get("guide", [])),
                     interfaces=list(declared.get("interfaces", [])),
                     source=module.source,
                     period=declared.get("period"),
@@ -869,6 +872,7 @@ def create_api(
             CommandOut(
                 id=command,
                 label=label,
+                help=str(declared.get(command, {}).get("help", "")),
                 confirm=str(declared.get(command, {}).get("confirm", "")),
                 fields=[dict(one) for one in declared.get(command, {}).get("fields", [])],
             )

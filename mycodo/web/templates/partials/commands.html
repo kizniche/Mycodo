@@ -1,0 +1,21 @@
+{# A device's commands. While it isn't active none can be run: they're listed with what they do, folded away #}
+{% if device.enabled %}
+<section class="card" id="commands">
+  <h2>{{ _("Commands") }}</h2>
+{% else %}
+<details class="card fold" id="commands">
+  <summary><h2>{{ _("Commands") }} <span class="muted">({{ commands|length }})</span></h2></summary>
+  <p class="muted">{{ _("What can be done with it while it's active. Activate it to use them.") }}</p>
+{% endif %}
+  {% for command in commands %}
+  <form class="command form" hx-post="{{ here }}/commands/{{ command.id }}" hx-target="find .said" hx-swap="innerHTML" hx-status:40x="swap:innerHTML" hx-disable="find button">
+    <fieldset{% if not device.enabled %} disabled{% endif %}>
+      {% if command.help %}<p class="muted small">{{ command.help }}</p>{% endif %}
+      {% with fields = command.fields %}{% include "partials/option_fields.html" %}{% endwith %}
+      {% if command.confirm %}<label class="check"><input type="checkbox" name="sure" value="1" required> {{ command.confirm }}</label>{% endif %}
+      <div class="bar"><button type="submit">{{ command.label }}</button></div>
+    </fieldset>
+    <div class="said" aria-live="polite"></div>
+  </form>
+  {% endfor %}
+{% if device.enabled %}</section>{% else %}</details>{% endif %}

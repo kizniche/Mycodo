@@ -1,0 +1,9 @@
+{# What a module does and how it's set up, at the top of a device's page: open until the device is activated #}
+{% set declared = module.declaration if module is not none else {} %}
+{% if declared.get("description") or declared.get("guide") %}
+<details class="card fold" id="about"{% if not device.enabled %} open{% endif %}>
+  <summary><h2>{{ _("What it does") }}</h2></summary>
+  {% if declared.get("description") %}<p>{{ declared.get("description") }}</p>{% endif %}
+  {% for paragraph in declared.get("guide", []) %}<p>{{ paragraph }}</p>{% endfor %}
+</details>
+{% endif %}

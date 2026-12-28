@@ -23,7 +23,7 @@ ON_CHANGE_UNITS = {"bool", "percent"}
 ACTION_PARENTS = {"function", "input"}
 
 _COMMON = {
-    "kind", "id", "name", "manufacturer", "description", "links", "interfaces", "dependencies",
+    "kind", "id", "name", "manufacturer", "description", "guide", "period_help", "links", "interfaces", "dependencies",
     "options", "channel_options", "commands", "options_version", "requires_api", "period", "environment",
 }  # fmt: skip
 _BY_KIND = {
@@ -111,9 +111,11 @@ def check_declaration(declaration: Any, units: Units) -> list[Problem]:
         problem("id", "The module's id is lowercase letters, digits and _, such as bme280")
     if not isinstance(declaration.get("name"), str) or not declaration["name"].strip():
         problem("name", "Add a name: what the module is called in the list of modules")
-    for field in ("manufacturer", "description"):
+    for field in ("manufacturer", "description", "period_help"):
         if field in declaration and not isinstance(declaration[field], str):
             problem(field, "This is text")
+    if not _texts(declaration.get("guide", [])):
+        problem("guide", "guide is a list of texts, one for each paragraph")
     links = declaration.get("links", {})
     if not isinstance(links, Mapping) or not all(
         isinstance(label, str) and (isinstance(link, str) or _texts(link)) for label, link in links.items()
@@ -306,8 +308,10 @@ def _check_commands(commands: Any) -> list[Problem]:
         seen.add(command["id"])
         if not isinstance(command.get("label"), str):
             problems.append(Problem(where, "Add a label: the text on the command's button"))
-        if set(command) - {"id", "label", "confirm", "fields"}:
-            problems.append(Problem(where, "A command has an id, a label, and optionally confirm and fields"))
+        if set(command) - {"id", "label", "help", "confirm", "fields"}:
+            problems.append(Problem(where, "A command has an id, a label, and optionally help, confirm and fields"))
+        if not isinstance(command.get("help", ""), str):
+            problems.append(Problem(where, "A command's help is a text"))
         if "fields" in command:
             problems += check_options(command["fields"], f"{where}.fields")
     return problems
@@ -429,12 +433,15 @@ def _check_measurements(
                 )
         if "values_of" in measurement and measurement["values_of"] not in methods:
             problems.append(Problem(where, "values_of names an option of type method of the module"))
-        if set(measurement) - {"channel", "kind", "unit", "name", "enabled", "on_change", "range", "values_of"}:
+        if set(measurement) - {"channel", "kind", "unit", "name", "help", "enabled", "on_change", "range", "values_of"}:
             problems.append(
                 Problem(
-                    where, "A measurement has a channel, a kind, a unit, and optionally name, enabled, on_change, range"
+                    where,
+                    "A measurement has a channel, a kind, a unit, and optionally name, help, enabled, on_change, range",
                 )
             )
+        if not isinstance(measurement.get("help", ""), str):
+            problems.append(Problem(where, "A measurement's help is a text"))
         if "range" in measurement and not _is_range(measurement["range"]):
             problems.append(
                 Problem(where, "range is the lowest and highest value it can have: [-40, 125], or None for no limit")

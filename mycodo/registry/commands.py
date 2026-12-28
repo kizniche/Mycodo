@@ -43,6 +43,7 @@ def start_over(module: LoadedModule) -> dict[str, Any] | None:
     return {
         "id": START_OVER,
         "label": "Start over",
+        "help": "Begins the method again from its start, as if this had been activated now.",
         "confirm": "The method begins again from its start. Go on?",
         "fields": fields,
     }

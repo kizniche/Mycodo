@@ -11,6 +11,8 @@
 <p class="error" role="alert">{{ _("The saved options don't fit the module any more. Check them below and save.") }}</p>
 {% endif %}
 
+{% include "partials/about_module.html" %}
+
 <section class="card" data-live>
   <div id="state" data-device="{{ device.id }}" data-on="status" hx-get="{{ here }}/state" hx-trigger="refresh" data-every="60" hx-swap="innerHTML">{% include "partials/action_state.html" %}</div>
   {% if may_run %}
@@ -82,9 +84,8 @@
 
 {% if module is not none %}
 <section class="card">
-  <h2>{{ _("About %(module)s", module=module.name) }}</h2>
-  <p>{{ module.declaration.get("description", "") }}</p>
-  <dl class="facts"><dt>{{ _("Module") }}</dt><dd>{{ module.id }}{% if module.source != "builtin" %} ({{ module.source }}){% endif %}</dd></dl>
+  <h2>{{ _("The module") }}</h2>
+  <dl class="facts"><dt>{{ _("Name") }}</dt><dd>{{ module.name }}</dd><dt>{{ _("Its ID") }}</dt><dd>{{ module.id }}{% if module.source != "builtin" %} ({{ module.source }}){% endif %}</dd></dl>
 </section>
 {% endif %}
 

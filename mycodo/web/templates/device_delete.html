@@ -5,7 +5,7 @@
 <form class="card" method="post" action="/{{ kind.path }}/{{ device.id }}/delete">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <h2>{{ _("Delete %(name)s?", name=device.name) }}</h2>
-  <p>{{ _("Its settings go, and it stops measuring. What it has measured so far stays stored.") }}</p>
+  <p>{% if kind.key == "input" %}{{ _("Its settings go, and it stops measuring.") }}{% elif kind.key == "output" %}{{ _("Its settings go, and nothing can switch its channels from here any more.") }}{% else %}{{ _("Its settings and its Actions go, and it stops.") }}{% endif %} {{ _("What it has recorded so far stays stored.") }}</p>
   {% if uses %}
   <input type="hidden" name="clear" value="1">
   <p class="error" role="alert">{{ _("It's used by these, which lose it. One that can't run without it is deactivated:") }}</p>

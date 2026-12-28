@@ -12,7 +12,7 @@
       <label class="check"><input type="radio" name="type" value="schedule" required{% if typed.get("type") == "schedule" %} checked{% endif %}> {{ _("Something that repeats by the clock") }}</label>
       <span class="help">{{ _("A schedule: day and night, weekdays, the seasons, the moon.") }}</span>
       <label class="check"><input type="radio" name="type" value="program" required{% if typed.get("type") == "program" %} checked{% endif %}> {{ _("Something that's started and runs through steps") }}</label>
-      <span class="help">{{ _("A program: a mash, an incubation, the phases of a grow.") }}</span>
+      <span class="help">{{ _("A program: a mash, an incubation, the phases of a grow. The Function that uses it starts it, such as Run a Program.") }}</span>
       {{ f.wrong("type") }}
     </div>
     {{ f.name_field() }}

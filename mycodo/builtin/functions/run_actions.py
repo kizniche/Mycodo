@@ -9,9 +9,13 @@ MODULE: FunctionModule = {
     "manufacturer": "Mycodo",
     "description": "Runs its Actions when it's asked to: with its button, from the API, or from another "
     "device's Action that runs its command.",
+    "guide": [
+        "For a list of things to do that you want to start by hand or from elsewhere: a feeding, a cleaning, all "
+        "lights off. Add the Actions below, activate each of them and this Function, and press Run.",
+    ],
     "period": None,
     "actions": True,
-    "commands": [{"id": "run_now", "label": "Run"}],
+    "commands": [{"id": "run_now", "label": "Run", "help": "Runs its Actions now, in their order."}],
 }
 
 

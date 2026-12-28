@@ -18,8 +18,15 @@ MODULE: InputModule = {
     "interfaces": ["i2c"],
     "period": 15,
     "measurements": [
-        {"channel": 0, "kind": "temperature", "unit": "celsius", "name": "Object"},
-        {"channel": 1, "kind": "temperature", "unit": "celsius", "name": "Die", "range": [-40, 125]},
+        {"channel": 0, "kind": "temperature", "unit": "celsius", "name": "Object", "help": "What the sensor looks at."},
+        {
+            "channel": 1,
+            "kind": "temperature",
+            "unit": "celsius",
+            "name": "Die",
+            "range": [-40, 125],
+            "help": "The sensor itself.",
+        },
     ],
     "options": [
         {
