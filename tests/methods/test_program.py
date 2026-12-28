@@ -1109,6 +1109,26 @@ def test_a_reader_says_when_its_own_step_ends():
     assert value(hours, later, by=place(GROW, begin(ENTERED), later, SIX)).next_change == at("2026-06-03 06:00")
 
 
+def test_in_the_last_hour_of_a_day_of_25_a_reader_is_asked_again_when_the_day_changes():
+    start = at("2026-10-31 12:00")
+    now = after(start, hours=24.5)
+    run = place(ONE_DAY, begin(start), now)
+    assert (run.step_time, run.day_is_full, run.steady_until) == (24 * HOUR, True, after(start, hours=25))
+    # Its own step would end ten minutes on by the run's time, which stands until the day changes
+    reader = Program(id="r", steps=(Step("r1", length=24 * HOUR + 600, value=1.0), Step("r2", length=HOUR, value=2.0)))
+    answer = value(reader, now, by=run)
+    assert answer.next_change == after(start, hours=25)
+    assert answer.stands is not None and answer.stands.ends is None
+    assert not place(ONE_DAY, begin(start), after(start, hours=23)).day_is_full
+
+
+def test_a_start_without_its_zone_is_refused_in_words():
+    with pytest.raises(ValueError, match="A time needs its zone"):
+        value(DAILY, START, datetime.datetime(2026, 6, 1))
+    with pytest.raises(ValueError, match="A time needs its zone"):
+        value(EIGHT, START, datetime.datetime(2026, 6, 1))
+
+
 def test_a_place_that_isnt_walked_up_to_the_moment_says_so():
     hour = after(START, 3600)
     found = place(PULSE, begin(START), hour, whole_rounds=False, most=10)
@@ -1121,6 +1141,10 @@ def test_a_place_that_isnt_walked_up_to_the_moment_says_so():
     # Walked on from its record, it gets there
     assert place(PULSE, found.record, hour).record == place(PULSE, begin(START), hour).record
     assert not place(PULSE, found.record, hour).behind
+    # One that walked just as many steps as it may and is at the moment isn't behind
+    there = place(PULSE, begin(START), after(START, 45), whole_rounds=False, most=1)
+    assert (len(there.passed), there.behind, there.what) == (1, False, Is.VALUE)
+    assert place(PULSE, begin(START), after(START, 75), whole_rounds=False, most=1).behind
 
 
 def test_a_freeze_across_the_change_of_day_makes_the_step_a_day_longer():

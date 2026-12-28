@@ -466,6 +466,9 @@ class Place:
     # Until when that time goes on by the clock: the step's end, or in a step of days the next change of
     # day, where it can jump. None while it stands.
     steady_until: datetime.datetime | None = None
+    # In a step of days it's at the 24 hours a day counts at most (the last hour of a day of 25): its
+    # time stands until the day changes, which is ``steady_until``
+    day_is_full: bool = False
     frozen: bool = False
     waiting: bool = False
     # It was walked through as many steps as it was to be at most, and isn't at the moment yet: the

@@ -457,10 +457,9 @@ def place(
     if record.entered is None or record.counting_since is None:
         record = _entered(record, steps[0], 0, 0, record.began)
     behind = False
-    for walked in range(most + 1):
-        if walked == most:
-            behind = True
-            break
+    walked = 0
+    while True:
+        # It ends: each time around it stops, or walks one step more, of ``most`` at most
         ends = None
         if record.finished is not None:
             break
@@ -470,6 +469,10 @@ def place(
             if record.number >= len(steps):
                 record = dataclasses.replace(record, finished=now, waiting=False, frozen_since=None)
                 break
+            if walked >= most:
+                behind = True
+                break
+            walked += 1
             record = _entered(record, steps[record.number], record.number, record.round, now)
             continue
         if index != record.number:
@@ -487,6 +490,10 @@ def place(
             # It stands at its end until a user says "next step"
             record = dataclasses.replace(_settled(step, record, ends, days), waiting=True)
             break
+        if walked >= most:
+            behind = True
+            break
+        walked += 1
         passed.append(Passed(step.id, index, record.round, record.entered, ends))
         record = _after(program, record, index, ends)
         if whole_rounds and record.finished is None and record.number == 0:
@@ -531,8 +538,10 @@ def _stands(program: Program, record: Record, passed: tuple[Passed, ...], now: d
     running = record.finished is None and not record.waiting and record.frozen_since is None
     ends = _ends(program, step, index, record, days)[0] if running else None
     steady = ends
+    full = False
     if ends is not None and step.counted is Counted.DAYS:
         steady = min(ends, days.after(until, 1))
+        full = (until - days.last(until)).total_seconds() >= DAY
     return Place(
         record,
         passed,
@@ -543,6 +552,7 @@ def _stands(program: Program, record: Record, passed: tuple[Passed, ...], now: d
         ends=ends,
         time=time,
         steady_until=steady,
+        day_is_full=full,
         frozen=record.frozen_since is not None,
         waiting=record.waiting,
     )

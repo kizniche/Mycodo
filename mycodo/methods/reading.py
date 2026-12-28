@@ -84,10 +84,14 @@ def value(
     read by, and not both. Without either it goes by the time since ``start``, and without that it
     hasn't started.
 
+    Only a place stands at a step that waits for "next step". A program that goes by a time (one laid
+    over, one read by a run, one that counts from a start) passes its own steps that wait: for those
+    the run's waits lead. So a Function's own program is always given its place, never only a start.
+
     A method that can't be used gives no value, with what's wrong with it: one from a database that was
     restored doesn't raise in a Function's run.
     """
-    if at.tzinfo is None:
+    if at.tzinfo is None or (start is not None and start.tzinfo is None):
         raise ValueError("A time needs its zone")
     if place is not None and by is not None:
         raise ValueError("A reading goes by its own place or by a run's, not by both")
@@ -255,7 +259,7 @@ class _Reading:
                 # Its own steps end with no change to the run's record, so it says when itself. Up to
                 # where the run's time goes by the clock that's known; past it, it's asked again there.
                 if its_end is not None and leads.steady_until is not None:
-                    if its_end <= leads.steady_until:
+                    if its_end <= leads.steady_until and not leads.day_is_full:
                         ends = its_end
                     else:
                         change = leads.steady_until
