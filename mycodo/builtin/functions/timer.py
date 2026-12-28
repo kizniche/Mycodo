@@ -21,7 +21,7 @@ MODULE: FunctionModule = {
     "description": "Runs its Actions every so often: every 10 minutes, every 3 days. If wanted, only between two "
     "times of day.",
     "guide": [
-        "Say how often below, add the Actions it's to run, activate each of them, and activate the timer. A pump that "
+        "Say how often, add the Actions it's to run, activate each of them, and activate the timer. A pump that "
         "runs for 5 minutes every 2 hours is Every 7200 seconds, with an Output Action that's on for 300 seconds.",
     ],
     "period": None,

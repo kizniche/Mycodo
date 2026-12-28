@@ -66,7 +66,8 @@ def test_outputs_have_pages_of_their_own(client, daemon):
     # Each channel's own settings, beside the module's options
     assert f'action="/outputs/{relay.id}/channels/{relay.channels[0].id}/settings"' in page
     assert (
-        "each time Mycodo starts, whatever it was before" in page and "Nothing can be switched in a power cut" in page
+        "each time Mycodo starts or the Output is activated" in page
+        and "Nothing can be switched in a power cut" in page
     )
     # What each button does is said once they can be pressed
     assert "What the buttons do" not in page
@@ -83,6 +84,11 @@ def test_a_channel_is_switched_from_its_page(client, daemon):
     relay, channel = running(client, daemon, pin="GPIO17")
     page = client.get(f"/outputs/{relay.id}").text
     assert '<span class="tag inactive">Off</span>' in page and "as it started" in page
+    # One that was held off when Mycodo stopped starts so
+    daemon.channel_states[channel.id]["by"] = "startup (held by dev)"
+    assert "as it started (held by dev)" in client.get(f"/outputs/{relay.id}").text
+    # Deleting it says what its channels are left at
+    assert "Left as it is" in client.get(f"/outputs/{relay.id}/delete").text
     # Said by the script while the part waits for someone typing in it (hidden until then)
     assert '<p class="behind-note muted" role="status">' in page
     where = f"/outputs/{relay.id}/channels/{channel.id}"

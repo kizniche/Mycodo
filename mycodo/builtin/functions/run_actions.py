@@ -11,7 +11,7 @@ MODULE: FunctionModule = {
     "device's Action that runs its command.",
     "guide": [
         "For a list of things to do that you want to start by hand or from elsewhere: a feeding, a cleaning, all "
-        "lights off. Add the Actions below, activate each of them and this Function, and press Run.",
+        "lights off. Add the Actions, activate each of them and this Function, and press Run.",
     ],
     "period": None,
     "actions": True,

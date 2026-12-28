@@ -24,13 +24,14 @@ MODULE: FunctionModule = {
         "A program is a list of steps that you make under Methods, such as 14 days at 24 °C and then 60 days at "
         "26 °C. It only says what should happen. This Function runs it: it starts it, knows which step and day it's "
         "at, and goes on to the next step when it's time.",
-        "By itself this switches nothing. What the program does is up to you: add Actions below that run when a "
-        "step begins or ends (switch the lights, write in the log), or have other Functions go by it, so all of them "
-        "are at the same day of the grow. Freeze it, or put it on another day, and they follow.",
-        "If all you want is a setpoint that changes over time for one Function, you don't need this: pick the "
-        "method in that Function's own settings.",
-        "To set it up: make a program under Methods, pick it here under Program, save, add Actions if you want any, "
-        "and activate. It begins when it's activated, or on the date you set.",
+        "By itself this switches nothing. What the program does is up to you: add Actions that run when a step "
+        "begins or ends, to switch the lights or write in the log.",
+        "Other Functions can also go by it, where they have an option for that, so all of them are at the same day "
+        "of the grow. Freeze it, or put it on another day, and they follow. None of the Functions that come with "
+        "Mycodo has that option yet.",
+        "To set it up: make a program under Methods, pick it on this Function's page under Program, and save. Add the "
+        "Actions you want and activate each of them. Activate this Function last: it begins at once, or on the date "
+        "you set, and an Action for the first step's beginning that's added later has missed it.",
     ],
     # It runs at every change besides
     "period": 60,
@@ -91,7 +92,7 @@ MODULE: FunctionModule = {
             "starts_on": "starts_on",
             "keeps_place": True,
             "help": "The one to run. You make programs under Methods. If you pick another while it runs, that one goes "
-            'on at the same step and the same day. "Start over" begins it from its start.',
+            'on in the step of the same number, at the same day of that step. "Start over" begins it from its start.',
         },
         {
             "id": "starts_on",
@@ -99,7 +100,8 @@ MODULE: FunctionModule = {
             "label": "Starts on",
             "live": True,
             "help": "The date of day 1. A date that's past is fine: it goes on at the day it would be at by now. "
-            "Without a date it starts when it's activated.",
+            "Without a date it starts when it's activated. Once it has begun, changing this does nothing: use "
+            '"Start over" with a date.',
         },
         {
             "id": "day_begins",
@@ -113,10 +115,11 @@ MODULE: FunctionModule = {
         {
             "id": "after_time_off",
             "type": "select",
-            "label": "If steps passed while Mycodo was off, run the Actions of",
+            "label": "If several steps passed while Mycodo was off, run the Actions of",
             "live": True,
-            "help": "After a power cut it goes on at the day and step it would be at by now. This says whether the "
-            "Actions it missed on the way still run. It counts too when it starts on a date that's past.",
+            "help": "After a power cut it goes on at the day and step it would be at by now. This says which "
+            "of the Actions it missed on the way still run. If only one step ended meanwhile, the Actions for its end "
+            "and for the next one's beginning run in any case. It counts too when it starts on a date that's past.",
             "choices": [
                 {"value": "current", "label": "Only the step it's in now, late"},
                 {"value": "every", "label": "Every step that passed, in order"},
@@ -148,7 +151,8 @@ MODULE: FunctionModule = {
         {
             "id": "next_step",
             "label": "Next step",
-            "help": "Ends the step it's in, also when its time isn't over, and begins the next one.",
+            "help": "Ends the step it's in, also when its time isn't over, and begins the next one. A step that waits "
+            "for you waits for this.",
             "confirm": "End this step now?",
         },
         {
@@ -192,7 +196,7 @@ MODULE: FunctionModule = {
         {
             "id": "start_over",
             "label": "Start over",
-            "help": "Begins the program again from its first step, now or on a date.",
+            "help": "Begins the program again from its first step: on this date, or now without one.",
             "confirm": "Begin again from the first step?",
             "fields": [
                 {
