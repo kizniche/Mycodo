@@ -201,6 +201,8 @@ async def test_the_control_api(daemon, devices):
         assert reloaded["active"] is True and reloaded["status"]["state"] in ("starting", "running")
         devices.update(idle.id, enabled=False)
         assert (await api.post(f"/devices/{idle.id}/reload")).json() == {"active": False, "status": None}
+        # A method that changed is taken: nothing goes by one yet
+        assert (await api.post("/methods/a-method/changed")).status_code == 200
 
 
 def _drain(queue):

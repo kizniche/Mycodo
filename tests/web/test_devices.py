@@ -83,6 +83,9 @@ class Daemon:
     async def reload(self, device_id):
         self.reloaded.append(device_id)
 
+    async def method_changed(self, method_id):
+        self.reloaded.append(("method", method_id))
+
     async def reload_actions(self, device_id):
         # Told of a device's Actions only: the device itself isn't started again
         self.reloaded.append(("actions of", device_id))

@@ -130,6 +130,14 @@ class DaemonClient:
         except DaemonDown:
             return
 
+    async def method_changed(self, method_id: str) -> None:
+        """Tell the daemon a method was added, changed or deleted: what uses it goes by it as it is now. Not
+        an error when the daemon isn't running, as for ``reload``."""
+        try:
+            await self._send("POST", f"/methods/{method_id}/changed")
+        except DaemonDown:
+            return
+
     async def reload_actions(self, device_id: str) -> None:
         """Tell the daemon that an Action of a Function or an Input was added, deleted or put in another
         order. Its Actions are taken up, and the device itself isn't started again. Not an error when the
