@@ -117,9 +117,14 @@ class FunctionOutputs:
     # From the Function's thread
 
     def set(
-        self, channel: Any, state: str | None = None, amount: float | None = None, duration: float | None = None
+        self,
+        channel: Any,
+        state: str | None = None,
+        amount: float | None = None,
+        duration: float | None = None,
+        going_on: bool = False,
     ) -> Answer:
-        return self._wait_for(self._set(_channel_id(channel), state, amount, duration))
+        return self._wait_for(self._set(_channel_id(channel), state, amount, duration, going_on))
 
     def off(self, channel: Any) -> Answer:
         return self.set(channel, OFF)
@@ -138,9 +143,6 @@ class FunctionOutputs:
 
     def about(self, channel: Any) -> About:
         return self._wait_for(self._about(_channel_id(channel)))
-
-    def taken_over(self, channel: Any) -> str:
-        return self._wait_for(self._taken_over(_channel_id(channel)))
 
     def _wait_for(self, asked: Coroutine[Any, Any, T]) -> T:
         if _on_a_loop():
@@ -185,7 +187,9 @@ class FunctionOutputs:
         except LookupError as error:
             raise ModuleError(str(error)) from None
 
-    async def _set(self, channel_id: str, state: str | None, amount: float | None, duration: float | None) -> Answer:
+    async def _set(
+        self, channel_id: str, state: str | None, amount: float | None, duration: float | None, going_on: bool = False
+    ) -> Answer:
         self._may()
         self._not_its_own(channel_id)
         if duration is not None:
@@ -193,6 +197,9 @@ class FunctionOutputs:
         shared = self._sharing.is_shared(channel_id)
         if shared:
             _wanted(*self._shared(channel_id), state, amount)
+        if going_on and (other := self._taken_over(channel_id)):
+            # Looked at here and not before it asks: between the two, someone else could ask, and be asked over
+            return Answer("taken_over", other)
         if self.failing:
             if shared:
                 self._forget_noted(channel_id)
@@ -208,7 +215,7 @@ class FunctionOutputs:
     async def _about(self, channel_id: str) -> About:
         return self._sharing.about(channel_id, self._id)
 
-    async def _taken_over(self, channel_id: str) -> str:
+    def _taken_over(self, channel_id: str) -> str:
         last = self._last.get(channel_id)
         if last is None or not self._sharing.is_shared(channel_id):
             # It asked for nothing that lasts: an amount is given once

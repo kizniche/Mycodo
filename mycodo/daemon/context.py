@@ -363,8 +363,14 @@ class DeviceOutputs:
         self._switch, self._state, self._loop, self._by, self._log = switch, state, loop, by, log
 
     def set(
-        self, channel: Any, state: str | None = None, amount: float | None = None, duration: float | None = None
+        self,
+        channel: Any,
+        state: str | None = None,
+        amount: float | None = None,
+        duration: float | None = None,
+        going_on: bool = False,
     ) -> Answer:
+        # Nothing it asks for lasts, so nothing takes it over: going_on changes nothing
         asked = self._switch(_channel_id(channel), state=state, amount=amount, duration=duration, by=self._by)
         try:
             on_the_loop = asyncio.get_running_loop() is self._loop
@@ -401,10 +407,6 @@ class DeviceOutputs:
     def state(self, channel: Any) -> str | float | None:
         return self._state(_channel_id(channel))
 
-    def taken_over(self, channel: Any) -> str:
-        # It asked for nothing that lasts
-        return ""
-
     def _seen(self, task: "asyncio.Task[Any]") -> None:
         if not task.cancelled() and task.exception() is not None:
             self._log.error("A channel wasn't switched: %s", task.exception())
@@ -419,7 +421,12 @@ class NoOutputs:
     """For a device that runs without a daemon to switch through."""
 
     def set(
-        self, channel: Any, state: str | None = None, amount: float | None = None, duration: float | None = None
+        self,
+        channel: Any,
+        state: str | None = None,
+        amount: float | None = None,
+        duration: float | None = None,
+        going_on: bool = False,
     ) -> Answer:
         raise ModuleError("There's nothing to switch outputs with here")
 
@@ -437,9 +444,6 @@ class NoOutputs:
 
     def state(self, channel: Any) -> str | float | None:
         return None
-
-    def taken_over(self, channel: Any) -> str:
-        return ""
 
 
 NOT_CHOSEN = "A module activates and commands only the devices chosen in its own options"

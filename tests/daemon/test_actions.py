@@ -1083,67 +1083,60 @@ async def test_what_an_action_asked_for_stays_when_its_function_first_knows_what
     assert state_of(daemon, tank).state == "on" and wanted(daemon, tank)["by"] == ["PID"]
 
 
-async def test_taken_over_says_why_a_request_isnt_what_was_asked(daemon, devices, valves, acts, act, told):
+async def test_what_goes_on_in_steps_doesnt_ask_over_someone_else(daemon, devices, valves, acts, act, told):
     tank = add(devices)
     dimmer = tank.channels[2]
     pid = function(devices)
     first = action(devices, pid, "First", valve=on(dimmer))
     second = action(devices, pid, "Second", valve=on(dimmer))
-    said = []
-
-    def asks(amount, duration=None):
-        def does(self, values):
-            said.append(self.outputs.taken_over(self.options.valve))
-            self.outputs.set(self.options.valve, amount=amount, duration=duration)
-            said.append(self.outputs.taken_over(self.options.valve))
-
-        return does
-
-    def looks(self, values):
-        said.append(self.outputs.taken_over(self.options.valve))
-
-    act.does["First"], act.does["Second"] = asks(40), asks(60)
-    await daemon.start()
-    await running(daemon, pid)
-    await daemon.run_action(first.id)
-    # Nothing before it asked, and nothing while what it asked for is what its Function asks for
-    assert said == ["", ""]
-    act.does["First"] = looks
-    await daemon.run_action(first.id)
-    await daemon.run_action(second.id)
-    await daemon.run_action(first.id)
-    assert said[2:] == ["", "", "", "PID asks for something else by now"]
-    # A manual override, by whoever set it, and then what the other asked for with a time is over
-    await daemon.override(dimmer.id, state="off", duration=60, by="kyle")
-    act.does["Second"] = looks
-    await daemon.run_action(second.id)
-    assert said[-1] == "kyle set a manual override"
-    await daemon.give_back(dimmer.id)
-    act.does["Second"] = asks(30, duration=0.2)
-    await daemon.run_action(second.id)
-    await asyncio.sleep(0.3)
-    act.does["Second"] = looks
-    await daemon.run_action(second.id)
-    # It was the last to ask, so before and after it asks again nothing is said
-    assert said[-3:] == ["", "", "what it asked for has ended"]
-    # Who took over is said: a user who switched it, or another Function whose Action asked
-    act.does["Second"] = asks(30)
-    await daemon.run_action(second.id)
-    await daemon.switch(dimmer.id, amount=80, by="kyle")
-    act.does["Second"] = looks
-    await daemon.run_action(second.id)
-    assert said[-1] == "kyle switched it"
     other = function(devices, "Other")
     theirs = action(devices, other, "Theirs", valve=on(dimmer))
-    await daemon.reload(other.id)
+    said = []
+
+    async def asks(one, amount, duration=None):
+        act.does[one.name] = lambda self, values: str(
+            self.outputs.set(self.options.valve, amount=amount, duration=duration)
+        )
+        await daemon.run_action(one.id)
+
+    async def goes_on(one, amount):
+        def does(self, values):
+            answer = self.outputs.set(self.options.valve, amount=amount, going_on=True)
+            said.append(answer.why if answer.state == "taken_over" else answer.state)
+
+        act.does[one.name] = does
+        await daemon.run_action(one.id)
+        return said[-1]
+
+    await daemon.start()
+    await running(daemon, pid)
     await running(daemon, other)
-    act.does["Second"] = asks(30)
-    await daemon.run_action(second.id)
-    act.does["Theirs"] = asks(70)
-    await daemon.run_action(theirs.id)
-    act.does["Second"] = looks
-    await daemon.run_action(second.id)
-    assert said[-1] == "Other asked for something else"
+    # Nothing before it asked, and then it's what its Function asks for
+    assert await goes_on(first, 40) == "done" and await goes_on(first, 45) == "done"
+    await asks(second, 60)
+    assert await goes_on(first, 50) == "PID asks for something else by now"
+    assert state_of(daemon, tank, 2).amount == 60.0
+    # A manual override, by whoever set it
+    await daemon.override(dimmer.id, state="off", duration=60, by="kyle")
+    assert await goes_on(second, 65) == "kyle set a manual override"
+    await daemon.give_back(dimmer.id)
+    await eventually(lambda: state_of(daemon, tank, 2).amount == 60.0)
+    # What it asked for with a time is over
+    await asks(second, 30, duration=0.2)
+    await asyncio.sleep(0.3)
+    assert await goes_on(second, 35) == "what it asked for has ended"
+    # Who took over is said: a user who switched it, or another Function whose Action asked
+    await asks(second, 30)
+    await daemon.switch(dimmer.id, amount=80, by="kyle")
+    assert await goes_on(second, 35) == "kyle switched it"
+    assert state_of(daemon, tank, 2).amount == 80.0
+    await asks(second, 30)
+    await asks(theirs, 70)
+    assert await goes_on(second, 35) == "Other asked for something else"
+    assert state_of(daemon, tank, 2).amount == 70.0
+    # Asked anew, it counts again
+    await asks(second, 30)
+    assert await goes_on(second, 35) == "done"
 
 
 async def test_a_parents_actions_are_taken_up_when_taking_it_up_fails(daemon, devices, valves, acts, act, monkeypatch):

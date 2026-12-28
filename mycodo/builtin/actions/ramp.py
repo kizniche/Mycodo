@@ -62,15 +62,15 @@ class Ramp(Action):
             self.sleep(max(0.0, began + step * every - time.monotonic()))
             if self.stopping:
                 return f"Ended at {value:.3g} %: its run was over"
-            if step > 1 and (other := self.outputs.taken_over(options.channel)):
-                # Not against a switch by hand, or another Action
-                return f"Ended at {value:.3g} %: {other}"
-            value = begin + (options.to - begin) * step / steps
+            before, value = value, begin + (options.to - begin) * step / steps
             if step < steps:
                 lasts: float | None = 2 * every + STEP_LASTS
             else:
                 lasts = float(options.duration) if options.lasts == "time" else None
-            answer = self.outputs.set(options.channel, amount=value, duration=lasts)
+            # After the first step not against a switch by hand, or another Action
+            answer = self.outputs.set(options.channel, amount=value, duration=lasts, going_on=step > 1)
+            if answer.state == "taken_over":
+                return f"Ended at {before:.3g} %: {answer.why}"
             if answer.state == "failed":
                 raise ModuleError(answer.why or "The channel wasn't set")
         after = f"for {options.duration:g} s" if options.lasts == "time" else "until something switches it"

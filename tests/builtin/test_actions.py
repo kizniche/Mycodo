@@ -133,8 +133,14 @@ def test_a_long_ramp_has_at_most_600_steps(monkeypatch):
 def test_a_ramp_doesnt_go_on_against_a_switch_by_hand(monkeypatch):
     monkeypatch.setattr(ramp.time, "monotonic", lambda: 50.0)
     context = FakeContext()
-    answers = iter(["", "kyle set a manual override"])
-    context.outputs.taken_over = lambda channel: next(answers)
+    asks = context.outputs.set
+
+    def third_is_too_late(*asked, **how):
+        if len(context.outputs.calls) == 2:
+            context.outputs.taken[ID] = "kyle set a manual override"
+        return asks(*asked, **how)
+
+    context.outputs.set = third_is_too_late
     said, sets, _ = ramped({"to": 80, "over": 4}, context)
     assert sets == [(20.0, 17.0), (40.0, 17.0)]
     assert said == "Ended at 40 %: kyle set a manual override"

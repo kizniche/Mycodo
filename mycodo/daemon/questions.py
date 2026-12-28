@@ -110,15 +110,14 @@ class Questions:
             "tracked": lambda name: context.tracked(str(name)).plain(),
             "program": lambda option, do, given: context.methods.program(str(option), str(do), _named(given)),
             "store": context.store,
-            "outputs.set": lambda channel, state, amount, duration: context.outputs.set(
-                str(channel), state=state, amount=amount, duration=duration
+            "outputs.set": lambda channel, state, amount, duration, going_on: context.outputs.set(
+                str(channel), state=state, amount=amount, duration=duration, going_on=bool(going_on)
             ),
             "outputs.release": lambda channel: context.outputs.release(str(channel)),
             "outputs.keep_off": lambda channel, why: context.outputs.keep_off(str(channel), str(why)[:SHOWN_MOST]),
             "outputs.free": lambda channel: context.outputs.free(str(channel)),
             "save_options": lambda values: option_tools.finished(context.save_options(_named(values))),
             "outputs.about": lambda channel: context.outputs.about(str(channel)),
-            "outputs.taken_over": lambda channel: context.outputs.taken_over(str(channel)),
             "devices.activate": lambda device, active: context.devices.activate(str(device), active),
             "devices.command": lambda device, command, fields: context.devices.command(
                 str(device), str(command), **_named(fields)

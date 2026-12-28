@@ -64,7 +64,8 @@ class Change:
 class Answer:
     """What became of something that was asked of an output channel."""
 
-    # "done"; "waiting" for something to be over, and then it's done, if it's still asked for; "failed"
+    # "done"; "waiting" for something to be over, and then it's done, if it's still asked for; "failed"; or
+    # "taken_over", for what was only to go on
     state: str
     # What it waits for, or what went wrong
     why: str = ""
@@ -111,9 +112,20 @@ class Outputs(Protocol):
     """
 
     def set(
-        self, channel: Any, state: str | None = None, amount: float | None = None, duration: float | None = None
+        self,
+        channel: Any,
+        state: str | None = None,
+        amount: float | None = None,
+        duration: float | None = None,
+        going_on: bool = False,
     ) -> Answer:
-        """Turn a channel "on" or "off", or set an amount (a duty cycle, a volume), optionally for some seconds."""
+        """Turn a channel "on" or "off", or set an amount (a duty cycle, a volume), optionally for some seconds.
+
+        :param going_on: for a Function or its Action that asks in steps, like a ramp: ask only while what this
+            last asked of the channel still counts. Otherwise nothing is asked, and the answer is "taken_over"
+            with why: a user set a manual override or switched it, another Function's Action or another Action
+            of this Function asked for something else, or its time is over. So it doesn't go on against them.
+        """
 
     def off(self, channel: Any) -> Answer: ...
 
@@ -133,13 +145,6 @@ class Outputs(Protocol):
     def about(self, channel: Any) -> About:
         """For a Function or its Action: a channel's type and its shortest times, as they're set now, and
         whether a user has overridden it."""
-
-    def taken_over(self, channel: Any) -> str:
-        """For a Function or its Action: why what this last asked of the channel isn't what's asked of it any
-        more, in words: a user set a manual override or switched it, another Function's Action or another
-        Action of this Function asked for something else, or its time is over. Nothing while it still is.
-        Something that asks in steps (a ramp) looks at this before each, so it doesn't go on against a
-        switch by hand."""
 
 
 class Devices(Protocol):
