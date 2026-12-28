@@ -302,25 +302,25 @@ def test_its_setpoint_by_a_command(play):
 
 def test_the_gains_of_mycodo_8(play):
     play.make("pid")
-    said = play.function.convert(10, 1, 5, 30, None, False)
+    said = play.function.convert(10, 1, 5, 30, False)
     assert said == "Kp 33.33, Ki 6.67, Kd 8.33. Not saved" and not play.context.saved_options
-    with pytest.raises(ModuleError, match="doesn't give an amount"):
-        play.function.convert(10, 1, 5, 30, 100, True)
     # A duty cycle was a part of the period there too
     play.make("pid", types={"heater": "pwm"})
-    assert play.function.convert(10, 1, 5, 30, None, False) == said
-    with pytest.raises(ModuleError, match="doesn't give an amount"):
-        play.function.convert(10, 1, 5, 30, 100, True)
+    assert play.function.convert(10, 1, 5, 30, False) == said
     # An amount was in its own unit: at most 5 ml here
     play.make("pid", raise_amount=5, types={"heater": "amount"})
-    with pytest.raises(ModuleError, match="most per run too"):
-        play.function.convert(1, 0.1, 0.5, 30, None, True)
-    assert "Saved" in play.function.convert(1, 0.1, 0.5, 30, 5, True)
+    assert "Saved" in play.function.convert(1, 0.1, 0.5, 30, True)
     assert play.context.saved_options == [{"kp": 20, "ki": 4, "kd": 5}]
+    # Two that 100 % isn't the same of
+    both = {"direction": "both", "types": {"heater": "amount", "fan": "amount"}}
+    play.make("pid", raise_amount=5, lower_amount=5, **both)
+    assert play.function.convert(1, 0.1, 0.5, 30, False) == "Kp 20, Ki 4, Kd 5. Not saved"
+    play.make("pid", raise_amount=5, lower_amount=2, **both)
+    assert "Kp 20, Ki 4, Kd 5, right for the output that raises it" in play.function.convert(1, 0.1, 0.5, 30, False)
 
 
 def test_a_method_isnt_chosen_under_a_run(play):
-    play.make("pid", setpoint_run={"device": _id("tent")})
+    play.make("pid", setpoint_source="method", setpoint_method=PLAN, setpoint_run={"device": _id("tent")})
     with pytest.raises(ModuleError, match="Goes by the run"):
         play.function.choose_method(PLAN)
     assert not play.context.saved_options
@@ -365,17 +365,28 @@ def test_one_thats_on_isnt_switched_on_again_at_each_value(play):
     assert play.run(20.1, on_time=False, wait=2) == [] and play.run(20.2, on_time=False, wait=2) == []
     assert play.shown.endswith("raising")
     # The period's own run asks for longer
-    assert play.run(20.3) == on and play.run(20.3, on_time=False) == []
+    assert play.run(20.3, wait=2) == on and play.run(20.3, on_time=False, wait=2) == []
     # Nothing is asked for any more after two runs that failed
     asked.clear()
-    assert play.run(20.4, on_time=False) == on
+    assert play.run(20.4, on_time=False, wait=2) == on
+    # Nor when it was longer ago than a period, since the period's own run failed: it would go off
+    assert play.run(20, wait=62) == on
+    assert play.run(20, on_time=False, wait=2) == on and play.run(20, on_time=False, wait=2) == []
+    # Who has overridden it is said at once
+    play.context.outputs.channels[_id("heater")] = About("on_off", override="kyle")
+    play.context.outputs.answer = Answer("waiting", "It's overridden by kyle")
+    assert play.run(20, on_time=False, wait=2) == on and play.shown.endswith("overridden by kyle")
+    play.context.outputs.channels.clear()
+    play.context.outputs.answer = Answer("done")
+    assert play.run(20, on_time=False, wait=2) == on and play.run(20, on_time=False, wait=2) == []
     # Off in between
     assert play.run(26, on_time=False) == [("off", "heater")] and play.run(20, on_time=False) == on
     # One that waits for something says what's so now, and one that failed is tried again by Mycodo
     play.context.outputs.answer = Answer("waiting", "The tank is empty")
-    assert play.run(20) == on and play.run(20, on_time=False) == on
+    assert play.run(20, wait=2) == on and play.run(20, on_time=False, wait=2) == on
     play.context.outputs.answer = Answer("failed", "No answer")
-    assert play.run(20) == on and play.run(20, on_time=False) == [] and play.shown.endswith("raising. No answer")
+    assert play.run(20, wait=2) == on and play.run(20, on_time=False) == []
+    assert play.shown.endswith("raising. No answer")
 
 
 def test_with_both_each_goes_on_until_the_setpoint(play):
@@ -440,7 +451,7 @@ def test_it_follows_on_and_off_and_a_percentage(play):
     with pytest.raises(ModuleError, match="on or off, and a percentage is followed"):
         play.run()
     play.make("follow", period=60, method=PLAN, output=FAN, least=20, most=80, types={"fan": "pwm"})
-    assert play.run() == [("set", "fan", None, 40, 66)] and play.shown == "40 %" and play.stored() == {0: 40}
+    assert play.run(wait=2) == [("set", "fan", None, 40, 66)] and play.shown == "40 %" and play.stored() == {0: 40}
     assert play.run(on_time=False) == []
     methods["method"] = 5.0
     assert play.run(on_time=False) == [("set", "fan", None, 20, 66)]

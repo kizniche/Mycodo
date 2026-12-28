@@ -125,7 +125,8 @@ MODULE: FunctionModule = {
             "advanced": True,
             "help": "Mycodo 8's gains were for one period, in seconds of the output. This works out what they are "
             "here, from the numbers on the PID's page in Mycodo 8. If the measurement was in another unit there, have "
-            "it shown in that unit here first. The setpoint and the band aren't changed.",
+            "it shown in that unit here first. For an output that gives an amount, set Most per run first, which "
+            "they depend on. The setpoint and the band aren't changed.",
             "fields": [
                 GAIN | {"id": "p", "label": "Kp in Mycodo 8", "unit": "with {unit}", "required": True, "live": False},
                 GAIN | {"id": "i", "label": "Ki in Mycodo 8", "unit": "with {unit}", "required": True, "live": False},
@@ -136,14 +137,6 @@ MODULE: FunctionModule = {
                     "label": "Its period in Mycodo 8",
                     "min": 1,
                     "required": True,
-                },
-                {
-                    "id": "most",
-                    "type": "number",
-                    "min": 0,
-                    "label": "Most per run",
-                    "help": "Only for an output that gives an amount: the most it's to give in one run, such as "
-                    "5 ml. Empty for one that's on or off or has a duty cycle.",
                 },
                 {
                     "id": "use_them",
@@ -243,12 +236,10 @@ class PID(Regulating):
         # The time since then doesn't count: it goes on as if it had run just now
         return pid.State(integral=self._saved, side=int(saved["side"]), ran_at=None)
 
-    def convert(self, p: float, i: float, d: float, period: float, most: float | None, use_them: bool) -> str:
-        gives = [one.about().type == AMOUNT for one in self.driven().values()]
-        if most is not None and not any(gives):
-            raise ModuleError("Leave the most per run empty: this PID's output doesn't give an amount")
-        if most is None and all(gives):
-            raise ModuleError("Set the most per run too: this PID's output gives an amount")
+    def convert(self, p: float, i: float, d: float, period: float, use_them: bool) -> str:
+        # What 100 % was in Mycodo 8: the whole period, or the most of an amount
+        sides = {side: one.most_per_run for side, one in self.driven().items()}
+        most = sides.get(RAISE, sides.get(LOWER))
         try:
             gains = pid.from_mycodo_8(pid.Gains(p, i, d), period, most)
         except ValueError as error:
@@ -258,6 +249,8 @@ class PID(Regulating):
             f"{name.capitalize()} {self.with_unit(self.options.measurement, value, per=True).split()[0]}"
             for name, value in named.items()
         )
+        if len({period if one is None else one for one in sides.values()}) > 1:
+            said += ", right for the output that raises it: the one that lowers it would need others"
         if not use_them:
             return f"{said}. Not saved"
         self.save_options(**named)

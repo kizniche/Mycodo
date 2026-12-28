@@ -951,15 +951,18 @@ class Daemon:
         if device_id == asker.parent_id and not active and device_id in self._lists:
             self._lists[device_id].no_more(f"{changed.name} was deactivated by its own Action")
         # Not waited for: taking it up waits for the one that asks
+        self._reload_soon(device_id)
+        return True
+
+    def _reload_soon(self, device_id: str) -> None:
         taking_up = asyncio.create_task(self.reload(device_id), name=f"asked-{device_id}")
         self._taking_up.add(taking_up)
         taking_up.add_done_callback(self._taken_up)
-        return True
 
     def _taken_up(self, task: "asyncio.Task[Any]") -> None:
         self._taking_up.discard(task)
         if not task.cancelled() and task.exception() is not None:
-            logger.error("A device a module activated or deactivated wasn't taken up", exc_info=task.exception())
+            logger.error("A device that a module changed wasn't taken up", exc_info=task.exception())
 
     async def _asked_to_command(
         self, asker: DeviceInfo, device_id: str, command: str, fields: Mapping[str, Any]
@@ -1012,7 +1015,9 @@ class Daemon:
         if self._runners.get(device_id) is not runner or runner.closed:
             return
         if not runner.same_work(latest):
-            # A user saved something else too that it's about to be started again for, with this
+            # A user saved something else too, for which it's started again, with this. Not left to whoever
+            # says so, who may not get through; nor waited for, since that waits for the one that asks
+            self._reload_soon(device_id)
             return
         for option in module.options:
             name = option["id"]
@@ -1049,6 +1054,7 @@ class Daemon:
                         # It changed its own options meanwhile, which these may be from before
                         continue
                     runner.refresh(changed, picked)
+                    self._know(changed)
                     self._changed_at[device_id] = changed.updated_at
                     return runner.status
                 # Deactivated: its requests end now, not once it has stopped
@@ -1756,9 +1762,9 @@ class Daemon:
         return [runner for runner in self._runners.values() if isinstance(runner, FunctionRunner)]
 
     async def units_changed(self, device_id: str) -> None:
-        """A device's measurements are shown in other units: a Function says values in those."""
-        with contextlib.suppress(NotFound):
-            device = await self._in_database(lambda: self.devices.get(device_id))
+        """A device's measurements are shown in other units: a Function says values in those. So can those of
+        others be that go by them, such as the setpoints for them."""
+        for device in await self._in_database(self.devices.all):
             for measurement in device.measurements:
                 if measurement.id in self._shown_in:
                     self._shown_in[measurement.id] = measurement.display_unit or measurement.storage_unit

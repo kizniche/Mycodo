@@ -167,7 +167,7 @@ async def test_its_setpoint_by_a_command_is_saved(daemon, devices, valves, built
     assert devices.get(pid.id).options["kd"] == 2.5
 
 
-async def test_its_method_by_a_command(daemon, devices, valves, builtin, probe, air, service, clock):
+async def test_its_method_by_a_command(daemon, devices, valves, builtin, probe, air, service, clock, notes):
     dimmer = add(devices, "Heater").channels[2]
     pid = made(devices, "pid", probe, period=60, setpoint=24, raise_output=on(dimmer), ki=0)
     mash = service.add("program", "Mash", {"kind": "temperature"})
@@ -184,6 +184,17 @@ async def test_its_method_by_a_command(daemon, devices, valves, builtin, probe, 
     daemon._runners[pid.id].look_again()
     await goes_to(daemon, dimmer, "off")
     await daemon.command(pid.id, "choose_method", {"method": {"method": mash.id}})
+    await goes_to(daemon, dimmer, 70.0)
+    # A run that's still picked from before, and that the page doesn't show, would count
+    tent = run(devices, mash)
+    options = devices.get(pid.id).options
+    devices.update(pid.id, options=options | {"setpoint_source": "number", "setpoint_run": {"device": tent.id}})
+    await daemon.reload(pid.id)
+    await goes_to(daemon, dimmer, 40.0)
+    with pytest.raises(ModuleError, match='Set "Setpoint from" to a method'):
+        await daemon.command(pid.id, "choose_method", {"method": {"method": mash.id}})
+    devices.update(pid.id, options=options)
+    await daemon.reload(pid.id)
     await goes_to(daemon, dimmer, 70.0)
     # One that doesn't give a temperature isn't taken, and it goes on with the one it has
     with pytest.raises(ModuleError, match="on and off"):
@@ -405,3 +416,13 @@ def test_a_setpoint_is_shown_in_the_unit_its_measurement_is(devices, valves, bui
     for unit, shown in (("fahrenheit", ["fahrenheit", "kelvin"]), (None, [None, "kelvin"])):
         devices.update_measurement(probe.measurements[0].id, display_unit=unit)
         assert [devices.get(pid.id).measurements[0].display_unit for pid in pids] == shown
+
+
+async def test_a_setpoints_unit_is_known_as_its_measurements_is_changed(daemon, devices, valves, builtin, probe, air):
+    pid = devices.add("function", "pid", options={"measurement": temperature(probe)})
+    await daemon.start()
+    await daemon.reload(pid.id)
+    recorded_as = pid.measurements[0].id
+    devices.update_measurement(probe.measurements[0].id, display_unit="fahrenheit")
+    await daemon.units_changed(probe.id)
+    assert daemon._shown_in[recorded_as] == "fahrenheit"

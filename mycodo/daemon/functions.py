@@ -14,6 +14,7 @@ is deactivated or started again, it's the daemon that says what becomes of them:
 import asyncio
 import concurrent.futures
 import contextlib
+import dataclasses
 import math
 from collections import deque
 from collections.abc import Callable, Coroutine, Mapping, Sequence
@@ -32,7 +33,7 @@ from mycodo.measurements import Point
 from mycodo.module import About, Answer, Change, ModuleError
 from mycodo.registry import InvalidOptions, LoadedModule
 from mycodo.registry import options as option_tools
-from mycodo.services import DeviceInfo
+from mycodo.services import DeviceInfo, MeasurementInfo
 
 if TYPE_CHECKING:
     from mycodo.daemon.actions import Lists
@@ -260,7 +261,7 @@ class FunctionOutputs:
                 return await self._sharing.answer(channel_id, self._id, keep_off)
         except TimeoutError:
             why = "The Output hasn't answered yet"
-            return Answer("waiting", why, going_off=self._sharing.to_be_off(channel_id))
+            return Answer("waiting", why, going_off=self._sharing.goes_off(channel_id))
 
     async def _release(self, channel_id: str) -> None:
         self._may()
@@ -588,16 +589,21 @@ class FunctionRunner(Runner):
     # Its settings and the clock
 
     def same_work(self, device: DeviceInfo) -> bool:
-        """Whether a device has the settings this one runs with, but for a name, the times it's run at,
-        and options that are taken up as it runs."""
+        """Whether a device has the settings this one runs with, but for names, the units its measurements are
+        shown in, the times it's run at, and options that are taken up as it runs."""
         mine = self._new or self.device
         live = {option["id"] for option in self._module.options if option.get("live")}
 
         def fixed(one: DeviceInfo) -> dict[str, Any]:
             return {key: value for key, value in one.options.items() if key not in live}
 
-        same = ("kind", "module", "channels", "measurements", "options_valid")
-        if any(getattr(mine, name) != getattr(device, name) for name in same) or fixed(mine) != fixed(device):
+        def measured(one: DeviceInfo) -> list[MeasurementInfo]:
+            return [dataclasses.replace(each, name="", display_unit=None) for each in one.measurements]
+
+        same = ("kind", "module", "channels", "options_valid")
+        if any(getattr(mine, name) != getattr(device, name) for name in same):
+            return False
+        if measured(mine) != measured(device) or fixed(mine) != fixed(device):
             return False
         try:
             self._module.validate(device.options)

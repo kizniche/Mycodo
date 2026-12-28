@@ -107,8 +107,8 @@ class Driven:
         self._began = time.monotonic()
         # Whether it did what was asked of it last
         self._did = True
-        # What it was asked to be set to last, and what became of that
-        self._last: tuple[float, Answer] | None = None
+        # What it was asked to be set to last, when, and what became of that
+        self._last: tuple[float, float, Answer] | None = None
 
     def _option(self, name: str, otherwise: Any) -> Any:
         value = getattr(self._function.options, f"{self._prefix}{name}", None)
@@ -117,6 +117,11 @@ class Driven:
     @property
     def channel(self) -> Any:
         return getattr(self._function.options, self._output)
+
+    @property
+    def most_per_run(self) -> float | None:
+        """What 100 % is of an output of amounts, in its own unit. None for another output."""
+        return float(self._option("amount", 0)) if self.about().type == AMOUNT else None
 
     def about(self) -> About:
         return self._function.outputs.about(self.channel)
@@ -164,8 +169,9 @@ class Driven:
             return outputs.off(self.channel)
         if about.type == PWM or self._steady:
             wanted = round(min(percent, 100.0), 3) if about.type == PWM else 100.0
-            last, answer = self._last or (0.0, Answer("waiting"))
-            if not on_time and about.asked and last == wanted and answer.state != "waiting":
+            last, at, answer = self._last or (0.0, 0.0, Answer("waiting"))
+            asked = about.asked and not about.override and answer.state != "waiting"
+            if not on_time and asked and last == wanted and now - at < period:
                 # Asked already, for longer than until the period's own run. One that's run at each change
                 # would switch its output as often otherwise. One that failed is tried again by Mycodo.
                 return answer
@@ -173,7 +179,7 @@ class Driven:
                 answer = outputs.set(self.channel, amount=wanted, duration=lasts)
             else:
                 answer = outputs.set(self.channel, "on", duration=lasts)
-            self._last = wanted, answer
+            self._last = wanted, now, answer
         else:
             if on_time:
                 self._ledger, seconds = on_for(self._ledger, percent, now, period, about.min_on, about.min_off)

@@ -14,7 +14,7 @@ from mycodo.module import About, ModuleError, uptime
 
 from ..conftest import SENSOR
 from ..helpers import eventually
-from .test_outputs import add, daemon, never_together, sets, valves  # noqa: F401
+from .test_outputs import add, daemon, never_together, running, sets, valves  # noqa: F401
 
 pytestmark = pytest.mark.anyio
 
@@ -265,11 +265,36 @@ async def test_one_that_changes_an_option_leaves_another_to_its_start(daemon, de
     before = daemon._runners[pid.id]
     regulator.asked = lambda self: self.save_options(setpoint=25)
     await daemon.command(pid.id, "command", {})
-    await daemon.reload(pid.id)
-    assert daemon._runners[pid.id] is not before
+    # Whether or not the user's page gets through to it
+    await eventually(lambda: daemon._runners.get(pid.id) not in (None, before))
+    await running(daemon, pid)
     regulator.asked = lambda self: (self.options.setpoint, self.options.gain)
     await daemon.command(pid.id, "command", {})
     assert regulator.said[-1] == (25, 3)
+
+
+async def test_names_and_shown_units_dont_keep_an_option_from_being_taken_up(daemon, devices, registry, write_module):
+    text = REGULATOR.replace(
+        '"commands"', '"measurements": [{"channel": 0, "kind": "temperature", "unit": "celsius"}],\n    "commands"'
+    )
+    regulator = registry.add_file(write_module(text, "regulator.py"), "builtin").cls
+    await daemon.start()
+    pid = function(devices, period=60)
+    await daemon.reload(pid.id)
+    await eventually(lambda: regulator.runs)
+    runner = daemon._runners[pid.id]
+    devices.update_measurement(pid.measurements[0].id, name="Goal", display_unit="fahrenheit")
+    regulator.asked = lambda self: self.save_options(setpoint=25)
+    await daemon.command(pid.id, "command", {})
+    assert await setpoint(daemon, regulator, pid) == 25 and daemon._runners[pid.id] is runner
+    # Nor is it started again for them when they're found later
+    devices.update_measurement(pid.measurements[0].id, display_unit="kelvin")
+    await daemon.reload(pid.id)
+    assert daemon._runners[pid.id] is runner and daemon._shown_in[pid.measurements[0].id] == "kelvin"
+    # One that isn't recorded any more is another matter
+    devices.update_measurement(pid.measurements[0].id, enabled=False)
+    await daemon.reload(pid.id)
+    assert daemon._runners[pid.id] is not runner
 
 
 async def test_settings_are_taken_up_after_the_clock_was_set_back(daemon, devices, regulator):
@@ -330,6 +355,30 @@ async def test_what_teardown_saves_of_a_run_thats_over_is_let_go(daemon, devices
     await daemon.reload(pid.id)
     await daemon.command(pid.id, "command", {})
     assert regulator.said[-1] == {}
+
+
+async def test_an_off_thats_under_way_and_one_that_failed(daemon, devices, valves, regulator, monkeypatch):
+    monkeypatch.setattr(functions, "ANSWER_TIMEOUT", 0.05)
+    channel = add(devices, "Fan").channels[0]
+    regulator.does = lambda self: self.outputs.set(self.options.fan, "on")
+    await daemon.start()
+    pid = function(devices, period=60, fan=on(channel))
+    await daemon.reload(pid.id)
+    await eventually(lambda: daemon._channel_state(channel.id) == "on")
+    # A slow one: what mustn't be on with it waits
+    valves.delay, valves.fail = 0.5, ValueError("No answer")
+    regulator.does = None
+    regulator.asked = lambda self: self.outputs.off(self.options.fan)
+    await daemon.command(pid.id, "command", {})
+    assert regulator.said[-1].state == "waiting" and regulator.said[-1].going_off
+    # It failed, and is tried again until it works, which can take hours: nothing waits for that
+    await eventually(lambda: any("No answer" in one.problem for one in daemon.channel_states()))
+    for _ in range(5):
+        await daemon.command(pid.id, "command", {})
+        # Nor while a later try takes longer than an answer is waited for
+        assert not daemon.sharing.goes_off(channel.id)
+        assert not regulator.said[-1].done and not regulator.said[-1].going_off
+        await asyncio.sleep(0.2)
 
 
 async def test_whether_what_it_asked_for_counts(daemon, devices, valves, regulator):

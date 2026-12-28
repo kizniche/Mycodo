@@ -325,11 +325,20 @@ class Regulating(Driving):
 
     def choose_method(self, method: Any) -> str:
         if self.options.setpoint_run is not None:
+            # Which of the devices one goes by is the user's to say: a module can't change it
+            if self.options.setpoint_source == METHOD:
+                raise ModuleError(
+                    'It goes by a run, which says where a method is: clear "Goes by the run" on this Function\'s '
+                    "page first, or choose the method there"
+                )
             raise ModuleError(
-                'It goes by a run, which says where a method is: clear "Goes by the run" on this Function\'s page '
-                "first, or choose the method there"
+                'A run is still picked from before, which would say where the method is. Set "Setpoint from" to a '
+                'method on this Function\'s page, and choose the method and clear "Goes by the run" there'
             )
         self.save_options(setpoint_source=METHOD, setpoint_method=method)
+        if self.options.setpoint_method != method:
+            # It's started again with it, since something else was saved too
+            return "The setpoint follows it"
         self.run_again(0)
         answer = self.tracked("setpoint")
         if answer.stands is not None:

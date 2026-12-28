@@ -477,9 +477,13 @@ class Sharing:
                 return Answer("failed", channel.problem or f"It isn't known whether {share.label} is off")
         return Answer("waiting" if share.waiting else "done", share.waiting)
 
-    def to_be_off(self, channel_id: str) -> bool:
-        """Whether a channel is to be off, with all that's asked of it."""
-        return not self._share(channel_id).demand.decide(_now()).want.on
+    def goes_off(self, channel_id: str) -> bool:
+        """Whether a channel is to be off, with all that's asked of it, and its Output is at it for the first
+        time. One that failed before can fail for hours."""
+        share, found = self._share(channel_id), self._find(channel_id)
+        if share.failed or found is None or found[0].channels[found[1]].overdue:
+            return False
+        return not share.demand.decide(_now()).want.on
 
     def withdraw(self, channel_id: str, function: str) -> None:
         share = self._share(channel_id)
