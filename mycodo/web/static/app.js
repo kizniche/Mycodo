@@ -218,25 +218,27 @@
   document.addEventListener("DOMContentLoaded", function () { localTimes(document); });
   document.addEventListener("htmx:after:swap", function (event) { localTimes(event.target || document); });
 
-  // A method's table is saved by its own button. Leaving the page before that, also by saving something
-  // else on it, asks first.
-  var unsaved = false;
+  // A method's table and its settings are each saved by a button of their own. Leaving the page with one of
+  // them changed, also by saving the other, asks first.
+  var KEPT = "form.rows, #settings.method-settings";
+  var unsaved = {};
   document.addEventListener("DOMContentLoaded", function () {
     // It was typed and refused
-    unsaved = !!document.querySelector("form.rows [data-drop]");
+    if (document.querySelector("form.rows [data-drop]")) { unsaved["rows-form"] = true; }
   });
   document.addEventListener("input", function (event) {
-    if (event.target.closest("form.rows") && event.target.name !== "copy_to") { unsaved = true; }
+    var form = event.target.closest(KEPT);
+    if (form && ["copy_from", "copy_to"].indexOf(event.target.name) < 0) { unsaved[form.id] = true; }
   });
   document.addEventListener("click", function (event) {
-    if (event.target.closest("form.rows button[name=do]")) { unsaved = true; }
-    if (event.target.closest("[data-drop]")) { unsaved = false; }
+    if (event.target.closest("form.rows button[name=do]")) { unsaved["rows-form"] = true; }
+    if (event.target.closest("[data-drop]")) { delete unsaved["rows-form"]; }
   });
   document.addEventListener("submit", function (event) {
-    if (event.target.matches("form.rows")) { unsaved = false; }
+    if (event.target.matches(KEPT)) { delete unsaved[event.target.id]; }
   });
   window.addEventListener("beforeunload", function (event) {
-    if (unsaved) { event.preventDefault(); }
+    if (Object.keys(unsaved).length) { event.preventDefault(); }
   });
 
   // What a method gives under the pointer: its line is read at that place, and said under the drawing with
