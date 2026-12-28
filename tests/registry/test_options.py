@@ -414,3 +414,11 @@ def test_an_option_behind_a_hidden_option_is_hidden_too():
     assert tools.missing_required(options, {"mode": "b", "only_b": "y"}) == []
     # Two options that each wait for the other are never shown, so never needed
     assert tools.missing_required(options, {"mode": "a", "first": "x", "second": "x"}) == []
+
+
+@pytest.mark.parametrize("typed", ["0026-03-01", "1899-12-31", "2201-01-01"])
+def test_a_date_in_a_year_nobody_means_is_refused(typed):
+    model = tools.build_model("options", [{"id": "on", "type": "date", "label": "On"}])
+    with pytest.raises(tools.InvalidOptions, match="from 1900 to 2200"):
+        tools.validate(model, {"on": typed})
+    assert tools.to_stored(tools.validate(model, {"on": "2026-03-01"})) == {"on": "2026-03-01"}

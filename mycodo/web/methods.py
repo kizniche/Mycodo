@@ -743,12 +743,10 @@ def seen_of(moved: Sequence[Moved]) -> str:
     return ",".join(sorted(one.key for one in moved if one.jumps))
 
 
-def moved_by(site: Site, info: MethodInfo, method: calculation.Method, held: Mapping[str, Any]) -> list[Moved]:
-    """What uses a program and would be elsewhere in it, or on another day of it, once it's changed to that."""
-    if info.type != PROGRAM:
-        return []
+def moved_by(changes: Sequence[tuple[Standing, Standing]]) -> list[Moved]:
+    """What would be elsewhere in a program, or on another day of it, from where each stands now and would."""
     found = []
-    for was, then in site.places.after(info.id, method, held):
+    for was, then in changes:
         before, after = was.answer.stands, then.answer.stands
         if before is None or (after is None and then.answer.what is not calculation.Is.NO_VALUE):
             # It isn't in it yet
@@ -951,9 +949,9 @@ def add_pages(app: FastAPI, site: Site) -> None:
             method, held, wrong = methods.tried(info.id, stored)
             if wrong is not None:
                 raise table.placed(wrong, kept, rows)
-            made.moved = moved_by(site, info, method, held)
-            stand = [then for _, then in site.places.after(info.id, method, held)]
-            made.drawing = drawn(method, held, shown, span, stand)
+            changes = site.places.after(info.id, method, held)
+            made.moved = moved_by(changes)
+            made.drawing = drawn(method, held, shown, span, [then for _, then in changes])
         except InvalidMethod as error:
             made.problem = str(error)
         return made
@@ -1154,7 +1152,7 @@ def add_pages(app: FastAPI, site: Site) -> None:
         except (InvalidMethod, calculation.MethodError):
             # Saving it says what's wrong
             return []
-        return moved_by(site, info, made, all_held(made, methods.every()))
+        return moved_by(site.places.after(info.id, made, all_held(made, methods.every())))
 
     def _rows_in_the_way(info: MethodInfo, settings: Mapping[str, Any]) -> bool:
         """Whether it's its points or steps that stop these settings from being saved: without them they could be."""
@@ -1227,7 +1225,7 @@ def add_pages(app: FastAPI, site: Site) -> None:
 
             def moved() -> list[Moved]:
                 method, held, wrong = methods.tried(info.id, stored)
-                return moved_by(site, info, method, held) if wrong is None else []
+                return moved_by(site.places.after(info.id, method, held)) if wrong is None else []
 
             jumps = seen_of(await run_in_threadpool(moved))
             if jumps and jumps != _text(form, "seen"):

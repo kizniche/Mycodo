@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from typing import Annotated, Any, Literal
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
     BeforeValidator,
     ConfigDict,
@@ -23,6 +24,7 @@ from pydantic import (
 )
 from pydantic_core import SchemaError
 
+from mycodo.methods.types import YEARS
 from mycodo.module.loading import Problem
 from mycodo.module.program import RUN_MODULE
 from mycodo.module.values import Values
@@ -165,6 +167,14 @@ class InvalidOptions(ValueError):
     def __init__(self, errors: dict[str, str]) -> None:
         super().__init__("; ".join(f"{option}: {message}" for option, message in errors.items()))
         self.errors = errors
+
+
+def _meant(day: datetime.date) -> datetime.date:
+    """A date in a year someone means: a browser takes "26" for the year 26."""
+    first, last = YEARS
+    if not first <= day.year <= last:
+        raise ValueError(f"The year {day.year} can't be meant: it has to be from {first} to {last}")
+    return day
 
 
 def _choice_values(choices: Sequence[Any]) -> list[Any]:
@@ -401,7 +411,7 @@ def _field(option: Mapping[str, Any]) -> tuple[Any, Any]:
     elif option_type == "time_of_day":
         annotation = Annotated[datetime.time, BeforeValidator(_text_only)]
     elif option_type == "date":
-        annotation = Annotated[datetime.date, BeforeValidator(_text_only)]
+        annotation = Annotated[datetime.date, BeforeValidator(_text_only), AfterValidator(_meant)]
     elif option_type == "measurements":
         annotation = list[MeasurementRef]
     elif option_type in REFERENCES:
