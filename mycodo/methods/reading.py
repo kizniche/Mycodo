@@ -607,17 +607,18 @@ class _Looked:
         day_begins: datetime.time | None,
         spread: int,
         most: int,
+        run: Program | None = None,
     ) -> None:
         if begin.tzinfo is None or end.tzinfo is None:
             raise ValueError("A time needs its zone")
-        if isinstance(method, Program) and record is None:
+        if record is None and (run is not None or isinstance(method, Program)):
             raise ValueError("A program is drawn from the record of its place")
-        self.method = method
+        self.method, self.run = method, run
         self.zone = begin.tzinfo
         self.begin, self.end = begin.astimezone(UTC), end.astimezone(UTC)
         self.start = start
         self.methods = methods
-        self.record = record if isinstance(method, Program) else None
+        self.record = record if run is not None or isinstance(method, Program) else None
         self.day_begins = day_begins
         self.spread = spread
         self.most = most
@@ -635,6 +636,10 @@ class _Looked:
         self.walked: tuple[datetime.datetime, Record] | None = None
         self.seen: set[tuple[str, datetime.datetime, datetime.datetime, datetime.datetime | None]] = set()
         if self.end > self.begin:
+            if run is not None and record is not None:
+                # Where the run's own steps change its time can stand still or jump, and the method with it
+                self._look_at_steps(run, record, 0)
+                self.evenly = True
             self._look(method, self.begin, self.end, start, 0)
             self.near -= self.moments
 
@@ -655,7 +660,7 @@ class _Looked:
             self.moments |= found.moments
             self.near |= found.near
             self.evenly = self.evenly or found.spread
-        elif each is self.method and self.record is not None:
+        elif each is self.method and self.record is not None and self.run is None:
             assert isinstance(each, Program)
             start = start or self.record.began
             self._look_at_steps(each, self.record, deep)
@@ -767,14 +772,16 @@ class _Looked:
         """What the method gives at a moment, None where that's no number and nothing."""
         local = when.astimezone(self.zone)
         place = None
+        leads = self.run or self.method
         if self.record is not None:
-            assert isinstance(self.method, Program)
+            assert isinstance(leads, Program)
             record = self.record
             if self.walked is not None and self.walked[0] <= when:
                 record = self.walked[1]
-            place = programs.place(self.method, record, local, self.day_begins, before=before)
+            place = programs.place(leads, record, local, self.day_begins, before=before)
             self.walked = (when, place.record)
-        answer = value(self.method, local, self.start, place=place, before=before, methods=self.methods)
+        own, by = (place, None) if self.run is None else (None, place)
+        answer = value(self.method, local, self.start, place=own, by=by, before=before, methods=self.methods)
         return answer.value if answer.what is Is.VALUE else None
 
     def drawn(self, evenly: int, also: Iterable[datetime.datetime] = ()) -> list[tuple[datetime.datetime, int, Value]]:
@@ -826,6 +833,7 @@ def curve(
     methods: Methods | None = None,
     record: Record | None = None,
     day_begins: datetime.time | None = None,
+    run: Program | None = None,
     spread: int = 240,
     most: int = 5000,
 ) -> list[tuple[datetime.datetime, Value]]:
@@ -845,12 +853,12 @@ def curve(
     program is drawn from ``begin()`` at its start.
 
     A program without a place of its own (one laid over what's drawn) is drawn from where its steps
-    begin, by the time it goes by, and by points spread evenly too. A method read by a run isn't
-    drawn here yet.
+    begin, by the time it goes by, and by points spread evenly too. So is a method that's read by a
+    run: ``run`` is the run's program, and ``record`` and ``day_begins`` are the run's.
 
     Raises TooMuchToDraw for a stretch with more than ``most`` points in it: ``band()`` is for those.
     """
-    looked = _Looked(method, begin, end, start, methods or {}, record, day_begins, spread, most)
+    looked = _Looked(method, begin, end, start, methods or {}, record, day_begins, spread, most, run)
     return [(when, number) for when, _, number in looked.drawn(spread if looked.evenly else 0)]
 
 
@@ -863,6 +871,7 @@ def band(
     methods: Methods | None = None,
     record: Record | None = None,
     day_begins: datetime.time | None = None,
+    run: Program | None = None,
     stretches: int = 240,
     most: int = 20000,
 ) -> list[Stretch]:
@@ -877,7 +886,7 @@ def band(
     """
     if stretches < 1:
         raise ValueError("A band has at least one stretch")
-    looked = _Looked(method, begin, end, start, methods or {}, record, day_begins, stretches, most)
+    looked = _Looked(method, begin, end, start, methods or {}, record, day_begins, stretches, most, run)
     if looked.end <= looked.begin:
         return []
     width = (looked.end - looked.begin) / stretches

@@ -29,7 +29,9 @@ from starlette.datastructures import FormData
 
 from mycodo.db import Permission
 from mycodo.hardware.i2c import identity
+from mycodo.module.program import RUN_MODULE
 from mycodo.registry import InvalidOptions, LoadedModule, Registry
+from mycodo.registry import options as option_tools
 from mycodo.registry.commands import commands as declared_commands
 from mycodo.services import (
     DeviceInfo,
@@ -41,6 +43,7 @@ from mycodo.services import (
     MeasurementInfo,
     MethodService,
     NotFound,
+    Places,
     ServiceError,
 )
 from mycodo.services.devices import (
@@ -137,6 +140,7 @@ class Site:
     daemon: DaemonClient
     devices: DeviceService
     methods: MethodService
+    places: Places
     registry: Registry
     told: Told = field(default_factory=Told)
 
@@ -921,7 +925,9 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
         """The commands of a device, each with the fields it asks for. "Measure now" has a button of its own."""
         found = []
         for command in declared_commands(module):
-            asked = forms.fields(command.get("fields", []), {}, units=registry.units, picks=picks, device_id=device.id)
+            fields = command.get("fields", [])
+            begins = option_tools.to_stored(option_tools.validate(option_tools.build_model("fields", fields), {}))
+            asked = forms.fields(fields, begins, units=registry.units, picks=picks, device_id=device.id)
             for one in asked:
                 # The device's own form is the one that's drawn again when an option changes
                 one.controls = False
@@ -1016,6 +1022,13 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
 
     # A device's own page
 
+    def run_place(device: DeviceInfo) -> Any:
+        """Where a run is in its program, and what goes by it. None for any other device."""
+        # Imported here: the methods' pages use this module's parts
+        from mycodo.web.methods import run_of
+
+        return run_of(site, device) if device.module == RUN_MODULE else None
+
     async def device_page(
         request: Request,
         login: LoginInfo,
@@ -1060,6 +1073,7 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
             for one in device.measurements
         }
         used = await run_in_threadpool(devices.used_by_lines, device.id)
+        run = await run_in_threadpool(run_place, device)
         return site.page(
             request,
             "device.html",
@@ -1081,6 +1095,7 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
                 may_logs=login.user.may(Permission.VIEW_LOGS),
                 others=await run_in_threadpool(other_channels, device) if kind.key == "output" else [],
                 used=used,
+                run=run,
                 orders=_orders(device, used),
                 pages={one.key: one.path for one in KINDS},
                 lines=await daemon.log(device.id) if login.user.may(Permission.VIEW_LOGS) else [],
@@ -1635,6 +1650,15 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
         if device is None:
             return gone(request, login)
         return site.page(request, "partials/device_state.html", login, **context(login, row=await row(device)))
+
+    @app.get(base + "/{device_id}/run", response_class=HTMLResponse)
+    async def run_part(request: Request, device_id: str) -> Response:
+        login = await run_in_threadpool(site.logged_in, request, Permission.VIEW_SETTINGS)
+        device = await run_in_threadpool(find_for_part, device_id)
+        run = await run_in_threadpool(run_place, device) if device is not None else None
+        if run is None:
+            return gone(request, login)
+        return site.page(request, "partials/run_place.html", login, **context(login, run=run))
 
     @app.get(base + "/{device_id}/log", response_class=HTMLResponse)
     async def log_part(request: Request, device_id: str) -> Response:

@@ -28,6 +28,12 @@
   {% endif %}
 </section>
 
+{% if run %}
+<section class="card" id="run" data-live>
+  <div id="run-place" data-device="{{ device.id }}" data-on="status" hx-get="{{ here }}/run" hx-trigger="refresh" data-every="120" hx-swap="innerHTML">{% include "partials/run_place.html" %}</div>
+</section>
+{% endif %}
+
 {% if commands and may_run %}
 <section class="card" id="commands">
   <h2>{{ _("Commands") }}</h2>

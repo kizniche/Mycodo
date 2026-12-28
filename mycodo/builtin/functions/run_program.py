@@ -6,9 +6,10 @@ Actions as steps begin and end, and has the commands that change it.
 """
 
 from collections.abc import Mapping, Sequence
-from datetime import date, datetime
+from datetime import date
 from typing import Any
 
+from mycodo.methods.words import says
 from mycodo.module import Function, FunctionModule, Is, MethodAnswer, ModuleError, Passed
 
 MODULE: FunctionModule = {
@@ -95,8 +96,8 @@ MODULE: FunctionModule = {
         },
         {
             "id": "at_day",
-            "label": "It is day",
-            "fields": [{"id": "day", "type": "integer", "label": "Day", "min": 1, "required": True}],
+            "label": "Put it on that day",
+            "fields": [{"id": "day", "type": "integer", "label": "Day of the program", "min": 1, "required": True}],
         },
         {
             "id": "move",
@@ -105,7 +106,7 @@ MODULE: FunctionModule = {
                 {
                     "id": "by",
                     "type": "number",
-                    "label": "By",
+                    "label": "Move it by",
                     "required": True,
                     "help": "Further along, or back with a minus: -2.",
                 },
@@ -131,7 +132,7 @@ MODULE: FunctionModule = {
                 {
                     "id": "on",
                     "type": "date",
-                    "label": "On",
+                    "label": "Begin on",
                     "help": "Without a date it begins now.",
                 }
             ],
@@ -143,37 +144,6 @@ DAY, STEP, STEP_DAY, VALUE = range(4)
 SECONDS = {"hours": 3600.0, "minutes": 60.0}
 # What it had seen to last, kept in run_state: the step and round whose beginning it was, or that it was over
 AT, OVER = "at", "over"
-
-
-def _when(moment: datetime) -> str:
-    """A time as it's read: with its date when that isn't today."""
-    local = moment.astimezone()
-    return local.strftime("%H:%M" if local.date() == datetime.now().date() else "%Y-%m-%d %H:%M")
-
-
-def says(answer: MethodAnswer) -> str:
-    """Where a program stands, in a line."""
-    stands = answer.stands
-    if answer.what is Is.NOT_STARTED:
-        return f"Starts {_when(answer.next_change)}" if answer.next_change else "It hasn't started"
-    if stands is None:
-        return answer.why
-    if stands.finished:
-        return f"Finished {_when(answer.finishes)}" if answer.finishes else "Finished"
-    parts = [f"Day {stands.run_day} of {stands.run_days}"] if stands.run_days else []
-    parts.append(stands.name or f"step {stands.number} of {stands.of}")
-    if stands.round > 1:
-        parts.append(f"round {stands.round}")
-    if stands.days:
-        parts.append(f"day {stands.day} of {stands.days}")
-    if stands.frozen:
-        parts.append("frozen")
-    elif stands.waiting:
-        parts.append('waits for "Next step"')
-    elif stands.ends is not None:
-        parts.append(f"until {_when(stands.ends)}")
-    line = ", ".join(parts)
-    return line[0].upper() + line[1:]
 
 
 class RunProgram(Function):

@@ -1,0 +1,9 @@
+{# Where what uses a program is, and where it would be after a change to it. Whoever saves with this on the page
+   has seen it. #}
+<div class="notice moved">
+  <strong>{{ _("Where what uses it would be") }}</strong>
+  <ul>
+    {% for one in moved %}<li{% if one.jumps %} class="warn-text"{% endif %}>{{ one.name }}: {{ one.now }} → {{ one.then }}</li>{% endfor %}
+  </ul>
+  {% if seen %}<input type="hidden" name="seen" value="{{ seen }}"{% if of_form %} form="{{ of_form }}"{% endif %}>{% endif %}
+</div>

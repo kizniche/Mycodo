@@ -90,6 +90,7 @@
       <span class="help">{{ _("A value beyond them can't be typed, and what scales or shifts it can't take it past them.") }}</span>
     </details>
     {% if take_rows %}<label class="check notice"><input type="checkbox" name="take_rows" value="1"> {{ _("Take away its steps, and save these settings") if steps else _("Take away its points, and save these settings") }}</label>{% endif %}
+    {% if settings_move %}{% set moved, seen = settings_move, settings_seen %}{% include "partials/method_moved.html" %}{% endif %}
     {% if may_edit %}<div class="bar"><button type="submit" class="primary">{{ _("Save the settings") }}</button></div>{% endif %}
   </fieldset>
 </form>
@@ -140,13 +141,14 @@
   <h2>{{ _("Used by") }} <span class="muted">({{ users|length }})</span></h2>
   {% if users %}
   <table class="list">
-    <thead><tr><th>{{ _("What") }}</th><th>{{ _("Where") }}</th><th>{{ _("State") }}</th></tr></thead>
+    <thead><tr><th>{{ _("What") }}</th><th>{{ _("Where") }}</th><th>{{ _("State") }}</th>{% if steps %}<th>{{ _("Where it stands") }}</th>{% endif %}</tr></thead>
     <tbody>
       {% for user in users %}
       <tr>
         <td>{% if user.href %}<a href="{{ user.href }}">{{ user.name }}</a>{% else %}{{ user.name }}{% endif %}<div class="muted small">{{ user.what }}</div></td>
         <td>{{ user.where }}</td>
         <td>{% if user.enabled is none %}{% elif user.enabled %}<span class="tag running">{{ _("Activated") }}</span>{% else %}<span class="tag inactive">{{ _("Deactivated") }}</span>{% endif %}</td>
+        {% if steps %}<td>{{ user.stands }}{% if user.run %}<div class="small muted">{{ _("goes by") }} <a href="{{ user.run_href }}">{{ user.run }}</a></div>{% endif %}{% if user.apart %}<div class="small warn-text">{{ _("Not where %(run)s is: the steps of the two programs differ", run=user.run) }}</div>{% endif %}</td>{% endif %}
       </tr>
       {% endfor %}
     </tbody>

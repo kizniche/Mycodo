@@ -1426,3 +1426,38 @@ def test_only_what_was_now_under_a_wrong_clock_is_moved():
     assert (put_right.began, put_right.entered) == (record.began, record.entered)
     assert put_right.frozen_since == after(START, hours=2, seconds=60)
     assert spot(stands(MIXED, put_right, after(START, hours=9), SIX)) == ("soak", 1, 2.0)
+
+
+def test_what_goes_by_a_run_is_drawn_along_it():
+    """Where the run waits, is frozen or was put ahead, the method that's read by it does the same."""
+    run = Program(
+        id="run",
+        name="run",
+        steps=(
+            Step("a", "", 600.0, value=1.0),
+            Step("b", "", 600.0, value=2.0, ends=Ends.USER),
+            Step("c", "", 900.0, value=3.0),
+        ),
+    )
+    line = Program(
+        id="line",
+        name="line",
+        steps=(Step("x", "", 1500.0, does=Does.LINE, value=0.0), Step("y", "", 600.0, value=15.0)),
+    )
+    began = datetime.datetime(2026, 3, 1, 8, tzinfo=datetime.UTC)
+    end = began + datetime.timedelta(seconds=2100)
+    # It waits at the end of its second step for the whole of the time that's drawn
+    record = calculation.begin(began)
+    drawn = calculation.curve(line, began, end, record=record, run=run)
+    for when, given in drawn:
+        by = calculation.place(run, record, when)
+        beside = calculation.place(run, record, when, before=True)
+        said = [calculation.value(line, when, by=one).value for one in (by, beside)]
+        assert any(given == pytest.approx(one) for one in said), when
+    assert dict(drawn)[end] == pytest.approx(12.0), "its time stands still at 1200 seconds"
+    flat = [given for when, given in drawn if when > began + datetime.timedelta(seconds=1200)]
+    assert flat and all(one == pytest.approx(12.0) for one in flat)
+    stretches = calculation.band(line, began, end, record=record, run=run, stretches=7)
+    assert stretches[-1].lowest == stretches[-1].highest == pytest.approx(12.0)
+    with pytest.raises(ValueError, match="record"):
+        calculation.curve(line, began, end, run=run)

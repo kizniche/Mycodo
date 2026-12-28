@@ -15,6 +15,7 @@ from mycodo.services.devices import (
     Use,
 )
 from mycodo.services.methods import InvalidMethod, LaidInfo, MethodInfo, MethodService, RowInfo
+from mycodo.services.places import Places, Standing
 from mycodo.services.users import (
     ApiKeyInfo,
     LoginInfo,
@@ -50,6 +51,8 @@ __all__ = [
     "MeasurementInfo",
     "NotAllowed",
     "NotFound",
+    "Places",
+    "Standing",
     "ServiceError",
     "Use",
 ]

@@ -46,7 +46,7 @@
         <td>
           <span class="with-unit"><input class="short" name="{{ at }}length" value="{{ row.length }}" inputmode="decimal" aria-label="{{ _('Lasts') }}" autocomplete="off">
           {{ choices(at ~ "length_unit", [("seconds", _("seconds")), ("minutes", _("minutes")), ("hours", _("hours")), ("days", _("days"))], row.length_unit, _("Unit")) }}</span>
-          {% if page.spans[i] %}<div class="small muted">{{ page.spans[i] }}</div>{% endif %}
+          <div class="small muted" id="span-{{ i }}">{{ page.spans[i] }}</div>
         </td>
         {% elif cycle == "once" %}
         <td><input type="datetime-local" step="1" name="{{ at }}at" value="{{ row.at }}" aria-label="{{ _('Date and time') }}"></td>

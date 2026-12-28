@@ -1,0 +1,21 @@
+{# Where a run is in its program, and what goes by it. It asks for itself again as the run moves on #}
+<h2><a href="{{ run.method_href }}">{{ run.method }}</a></h2>
+{% if run.stands %}<p>{{ run.stands }}</p>{% endif %}
+{% if run.drawing.svg %}<div class="drawing-frame">{{ run.drawing.svg }}</div>
+<p class="readout small muted" aria-hidden="true">&nbsp;</p>
+{% elif run.drawing.problem %}<p class="muted">{{ run.drawing.problem }}</p>{% endif %}
+{% if run.readers %}
+<h3>{{ _("What goes by this run") }}</h3>
+<table class="list">
+  <thead><tr><th>{{ _("What") }}</th><th>{{ _("Its method, along this program") }}</th><th>{{ _("Where it stands") }}</th></tr></thead>
+  <tbody>
+    {% for one in run.readers %}
+    <tr>
+      <td>{% if one.user.href %}<a href="{{ one.user.href }}">{{ one.user.name }}</a>{% else %}{{ one.user.name }}{% endif %}<div class="muted small">{{ one.user.where }}</div></td>
+      <td><a href="{{ one.method_href }}">{{ one.method }}</a><div>{{ one.drawing.svg }}</div></td>
+      <td>{{ one.user.stands }}{% if one.user.apart %}<div class="small warn-text">{{ _("Not where this run is: the steps of the two programs differ") }}</div>{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}

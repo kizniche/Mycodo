@@ -258,6 +258,8 @@ label:has(> .needed) > :not(.needed) { grid-column: 1 / -1; }
 .drawing .up { text-anchor: end; }
 .drawing .along, .drawing .step-name { text-anchor: middle; }
 .drawing .along.first { text-anchor: start; }
+.drawing .place { fill: var(--text); }
+.drawing .place.ends { text-anchor: end; }
 .drawing .along.last { text-anchor: end; }
 .drawing line.now { stroke: var(--text); stroke-width: 1; stroke-dasharray: 4 3; }
 .drawing circle.now { fill: var(--accent); stroke: var(--panel); stroke-width: 2; }

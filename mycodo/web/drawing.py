@@ -66,6 +66,8 @@ TOP_NAMED = 34
 SMALL_WIDTH, SMALL_HEIGHT = 150, 34
 # About how wide a letter under the lines is
 LETTER = 6.5
+# The most letters of the names beside a mark
+MOST_NAMED = 40
 
 # Seconds between two marks along the bottom, by the clock or since the beginning
 _STEPS = (1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200)
@@ -107,7 +109,13 @@ class Drawing:
 
 
 def draw(
-    method: Method, held: Mapping[str, Method], now: datetime, values: Values, span: str = "", small: bool = False
+    method: Method,
+    held: Mapping[str, Method],
+    now: datetime,
+    values: Values,
+    span: str = "",
+    small: bool = False,
+    places: Sequence[tuple[float, str]] = (),
 ) -> Drawing:
     """A method that can be used as it is, drawn.
 
@@ -115,10 +123,11 @@ def draw(
     :param now: with the zone whose clock it goes by
     :param span: for a schedule, one of SPANS, or its own cycle
     :param small: only its line, for a list
+    :param places: for a program, what's somewhere in it: how far through a round in seconds, and its name
     """
     try:
         if isinstance(method, Program):
-            return _program(method, held, now, values, small)
+            return _program(method, held, now, values, small, places)
         assert isinstance(method, Schedule)
         return _schedule(method, held, now, values, span, small)
     except ExpressionError:
@@ -192,12 +201,31 @@ def _schedule(
     return dataclasses.replace(drawn, now=said, about=about, stretches=not floats)
 
 
-def _program(method: Program, held: Mapping[str, Method], now: datetime, values: Values, small: bool) -> Drawing:
-    if not method.steps:
-        return Drawing(problem="It has no steps yet.")
-    # Each step that waits for a user is drawn as if they said "next step" at once. And one of days as if it
-    # were as many times 24 hours, which it is from a midnight in UTC: a day's change needn't be looked for then
-    whole = dataclasses.replace(
+def draw_along(method: Method, held: Mapping[str, Method], run: Program, now: datetime) -> Drawing:
+    """A method's line over a round of the run that it's read by: its steps change where the run's time says."""
+    if not run.steps:
+        return Drawing()
+    whole, begin = dataclasses.replace(_whole(run), repeat=Repeat.ONCE), _midnight(now)
+    try:
+        end = begin + timedelta(seconds=sum(step.length for step in whole.steps))
+        if end <= begin:
+            return Drawing()
+        picture = _Picture(begin, end, Values(on_off=method.on_off), True, elapsed="", zone=UTC)
+        read = _whole(method) if isinstance(method, Program) else method
+        return picture.of(read, held, begin, methods.begin(begin, now=False), [], [], None, run=whole)
+    except (ArithmeticError, ValueError):
+        logger.exception("The method %s can't be drawn along %s", method.id, run.id)
+        return Drawing()
+
+
+def _midnight(now: datetime) -> datetime:
+    return now.replace(hour=0, minute=0, second=0, microsecond=0, tzinfo=UTC)
+
+
+def _whole(method: Program) -> Program:
+    """Each step that waits for a user is drawn as if they said "next step" at once. And one of days as if it
+    were as many times 24 hours, which it is from a midnight in UTC: a day's change needn't be looked for then."""
+    return dataclasses.replace(
         method,
         steps=tuple(
             dataclasses.replace(
@@ -209,6 +237,19 @@ def _program(method: Program, held: Mapping[str, Method], now: datetime, values:
             for step in method.steps
         ),
     )
+
+
+def _program(
+    method: Program,
+    held: Mapping[str, Method],
+    now: datetime,
+    values: Values,
+    small: bool,
+    places: Sequence[tuple[float, str]],
+) -> Drawing:
+    if not method.steps:
+        return Drawing(problem="It has no steps yet.")
+    whole = _whole(method)
     bounds = [0.0]
     for step in whole.steps:
         bounds.append(bounds[-1] + step.length)
@@ -217,7 +258,7 @@ def _program(method: Program, held: Mapping[str, Method], now: datetime, values:
         length = min(length, method.lasts)
     if length <= 0:
         return Drawing(problem="Its steps last no time, so there's nothing to draw.")
-    begin = now.replace(hour=0, minute=0, second=0, microsecond=0, tzinfo=UTC)
+    begin = _midnight(now)
     try:
         end = begin + timedelta(seconds=length)
     except OverflowError:
@@ -232,7 +273,7 @@ def _program(method: Program, held: Mapping[str, Method], now: datetime, values:
     ]
     picture = _Picture(begin, end, values, small, elapsed="days" if length >= 2 * DAY else "time", zone=UTC)
     record = methods.begin(begin, now=False)
-    drawn = picture.of(whole, held, begin, record, _elapsed(begin, end, begin, length >= 2 * DAY), names, None)
+    drawn = picture.of(whole, held, begin, record, _elapsed(begin, end, begin, length >= 2 * DAY), names, None, places)
     about = _rounds(method, bounds[-1])
     if any(isinstance(one, Schedule) and (one.cycle is not Cycle.EVERY or one.start) for one in held.values()):
         about += (
@@ -370,8 +411,10 @@ class _Picture:
         marks: Sequence[tuple[datetime, str]],
         names: Sequence[tuple[float, float, str]],
         now: tuple[datetime, Value] | None,
+        places: Sequence[tuple[float, str]] = (),
+        run: Program | None = None,
     ) -> Drawing:
-        given: dict[str, Any] = {"methods": held, "record": record}
+        given: dict[str, Any] = {"methods": held, "record": record, "run": run}
         points: list[tuple[datetime, float | None]] = []
         band: list[Stretch] = []
         # Asked for in the zone whose clock it goes by: that's how the calculation knows which one it is
@@ -424,6 +467,7 @@ class _Picture:
             *self._axes(marks),
             shape,
             *(self._now(*now) if now is not None else ()),
+            *self._places(places),
             f'<line class="cross" y1="{self.top:g}" y2="{self.bottom:g}" x1="-9" x2="-9"/>',
             "</svg>",
         ]
@@ -523,6 +567,23 @@ class _Picture:
         number = self._number(value)
         if number is not None:
             parts.append(f'<circle class="now" cx="{x:.1f}" cy="{self._y(number):.1f}" r="4.5"/>')
+        return parts
+
+    def _places(self, places: Sequence[tuple[float, str]]) -> list[str]:
+        """A line where each of what uses it is, with its name beside it. Those at one place share a line."""
+        there: dict[int, list[str]] = {}
+        for along, name in places:
+            if 0 <= along <= self.seconds:
+                there.setdefault(round(self._x(self.begin + timedelta(seconds=along))), []).append(name)
+        parts = []
+        for index, (x, names) in enumerate(sorted(there.items())):
+            text = ", ".join(names)
+            text = text if len(text) <= MOST_NAMED else text[: MOST_NAMED - 1].rstrip() + "…"
+            # Toward the side with more room, and one under the other where they'd run into each other
+            side, by = ("", 6) if x < (self.left + self.right) / 2 else (" ends", -6)
+            y = self.top + 14 + 15 * (index % 4)
+            parts.append(f'<line class="now" x1="{x}" x2="{x}" y1="{self.top:g}" y2="{self.bottom:g}"/>')
+            parts.append(f'<text class="place{side}" x="{x + by}" y="{y:g}">{escape(text)}</text>')
         return parts
 
     def _for_script(self, points: Sequence[tuple[datetime, float | None]]) -> str:

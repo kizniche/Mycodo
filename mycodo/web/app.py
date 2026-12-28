@@ -36,7 +36,7 @@ from mycodo.db import Database, Permission, current_revision, upgrade
 from mycodo.measurements import InfluxDBStore, MeasurementStore
 from mycodo.registry import Registry
 from mycodo.registry.kept import KeptRegistry
-from mycodo.services import DeviceService, LoginInfo, MethodService, ServiceError, UserInfo, UserService
+from mycodo.services import DeviceService, LoginInfo, MethodService, Places, ServiceError, UserInfo, UserService
 from mycodo.services.users import DENSITIES, NAME_MAX, THEMES
 from mycodo.text import is_sound, sound
 from mycodo.units.database import load_units
@@ -451,6 +451,7 @@ def create_app(
         daemon=daemon,
         devices=devices,
         methods=methods,
+        places=Places(database, registry, methods),
         registry=registry,
     )
     app.state.told = site.told

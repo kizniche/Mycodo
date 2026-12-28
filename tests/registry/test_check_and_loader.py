@@ -99,6 +99,8 @@ def test_a_complete_declaration_has_no_problems(declaration):
             for bad in ([125, -40], [1, 1], [0], "0-100", [None, None], [0, "100"], [0, float("nan")], [True, 5])
         ),
         (INPUT, {"options": [{"id": "x", "type": "slider", "label": "X"}]}, "options.x", "Unknown option type"),
+        (INPUT, {"measurements": [{"channel": 0, "kind": "setpoint", "unit": "none", "values_of": "i2c"}]},
+         "measurements[0]", "values_of names an option of type method"),
         (INPUT, {"measurements_from": "values"}, "measurements_from", "names a group_list option"),
         (
             INPUT,

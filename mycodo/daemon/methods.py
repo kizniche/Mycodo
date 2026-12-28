@@ -33,6 +33,7 @@ from mycodo.module.program import PROGRAM
 from mycodo.registry.options import Chosen
 from mycodo.services import MethodService, ServiceError
 from mycodo.services.devices import METHOD_KEY
+from mycodo.services.places import day, gone_on, moment, new_day, record_of
 from mycodo.zone import system_zone
 
 if TYPE_CHECKING:
@@ -94,20 +95,6 @@ class Picked:
         return False
 
 
-def _a_new_day(one: Picked, kept: Mapping[str, Any]) -> time_of_day | None:
-    """The time of day a new day begins at in a program: what's set, or midnight for one that began on a date.
-    None: the time of day it began."""
-    return one.chosen.day_begins or (time_of_day() if kept.get("starts") else None)
-
-
-def _record_of(kept: Mapping[str, Any], now: datetime) -> Record:
-    record = kept.get("record")
-    if isinstance(record, Mapping):
-        return Record.from_plain(record)
-    right = kept.get("clock_right") is not False
-    return calc.begin(_when(kept.get("start")) or now, now=not kept.get("starts"), clock_right=right)
-
-
 @dataclass(frozen=True, slots=True)
 class RunAsKept:
     """A run that others read by, as it is now, whether or not it's running. Replaced as a whole."""
@@ -138,7 +125,7 @@ def _moved(kept: dict[str, Any], seconds: float, was_right: bool, right: bool) -
     record = Record.from_plain(kept["record"]) if isinstance(kept.get("record"), Mapping) else None
     written_right = kept.get("clock_right") is not False
     if seconds and (was_right or not written_right):
-        start = _when(kept.get("start"))
+        start = moment(kept.get("start"))
         if start is not None and not kept.get("starts"):
             kept["start"] = (start + timedelta(seconds=seconds)).isoformat()
         if record is not None:
@@ -151,14 +138,6 @@ def _moved(kept: dict[str, Any], seconds: float, was_right: bool, right: bool) -
     if record is not None:
         kept["record"] = dataclasses.replace(record, clock_right=record.clock_right or right).plain()
     return kept
-
-
-def _when(text: Any) -> datetime | None:
-    try:
-        found = datetime.fromisoformat(text)
-    except (TypeError, ValueError):
-        return None
-    return found if found.tzinfo is not None else None
 
 
 def _needs_the_clock(one: Picked, kept: Mapping[str, Any] | None, run: str) -> bool:
@@ -302,8 +281,8 @@ class Methods:
         now = self.now(run.jumped)
         if run.picked is None or run.kept is None or not isinstance(run.picked.method, Program):
             return None, now
-        record = _record_of(run.kept, now)
-        found = calc.place(run.picked.method, record, now, _a_new_day(run.picked, run.kept), most=STEPS_AT_ONCE)
+        record = record_of(run.kept, now)
+        found = calc.place(run.picked.method, record, now, new_day(run.picked.chosen, run.kept), most=STEPS_AT_ONCE)
         return found, now
 
     def walked(self, run_id: str, run: RunAsKept, found: Place) -> None:
@@ -314,28 +293,8 @@ class Methods:
             self.runs[run_id] = dataclasses.replace(run, kept=kept)
 
 
-def _day(text: Any) -> date | None:
-    try:
-        return date.fromisoformat(text)
-    except (TypeError, ValueError):
-        return None
-
-
 def _gone_on(old: Picked, new: Picked, kept: Mapping[str, Any], now: datetime) -> Record | None:
-    """The record of a place whose program was changed, or for which another was picked, or whose days begin at
-    another time: what it had until now by the one before is written down first, or a step that was made
-    shorter would have been over before the change. None when nothing of that was changed. Raises MethodError
-    when another program can't go on there."""
-    if not isinstance(old.method, Program) or not isinstance(new.method, Program):
-        return None
-    if old.method == new.method and old.chosen.day_begins == new.chosen.day_begins:
-        return None
-    record, day = _record_of(kept, now), _a_new_day(old, kept)
-    if old.id != new.id:
-        return calc.carried(old.method, record, new.method, now, day)
-    found = calc.place(old.method, record, now, day, most=STEPS_AT_ONCE)
-    record = found.record if found.behind else calc.settled(old.method, found.record, now, day)
-    return calc.place(new.method, record, now, _a_new_day(new, kept), most=STEPS_AT_ONCE).record
+    return gone_on(old.method, old.chosen, new.method, new.chosen, kept, now, STEPS_AT_ONCE)
 
 
 class DeviceMethods:
@@ -416,7 +375,7 @@ class DeviceMethods:
                     continue
                 on = one.chosen.starts_on.isoformat() if one.chosen.starts_on else ""
                 if not self._has_begun(kept, now):
-                    starts = one.chosen.starts_on if on != kept.get("on", "") else _day(kept.get("starts"))
+                    starts = one.chosen.starts_on if on != kept.get("on", "") else day(kept.get("starts"))
                     if on != kept.get("on", "") or kept.get("start") != self._begins(one, now, starts).isoformat():
                         self._begin(option, one, now, starts)
                         continue
@@ -535,7 +494,7 @@ class DeviceMethods:
         self._keep(option, kept)
 
     def _start(self, kept: Mapping[str, Any]) -> datetime:
-        return _when(kept.get("start")) or self._now().astimezone(UTC)
+        return moment(kept.get("start")) or self._now().astimezone(UTC)
 
     def _has_begun(self, kept: Mapping[str, Any], now: datetime) -> bool:
         return not kept.get("starts") or self._start(kept) <= now
@@ -604,15 +563,15 @@ class DeviceMethods:
         if found.behind:
             self._methods.walked(one.chosen.by, run, found)
         if found.what is Is.NOT_STARTED:
-            return Answer(Is.NOT_STARTED, why=f"Waiting for {name}", next_change=_when(run.kept.get("start"))), False
+            return Answer(Is.NOT_STARTED, why=f"Waiting for {name}", next_change=moment(run.kept.get("start"))), False
         return calc.value(method, now, by=found, methods=one.held), found.behind
 
     # A program's place
 
     def _walk(self, option: str, program: Program, one: Picked, kept: dict[str, Any], now: datetime) -> Place:
         """Where a program stands, written down when that's somewhere else than before."""
-        record = _record_of(kept, now)
-        found = calc.place(program, record, now, _a_new_day(one, kept), most=STEPS_AT_ONCE)
+        record = record_of(kept, now)
+        found = calc.place(program, record, now, new_day(one.chosen, kept), most=STEPS_AT_ONCE)
         if found.record != record or "record" not in kept:
             self._put(option, program, kept, found)
         return found
@@ -650,7 +609,7 @@ class DeviceMethods:
             if do == "passed":
                 return {"passed": self._passed(path, method, one, kept, now)}
             if do == "start_over":
-                self._begin(path, one, now, _day(given.get("on")))
+                self._begin(path, one, now, day(given.get("on")))
             else:
                 said = self._change(path, method, one, kept, now, do, given)
             answer = self._asked(path).plain()
@@ -690,15 +649,15 @@ class DeviceMethods:
             raise ModuleError('It\'s finished. "Start over" begins it again')
         if found.what is not Is.VALUE and not (found.frozen or found.waiting):
             raise ModuleError(found.why or "It hasn't started")
-        record, day, said = found.record, _a_new_day(one, kept), ""
+        record, begins, said = found.record, new_day(one.chosen, kept), ""
         try:
             if do == "at_day":
-                done = calc.at_day(program, record, int(given["day"]), now, day)
+                done = calc.at_day(program, record, int(given["day"]), now, begins)
             elif do == "moved":
                 seconds, days = float(given.get("seconds") or 0.0), int(given.get("days") or 0)
-                done, said = calc.shifted(program, record, now, day, seconds=seconds, days=days)
+                done, said = calc.shifted(program, record, now, begins, seconds=seconds, days=days)
             elif do in CHANGES:
-                done = CHANGES[do](program, record, now, day)
+                done = CHANGES[do](program, record, now, begins)
             else:
                 raise ModuleError(f"There's nothing called {do[:40]} to do with a program")
         except MethodError as error:

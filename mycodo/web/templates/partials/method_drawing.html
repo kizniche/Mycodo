@@ -25,4 +25,7 @@
 {% if d.svg %}<div class="drawing-frame">{{ d.svg }}</div>
 <p class="readout small muted" aria-hidden="true">&nbsp;</p>
 {% elif d.problem and not page.problem %}<p class="muted">{{ d.problem }}</p>{% endif %}
+{% if page.moved %}{% set moved, seen, of_form = page.moved, page.seen, "rows-form" %}{% include "partials/method_moved.html" %}{% endif %}
 {% if d.about %}<p class="small muted">{{ d.about }}</p>{% endif %}
+{# Only the drawing is asked for as something is typed: which days each step is on goes with it #}
+{% if with_spans %}{% for span in page.spans %}<div class="small muted" id="span-{{ loop.index0 }}" hx-swap-oob="true">{{ span }}</div>{% endfor %}{% endif %}
