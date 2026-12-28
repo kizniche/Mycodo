@@ -6,7 +6,7 @@ Actions as steps begin and end, and has the commands that change it.
 """
 
 from collections.abc import Mapping
-from datetime import UTC, date, datetime
+from datetime import date
 from typing import Any
 
 from mycodo.methods.words import says
@@ -224,7 +224,7 @@ class RunProgram(Function):
         if isinstance(was, list) and was[0] in look.carried:
             # Another program was picked, and goes on in the step of its number: that one has begun
             was = self.run_state[AT] = [look.carried[was[0]], was[1]]
-        passed = look.passed if by_a_command else self._with_the_last(look, was)
+        passed = look.passed if by_a_command or was == OVER else self._with_the_last(look)
         now: Any = OVER if stands.finished else [stands.step, stands.round]
         # One that never began here is late too: it was activated after the date it starts on
         late, wanted = len(passed) > (0 if was is None else 1), self.options.after_time_off
@@ -243,20 +243,14 @@ class RunProgram(Function):
         return lists
 
     @staticmethod
-    def _with_the_last(look: Look, was: Any) -> tuple[Passed, ...]:
+    def _with_the_last(look: Look) -> tuple[Passed, ...]:
         """The steps it passed, with the one it was in when its time was up: a program that runs for so long or
         until a date is over in the middle of a step, which ends then too."""
-        stands, over = look.answer.stands, look.answer.finishes
-        if stands is None or not stands.finished or was == OVER:
+        last = look.over_in
+        if last is None or (look.passed and (look.passed[-1].step, look.passed[-1].round) == (last.step, last.round)):
+            # It isn't over, or was as that step ended
             return look.passed
-        if look.passed and over is not None and look.passed[-1].left >= over:
-            # It was over as that step ended
-            return look.passed
-        if not look.passed and isinstance(was, list) and was[0] != stands.step:
-            # The step it was in was taken out, and there's none in its place
-            return look.passed
-        left = over or datetime.now(UTC)
-        return (*look.passed, Passed(stands.step, stands.number - 1, stands.round - 1, None, left, stands.name))
+        return (*look.passed, last)
 
     def _values(self, answer: MethodAnswer, about: str, passed: Passed | None = None) -> dict[str, Any]:
         """What the Actions are given."""

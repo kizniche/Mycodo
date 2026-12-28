@@ -351,6 +351,7 @@ class FakeContext:
         # What was done with a program, in order, and the steps it passed that weren't asked for yet
         self.program_asked: list[tuple[str, dict[str, Any]]] = []
         self.program_passed: list[Passed] = []
+        self.program_over_in: Passed | None = None
         # The step of a program that was picked instead, by the ID of the one it goes on as
         self.program_carried: dict[str, str] = {}
         # What the module recorded with store(), slept for, and passed to its Actions
@@ -395,7 +396,9 @@ class FakeContext:
                     return {"answer": answer.plain()}
                 passed, self.program_passed = self.program_passed, []
                 carried, self.program_carried = self.program_carried, {}
-                return {"answer": answer.plain(), "passed": [one.plain() for one in passed], "carried": carried}
+                found = {"answer": answer.plain(), "passed": [one.plain() for one in passed], "carried": carried}
+                over_in = self.program_over_in
+                return found | ({"over_in": over_in.plain()} if over_in is not None else {})
             if do != "answer":
                 self.program_asked.append((do, dict(given)))
             return {"answer": self.method(option).plain()}

@@ -29,6 +29,9 @@ class Look:
     # The steps it passed by itself, the oldest first: each is given once. At most as many as the program has
     # steps, the last ones, however long Mycodo was off.
     passed: tuple[Passed, ...] = ()
+    # The step it was in when it was over, once it is: one that runs for so long or until a date is over in the
+    # middle of a step, which isn't among those it passed then
+    over_in: Passed | None = None
     # When another program was picked and goes on at the place of the one before: the step it was in, by its ID,
     # and the step of the other program that goes on as that one
     carried: Mapping[str, str] = field(default_factory=dict)
@@ -58,6 +61,7 @@ class Run:
         return Look(
             Answer.from_plain(found.get("answer") or {}),
             tuple(one for one in passed if one is not None),
+            Passed.from_plain(found.get("over_in") or {}),
             dict(found.get("carried") or {}),
         )
 

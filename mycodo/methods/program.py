@@ -598,6 +598,18 @@ def _stands(program: Program, record: Record, passed: tuple[Passed, ...], now: d
     )
 
 
+def over_in(program: Program, record: Record) -> Passed | None:
+    """The step a program was in when it was over, as one it passed. ``place()`` lists only those that were
+    over before that, or with it. None while it isn't over, for one that was over as it was to enter a step,
+    and when that step isn't there any more."""
+    if record.finished is None or record.entered is None or record.entered >= record.finished:
+        return None
+    index = next((number for number, step in enumerate(program.steps) if step.id == record.step), None)
+    if index is None:
+        return None
+    return Passed(record.step, index, record.round, record.entered, record.finished, program.steps[index].name)
+
+
 def _days_of(record: Record, at: datetime.datetime, day_begins: datetime.time | None) -> _Days:
     assert record.began is not None and at.tzinfo is not None
     return _Days(at.tzinfo, day_begins or record.began.astimezone(at.tzinfo).time())

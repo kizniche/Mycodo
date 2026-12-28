@@ -606,7 +606,7 @@ class DeviceMethods:
             if method is None or kept is None:
                 raise ModuleError(one.fault or "It hasn't started")
             if do == "look":
-                return self._look(path, kept)
+                return self._look(path, method, kept)
             if do == "start_over":
                 self._begin(path, one, now, day(given.get("on")))
             else:
@@ -615,7 +615,7 @@ class DeviceMethods:
         self._tell()
         return {"answer": answer, "said": said}
 
-    def _look(self, option: str, kept: dict[str, Any]) -> dict[str, Any]:
+    def _look(self, option: str, program: Program, kept: dict[str, Any]) -> dict[str, Any]:
         """Where a program stands, with the steps passed since this was asked last. From the first time on
         they're kept until it's asked and known where it stands."""
         if option not in self._tells:
@@ -629,7 +629,8 @@ class DeviceMethods:
         told = {name: kept.pop(name) for name in ("passed", "carried") if name in kept}
         if told:
             self._keep(option, kept)
-        return found | told
+        over_in = calc.over_in(program, record_of(kept, self._now()))
+        return found | told | ({"over_in": over_in.plain()} if over_in is not None else {})
 
     def _change(
         self,

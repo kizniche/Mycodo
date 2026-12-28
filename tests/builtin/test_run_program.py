@@ -124,21 +124,30 @@ def over(number, finishes, **more):
 LATER = NOW + timedelta(hours=1)
 
 
+def ends_in(number, round=1):
+    step, name, _ = STEPS[number - 1]
+    return Passed(step, number - 1, round - 1, NOW, LATER, name)
+
+
 @pytest.mark.parametrize(
-    ("before", "answer", "passed", "lists"),
+    ("before", "answer", "passed", "over_in", "lists"),
     [
         # A program for so long, or until a date: over in the middle of its second step
-        (2, over(2, LATER), [], [("ends", 2), ("finished", 2)]),
-        # Over as a step ended: that one's among those it passed
-        (3, over(3, NOW), left(3), [("ends", 3), ("finished", 3)]),
-        (2, over(3, NOW), left(2), [("ends", 2), ("finished", 3)]),
-        # The step it was in was taken out, and there's none in its place
-        (3, over(2, NOW), [], [("finished", 2)]),
+        (2, over(2, LATER), [], ends_in(2), [("ends", 2), ("finished", 2)]),
+        # Over as a step ended: that one's among those it passed. When the answer says it's over is of no use:
+        # with a method laid over the program, that's when both are, or not known
+        (3, over(3, NOW), left(3), ends_in(3), [("ends", 3), ("finished", 3)]),
+        (3, over(3, None), left(3), ends_in(3), [("ends", 3), ("finished", 3)]),
+        (2, over(2, NOW - timedelta(days=9)), [], ends_in(2), [("ends", 2), ("finished", 2)]),
+        # Over as it was to enter its last step, or the one it was in was taken out
+        (2, over(3, NOW), left(2), None, [("ends", 2), ("finished", 3)]),
+        (3, over(2, NOW), [], None, [("finished", 2)]),
     ],
 )
-def test_the_step_it_finishes_in_ends(grow, before, answer, passed, lists):
+def test_the_step_it_finishes_in_ends(grow, before, answer, passed, over_in, lists):
     function, context = grow
     goes(function, context, at(before))
+    context.program_over_in = over_in
     assert goes(function, context, answer, passed) == lists
     assert goes(function, context, answer) == []
 
@@ -154,6 +163,7 @@ def test_the_step_it_finishes_in_ends(grow, before, answer, passed, lists):
 def test_the_step_it_finishes_in_counts_as_one_that_passed(wanted, lists):
     function, context = made(after_time_off=wanted)
     goes(function, context, at(1))
+    context.program_over_in = ends_in(2)
     assert goes(function, context, over(2, LATER), left(1)) == lists
 
 

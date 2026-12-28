@@ -46,6 +46,7 @@ from mycodo.methods import (
     curve,
     freeze,
     next_step,
+    over_in,
     place,
     previous_step,
     resume,
@@ -223,6 +224,11 @@ def test_for_so_long_ends_in_the_middle_of_a_round():
     assert (over.record.step, over.record.round, over.time) == ("a", 1, 2000.0)
     # Its last value goes on: where the line stood when the time was up
     assert value(so_long, after(START, 2500), place=over).value == pytest.approx(20 + 10 * 500 / 600)
+    # The step it was in then isn't among those it passed
+    last = over_in(so_long, over.record)
+    assert last == Passed("a", 0, 1, over.record.entered, after(START, 2000), "Up") and last not in over.passed
+    assert over_in(so_long, stands(so_long, begin(START), after(START, 1999)).record) is None
+    assert over_in(dataclasses.replace(so_long, steps=so_long.steps[1:]), over.record) is None
 
 
 def test_for_so_long_that_a_step_of_days_is_past_when_its_entered():

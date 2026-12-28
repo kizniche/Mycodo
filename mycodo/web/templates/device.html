@@ -135,7 +135,7 @@
       <option value="start_over"{% if start_over %} selected{% endif %}>{{ _("They end, and those that are due now run") if in_order else _("Start over from the first") }}</option>
     </select>
     <button type="submit" class="primary">{{ _("Save") }}</button>
-    {% if in_order %}<span class="muted small">{{ _("When they finish first, a step that's over before its Actions had their turn is left out, which its log says.") }}</span>{% endif %}
+    {% if in_order %}<span class="muted small">{{ _("Either way the Actions for a step's end are finished, and a step that's over before its Actions had their turn is left out, which its log says.") }}</span>{% endif %}
   </form>
   {% endif %}
   {% endif %}

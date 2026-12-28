@@ -34,7 +34,7 @@ MODULE = {"kind": "action", "id": "notes", "name": "Notes", "applies_to": ["func
 class Notes(Action):
     ran = []
     takes = 0.0
-    hold = None
+    hold = returns = None
 
     def run(self, values):
         Notes.ran.append((values["message"], "starts"))
@@ -43,6 +43,8 @@ class Notes(Action):
             self.sleep(0.01)
             if self.stopping:
                 Notes.ran.append((values["message"], "stopped"))
+                if Notes.returns is not None:
+                    Notes.returns.wait(5)
                 return "Stopped"
         Notes.ran.append((values["message"], "done"))
         return "Noted"
@@ -312,10 +314,59 @@ async def test_or_what_is_due_ends_those_that_still_run(daemon, devices, notes, 
     # It's told to stop, and they don't wait for its time
     await eventually(lambda: ("Step 1, Germinate, ends", "starts") in notes.ran)
     assert notes.ran[1] == ("Step 1, Germinate, begins", "stopped")
+    # What ends a step that began is done in any case, and a step that never had its turn is left out
     await daemon.command(device.id, "at_day", {"day": 7})
-    await eventually(lambda: ("Step 3, Flower, begins", "starts") in notes.ran)
-    assert not [one for one in notes.ran if "Vegetative" in one[0]]
     hold.set()
+    await eventually(lambda: ("Step 3, Flower, begins", "done") in notes.ran)
+    assert notes.ran[2:] == [
+        (f"Step {step}", what) for step in ("1, Germinate, ends", "3, Flower, begins") for what in ("starts", "done")
+    ]
+
+
+async def test_what_ends_a_step_isnt_lost_while_the_one_before_is_being_ended(daemon, devices, notes, clock, grow):
+    hold, returns = notes.hold, notes.returns = threading.Event(), threading.Event()
+    device = run(devices, grow)
+    devices.update(device.id, actions_again="start_over")
+    await daemon.start()
+    await eventually(lambda: notes.ran == [("Step 1, Germinate, begins", "starts")])
+    await daemon.command(device.id, "next_step", {})
+    await eventually(lambda: notes.ran[1:] == [("Step 1, Germinate, begins", "stopped")])
+    # Told to stop, and it hasn't returned: "ends" of step 1 and "begins" of step 2 wait for it
+    await daemon.command(device.id, "at_day", {"day": 7})
+    hold.set()
+    returns.set()
+    await noted(notes, "Step 1, Germinate, ends", "Step 3, Flower, begins")
+
+
+@pytest.mark.parametrize("again", ["skip", "start_over"])
+async def test_lists_asked_for_twice_at_once_dont_run_side_by_side(daemon, devices, notes, clock, grow, again):
+    notes.takes = 0.05
+    device = run(devices, grow)
+    devices.update(device.id, actions_again=again)
+    await daemon.start()
+    await noted(notes, "Step 1, Germinate, begins")
+    lists = daemon._lists[device.id]
+    lists.run_in_order([("ends", {"message": "one"}), ("finished", {"message": "two"})])
+    lists.run_in_order([("ends", {"message": "three"}), ("finished", {"message": "four"})])
+    due = ["one", "three", "four"] if again == "start_over" else ["one", "two", "three", "four"]
+    await eventually(lambda: ("four", "done") in notes.ran)
+    assert notes.ran == [(one, what) for one in due for what in ("starts", "done")]
+
+
+async def test_a_program_with_a_finished_method_over_it_ends_its_last_step_once(
+    daemon, devices, notes, clock, service, grow
+):
+    empty = service.add("schedule", "No points", {"kind": "temperature", "difference": True})
+    service.lay(grow.id, "plus", empty.id)
+    device = run(devices, grow)
+    await daemon.start()
+    await noted(notes, "Step 1, Germinate, begins")
+    await on(daemon, device, clock, days=2, seconds=1)
+    await noted(notes, "Step 1, Germinate, ends", "Step 2, Vegetative, begins")
+    await on(daemon, device, clock, days=3)
+    await noted(notes, "Step 2, Vegetative, ends", "Step 3, Flower, begins")
+    await on(daemon, device, clock, days=4)
+    await noted(notes, "Step 3, Flower, ends", "It's finished")
 
 
 async def test_another_program_picked_while_mycodo_was_off(

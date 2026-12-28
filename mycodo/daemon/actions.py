@@ -303,7 +303,7 @@ class Lists:
         # Runs that are to come one after the other, and what sees to them
         self._line: deque[tuple[str, dict[str, Any]]] = deque()
         self._in_line: asyncio.Task[None] | None = None
-        # The list of those that's at it, or was last
+        # The list of those that's at it, or was last. None: it hasn't begun with the first
         self._at: str | None = None
 
     def take_up(self, parent: DeviceInfo, actions: Sequence[DeviceInfo]) -> None:
@@ -363,7 +363,8 @@ class Lists:
 
         When some from before still go on, these come after them, or with "start over" in their place. One
         that waits and whose time is over by now isn't run, and neither is what undoes it: with Actions that
-        take longer than what they're for, it would fall further and further behind.
+        take longer than what they're for, it would fall further and further behind. What undoes one that had
+        its turn is run in any case, and to its end: a step that switched a pump on has it switched off.
 
         Raises ModuleError for a list there isn't, and once nothing is run any more.
         """
@@ -374,31 +375,46 @@ class Lists:
             raise ModuleError(self.closed)
         if not wanted:
             return
-        at = self._at if self._in_line is not None and not self._in_line.done() else None
-        if at is None:
+        if self._in_line is None or self._in_line.done():
             self._line += wanted
             self._go_in_order()
-        elif self.again == START_OVER and not self._too_often(at):
-            assert self._in_line is not None
+            return
+        # None: it's about to begin with the first
+        at = self._at
+        over = self.again == START_OVER and not self._too_often(at if at is not None else wanted[0][0])
+        wanted = self._without_what_is_over(wanted, over)
+        self._line += wanted
+        if over and at is not None and at not in self._undoes:
             self._in_line.cancel()
-            self._line.clear()
-            self._line += wanted
             self._go_in_order(ending=at)
-        else:
-            self._line += self._without_what_is_over(wanted)
 
     def _go_in_order(self, ending: str | None = None) -> None:
+        self._at = ending
         self._in_line = asyncio.create_task(self._go_through(ending), name="actions-in-order")
         self._in_line.add_done_callback(self._looked_at)
 
-    def _without_what_is_over(self, wanted: list[tuple[str, dict[str, Any]]]) -> list[tuple[str, dict[str, Any]]]:
-        """Those that are to wait too, once what waits last and what's over with them is left out: a step's
-        Actions that never had their turn, when the next step begins."""
-        out = []
-        if self._line and self._line[-1][0] in self._undoes.values():
-            out = [self._line.pop()]
-            if self._undoes.get(wanted[0][0]) == out[0][0]:
-                out, wanted = [*out, wanted[0]], wanted[1:]
+    def _without_what_is_over(
+        self, wanted: list[tuple[str, dict[str, Any]]], over: bool
+    ) -> list[tuple[str, dict[str, Any]]]:
+        """Those that are to wait too, once what's over with them is left out: a step's Actions that never had
+        their turn, when the next step begins.
+
+        :param over: they come in the place of all that waits, but for what undoes a list that had its turn
+        """
+        out, last = [], ""
+        if over:
+            waited, self._line = self._line, deque()
+            for one in waited:
+                if one[0] in self._undoes and self._undoes[one[0]] != last:
+                    self._line.append(one)
+                else:
+                    out.append(one)
+                last = one[0]
+        elif self._line and self._line[-1][0] in self._undoes.values():
+            last = self._line[-1][0]
+            out.append(self._line.pop())
+        if last and self._undoes.get(wanted[0][0]) == last:
+            out, wanted = [*out, wanted[0]], wanted[1:]
         while len(self._line) > MOST_IN_LINE:
             out.append(self._line.popleft())
         if out:
