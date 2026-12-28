@@ -1,4 +1,4 @@
-"""A value of a measurement as it's shown and typed on a page: in the unit its user has that measurement in.
+"""A value of a measurement as it's shown and typed: in the unit its user has that measurement in.
 
 What's stored is in the unit the measurement's values are stored in. A difference (2 above) is converted
 without the offset, and something per unit (a gain, in percent per degree) the other way round.
@@ -9,7 +9,8 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from mycodo.units import UnitError, Units
+from mycodo.units.registry import Units
+from mycodo.units.types import UnitError
 
 # The most digits a number is shown with, and the fewest that are tried
 DIGITS = range(4, 13)

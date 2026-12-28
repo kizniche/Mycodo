@@ -38,6 +38,7 @@ from mycodo.registry import options as option_tools
 from mycodo.services import DeviceInfo, MeasurementInfo
 from mycodo.services.devices import METHOD_KEY, RUN_KEY
 from mycodo.units import UnitError, Units
+from mycodo.units.shown import in_unit
 
 T = TypeVar("T")
 
@@ -776,15 +777,24 @@ class DeviceContext:
             raise ModuleError("Mycodo is stopping") from None
         return self.options
 
-    def with_unit(self, measurement: Any, value: float) -> str:
+    def stored_in(self, measurement: Any) -> str | None:
+        return self._stored_in(_measurement_id(measurement))
+
+    def with_unit(self, measurement: Any, value: float, difference: bool = False, per: bool = False) -> str:
         measurement_id = _measurement_id(measurement)
         stored, shown = self._stored_in(measurement_id), self._shown_in(measurement_id)
+        if stored is None:
+            return number_in_words(value)
+        how = in_unit({"difference": difference, "per": per}, self.units, stored, shown or stored)
         try:
-            symbol = self.units.unit(shown or stored or "").symbol
-            value = self.units.convert(value, stored, shown) if shown and stored else value
-        except UnitError:
-            symbol = ""
-        return f"{number_in_words(value)} {symbol}".rstrip()
+            value = how.out(value)
+        except (ArithmeticError, ValueError):
+            how = in_unit({"difference": difference, "per": per}, self.units, stored, stored)
+        return f"{number_in_words(value)} {how.said}".rstrip()
+
+    @property
+    def period(self) -> float | None:
+        return self.device.period
 
     def history(
         self,

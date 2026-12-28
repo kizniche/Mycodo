@@ -344,6 +344,7 @@ class FakeContext:
         # Why it wants no say over its channels, whether a run is its period's own, and the options it saved
         self.stands_down = ""
         self.on_time = True
+        self.period: float | None = 60.0
         self.saved_options: list[dict[str, Any]] = []
         self.outputs = FakeOutputs()
         self.devices = FakeDevices()
@@ -355,6 +356,8 @@ class FakeContext:
         self.bus = FakeBus(self)
         self.stopping = False
         self.latest_values = dict(latest or {})
+        # The unit each measurement is stored in, by its ID, for stored_in()
+        self.stored_units: dict[str, str] = {}
         self.history_values = dict(history or {})
         self.method_values = dict(methods or {})
         # What was done with a program, in order, and the steps it passed that weren't asked for yet
@@ -431,7 +434,11 @@ class FakeContext:
         self.saved_options.append(dict(values))
         return Values({**vars(self.options), **values})
 
-    def with_unit(self, measurement: Any, value: float) -> str:
+    def stored_in(self, measurement: Any) -> str | None:
+        """What ``stored_units`` has for it, by its ID."""
+        return self.stored_units.get(_id(measurement))
+
+    def with_unit(self, measurement: Any, value: float, difference: bool = False, per: bool = False) -> str:
         return f"{round(value, 2):g}"
 
     def history(

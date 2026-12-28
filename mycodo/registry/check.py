@@ -188,7 +188,7 @@ def check_declaration(declaration: Any, units: Units) -> list[Problem]:
         methods = [
             one.get("id")
             for one in (listed if isinstance(listed, list) else [])
-            if isinstance(one, Mapping) and one.get("type") == "method"
+            if isinstance(one, Mapping) and one.get("type") in ("method", "measurement")
         ]
         problems += _check_measurements(declaration.get("measurements", []), units, methods=methods)
     else:
@@ -432,7 +432,7 @@ def _check_measurements(
                     )  # fmt: skip
                 )
         if "values_of" in measurement and measurement["values_of"] not in methods:
-            problems.append(Problem(where, "values_of names an option of type method of the module"))
+            problems.append(Problem(where, "values_of names an option of type method or measurement of the module"))
         if set(measurement) - {"channel", "kind", "unit", "name", "help", "enabled", "on_change", "range", "values_of"}:
             problems.append(
                 Problem(

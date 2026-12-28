@@ -112,7 +112,7 @@ TYPES: dict[str, set[str]] = {
     "measurement_value": {"of", "difference", "per", "unit", "min", "max"},
     "channel": {"types", "controls"},
     "device": {"kinds", "modules", "reads"},
-    "method": {"kinds", "values_of", "day_begins", "starts_on", "keeps_place", "by"},
+    "method": {"kinds", "values_of", "values_in", "day_begins", "starts_on", "keeps_place", "by"},
     "gpio_pin": {"can"},
     "i2c": {"addresses"},
     "spi": set(),
@@ -235,13 +235,30 @@ def check_options(options: Any, field: str, top_level: bool = True, around: Any 
                 problems.append(
                     Problem(f"{field}[{index}].show_if", "show_if names another option of this list in 'option'")
                 )
+            elif "types" in show_if:
+                by = next(o for o in options if isinstance(o, Mapping) and o.get("id") == named)
+                if set(show_if) != {"option", "types"} or not _texts(show_if["types"]) or by["type"] != "channel":
+                    problems.append(
+                        Problem(
+                            f"{field}[{index}].show_if",
+                            "show_if with 'types' is {'option': id of a channel option, 'types': ['pwm']}",
+                        )
+                    )
+                elif option.get("required"):
+                    problems.append(
+                        Problem(
+                            f"{field}[{index}].show_if",
+                            "An option that's shown for some types of channel can't be required: look at it in setup()",
+                        )
+                    )
             elif set(show_if) not in ({"option", "equals"}, {"option", "in"}) or (
                 "in" in show_if and not isinstance(show_if["in"], list)
             ):
                 problems.append(
                     Problem(
                         f"{field}[{index}].show_if",
-                        "show_if is {'option': id, 'equals': value} or {'option': id, 'in': [values]}",
+                        "show_if is {'option': id, 'equals': value}, {'option': id, 'in': [values]} or, for a "
+                        "channel, {'option': id, 'types': [types]}",
                     )
                 )
         if "command_of" in option:
@@ -493,7 +510,11 @@ def _shown(option: Mapping[str, Any], options: Sequence[Mapping[str, Any]], valu
         if not show_if:
             return True
         value = values.get(show_if["option"])
-        holds = value in show_if["in"] if "in" in show_if else value == show_if["equals"]
+        if "types" in show_if:
+            # Which type the channel has is known to the pages only: they leave out what isn't for it
+            holds = bool(value)
+        else:
+            holds = value in show_if["in"] if "in" in show_if else value == show_if["equals"]
         other = next((found for found in options if found["id"] == show_if["option"]), None)
         # Two options that each wait for the other are never shown
         if not holds or other is None or option["id"] in seen:
@@ -614,6 +635,14 @@ def measured_alike(
         measurement = get_path(values, f"{path.rpartition('.')[0]}.{named}".lstrip("."))
         if measurement:
             yield path, option, str(value[option["type"]]), str(measurement["measurement"])
+
+
+def given_in(options: Sequence[Mapping[str, Any]], values: Mapping[str, Any]) -> Iterator[tuple[str, str, str]]:
+    """The methods that have to give values of one unit (``values_in``), or on and off: the option's path, the
+    method's ID and the unit. Not in an option that's hidden."""
+    for path, option, value, shown in _walk(options, values):
+        if option.get("values_in") and value and shown:
+            yield path, str(value["method"]), str(option["values_in"])
 
 
 def missing_required(options: Sequence[Mapping[str, Any]], values: Mapping[str, Any]) -> list[str]:

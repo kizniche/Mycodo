@@ -1,0 +1,168 @@
+"""Switches an output on when a measurement is too far from the setpoint, and off when it's back: a thermostat."""
+
+from collections.abc import Mapping
+from typing import Any
+
+from mycodo.control import pid, regulating
+from mycodo.control.driving import ON_OFF, PWM
+from mycodo.control.regulating import BOTH, COMMANDS, LOWER, MEASUREMENTS, RAISE, Regulating
+from mycodo.module import FunctionModule, ModuleError, Reading, uptime
+
+DISTANCES = "When it switches"
+
+
+def _duty_cycles(prefix: str, output: str, section: str) -> list[Any]:
+    percent = {
+        "type": "number",
+        "unit": "%",
+        "min": 0,
+        "max": 100,
+        "live": True,
+        "section": section,
+        "show_if": {"option": output, "types": [PWM]},
+    }
+    return [
+        percent | {"id": f"{prefix}on", "label": "Duty cycle when it's on", "default": 100},
+        percent
+        | {
+            "id": f"{prefix}idle",
+            "label": "Duty cycle when it isn't",
+            "default": 0,
+            "help": "0 is off. A fan that's to keep the air moving can go on at 20 %.",
+        },
+    ]
+
+
+BEFORE, AFTER = regulating.options(
+    [ON_OFF, PWM],
+    raised_by="A heater, a humidifier, a valve that fills a tank.",
+    lowered_by="A fan, a cooler, a dehumidifier.",
+    driven_by=_duty_cycles,
+)
+DISTANCE: Any = {
+    "type": "measurement_value",
+    "of": "measurement",
+    "difference": True,
+    "min": 0,
+    "required": True,
+    "live": True,
+    "section": DISTANCES,
+}
+
+MODULE: FunctionModule = {
+    "kind": "function",
+    "id": "on_off_control",
+    "name": "On/Off Control",
+    "manufacturer": "Mycodo",
+    "description": "Works like a thermostat: heats when it's too cold and stops when it's warm enough. For anything "
+    "that can be measured, and for lowering it too.",
+    "guide": [
+        "It switches an output on when the measurement is further from the setpoint than you allow, and off again when "
+        "it's far enough on the other side. With 24 °C as the setpoint and 0.5 °C below and above, a heater goes on "
+        "below 23.5 °C and off above 24.5 °C.",
+        "Use this for something that doesn't need to be exact, or that shouldn't be switched often, such as a fridge "
+        "or a compressor. For something that's to be held closer, use a PID.",
+        "To set it up: choose the measurement, the setpoint, the output and the two distances, save, and activate it. "
+        "The setpoint can be a number, or follow a schedule or a program that you make under Methods, or another "
+        "measurement.",
+        "With an output for each direction, heating goes on until the setpoint and not further, since cooling would "
+        "begin above it. Cooling likewise.",
+    ],
+    # At each new measurement besides, and for one that stops coming
+    "period": 60,
+    "on_change": True,
+    "period_help": "It looks at every new measurement at once, whatever this is. This is how often it looks besides, "
+    "for a sensor that has stopped.",
+    "clock": "setpoint_wait_for_clock",
+    "measurements": MEASUREMENTS,
+    "options": [
+        *BEFORE,
+        DISTANCE
+        | {
+            "id": "below",
+            "label": "Below the setpoint by",
+            "help": "What raises it goes on when the measurement is lower than that, and what lowers it goes off. "
+            "Too small, and the output is switched often: more than the sensor's value jumps by itself.",
+        },
+        DISTANCE
+        | {
+            "id": "above",
+            "label": "Above the setpoint by",
+            "help": "What raises it goes off when the measurement is higher than that, and what lowers it goes on.",
+        },
+        *AFTER,
+    ],
+    "commands": COMMANDS,
+}
+
+# What was on, kept for a short stop of Mycodo
+WAS_ON = "on"
+
+
+class OnOffControl(Regulating):
+    steady = True
+
+    def setup(self) -> None:
+        super().setup()
+        # The side that's on: RAISE, LOWER, or neither
+        self._on = self._as_it_was()
+
+    def teardown(self) -> None:
+        if hasattr(self, "_on"):
+            self._save()
+
+    @classmethod
+    def validate(cls, options: Any) -> None:
+        super().validate(options)
+        distances = (options.below, options.above)
+        if None in distances:
+            return
+        if not any(distances):
+            raise ModuleError(
+                "One of the two distances has to be above 0: the output would be switched at every change otherwise"
+            )
+        if options.direction == BOTH and not all(distances):
+            raise ModuleError("Both distances have to be above 0, or raising and lowering would take turns")
+
+    def work_out(self, now: float, setpoint: float, reading: Reading) -> dict[str, float]:
+        o, value, both, was = self.options, reading.value, self.options.direction == BOTH, self._on
+        low, high = setpoint - (o.below or 0.0), setpoint + (o.above or 0.0)
+        # Each goes on past the setpoint, except where the other would begin there
+        if self._on == RAISE:
+            enough = value >= setpoint if both else value > high
+        else:
+            enough = value <= setpoint if both else value < low
+        if enough:
+            self._on = ""
+        if not self._on:
+            if value < low and RAISE in self.driven():
+                self._on = RAISE
+            elif value > high and LOWER in self.driven():
+                self._on = LOWER
+        if self._on != was:
+            self._save()
+        return {side: self._percent(side) for side in self.driven()}
+
+    def _percent(self, side: str) -> float:
+        """100 for one that's on or off."""
+        on = side == self._on
+        if self.driven()[side].about().type != PWM:
+            return 100.0 if on else 0.0
+        return float(getattr(self.options, f"{side}_{'on' if on else 'idle'}") or 0.0)
+
+    # What was on, over a short stop
+
+    def _is_of(self) -> list[Any]:
+        o = self.options
+        outputs = (getattr(o, f"{side}_output") for side in self.driven())
+        return [getattr(o.measurement, "measurement", None), *(getattr(one, "channel", None) for one in outputs)]
+
+    def _save(self) -> None:
+        self.run_state[WAS_ON] = {"side": self._on, "ran": uptime.now().plain(), "of": self._is_of()}
+
+    def _as_it_was(self) -> str:
+        saved = self.run_state.get(WAS_ON)
+        if not isinstance(saved, Mapping) or saved.get("of") != self._is_of():
+            return ""
+        ago = uptime.since(saved.get("ran"))
+        return str(saved["side"]) if ago is not None and ago <= pid.KEPT_FOR else ""

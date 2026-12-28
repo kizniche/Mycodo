@@ -10,8 +10,8 @@ import pytest
 from starlette.datastructures import FormData
 
 from mycodo.units import Units
+from mycodo.units.shown import in_unit
 from mycodo.web import forms
-from mycodo.web.in_unit import in_unit
 
 from .test_devices import GAUGE, REGULATOR, as_role, client, daemon  # noqa: F401
 

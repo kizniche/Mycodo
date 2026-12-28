@@ -18,7 +18,7 @@ from starlette.datastructures import FormData
 from mycodo.hardware.i2c import SYS, buses, identity, what
 from mycodo.registry import options as option_tools
 from mycodo.units import UnitError
-from mycodo.web.in_unit import InUnit, in_unit
+from mycodo.units.shown import InUnit, in_unit
 
 # The option types a page has a field for. The rest (several measurements) come with the Functions that have them.
 EDITABLE = {
@@ -171,6 +171,9 @@ def fields(
     errors, around, saved = errors or {}, around or {}, values if saved is None else saved
     measured = picks.measured if picks is not None else {}
     shown = option_tools.shown_options(options, values)
+    if picks is not None:
+        types = {pick.id: pick.type for pick in picks.channels}
+        shown -= {option["id"] for option in options if _for_another_type(option, values, types)}
     controlling = {option["show_if"]["option"] for option in options if option.get("show_if")}
     # The units offered depend on the kind chosen: the form is drawn again when it changes
     controlling |= {option["id"] for option in options if option["type"] == "kind"}
@@ -296,6 +299,15 @@ def fields(
                 )
         found.append(one)
     return found
+
+
+def _for_another_type(option: Mapping[str, Any], values: Mapping[str, Any], types: Mapping[str, str]) -> bool:
+    """Whether an option is for channels of another type than the one that's chosen."""
+    show_if = option.get("show_if") or {}
+    chosen = values.get(show_if.get("option", ""))
+    if "types" not in show_if or not isinstance(chosen, Mapping):
+        return False
+    return types.get(str(chosen.get("channel"))) not in show_if["types"]
 
 
 def _offered(option: Mapping[str, Any], picks: Picks, device_id: str | None) -> list[Pick]:

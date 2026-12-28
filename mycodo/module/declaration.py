@@ -60,6 +60,8 @@ class Option(TypedDict, total=False):
     # Folded away on the page
     advanced: bool
     # Shown only when another option has a value: {"option": id, "equals": value} or {"option": id, "in": [values]}
+    # {"option": "mode", "equals": "exact"}, {"option": "mode", "in": [...]}, or for the type of the channel that's
+    # chosen in an option {"option": "fan", "types": ["pwm"]}
     show_if: dict[str, Any]
     min: float
     max: float
@@ -82,6 +84,9 @@ class Option(TypedDict, total=False):
     # For a method: the ID of the option of type measurement that its values are for. One whose values can't
     # be converted to that measurement's unit isn't accepted. ``kinds`` can hold "schedule" and "program".
     values_of: str
+    # For a method: the unit its values have to be in, or one that converts to it, such as "percent". One that
+    # gives on and off is accepted too.
+    values_in: str
     # For a method, for its program: the ID of the option of type time_of_day with the time a new day begins
     # at, and of the one of type date with the date it begins on. Without them it begins when the device is
     # activated, and a day at the time of day it began.

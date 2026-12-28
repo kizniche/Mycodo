@@ -97,7 +97,11 @@ class Questions:
             "clock_right": lambda: context.clock_right,
             "on_time": lambda: context.on_time,
             "stand_down": context.stand_down,
-            "with_unit": lambda measurement, value: context.with_unit(str(measurement), float(value)),
+            "with_unit": lambda measurement, value, difference, per: context.with_unit(
+                str(measurement), float(value), bool(difference), bool(per)
+            ),
+            "stored_in": lambda measurement: context.stored_in(str(measurement)),
+            "period": lambda: context.period,
             "outputs.state": lambda channel: context.outputs.state(str(channel)),
         }
         self._slow: dict[str, Callable[..., Any]] = {

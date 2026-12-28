@@ -782,8 +782,9 @@ class FunctionRunner(Runner):
         if not isinstance(value, int | float):
             return str(value)
         of = self.device.options.get(option.get("of", ""))
-        if isinstance(of, Mapping) and not option.get("difference"):
-            return self._context.with_unit(of["measurement"], value)
+        if isinstance(of, Mapping):
+            how = bool(option.get("difference")), bool(option.get("per"))
+            return self._context.with_unit(of["measurement"], value, *how)
         return number_in_words(value)
 
     @property

@@ -381,8 +381,18 @@ class GuestContext:
     def save_options(self, values: Mapping[str, Any]) -> Any:
         return self._guest.ask("save_options", dict(values))
 
-    def with_unit(self, measurement: Any, value: float) -> str:
-        return str(self._guest.ask("with_unit", _id(measurement, "measurement"), float(value)))
+    def stored_in(self, measurement: Any) -> str | None:
+        unit: str | None = self._guest.ask("stored_in", _id(measurement, "measurement"))
+        return unit
+
+    def with_unit(self, measurement: Any, value: float, difference: bool = False, per: bool = False) -> str:
+        of = _id(measurement, "measurement")
+        return str(self._guest.ask("with_unit", of, float(value), bool(difference), bool(per)))
+
+    @property
+    def period(self) -> float | None:
+        period: float | None = self._guest.ask("period")
+        return period
 
     @property
     def clock_right(self) -> bool:

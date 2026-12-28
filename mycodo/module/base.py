@@ -195,7 +195,12 @@ class Context(Protocol):
 
     def save_options(self, values: Mapping[str, Any]) -> Any: ...
 
-    def with_unit(self, measurement: Any, value: float) -> str: ...
+    def with_unit(self, measurement: Any, value: float, difference: bool = False, per: bool = False) -> str: ...
+
+    def stored_in(self, measurement: Any) -> str | None: ...
+
+    @property
+    def period(self) -> float | None: ...
 
     def latest(self, measurement: Any, max_age: timedelta | float | None = None) -> float | None: ...
 
@@ -236,6 +241,11 @@ class Module:
 
     def __init__(self, context: Context) -> None:
         self._context = context
+
+    @property
+    def period(self) -> float | None:
+        """The device's period in seconds, as its user set it. None for a module without one."""
+        return self._context.period
 
     @property
     def options(self) -> Any:
@@ -341,14 +351,21 @@ class Module:
         which steps it passed, and to freeze it, go to another step or day, or begin again."""
         return self._context.program(option)
 
-    def with_unit(self, measurement: Any, value: float) -> str:
+    def stored_in(self, measurement: Any) -> str | None:
+        """The unit a measurement's values are in, by its key: ``"celsius"``. For ``self.units.convert()``. None
+        when the measurement isn't there any more."""
+        return self._context.stored_in(measurement)
+
+    def with_unit(self, measurement: Any, value: float, difference: bool = False, per: bool = False) -> str:
         """A value of a measurement as its user reads it: in the unit it's shown in, such as "72.5 °F". For a
         line the module shows or logs.
 
         :param measurement: an option of type ``measurement``
         :param value: in the measurement's storage unit, as ``latest()`` and ``tracked()`` give it
+        :param difference: it's one ("2 above"), which is converted without an offset
+        :param per: it's something per unit of the measurement, such as a gain: "5.56 per °F"
         """
-        return self._context.with_unit(measurement, value)
+        return self._context.with_unit(measurement, value, difference, per)
 
     def history(
         self, measurement: Any, since: datetime, until: datetime | None = None, every: timedelta | None = None
