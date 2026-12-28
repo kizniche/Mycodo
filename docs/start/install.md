@@ -46,7 +46,7 @@ Open that address in a browser. The certificate is one Mycodo made for itself, s
 ## 5. See that it's well
 
 ```bash
-mycodo-admin status
+sudo mycodo-admin status
 ```
 
 The top of every page says **Daemon is running**. The daemon is the part that measures and switches, also while no browser is open.

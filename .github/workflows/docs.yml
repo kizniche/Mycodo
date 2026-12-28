@@ -50,6 +50,8 @@ jobs:
         run: uv run --no-sync python tools/manual_reference.py
       - name: Install MkDocs and mike
         run: pip install -r docs/requirements.txt
+      - name: Build it once, to stop at a link that leads nowhere
+        run: mkdocs build --strict
       - name: Publish
         env:
           VERSION: ${{ inputs.version }}

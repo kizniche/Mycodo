@@ -29,7 +29,7 @@ For the next one to take over when the sensor fails, number 1 has to let go: und
 
 - __Nothing controls the output:__ **On** and **Off** switch it, and it stays so.
 - __A Function controls it:__ the Function would switch it back a moment later. So Mycodo asks for how long, and calls it a __manual override__. The page shows until when, and who has it then. **Give back now** ends it.
-- **Hold off** and **Hold on** keep an output that nothing controls the way it is until you release it.
+- **Hold off** and **Hold on** switch it and keep it so, whatever asks for something else, until you release it. They're there while no Function controls the output. With one, the override is what you want.
 
 An override or hold to *off* lasts over a restart of Mycodo: a pump you switched off to work on doesn't start by itself. One to *on* doesn't.
 
@@ -39,11 +39,11 @@ These settings of a channel count for everyone, by hand or not:
 
 | Setting | What it does | Good for |
 | --- | --- | --- |
-| **Shortest time on**, **Shortest time off** | A change that comes too soon waits. | compressors, gas valves, relays |
+| **Shortest time on**, **Shortest time off** | A change that comes too soon isn't made yet. | compressors, gas valves, relays |
 | **Longest time on** | It goes off after that, whoever switched it on. You choose whether it rests for a while or stays off until you say so. | pumps, heaters, anything that floods or burns |
-| **Never on together with** | The second one waits until the first is off, and longer if you say so. | heating and cooling, a motor's two directions |
+| **Never on together with** | The second one isn't switched on until the first is off, and longer if you say so. | heating and cooling, a motor's two directions |
 
-While something waits, the output's page says what for.
+What a Function or an override asks for isn't lost then: it's done as soon as it can be, and the output's page says what it waits for. When you switch an output by hand that nothing controls, the page tells you why not and how long it still takes, and you press again after that.
 
 ## An output that doesn't obey
 

@@ -338,6 +338,8 @@ def boards_page() -> str:
         with_pwm = [f"{pin.name} (channel {pin.pwm_channel})" for pin in board.pins if pin.pwm_channel is not None]
         if with_pwm:
             parts.append(f"On the {text(board.name)}, the hardware PWM can come out of {', '.join(with_pwm)}.")
+        else:
+            parts.append(f"Which pins of the {text(board.name)} have hardware PWM isn't described yet.")
     return "\n\n".join(parts) + "\n"
 
 
@@ -368,7 +370,8 @@ def admin_page() -> str:
     parser = build_parser()
     parts = [
         "# The mycodo-admin command",
-        "Installing Mycodo and looking after it, from a terminal. What changes something needs `sudo`.",
+        "Installing Mycodo and looking after it, from a terminal. What changes something needs "
+        "`sudo`, and so does `status`.",
     ]
 
     def add(found: argparse.ArgumentParser, name: str, about: str) -> None:

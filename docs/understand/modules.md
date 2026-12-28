@@ -6,13 +6,20 @@ You can add your own, for a sensor Mycodo doesn't have, or for a rule that only 
 
 ## Adding a module
 
-Put its file into `/var/lib/mycodo/custom` on the computer Mycodo runs on, and restart Mycodo:
+On the computer Mycodo runs on, check its file first, here one called `my_sensor.py`. This one goes without `sudo`:
 
 ```bash
+mycodo-admin module check my_sensor.py
+```
+
+Then put it into Mycodo's folder for them, and restart Mycodo:
+
+```bash
+sudo install -D -m 644 my_sensor.py /var/lib/mycodo/custom/my_sensor.py
 sudo mycodo-admin service restart
 ```
 
-It's in the list then, marked as **added by you**. A file with a mistake in it is listed under **Module files that couldn't be loaded**, with what to change. `mycodo-admin module check FILE` tells you beforehand.
+It's in the list then, marked as **added by you**. A file with a mistake in it is listed under **Module files that couldn't be loaded**, with what to change.
 
 A file whose name begins with `_` isn't taken for a module. Give such a name to one that only holds tests or helps another.
 

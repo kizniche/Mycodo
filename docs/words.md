@@ -20,7 +20,7 @@ __Gain__: How strongly a PID acts: Kp, Ki and Kd. [More](understand/holding.md)
 
 __GPIO__: The pins of a Raspberry Pi and boards like it, that a program can switch or read. GPIO17 is the pin's name, not its place on the header.
 
-__Hold__: Keeps an output on or off, whatever asks for something else, until it's released. A PID on hold goes on giving what it gave.
+__Hold__: Switches an output on or off and keeps it so, whatever asks for something else, until it's released. A PID on hold goes on giving what it gave.
 
 __I2C__: Two wires that several sensors can share. Each has an address, such as `0x40`.
 

@@ -24,7 +24,7 @@ Its Input shows an error and tries again at each period. The Functions that use 
 
 ## When a Function fails
 
-One failed run changes nothing in its outputs: it's tried again. If it fails twice in a row, what it asked for ends, and its outputs are at their default state or with whoever else asks for them.
+If one run fails, it's tried again within a minute. What it asked for may end until then: a relay that was to be on for 9 seconds isn't on for longer. If it fails twice in a row, everything it asked for ends, and its outputs are at their default state or with whoever else asks for them.
 
 ## When you stop or update Mycodo
 
@@ -36,7 +36,7 @@ The system notices, sets the outputs as if you had stopped Mycodo, and starts it
 
 ## In a power cut
 
-Nobody can switch anything then. What an output does is up to how it's wired: most relays fall back to off. When the power is back, some relay boards switch on for the seconds until Mycodo runs, since their pin isn't at a level yet. `sudo mycodo-admin hardware pin GPIO17 --boot high` has the computer set the pin long before that, here for a relay that's off at high. [The command](../reference/mycodo-admin.md).
+Nobody can switch anything then. What an output does is up to how it's wired: most relays fall back to off. When the power is back, some relay boards switch on for the seconds until Mycodo runs, since their pin isn't at a level yet. `sudo mycodo-admin hardware pin GPIO17 --boot high` has the computer set the pin long before that, here for a relay that's off at high. It counts from the next restart of the computer. [The command](../reference/mycodo-admin.md).
 
 ## When the network or InfluxDB is away
 

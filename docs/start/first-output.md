@@ -9,7 +9,7 @@ You'll switch something by hand, and decide what it does when nothing tells it o
 
 ## 2. Say where it is
 
-- **Pin:** the one the relay's input is on. Mycodo goes by the pin's GPIO number: GPIO17 is the 11th pin on the header. The list shows both, and what else a pin is for.
+- **Pin:** the one the relay's input is on. Mycodo goes by the pin's GPIO number: GPIO17 is pin 11 on the header. The list shows both, and what else a pin is for.
 - **On is:** many relay boards switch on when the pin is `low`. If yours does the opposite of what you press, change this.
 
 Press **Save and activate**.

@@ -4,7 +4,7 @@ A device records *measurements*: an HTU21D has four, a PID has its setpoint and 
 
 ## The unit you see and the unit that's stored
 
-Each kind of measurement is stored in one unit, and shown in the one you like. A temperature is stored in °C. When you choose °F under **Shown in**, every page shows °F, and what you type for a setpoint is taken as °F too. Nothing that's stored changes, so you can go back at any time.
+Nearly every kind of measurement is stored in one unit, and shown in the one you like. A temperature is stored in °C. When you choose °F under **Shown in**, every page shows °F, and what you type for a setpoint is taken as °F too. Nothing that's stored changes, so you can go back at any time.
 
 [All kinds and units](../reference/units.md).
 
@@ -15,7 +15,7 @@ A sensor that breaks leaves its last value behind. If a Function went on using i
 - __On the pages__, a value that should have been followed by a newer one is marked as old. For an Input that measures every 15 seconds that's after a bit more than 30.
 - __In a Function__, you say how old a value may be. **A measurement counts for** is 120 seconds at first. After that the Function does what you chose for having none, such as putting its outputs to their default state.
 
-Make that time longer than the Input's period. An Input that measures every 5 minutes needs at least 600 seconds, or its Function has nothing to go by half of the time.
+Make that time longer than the Input's period. With an Input that measures every 5 minutes and these 120 seconds, its Function would have nothing to go by for 3 of every 5 minutes. 600 seconds are right for it: that also gets over one measurement that failed.
 
 A switch or a door contact is different. It's stored when it changes, and "closed since yesterday" isn't old: it holds for as long as its Input runs.
 

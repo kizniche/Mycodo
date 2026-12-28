@@ -30,7 +30,7 @@ A sensor doesn't know about the heater, and the heater doesn't know about the se
 | Do several things in turn when you press a button | [Run Actions](../reference/functions/run_actions.md) |
 | Go through phases, day by day | [Run a Program](../reference/functions/run_program.md) |
 
-The first three *keep* something as it should be. They look again and again, and put right what changed. The last three *do* something at a moment, and then they're done with it until the next time. When you can choose, take one that keeps: after a power cut, or when someone has switched the light by hand, it puts itself right.
+On/Off Control, PID and Follow *keep* something as it should be. They look again and again, and put right what changed. Timer, Run Actions and Run a Program *do* something at a moment, and then they're done with it until the next time. When you can choose, take one that keeps: after a power cut, or when someone has switched the light by hand, it puts itself right.
 
 ## Actions
 

@@ -63,4 +63,4 @@ def test_every_module_has_its_page(tmp_path: Path) -> None:
 
 def test_every_page_is_in_the_menu() -> None:
     menu = (ROOT / "mkdocs.yml").read_text(encoding="utf-8")
-    assert [page.name for page in WRITTEN if page.relative_to(DOCS).as_posix() not in menu] == []
+    assert [page.name for page in WRITTEN if f": {page.relative_to(DOCS).as_posix()}\n" not in menu] == []

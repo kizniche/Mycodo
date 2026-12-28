@@ -113,7 +113,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     commands.add_parser("status", help="say how the installation is doing")
     service = commands.add_parser("service", help="start, stop or restart the daemon and the web server")
-    service.add_argument("action", choices=["start", "stop", "restart"])
+    service.add_argument("action", choices=["start", "stop", "restart"], help="what to do with both")
 
     user = commands.add_parser("user", help="look after the web interface's users from the command line")
     user_commands = user.add_subparsers(dest="user_command", metavar="command", required=True)

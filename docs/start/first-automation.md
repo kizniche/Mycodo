@@ -33,9 +33,9 @@ Now warm the sensor between your fingers. Above 24.5 °C the relay clicks off. L
 
 ## 4. Try to get in its way
 
-Open the relay's page and look at what it says: it's controlled by your Function. When you switch it by hand now, that's a __manual override__. You choose for how long, and after that the Function decides again. **Give back now** ends it sooner.
+Open the relay's page and look at what it says: it's controlled by your Function. When you switch it by hand now, that's a __manual override__. You choose for how long, and after that the Function decides again. **Give back now** ends it sooner. Do that before you go on, or the relay stays as you've set it.
 
-Then pull the sensor's wire. For two minutes nothing changes, since a value counts that long. After that the Function shows an error, and the relay goes to its default state, off. A sensor that breaks doesn't leave your heater on. Put the wire back, and it goes on by itself.
+Then see what happens without the sensor. Wait until the relay is on, and pull the sensor's wire. For two to three minutes nothing changes, since a value counts for a while. After that the Function shows an error, and the relay goes to its default state, off. A sensor that breaks doesn't leave your heater on. Put the wire back, and it goes on by itself.
 
 ## 5. Make it yours
 

@@ -30,7 +30,7 @@ What the percentage means depends on the output. A relay is on for that part of 
 
 There's no table for this, since it depends on the heater, the size, the insulation and the place. But there's a way:
 
-1. __See what it does__: tick **Raising**, **P** and **I** under **Measurements**, so they're recorded.
+1. __See what it does__: tick **P** and **I** under **Measurements**, so they're recorded. **Raising**, the sum of them, is from the beginning.
 2. __Begin with the values that are there__, for a temperature. For anything else: how far off is the most you'd ever accept? **Kp** is 25 divided by that, and **Ki** a twentieth of **Kp**. For a humidity that may be 10 % off that's 2.5 and 0.125.
 3. __Watch it for some hours__, and longer for a tank or a room.
 4. __Change one thing at a time__, and wait again.
@@ -42,7 +42,7 @@ There's no table for this, since it depends on the heater, the size, the insulat
 | It stays below the setpoint, and what it gives hardly grows | Raise **Ki**. |
 | It takes very long to get there | Raise **Kp**. |
 | It's at 100 % and still doesn't get there | The heater is too weak. No gain helps. |
-| The output jumps about with every measurement | The sensor's value jumps. Set **Kd** to 0. |
+| The output jumps about with every measurement | The sensor's value jumps. Set **Kd** to 0. If it is already, lower **Kp**. |
 
 You can change the gains while it runs. It doesn't begin anew.
 
@@ -56,7 +56,7 @@ Choose **Do both, with an output for each** when something heats and something e
 
 A tank isn't a tent. When you've added acid, the pH stays down: it doesn't drift back in minutes. So:
 
-- Leave **Ki** at 0. It would go on adding for what was already dosed.
+- Set **Ki** to 0. It would go on adding for what was already dosed.
 - Make the **Period** long enough for a dose to mix, such as 10 minutes.
 - Set **Most per run** low. Several small doses are safer than one large one.
 

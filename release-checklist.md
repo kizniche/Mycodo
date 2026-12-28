@@ -2,6 +2,8 @@
 
 Notes to keep track of the steps involved in making a new release. These are for a release from the default branch (master). For a fix release of an older major version, see "Fix release of an older major version" below.
 
+The steps up to the version numbers are still Mycodo 8's. They're written anew before 9.0.0 is released.
+
 - [ ] Check that the IP address in /opt/Mycodo/mycodo/scripts/generate_manual_api.sh (or the API_SERV_IP environment variable) is accessible and is the latest yet-to-be released version of Mycodo.
 - [ ] Ensure the virtualenv exists with ```sudo /opt/Mycodo/mycodo/scripts/upgrade_commands.sh setup-virtualenv-full```
 - [ ] Update pip packages in virtualenv with ```/opt/Mycodo/env/bin/pip install -r /opt/Mycodo/docs/requirements.txt```
