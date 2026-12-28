@@ -263,6 +263,12 @@ async def test_a_value_as_its_user_reads_it(daemon, devices, regulator, registry
     await daemon.command(pid.id, "command", {})
     assert regulator.said[-1] == "72.42 °F"
 
+    # Another unit is taken up without starting anything again
+    devices.update_measurement(measurement.id, display_unit="kelvin")
+    await daemon.units_changed(sensor.id)
+    await daemon.command(pid.id, "command", {})
+    assert regulator.said[-1] == "295.61 K"
+
 
 def test_a_time_that_counts_from_when_the_computer_started(tmp_path, monkeypatch):
     boot = tmp_path / "boot_id"

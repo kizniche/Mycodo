@@ -109,7 +109,7 @@ TYPES: dict[str, set[str]] = {
     "date": set(),
     "measurement": {"kinds", "device_kinds", "converts_to"},
     "measurements": {"kinds", "device_kinds", "min_items", "max_items"},
-    "measurement_value": {"of", "difference", "min", "max"},
+    "measurement_value": {"of", "difference", "per", "unit", "min", "max"},
     "channel": {"types", "controls"},
     "device": {"kinds", "modules", "reads"},
     "method": {"kinds", "values_of", "day_begins", "starts_on", "keeps_place", "by"},
@@ -181,8 +181,12 @@ def _choice_values(choices: Sequence[Any]) -> list[Any]:
     return [choice["value"] if isinstance(choice, Mapping) else choice for choice in choices]
 
 
-def check_options(options: Any, field: str, top_level: bool = True) -> list[Problem]:
-    """Everything wrong with how a list of options is declared."""
+def check_options(options: Any, field: str, top_level: bool = True, around: Any = ()) -> list[Problem]:
+    """Everything wrong with how a list of options is declared.
+
+    :param around: for the fields of a command: the module's options, whose measurement a value can belong to
+    """
+    outside = [one for one in around if isinstance(one, Mapping)] if isinstance(around, list) else []
     if not isinstance(options, list):
         return [Problem(field, "This is a list of options, each a dict with an id and a type")]
     problems: list[Problem] = []
@@ -249,10 +253,15 @@ def check_options(options: Any, field: str, top_level: bool = True) -> list[Prob
                     Problem(f"{field}.{option.get('id')}", "'command_of' names the device option whose command it is")
                 )
         if option.get("type") == "measurement_value":
-            target = next((o for o in options if isinstance(o, Mapping) and o.get("id") == option.get("of")), None)
+            here = [o for o in options if isinstance(o, Mapping)]
+            target = next((o for o in (*here, *outside) if o.get("id") == option.get("of")), None)
             if target is None or target.get("type") != "measurement":
                 problems.append(
                     Problem(f"{field}.{option.get('id')}", "'of' names the measurement option its value belongs to")
+                )
+            if option.get("per") and option.get("difference"):
+                problems.append(
+                    Problem(f"{field}.{option.get('id')}", "It's a difference or something per unit, and not both")
                 )
         for key, what in (("values_of", "its values are for"), ("converts_to", "it's converted to")):
             if key in option:
@@ -336,7 +345,7 @@ def _check_type(option: Mapping[str, Any], option_type: str, where: str, top_lev
     for name in ("min", "max", "step", "min_length", "max_length", "min_items", "max_items"):
         if name in option and (isinstance(option[name], bool) or not isinstance(option[name], int | float)):
             problems.append(Problem(where, f"{name} is a number"))
-    for name in ("controls", "live", "difference", "keeps_place", "reads"):
+    for name in ("controls", "live", "difference", "per", "keeps_place", "reads"):
         if name in option and not isinstance(option[name], bool):
             problems.append(Problem(where, f"{name} is True or False"))
     if option.get("live") and not top_level:

@@ -200,12 +200,13 @@ def test_modules_and_devices(api, daemon):
 def test_measurements_and_their_values(api, daemon, store):
     device = api.post("/devices", json={"module": "gauge"}).json()
     temperature, humidity = (one["id"] for one in device["measurements"])
-    # Its name, the unit it's shown in, and whether it's recorded: the daemon only hears of the last
+    # Its name, the unit it's shown in, and whether it's recorded: it's only taken up again for the last
     changed = api.patch(f"/measurements/{temperature}", json={"name": "Water", "display_unit": "fahrenheit"})
     assert changed.status_code == 200
     first = changed.json()["measurements"][0]
     assert (first["name"], first["display_unit"], first["storage_unit"]) == ("Water", "fahrenheit", "celsius")
-    assert daemon.reloaded == []
+    assert daemon.reloaded == [("units of", device["id"])]
+    daemon.reloaded.clear()
     assert api.patch(f"/measurements/{humidity}", json={"enabled": False}).json()["measurements"][1]["enabled"] is False
     assert daemon.reloaded == [device["id"]]
     wrong = api.patch(f"/measurements/{temperature}", json={"display_unit": "percent"})

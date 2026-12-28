@@ -76,6 +76,9 @@ class Option(TypedDict, total=False):
     of: str
     # For a measurement_value: it's a difference ("2 above"), not a value of its own
     difference: bool
+    # For a measurement_value: it's something per unit of the measurement, such as a gain in percent per
+    # degree. ``unit`` then says what, with {unit} for the measurement's: "% per {unit}".
+    per: bool
     # For a method: the ID of the option of type measurement that its values are for. One whose values can't
     # be converted to that measurement's unit isn't accepted. ``kinds`` can hold "schedule" and "program".
     values_of: str

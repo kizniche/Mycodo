@@ -90,6 +90,9 @@ class Daemon:
     async def reload(self, device_id):
         self.reloaded.append(device_id)
 
+    async def units_changed(self, device_id):
+        self.reloaded.append(("units of", device_id))
+
     async def method_changed(self, method_id):
         self.reloaded.append(("method", method_id))
 
@@ -312,8 +315,8 @@ def test_a_devices_page_is_drawn_from_what_its_module_declares(client):
     assert "option.settle" not in page
     # Folded away
     assert re.search(r'<details class="advanced">\s*<summary>Advanced</summary>.*option\.heater', page, re.S)
-    # An option of a sort the pages don't edit yet is shown as it is
-    assert "Target" in page and "Can't be changed on this page yet." in page
+    # A value of a measurement can't be typed before that's chosen: its unit is that one's
+    assert "Target" in page and "Choose the measurement first." in page
     # A method is chosen from those there are: none yet
     assert "Follows" in page and '<option value="">Choose a method</option>' in page
     # A measurement of another device is chosen from those there are: none yet
@@ -695,9 +698,10 @@ def test_measurements_are_changed_all_or_none_and_the_daemon_hears_what_matters_
     wrong = client.post(f"/inputs/{device.id}/measurements", data=sent | {f"unit.{humidity}": "celsius"})
     assert wrong.status_code == 400
     assert [(one.name, one.display_unit) for one in client.devices.get(device.id).measurements] == [("", None)] * 2
-    # A name and the unit it's shown in are nothing the daemon uses: the device isn't taken up again for them
+    # The device isn't taken up again for a name or the unit it's shown in, which the daemon is only told
     assert client.post(f"/inputs/{device.id}/measurements", data=sent).status_code == 303
-    assert daemon.reloaded == []
+    assert daemon.reloaded == [("units of", device.id)]
+    daemon.reloaded.clear()
     del sent[f"enabled.{humidity}"]
     assert client.post(f"/inputs/{device.id}/measurements", data=sent).status_code == 303
     assert daemon.reloaded == [device.id] and not client.devices.get(device.id).measurements[1].enabled

@@ -130,6 +130,14 @@ class DaemonClient:
         except DaemonDown:
             return
 
+    async def units_changed(self, device_id: str) -> None:
+        """Tell the daemon that a device's measurements are shown in other units: a Function says values in
+        those. The device goes on as it is. Not an error when the daemon isn't running, as for ``reload``."""
+        try:
+            await self._send("POST", f"/devices/{device_id}/units")
+        except DaemonDown:
+            return
+
     async def method_changed(self, method_id: str) -> None:
         """Tell the daemon a method was added, changed or deleted: what uses it goes by it as it is now. Not
         an error when the daemon isn't running, as for ``reload``."""

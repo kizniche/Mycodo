@@ -1003,6 +1003,8 @@ def create_api(
         if device.updated_at != before.updated_at:
             # What's recorded changed, which the daemon has to know
             await daemon.reload(device.id)
+        elif "display_unit" in sent:
+            await daemon.units_changed(device.id)
         return await shown(device)
 
     def measurement_of(measurement_id: str) -> MeasurementInfo:

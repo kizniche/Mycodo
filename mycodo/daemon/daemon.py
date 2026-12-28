@@ -1736,6 +1736,14 @@ class Daemon:
     def _functions(self) -> list[FunctionRunner]:
         return [runner for runner in self._runners.values() if isinstance(runner, FunctionRunner)]
 
+    async def units_changed(self, device_id: str) -> None:
+        """A device's measurements are shown in other units: a Function says values in those."""
+        with contextlib.suppress(NotFound):
+            device = await self._in_database(lambda: self.devices.get(device_id))
+            for measurement in device.measurements:
+                if measurement.id in self._shown_in:
+                    self._shown_in[measurement.id] = measurement.display_unit or measurement.storage_unit
+
     def _know(self, device: DeviceInfo) -> None:
         """Which of a device's measurements are stored only when they change, active or not: another
         device can read them, on the loop, where the database isn't asked."""

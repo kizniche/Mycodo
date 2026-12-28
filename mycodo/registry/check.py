@@ -158,7 +158,7 @@ def check_declaration(declaration: Any, units: Units) -> list[Problem]:
             problems += found
             if not found:
                 problems += _check_defaults(declaration[field], field)
-    problems += _check_commands(declaration.get("commands", []))
+    problems += _check_commands(declaration.get("commands", []), declaration.get("options", []))
     problems += _check_waiting(declaration)
     if kind != "function":
         problems += _only_for_functions(declaration)
@@ -292,7 +292,7 @@ def _check_waiting(declaration: Mapping[str, Any]) -> list[Problem]:
     ]
 
 
-def _check_commands(commands: Any) -> list[Problem]:
+def _check_commands(commands: Any, options: Any) -> list[Problem]:
     if not isinstance(commands, list):
         return [Problem("commands", "commands is a list of {'id': ..., 'label': ...}")]
     problems = []
@@ -313,7 +313,7 @@ def _check_commands(commands: Any) -> list[Problem]:
         if not isinstance(command.get("help", ""), str):
             problems.append(Problem(where, "A command's help is a text"))
         if "fields" in command:
-            problems += check_options(command["fields"], f"{where}.fields")
+            problems += check_options(command["fields"], f"{where}.fields", around=options)
     return problems
 
 
