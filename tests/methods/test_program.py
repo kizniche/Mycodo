@@ -218,6 +218,27 @@ def test_for_so_long_ends_in_the_middle_of_a_round():
     assert value(so_long, after(START, 2500), place=over).value == pytest.approx(20 + 10 * 500 / 600)
 
 
+def test_for_so_long_that_a_step_of_days_is_past_when_its_entered():
+    # Entered at 15:12 with days that change at 06:00, the step begins 9 hours along: more than the 700 seconds
+    short = Program(
+        id="short",
+        steps=(
+            Step("d", length=2, counted=Counted.DAYS, does=Does.LINE, value=18.0),
+            Step("e", length=86400, value=38.0),
+        ),
+        repeat=Repeat.FOR,
+        lasts=700.0,
+        end=End.LAST,
+    )
+    found = stands(short, begin(ENTERED), ENTERED, SIX)
+    assert found.what is Is.FINISHED
+    assert (found.step_time, found.time) == (700.0, 700.0)
+    # It stands where its time ran out, for itself and for what reads by it
+    where_it_ran_out = pytest.approx(18 + 20 * 700 / 172800)
+    assert value(short, ENTERED, place=found).value == where_it_ran_out
+    assert value(short, ENTERED, by=found).value == where_it_ran_out
+
+
 def test_until_a_date_ends_in_the_middle_of_a_step():
     until = dataclasses.replace(EIGHT, repeat=Repeat.UNTIL, until=after(START, 700))
     found = stands(until, begin(START), after(START, 650))

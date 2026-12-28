@@ -494,6 +494,10 @@ def _stands(program: Program, record: Record, passed: tuple[Passed, ...], now: d
         assert record.counting_since is not None
         until = record.counting_since
     step_time = _step_time(step, record, until, days)
+    if record.finished is not None and program.repeat is Repeat.FOR:
+        # It ran for so long and no longer: a step of days entered in the middle of one begins some
+        # hours along, which can be past that
+        step_time = min(step_time, max(program.lasts - time_at(program, index, record.round, 0.0), 0.0))
     day = 0
     if step.counted is Counted.DAYS:
         day = min(_days_had(record, until, days) + 1, int(step.length))
