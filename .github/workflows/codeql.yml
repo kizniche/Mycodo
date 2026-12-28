@@ -40,10 +40,6 @@ jobs:
         with:
           languages: ${{ matrix.language }}
           build-mode: none
-          config: |
-            paths-ignore:
-              # Generated API docs, which bundle the ReDoc viewer's JavaScript
-              - docs/mycodo-api.html
       - uses: github/codeql-action/analyze@v4
         with:
           category: /language:${{ matrix.language }}

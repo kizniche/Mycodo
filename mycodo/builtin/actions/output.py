@@ -32,7 +32,7 @@ MODULE: ActionModule = {
             "id": "duty",
             "type": "number",
             "label": "Duty cycle",
-            "unit": "percent",
+            "unit": "%",
             "min": 0,
             "max": 100,
             "required": True,

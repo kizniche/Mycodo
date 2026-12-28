@@ -23,7 +23,7 @@ MODULE: ActionModule = {
     "takes": "over",
     "options": [
         {"id": "channel", "type": "channel", "label": "Channel", "types": ["pwm"], "required": True},
-        {"id": "to", "type": "number", "label": "To", "unit": "percent", "min": 0, "max": 100, "required": True},
+        {"id": "to", "type": "number", "label": "To", "unit": "%", "min": 0, "max": 100, "required": True},
         {"id": "over", "type": "duration", "label": "Over", "min": 1, "max": 86400, "required": True},
         {
             "id": "lasts",

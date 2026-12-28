@@ -79,7 +79,10 @@ mycodo-admin status
 - `mycodo/scripts/upgrade_install.sh`: refuses to upgrade Mycodo 8.19 and older to Mycodo 9. Those versions download master (and later the 9.x releases) and run this file from the download, so it must stay at this path, unchanged in what it does. `tests/test_refuse_upgrade.py` checks it.
 - `tests/`: the tests.
 - `tools/deploy_docs.py`: publishes the manual (the Deploy docs workflow).
-- `docs/`: the manual.
+- `docs/`: the manual, in plain Markdown, with its menu in `mkdocs.yml`. A change to what a user sees or does changes the manual in the same pull request.
+  - `docs/reference/` isn't in the repository: `tools/manual_reference.py` writes it from the modules, the units, the boards, `mycodo-admin`, the settings file and the API. What a module, an option or a setting says of itself is changed where it's declared.
+  - In the other pages, `**bold**` is for a name on Mycodo's pages, such as a button or a setting, written exactly as it's there: `tests/tools/test_manual.py` checks each one. For emphasis write `__so__`, which looks the same.
+  - To see it: `uv run python tools/manual_reference.py`, then `pip install -r docs/requirements.txt` in an environment of its own, and `mkdocs serve`. CI runs `mkdocs build --strict`, which stops at a link that leads nowhere.
 
 ## Pull requests
 

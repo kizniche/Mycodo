@@ -94,6 +94,27 @@ jobs:
       - name: Test with pytest
         run: uv run pytest
 
+  # The manual: its reference pages are written from Mycodo, and a link that leads nowhere stops the build
+  manual:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - name: Install uv
+        run: pip install "uv==${UV_VERSION}"
+      - name: Install Mycodo from the lock file
+        run: uv sync --locked --no-dev --python "$(which python)"
+      - name: Write the reference pages
+        run: uv run --no-sync python tools/manual_reference.py
+      - name: Build the manual
+        run: |
+          pip install -r docs/requirements.txt
+          mkdocs build --strict
+
   # Installs Mycodo as a service on the runner, the way it's installed on a Raspberry Pi
   install:
     runs-on: ubuntu-24.04

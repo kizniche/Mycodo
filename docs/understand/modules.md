@@ -1,0 +1,30 @@
+# Modules, and whose code runs where
+
+Mycodo doesn't know any sensor by itself. What it knows about an HTU21D is in a *module*: one file that says what the sensor measures, what settings it has, and how it's read. Each entry in the list where you add a device is a module.
+
+You can add your own, for a sensor Mycodo doesn't have, or for a rule that only you need.
+
+## Adding a module
+
+Put its file into `/var/lib/mycodo/custom` on the computer Mycodo runs on, and restart Mycodo:
+
+```bash
+sudo mycodo-admin service restart
+```
+
+It's in the list then, marked as **added by you**. A file with a mistake in it is listed under **Module files that couldn't be loaded**, with what to change. `mycodo-admin module check FILE` tells you beforehand.
+
+A file whose name begins with `_` isn't taken for a module. Give such a name to one that only holds tests or helps another.
+
+!!! warning "A module is a program"
+    A module's code runs on your computer. Mycodo keeps it apart from everything it can, but only add one from someone you trust, or that you've read.
+
+## Why your modules run apart
+
+Mycodo itself, and the modules that come with it, run in the daemon. A module of yours runs in a process of its own, one for each device, as a user that may do little. That's for your sake:
+
+- __A mistake stays where it is.__ If a module crashes or never comes back, its device shows an error and is started again. The heater's PID doesn't notice.
+- __Libraries can't get in each other's way.__ What a module needs is installed apart from Mycodo's own, so it can't replace a version that something else depends on.
+- __It can't read what isn't its business__, such as Mycodo's passwords and settings.
+
+You don't have to do anything for that, and for you such a device looks like any other.

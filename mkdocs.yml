@@ -1,99 +1,96 @@
 site_name: Mycodo
 site_url: https://kizniche.github.io/Mycodo
 site_author: Kyle T. Gabriel
-site_description: Mycodo Documentation
+site_description: The manual of Mycodo 9
 repo_name: 'kizniche/Mycodo'
 repo_url: 'https://github.com/kizniche/Mycodo'
 
+# The pages are plain Markdown, and nothing here needs a plugin beside the search, so that another builder can
+# take over (Material for MkDocs ends in May 2027). docs/reference/ is written by tools/manual_reference.py.
 plugins:
-  - search:
-  - minify:
-      minify_html: true
+  - search
+
+# A link that leads nowhere is a mistake. "mkdocs build --strict" stops at each of these.
+validation:
+  omitted_files: warn
+  absolute_links: warn
+  unrecognized_links: warn
+  anchors: warn
 
 theme:
   name: material
+  # Only the line at the top of every page that says Mycodo 9 isn't released yet
+  custom_dir: tools/manual_theme
   language: en
   logo: images/favicon.png
   favicon: images/favicon.png
   features:
-    - navigation.tabs
+    - navigation.indexes
+    - navigation.footer
     - navigation.top
+    - toc.follow
+    - content.code.copy
   palette:
-    - scheme: preference
-      primary: blue
-      accent: indigo
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: teal
+      accent: teal
       toggle:
-        icon: material/toggle-switch-off-outline
-        name: Switch to dark mode
-    - scheme: slate
-      primary: red
-      accent: red
+        icon: material/weather-night
+        name: Switch to dark
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: teal
+      accent: teal
       toggle:
-        icon: material/toggle-switch
-        name: Switch to light mode
-  font:
-    text: Barlow
-    code: Roboto Mono
+        icon: material/weather-sunny
+        name: Switch to light
+  font: false
 
 markdown_extensions:
   - admonition
+  - attr_list
+  - tables
   - toc:
-     permalink: "~"
-     toc_depth: 4
-  - pymdownx.mark
-  - pymdownx.tabbed
-  - pymdownx.emoji:
-  - pymdownx.betterem
-  - pymdownx.caret
-  - pymdownx.highlight:
-      anchor_linenums: true
-      line_spans: __span
-      pygments_lang_class: true
-  - pymdownx.inlinehilite
-  - pymdownx.snippets
+      permalink: true
+      toc_depth: 3
+  - pymdownx.highlight
   - pymdownx.superfences
-  - meta
 
 nav:
-  - Home: index.md
-  - About: About.md
-  - Usage:
-    - Data Viewing: Data-Viewing.md
-    - Inputs.md
-    - Outputs.md
-    - Functions.md
-    - Actions.md
-    - Calibration.md
-    - Methods.md
-    - Alerts.md
-    - Notes.md
-    - Camera.md
-    - Energy Usage: Energy-Usage.md
-    - Python-Code.md
-  - Supported Devices:
-    - Inputs Sorted by Measurement: Supported-Inputs-By-Measurement.md
-    - Supported Inputs: Supported-Inputs.md
-    - Supported Outputs: Supported-Outputs.md
-    - Supported Functions: Supported-Functions.md
-    - Supported Actions: Supported-Actions.md
-    - Supported Widgets: Supported-Widgets.md
-    - I2C Multiplexers: I2C-Multiplexers.md
-    - Analog-To-Digital Converters: Analog-To-Digital-Converters.md
-    - Interfaces.md
-    - Dependencies.md
-    - Device Notes: Device-Notes.md
-  - System:
-    - System Information: System-Information.md
-    - System Configuration: Configuration-Settings.md
-    - Upgrade/Backup/Restore: Upgrade-Backup-Restore.md
-    - Export/Import: Export-Import.md
-    - Error Codes: Error-Codes.md
-    - Mycodo Client: Mycodo-Client.md
-    - API.md
-  - Troubleshooting.md
+  - What Mycodo is: index.md
+  - Start here:
+    - Install Mycodo: start/install.md
+    - The pages: start/pages.md
+    - Your first sensor: start/first-sensor.md
+    - Your first output: start/first-output.md
+    - Your first automation: start/first-automation.md
+  - How it fits together:
+    - What the parts are for: understand/parts.md
+    - Measurements and units: understand/measurements.md
+    - Who decides about an output: understand/outputs.md
+    - Starting, stopping and failing: understand/running.md
+    - Holding something at a value: understand/holding.md
+    - "Methods: schedules and programs": understand/methods.md
+    - Modules, and whose code runs where: understand/modules.md
+  - Look it up:
+    - Inputs: reference/inputs/index.md
+    - Outputs: reference/outputs/index.md
+    - Functions: reference/functions/index.md
+    - Actions: reference/actions/index.md
+    - Units and measurements: reference/units.md
+    - Boards and their pins: reference/boards.md
+    - The mycodo-admin command: reference/mycodo-admin.md
+    - The settings file: reference/settings-file.md
+    - The API: reference/api.md
+    - Words: words.md
+
+# The page of a device is found from the list of its kind
+not_in_nav: |
+  /reference/*/*.md
 
 extra:
-  # Each major version is published in its own folder (/8/, /9/) by
-  # tools/deploy_docs.py, with a menu to switch between them
+  # Each major version is published in its own folder (/8/, /9/) by tools/deploy_docs.py, with a menu to
+  # switch between them
   version:
     provider: mike

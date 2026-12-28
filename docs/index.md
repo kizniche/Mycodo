@@ -1,44 +1,32 @@
-description: Documentation for Mycodo, an open source environmental monitoring and regulation system.
+# What Mycodo is
 
-## Mycodo Environmental Monitoring and Regulation System
+Mycodo watches over a place and keeps it the way you want it: a grow tent at 24 °C, a tank at pH 5.8, lights that follow the time of day, a fridge that ferments a beer. It runs on a small computer such as a Raspberry Pi, next to what it looks after. You set it up and watch it in a browser.
 
-Mycodo is open source software designed to run on the [Raspberry Pi](https://en.wikipedia.org/wiki/Raspberry_Pi) and other single-board computers (SBCs). It couples inputs and outputs in interesting ways to sense and manipulate the environment.
+![A sensor is read by an Input, a Function decides, and an Output switches the heater](images/parts.svg)
 
-### Information
+- An **Input** reads something and records it, such as the temperature of a sensor.
+- An **Output** switches something, such as a relay with a heater on it.
+- A **Function** goes between them. It looks at what the Input measured and asks the Output for what's needed.
 
-See the [README](https://github.com/kizniche/Mycodo#uses) for features, projects using Mycodo, screenshots, and other information.
+Nearly everything you do with Mycodo is adding one of these three, setting it up, and activating it.
 
-### Prerequisites
+## What it can do
 
-*   Single-board computer (Recommended: [Raspberry Pi](https://www.raspberrypi.org/), any version: Zero, 1, 2, 3, or 4)
-*   Debian-based operating system
-*   An active internet connection
+- __Measure__, and keep every value with its time.
+- __Hold something at a value__: a temperature, a humidity, a level. [How that works](understand/holding.md).
+- __Follow the clock__: lights by day, a colder night, a season. [How that works](understand/methods.md).
+- __Run a program__: the phases of a grow, an incubation, day by day.
+- __Do things in turn__: water for a minute every six hours, one pump after the other.
+- __Be asked by other programs__, through [its API](reference/api.md).
 
-### Install
+It keeps going without a browser open, and after a power cut it goes on where it should.
 
-Once booted and logged in, run the following command to initiate the Mycodo install:
+## Where to begin
 
-```bash
-curl -L https://kizniche.github.io/Mycodo/install | bash
-```
+1. [Install Mycodo](start/install.md).
+2. Look around [the pages](start/pages.md).
+3. Set up [your first sensor](start/first-sensor.md). It needs no hardware.
+4. Switch [your first output](start/first-output.md).
+5. Let the one follow the other: [your first automation](start/first-automation.md).
 
-After installation, open a web browser to the SBC's IP address and you will be prompted to create an Admin user and login.
-
-```
-https://127.0.0.1
-```
-
-### Support
-
-*   [Mycodo on GitHub](https://github.com/kizniche/Mycodo)
-*   [Mycodo Wiki](https://github.com/kizniche/Mycodo/wiki)
-*   [Mycodo API](mycodo-api.html)
-*   [Discussion Forum](https://forum.radicaldiy.com)
-*   [Frequently Asked Questions](https://forum.radicaldiy.com/docs?category=23&tags=mycodo)
-*   [Mycodo Support](https://play.google.com/store/apps/details?id=com.mycodo.mycododocs) (Android App)
-
-### Donate
-
-Become a Sponsor: [github.com/sponsors/kizniche](https://github.com/sponsors/kizniche)
-
-Other Methods: [KyleGabriel.com/donate](https://kylegabriel.com/donate)
+If you'd rather understand it first, begin with [what the parts are for](understand/parts.md).

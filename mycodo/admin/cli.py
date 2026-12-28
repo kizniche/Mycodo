@@ -32,7 +32,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Checks module files as Mycodo does when it loads them. This runs each file's code, "
         "so only check files you would also install.",
     )
-    check.add_argument("files", nargs="+", type=Path, metavar="file")
+    check.add_argument("files", nargs="+", type=Path, metavar="file", help="a module's file, or several")
     check.add_argument(
         "--as-root",
         action="store_true",
