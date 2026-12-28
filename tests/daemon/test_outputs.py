@@ -1504,12 +1504,14 @@ async def test_the_tries_go_on_when_the_output_is_started_again(daemon, devices,
     await daemon.start()
     await running(daemon, tank)
     inlet = tank.channels[0]
-    real, stuck, tries = valves.set, True, []
+    real, stuck, tries, go_on = valves.set, True, [], threading.Event()
+    go_on.set()
 
     def sticks(self, channel, state=None, amount=None, duration=None):
         if channel == 0:
             tries.append(state)
             if stuck and state == "off":
+                go_on.wait(5)
                 return
         real(self, channel, state, amount, duration)
 
@@ -1521,7 +1523,19 @@ async def test_the_tries_go_on_when_the_output_is_started_again(daemon, devices,
     # A limit that's changed doesn't end them
     devices.update_channel(inlet.id, settings={"max_on": 30})
     await daemon.reload(tank.id)
-    assert state_of(daemon, tank).overdue
+    await eventually(lambda: state_of(daemon, tank).overdue)
+    # Nor does one that's changed in the middle of a try: it's started again, and carries on
+    before = daemon._runners[tank.id]
+    go_on.clear()
+    await eventually(lambda: before.stuck)
+    devices.update_channel(inlet.id, settings={"max_on": 40})
+    reloading = asyncio.create_task(daemon.reload(tank.id))
+    await eventually(lambda: daemon._runners.get(tank.id) is not before)
+    go_on.set()
+    await reloading
+    tries.clear()
+    await eventually(lambda: len(tries) >= 3)
+    assert set(tries) == {"off"} and state_of(daemon, tank).overdue
     # A setting of its module: it's started again
     before = daemon._runners[tank.id]
     devices.update(tank.id, options={"address": "2"})
