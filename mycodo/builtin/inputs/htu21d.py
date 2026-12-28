@@ -19,8 +19,18 @@ MODULE: InputModule = {
         # Its ranges by the datasheet: a sensor that's soaked reads up to 118 %
         {"channel": 0, "kind": "temperature", "unit": "celsius", "range": [-40, 125]},
         {"channel": 1, "kind": "humidity", "unit": "percent", "range": [-6, 118]},
-        {"channel": 2, "kind": "dewpoint", "unit": "celsius"},
-        {"channel": 3, "kind": "vapor_pressure_deficit", "unit": "pascal"},
+        {
+            "channel": 2,
+            "kind": "dewpoint",
+            "unit": "celsius",
+            "help": "The temperature at which this air would begin to form dew.",
+        },
+        {
+            "channel": 3,
+            "kind": "vapor_pressure_deficit",
+            "unit": "pascal",
+            "help": "How strongly this air draws water from leaves: higher in warm, dry air.",
+        },
     ],
     "options": [
         # The sensor has this one address

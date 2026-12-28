@@ -15,6 +15,8 @@ class Measurement(TypedDict, total=False):
     kind: Required[str]
     unit: Required[str]
     name: str
+    # What it is, where its name doesn't say it all
+    help: str
     # False for a measurement that isn't recorded unless the user turns it on
     enabled: bool
     # True for one stored only when it changes (a switch): it holds until the next value, so it's read
@@ -112,6 +114,8 @@ class Command(TypedDict, total=False):
 
     id: Required[str]
     label: Required[str]
+    # What it does, read above its button
+    help: str
     # Asked before it runs
     confirm: str
     fields: list[Option]
@@ -130,7 +134,11 @@ class _Module(TypedDict, total=False):
     id: Required[str]
     name: Required[str]
     manufacturer: str
+    # What it does, in a sentence or two: read where it's added and at the top of its page
     description: str
+    # What it's for and how to set it up, a text for each paragraph, for one that isn't plain from its
+    # description. Read in the same places.
+    guide: list[str]
     links: dict[str, str | list[str]]
     interfaces: list[str]
     dependencies: list[Dependency]
@@ -144,6 +152,8 @@ class _Module(TypedDict, total=False):
     # Seconds between runs of a new device, for modules that run periodically. None, for a Function: it
     # isn't run every period, and says itself when it's run again
     period: float | None
+    # What its period is to this module, where that's more than how long there is between two runs
+    period_help: str
     # "own": its libraries are installed for it alone, and not beside those of other modules
     environment: str
 

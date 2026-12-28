@@ -15,7 +15,14 @@ MODULE: OutputModule = {
     "channels": [{"channel": 0, "type": "on_off"}],
     "options": [
         *BROKER,
-        {"id": "payload_on", "type": "text", "label": "Payload for on", "default": "on", "required": True},
+        {
+            "id": "payload_on",
+            "type": "text",
+            "label": "Payload for on",
+            "default": "on",
+            "required": True,
+            "help": "What the device takes for on, as its manual has it: on, ON, 1 or a JSON text.",
+        },
         {"id": "payload_off", "type": "text", "label": "Payload for off", "default": "off", "required": True},
         {
             "id": "payload_on_for",

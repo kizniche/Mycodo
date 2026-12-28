@@ -24,7 +24,16 @@ BROKER: list[Option] = [
         "max_length": 253,
         "help": "The MQTT broker's host name or IP address.",
     },
-    {"id": "port", "type": "integer", "label": "Port", "default": 1883, "min": 1, "max": 65535, "required": True},
+    {
+        "id": "port",
+        "type": "integer",
+        "label": "Port",
+        "default": 1883,
+        "min": 1,
+        "max": 65535,
+        "required": True,
+        "help": "1883 unless the broker was set up with another.",
+    },
     {
         "id": "topic",
         "type": "text",
@@ -60,7 +69,14 @@ DELIVERY: list[Option] = [
         "advanced": True,
         "help": "The broker keeps the last payload and gives it to a device that connects later.",
     },
-    {"id": "username", "type": "text", "label": "Username", "section": "Login", "max_length": 254},
+    {
+        "id": "username",
+        "type": "text",
+        "label": "Username",
+        "section": "Login",
+        "max_length": 254,
+        "help": "Only for a broker that asks for one.",
+    },
     {"id": "password", "type": "secret", "label": "Password", "section": "Login"},
 ]
 

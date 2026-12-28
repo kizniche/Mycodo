@@ -13,7 +13,12 @@ MODULE: InputModule = {
     "interfaces": ["none"],
     "period": 30,
     "measurements": [
-        {"channel": 0, "kind": "cpu_load_1m", "unit": "cpu_load"},
+        {
+            "channel": 0,
+            "kind": "cpu_load_1m",
+            "unit": "cpu_load",
+            "help": "How many programs had the processor or waited for it. As many as it has cores is fully busy.",
+        },
         {"channel": 1, "kind": "cpu_load_5m", "unit": "cpu_load"},
         {"channel": 2, "kind": "cpu_load_15m", "unit": "cpu_load"},
     ],

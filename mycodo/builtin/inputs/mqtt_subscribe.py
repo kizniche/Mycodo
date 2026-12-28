@@ -34,7 +34,16 @@ MODULE: InputModule = {
             "max_length": 253,
             "help": "The MQTT broker's host name or IP address.",
         },
-        {"id": "port", "type": "integer", "label": "Port", "default": 1883, "min": 1, "max": 65535, "required": True},
+        {
+            "id": "port",
+            "type": "integer",
+            "label": "Port",
+            "default": 1883,
+            "min": 1,
+            "max": 65535,
+            "required": True,
+            "help": "1883 unless the broker was set up with another.",
+        },
         {
             "id": "values",
             "type": "group_list",
@@ -83,7 +92,14 @@ MODULE: InputModule = {
             "help": "After this long without a message on any of its topics the device says so, until the next "
             "one comes. 0 for never: a sensor that only publishes when something changes.",
         },
-        {"id": "username", "type": "text", "label": "Username", "section": "Login", "max_length": 254},
+        {
+            "id": "username",
+            "type": "text",
+            "label": "Username",
+            "section": "Login",
+            "max_length": 254,
+            "help": "Only for a broker that asks for one.",
+        },
         {"id": "password", "type": "secret", "label": "Password", "section": "Login"},
     ],
 }

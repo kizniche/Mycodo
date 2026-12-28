@@ -171,6 +171,9 @@ textarea { font: inherit; color: var(--text); background: var(--panel); border: 
 textarea.code, code, .readonly { font-family: var(--mono); font-size: .9rem; }
 details.advanced > summary { cursor: pointer; color: var(--muted); padding: 4px 0; }
 details.advanced[open] { display: grid; gap: var(--gap); }
+details.advanced .facts dd { font: inherit; }
+details.advanced > p { margin: 0; max-width: 80ch; }
+details.advanced + #channels, .bar + #modules { margin-top: var(--gap); }
 .log { font-family: var(--mono); font-size: .85rem; max-height: 320px; overflow: auto; display: grid; gap: 2px; }
 .log .line { white-space: pre-wrap; overflow-wrap: anywhere; }
 .log time, .log .level { color: var(--muted); }
@@ -200,9 +203,10 @@ details.group[open] > summary { border-bottom: 1px solid var(--line); }
 .bar form.search { display: flex; flex: 1; gap: 6px; min-width: 160px; }
 #arrangement, [data-sort-list="group"] { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap); align-content: start; }
 /* What uses a device, on its page: folded until it's asked for */
-details.used-by > summary { cursor: pointer; }
-details.used-by > summary h2 { display: inline; margin: 0; }
-details.used-by[open] > summary { margin-bottom: var(--gap); }
+details.used-by > summary, details.fold > summary { cursor: pointer; }
+details.used-by > summary h2, details.fold > summary h2 { display: inline; margin: 0; }
+details.used-by[open] > summary, details.fold[open] > summary { margin-bottom: var(--gap); }
+details.fold > p { margin: 0 0 var(--gap); max-width: 80ch; }
 form.order { margin-top: var(--gap); }
 label.rank { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
 /* Shown when the arrangement was changed elsewhere and this page wasn't drawn again */
@@ -281,6 +285,8 @@ table.actions-list td.actions form { display: inline; }
 form.moves { display: inline-flex; gap: 2px; margin-left: 6px; }
 form.moves button { min-width: var(--row); padding: 0 6px; }
 form.command { margin-top: var(--gap); }
+form.command + form.command { border-top: 1px solid var(--line); padding-top: var(--gap); }
+form.command p { margin: 0; }
 form.command fieldset { display: grid; gap: var(--gap); border: 0; margin: 0; padding: 0; }
 form.add-action { margin-top: var(--gap); }
 details.delete > summary { cursor: pointer; color: var(--muted); }

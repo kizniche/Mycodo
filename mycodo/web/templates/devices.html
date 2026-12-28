@@ -5,6 +5,7 @@
 {% if not daemon_running %}
 <p class="error" role="alert">{% if not kind %}{{ _("The daemon isn't running, so nothing is being measured or switched. On the computer Mycodo runs on: sudo mycodo-admin service start") }}{% elif kind.key == "output" %}{{ _("The daemon isn't running, so nothing can be switched. On the computer Mycodo runs on: sudo mycodo-admin service start") }}{% else %}{{ _("The daemon isn't running, so nothing is being measured. On the computer Mycodo runs on: sudo mycodo-admin service start") }}{% endif %}</p>
 {% endif %}
+{% if kind and not arranging %}<p class="muted">{% with about = kind.key %}{% include "partials/kind_about.html" %}{% endwith %}</p>{% endif %}
 <div class="bar">
   {% if arranging %}
   <a class="button" href="/{{ here }}">{{ _("Done") }}</a>

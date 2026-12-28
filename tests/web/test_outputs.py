@@ -54,6 +54,10 @@ def test_outputs_have_pages_of_their_own(client, daemon):
     assert "GPIO pin: on and off" in adding and "GPIO pin: PWM" in adding and "Gauge" not in adding
     assert "Search by name or maker" in adding
     assert "Nothing here yet." in client.get("/outputs").text
+    # With nothing added yet, the overview says what each kind is
+    empty = client.get("/devices").text
+    assert "An Input reads something" in empty and "An Output switches something" in empty
+    assert "A Function makes things happen by itself" in empty
     relay = add_output(client, "gpio_on_off", pin="GPIO17")
     page = client.get(f"/outputs/{relay.id}").text
     # No measuring for an Output: its channels are switched
@@ -62,8 +66,14 @@ def test_outputs_have_pages_of_their_own(client, daemon):
     # Each channel's own settings, beside the module's options
     assert f'action="/outputs/{relay.id}/channels/{relay.channels[0].id}/settings"' in page
     assert (
-        "whenever no Function is controlling this output" in page and "how long the system was off isn't known" in page
+        "each time Mycodo starts or the Output is activated" in page
+        and "Nothing can be switched in a power cut" in page
     )
+    # What each button does is said once they can be pressed
+    assert "What the buttons do" not in page
+    client.devices.update(relay.id, enabled=True)
+    assert "What the buttons do" in client.get(f"/outputs/{relay.id}").text
+    client.devices.update(relay.id, enabled=False)
     # An Input isn't an Output's page, and the other way round
     assert client.get(f"/inputs/{relay.id}").status_code == 404
     listed = client.get("/outputs").text
@@ -73,7 +83,12 @@ def test_outputs_have_pages_of_their_own(client, daemon):
 def test_a_channel_is_switched_from_its_page(client, daemon):
     relay, channel = running(client, daemon, pin="GPIO17")
     page = client.get(f"/outputs/{relay.id}").text
-    assert '<span class="tag inactive">Off</span>' in page and "by startup" in page
+    assert '<span class="tag inactive">Off</span>' in page and "as it started" in page
+    # One that was held off when Mycodo stopped starts so
+    daemon.channel_states[channel.id]["by"] = "startup (held by dev)"
+    assert "as it started (held by dev)" in client.get(f"/outputs/{relay.id}").text
+    # Deleting it says what its channels are left at
+    assert "Left as it is" in client.get(f"/outputs/{relay.id}/delete").text
     # Said by the script while the part waits for someone typing in it (hidden until then)
     assert '<p class="behind-note muted" role="status">' in page
     where = f"/outputs/{relay.id}/channels/{channel.id}"

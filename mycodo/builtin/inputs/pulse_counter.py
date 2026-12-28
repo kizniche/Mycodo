@@ -18,9 +18,29 @@ MODULE: InputModule = {
     "listens": True,
     "measurements": [
         {"channel": 0, "kind": "frequency", "unit": "hertz", "name": "Pulses per second"},
-        {"channel": 1, "kind": "revolutions", "unit": "rpm", "enabled": False},
-        {"channel": 2, "kind": "rate_volume", "unit": "liter_per_minute", "name": "Flow", "enabled": False},
-        {"channel": 3, "kind": "volume", "unit": "liter", "name": "Total", "enabled": False},
+        {
+            "channel": 1,
+            "kind": "revolutions",
+            "unit": "rpm",
+            "enabled": False,
+            "help": "For a fan: tick it, and set the pulses per revolution.",
+        },
+        {
+            "channel": 2,
+            "kind": "rate_volume",
+            "unit": "liter_per_minute",
+            "name": "Flow",
+            "enabled": False,
+            "help": "For a flow meter: tick it, and set the pulses per liter.",
+        },
+        {
+            "channel": 3,
+            "kind": "volume",
+            "unit": "liter",
+            "name": "Total",
+            "enabled": False,
+            "help": "All that has flowed while this was ticked, also over restarts.",
+        },
     ],
     "options": [
         {"id": "pin", "type": "gpio_pin", "label": "Pin", "required": True},

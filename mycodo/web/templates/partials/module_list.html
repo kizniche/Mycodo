@@ -6,6 +6,12 @@
     <h2>{{ module.name }}</h2>
     <p class="muted small">{{ declared.get("manufacturer", "") }}{% for interface in declared.get("interfaces", []) if interface != "none" %} <span class="tag">{{ interface|upper }}</span>{% endfor %}{% if module.source != "builtin" %} <span class="tag">{{ _("added by you") if module.source == "custom" else _("from a package") }}</span>{% endif %}</p>
     <p>{{ declared.get("description", "") }}</p>
+    {% if declared.get("guide") %}
+    <details class="advanced">
+      <summary>{{ _("What it's for and how to set it up") }}</summary>
+      {% for paragraph in declared.get("guide") %}<p>{{ paragraph }}</p>{% endfor %}
+    </details>
+    {% endif %}
     <button type="submit" class="primary" name="module" value="{{ module.id }}" aria-label="{{ _('Add %(name)s', name=module.name) }}">{{ _("Add") }}</button>
   </div>
   {% endfor %}

@@ -20,7 +20,7 @@
   {% if view.live %}
   <p class="muted small">
     {% if live.get("since") %}{{ _("Since") }} <time datetime="{{ live.get('since') }}">{{ live.get("since")|clock }}</time>{% endif -%}
-    {% if live.get("by") %}, {{ _("by %(who)s", who=live.get("by")) }}{% endif -%}
+    {% if live.get("by") == "startup" %}, {{ _("as it started") }}{% elif (live.get("by") or "").startswith("startup (") %}, {{ _("as it started") }} {{ live.get("by")[8:] }}{% elif live.get("by") %}, {{ _("by %(who)s", who=live.get("by")) }}{% endif -%}
     {% if live.get("overdue") %}. <b>{{ _("Switching it off failed: trying again") if live.get("state") == "off" else _("Should be off: trying again until it is") }}</b>{% elif live.get("until") %}. {{ _("Off at") }} <time datetime="{{ live.get('until') }}">{{ live.get("until")|clock }}</time>{% endif %}
   </p>
   {% endif %}

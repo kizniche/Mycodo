@@ -63,7 +63,7 @@ def test_functions_have_their_list_their_pages_and_a_place_in_the_menu(client, d
     assert own.status_code == 200 and "Functions</a> › Timer" in own.text
     # It runs when it has reason to, not every so many seconds: no period to set
     assert 'name="period"' not in own.text and 'name="option.every"' in own.text
-    assert "Measure now" not in own.text and ">Inactive<" in own.text
+    assert ">Measure now<" not in own.text and ">Inactive<" in own.text
     # On the overview with the other kinds, under its own heading
     add(client)
     overview = client.get("/devices").text
@@ -94,7 +94,7 @@ def test_one_that_waits_for_the_right_time_says_so_with_the_button_for_it(client
     daemon.states[timer.id] = RUNNING | {"waiting": "the clock isn't right yet", "waits_for_clock": True}
     own, listed = client.get(f"/functions/{timer.id}"), client.get("/functions")
     for page, back in ((own, f"/functions/{timer.id}"), (listed, "/functions")):
-        assert "Waiting for the right time" in page.text and ">The time is right</button>" in page.text
+        assert "Waiting until the clock is right" in page.text and ">The clock is right</button>" in page.text
         assert f'<input type="hidden" name="back" value="{back}">' in page.text
     assert "Its outputs are at their default state until it is." in own.text
     # Not said twice: the button is what there is to say
@@ -120,8 +120,8 @@ def test_one_that_waits_for_the_right_time_says_so_with_the_button_for_it(client
 
     # Saying so is running things: for a role that may. One that only looks gets no button.
     custom_role(client, database, "Looks", "view_settings", "edit_settings")
-    assert ">The time is right</button>" not in client.get(f"/functions/{timer.id}").text
-    assert "Waiting for the right time" in client.get("/functions").text
+    assert ">The clock is right</button>" not in client.get(f"/functions/{timer.id}").text
+    assert "Waiting until the clock is right" in client.get("/functions").text
     assert client.post("/clock/right", data={"csrf": client.csrf, "back": "/functions"}).status_code == 403
     assert len(daemon.asked_for) == 13
 
@@ -291,7 +291,8 @@ def test_actions_belong_to_the_device_whose_page_they_are_on(client, daemon):
 
     # An Input has Actions too, run with each measurement that's stored
     assert (
-        "Run in order, each after the one before it, with every measurement" in client.get(f"/inputs/{gauge.id}").text
+        "They run in order, each after the one before it, with every measurement"
+        in client.get(f"/inputs/{gauge.id}").text
     )
     told, where = add_action(client, gauge, "log", kind="inputs")
     assert told.parent_id == gauge.id and client.get(where).status_code == 200
@@ -401,7 +402,7 @@ MODULE = {
     "name": "Pump",
     "channels": [{"channel": 0, "type": "on_off"}],
     "commands": [
-        {"id": "prime", "label": "Prime"},
+        {"id": "prime", "label": "Prime", "help": "Fills the tube."},
         {
             "id": "dose",
             "label": "Give a dose",
@@ -433,13 +434,19 @@ def test_a_devices_commands_run_from_its_page(client, daemon, database, write_mo
     pump = client.devices.add("output", "pump", name="Dosing pump")
     here = f"/outputs/{pump.id}"
     page = client.get(here).text
-    # While it isn't active they're there and can't be pressed
-    card = page.split('id="commands"')[1].split("</section>")[0]
-    assert "They run while the Output is active." in card and card.count("<fieldset disabled>") == 2
+    # While it isn't active they're folded away below its settings, with what they do, and can't be pressed
+    card = page.split('<details class="card fold" id="commands">')[1].split("</details>")[0]
+    assert "Activate it to use them." in card and card.count("<fieldset disabled>") == 2
+    assert "Fills the tube." in card and page.index('id="settings"') < page.index('id="commands"')
     client.devices.update(pump.id, enabled=True)
     daemon.states[pump.id] = RUNNING
     card = client.get(here).text.split('id="commands"')[1].split("</section>")[0]
-    assert "<fieldset disabled>" not in card and ">Prime</button>" in card and ">Give a dose</button>" in card
+    assert (
+        "Fills the tube." in card
+        and "<fieldset disabled>" not in card
+        and ">Prime</button>" in card
+        and ">Give a dose</button>" in card
+    )
     # A command's fields, and what's asked before it runs
     assert 'name="option.volume"' in card and 'name="option.slowly"' in card
     assert '<input type="checkbox" name="sure" value="1" required> The tube is in the tank' in card
@@ -580,3 +587,53 @@ def test_saving_what_chooses_a_device_to_run_needs_the_permission_to_run_devices
     custom_role(client, database, "Blind", "edit_controllers")
     for address in (stop_at, stop_at + "/state", f"/functions/{function.id}/actions"):
         assert client.get(address).status_code == 403
+
+
+def test_what_a_function_is_and_does_is_said_before_its_settings(client, daemon):
+    """Someone who adds one to find out what it is finds out: on the page it's added from, and on its own."""
+    assert "A Function makes things happen by itself" in client.get("/functions").text
+    adding = client.get("/functions/add").text
+    assert "A Function makes things happen by itself" in adding and "By itself this switches nothing." in adding
+    run = add_function(client, "run_program")
+    here = f"/functions/{run.id}"
+    page = client.get(here).text
+    about = page.split('<details class="card fold" id="about" open>')[1].split("</details>")[0]
+    assert "A program is a list of steps that you make under Methods" in about and "To set it up:" in about
+    assert page.index('id="about"') < page.index('id="state"') < page.index('id="settings"')
+    # What there's nothing to say of yet isn't there: its values, before it ever ran
+    assert "no value yet" not in page and "It does nothing until it's activated." in page
+    # What it records and what its period is, in its own words
+    assert "The day of the whole program, from 1." in page and "How often it records the day" in page
+    # What each Action does, before one is added. How a list runs isn't asked while there's none.
+    assert "What each Action does" in page and "while they still run" not in page
+    # With no program to pick, the way to make one
+    assert 'href="/methods/add?type=program">Make one first</a>' in page and "Choose a program" in page
+    timer = add_function(client, "timer")
+    daemon.states[timer.id] = RUNNING
+    client.devices.update(timer.id, options={"every": 600}, enabled=True)
+    active = client.get(f"/functions/{timer.id}").text
+    assert '<details class="card fold" id="about">' in active and "It does nothing until" not in active
+
+
+def test_a_device_is_saved_and_activated_with_one_button(client, daemon, database):
+    timer = add_function(client, "timer")
+    here = f"/functions/{timer.id}"
+    assert 'name="activate"' in client.get(here).text
+    typed = {"name": "Pump", "every": "", "first": "after", "missed": "once", "activate": "1"}
+    # What's needed isn't there: what was typed is kept, and it isn't activated
+    short = client.post(here, data=action_form(client, **typed))
+    assert short.status_code == 400 and "Saved, and not activated: set what" in short.text
+    assert "Needed before the device can be activated" in short.text
+    assert client.devices.get(timer.id).name == "Pump" and not client.devices.get(timer.id).enabled
+    done = client.post(here, data=action_form(client, **(typed | {"every": "600"})))
+    assert done.status_code == 303 and done.headers["location"] == f"{here}?saved=active"
+    assert client.devices.get(timer.id).enabled and daemon.reloaded[-1] == timer.id
+    active = client.get(done.headers["location"]).text
+    assert "Saved and activated." in active and 'name="activate"' not in active
+    # Not by a role that may set devices up and not run them, whatever its browser sends
+    client.devices.update(timer.id, enabled=False)
+    custom_role(client, database, "Sets", "view_settings", "edit_settings")
+    assert 'name="activate"' not in client.get(here).text
+    assert client.post(here, data=action_form(client, **(typed | {"every": "60"}))).status_code == 403
+    kept = client.devices.get(timer.id)
+    assert kept.options["every"] == 600 and not kept.enabled

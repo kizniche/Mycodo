@@ -4,17 +4,18 @@
 {% block content %}
 <section class="card">
   <h2>{{ _("Daemon") }}</h2>
+  <p class="muted small">{{ _("The part of Mycodo that runs all the time: it measures, switches and runs Functions, also while no page is open.") }}</p>
   {% if daemon is none %}
   <p class="error" role="alert">{{ _("The daemon isn't running, so nothing is being measured. On the computer Mycodo runs on: sudo mycodo-admin service start") }}</p>
   {% else %}
   <dl class="facts">
     <dt>{{ _("Running since") }}</dt><dd><time datetime="{{ daemon.started_at }}">{{ daemon.started_at }}</time></dd>
     <dt>{{ _("Devices") }}</dt>
-    <dd>{% for state, count in daemon.devices.items() %}<span class="tag {{ state }}">{{ count }} {{ state }}</span> {% else %}{{ _("None active") }}{% endfor %}</dd>
+    <dd>{% set labels = {"starting": _("starting"), "running": _("running"), "error": _("in error"), "stopped": _("stopped"), "inactive": _("inactive")} %}{% for state, count in daemon.devices.items() %}<span class="tag {{ state }}">{{ count }} {{ labels.get(state, state) }}</span> {% else %}{{ _("None active") }}{% endfor %}</dd>
     <dt>{{ _("Measurements") }}</dt>
     <dd>{% if daemon.measurements.store_reachable %}{{ _("Stored as they come") }}{% else %}<span class="tag error">{{ _("InfluxDB can't be written to") }}</span>{% endif %}
       · {{ ngettext("%(num)d waiting to be written", "%(num)d waiting to be written", daemon.measurements.waiting) }}</dd>
-    <dt>{{ _("Keeping up") }}</dt><dd>{{ _("Timers run %(delay)s s late", delay="%.3f"|format(daemon.loop_delay)) }}</dd>
+    <dt>{{ _("Keeping up") }}</dt><dd>{{ _("%(delay)s s behind. Close to 0 is good; more means that this computer is too busy.", delay="%.3f"|format(daemon.loop_delay)) }}</dd>
   </dl>
   {% endif %}
 </section>

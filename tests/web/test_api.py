@@ -727,7 +727,7 @@ def test_commands_and_the_clock_through_the_api(api, daemon):
     function = api.post("/devices", json={"kind": "function", "module": "run_actions"}).json()
     gauge = api.post("/devices", json={"module": "gauge"}).json()
     assert api.get(f"/devices/{function['id']}/commands").json() == [
-        {"id": "run_now", "label": "Run", "confirm": "", "fields": []}
+        {"id": "run_now", "label": "Run", "help": "Runs its Actions now, in their order.", "confirm": "", "fields": []}
     ]
     # Every Input has the first, and what can follow a method the other
     measure, over = api.get(f"/devices/{gauge['id']}/commands").json()

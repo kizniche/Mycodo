@@ -2,6 +2,7 @@
 {% block title %}{{ _("Add") }} · {{ _(kind.plural) }} · Mycodo{% endblock %}
 {% block heading %}<a href="/{{ kind.path }}">{{ _(kind.plural) }}</a> › {{ _("Add") }}{% endblock %}
 {% block content %}
+<p class="muted">{% with about = kind.key %}{% include "partials/kind_about.html" %}{% endwith %} {{ _("Choose what kind it is: it's added inactive, and you set it up on its own page.") }}</p>
 <form class="bar" method="get" action="/{{ kind.path }}/add" role="search">
   <input type="search" name="q" value="{{ q }}" placeholder="{{ _('Search by name, maker or what it measures') if kind.key == 'input' else _('Search by name or maker') }}" aria-label="{{ _('Search') }}" autofocus hx-get="/{{ kind.path }}/add" hx-trigger="input changed delay:300ms" hx-target="#modules" hx-swap="innerHTML">
   {# Without a script the page is loaded anew for a search: the group that was chosen by its address stays #}

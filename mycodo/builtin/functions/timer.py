@@ -20,11 +20,23 @@ MODULE: FunctionModule = {
     "manufacturer": "Mycodo",
     "description": "Runs its Actions every so often: every 10 minutes, every 3 days. If wanted, only between two "
     "times of day.",
+    "guide": [
+        "Say how often, add the Actions it's to run, activate each of them, and activate the timer. A pump that "
+        "runs for 5 minutes every 2 hours is Every 7200 seconds, with an Output Action that's on for 300 seconds.",
+    ],
     "period": None,
     "actions": True,
     "clock": "wait_for_clock",
     "options": [
-        {"id": "every", "type": "duration", "label": "Every", "min": 1, "max": 31622400, "required": True},
+        {
+            "id": "every",
+            "type": "duration",
+            "label": "Every",
+            "min": 1,
+            "max": 31622400,
+            "required": True,
+            "help": "From the beginning of one run to the beginning of the next: 600 is 10 minutes, 86400 a day.",
+        },
         {
             "id": "first",
             "type": "select",
@@ -45,7 +57,13 @@ MODULE: FunctionModule = {
             ],
             "default": "once",
         },
-        {"id": "between", "type": "boolean", "label": "Only between two times of day", "default": False},
+        {
+            "id": "between",
+            "type": "boolean",
+            "label": "Only between two times of day",
+            "default": False,
+            "help": "A run that comes due outside of them is left out.",
+        },
         {
             "id": "from_time",
             "type": "time_of_day",
