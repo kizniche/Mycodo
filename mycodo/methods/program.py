@@ -55,7 +55,8 @@ def nominal(step: Step) -> float:
 
 def round_length(program: Program) -> float:
     """How long one round lasts as the program has it, in seconds."""
-    return math.fsum(nominal(step) for step in program.steps)
+    # Added up one by one, as time_at() and where() add them, so the three agree to the last digit
+    return sum(nominal(step) for step in program.steps)
 
 
 def whole_days(step: Step) -> int:
@@ -233,6 +234,10 @@ class _Days:
 
     def _change(self, day: datetime.date) -> datetime.datetime:
         return by_itself.moment(self.zone, day, self.begins)
+
+    # A date that a zone leaves out whole (Samoa, 30 December 2011) still has its change here, at the
+    # moment the day after begins, so two changes fall on one moment. Counting by dates then counts one
+    # more than counting by moments. Left as it is: once, in one zone, and a day's difference.
 
     def last(self, at: datetime.datetime) -> datetime.datetime:
         """The last change of day that isn't after a moment."""
@@ -417,16 +422,22 @@ def place(
     comes back walked forward, with the steps it passed, and is to be written down when it differs.
 
     A program that was changed is handled here: the record's step is found by its ID and stays, also
-    under another number. When it isn't there any more, the step that's now at its number begins, or
-    the program is over when there's none.
+    under another number. When it was taken out, the step that's now at its number begins, or the
+    program is over when there's none. Those two happen at the moment that's asked, so the record is
+    to be written down then: asked again later without that, they'd happen again, later. Another
+    program picked in this one's stead isn't a changed one: ``carried()`` makes its record.
+
+    A program that waits for "next step" or is frozen stands, whatever it would end by: one that runs
+    until a date is over when it goes on after that date, not while it stands.
 
     At the moment a step ends it's in the next, or with ``before`` still in that one, at its end, and a
     program that begins or is over at that moment hasn't or isn't yet.
 
     Whole rounds of steps of exact time are passed by dividing, and the last of them step by step, so
     a round of a minute after a year off is walked quickly and its steps are still listed.
-    ``whole_rounds`` off walks every step, for a drawing, and ``most`` is through how many steps at most:
-    what's left is walked the next time it's asked.
+    ``whole_rounds`` off walks every step, for a drawing, and ``most`` is through how many steps at most.
+    A place that isn't at the moment after that many says so (``behind``), and gives no value: its
+    record is to be written down and walked on.
     """
     if at.tzinfo is None:
         raise ValueError("A time needs its zone")
@@ -445,7 +456,11 @@ def place(
     ends: datetime.datetime | None = None
     if record.entered is None or record.counting_since is None:
         record = _entered(record, steps[0], 0, 0, record.began)
-    for _ in range(most):
+    behind = False
+    for walked in range(most + 1):
+        if walked == most:
+            behind = True
+            break
         ends = None
         if record.finished is not None:
             break
@@ -480,7 +495,11 @@ def place(
                 moved = ends + datetime.timedelta(seconds=skipped * round_length(program))
                 record = _entered(record, steps[0], 0, record.round + skipped, moved)
 
-    return _stands(program, record, tuple(passed), now, days)
+    found = _stands(program, record, tuple(passed), now, days)
+    if behind:
+        why = "It was off for so long that it's still being brought up to now"
+        return dataclasses.replace(found, what=Is.NO_VALUE, why=why, ends=None, steady_until=None, behind=True)
+    return found
 
 
 def _stands(program: Program, record: Record, passed: tuple[Passed, ...], now: datetime.datetime, days: _Days) -> Place:
@@ -505,10 +524,15 @@ def _stands(program: Program, record: Record, passed: tuple[Passed, ...], now: d
         day = day_in(step, step_time)
     time = time_at(program, index, record.round, step_time)
     over = limit(program)
-    if record.finished is not None and over is not None:
-        # It's at its end, to the last part of a second: what reads by it says finished too
-        time = over
+    if over is not None:
+        # Finished, it's at its end to the last part of a second: what reads by it says finished too.
+        # And never past it before that: it can wait at the end of its last step.
+        time = over if record.finished is not None else min(time, over)
     running = record.finished is None and not record.waiting and record.frozen_since is None
+    ends = _ends(program, step, index, record, days)[0] if running else None
+    steady = ends
+    if ends is not None and step.counted is Counted.DAYS:
+        steady = min(ends, days.after(until, 1))
     return Place(
         record,
         passed,
@@ -516,8 +540,9 @@ def _stands(program: Program, record: Record, passed: tuple[Passed, ...], now: d
         index=index,
         step_time=step_time,
         day=day,
-        ends=_ends(program, step, index, record, days)[0] if running else None,
+        ends=ends,
         time=time,
+        steady_until=steady,
         frozen=record.frozen_since is not None,
         waiting=record.waiting,
     )
@@ -585,6 +610,51 @@ def previous_step(
     index = max(found.index - 1, 0)
     back = _entered(found.record, program.steps[index], index, found.record.round, at.astimezone(UTC))
     return _then(found.passed, program, back, at, day_begins)
+
+
+def carried(
+    program: Program, record: Record, to: Program, at: datetime.datetime, day_begins: datetime.time | None = None
+) -> Record:
+    """The record of a place for another program picked in the first one's stead.
+
+    The place is kept by the step's number and the time in it: day 6 of the third step is day 6 of
+    the other program's third step, whatever that step's ID is. When it was entered stays too. In a
+    step that's shorter than the time in it, the step is over at that moment, as for one made shorter.
+    One that waited at its step's end doesn't wait any more: the other program's step says whether it does.
+
+    Raises MethodError, in words, for a program that has no step of that number. A program that hasn't
+    started or is over stays so: "start over" is the command for those.
+    """
+    found = place(program, record, at, day_begins)
+    old = found.record
+    if found.what in (Is.NOT_STARTED, Is.FINISHED) or old.entered is None:
+        return old
+    if old.number >= len(to.steps):
+        has = f"only {len(to.steps)}" if to.steps else "none"
+        raise MethodError(f"It's in step {old.number + 1}, and that program has {has}")
+    step = to.steps[old.number]
+    if found.what is Is.NO_VALUE:
+        # Where it is can't be said by the program it had: the step of its number, as it was written down
+        return dataclasses.replace(old, step=step.id)
+    assert old.counting_since is not None and old.began is not None
+    now = at.astimezone(UTC)
+    # Up to when its time counted: where it stands, or now
+    until = old.counting_since if old.waiting else old.frozen_since or max(now, old.counting_since)
+    in_days = step.counted is Counted.DAYS
+    days = 0
+    if in_days:
+        days = int(found.step_time // DAY)
+        if program.steps[found.index].counted is Counted.DAYS:
+            zone = _Days(at.tzinfo or UTC, day_begins or old.began.astimezone(at.tzinfo).time())
+            days = _days_had(old, until, zone)
+    return dataclasses.replace(
+        old,
+        step=step.id,
+        counted=0.0 if in_days else found.step_time,
+        days=days,
+        counting_since=old.frozen_since or max(now, old.counting_since),
+        waiting=False,
+    )
 
 
 def settled(program: Program, record: Record, at: datetime.datetime, day_begins: datetime.time | None = None) -> Record:

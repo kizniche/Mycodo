@@ -12,6 +12,7 @@ answer goes out.
 
 from mycodo.methods.program import (
     begin,
+    carried,
     freeze,
     next_step,
     place,
@@ -91,6 +92,7 @@ __all__ = [
     "Value",
     "band",
     "begin",
+    "carried",
     "check",
     "check_laid",
     "curve",

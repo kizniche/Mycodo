@@ -35,6 +35,7 @@ from mycodo.methods import (
     TooMuchToDraw,
     band,
     begin,
+    carried,
     check,
     check_laid,
     curve,
@@ -977,3 +978,189 @@ def test_a_band_of_a_line_of_on_and_off_and_of_nothing():
     assert band(lights, at("2026-06-02 00:00"), at("2026-06-01 00:00")) == []
     with pytest.raises(ValueError, match="at least one stretch"):
         band(lights, at("2026-06-01 00:00"), at("2026-06-02 00:00"), stretches=0)
+
+
+def copy_of(program: Program, **lengths: float) -> Program:
+    """Another program with the same steps under new IDs, and other lengths for the steps that are named."""
+    steps = tuple(
+        dataclasses.replace(step, id=f"copy-{step.id}", length=lengths.get(step.id, step.length))
+        for step in program.steps
+    )
+    return dataclasses.replace(program, id=f"copy-{program.id}", steps=steps)
+
+
+def test_another_program_keeps_the_place_by_the_steps_number_and_the_time_in_it():
+    at_754 = after(START, 754.25)
+    record = stands(EIGHT, begin(START), at_754).record
+    other = copy_of(EIGHT)
+    kept = carried(EIGHT, record, other, at_754)
+    found = stands(other, kept, at_754)
+    assert (found.index, found.record.step, found.step_time) == (1, "copy-b", 154.25)
+    assert found.record.entered == after(START, 600)
+    assert found.ends == after(START, 900)
+
+    # Without that it would be a step taken out, which begins again
+    assert stands(other, record, at_754).step_time == 0.0
+
+    # In a step that's shorter than the time in it, the step is over then
+    found = stands(copy_of(EIGHT, b=100), carried(EIGHT, record, copy_of(EIGHT, b=100), at_754), at_754)
+    assert (found.index, found.step_time, found.record.entered) == (2, 0.0, at_754)
+
+    one_step = Program(id="one", steps=(Step("only", length=600, value=1.0),))
+    with pytest.raises(MethodError, match="It's in step 2, and that program has only 1"):
+        carried(EIGHT, record, one_step, at_754)
+    with pytest.raises(MethodError, match="that program has none"):
+        carried(EIGHT, record, Program(id="none"), at_754)
+
+
+def test_another_program_keeps_the_day_frozen_and_waiting_or_not():
+    now = at("2026-06-03 10:00")
+    record = stands(GROW, begin(ENTERED), now, SIX).record
+    longer = copy_of(GROW, veg=10)
+    found = stands(longer, carried(GROW, record, longer, now, SIX), now, SIX)
+    assert (found.index, found.day, found.step_time) == (0, 3, 52 * HOUR)
+    assert found.ends == at("2026-06-11 06:00")
+
+    # From a step of hours to a step of days: the whole days it has had
+    hours = Program(id="hours", steps=(Step("h", length=72 * HOUR, value=1.0), Step("end", length=60, value=2.0)))
+    record = stands(hours, begin(ENTERED), after(ENTERED, hours=30), SIX).record
+    found = stands(GROW, carried(hours, record, GROW, after(ENTERED, hours=30), SIX), after(ENTERED, hours=30), SIX)
+    assert (found.index, found.day) == (0, 2)
+    # And from days to hours: the step's time
+    record = stands(GROW, begin(ENTERED), now, SIX).record
+    found = stands(hours, carried(GROW, record, hours, now, SIX), now, SIX)
+    assert (found.index, found.step_time, found.ends) == (0, 52 * HOUR, after(now, hours=20))
+
+    frozen = freeze(EIGHT, begin(START), after(START, 100)).record
+    other = copy_of(EIGHT)
+    found = stands(other, carried(EIGHT, frozen, other, after(START, 500)), after(START, 500))
+    assert (found.frozen, found.step_time) == (True, 100.0)
+
+    # One that waited at its step's end goes on where the other program's step is longer
+    waiting = stands(WAITS, begin(START), after(START, 5000)).record
+    other = dataclasses.replace(
+        copy_of(WAITS, heat=900),
+        steps=tuple(dataclasses.replace(step, ends=Ends.TIME) for step in copy_of(WAITS, heat=900).steps),
+    )
+    found = stands(other, carried(WAITS, waiting, other, after(START, 5000)), after(START, 5000))
+    assert (found.waiting, found.step_time, found.ends) == (False, 600.0, after(START, 5300))
+
+    # Not started or over, it stays so
+    assert carried(EIGHT, Record(), other, START) == Record()
+    over = stands(EIGHT, begin(START), after(START, 1600)).record
+    assert carried(EIGHT, over, copy_of(EIGHT), after(START, 1700)) == over
+
+
+def test_without_a_place_or_a_run_a_program_goes_by_the_time_since_the_start():
+    # The light that rises over the first days, times a day's curve, on a Function that counts from its start
+    scaled = dataclasses.replace(STEADY, laid=(Laid(How.TIMES, "dim"),))
+
+    def now(seconds: float) -> Answer:
+        return value(scaled, after(START, seconds), START, methods={"dim": DIM})
+
+    assert now(100).value == 20.0
+    assert now(700).value == 10.0
+    assert now(700).next_change == after(START, 900)
+    assert now(-1).what is Is.NOT_STARTED
+
+    alone = value(EIGHT, after(START, 137.5), START)
+    assert alone.value == pytest.approx(22.291666666666668)
+    assert alone.stands is not None and alone.stands.ends == after(START, 600)
+    assert value(EIGHT, after(START, 1500), START).what is Is.FINISHED
+
+    with pytest.raises(ValueError, match="not by both"):
+        found = stands(EIGHT, begin(START), START)
+        value(EIGHT, START, place=found, by=found)
+
+
+def test_a_reader_says_when_its_own_step_ends():
+    other_steps = Program(id="other", steps=(Step("r1", length=250, value=1.0), Step("r2", length=1000, value=2.0)))
+
+    def by_run(seconds: float, record: Record | None = None) -> Answer:
+        when = after(START, seconds)
+        return value(other_steps, when, by=place(EIGHT, record or begin(START), when))
+
+    # Its step ends inside the run's: then
+    first = by_run(100)
+    assert first.next_change == after(START, 250)
+    assert first.stands is not None and first.stands.ends == after(START, 250)
+    # Its step ends after the run's, where the run could wait: it's asked again when the run's step ends
+    second = by_run(300)
+    assert second.next_change == after(START, 600)
+    assert second.stands is not None and second.stands.ends is None
+
+    # While the run stands, it stands, and says so
+    frozen = by_run(400, freeze(EIGHT, begin(START), after(START, 300)).record)
+    assert frozen.next_change is None
+    assert frozen.stands is not None and frozen.stands.frozen
+    waiting = value(READER, after(START, 5000), by=place(WAITS, begin(START), after(START, 5000)))
+    assert waiting.next_change is None
+    assert waiting.stands is not None and waiting.stands.waiting
+
+    # In a step of days the run's time can jump where the day changes: no further than that
+    hours = Program(
+        id="hours", steps=(Step("h1", length=30 * HOUR, value=1.0), Step("h2", length=72 * HOUR, value=2.0))
+    )
+    now = at("2026-06-02 10:00")
+    run = place(GROW, begin(ENTERED), now, SIX)
+    assert (run.time, run.steady_until) == (28 * HOUR, at("2026-06-03 06:00"))
+    assert value(hours, now, by=run).next_change == at("2026-06-02 12:00")
+    later = at("2026-06-02 13:00")
+    assert value(hours, later, by=place(GROW, begin(ENTERED), later, SIX)).next_change == at("2026-06-03 06:00")
+
+
+def test_a_place_that_isnt_walked_up_to_the_moment_says_so():
+    hour = after(START, 3600)
+    found = place(PULSE, begin(START), hour, whole_rounds=False, most=10)
+    assert found.behind
+    assert len(found.passed) == 10
+    assert found.what is Is.NO_VALUE
+    answer = value(PULSE, hour, place=found)
+    assert (answer.what, answer.why) == (Is.NO_VALUE, "It was off for so long that it's still being brought up to now")
+    assert "still being brought up to now" in value(READER, hour, by=found).why
+    # Walked on from its record, it gets there
+    assert place(PULSE, found.record, hour).record == place(PULSE, begin(START), hour).record
+    assert not place(PULSE, found.record, hour).behind
+
+
+def test_a_freeze_across_the_change_of_day_makes_the_step_a_day_longer():
+    # Frozen at 05:00 and resumed at 07:00, with days that change at 06:00: that change doesn't count
+    frozen = freeze(GROW, begin(ENTERED), at("2026-06-02 05:00"), SIX)
+    assert (frozen.day, frozen.step_time) == (1, 23 * HOUR)
+    going = resume(GROW, frozen.record, at("2026-06-02 07:00"), SIX)
+    # Still day 1, an hour into it, and the answer says when the step ends now
+    assert (going.day, going.step_time) == (1, 1 * HOUR)
+    assert going.ends == at("2026-06-05 06:00")
+
+
+def test_while_it_waits_a_date_it_runs_until_doesnt_end_it():
+    until = dataclasses.replace(WAITS, repeat=Repeat.UNTIL, until=after(START, 700))
+    waiting = stands(until, begin(START), after(START, 5000))
+    assert (waiting.what, waiting.waiting) == (Is.VALUE, True)
+    # It's over when it goes on
+    assert next_step(until, waiting.record, after(START, 5000)).what is Is.FINISHED
+
+
+def test_lengths_that_arent_whole_seconds_add_up_the_same_for_a_place_and_a_reader():
+    tenths = Program(
+        id="tenths",
+        steps=(
+            Step("x", length=0.1, value=1.0),
+            Step("y", length=0.2, value=2.0),
+            Step("z", length=0.7, value=3.0, ends=Ends.USER),
+        ),
+        repeat=Repeat.TIMES,
+        times=3,
+    )
+    record = begin(START)
+    for round in range(3):
+        waiting = stands(tenths, record, after(START, 10 * (round + 1)))
+        assert (waiting.index, waiting.waiting, waiting.record.round) == (2, True, round)
+        # At the end of its last step it isn't past its end, and what reads by it isn't over before it is
+        reads = value(tenths, after(START, 10 * (round + 1)), by=waiting)
+        assert reads.what is Is.VALUE
+        assert reads.stands is not None and (reads.stands.number, reads.stands.round) == (3, round + 1)
+        record = next_step(tenths, waiting.record, after(START, 10 * (round + 1))).record
+    over = stands(tenths, record, after(START, 40))
+    assert over.what is Is.FINISHED
+    assert value(tenths, after(START, 40), by=over).what is Is.FINISHED

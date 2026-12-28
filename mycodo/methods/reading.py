@@ -17,7 +17,8 @@ A program needs to know where it stands. It's given its own place (``place()`` i
 from its record), or the place of a run it's read by. A reading has a place for the one program it's
 of. Every other program in it, one laid over another or one read by a run, has other steps, so it
 can't be given that place: it goes by the time of the program that has the place, as the lengths of
-steps passed and the time in the one it's in.
+steps passed and the time in the one it's in. Where no program has a place (a schedule with a program
+laid over it, on a Function that counts from its own start), that time is the time since the start.
 """
 
 import bisect
@@ -80,13 +81,16 @@ def value(
     step, and those they hold, by their IDs.
 
     A program is given ``place``, its own place at that moment, or ``by``, the place of the run it's
-    read by. Without either it hasn't started.
+    read by, and not both. Without either it goes by the time since ``start``, and without that it
+    hasn't started.
 
     A method that can't be used gives no value, with what's wrong with it: one from a database that was
     restored doesn't raise in a Function's run.
     """
     if at.tzinfo is None:
         raise ValueError("A time needs its zone")
+    if place is not None and by is not None:
+        raise ValueError("A reading goes by its own place or by a run's, not by both")
     return _Reading(at, start, before, methods or {}, method.id, place, by).of(method.id, method)
 
 
@@ -119,6 +123,7 @@ class _Reading:
         # Why the program that has the place can't say where it is, if it can't
         self.lost = ""
         leads = by or place
+        self.leads = leads
         if leads is not None:
             if leads.what is Is.NO_VALUE:
                 self.lost = leads.why or "it can't be used as it is"
@@ -127,6 +132,9 @@ class _Reading:
                 self.entered = leads.record.entered
                 self.time_before = before or leads.waiting
             start = start or leads.record.began
+        elif start is not None and at >= start:
+            # No program has a place: by the clock, since the start of what reads
+            self.time = (at - start).total_seconds()
         self.start = start
         # What a method gave, by its ID, whether its last value was to go on, and the start it went by
         self.given: dict[tuple[str, bool, datetime.datetime | None], Answer] = {}
@@ -207,6 +215,8 @@ class _Reading:
         if not steps:
             return Answer(Is.NO_VALUE, why="It has no steps yet")
         ends: datetime.datetime | None = None
+        # When to ask again, where that's sooner than its step's end or that end isn't known
+        change: datetime.datetime | None = None
         finishes: datetime.datetime | None = None
         frozen = waiting = False
         if id == self.top and self.place is not None:
@@ -225,14 +235,38 @@ class _Reading:
             if self.time is None:
                 alone = id == self.top and self.by is None
                 return Answer(Is.NOT_STARTED, why="It hasn't started" if alone else "What it reads by hasn't started")
-            # By the time of the program that has the place
+            # By the time of the program that has the place, or by the clock since the start
             spot = programs.where(program, self.time, before=self.time_before)
             index, time, round, finished = spot.index, spot.time, spot.round, spot.finished
-            entered = self.entered
+            now = self.at.astimezone(UTC)
+            # How much of that time is left of its step, or of the program if that's less
+            left = programs.nominal(steps[index]) - time
+            over = programs.limit(program)
+            if over is not None:
+                left = min(left, over - self.time)
+            its_end = now + datetime.timedelta(seconds=left) if left > 0 and not finished else None
+            leads = self.leads
+            if leads is None:
+                entered = now - datetime.timedelta(seconds=time)
+                ends = its_end
+            else:
+                entered = self.entered
+                frozen, waiting = leads.frozen, leads.waiting
+                # Its own steps end with no change to the run's record, so it says when itself. Up to
+                # where the run's time goes by the clock that's known; past it, it's asked again there.
+                if its_end is not None and leads.steady_until is not None:
+                    if its_end <= leads.steady_until:
+                        ends = its_end
+                    else:
+                        change = leads.steady_until
             if program.repeat is Repeat.UNTIL:
                 assert program.until is not None
                 finishes = program.until
                 finished = finished or self.at >= program.until
+                if not finished:
+                    change = min(change or finishes, finishes)
+            if finished:
+                ends = change = None
             day = programs.day_in(steps[index], time)
         step = steps[index]
         run_day, run_days = programs.run_day(program, index, day)
@@ -268,7 +302,7 @@ class _Reading:
             answer = Answer(Is.VALUE, along, moving=step.value != to and not stands_still)
         else:
             answer = by_itself.plain(step.value)
-        changes = [each for each in (answer.next_change, ends) if each]
+        changes = [each for each in (answer.next_change, ends, change) if each]
         return dataclasses.replace(
             answer,
             next_change=min(changes) if changes else None,
@@ -598,7 +632,7 @@ class _Looked:
         at_end = programs.place(
             program, record, self.end.astimezone(self.zone), self.day_begins, whole_rounds=False, most=self.most + 1
         )
-        if len(at_end.passed) > self.most:
+        if at_end.behind or len(at_end.passed) > self.most:
             raise TooMuchToDraw("That's too long a stretch to draw point by point")
         edges = [record.began, at_end.record.finished, *(each.left for each in at_end.passed)]
         if at_end.waiting:
@@ -696,7 +730,9 @@ def curve(
     A program is drawn from ``record``, the record of its place, with ``day_begins`` as ``place()``
     takes it: as it goes on from there if nobody touches it, so one that's frozen stays where it is.
     For one that isn't running yet, ``begin()`` makes the record of a start. Its points are where its
-    steps begin too, and in a step that follows a schedule that schedule's.
+    steps begin too, and in a step that follows a schedule that schedule's. What's behind the record
+    isn't drawn: asked for a moment before it entered its step, it's in that step all the same. A whole
+    program is drawn from ``begin()`` at its start.
 
     A program without a place of its own (one laid over what's drawn) is drawn by points spread
     evenly, since where its steps begin isn't known from here. A method read by a run isn't drawn

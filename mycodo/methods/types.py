@@ -334,6 +334,7 @@ class Record:
     # When it was over
     finished: datetime.datetime | None = None
     # Which Actions ran: the step's ID, the round, and which list. The run's; nothing here reads it.
+    # The run keeps those of the round it's in, or a program that repeats would make it longer at each save.
     ran: tuple[tuple[str, int, str], ...] = ()
     # The step's part, read with defaults: steps that wait for the process put more into it
     more: Mapping[str, Any] = field(default_factory=dict)
@@ -462,8 +463,14 @@ class Place:
     # The program's own time, in seconds: the lengths of the steps it has passed, as the program has
     # them, and the time in this one. What reads by it goes by this.
     time: float = 0.0
+    # Until when that time goes on by the clock: the step's end, or in a step of days the next change of
+    # day, where it can jump. None while it stands.
+    steady_until: datetime.datetime | None = None
     frozen: bool = False
     waiting: bool = False
+    # It was walked through as many steps as it was to be at most, and isn't at the moment yet: the
+    # record is to be written down and walked on
+    behind: bool = False
 
 
 @dataclass(frozen=True, slots=True)
