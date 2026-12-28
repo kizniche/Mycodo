@@ -6,6 +6,7 @@ a request can have one, by mistake or on purpose.
 """
 
 import json
+import math
 from collections.abc import Mapping
 from typing import Any
 
@@ -39,6 +40,31 @@ def all_sound(data: Any) -> bool:
         elif isinstance(value, list | tuple):
             waiting += value
     return True
+
+
+def tidy(value: float) -> str:
+    """A number as it's read: four digits of it, and no zeros at the end."""
+    if not value or not math.isfinite(value):
+        return "0" if not value else str(value)
+    digits = max(0, 3 - math.floor(math.log10(abs(value))))
+    text = f"{value:.{digits}f}"
+    return text.rstrip("0").rstrip(".") if "." in text else text
+
+
+def lasts(seconds: float) -> str:
+    """A length of time in words: "91 days", "1 h 30 min"."""
+    if not seconds < 1e12:
+        return "more than 30,000 years"
+    parts = []
+    left = seconds
+    for size, one, many in ((86400.0, "day", "days"), (3600.0, "h", "h"), (60.0, "min", "min")):
+        count = int(left // size)
+        if count:
+            parts.append(f"{count} {one if count == 1 else many}")
+            left -= count * size
+    if left > 1e-9 or not parts:
+        parts.append(f"{tidy(left)} s")
+    return " ".join(parts[:3])
 
 
 def json_bytes(content: Any) -> bytes:

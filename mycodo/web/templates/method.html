@@ -89,7 +89,8 @@
       {% endfor %}
       <span class="help">{{ _("A value beyond them can't be typed, and what scales or shifts it can't take it past them.") }}</span>
     </details>
-    {% if take_rows %}<label class="check notice"><input type="checkbox" name="take_rows" value="1"> {{ _("Take away its steps, and save these settings") if steps else _("Take away its points, and save these settings") }}</label>{% endif %}
+    {% if take_rows %}<label class="check notice"><input type="checkbox" name="take_rows" value="1"{% if rows_taken %} checked{% endif %}> {{ _("Take away its steps, and save these settings") if steps else _("Take away its points, and save these settings") }}</label>{% endif %}
+    {% if settings_move %}{% set moved, seen = settings_move, settings_seen %}{% include "partials/method_moved.html" %}{% endif %}
     {% if may_edit %}<div class="bar"><button type="submit" class="primary">{{ _("Save the settings") }}</button></div>{% endif %}
   </fieldset>
 </form>
@@ -110,7 +111,7 @@
         <form method="post" action="{{ here }}/laid/{{ entry.id }}" class="bar">
           <input type="hidden" name="csrf" value="{{ csrf }}">
           <select name="finished" aria-label="{{ _('When that one has finished') }}"{% if not may_edit %} disabled{% endif %}>{{ f.options([("last", _("its last value goes on")), ("finished", _("this one is finished too"))], entry.finished) }}</select>
-          {% if may_edit %}<button type="submit">{{ _("Save") }}</button> <button type="submit" name="remove" value="1">{{ _("Take away") }}</button>{% endif %}
+          {% if may_edit %}<button type="submit" class="primary">{{ _("Save") }}</button> <button type="submit" name="remove" value="1">{{ _("Take away") }}</button>{% endif %}
         </form>
       </td>
     </tr>
@@ -127,7 +128,7 @@
       {% if laid_choices["times"] %}<optgroup label="{{ _('Scales it: times, as a percentage') }}">{% for one in laid_choices["times"] %}<option value="times|{{ one.id }}">{{ one.name }}</option>{% endfor %}</optgroup>{% endif %}
       {% if laid_choices.plus %}<optgroup label="{{ _('Shifts it: plus') }}">{% for one in laid_choices.plus %}<option value="plus|{{ one.id }}">{{ one.name }}</option>{% endfor %}</optgroup>{% endif %}
     </select>
-    <button type="submit">{{ _("Lay it over") }}</button>
+    <button type="submit" class="primary">{{ _("Lay it over") }}</button>
   </form>
   {% else %}
   <p class="muted small">{{ _("There's no method that can: one that scales has plain numbers, and one that shifts has differences of the same kind.") }}</p>
@@ -140,13 +141,14 @@
   <h2>{{ _("Used by") }} <span class="muted">({{ users|length }})</span></h2>
   {% if users %}
   <table class="list">
-    <thead><tr><th>{{ _("What") }}</th><th>{{ _("Where") }}</th><th>{{ _("State") }}</th></tr></thead>
+    <thead><tr><th>{{ _("What") }}</th><th>{{ _("Where") }}</th><th>{{ _("State") }}</th>{% if steps %}<th>{{ _("Where it stands") }}</th>{% endif %}</tr></thead>
     <tbody>
       {% for user in users %}
       <tr>
         <td>{% if user.href %}<a href="{{ user.href }}">{{ user.name }}</a>{% else %}{{ user.name }}{% endif %}<div class="muted small">{{ user.what }}</div></td>
         <td>{{ user.where }}</td>
         <td>{% if user.enabled is none %}{% elif user.enabled %}<span class="tag running">{{ _("Activated") }}</span>{% else %}<span class="tag inactive">{{ _("Deactivated") }}</span>{% endif %}</td>
+        {% if steps %}<td>{{ user.stands }}{% if user.run %}<div class="small muted">{{ _("goes by") }} <a href="{{ user.run_href }}">{{ user.run }}</a></div>{% endif %}{% if user.apart %}<div class="small warn-text">{{ _("Not where %(run)s is: the steps of the two programs differ", run=user.run) }}</div>{% endif %}</td>{% endif %}
       </tr>
       {% endfor %}
     </tbody>
@@ -156,7 +158,7 @@
 
 {% if may_edit %}
 <div class="bar">
-  <form method="post" action="{{ here }}/copy"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">{{ _("Make a copy") }}</button></form>
+  <form method="post" action="{{ here }}/copy"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="primary">{{ _("Make a copy") }}</button></form>
   <a href="{{ here }}/delete">{{ _("Delete this method") }}…</a>
 </div>
 {% endif %}

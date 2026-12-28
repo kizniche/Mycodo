@@ -7,10 +7,12 @@ import dataclasses
 import datetime
 import itertools
 import json
+import math
 from zoneinfo import ZoneInfo
 
 import pytest
 
+from mycodo import methods as calculation
 from mycodo.methods import (
     MOST_DEEP,
     After,
@@ -34,6 +36,7 @@ from mycodo.methods import (
     Step,
     Then,
     TooMuchToDraw,
+    at_day,
     band,
     begin,
     carried,
@@ -43,10 +46,12 @@ from mycodo.methods import (
     curve,
     freeze,
     next_step,
+    over_in,
     place,
     previous_step,
     resume,
     settled,
+    shifted,
     value,
     where,
 )
@@ -120,7 +125,7 @@ def test_a_place_is_walked_forward_and_says_the_steps_it_passed():
     assert found.what is Is.VALUE
     assert (found.index, found.step_time, found.time) == (1, 100.0, 700.0)
     assert found.ends == after(START, 900)
-    assert found.passed == (Passed("a", 0, 0, START.astimezone(UTC), after(START, 600)),)
+    assert found.passed == (Passed("a", 0, 0, START.astimezone(UTC), after(START, 600), "Up"),)
     assert (found.record.step, found.record.number, found.record.entered) == ("b", 1, after(START, 600))
 
     # Walked again from where it stands, nothing is passed twice
@@ -219,6 +224,11 @@ def test_for_so_long_ends_in_the_middle_of_a_round():
     assert (over.record.step, over.record.round, over.time) == ("a", 1, 2000.0)
     # Its last value goes on: where the line stood when the time was up
     assert value(so_long, after(START, 2500), place=over).value == pytest.approx(20 + 10 * 500 / 600)
+    # The step it was in then isn't among those it passed
+    last = over_in(so_long, over.record)
+    assert last == Passed("a", 0, 1, over.record.entered, after(START, 2000), "Up") and last not in over.passed
+    assert over_in(so_long, stands(so_long, begin(START), after(START, 1999)).record) is None
+    assert over_in(dataclasses.replace(so_long, steps=so_long.steps[1:]), over.record) is None
 
 
 def test_for_so_long_that_a_step_of_days_is_past_when_its_entered():
@@ -527,7 +537,7 @@ def test_a_step_that_waits_stands_at_its_end_until_the_user_says_next():
 
     gone_on = next_step(WAITS, waiting.record, after(START, 5000))
     assert (gone_on.index, gone_on.waiting, gone_on.time) == (1, False, 600.0)
-    assert gone_on.passed == (Passed("heat", 0, 0, START.astimezone(UTC), after(START, 5000)),)
+    assert gone_on.passed == (Passed("heat", 0, 0, START.astimezone(UTC), after(START, 5000), "Heat"),)
     assert gone_on.record.entered == after(START, 5000)
     assert gone_on.ends == after(START, 5300)
     assert value(READER, after(START, 5000), by=gone_on).value == 2.0
@@ -635,14 +645,12 @@ def test_a_step_made_shorter_than_the_time_in_it_is_over_at_the_change():
 
 def test_the_record_as_plain_data():
     record = freeze(GROW, begin(ENTERED), at("2026-06-02 20:00"), SIX).record
-    record = dataclasses.replace(record, ran=(("veg", 0, "begin"),), more={"reached": 21.5})
+    record = dataclasses.replace(record, more={"reached": 21.5})
     again = Record.from_plain(json.loads(json.dumps(record.plain())))
     assert again == record
     # What's missing or isn't what it should be has its default
     assert Record.from_plain({}) == Record()
-    odd = Record.from_plain(
-        {"began": "yesterday", "number": -3, "round": "2", "counted": "x", "ran": [["a"], 5], "more": 7, "waiting": 1}
-    )
+    odd = Record.from_plain({"began": "yesterday", "number": -3, "round": "2", "counted": "x", "more": 7, "waiting": 1})
     assert odd == Record()
     # A time without a zone isn't one
     assert Record.from_plain({"began": "2026-06-01T12:00:00"}).began is None
@@ -1242,6 +1250,16 @@ def test_a_drawing_has_the_steps_of_a_program_that_is_laid_over_it():
     assert jumps == [30, 40, 50]
 
 
+def test_a_step_that_a_program_is_over_in_is_drawn_with_what_it_follows():
+    ticks = Schedule(Cycle.EVERY, (Point(100.0), Point(0.0, after=10.0)), length=20.0, id="ticks")
+    steps = (Step("a", length=30, value=50.0), Step("b", length=300, does=Does.FOLLOW, schedule="ticks"))
+    for more in ({"repeat": Repeat.FOR, "lasts": 65.0}, {"repeat": Repeat.UNTIL, "until": after(START, 65)}):
+        program = Program(id="p", steps=steps, **more)
+        drawn = curve(program, START, after(START, 100), methods={"ticks": ticks}, record=begin(START))
+        jumps = [at for (at, one), (_, other) in itertools.pairwise(seconds(drawn)) if one != other]
+        assert jumps == [30, 40, 50, 60, 65]
+
+
 def test_what_lasts_too_long_or_is_too_far_away_is_refused():
     far = datetime.datetime(26, 1, 1, tzinfo=UTC)
     step = Step("a", length=60, value=1.0)
@@ -1272,3 +1290,190 @@ def test_what_is_laid_over_many_steps_is_counted_in_all_of_them():
     # 50 in each step is less than the most, and 5000 in all is more
     with pytest.raises(TooMuchToDraw):
         curve(many, START, after(START, 10_000), methods=held, record=begin(START), most=300)
+
+
+# Hours, days, hours, days: 72 hours is 3 days
+MIXED = Program(
+    id="mixed",
+    steps=(
+        Step("soak", length=72 * HOUR, value=1.0),
+        Step("grow", length=4, counted=Counted.DAYS, value=2.0),
+        Step("rinse", length=2 * HOUR, value=3.0),
+        Step("dry", length=3, counted=Counted.DAYS, value=4.0),
+    ),
+)
+
+
+def spot(found: Place) -> tuple[str, int, float]:
+    """The step, the day in it, and the hours it has had of it."""
+    return found.record.step, found.day, round(found.step_time / HOUR, 6)
+
+
+def test_it_is_day_so_and_so():
+    noon, now = at("2026-06-01 12:00"), at("2026-06-02 15:00")
+    record = begin(noon)
+    # Two days and nine hours after 06:00, in the first step of hours
+    third = at_day(MIXED, record, 3, now, SIX)
+    assert spot(third) == ("soak", 3, 57.0) and third.ends == after(now, hours=15)
+    # In the step it was in, that was entered when it was
+    assert third.record.entered == noon.astimezone(UTC)
+
+    fifth = at_day(MIXED, record, 5, now, SIX)
+    assert spot(fifth) == ("grow", 2, 33.0) and fifth.ends == at("2026-06-05 06:00")
+    assert fifth.record.entered == now.astimezone(UTC) and fifth.passed == ()
+    # The next day it's one more
+    assert spot(stands(MIXED, fifth.record, at("2026-06-03 06:00"), SIX)) == ("grow", 3, 48.0)
+    # A step of two hours has no day
+    assert [at_day(MIXED, record, day, now, SIX).record.step for day in (7, 8, 10)] == ["grow", "dry", "dry"]
+
+    with pytest.raises(MethodError, match="It has 10 days"):
+        at_day(MIXED, record, 11, now, SIX)
+    with pytest.raises(MethodError, match="It has 10 days"):
+        at_day(MIXED, record, 0, now, SIX)
+    with pytest.raises(MethodError, match="no days"):
+        at_day(EIGHT, record, 1, noon, SIX)
+    with pytest.raises(MethodError, match="hasn't started"):
+        at_day(MIXED, record, 1, at("2026-05-30 12:00"), SIX)
+
+
+def test_it_is_day_so_and_so_while_its_frozen_and_in_a_later_round():
+    now = at("2026-06-02 15:00")
+    frozen = freeze(MIXED, begin(START), now, SIX).record
+    moved = at_day(MIXED, frozen, 5, now, SIX)
+    assert moved.frozen and spot(moved) == ("grow", 2, 33.0)
+    assert spot(stands(MIXED, moved.record, at("2026-06-09 15:00"), SIX)) == ("grow", 2, 33.0)
+    goes_on = resume(MIXED, moved.record, at("2026-06-09 15:00"), SIX)
+    assert spot(goes_on) == ("grow", 2, 33.0) and goes_on.ends == at("2026-06-12 06:00")
+
+    twice = dataclasses.replace(MIXED, id="twice", repeat=Repeat.TIMES, times=2)
+    second = next_step(twice, at_day(twice, begin(START), 10, now, SIX).record, now, SIX).record
+    assert second.round == 1
+    assert at_day(twice, second, 5, now, SIX).record.round == 1
+
+
+def test_moved_by_a_time():
+    now = after(START, hours=10)
+    record = begin(START)
+
+    def by(hours: float, record: Record = record, program: Program = MIXED, now: datetime.datetime = now):
+        found, left = shifted(program, record, now, SIX, seconds=hours * HOUR)
+        return *spot(found), left
+
+    assert by(2) == ("soak", 1, 12.0, "")
+    assert by(-4) == ("soak", 1, 6.0, "")
+    assert by(-11) == ("soak", 1, 0.0, "It's at its beginning: 1 h were left over")
+    # It stops at the beginning of a step of days, which at 22:00 is 16 hours into its first
+    assert by(70) == ("grow", 1, 16.0, "Step 2 is counted in days: 8 h were left over")
+    in_days = next_step(MIXED, record, now, SIX).record
+    with pytest.raises(MethodError, match="counted in days"):
+        shifted(MIXED, in_days, now, SIX, seconds=HOUR)
+    rinse = next_step(MIXED, in_days, now, SIX).record
+    assert by(-5, rinse) == ("grow", 4, 88.0, "Step 2 is counted in days: 5 h were left over")
+
+    # Over several steps, a jump and rounds of a program of minutes
+    rounds = dataclasses.replace(EIGHT, repeat=Repeat.TIMES, times=3)
+    began = begin(now)
+    found, left = shifted(rounds, began, now, seconds=1500 + 700)
+    assert (found.record.step, found.record.round, found.step_time, left) == ("b", 1, 100.0, "")
+    back, left = shifted(rounds, found.record, now, seconds=-1500)
+    assert (back.record.step, back.record.round, back.step_time, left) == ("b", 0, 100.0, "")
+    assert found.passed == back.passed == ()
+    over, left = shifted(rounds, began, now, seconds=5000)
+    assert over.what is Is.FINISHED and over.record.finished == now.astimezone(UTC) and left == ""
+    with pytest.raises(MethodError, match="finished"):
+        shifted(rounds, over.record, now, seconds=-60)
+    for wrong in ({}, {"seconds": 5.0, "days": 1}, {"seconds": math.nan}, {"days": 40000}):
+        with pytest.raises(MethodError, match="by a time or by days"):
+            shifted(rounds, began, now, **wrong)
+    second = Program(id="second", steps=(Step("a", length=1, value=1.0),), repeat=Repeat.FOREVER)
+    with pytest.raises(MethodError, match="too far"):
+        shifted(second, began, now, seconds=1e8)
+
+
+def test_moved_by_days():
+    now = after(START, hours=10)
+
+    def by(days: int, record: Record):
+        found, left = shifted(MIXED, record, now, SIX, days=days)
+        return *spot(found), left
+
+    soak = begin(START)
+    assert by(1, soak) == ("soak", 2, 34.0, "")
+    # Ten hours in, five days are 130: 58 past its end, which is two days and ten hours
+    assert by(5, soak) == ("grow", 3, 64.0, "Step 2 is counted in days: 10 h were left over")
+    grow = next_step(MIXED, soak, now, SIX).record
+    assert by(3, grow) == ("grow", 4, 88.0, "")
+    assert by(4, grow) == ("rinse", 0, 0.0, "")
+    assert by(5, grow) == ("dry", 1, 16.0, "Step 4 is counted in days: 22 h were left over")
+    assert by(-1, grow) == ("soak", 3, 48.0, "")
+    assert by(-9, grow) == ("soak", 1, 0.0, "It's at its beginning: 6 days were left over")
+    dry = next_step(MIXED, next_step(MIXED, grow, now, SIX).record, now, SIX).record
+    # The two hours between are passed too
+    assert by(-1, dry) == ("grow", 4, 88.0, "")
+    assert by(-3, dry) == ("grow", 3, 64.0, "Step 2 is counted in days: 22 h were left over")
+    found, left = shifted(MIXED, dry, now, SIX, days=3)
+    assert found.what is Is.FINISHED and left == ""
+
+
+def test_moved_to_a_step_that_waits_for_the_user():
+    asks = Program(
+        id="asks",
+        steps=(
+            Step("a", length=600, value=1.0),
+            Step("b", length=600, ends=Ends.USER, value=2.0),
+            Step("c", length=60),
+        ),
+    )
+    asks = dataclasses.replace(asks, steps=(*asks.steps[:2], dataclasses.replace(asks.steps[2], value=3.0)))
+    found, left = shifted(asks, begin(START), START, seconds=1500)
+    assert found.waiting and (found.record.step, found.step_time) == ("b", 600.0)
+    assert left == 'It\'s at the end of step 2, which waits for "next step": 5 min were left over'
+    with pytest.raises(MethodError, match="It waits"):
+        shifted(asks, found.record, START, seconds=60)
+    back, _ = shifted(asks, found.record, START, seconds=-60)
+    assert not back.waiting and back.ends == after(START, 60)
+
+
+def test_only_what_was_now_under_a_wrong_clock_is_moved():
+    record = freeze(MIXED, begin(START), after(START, hours=2), SIX).record
+    # A freeze writes down what it had up to then, so what it was entered at stays apart from it
+    assert record.counted == 2 * HOUR and record.counting_since == record.frozen_since
+    put_right = calculation.moved(record, 60.0, ("counting_since", "frozen_since"))
+    assert (put_right.began, put_right.entered) == (record.began, record.entered)
+    assert put_right.frozen_since == after(START, hours=2, seconds=60)
+    assert spot(stands(MIXED, put_right, after(START, hours=9), SIX)) == ("soak", 1, 2.0)
+
+
+def test_what_goes_by_a_run_is_drawn_along_it():
+    """Where the run waits, is frozen or was put ahead, the method that's read by it does the same."""
+    run = Program(
+        id="run",
+        name="run",
+        steps=(
+            Step("a", "", 600.0, value=1.0),
+            Step("b", "", 600.0, value=2.0, ends=Ends.USER),
+            Step("c", "", 900.0, value=3.0),
+        ),
+    )
+    line = Program(
+        id="line",
+        name="line",
+        steps=(Step("x", "", 1500.0, does=Does.LINE, value=0.0), Step("y", "", 600.0, value=15.0)),
+    )
+    began = datetime.datetime(2026, 3, 1, 8, tzinfo=datetime.UTC)
+    end = began + datetime.timedelta(seconds=2100)
+    # It waits at the end of its second step for the whole of the time that's drawn
+    record = calculation.begin(began)
+    drawn = calculation.curve(line, began, end, record=record, run=run)
+    for when, given in drawn:
+        by = calculation.place(run, record, when)
+        beside = calculation.place(run, record, when, before=True)
+        said = [calculation.value(line, when, by=one).value for one in (by, beside)]
+        assert any(given == pytest.approx(one) for one in said), when
+    assert dict(drawn)[end] == pytest.approx(12.0), "its time stands still at 1200 seconds"
+    flat = [given for when, given in drawn if when > began + datetime.timedelta(seconds=1200)]
+    assert flat and all(one == pytest.approx(12.0) for one in flat)
+    stretches = calculation.band(line, began, end, record=record, run=run, stretches=7)
+    assert stretches[-1].lowest == stretches[-1].highest == pytest.approx(12.0)
+    with pytest.raises(ValueError, match="record"):
+        calculation.curve(line, began, end, run=run)

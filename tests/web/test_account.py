@@ -142,7 +142,7 @@ def test_the_page_that_documents_the_api_is_drawn_without_a_script(client):
     assert "<code>clear_uses</code>" in page.text and "The ID of a module, from /modules" in page.text
     # Only Mycodo's own two scripts, and nothing in the page itself
     for own in ("/static/vendor/htmx.min.js", "/static/app.js"):
-        assert f'<script src="{own}?v={client.app.version}" defer></script>' in page.text
+        assert re.search(rf'<script src="{own}\?v=[0-9a-f]{{16}}" defer></script>', page.text)
     assert page.text.lower().count("<script") == 2
     client.cookies.clear()
     assert client.get("/account/api").status_code == 303

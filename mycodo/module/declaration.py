@@ -24,6 +24,9 @@ class Measurement(TypedDict, total=False):
     # The lowest and highest value the sensor can give, in its unit, from its datasheet: [-40, 125],
     # with None for no limit. One outside isn't a measurement: it's a failed read, and isn't stored.
     range: list[float | None]
+    # The ID of an option of type method: the kind and the unit are those of the method that's picked there,
+    # and the ones above count while none is
+    values_of: str
 
 
 class Channel(TypedDict, total=False):
@@ -74,6 +77,17 @@ class Option(TypedDict, total=False):
     # For a method: the ID of the option of type measurement that its values are for. One whose values can't
     # be converted to that measurement's unit isn't accepted. ``kinds`` can hold "schedule" and "program".
     values_of: str
+    # For a method, for its program: the ID of the option of type time_of_day with the time a new day begins
+    # at, and of the one of type date with the date it begins on. Without them it begins when the device is
+    # activated, and a day at the time of day it began.
+    day_begins: str
+    starts_on: str
+    # For a method: another program that's picked goes on at the step and the day the one before was at
+    keeps_place: bool
+    # For a method: the ID of the option of type device with the run it's read by, where one is picked
+    by: str
+    # For a device: it's only read from, and neither activated nor given commands
+    reads: bool
     # For a measurement: the ID of the option with another one, which it has to convert to
     converts_to: str
     # For a text: it's the ID of a command of the device chosen in this option of type device. Pages
@@ -149,11 +163,17 @@ class OutputModule(_Module, total=False):
     measurements: list[Measurement]
 
 
-class ActionList(TypedDict):
+class ActionList(TypedDict, total=False):
     """One of a Function's lists of Actions."""
 
-    id: str
-    label: str
+    id: Required[str]
+    label: Required[str]
+    # What a user should know about it, read under its label
+    help: str
+    # For lists that run_actions_in_order() runs: the id of the list this one follows, for the same thing. "When a
+    # step ends" undoes "When a step begins". When the time of both is over before the first had its turn,
+    # neither is run.
+    undoes: str
 
 
 class FunctionModule(_Module, total=False):

@@ -4,24 +4,47 @@
   "use strict";
   var root = document.documentElement;
 
-  // The side menu: wide or a rail of icons, remembered by this browser.
+  // The side menu: wide or a rail of icons, remembered by this browser. On a narrow screen it's away
+  // until it's opened, and then lies over the page: a tap beside it, a choice or Escape closes it.
   var narrow = window.matchMedia("(max-width: 700px)");
   try {
     if (!narrow.matches && localStorage.getItem("mycodo.menu") === "rail") {
       root.setAttribute("data-menu", "rail");
     }
   } catch (error) { /* no storage: the menu just isn't remembered */ }
+  function opened() { return narrow.matches && root.getAttribute("data-menu") === "open"; }
+  function say() {
+    var button = document.querySelector("[data-menu-toggle]");
+    var state = root.getAttribute("data-menu");
+    if (button) { button.setAttribute("aria-expanded", String(narrow.matches ? state === "open" : state !== "rail")); }
+  }
+  function open(wanted) {
+    if (wanted) { root.setAttribute("data-menu", "open"); } else { root.removeAttribute("data-menu"); }
+    say();
+  }
+  say();
+  narrow.addEventListener("change", say);
+  document.addEventListener("keydown", function (event) {
+    if (event.key !== "Escape" || !opened()) { return; }
+    open(false);
+    document.querySelector("[data-menu-toggle]").focus({ preventScroll: true });
+  });
   document.addEventListener("click", function (event) {
     var button = event.target.closest("[data-menu-toggle]");
-    if (!button) { return; }
+    if (!button) {
+      if (opened() && (!event.target.closest("#menu") || event.target.closest("a"))) { open(false); }
+      return;
+    }
     if (narrow.matches) {
-      if (root.getAttribute("data-menu") === "open") { root.removeAttribute("data-menu"); }
-      else { root.setAttribute("data-menu", "open"); }
+      open(!opened());
+      var first = opened() && document.querySelector("#menu .menu-item.current, #menu .menu-item");
+      if (first) { first.focus({ preventScroll: true }); }
       return;
     }
     var rail = root.getAttribute("data-menu") === "rail";
     if (rail) { root.removeAttribute("data-menu"); } else { root.setAttribute("data-menu", "rail"); }
     try { localStorage.setItem("mycodo.menu", rail ? "wide" : "rail"); } catch (error) { /* as above */ }
+    say();
   });
 
   // A choice that is the whole of its form (which group a device is in) sends the form when it's made.

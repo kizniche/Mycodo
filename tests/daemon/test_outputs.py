@@ -913,6 +913,9 @@ async def test_one_deactivated_while_its_being_set_up_is_switched_off(
 async def on_and_not_started(daemon, devices, valves, monkeypatch):
     """An Output with a channel that's on and one that's a user's, which can't be started again after a change."""
     saved_state = daemon_module.SavedState
+    # A setup() that runs past its limit goes on until the test says so, however long the steps before take
+    over = threading.Event()
+    monkeypatch.setattr(valves, "let_setup_finish", over.set, raising=False)
 
     async def on_and_not_started(why):
         tank = add(devices, settings={1: {"default": "on"}})
@@ -926,7 +929,12 @@ async def on_and_not_started(daemon, devices, valves, monkeypatch):
 
             def setup(self):
                 begun.append(self)
-                time.sleep(0.8 if len(begun) == 1 else 0)
+                if len(begun) > 1:
+                    return
+                if why == "too long":
+                    over.wait(30)
+                else:
+                    time.sleep(0.8)
 
             monkeypatch.setattr(valves, "setup", setup)
         devices.update(tank.id, options={"address": "2"})
@@ -953,6 +961,7 @@ async def on_and_not_started(daemon, devices, valves, monkeypatch):
         async def can_start():
             monkeypatch.setattr(daemon_module, "SavedState", saved_state)
             if why == "too long":
+                over.set()
                 await eventually(lambda: tank.id not in daemon._stuck or not daemon._stuck[tank.id].stuck)
                 await daemon.check_for_changes()
             elif why == "unread":
@@ -960,7 +969,8 @@ async def on_and_not_started(daemon, devices, valves, monkeypatch):
 
         return tank, can_start
 
-    return on_and_not_started
+    yield on_and_not_started
+    over.set()
 
 
 @pytest.mark.parametrize("why", ["slow", "too long", "unread"])
@@ -999,6 +1009,7 @@ async def test_one_that_couldnt_be_started_again_is_switched_off_or_noted(
         assert ("What an Output switched may still be on" in caplog.text) == (why != "slow" and then == "delete")
     assert valves.hardware[0] is (why != "slow")
     if why == "too long":
+        valves.let_setup_finish()
         await eventually(lambda: not stuck.stuck)
         if then == "stop":
             # Its thread ends
@@ -1493,12 +1504,14 @@ async def test_the_tries_go_on_when_the_output_is_started_again(daemon, devices,
     await daemon.start()
     await running(daemon, tank)
     inlet = tank.channels[0]
-    real, stuck, tries = valves.set, True, []
+    real, stuck, tries, go_on = valves.set, True, [], threading.Event()
+    go_on.set()
 
     def sticks(self, channel, state=None, amount=None, duration=None):
         if channel == 0:
             tries.append(state)
             if stuck and state == "off":
+                go_on.wait(5)
                 return
         real(self, channel, state, amount, duration)
 
@@ -1510,7 +1523,19 @@ async def test_the_tries_go_on_when_the_output_is_started_again(daemon, devices,
     # A limit that's changed doesn't end them
     devices.update_channel(inlet.id, settings={"max_on": 30})
     await daemon.reload(tank.id)
-    assert state_of(daemon, tank).overdue
+    await eventually(lambda: state_of(daemon, tank).overdue)
+    # Nor does one that's changed in the middle of a try: it's started again, and carries on
+    before = daemon._runners[tank.id]
+    go_on.clear()
+    await eventually(lambda: before.stuck)
+    devices.update_channel(inlet.id, settings={"max_on": 40})
+    reloading = asyncio.create_task(daemon.reload(tank.id))
+    await eventually(lambda: daemon._runners.get(tank.id) is not before)
+    go_on.set()
+    await reloading
+    tries.clear()
+    await eventually(lambda: len(tries) >= 3)
+    assert set(tries) == {"off"} and state_of(daemon, tank).overdue
     # A setting of its module: it's started again
     before = daemon._runners[tank.id]
     devices.update(tank.id, options={"address": "2"})

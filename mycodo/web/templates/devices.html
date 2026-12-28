@@ -7,10 +7,10 @@
 {% endif %}
 <div class="bar">
   {% if arranging %}
-  <a class="button primary" href="/{{ here }}">{{ _("Done") }}</a>
+  <a class="button" href="/{{ here }}">{{ _("Done") }}</a>
   {% else %}
   {% if may_edit %}
-  {% for one in shown %}<a class="button{% if loop.first %} primary{% endif %}" href="/{{ one.path }}/add">{{ _("Add") if kind else _("Add %(what)s", what=_(one.singular)) }}</a>{% endfor %}
+  {% for one in shown %}<a class="button primary" href="/{{ one.path }}/add">{{ _("Add") if kind else _("Add %(what)s", what=_(one.singular)) }}</a>{% endfor %}
   {% if any_rows or groups %}<a class="button" href="/{{ here }}?arrange=1">{{ _("Arrange") }}</a>{% endif %}
   {% endif %}
   {% if any_rows %}

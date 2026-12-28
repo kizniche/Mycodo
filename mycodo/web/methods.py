@@ -28,9 +28,12 @@ from mycodo import methods as calculation
 from mycodo.db import Permission
 from mycodo.methods import LONGEST, MOST_POINTS, How, Laid
 from mycodo.methods.schedule import MONTHS, WEEKDAYS
+from mycodo.methods.words import says
+from mycodo.module.program import PROGRAM as RUN_PROGRAM
 from mycodo.registry import LoadedModule
-from mycodo.services import DeviceInfo, InUse, LoginInfo, MethodInfo, NotFound, ServiceError
+from mycodo.services import DeviceInfo, InUse, LoginInfo, MethodInfo, NotFound, ServiceError, Standing
 from mycodo.services.methods import PROGRAM, SCHEDULE, InvalidMethod, all_held, build
+from mycodo.text import lasts
 from mycodo.units import UnitError, Units
 from mycodo.web import drawing, forms
 from mycodo.web.devices import KINDS, Site, _number, _text, plain
@@ -395,7 +398,7 @@ class Table:
                 first, last = had / DAY + 1, (had + length) / DAY
                 found.append(f"day {first:.0f} to {last:.0f}" if last > first else f"day {first:.0f}")
             else:
-                found.append(f"to {drawing.lasts(had + length)}" if length else "")
+                found.append(f"to {lasts(had + length)}" if length else "")
             had += length
         return found
 
@@ -427,6 +430,8 @@ def _settings_changed(info: MethodInfo, units: Units, form: FormData) -> bool:
     return _text(form, "mark").partition(".")[0] != _mark(info, units).partition(".")[0]
 
 
+# Said when a change to a program would put something that runs in another step
+MOVES = "It puts what uses it in another step, as listed on this page. Save again to do that."
 CHANGED_ELSEWHERE = "Its settings were changed elsewhere since this page was loaded."
 
 
@@ -662,6 +667,11 @@ class User:
     where: str
     href: str
     enabled: bool | None = None
+    # Where it stands in a program, in words, and the run it's read by, with whether it's elsewhere than that
+    stands: str = ""
+    run: str = ""
+    run_href: str = ""
+    apart: bool = False
 
 
 @dataclass(frozen=True)
@@ -673,6 +683,41 @@ class Line:
     summary: str
     users: int
     drawing: Drawing
+
+
+@dataclass(frozen=True)
+class Reader:
+    """A method that's read by a run, on the run's page."""
+
+    user: User
+    method: str
+    method_href: str
+    drawing: Drawing
+
+
+@dataclass(frozen=True)
+class Run:
+    """Where a run is in its program, and what goes by it."""
+
+    method: str
+    method_href: str
+    stands: str
+    drawing: Drawing
+    readers: list[Reader]
+    # It waits until the system's clock is right: before that it can't be said where it is
+    waits: bool = False
+
+
+@dataclass(frozen=True)
+class Moved:
+    """What a change to a program does to where something is in it."""
+
+    name: str
+    now: str
+    then: str
+    # It's in another step after it, or finished, so Actions run and values change at once
+    jumps: bool
+    key: str
 
 
 @dataclass
@@ -687,6 +732,79 @@ class Page:
     unsaved: bool = False
     span: str = ""
     spans: list[str] = field(default_factory=list)
+    # What uses the program and would be elsewhere in it with what's typed
+    moved: list[Moved] = field(default_factory=list)
+
+    @property
+    def seen(self) -> str:
+        return seen_of(self.moved)
+
+
+def seen_of(moved: Sequence[Moved]) -> str:
+    """What stands for what a change moves to another step: sent with the form by whoever saw it on the page."""
+    return ",".join(sorted(one.key for one in moved if one.jumps))
+
+
+def moved_by(changes: Sequence[tuple[Standing, Standing]]) -> list[Moved]:
+    """What would be elsewhere in a program, or on another day of it, from where each stands now and would."""
+    found = []
+    for was, then in changes:
+        before, after = was.answer.stands, then.answer.stands
+        if before is None or (after is None and then.answer.what is not calculation.Is.NO_VALUE):
+            # It isn't in it yet
+            continue
+        jumps = after is None or (before.step, before.finished) != (after.step, after.finished)
+        words = says(was.answer), says(then.answer)
+        if jumps or words[0] != words[1]:
+            where = "nowhere" if after is None else "over" if after.finished else after.step
+            found.append(Moved(was.device_name, *words, jumps, f"{was.device_id}.{was.option}.{where}"))
+    return found
+
+
+def run_of(site: Site, run: DeviceInfo, waits: bool = False) -> Run | None:
+    """Where a run is, and what goes by it, each with its method's line along the run's program. None for one
+    that has no program.
+
+    :param waits: it waits until the system's clock is right
+    """
+    every, found = site.methods.every(), []
+    infos = {info.id: info for info in site.methods.all()}
+    info = infos.get((run.options.get(RUN_PROGRAM) or {}).get("method", ""))
+    if info is None:
+        return None
+    program, now = every.get(info.id), datetime.now(system_zone())
+    stand, picture = None if waits else site.places.of_run(run.id), Drawing()
+    if isinstance(program, calculation.Program) and not info.fault:
+        places = [(stand.along, "now")] if stand is not None and stand.along is not None else []
+        shown = Shown.of_method(site.registry.units, info)
+        picture = drawing.draw(program, all_held(program, every), now, shown.values, places=places)
+    for one in site.places.readers(run.id):
+        method = every.get(one.method_id)
+        drawn = Drawing()
+        if method is not None and isinstance(program, calculation.Program):
+            drawn = drawing.draw_along(method, all_held(method, every), program, now)
+        try:
+            device = site.devices.get(one.device_id)
+        except NotFound:
+            continue
+        user = _device_user(device, device, one.option, site.registry.find(device.kind, device.module))
+        if not waits:
+            user = dataclasses.replace(user, **_standing(one, isinstance(method, calculation.Program)))
+        name = infos[one.method_id].name if one.method_id in infos else ""
+        found.append(Reader(user, name, f"{PATH}/{one.method_id}", drawn))
+    stands = says(stand.answer) if stand is not None else ""
+    return Run(info.name, f"{PATH}/{info.id}", stands, picture, found, waits)
+
+
+def _standing(one: Standing, steps: bool) -> dict[str, Any]:
+    """What a page says of where something is. Of what follows a schedule there's no step to say."""
+    waits = one.answer.what is calculation.Is.NOT_STARTED
+    return {
+        "stands": says(one.answer) if steps or waits else "",
+        "run": one.run_name,
+        "run_href": f"/functions/{one.run_id}" if one.run_id else "",
+        "apart": one.apart,
+    }
 
 
 def summary_of(info: MethodInfo) -> str:
@@ -694,9 +812,7 @@ def summary_of(info: MethodInfo) -> str:
     saved, count = info.settings, len(info.rows)
     if info.type == SCHEDULE:
         cycle = str(saved.get("cycle", ""))
-        how = {"every": f"Every {drawing.lasts(saved.get('length') or 0)}", "once": "Once"}.get(
-            cycle, CYCLES.get(cycle, cycle)
-        )
+        how = {"every": f"Every {lasts(saved.get('length') or 0)}", "once": "Once"}.get(cycle, CYCLES.get(cycle, cycle))
         shape = saved.get("shape")
         if shape:
             return f"{how}, {'a sine wave' if shape.get('type') == 'sine' else 'a Bezier curve'}"
@@ -704,11 +820,11 @@ def summary_of(info: MethodInfo) -> str:
     seconds = sum(
         (row.options.get("length") or 0) * (DAY if row.options.get("counted") == "days" else 1) for row in info.rows
     )
-    how = f"{count} step{'' if count == 1 else 's'}, {drawing.lasts(seconds)}"
+    how = f"{count} step{'' if count == 1 else 's'}, {lasts(seconds)}"
     repeat = str(saved.get("repeat", "once"))
     more = {
         "times": f"{saved.get('times')} times",
-        "for": f"repeated for {drawing.lasts(saved.get('lasts') or 0)}",
+        "for": f"repeated for {lasts(saved.get('lasts') or 0)}",
         "until": "repeated until a date",
         "forever": "repeated until it's stopped",
     }.get(repeat, "")
@@ -791,6 +907,7 @@ def add_pages(app: FastAPI, site: Site) -> None:
     def users_of(method_id: str) -> list[User]:
         """What uses a method, one line each, a Function's option by the name it has on its page."""
         found = []
+        stand = {(one.device_id, one.option): one for one in site.places.of_method(method_id)}
         for use in methods.used_by(method_id):
             try:
                 if use.owner_kind == "method":
@@ -802,11 +919,20 @@ def add_pages(app: FastAPI, site: Site) -> None:
             except NotFound:
                 # Deleted since
                 continue
-            found.append(_device_user(device, top, use.option, site.registry.find(device.kind, device.module)))
+            user = _device_user(device, top, use.option, site.registry.find(device.kind, device.module))
+            one = stand.get((device.id, _by_its_id(device, use.option)))
+            found.append(dataclasses.replace(user, **_standing(one, True)) if one is not None else user)
         return found
 
-    def drawn(method: calculation.Method, held: Mapping[str, calculation.Method], shown: Shown, span: str) -> Drawing:
-        return drawing.draw(method, held, datetime.now(system_zone()), shown.values, span)
+    def drawn(
+        method: calculation.Method,
+        held: Mapping[str, calculation.Method],
+        shown: Shown,
+        span: str,
+        stand: Sequence[Standing] = (),
+    ) -> Drawing:
+        places = [(one.along, one.device_name) for one in stand if one.along is not None]
+        return drawing.draw(method, held, datetime.now(system_zone()), shown.values, span, places=places)
 
     def page_of(info: MethodInfo, shown: Shown, span: str) -> Page:
         """The table and the drawing as they're saved."""
@@ -814,7 +940,8 @@ def add_pages(app: FastAPI, site: Site) -> None:
         rows = table.rows()
         try:
             method, held = methods.built(info.id)
-            picture = Drawing() if info.fault else drawn(method, held, shown, span)
+            stand = site.places.of_method(info.id)
+            picture = Drawing() if info.fault else drawn(method, held, shown, span, stand)
         except InvalidMethod:
             picture = Drawing()
         return Page(rows, picture, span=span, spans=table.spans(rows))
@@ -828,7 +955,9 @@ def add_pages(app: FastAPI, site: Site) -> None:
             method, held, wrong = methods.tried(info.id, stored)
             if wrong is not None:
                 raise table.placed(wrong, kept, rows)
-            made.drawing = drawn(method, held, shown, span)
+            changes = site.places.after(info.id, method, held)
+            made.moved = moved_by(changes)
+            made.drawing = drawn(method, held, shown, span, [then for _, then in changes])
         except InvalidMethod as error:
             made.problem = str(error)
         return made
@@ -890,7 +1019,12 @@ def add_pages(app: FastAPI, site: Site) -> None:
             }
 
         found = await run_in_threadpool(gather)
-        found |= _fixed(info, units) | {"errors": errors or {}, "problem": "", "note": "", "take_rows": False} | more
+        found |= (
+            _fixed(info, units)
+            | {"errors": errors or {}, "problem": "", "note": "", "settings_move": []}
+            | {"take_rows": False, "rows_taken": False}
+            | more
+        )
         return site.page(request, "method.html", login, status=status, **context(login, **found))
 
     # The lists
@@ -979,6 +1113,22 @@ def add_pages(app: FastAPI, site: Site) -> None:
             return await method_page(request, login, info, None, 400, typed=typed, errors=errors, problem=problem)
         # Asked for where the points don't fit what's set: they go, and the settings are saved
         rows: list[Any] | None = [] if "take_rows" in form else None
+        moved = await run_in_threadpool(_moved_by_settings, info, settings, rows)
+        if seen_of(moved) != _text(form, "seen") and seen_of(moved):
+            problem = f"Not saved yet. {MOVES}"
+            return await method_page(
+                request,
+                login,
+                info,
+                None,
+                409,
+                typed=typed,
+                problem=problem,
+                settings_move=moved,
+                settings_seen=seen_of(moved),
+                take_rows=rows is not None,
+                rows_taken=rows is not None,
+            )
         try:
             await run_in_threadpool(
                 lambda: methods.change(info.id, name=typed.get("name", ""), settings=settings, rows=rows)
@@ -988,16 +1138,44 @@ def add_pages(app: FastAPI, site: Site) -> None:
             in_the_way = isinstance(error, InvalidMethod) and rows is None
             in_the_way = in_the_way and await run_in_threadpool(_rows_in_the_way, info, settings)
             problem = f"Not saved. {error}"
+            # Where that leaves what uses it is said beside the box
+            moved = await run_in_threadpool(_moved_by_settings, info, settings, []) if in_the_way else []
             if in_the_way:
                 rows_are = "steps" if info.type == PROGRAM else "points"
                 problem = (
                     f"{problem.rstrip('.')}. To save the settings without its {rows_are}, tick the box below them."
                 )
             return await method_page(
-                request, login, info, None, 400, typed=typed, problem=problem, take_rows=in_the_way
+                request,
+                login,
+                info,
+                None,
+                400,
+                typed=typed,
+                problem=problem,
+                take_rows=in_the_way,
+                settings_move=moved,
+                settings_seen=seen_of(moved),
             )
         await site.daemon.method_changed(info.id)
         return RedirectResponse(f"{PATH}/{info.id}?saved=1", 303)
+
+    def _moved_by_settings(info: MethodInfo, settings: Mapping[str, Any], rows: list[Any] | None) -> list[Moved]:
+        """What uses a program and would be elsewhere in it with these settings: finished, when it runs once.
+
+        :param rows: the steps it's saved with, or None for those it has
+        """
+        if info.type != PROGRAM:
+            return []
+        laid = [{"id": one.id, "how": one.how, "method": one.method, "finished": one.finished} for one in info.laid]
+        its = [(row.id, row.options) for row in info.rows] if rows is None else rows
+        try:
+            made = build(info.type, info.id, info.name, {**info.settings, **settings, "laid": laid}, its)
+            calculation.check(made)
+        except (InvalidMethod, calculation.MethodError):
+            # Saving it says what's wrong
+            return []
+        return moved_by(site.places.after(info.id, made, all_held(made, methods.every())))
 
     def _rows_in_the_way(info: MethodInfo, settings: Mapping[str, Any]) -> bool:
         """Whether it's its points or steps that stop these settings from being saved: without them they could be."""
@@ -1051,6 +1229,7 @@ def add_pages(app: FastAPI, site: Site) -> None:
             every = await run_in_threadpool(methods.all) if info.type == PROGRAM else []
             more = {"method": info, "shown": shown, "page": page} | _fixed(info, units) | {"mark": mark}
             more["schedules"] = [one for one in every if one.type == SCHEDULE]
+            more["with_spans"] = do == "draw" and info.type == PROGRAM
             return site.page(request, template, login, **context(login, **more))
 
         async def again(problem: str, row: int | None = None, status: int = 400) -> Response:
@@ -1066,6 +1245,14 @@ def add_pages(app: FastAPI, site: Site) -> None:
             return await again(changed + "Below is what you typed. Save again to put it in their place.", status=409)
         try:
             typed, stored = await run_in_threadpool(table.all_stored, typed)
+
+            def moved() -> list[Moved]:
+                method, held, wrong = methods.tried(info.id, stored)
+                return moved_by(site.places.after(info.id, method, held)) if wrong is None else []
+
+            jumps = seen_of(await run_in_threadpool(moved))
+            if jumps and jumps != _text(form, "seen"):
+                return await again(f"Not saved yet. {MOVES}", status=409)
             await run_in_threadpool(methods.set_rows, info.id, stored)
         except InvalidMethod as error:
             return await again(f"Not saved. {error}", error.row)
@@ -1156,6 +1343,17 @@ def _fixed(info: MethodInfo, units: Units) -> dict[str, Any]:
         "months": list(enumerate(MONTHS))[1:],
         "bezier": BEZIER,
     }
+
+
+def _by_its_id(device: DeviceInfo, option: str) -> str:
+    """An option in a list as a place is kept by: with its item's own ID and not its number."""
+    parts = option.split(".")
+    if len(parts) != 3 or not parts[1].isdigit():
+        return option
+    items = device.options.get(parts[0]) or []
+    number = int(parts[1])
+    parts[1] = str(items[number].get("id") or parts[1]) if number < len(items) else parts[1]
+    return ".".join(parts)
 
 
 def _device_user(device: DeviceInfo, top: DeviceInfo, option: str, module: LoadedModule | None) -> User:

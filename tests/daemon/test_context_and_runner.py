@@ -545,6 +545,20 @@ async def test_a_setup_that_takes_too_long_isnt_run_again_once_it_has_finished(m
     assert runner.cls.calls.count("teardown") == 1
 
 
+async def test_one_stopped_in_the_moment_its_setup_finishes_is_torn_down(make):
+    runner = make()
+    runner.cls.calls.clear()
+    runner.cls.setup_takes = 0.1
+    runner.start()
+    await eventually(lambda: runner._calls.running is not None)
+    # Looked at each time around the loop: it has finished, and what waits for it hasn't gone on yet
+    while not runner._calls.running.done():
+        await asyncio.sleep(0)
+    assert not runner._ready
+    await runner.stop()
+    assert runner.cls.calls == ["setup", "teardown"]
+
+
 async def test_a_setup_that_took_too_long_and_then_failed_is_tried_again(make, caplog):
     runner = make(setup_timeout=0.05)
     runner.cls.setup_takes, runner.cls.fail_setup = 0.2, True

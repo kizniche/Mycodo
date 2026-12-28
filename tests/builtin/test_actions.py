@@ -30,7 +30,7 @@ def test_they_load_with_the_other_modules_that_come_with_mycodo():
         "ramp",
         "wait",
     ]
-    assert sorted(module.id for module in registry.all("function")) == ["run_actions", "timer"]
+    assert sorted(module.id for module in registry.all("function")) == ["run_actions", "run_program", "timer"]
     # A ramp asks for outputs with an end: an Input's Action switches like a user, and has none
     assert registry.find("action", "ramp").declaration["applies_to"] == ["function"]
     assert registry.find("function", "run_actions").declaration["period"] is None

@@ -28,6 +28,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from mycodo.methods import Answer, Is
+from mycodo.module.program import RUN_MODULE
 
 if TYPE_CHECKING:
     from mycodo.module.base import Context
@@ -37,6 +38,8 @@ NUMBER, METHOD, MEASUREMENT = "number", "method", "measurement"
 MAX_AGE = 120
 # How the ID of the option ends that says whether to wait until the clock is right
 WAIT_FOR_CLOCK = "_wait_for_clock"
+# And of the one with the run that the method is read by
+RUN = "_run"
 
 Convert = Callable[[float], float]
 
@@ -83,9 +86,21 @@ def options(
             "id": f"{name}_method",
             "type": "method",
             "values_of": of,
+            "by": f"{name}{RUN}",
             "label": "Method",
             "required": True,
             "show_if": shown(METHOD),
+        },
+        {
+            "id": f"{name}{RUN}",
+            "type": "device",
+            "kinds": ["function"],
+            "modules": [RUN_MODULE],
+            "reads": True,
+            "label": "Goes by the run",
+            "show_if": shown(METHOD),
+            "help": "A Function that runs a program, such as the phases of a grow. The method is then where that is: "
+            "frozen with it, and moved with it. Without one it begins when this is activated.",
         },
         {
             "id": f"{name}{WAIT_FOR_CLOCK}",

@@ -2,7 +2,7 @@
 
 import math
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from typing import Any
 
 from mycodo.isolation.libraries import LibraryError, needs_of
@@ -182,7 +182,13 @@ def check_declaration(declaration: Any, units: Units) -> list[Problem]:
             named = [one for one in listed if isinstance(one, Mapping) and one.get("id") == declaration["clock"]]
             if not named or named[0].get("type") != "boolean":
                 problem("clock", "clock names a boolean option of the module: whether to wait until the clock is right")
-        problems += _check_measurements(declaration.get("measurements", []), units)
+        listed = declaration.get("options", [])
+        methods = [
+            one.get("id")
+            for one in (listed if isinstance(listed, list) else [])
+            if isinstance(one, Mapping) and one.get("type") == "method"
+        ]
+        problems += _check_measurements(declaration.get("measurements", []), units, methods=methods)
     else:
         applies_to = declaration.get("applies_to")
         if not _texts(applies_to) or not applies_to or not set(applies_to) <= ACTION_PARENTS:
@@ -212,15 +218,19 @@ def _check_lists(actions: Any) -> list[Problem]:
         return wrong
     ids = []
     for one in actions:
-        if not isinstance(one, Mapping) or set(one) != {"id", "label"}:
+        if not isinstance(one, Mapping) or not {"id", "label"} <= set(one) <= {"id", "label", "help", "undoes"}:
             return wrong
         if not isinstance(one["id"], str) or not METHOD_NAME.fullmatch(one["id"]):
             return [Problem("actions", "A list's id is lowercase letters, digits and _, and begins with a letter")]
         if not isinstance(one["label"], str) or not one["label"].strip():
             return [Problem("actions", "Each list has a label: what a user reads above it")]
+        if not isinstance(one.get("help", ""), str):
+            return [Problem("actions", "A list's help is a text")]
         ids.append(one["id"])
     if len(set(ids)) != len(ids):
         return [Problem("actions", "Two lists have the same id")]
+    if any("undoes" in one and (one["undoes"] not in ids or one["undoes"] == one["id"]) for one in actions):
+        return [Problem("actions", "undoes names another of the lists by its id")]
     return []
 
 
@@ -372,7 +382,11 @@ def _check_listed(listed: Any, options: Any) -> list[Problem]:
 
 
 def _check_measurements(
-    measurements: Any, units: Units, required: bool = False, channels: set[int] | None = None
+    measurements: Any,
+    units: Units,
+    required: bool = False,
+    channels: set[int] | None = None,
+    methods: Collection[Any] = (),
 ) -> list[Problem]:
     if not isinstance(measurements, list) or (required and not measurements):
         example = "[{'channel': 0, 'kind': 'temperature', 'unit': 'celsius'}]"
@@ -413,7 +427,9 @@ def _check_measurements(
                         f"{', '.join(dimension.units)}",
                     )  # fmt: skip
                 )
-        if set(measurement) - {"channel", "kind", "unit", "name", "enabled", "on_change", "range"}:
+        if "values_of" in measurement and measurement["values_of"] not in methods:
+            problems.append(Problem(where, "values_of names an option of type method of the module"))
+        if set(measurement) - {"channel", "kind", "unit", "name", "enabled", "on_change", "range", "values_of"}:
             problems.append(
                 Problem(
                     where, "A measurement has a channel, a kind, a unit, and optionally name, enabled, on_change, range"

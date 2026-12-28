@@ -12,11 +12,11 @@ import json
 import logging
 import math
 import threading
-from collections.abc import Callable, Iterator, Mapping, MutableMapping
+from collections.abc import Callable, Iterator, Mapping, MutableMapping, Sequence
 from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, TypeVar
 
 from sqlalchemy import select
 
@@ -28,20 +28,23 @@ from mycodo.expressions import Expression, ExpressionError
 from mycodo.hardware.gpio import InputPin, OutputPin, Pins, PwmPin
 from mycodo.hardware.i2c import Buses, Device
 from mycodo.measurements import MeasurementStore, MeasurementWriter, Point, StoreError, read_values
-from mycodo.module import Answer, MethodAnswer, ModuleError, Reading, tracking
+from mycodo.module import Answer, MethodAnswer, ModuleError, Reading, Run, tracking
+from mycodo.module.program import RUN_MODULE, WAIT_FOR_CLOCK
 from mycodo.registry import InvalidOptions, LoadedModule
 from mycodo.registry import options as option_tools
 from mycodo.services import DeviceInfo, MeasurementInfo
 from mycodo.services.devices import METHOD_KEY, RUN_KEY
 from mycodo.units import UnitError, Units
 
+T = TypeVar("T")
+
 logger = logging.getLogger(__name__)
 
 # Seconds a module waits for past values before it's told the store didn't answer
 HISTORY_TIMEOUT = 30.0
 # How the keys begin that Mycodo itself keeps in a device's saved state: what a Function's run is in the
-# middle of, a channel that's held, and a manual override
-OWN_KEYS = (RUN_KEY, "hold:", "override:")
+# middle of, a channel that's held, a manual override, and that a method's values were recorded
+OWN_KEYS = (RUN_KEY, "hold:", "override:", "recorded:")
 I2C_ON_THE_LOOP = (
     "self.bus.i2c() is for a plain def method: talking to a bus waits for the device, "
     "which holds up every other device from an async def one"
@@ -470,8 +473,13 @@ class OtherDevices:
         if device is None:
             raise ModuleError("No device is chosen")
         device_id = str(getattr(device, "device", device))
-        used = option_tools.references(self._module.options, self._context.device.options)
-        if device_id not in {one.id for one in used if one.target == "device"}:
+        options = self._module.options
+        used = {
+            one.id
+            for one in option_tools.references(options, self._context.device.options)
+            if one.target == "device" and not (option_tools.option_at(options, one.option) or {}).get("reads")
+        }
+        if device_id not in used:
             raise ModuleError(NOT_CHOSEN)
         return device_id
 
@@ -590,6 +598,9 @@ class DeviceContext:
             self.log,
             lambda: self.device.period,
             lambda: option_tools.methods_chosen(module.options, self.device.options, hidden=True),
+            (lambda: (device.id, self.device.name, bool(getattr(self.options, WAIT_FOR_CLOCK))))
+            if (module.kind, module.id) == ("function", RUN_MODULE)
+            else None,
         )
         self.units = units
         self._loop = loop
@@ -622,6 +633,8 @@ class DeviceContext:
         self._clock_right = clock_right or (lambda: True)
         # Starts the device's Actions, on the loop, and says whether they were started: its lists'
         self.on_actions: Callable[[str, Mapping[str, Any]], bool] | None = None
+        # Starts lists of them one after the other
+        self.on_actions_in_order: Callable[[Sequence[tuple[str, Mapping[str, Any]]]], None] | None = None
         # Each recorded measurement's way from the value the module reports to the value that's stored
         self._steps: dict[int, list[Callable[[float], float]]] = {}
         for number, measurement in self.measurements.items():
@@ -705,6 +718,9 @@ class DeviceContext:
             return converted(value, self._stored_in(followed.measurement) if followed is not None else None)
 
         return tracking.read(self, name, of_method, of_measurement)
+
+    def program(self, option: Any) -> Run:
+        return Run(lambda do, given: self.methods.program(option, do, given))
 
     def run_again(self, when: float | datetime) -> None:
         if isinstance(when, datetime):
@@ -848,13 +864,25 @@ class DeviceContext:
             raise ModuleError(f"{self.device.name} has no Actions to run")
         if not isinstance(which, str) or not all(isinstance(name, str) for name in values):
             raise ModuleError("run_actions() takes the list's id, and values by their names")
+        return self._started(lambda: start(which, dict(values)))
+
+    def run_actions_in_order(self, lists: Sequence[tuple[str, Mapping[str, Any]]]) -> None:
+        start = self.on_actions_in_order
+        if start is None:
+            raise ModuleError(f"{self.device.name} has no Actions to run")
+        if not all(isinstance(which, str) and all(isinstance(name, str) for name in values) for which, values in lists):
+            raise ModuleError("run_actions_in_order() takes a list's id with its values, for each")
+        self._started(lambda: start(lists))
+
+    def _started(self, start: Callable[[], T]) -> T:
+        """Have the loop start Actions, and wait until it has."""
         if self._on_the_loop():
-            return start(which, dict(values))
-        started: concurrent.futures.Future[bool] = concurrent.futures.Future()
+            return start()
+        started: concurrent.futures.Future[T] = concurrent.futures.Future()
 
         def begin() -> None:
             try:
-                started.set_result(start(which, dict(values)))
+                started.set_result(start())
             except Exception as error:
                 started.set_exception(error)
 

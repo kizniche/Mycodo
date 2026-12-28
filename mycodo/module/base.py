@@ -10,13 +10,14 @@ A method that takes time can be a plain ``def`` (Mycodo runs it in a thread) or 
 
 import logging
 import re
-from collections.abc import Awaitable, Mapping, MutableMapping
+from collections.abc import Awaitable, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, ClassVar, Protocol
 
 from mycodo.methods import Answer as MethodAnswer
 from mycodo.module import calc as calculations
+from mycodo.module.program import Run
 
 API_VERSION = 1
 # A value's name in braces, in a text an Action fills in
@@ -178,6 +179,8 @@ class Context(Protocol):
 
     def tracked(self, name: str) -> MethodAnswer: ...
 
+    def program(self, option: Any) -> Run: ...
+
     def history(
         self, measurement: Any, since: datetime, until: datetime | None = None, every: timedelta | None = None
     ) -> list[tuple[datetime, float]]: ...
@@ -195,6 +198,8 @@ class Context(Protocol):
     def problem(self, message: str) -> None: ...
 
     def run_actions(self, which: str, values: Mapping[str, Any]) -> bool: ...
+
+    def run_actions_in_order(self, lists: Sequence[tuple[str, Mapping[str, Any]]]) -> None: ...
 
 
 class Module:
@@ -304,6 +309,11 @@ class Module:
         gives now, or the latest value of the measurement that's followed, whichever the user chose. It's an
         answer as ``method()`` gives one, with its value in the storage unit of the measurement it's for."""
         return self._context.tracked(name)
+
+    def program(self, option: Any) -> Run:
+        """The program that's picked in an option of type ``method``, at the place it's at: where it stands,
+        which steps it passed, and to freeze it, go to another step or day, or begin again."""
+        return self._context.program(option)
 
     def history(
         self, measurement: Any, since: datetime, until: datetime | None = None, every: timedelta | None = None
@@ -445,6 +455,12 @@ class Function(Module):
         when none is given.
         """
         return self._context.run_actions(which, values)
+
+    def run_actions_in_order(self, *lists: tuple[str, Mapping[str, Any]]) -> None:
+        """Start several lists of Actions one after the other, each with its values, and return at once: the
+        next begins when the one before it is done. One that still runs from before is waited for, or started
+        over where the Function is set to that. What's asked for while these go on comes after them."""
+        self._context.run_actions_in_order(lists)
 
 
 class Action(Module):

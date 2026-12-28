@@ -99,6 +99,8 @@ def test_a_complete_declaration_has_no_problems(declaration):
             for bad in ([125, -40], [1, 1], [0], "0-100", [None, None], [0, "100"], [0, float("nan")], [True, 5])
         ),
         (INPUT, {"options": [{"id": "x", "type": "slider", "label": "X"}]}, "options.x", "Unknown option type"),
+        (INPUT, {"measurements": [{"channel": 0, "kind": "setpoint", "unit": "none", "values_of": "i2c"}]},
+         "measurements[0]", "values_of names an option of type method"),
         (INPUT, {"measurements_from": "values"}, "measurements_from", "names a group_list option"),
         (
             INPUT,
@@ -132,6 +134,9 @@ def test_a_complete_declaration_has_no_problems(declaration):
         (FUNCTION, {"actions": [{"id": "high", "label": " "}]}, "actions", "Each list has a label"),
         (FUNCTION, {"actions": [{"id": "high", "label": "A"}, {"id": "high", "label": "B"}]}, "actions", "the same id"),
         (FUNCTION, {"actions": [{"id": f"list_{n}", "label": "A"} for n in range(11)]}, "actions", "one for each list"),
+        (FUNCTION, {"actions": [{"id": "off", "label": "Off", "undoes": "on"}]}, "actions", "another of the lists"),
+        (FUNCTION, {"actions": [{"id": "off", "label": "Off", "undoes": "off"}]}, "actions", "another of the lists"),
+        (FUNCTION, {"actions": [{"id": "off", "label": "Off", "help": 1}]}, "actions", "help is a text"),
         (INPUT, {"period": None}, "period", "Only a Function can have None for its period"),
         (ACTION, {"time_limit": 0}, "time_limit", "above 0, and a day at most"),
         (ACTION, {"time_limit": 86401}, "time_limit", "above 0, and a day at most"),

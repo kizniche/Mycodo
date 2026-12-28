@@ -44,7 +44,7 @@
     {% if override %}
     <form method="post" action="{{ where }}/override" hx-post="{{ where }}/override" hx-target="#channels" hx-swap="innerHTML">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button type="submit" name="end" value="1" class="primary">{{ _("Give back now") }}</button>
+      <button type="submit" name="end" value="1">{{ _("Give back now") }}</button>
     </form>
     {% endif %}
     {% if wanted.get("held_back") %}

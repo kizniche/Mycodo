@@ -1,0 +1,597 @@
+# The fixtures of other files are used by name
+# ruff: noqa: F811
+"""The Function that runs a program, in the daemon: its place, its commands, its Actions one after the other."""
+
+import asyncio
+import contextlib
+import threading
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from mycodo import methods as calc
+from mycodo.daemon.daemon import Daemon
+from mycodo.db import Device, DeviceState
+from mycodo.module import ModuleError
+from mycodo.registry import InvalidOptions
+from mycodo.services.devices import METHOD_KEY, RECORDED_KEY, InUse
+
+from ..helpers import eventually
+from .test_builtin_actions import builtin, made  # noqa: F401
+from .test_functions import system  # noqa: F401
+from .test_methods import Time, probe, saved, service, temperature, tracks, unset  # noqa: F401
+
+pytestmark = pytest.mark.anyio
+
+NOTES = """
+import time
+
+from mycodo.module import Action
+
+MODULE = {"kind": "action", "id": "notes", "name": "Notes", "applies_to": ["function"]}
+
+
+class Notes(Action):
+    ran = []
+    takes = 0.0
+    hold = returns = None
+
+    def run(self, values):
+        Notes.ran.append((values["message"], "starts"))
+        time.sleep(Notes.takes)
+        while Notes.hold is not None and not Notes.hold.is_set():
+            self.sleep(0.01)
+            if self.stopping:
+                Notes.ran.append((values["message"], "stopped"))
+                if Notes.returns is not None:
+                    Notes.returns.wait(5)
+                return "Stopped"
+        Notes.ran.append((values["message"], "done"))
+        return "Noted"
+"""
+
+
+@pytest.fixture
+def notes(builtin, write_module):
+    return builtin.add_file(write_module(NOTES, "notes.py"), "builtin").cls
+
+
+@pytest.fixture
+def clock(daemon, monkeypatch):
+    time = Time()
+
+    class Now(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return time.now.astimezone(tz)
+
+    monkeypatch.setattr(daemon.methods, "now", lambda *_: time.now)
+    monkeypatch.setattr("mycodo.services.devices.datetime", Now)
+    return time
+
+
+@pytest.fixture
+def grow(service):
+    """2 days at 24, 3 at 22 and 4 at 18."""
+    steps = [("Germinate", 2, 24), ("Vegetative", 3, 22), ("Flower", 4, 18)]
+    return program(service, "Grow", steps)
+
+
+def program(service, name, steps, kind="temperature", **options):
+    made = service.add("program", name, {"kind": kind} | options)
+    rows = [{"name": name, "length": days, "counted": "days", "value": value} for name, days, value in steps]
+    return service.set_rows(made.id, rows)
+
+
+def calc_program(made):
+    """A program of whole days, as it's worked with."""
+    steps = [calc.Step(row.id, "", row.options["length"], calc.Counted.DAYS, value=1.0) for row in made.rows]
+    return calc.Program(id=made.id, name=made.name, steps=tuple(steps))
+
+
+def run(devices, method, name="Tent 1", enabled=True, **options):
+    device = devices.add("function", "run_program", name=name, options={"program": {"method": method.id}} | options)
+    for which in ("begins", "ends", "finished"):
+        note = devices.add("action", "notes", name=which, parent_id=device.id, action_list=which)
+        devices.update(note.id, enabled=True)
+    return devices.update(device.id, enabled=enabled)
+
+
+async def noted(notes, *messages):
+    """Wait for the Actions that are to run, and compare what each was run for."""
+    await eventually(lambda: sum(what == "done" for _, what in notes.ran) >= len(messages))
+    assert tuple(message for message, what in notes.ran if what == "done") == messages
+    notes.ran.clear()
+
+
+async def shows(daemon, device, text):
+    with contextlib.suppress(AssertionError):
+        await eventually(lambda: text in (daemon.status_of(device.id).doing or ""))
+    assert text in daemon.status_of(device.id).doing, daemon.status_of(device.id)
+
+
+def local(*moment):
+    """A moment of the zone the tests' clock is in, as it's shown in this computer's."""
+    return f"{datetime(*moment, tzinfo=UTC).astimezone():%Y-%m-%d %H:%M}"
+
+
+async def on(daemon, device, clock, **more):
+    clock.on(**more)
+    daemon._runners[device.id].look_again()
+
+
+async def test_it_runs_through_its_steps(daemon, devices, notes, clock, grow, store):
+    device = run(devices, grow)
+    await daemon.start()
+    await shows(daemon, device, "Day 1 of 9, Germinate, day 1 of 2, until 2026-03-03 ")
+    await noted(notes, "Step 1, Germinate, begins")
+    await on(daemon, device, clock, days=2, seconds=1)
+    await shows(daemon, device, "Day 3 of 9, Vegetative, day 1 of 3")
+    await noted(notes, "Step 1, Germinate, ends", "Step 2, Vegetative, begins")
+    await on(daemon, device, clock, days=7)
+    await shows(daemon, device, "Finished 2026-03-10 ")
+    # Two passed at once: late, so it's what it is now
+    await noted(notes, "It's finished")
+    value = devices.get(device.id).measurements[3]
+    assert (value.kind, value.storage_unit) == ("temperature", "celsius")
+    # At its end there's no value
+    await eventually(lambda: set(store._series.get(value.id, {}).values()) == {24.0, 22.0})
+
+
+async def test_its_commands(daemon, devices, notes, clock, grow):
+    device = run(devices, grow)
+    await daemon.start()
+    await shows(daemon, device, "Germinate")
+    await noted(notes, "Step 1, Germinate, begins")
+
+    async def does(command, **fields):
+        return await daemon.command(device.id, command, fields)
+
+    assert (await does("freeze")).endswith("day 1 of 2, frozen")
+    clock.on(days=5)
+    assert (await does("resume")).startswith("Day 1 of 9, Germinate")
+    assert (await does("next_step")).startswith("Day 3 of 9, Vegetative, day 1 of 3")
+    await noted(notes, "Step 1, Germinate, ends", "Step 2, Vegetative, begins")
+    assert (await does("at_day", day=7)).startswith("Day 7 of 9, Flower, day 2 of 4")
+    await noted(notes, "Step 3, Flower, begins")
+    assert (await does("move", by=-1, unit="days")).startswith("Day 6 of 9, Flower, day 1 of 4")
+    assert (await does("previous_step")).startswith("Day 3 of 9, Vegetative, day 1 of 3")
+    await noted(notes, "Step 2, Vegetative, begins")
+    with pytest.raises(ModuleError, match="9"):
+        await does("at_day", day=400)
+    assert (await does("start_over")).startswith("Day 1 of 9, Germinate")
+    await noted(notes, "Step 1, Germinate, begins")
+    # On a date: nothing until then
+    assert (await does("start_over", on="2026-04-01")) == f"Starts {local(2026, 4, 1)}"
+    with pytest.raises(ModuleError, match="hasn't started"):
+        await does("next_step")
+    assert notes.ran == []
+
+
+async def test_every_step_that_passed_is_seen_to_in_order(daemon, devices, notes, clock, grow):
+    notes.takes = 0.05
+    device = run(devices, grow, after_time_off="every")
+    await daemon.start()
+    await noted(notes, "Step 1, Germinate, begins")
+    await on(daemon, device, clock, days=6)
+    await eventually(lambda: len(notes.ran) == 8)
+    # Each is done before the next begins, over the lists
+    assert [what for _, what in notes.ran] == ["starts", "done"] * 4
+    passed = ["Step 1, Germinate, ends", "Step 2, Vegetative, begins", "Step 2, Vegetative, ends"]
+    await noted(notes, *passed, "Step 3, Flower, begins")
+    # And none once it's deactivated
+    notes.takes = 0.3
+    await daemon.command(device.id, "start_over", {})
+    await on(daemon, device, clock, days=6)
+    await eventually(lambda: notes.ran)
+    devices.update(device.id, enabled=False)
+    await daemon.reload(device.id)
+    begun = len(notes.ran)
+    await asyncio.sleep(0.5)
+    assert len(notes.ran) <= begun + 1
+
+
+async def test_it_goes_on_after_a_restart(daemon, devices, database, builtin, store, notes, clock, grow, tmp_path):
+    device = run(devices, grow)
+    await daemon.start()
+    await noted(notes, "Step 1, Germinate, begins")
+    await daemon.stop()
+    clock.on(days=2, hours=5)
+    later = Daemon(database, builtin, store, pending_file=tmp_path / "other.jsonl", write_interval=0.02)
+    later.methods.now = lambda *_: clock.now
+    await later.start()
+    try:
+        await shows(later, device, "Day 3 of 9, Vegetative, day 1 of 3")
+        await noted(notes, "Step 1, Germinate, ends", "Step 2, Vegetative, begins")
+    finally:
+        await later.stop()
+
+
+async def test_it_starts_on_a_date(daemon, devices, database, notes, clock, grow, monkeypatch):
+    device = run(devices, grow, starts_on="2026-03-05")
+    await daemon.start()
+    await shows(daemon, device, f"Starts {local(2026, 3, 5)}")
+    assert notes.ran == []
+    # Another date, and a time of day it begins at
+    for options, starts in (
+        ({"starts_on": "2026-03-07"}, local(2026, 3, 7)),
+        ({"starts_on": "2026-03-07", "day_begins": "06:30"}, local(2026, 3, 7, 6, 30)),
+        # In the past: it's on its third day
+        ({"starts_on": "2026-02-27", "day_begins": "06:30"}, "Day 3 of 9, Vegetative, day 1 of 3"),
+    ):
+        devices.update(device.id, options={"program": {"method": grow.id}} | options)
+        await daemon.reload(device.id)
+        await shows(daemon, device, starts)
+    await noted(notes, "Step 2, Vegetative, begins")
+    # It runs now: another date is for the next time
+    devices.update(device.id, options={"program": {"method": grow.id}, "starts_on": "2026-06-01"})
+    await daemon.reload(device.id)
+    await asyncio.sleep(0.1)
+    await shows(daemon, device, "Day 3 of 9, Vegetative")
+
+
+async def test_another_program_goes_on_at_its_place(daemon, devices, database, notes, clock, grow, service):
+    other = program(service, "Other", [("Seed", 5, 25), ("Leaf", 5, 23), ("Bud", 5, 19)])
+    short = program(service, "Short", [("Only", 5, 25)])
+    device = run(devices, grow)
+    await daemon.start()
+    await noted(notes, "Step 1, Germinate, begins")
+    await on(daemon, device, clock, days=3)
+    await shows(daemon, device, "Vegetative, day 2 of 3")
+    await noted(notes, "Step 1, Germinate, ends", "Step 2, Vegetative, begins")
+    await eventually(lambda: saved(database, device)["program"]["record"]["number"] == 1)
+    with pytest.raises(InvalidOptions, match="It's in step 2, and that program has only 1"):
+        devices.update(device.id, options={"program": {"method": short.id}})
+    devices.update(device.id, options={"program": {"method": other.id}})
+    await daemon.reload(device.id)
+    await shows(daemon, device, "Day 7 of 15, Leaf, day 2 of 5")
+    # It goes on as the step that has begun: a dose isn't given twice. It ends as that one.
+    await on(daemon, device, clock, days=4)
+    await noted(notes, "Step 2, Leaf, ends", "Step 3, Bud, begins")
+
+
+@pytest.mark.parametrize(
+    "how", [{"repeat": "for", "lasts": 4 * 86400}, {"repeat": "until", "until": "2026-03-05T00:00:00+00:00"}]
+)
+async def test_the_step_its_over_in_ends(daemon, devices, notes, clock, service, how):
+    """A pump that's switched on as a step begins, and off as it ends."""
+    method = program(service, "Grow", [("Germinate", 2, 24), ("Vegetative", 3, 22)], **how)
+    device = run(devices, method)
+    await daemon.start()
+    await noted(notes, "Step 1, Germinate, begins")
+    await on(daemon, device, clock, days=2, seconds=1)
+    await noted(notes, "Step 1, Germinate, ends", "Step 2, Vegetative, begins")
+    await on(daemon, device, clock, days=2)
+    await shows(daemon, device, "Finished 2026-03-0")
+    await noted(notes, "Step 2, Vegetative, ends", "It's finished")
+
+
+async def test_the_step_ends_too_when_its_resumed_after_the_date_it_runs_until(daemon, devices, notes, clock, service):
+    until = {"repeat": "until", "until": "2026-03-05T00:00:00+00:00"}
+    method = program(service, "Grow", [("Germinate", 2, 24), ("Vegetative", 3, 22)], **until)
+    device = run(devices, method)
+    await daemon.start()
+    await noted(notes, "Step 1, Germinate, begins")
+    await on(daemon, device, clock, days=2, seconds=1)
+    await noted(notes, "Step 1, Germinate, ends", "Step 2, Vegetative, begins")
+    await daemon.command(device.id, "freeze", {})
+    await on(daemon, device, clock, days=5)
+    await shows(daemon, device, "frozen")
+    assert notes.ran == []
+    await daemon.command(device.id, "resume", {})
+    await shows(daemon, device, "Finished 2026-03-0")
+    await noted(notes, "Step 2, Vegetative, ends", "It's finished")
+
+
+async def test_a_step_its_moved_out_of_doesnt_end(daemon, devices, notes, clock, grow):
+    device = run(devices, grow)
+    await daemon.start()
+    await noted(notes, "Step 1, Germinate, begins")
+    await daemon.command(device.id, "move", {"by": 30, "unit": "days"})
+    await noted(notes, "It's finished")
+    assert await daemon.run_actions(device.id, "ends")
+    await noted(notes, "Run now")
+
+
+async def test_a_step_that_a_change_makes_shorter_ends(daemon, devices, notes, clock, grow, service):
+    device = run(devices, grow)
+    await daemon.start()
+    await noted(notes, "Step 1, Germinate, begins")
+    await on(daemon, device, clock, days=3)
+    await noted(notes, "Step 1, Germinate, ends", "Step 2, Vegetative, begins")
+    rows = [{"id": row.id} | row.options for row in service.get(grow.id).rows]
+    rows[1]["length"] = 1
+    service.set_rows(grow.id, rows)
+    await daemon.method_changed(grow.id)
+    await shows(daemon, device, "Flower, day 1 of 4")
+    await noted(notes, "Step 2, Vegetative, ends", "Step 3, Flower, begins")
+
+
+async def test_actions_that_take_longer_than_the_steps(daemon, devices, notes, clock, grow, caplog):
+    """What comes while they run waits. A step that's over before its turn is left out, begin and end, so it
+    doesn't fall further and further behind."""
+    hold = notes.hold = threading.Event()
+    device = run(devices, grow)
+    await daemon.start()
+    await eventually(lambda: notes.ran == [("Step 1, Germinate, begins", "starts")])
+    await daemon.command(device.id, "next_step", {})
+    await daemon.command(device.id, "next_step", {})
+    hold.set()
+    await noted(notes, "Step 1, Germinate, begins", "Step 1, Germinate, ends", "Step 3, Flower, begins")
+    assert "still ran: Step 2, Vegetative, begins, Step 2, Vegetative, ends" in caplog.text
+
+
+async def test_or_what_is_due_ends_those_that_still_run(daemon, devices, notes, clock, grow):
+    hold = notes.hold = threading.Event()
+    device = run(devices, grow)
+    devices.update(device.id, actions_again="start_over")
+    await daemon.start()
+    await eventually(lambda: notes.ran == [("Step 1, Germinate, begins", "starts")])
+    await daemon.command(device.id, "next_step", {})
+    # It's told to stop, and they don't wait for its time
+    await eventually(lambda: ("Step 1, Germinate, ends", "starts") in notes.ran)
+    assert notes.ran[1] == ("Step 1, Germinate, begins", "stopped")
+    # What ends a step that began is done in any case, and a step that never had its turn is left out
+    await daemon.command(device.id, "at_day", {"day": 7})
+    hold.set()
+    await eventually(lambda: ("Step 3, Flower, begins", "done") in notes.ran)
+    assert notes.ran[2:] == [
+        (f"Step {step}", what) for step in ("1, Germinate, ends", "3, Flower, begins") for what in ("starts", "done")
+    ]
+
+
+async def test_what_ends_a_step_isnt_lost_while_the_one_before_is_being_ended(daemon, devices, notes, clock, grow):
+    hold, returns = notes.hold, notes.returns = threading.Event(), threading.Event()
+    device = run(devices, grow)
+    devices.update(device.id, actions_again="start_over")
+    await daemon.start()
+    await eventually(lambda: notes.ran == [("Step 1, Germinate, begins", "starts")])
+    await daemon.command(device.id, "next_step", {})
+    await eventually(lambda: notes.ran[1:] == [("Step 1, Germinate, begins", "stopped")])
+    # Told to stop, and it hasn't returned: "ends" of step 1 and "begins" of step 2 wait for it
+    await daemon.command(device.id, "at_day", {"day": 7})
+    hold.set()
+    returns.set()
+    await noted(notes, "Step 1, Germinate, ends", "Step 3, Flower, begins")
+
+
+@pytest.mark.parametrize("again", ["skip", "start_over"])
+async def test_lists_asked_for_twice_at_once_dont_run_side_by_side(daemon, devices, notes, clock, grow, again):
+    notes.takes = 0.05
+    device = run(devices, grow)
+    devices.update(device.id, actions_again=again)
+    await daemon.start()
+    await noted(notes, "Step 1, Germinate, begins")
+    lists = daemon._lists[device.id]
+    lists.run_in_order([("ends", {"message": "one"}), ("finished", {"message": "two"})])
+    lists.run_in_order([("ends", {"message": "three"}), ("finished", {"message": "four"})])
+    due = ["one", "three", "four"] if again == "start_over" else ["one", "two", "three", "four"]
+    await eventually(lambda: ("four", "done") in notes.ran)
+    assert notes.ran == [(one, what) for one in due for what in ("starts", "done")]
+
+
+async def test_a_program_with_a_finished_method_over_it_ends_its_last_step_once(
+    daemon, devices, notes, clock, service, grow
+):
+    empty = service.add("schedule", "No points", {"kind": "temperature", "difference": True})
+    service.lay(grow.id, "plus", empty.id)
+    device = run(devices, grow)
+    await daemon.start()
+    await noted(notes, "Step 1, Germinate, begins")
+    await on(daemon, device, clock, days=2, seconds=1)
+    await noted(notes, "Step 1, Germinate, ends", "Step 2, Vegetative, begins")
+    await on(daemon, device, clock, days=3)
+    await noted(notes, "Step 2, Vegetative, ends", "Step 3, Flower, begins")
+    await on(daemon, device, clock, days=4)
+    await noted(notes, "Step 3, Flower, ends", "It's finished")
+
+
+async def test_another_program_picked_while_mycodo_was_off(
+    daemon, devices, database, builtin, store, notes, clock, grow, service, tmp_path
+):
+    other = program(service, "Other", [("Seed", 5, 25), ("Leaf", 5, 23), ("Bud", 5, 19)])
+    device = run(devices, grow)
+    await daemon.start()
+    await noted(notes, "Step 1, Germinate, begins")
+    await on(daemon, device, clock, days=3)
+    await eventually(lambda: saved(database, device)["program"]["record"]["number"] == 1)
+    await daemon.stop()
+    devices.update(device.id, options={"program": {"method": other.id}})
+    later = Daemon(database, builtin, store, pending_file=tmp_path / "other.jsonl", write_interval=0.02)
+    later.methods.now = lambda *_: clock.now
+    await later.start()
+    try:
+        await shows(later, device, "Day 7 of 15, Leaf, day 2 of 5")
+    finally:
+        await later.stop()
+
+
+def test_what_it_records_is_of_the_programs_kind(devices, database, notes, grow, service):
+    wet = program(service, "Wet", [("Only", 5, 60)], kind="humidity")
+    plain = program(service, "Plain", [("Only", 5, 60)], kind="")
+    lamp = program(service, "Lamp", [("Only", 5, True)], kind="", on_off=True)
+
+    def kinds(device):
+        value = devices.get(device.id).measurements[3]
+        return value.kind, value.storage_unit
+
+    device = run(devices, grow, enabled=False)
+    assert kinds(device) == ("temperature", "celsius")
+    for method, kind in (
+        (lamp, ("boolean", "bool")),
+        (plain, ("setpoint", "none")),
+        (wet, ("humidity", "percent")),
+    ):
+        devices.update(device.id, options={"program": {"method": method.id}})
+        assert kinds(device) == kind
+    # Once it was active, its values are recorded
+    devices.update(device.id, enabled=True)
+    with pytest.raises(InvalidOptions, match="Tent 1 has recorded values of the kind humidity"):
+        devices.update(device.id, options={"program": {"method": grow.id}})
+    devices.update(device.id, enabled=False)
+    with pytest.raises(InvalidOptions, match="Add another Run a Program for a method of the kind temperature"):
+        devices.update(device.id, options={"program": {"method": grow.id}})
+    with database.read() as session:
+        assert session.get(DeviceState, (device.id, RECORDED_KEY)) is not None
+
+
+# What others read by a run
+
+
+def follower(devices, probe, method, run=None, name="Heater", **options):
+    options |= {
+        "measurement": temperature(probe),
+        "setpoint_source": "method",
+        "setpoint_method": {"method": method.id},
+    }
+    if run is not None:
+        options["setpoint_run"] = {"device": run.id}
+    device = devices.add("function", "tracks", name=name, options=options)
+    return devices.update(device.id, enabled=True)
+
+
+@pytest.fixture
+def heat(service):
+    """The temperatures of a grow: as many days a step as it, and one more step than it has."""
+    return program(service, "Heat", [("One", 2, 25), ("Two", 3, 23), ("Three", 4, 19)])
+
+
+async def gives(tracks, value=None, why=""):
+    """Wait until the one that follows was told that."""
+
+    def so():
+        answer = tracks.answers[-1] if tracks.answers else None
+        return answer is not None and (answer.value, why in answer.why) == (value, True)
+
+    with contextlib.suppress(AssertionError):
+        await eventually(so)
+    assert so(), tracks.answers[-1:]
+
+
+async def test_one_that_reads_by_a_run_is_where_that_is(
+    daemon, devices, database, notes, clock, grow, heat, tracks, probe
+):
+    tent = run(devices, grow)
+    clock.on(hours=1)
+    reads = follower(devices, probe, heat, tent)
+    await daemon.start()
+    await gives(tracks, 25.0)
+    # At once when it's moved, though it has no period
+    await daemon.command(tent.id, "at_day", {"day": 4})
+    await gives(tracks, 23.0)
+    answer = tracks.answers[-1]
+    assert (answer.stands.name, answer.stands.day, answer.stands.run_day) == ("Two", 2, 4)
+    await daemon.command(tent.id, "freeze", {})
+    clock.on(days=30)
+    daemon._runners[reads.id].look_again()
+    await eventually(lambda: tracks.answers[-1].stands.frozen)
+    assert tracks.answers[-1].value == 23.0
+    await daemon.command(tent.id, "resume", {})
+    await daemon.command(tent.id, "next_step", {})
+    await gives(tracks, 19.0)
+    # It has no place of its own, and can't change the one it reads by
+    assert saved(database, reads) == {}
+    with pytest.raises(ModuleError, match="read by a run"):
+        daemon._runners[reads.id]._context.program("setpoint_method").next_step()
+    # Not by that any more: it begins now
+    devices.update(reads.id, options=devices.get(reads.id).options | {"setpoint_run": None})
+    await daemon.reload(reads.id)
+    await gives(tracks, 25.0)
+
+
+async def test_a_run_that_isnt_running_is_read_by_as_its_saved(
+    daemon, devices, database, builtin, store, notes, clock, grow, heat, tracks, probe, tmp_path
+):
+    tent = run(devices, grow, enabled=False)
+    reads = follower(devices, probe, heat, tent)
+    await daemon.start()
+    await gives(tracks, None, "Waiting for Tent 1")
+    devices.update(tent.id, enabled=True)
+    await daemon.reload(tent.id)
+    await gives(tracks, 25.0)
+    await eventually(lambda: saved(database, tent)["program"].get("record"))
+    clock.on(days=3)
+    await daemon.stop()
+    tracks.answers.clear()
+    # Its Function can't be started: its place counts all the same
+    with database.write() as session:
+        session.get(Device, tent.id).module_options_version = 99
+    later = Daemon(database, builtin, store, pending_file=tmp_path / "other.jsonl", write_interval=0.02)
+    later.methods.now = lambda *_: clock.now
+    await later.start()
+    try:
+        await gives(tracks, 23.0)
+        # Deactivated, it begins anew the next time: until then there's nothing to read by
+        devices.update(tent.id, enabled=False)
+        await later.reload(tent.id)
+        await gives(tracks, None, "Waiting for Tent 1")
+        assert later.status_of(reads.id).state == "running"
+    finally:
+        await later.stop()
+
+
+async def test_a_run_on_a_date_is_waited_for(daemon, devices, notes, clock, grow, heat, tracks, probe):
+    tent = run(devices, grow, starts_on="2026-03-05")
+    follower(devices, probe, heat, tent)
+    await daemon.start()
+    await gives(tracks, None, "Waiting for Tent 1")
+    assert tracks.answers[-1].next_change == datetime(2026, 3, 5, tzinfo=UTC)
+    clock.on(days=4)
+    await daemon.command(tent.id, "freeze", {})
+    await gives(tracks, 25.0)
+
+
+async def test_what_reads_by_a_run_waits_for_the_clock_with_it(unset, devices, notes, grow, heat, tracks, probe):
+    """The run began before this start of Mycodo or on a date, and the clock isn't known to be right."""
+    tent = run(devices, grow, starts_on="2026-03-01")
+    follower(devices, probe, heat, tent, setpoint_wait_for_clock=False)
+    await unset.start()
+    await gives(tracks, None, "Tent 1 waits for the right time")
+    with pytest.raises(ModuleError, match="waits for the right time"):
+        await unset.command(tent.id, "next_step", {})
+    await unset.clock_is_right()
+    await eventually(lambda: tracks.answers[-1].why != "Tent 1 waits for the right time")
+
+
+async def test_a_run_thats_read_by_isnt_deleted(devices, notes, grow, heat, tracks, probe):
+    tent = run(devices, grow)
+    reads = follower(devices, probe, heat, tent)
+    with pytest.raises(InUse, match="Heater"):
+        devices.delete(tent.id)
+    # Something that runs no program isn't one to go by
+    with pytest.raises(InvalidOptions):
+        devices.update(reads.id, options=devices.get(reads.id).options | {"setpoint_run": {"device": reads.id}})
+    devices.delete(reads.id)
+    devices.delete(tent.id)
+
+
+async def test_a_module_sees_nothing_of_what_mycodo_keeps(daemon, devices, notes, clock, grow):
+    device = run(devices, grow)
+    await daemon.start()
+    await noted(notes, "Step 1, Germinate, begins")
+    context = daemon._runners[device.id]._context
+    assert not [key for key in context.run_state if "method" in key]
+
+
+async def test_what_is_done_while_the_clock_is_wrong_is_moved_alone(unset, devices, database, notes, clock, grow):
+    """A run from before this start, on a Pi that starts at the time it was switched off. It doesn't wait, and is
+    frozen meanwhile. The clock is put right by three hours: it froze then, and the rest of its place stays."""
+    device = run(devices, grow, wait_for_clock=False)
+    began = clock.now
+    record = calc.place(calc_program(grow), calc.begin(began), began).record
+    value = {"method": grow.id, "start": began.isoformat(), "clock_right": True, "by": "before"}
+    with database.write() as session:
+        key = f"{METHOD_KEY}program"
+        session.add(DeviceState(device_id=device.id, key=key, value=value | {"record": record.plain()}))
+    await unset.start()
+    clock.on(hours=1)
+    await unset.command(device.id, "freeze", {})
+    froze = clock.now
+    await eventually(lambda: saved(database, device)["program"].get("wrong") == ["counting_since", "frozen_since"])
+    place = unset._runners[device.id]._context.methods
+    unset.methods.clock_was_set(3 * 3600.0, True)
+    place.clock_was_set(3 * 3600.0, False)
+    await eventually(lambda: "wrong" not in saved(database, device)["program"])
+    after = saved(database, device)["program"]["record"]
+    assert datetime.fromisoformat(after["frozen_since"]) == froze + timedelta(hours=3)
+    assert datetime.fromisoformat(after["began"]) == datetime.fromisoformat(after["entered"]) == began

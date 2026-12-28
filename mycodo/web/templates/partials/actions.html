@@ -7,6 +7,7 @@
 {% endif %}
 {% for list in lists %}
 {% if list.label %}<h3>{{ list.label }}</h3>{% endif %}
+{% if list.help %}<p class="muted small">{{ list.help }}</p>{% endif %}
 {% if list.actions %}
 <table class="list actions-list">
   <thead><tr><th>{{ _("Order") }}</th><th>{{ _("Action") }}</th><th>{{ _("State") }}</th><th></th></tr></thead>

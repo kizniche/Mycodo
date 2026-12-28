@@ -176,6 +176,9 @@ def test_a_users_own_look(users, admin):
         users.update(admin.id, theme="neon")
     with pytest.raises(ServiceError, match="The density is one of compact, comfortable"):
         users.update(admin.id, density="tiny")
+    assert changed.menu_place is None and users.update(admin.id, menu_place="top").menu_place == "top"
+    with pytest.raises(ServiceError, match="The menu's place is one of side, top"):
+        users.update(admin.id, menu_place="bottom")
 
 
 def test_a_password_hashed_with_older_settings_is_brought_up_to_date(database):

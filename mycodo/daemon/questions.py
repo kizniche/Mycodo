@@ -90,6 +90,9 @@ class Questions:
             "show": context.show,
             "waiting": context.waiting,
             "run_actions": lambda which, values: context.run_actions(which, _named(values)),
+            "run_actions_in_order": lambda lists: context.run_actions_in_order(
+                [(str(which), _named(values)) for which, values in lists]
+            ),
             "clock_right": lambda: context.clock_right,
             "outputs.state": lambda channel: context.outputs.state(str(channel)),
         }
@@ -97,6 +100,7 @@ class Questions:
             "reading": lambda measurement, max_age: context.reading(str(measurement), max_age),
             "method": lambda option: context.method(option if option is None else str(option)).plain(),
             "tracked": lambda name: context.tracked(str(name)).plain(),
+            "program": lambda option, do, given: context.methods.program(str(option), str(do), _named(given)),
             "store": context.store,
             "outputs.set": lambda channel, state, amount, duration: context.outputs.set(
                 str(channel), state=state, amount=amount, duration=duration

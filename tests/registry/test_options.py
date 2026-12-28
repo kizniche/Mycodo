@@ -112,6 +112,24 @@ def test_these_options_are_declared_correctly():
         ([{"id": "a", "type": "method", "label": "x", "values_of": "b"}], "options.a", "'values_of' names"),
         ([{"id": "a", "type": "measurement", "label": "x", "converts_to": "a"}], "options.a", "'converts_to' names"),
         ([{"id": "a", "type": "number", "label": "x", "values_of": "b"}], "options.a", "values_of"),
+        ([{"id": "a", "type": "method", "label": "x", "day_begins": "b"}], "options.a", "the time a new day begins at"),
+        ([{"id": "a", "type": "method", "label": "x", "starts_on": "a"}], "options.a", "the date it begins on"),
+        ([{"id": "a", "type": "method", "label": "x", "by": "b"}], "options.a", "the run it's read by"),
+        (
+            [{"id": "a", "type": "method", "label": "x", "by": "b"},
+             {"id": "b", "type": "device", "label": "y", "kinds": ["function"], "modules": ["run_program"]}],
+            "options.a",
+            "reads True",
+        ),
+        (
+            [{"id": "a", "type": "method", "label": "x", "by": "b"},
+             {"id": "b", "type": "device", "label": "y", "kinds": ["function"], "reads": True}],
+            "options.a",
+            "modules ['run_program']",
+        ),
+        ([{"id": "a", "type": "method", "label": "x", "keeps_place": "yes"}], "options.a", "keeps_place is True or"),
+        ([{"id": "a", "type": "device", "label": "x", "reads": 1}], "options.a", "reads is True or False"),
+        ([{"id": "a", "type": "text", "label": "x", "reads": True}], "options.a", "reads"),
         (
             [{"id": "b", "type": "measurement", "label": "x"},
              {"id": "a", "type": "measurement_value", "label": "y", "of": "b", "difference": "yes"}],
@@ -260,8 +278,8 @@ def test_the_methods_in_use_are_found_by_where_theyre_picked():
     ]
     assert tools.check_options(options, "options") == []
     values = {"by": "method", "plan": {"method": "m"}, "zones": [{"id": "z", "plan": {"method": "n"}}, {"id": "y"}]}
-    assert tools.methods_chosen(options, values) == {"plan": "m", "zones.z.plan": "n"}
-    assert tools.methods_chosen(options, values | {"by": "number"}) == {"zones.z.plan": "n"}
+    assert tools.methods_chosen(options, values) == {"plan": tools.Chosen("m"), "zones.z.plan": tools.Chosen("n")}
+    assert tools.methods_chosen(options, values | {"by": "number"}) == {"zones.z.plan": tools.Chosen("n")}
 
 
 def test_required_options_without_a_value_are_listed(model):
@@ -396,3 +414,11 @@ def test_an_option_behind_a_hidden_option_is_hidden_too():
     assert tools.missing_required(options, {"mode": "b", "only_b": "y"}) == []
     # Two options that each wait for the other are never shown, so never needed
     assert tools.missing_required(options, {"mode": "a", "first": "x", "second": "x"}) == []
+
+
+@pytest.mark.parametrize("typed", ["0026-03-01", "1899-12-31", "2201-01-01"])
+def test_a_date_in_a_year_nobody_means_is_refused(typed):
+    model = tools.build_model("options", [{"id": "on", "type": "date", "label": "On"}])
+    with pytest.raises(tools.InvalidOptions, match="from 1900 to 2200"):
+        tools.validate(model, {"on": typed})
+    assert tools.to_stored(tools.validate(model, {"on": "2026-03-01"})) == {"on": "2026-03-01"}

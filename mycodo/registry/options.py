@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from typing import Annotated, Any, Literal
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
     BeforeValidator,
     ConfigDict,
@@ -23,7 +24,9 @@ from pydantic import (
 )
 from pydantic_core import SchemaError
 
+from mycodo.methods.types import YEARS
 from mycodo.module.loading import Problem
+from mycodo.module.program import RUN_MODULE
 from mycodo.module.values import Values
 
 ID_PATTERN = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
@@ -108,8 +111,8 @@ TYPES: dict[str, set[str]] = {
     "measurements": {"kinds", "device_kinds", "min_items", "max_items"},
     "measurement_value": {"of", "difference", "min", "max"},
     "channel": {"types", "controls"},
-    "device": {"kinds", "modules"},
-    "method": {"kinds", "values_of"},
+    "device": {"kinds", "modules", "reads"},
+    "method": {"kinds", "values_of", "day_begins", "starts_on", "keeps_place", "by"},
     "gpio_pin": {"can"},
     "i2c": {"addresses"},
     "spi": set(),
@@ -164,6 +167,14 @@ class InvalidOptions(ValueError):
     def __init__(self, errors: dict[str, str]) -> None:
         super().__init__("; ".join(f"{option}: {message}" for option, message in errors.items()))
         self.errors = errors
+
+
+def _meant(day: datetime.date) -> datetime.date:
+    """A date in a year someone means: a browser takes "26" for the year 26."""
+    first, last = YEARS
+    if not first <= day.year <= last:
+        raise ValueError(f"The year {day.year} can't be meant: it has to be from {first} to {last}")
+    return day
 
 
 def _choice_values(choices: Sequence[Any]) -> list[Any]:
@@ -251,6 +262,24 @@ def check_options(options: Any, field: str, top_level: bool = True) -> list[Prob
                     problems.append(
                         Problem(f"{field}.{option.get('id')}", f"'{key}' names the measurement option {what}")
                     )
+        for key, wanted, what in (
+            ("day_begins", "time_of_day", "the time a new day begins at"),
+            ("starts_on", "date", "the date it begins on"),
+            ("by", "device", "the run it's read by"),
+        ):
+            if option.get("type") == "method" and key in option:
+                target = next((o for o in options if isinstance(o, Mapping) and o.get("id") == option[key]), None)
+                if target is None or target.get("type") != wanted:
+                    problems.append(
+                        Problem(f"{field}.{option.get('id')}", f"'{key}' names the {wanted} option with {what}")
+                    )
+                elif key == "by" and (target.get("modules") != [RUN_MODULE] or not target.get("reads")):
+                    problems.append(
+                        Problem(
+                            f"{field}.{option.get('id')}",
+                            f"'by' names a device option with modules [{RUN_MODULE!r}] and reads True",
+                        )
+                    )
     return problems
 
 
@@ -307,7 +336,7 @@ def _check_type(option: Mapping[str, Any], option_type: str, where: str, top_lev
     for name in ("min", "max", "step", "min_length", "max_length", "min_items", "max_items"):
         if name in option and (isinstance(option[name], bool) or not isinstance(option[name], int | float)):
             problems.append(Problem(where, f"{name} is a number"))
-    for name in ("controls", "live", "difference"):
+    for name in ("controls", "live", "difference", "keeps_place", "reads"):
         if name in option and not isinstance(option[name], bool):
             problems.append(Problem(where, f"{name} is True or False"))
     if option.get("live") and not top_level:
@@ -382,7 +411,7 @@ def _field(option: Mapping[str, Any]) -> tuple[Any, Any]:
     elif option_type == "time_of_day":
         annotation = Annotated[datetime.time, BeforeValidator(_text_only)]
     elif option_type == "date":
-        annotation = Annotated[datetime.date, BeforeValidator(_text_only)]
+        annotation = Annotated[datetime.date, BeforeValidator(_text_only), AfterValidator(_meant)]
     elif option_type == "measurements":
         annotation = list[MeasurementRef]
     elif option_type in REFERENCES:
@@ -508,10 +537,42 @@ def references(options: Sequence[Mapping[str, Any]], values: Mapping[str, Any]) 
     return found
 
 
+@dataclass(frozen=True, slots=True)
+class Chosen:
+    """A method that's picked in an option, with what the options beside it say of how it's gone by."""
+
+    method: str
+    # For its program: the time of day a new day begins at, and the date it begins on
+    day_begins: datetime.time | None = None
+    starts_on: datetime.date | None = None
+    # Whether another program that's picked goes on at the place of the one before
+    keeps_place: bool = False
+    # The ID of the run it's read by. Without one it's at a place of its own.
+    by: str = ""
+
+
+def _chosen(
+    option: Mapping[str, Any], method: str, beside: Sequence[Mapping[str, Any]], values: Mapping[str, Any]
+) -> Chosen:
+    shown = shown_options(beside, values)
+
+    def given(key: str) -> Any:
+        return values.get(option[key]) if option.get(key) in shown else None
+
+    begins, on, by = given("day_begins"), given("starts_on"), given("by")
+    return Chosen(
+        method,
+        datetime.time.fromisoformat(begins) if begins else None,
+        datetime.date.fromisoformat(on) if on else None,
+        bool(option.get("keeps_place")),
+        str(by["device"]) if by else "",
+    )
+
+
 def methods_chosen(
     options: Sequence[Mapping[str, Any]], values: Mapping[str, Any], hidden: bool = False
-) -> dict[str, str]:
-    """The IDs of the methods that are picked, by the option. Not in one that's hidden: it isn't in use.
+) -> dict[str, Chosen]:
+    """The methods that are picked, by the option. Not in one that's hidden: it isn't in use.
 
     :param hidden: also in those
 
@@ -522,11 +583,12 @@ def methods_chosen(
     for path, option, value, shown in _walk(options, values):
         if option["type"] != "method" or not value or not (shown or hidden):
             continue
-        parts = path.split(".")
+        parts, beside, among = path.split("."), options, values
         if len(parts) == 3:
-            item = values[parts[0]][int(parts[1])]
-            parts[1] = str(item.get(ITEM_ID) or parts[1])
-        found[".".join(parts)] = str(value["method"])
+            among = values[parts[0]][int(parts[1])]
+            beside = next(one["options"] for one in options if one["id"] == parts[0])
+            parts[1] = str(among.get(ITEM_ID) or parts[1])
+        found[".".join(parts)] = _chosen(option, str(value["method"]), beside, among)
     return found
 
 
