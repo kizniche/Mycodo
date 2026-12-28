@@ -453,6 +453,7 @@ def create_app(
         methods=methods,
         registry=registry,
     )
+    app.state.told = site.told
     device_pages.add_pages(app, site)
     method_pages.add_pages(app, site)
     # The API is an application of its own: its description lists its addresses and none of the pages'

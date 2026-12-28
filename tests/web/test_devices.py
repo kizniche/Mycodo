@@ -1,14 +1,20 @@
 """The pages for devices: the list, adding one, a device's own page, and the parts that keep themselves up to date."""
 
+import asyncio
 import re
+import socket
+import time
 
+import httpx
 import pytest
+import uvicorn
 from argon2 import PasswordHasher
 
 from mycodo.config import Config
 from mycodo.registry import Registry
 from mycodo.services import DeviceService, UserService
 from mycodo.web.app import create_app
+from mycodo.web.cli import _Server
 from mycodo.web.daemon import DaemonDown, DaemonRefused
 from mycodo.web.devices import clock, number, plain
 
@@ -559,6 +565,42 @@ def test_what_each_role_may_do_with_devices(client, daemon):
     assert client.get("/inputs").headers["location"] == "/login?next=%2Finputs"
     part = client.get(f"/inputs/{device.id}/row", headers={"HX-Request": "true"})
     assert (part.status_code, part.headers["hx-redirect"]) == (401, "/login")
+
+
+def test_the_web_server_stops_while_a_page_is_open(client, daemon):
+    """As the mycodo-web command runs it, on a TCP socket so it runs everywhere."""
+
+    async def events():
+        yield {"type": "status", "device": "a"}
+        await asyncio.Event().wait()
+
+    daemon.events = events
+
+    async def stop():
+        app = client._client._transport.app
+        with socket.create_server(("127.0.0.1", 0)) as listener:
+            server = _Server(uvicorn.Config(app, log_config=None))
+            serving = asyncio.create_task(server.serve(sockets=[listener]))
+            address = f"http://127.0.0.1:{listener.getsockname()[1]}/live/events"
+            lines = []
+            async with (
+                httpx.AsyncClient(timeout=10, cookies=dict(client.cookies)) as browser,
+                browser.stream("GET", address) as page,
+            ):
+                assert page.status_code == 200
+                async for line in page.aiter_lines():
+                    lines.append(line)
+                    if line.startswith("data"):
+                        began, server.should_exit = time.monotonic(), True
+            await asyncio.wait_for(serving, 10)
+            return lines, time.monotonic() - began
+
+    lines, took = asyncio.run(stop())
+    # It isn't the daemon that stopped, so the page isn't told that it did
+    assert [line for line in lines if line] == ["retry: 5000", "event: status", 'data: {"device": "a"}']
+    assert took < 3
+    # One that asks while it stops is let go of too
+    assert client.get("/live/events").text == "retry: 5000\n\n"
 
 
 def test_what_happens_in_the_daemon_reaches_the_pages_as_it_happens(client, daemon):

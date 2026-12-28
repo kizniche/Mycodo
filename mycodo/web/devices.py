@@ -98,9 +98,12 @@ class Told:
 
     def __init__(self) -> None:
         self._streams: set[asyncio.Queue[dict[str, Any] | None]] = set()
+        self._ended = False
 
     def add(self, stream: "asyncio.Queue[dict[str, Any] | None]") -> None:
         self._streams.add(stream)
+        if self._ended:
+            stream.put_nowait({"type": "end"})
 
     def remove(self, stream: "asyncio.Queue[dict[str, Any] | None]") -> None:
         self._streams.discard(stream)
@@ -113,6 +116,14 @@ class Told:
             if stream.full():
                 stream.get_nowait()
             stream.put_nowait({"type": "arranged", "from": sender[:40]})
+
+    def end(self) -> None:
+        """The web server stops: every stream ends, or it would wait for the pages to be closed."""
+        self._ended = True
+        for stream in self._streams:
+            if stream.full():
+                stream.get_nowait()
+            stream.put_nowait({"type": "end"})
 
 
 @dataclass(frozen=True)
@@ -637,6 +648,9 @@ async def _relay(
             if event is None:
                 # The daemon stopped or isn't running: said, and the browser asks again later
                 yield 'event: daemon\ndata: {"running": false}\n\n'
+                return
+            if event.get("type") == "end":
+                # The browser asks again by itself, of the web server that comes after this one
                 return
             if event.get("type") in ("status", "measurements", "log", "channel") and event.get("device"):
                 yield f"event: {event['type']}\ndata: {json.dumps({'device': event['device']})}\n\n"
