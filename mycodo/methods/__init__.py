@@ -8,16 +8,23 @@ This package works the values out and nothing else: it has no database and no cl
 method comes in as plain data and a time with its zone, and an answer goes out.
 """
 
-from mycodo.methods.schedule import check, curve, value
+from mycodo.methods.reading import check_laid, curve, value
+from mycodo.methods.schedule import check
 from mycodo.methods.types import (
     LAST_DAY,
+    MOST_DEEP,
+    MOST_LAID,
     MOST_POINTS,
+    After,
     Answer,
     Bezier,
     Cycle,
     End,
+    How,
     Is,
+    Laid,
     MethodError,
+    Part,
     Point,
     Schedule,
     Sine,
@@ -28,13 +35,19 @@ from mycodo.methods.types import (
 
 __all__ = [
     "LAST_DAY",
+    "MOST_DEEP",
+    "MOST_LAID",
     "MOST_POINTS",
+    "After",
     "Answer",
     "Bezier",
     "Cycle",
     "End",
+    "How",
     "Is",
+    "Laid",
     "MethodError",
+    "Part",
     "Point",
     "Schedule",
     "Sine",
@@ -42,6 +55,7 @@ __all__ = [
     "TooMuchToDraw",
     "Value",
     "check",
+    "check_laid",
     "curve",
     "value",
 ]

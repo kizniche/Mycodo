@@ -11,6 +11,9 @@ Value = float | bool | None
 
 # The most points a schedule can have
 MOST_POINTS = 1000
+# The most methods that can be laid over one, and how many deep they can be laid over each other
+MOST_LAID = 20
+MOST_DEEP = 10
 
 
 class MethodError(ValueError):
@@ -53,6 +56,36 @@ class End(StrEnum):
     FINISHED = "finished"
     LAST = "last"
     VALUE = "value"
+
+
+class How(StrEnum):
+    """How a method that's laid over another changes it."""
+
+    # Its value is a percentage of the other's
+    TIMES = "times"
+    # Its value is a difference that's added
+    PLUS = "plus"
+
+
+class After(StrEnum):
+    """What becomes of a method when one that's laid over it has finished."""
+
+    # The last value of the one laid over goes on
+    LAST = "last"
+    # The whole is finished, as Mycodo 8's cascade was
+    FINISHED = "finished"
+
+
+@dataclass(frozen=True, slots=True)
+class Laid:
+    """One method laid over another: it scales or shifts it."""
+
+    how: How
+    # The ID of the method that's laid over
+    method: str
+    finished: After = After.LAST
+    # The entry's own ID, which the rows that say who uses what are filed under
+    id: str = ""
 
 
 # A point's day in a month cycle that means the month's last day
@@ -134,6 +167,15 @@ class Schedule:
     # The lowest and highest it can give
     lowest: float | None = None
     highest: float | None = None
+    # What every method has. Its ID and name, for one that's named by another and for the words of an answer.
+    id: str = ""
+    name: str = ""
+    # What its values are: a kind of measurement by its name, or "" for a plain number. Of a kind they
+    # can be differences ("2 above"), which is what shifts another.
+    kind: str = ""
+    difference: bool = False
+    # The methods laid over it
+    laid: tuple[Laid, ...] = ()
     _hash: int = field(default=0, init=False, repr=False, compare=False)
     # What check() says is wrong with it: None until it's asked, "" for nothing
     _checked: str | None = field(default=None, init=False, repr=False, compare=False)
@@ -141,6 +183,8 @@ class Schedule:
     def __post_init__(self) -> None:
         if not isinstance(self.points, tuple):
             object.__setattr__(self, "points", tuple(self.points))
+        if not isinstance(self.laid, tuple):
+            object.__setattr__(self, "laid", tuple(self.laid))
 
     def __hash__(self) -> int:
         if not self._hash:
@@ -162,6 +206,28 @@ class Is(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
+class Part:
+    """What one method that's laid over another gave to an answer."""
+
+    how: How
+    # The ID and the name of the method laid over
+    method: str = ""
+    name: str = ""
+    # A value, or nothing, which is left out
+    what: Is = Is.VALUE
+    value: float | None = None
+
+    def plain(self) -> dict[str, Any]:
+        return {
+            "how": self.how.value,
+            "method": self.method,
+            "name": self.name,
+            "what": self.what.value,
+            "value": self.value,
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class Answer:
     """What a method gives at one moment. Every part has a default, since it's sent to a user's module too."""
 
@@ -174,6 +240,11 @@ class Answer:
     next_change: datetime.datetime | None = None
     # When it finishes, or finished
     finishes: datetime.datetime | None = None
+    # "lowest" or "highest" when the value was kept at the method's lowest or highest, for the page to say
+    limit: str = ""
+    # With methods laid over it: what the method gave by itself, and what each of them gave
+    own: float | None = None
+    parts: tuple[Part, ...] = ()
 
     def plain(self) -> dict[str, Any]:
         """As plain data, for the socket to a user's module and for the web API."""
@@ -184,6 +255,9 @@ class Answer:
             "moving": self.moving,
             "next_change": self.next_change.isoformat() if self.next_change else None,
             "finishes": self.finishes.isoformat() if self.finishes else None,
+            "limit": self.limit,
+            "own": self.own,
+            "parts": [part.plain() for part in self.parts],
         }
 
     @classmethod
@@ -198,15 +272,41 @@ class Answer:
             except ValueError:
                 return None
 
+        def number(found: Any) -> float | None:
+            return float(found) if isinstance(found, int | float) and not isinstance(found, bool) else None
+
+        def kind(found: Any) -> Is | None:
+            return Is(found) if isinstance(found, str) and found in set(Is) else None
+
+        parts = []
+        listed = data.get("parts")
+        for each in listed if isinstance(listed, list) else []:
+            # One that says something this version doesn't know is left out
+            how = each.get("how") if isinstance(each, Mapping) else None
+            if isinstance(how, str) and how in set(How):
+                parts.append(
+                    Part(
+                        How(how),
+                        str(each.get("method") or ""),
+                        str(each.get("name") or ""),
+                        kind(each.get("what")) or Is.VALUE,
+                        number(each.get("value")),
+                    )
+                )
+
         what = data.get("what")
         value = data.get("value")
         if not isinstance(value, bool):
-            value = float(value) if isinstance(value, int | float) else None
+            value = number(value)
+        limit = data.get("limit")
         return cls(
-            what=Is(what) if isinstance(what, str) and what in set(Is) else Is.NO_VALUE,
+            what=kind(what) or Is.NO_VALUE,
             value=value,
             why=str(data.get("why") or ""),
             moving=data.get("moving") is True,
             next_change=when(data.get("next_change")),
             finishes=when(data.get("finishes")),
+            limit=limit if limit in ("lowest", "highest") else "",
+            own=number(data.get("own")),
+            parts=tuple(parts),
         )
