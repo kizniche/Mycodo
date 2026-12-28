@@ -8,15 +8,33 @@ Colors and text sizes are in app.css, by class, so a drawing has the page's them
 """
 
 import dataclasses
+import functools
+import logging
 import math
 from collections.abc import Callable, Mapping, Sequence
-from datetime import UTC, datetime, timedelta, tzinfo
+from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from typing import Any
 
 from markupsafe import Markup, escape
 
 from mycodo import methods
-from mycodo.methods import Cycle, Ends, Is, Method, Program, Repeat, Schedule, Sine, Stretch, TooMuchToDraw, Value
+from mycodo.expressions import ExpressionError
+from mycodo.methods import (
+    Counted,
+    Cycle,
+    Ends,
+    Is,
+    Method,
+    Program,
+    Repeat,
+    Schedule,
+    Sine,
+    Stretch,
+    TooMuchToDraw,
+    Value,
+)
+
+logger = logging.getLogger(__name__)
 
 MINUTE, HOUR, DAY = 60, 3600, 86400
 # What can be asked for in place of a schedule's own cycle: its name, what it's called, and its days
@@ -35,6 +53,8 @@ MOST_CURVE = 900
 LOOKS = 24
 MOST_PARTS = 5000
 TOO_MUCH = "It changes too often to draw over this long a stretch."
+# The most moments that are looked at for a line in a list
+MOST_SMALL = 10_000
 _CYCLE_DAYS = {Cycle.DAY: 1, Cycle.WEEK: 7, Cycle.MONTH: 28, Cycle.YEAR: 365}
 
 # The size of a drawing, and where in it the lines are
@@ -60,6 +80,8 @@ class Values:
     convert: Convert = float
     symbol: str = ""
     on_off: bool = False
+    # Whether a line stays a line in the unit: a user's own conversion can be any calculation
+    linear: bool = True
 
     def text(self, value: Value) -> str:
         if value is None:
@@ -79,6 +101,8 @@ class Drawing:
     # What there is to say about what's drawn
     about: str = ""
     problem: str = ""
+    # Whether another stretch of a schedule can be asked for: not where it has no place in the calendar
+    stretches: bool = True
 
 
 def tidy(value: float) -> str:
@@ -92,6 +116,8 @@ def tidy(value: float) -> str:
 
 def lasts(seconds: float) -> str:
     """A length of time in words: "91 days", "1 h 30 min"."""
+    if not seconds < 1e12:
+        return "more than 30,000 years"
     parts = []
     left = seconds
     for size, one, many in ((DAY, "day", "days"), (HOUR, "h", "h"), (MINUTE, "min", "min")):
@@ -114,10 +140,30 @@ def draw(
     :param span: for a schedule, one of SPANS, or its own cycle
     :param small: only its line, for a list
     """
-    if isinstance(method, Program):
-        return _program(method, held, now, values, small)
-    assert isinstance(method, Schedule)
-    return _schedule(method, held, now, values, span, small)
+    try:
+        if isinstance(method, Program):
+            return _program(method, held, now, values, small)
+        assert isinstance(method, Schedule)
+        return _schedule(method, held, now, values, span, small)
+    except ExpressionError:
+        return Drawing(problem=f"Some of what it gives can't be shown in {values.symbol or 'its unit'}.")
+    except (ArithmeticError, ValueError):
+        # A page with a method on it is where it's put right, so it opens whatever the method is
+        logger.exception("The method %s can't be drawn", method.id)
+        return Drawing(problem="It can't be drawn.")
+
+
+def draw_small(method: Method, held: Mapping[str, Method], now: datetime) -> Drawing:
+    """A method's line for a list. It's kept for the day: a list draws every method each time it's opened, and a
+    program of a few months that follows a schedule takes a while."""
+    assert now.tzinfo is not None
+    return _small(method, tuple(held[key] for key in sorted(held)), now.date(), now.tzinfo)
+
+
+@functools.lru_cache(maxsize=256)
+def _small(method: Method, held: tuple[Method, ...], day: date, zone: tzinfo) -> Drawing:
+    noon = datetime.combine(day, time(12), tzinfo=zone)
+    return draw(method, {one.id: one for one in held}, noon, Values(on_off=method.on_off), small=True)
 
 
 def _schedule(
@@ -128,9 +174,10 @@ def _schedule(
     zone = now.tzinfo
     assert zone is not None
     # One that counts from the start of what reads it is drawn as if that were now
-    counts = method.cycle is Cycle.EVERY and method.start is None
-    start = now if counts else None
-    if span in SPANS and not counts:
+    floats = method.cycle is Cycle.EVERY and method.start is None
+    counts = floats or methods.counts_from_start(method, held)
+    start = now if floats else None
+    if span in SPANS and not floats:
         today = now.replace(hour=0, minute=0, second=0, microsecond=0, fold=0)
         begin, end = today.astimezone(UTC), (today + timedelta(days=SPANS[span][1])).astimezone(UTC)
     elif method.cycle is Cycle.ONCE:
@@ -143,6 +190,9 @@ def _schedule(
         turn = methods.turn_at(method, now, start)
         assert turn is not None
         begin, end = turn
+    if counts and not floats:
+        # Something laid over it does, and it goes by the clock itself: as if that were at the beginning
+        start = begin
     since = begin if method.cycle is Cycle.EVERY and span not in SPANS else None
     marks = _elapsed(begin, end, since, False) if since is not None else _clock(begin, end, zone)
     current = None
@@ -157,24 +207,40 @@ def _schedule(
             said = {Is.NOTHING: "nothing", Is.FINISHED: "finished"}.get(answer.what, "not started")
     picture = _Picture(begin, end, values, small, elapsed="time" if since is not None else "", zone=zone)
     drawn = picture.of(method, held, start, None, marks, [], (now, current) if not counts else None)
-    about = "It counts from when what follows it is activated." if counts else ""
-    return dataclasses.replace(drawn, now=said, about=about)
+    about = "It counts from when what follows it is activated." if floats else ""
+    if counts and not floats:
+        about = (
+            "What's laid over it counts from when what follows this is activated. It's drawn as if that were at the "
+            "beginning of what's shown."
+        )
+    return dataclasses.replace(drawn, now=said, about=about, stretches=not floats)
 
 
 def _program(method: Program, held: Mapping[str, Method], now: datetime, values: Values, small: bool) -> Drawing:
     if not method.steps:
         return Drawing(problem="It has no steps yet.")
-    # Each step that waits for a user is drawn as if they said "next step" at once
-    whole = dataclasses.replace(method, steps=tuple(dataclasses.replace(step, ends=Ends.TIME) for step in method.steps))
+    # Each step that waits for a user is drawn as if they said "next step" at once. And one of days as if it
+    # were as many times 24 hours, which it is from a midnight in UTC: a day's change needn't be looked for then
+    whole = dataclasses.replace(
+        method,
+        steps=tuple(
+            dataclasses.replace(
+                step,
+                ends=Ends.TIME,
+                counted=Counted.TIME,
+                length=step.length * (DAY if step.counted is Counted.DAYS else 1),
+            )
+            for step in method.steps
+        ),
+    )
     bounds = [0.0]
-    for step in method.steps:
-        bounds.append(bounds[-1] + step.length * (DAY if step.counted == "days" else 1))
+    for step in whole.steps:
+        bounds.append(bounds[-1] + step.length)
     length = bounds[-1]
     if method.repeat is Repeat.FOR:
         length = min(length, method.lasts)
     if length <= 0:
         return Drawing(problem="Its steps last no time, so there's nothing to draw.")
-    # From midnight and in UTC, where every day has 24 hours: a step of days is then as long as it says
     begin = now.replace(hour=0, minute=0, second=0, microsecond=0, tzinfo=UTC)
     try:
         end = begin + timedelta(seconds=length)
@@ -191,7 +257,13 @@ def _program(method: Program, held: Mapping[str, Method], now: datetime, values:
     picture = _Picture(begin, end, values, small, elapsed="days" if length >= 2 * DAY else "time", zone=UTC)
     record = methods.begin(begin, now=False)
     drawn = picture.of(whole, held, begin, record, _elapsed(begin, end, begin, length >= 2 * DAY), names, None)
-    return dataclasses.replace(drawn, about=_rounds(method, bounds[-1]))
+    about = _rounds(method, bounds[-1])
+    if any(isinstance(one, Schedule) and (one.cycle is not Cycle.EVERY or one.start) for one in held.values()):
+        about += (
+            " The schedules in it go by the clock, and it's drawn as if it began at midnight today. When it begins at "
+            "another time, its steps change at that time of day, and the schedules don't."
+        )
+    return dataclasses.replace(drawn, about=about)
 
 
 def _rounds(method: Program, length: float) -> str:
@@ -336,14 +408,15 @@ class _Picture:
             if spread > (most if self.small else MOST_CURVE):
                 raise TooMuchToDraw("It has too many waves to draw each")
             found = methods.curve(method, begin, end, start, spread=spread, most=most, **given)
-            points = [(when, self._number(value)) for when, value in found]
+            points = [(when, self._number(value)) for when, value in self._bent(found)]
         except TooMuchToDraw:
             # Each of the band's stretches is looked at in so many parts, of half a wave or less
             each = max(1, math.ceil(2 * waves / wide))
             try:
                 if each * wide > MOST_PARTS:
                     raise TooMuchToDraw("It has too many waves to look at each") from None
-                found_band = methods.band(method, begin, end, start, stretches=each * wide, **given)
+                looks = MOST_SMALL if self.small else 2 * MOST_SMALL
+                found_band = methods.band(method, begin, end, start, stretches=each * wide, most=looks, **given)
             except TooMuchToDraw:
                 return Drawing(problem=TOO_MUCH)
             band = [self._together(found_band[at : at + each]) for at in range(0, len(found_band), each)]
@@ -382,11 +455,26 @@ class _Picture:
 
     def _together(self, parts: Sequence[Stretch]) -> Stretch:
         """Some stretches next to each other as one, in the unit that's shown."""
-        lowest = [number for one in parts if (number := self._number(one.lowest)) is not None]
-        highest = [number for one in parts if (number := self._number(one.highest)) is not None]
+        # Both edges of each for both: a unit can go down where the stored one goes up
+        numbers = [self._number(edge) for one in parts for edge in (one.lowest, one.highest) if edge is not None]
+        there = [number for number in numbers if number is not None]
         return dataclasses.replace(
-            parts[0], end=parts[-1].end, lowest=min(lowest, default=None), highest=max(highest, default=None)
+            parts[0], end=parts[-1].end, lowest=min(there, default=None), highest=max(there, default=None)
         )
+
+    def _bent(self, points: list[tuple[datetime, Value]]) -> list[tuple[datetime, Value]]:
+        """The points with more between them where a line isn't one in the unit that's shown."""
+        if self.values.linear or self.values.on_off or not points:
+            return points
+        parts = min(LOOKS, max(1, 3 * MOST_CURVE // len(points)))
+        found = points[:1]
+        for (since, one), (until, other) in zip(points, points[1:], strict=False):
+            if one is not None and other is not None and one != other and until > since:
+                for part in range(1, parts):
+                    along = float(one) + (float(other) - float(one)) * part / parts
+                    found.append((since + (until - since) * part / parts, along))
+            found.append((until, other))
+        return found
 
     def _number(self, value: Value) -> float | None:
         if value is None:
@@ -475,6 +563,7 @@ class _Picture:
             "low": repr(self.scale[0]),
             "high": repr(self.scale[-1]),
             "symbol": "" if self.values.on_off else self.values.symbol,
+            "step": f"{self.scale[1] - self.scale[0]:g}",
             "values": "on-off" if self.values.on_off else "numbers",
             "elapsed": self.elapsed,
             "zone": str(self.zone),
@@ -491,7 +580,8 @@ def _path(
         if number is None:
             open_ = False
             continue
-        parts.append(f"{'L' if open_ else 'M'}{x(when):.1f} {y(number):.1f}")
+        # To a hundredth, for the number that's read from it under the pointer
+        parts.append(f"{'L' if open_ else 'M'}{x(when):.1f} {y(number):.2f}")
         open_ = True
     return "".join(parts)
 

@@ -1,11 +1,13 @@
 """The pages for methods: the lists, adding one, its table and settings, and where one is picked."""
 
+import dataclasses
 import html
 import re
 
 import pytest
 from sqlalchemy import text as sql
 
+from mycodo.expressions import ExpressionError
 from mycodo.services import MethodService
 from mycodo.web import methods as pages
 from tests.web.test_devices import client, daemon, log_in, token  # noqa: F401
@@ -305,7 +307,11 @@ def test_a_sine_is_said_as_between_two_values_with_a_highest_moment(client, meth
     for wrong, why in (
         ({"sine.highest": "2"}, "above"),
         ({"sine.waves": "0"}, "more than 0"),
-        ({"sine.peak": "noon"}, "A number"),
+        ({"sine.peak": "noon"}, "A time of day such as 14:00"),
+        # 14 o'clock, or 14 %?
+        ({"sine.peak": "14"}, "A time of day such as 14:00"),
+        # Which 14:00 of a week?
+        ({"cycle": "week"}, "How far through the cycle"),
     ):
         refused = client.post(f"/methods/{made.id}", data=shown | wrong)
         assert refused.status_code == 400 and why in said(refused), wrong
@@ -451,3 +457,146 @@ def test_a_length_is_shown_as_it_was_typed():
     for typed in (("90", "minutes"), ("36", "hours"), ("29.53", "days"), ("1.5", "seconds"), ("14", "days")):
         assert pages.length_typed(pages.length_stored(*typed)) == typed
     assert pages.length_typed(86400, days=False) == ("24", "hours")
+
+
+def test_what_cannot_be_counted_is_refused_and_the_list_opens_whatever_is_stored(client, methods, database):  # noqa: F811
+    once = methods.add("schedule", "Once", {"cycle": "once"})
+    form = table(client, once) | {"row.0.at": "0026-05-01T10:00", "row.0.does": "stay", "row.0.value": "1"}
+    form |= {"row.1.id": "", "row.1.at": "2026-05-02T10:00", "row.1.does": "stay", "row.1.value": "2"}
+    refused = client.post(f"/methods/{once.id}/rows", data=form)
+    assert refused.status_code == 400 and "Point 1 is in the year 26" in said(refused)
+    every = methods.add("schedule", "Every", {"cycle": "every", "length": 60})
+    long = settings(client, every) | {"length": "4000000", "length_unit": "days"}
+    refused = client.post(f"/methods/{every.id}", data=long)
+    assert refused.status_code == 400 and "A length of time is needed" in said(refused)
+    steps = methods.add("program", "Steps")
+    typed = {"row.0.length": "1" + "0" * 306, "row.0.length_unit": "minutes", "row.0.does": "stay", "row.0.value": "1"}
+    refused = client.post(f"/methods/{steps.id}/rows", data=table(client, steps) | typed)
+    assert refused.status_code == 400 and "it can last 100 years at most" in said(refused)
+
+    # As a restored database can have them: each page opens, and it can be put right there
+    with database.write() as session:
+        for method, options in ((every, '{"cycle": "every", "length": 1e300}'), (steps, "{}")):
+            session.execute(
+                sql("UPDATE method SET options = :options WHERE id = :id"), {"options": options, "id": method.id}
+            )
+        for number, method, options in (
+            (0, once, '{"at": "0001-01-01T00:00:00", "value": 1}'),
+            (1, once, '{"at": "9999-12-31T00:00:00", "value": 2}'),
+            (0, every, '{"after": 0, "value": 1}'),
+            (0, steps, '{"length": 1e308, "value": 1}'),
+            (1, steps, '{"length": 1e308, "value": 1}'),
+        ):
+            session.execute(
+                sql("INSERT INTO method_step (id, method_id, position, options) VALUES (:row, :id, :at, :options)"),
+                {"row": f"{method.id}{number}", "id": method.id, "at": number, "options": options},
+            )
+    listed = client.get("/methods")
+    assert listed.status_code == 200 and said(listed).count("Can't be used") == 3
+    for method in (once, every, steps):
+        assert client.get(f"/methods/{method.id}").status_code == 200, method.name
+    assert client.post(f"/methods/{every.id}", data=settings(client, every) | {"length": "2"}).status_code == 303
+
+
+def test_a_week_that_begins_on_another_day_keeps_its_points(client, methods):  # noqa: F811
+    week = methods.add("schedule", "Week", {"cycle": "week"})
+    points = [{"weekday": 0, "time": "08:00", "value": 1}, {"weekday": 6, "time": "08:00", "value": 2}]
+    ids = [row.id for row in methods.set_rows(week.id, points).rows]
+    saved = client.post(f"/methods/{week.id}", data=settings(client, week) | {"week_begins": "6"})
+    assert saved.status_code == 303
+    now = methods.get(week.id)
+    assert (now.settings["week_begins"], [row.id for row in now.rows], now.fault) == (6, ids[::-1], "")
+
+
+def test_another_cycle_asks_before_its_points_go(client, methods, day):  # noqa: F811
+    for change in ({"cycle": "week"}, {"cycle": "month"}, {"cycle": "every", "length": "2", "length_unit": "days"}):
+        asked = settings(client, day) | change
+        refused = client.post(f"/methods/{day.id}", data=asked)
+        assert refused.status_code == 400 and 'name="take_rows"' in refused.text, change
+        assert "Its points were set for another cycle" in said(refused) and "tick the box below" in said(refused)
+        # What was chosen is on the page and not saved: leaving it asks
+        assert " data-unsaved" in refused.text
+        assert methods.get(day.id).settings["cycle"] == "day" and len(methods.get(day.id).rows) == 2
+    assert " data-unsaved" not in client.get(f"/methods/{day.id}").text
+    assert client.post(f"/methods/{day.id}", data=asked | {"take_rows": "1"}).status_code == 303
+    assert (methods.get(day.id).settings["length"], methods.get(day.id).rows) == (172800, ())
+
+
+def test_a_wave_goes_when_it_cannot_have_one_any_more(client, methods):  # noqa: F811
+    wave = {"type": "sine", "amplitude": 1, "frequency": 1, "shift_angle": 0, "shift_y": 20}
+    for name, change in (("A", {"cycle": "once"}), ("B", {"values": "on_off"})):
+        made = methods.add("schedule", name, {"shape": wave})
+        saved = client.post(f"/methods/{made.id}", data=settings(client, made) | change)
+        assert saved.status_code == 303, change
+        assert methods.get(made.id).settings["shape"] is None
+
+
+def test_a_number_that_is_not_typed_again_stays_to_the_last_digit(client, methods):  # noqa: F811
+    value = 20.123456789012345
+    week = methods.add("schedule", "Week", {"cycle": "week", "kind": "temperature", "unit": "fahrenheit"})
+    methods.set_rows(week.id, [{"weekday": 0, "time": "08:00:00.25", "value": value}])
+    form = table(client, week)
+    # Only what it does is changed
+    assert client.post(f"/methods/{week.id}/rows", data=form | {"row.0.does": "line"}).status_code == 303
+    row = methods.get(week.id).rows[0].options
+    assert (row["then"], row["value"], row["time"]) == ("line", value, "08:00:00.250000")
+    # And a copy is of what's stored, also a copy of a copy
+    form = table(client, week)
+    for copied in ({"copy_from": "0", "copy_to": "2"}, {"copy_from": "2", "copy_to": "4"}):
+        page = client.post(f"/methods/{week.id}/rows", data=form | copied | {"do": "copy"}, headers=HTMX)
+        form = fields(page.text, 'id="rows-form"')
+    assert client.post(f"/methods/{week.id}/rows", data=form).status_code == 303
+    rows = [row.options for row in methods.get(week.id).rows]
+    assert [(row["weekday"], row["value"], row["time"]) for row in rows] == [
+        (day, value, "08:00:00.250000") for day in (0, 2, 4)
+    ]
+
+
+def test_a_value_its_unit_cannot_show_leaves_the_page_open(client, methods, day, monkeypatch):  # noqa: F811
+    def of(shown, units, saved, real=pages.Shown.of.__func__):
+        found = real(shown, units, saved)
+        if saved.get("unit") != "fahrenheit":
+            return found
+
+        def out(value):
+            if value < 16:
+                raise ExpressionError("no logarithm of that")
+            return value
+
+        return dataclasses.replace(found, out=out, linear=False)
+
+    monkeypatch.setattr(pages.Shown, "of", classmethod(of))
+    methods.change(day.id, settings={"unit": "fahrenheit"})
+    page = client.get(f"/methods/{day.id}")
+    assert page.status_code == 200 and "from 15 °C to 20 °C" in page.text
+    # Its unit can be set back
+    assert settings(client, day)["values"] == "temperature|celsius"
+    assert client.post(f"/methods/{day.id}", data=settings(client, day)).status_code == 303
+    assert methods.get(day.id).settings["unit"] == "celsius"
+
+
+def test_a_kind_that_is_gone_stays_until_another_is_chosen(client, methods, day, database):  # noqa: F811
+    with database.write() as session:
+        session.execute(
+            sql("UPDATE method SET options = json_set(options, '$.kind', 'grit') WHERE id = :id"), {"id": day.id}
+        )
+    form = settings(client, day)
+    assert form["values"] == "grit|"
+    assert client.post(f"/methods/{day.id}", data=form | {"name": "Other"}).status_code == 303
+    now = methods.get(day.id)
+    assert (now.name, now.settings["kind"], now.settings["on_off"]) == ("Other", "grit", False)
+
+
+def test_a_note_says_that_what_is_laid_over_it_counts_from_a_start(client, methods, day):  # noqa: F811
+    rises = methods.add("program", "Rises")
+    methods.set_rows(rises.id, [{"length": 15, "counted": "days", "does": "line", "value": 50}, {"value": 100}])
+    alone = pages.note_of(methods.get(day.id), methods.every())
+    methods.lay(day.id, "times", rises.id)
+    every = methods.every()
+    assert alone == ""
+    assert pages.note_of(methods.get(day.id), every).startswith("What's laid over it begins when this is activated")
+    assert pages.note_of(methods.get(rises.id), every).startswith("It begins when this is activated")
+    page = client.get(f"/methods/{day.id}?span=month")
+    assert "It gives nothing" not in page.text and "It's drawn as if that were at the beginning" in said(page)
+    assert 'name="span"' in page.text
+    assert client.get("/methods").text.count('class="drawing small"') == 2

@@ -31,7 +31,7 @@ def grow(service, day):
     made = service.add("program", "Grow", {"kind": "temperature"})
     service.add_row(made.id, {"name": "Sprout", "length": 86400, "value": 18})
     return service.add_row(
-        made.id, {"name": "Grow", "length": 4 * 86400, "counted": "days", "does": "follow", "schedule": day.id}
+        made.id, {"name": "Grow", "length": 4, "counted": "days", "does": "follow", "schedule": day.id}
     )
 
 

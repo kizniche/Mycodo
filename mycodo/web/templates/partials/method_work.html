@@ -40,7 +40,7 @@
       {% set at = "row." ~ loop.index0 ~ "." %}
       {% set i = loop.index0 %}
       <tr{% if page.wrong_row == loop.index %} class="wrong"{% endif %}>
-        <td class="muted">{{ loop.index }}<input type="hidden" name="{{ at }}id" value="{{ row.id }}"></td>
+        <td class="muted">{{ loop.index }}<input type="hidden" name="{{ at }}id" value="{{ row.id }}">{% if row.like %}<input type="hidden" name="{{ at }}like" value="{{ row.like }}">{% endif %}</td>
         {% if steps %}
         <td><input name="{{ at }}name" value="{{ row.name }}" maxlength="100" aria-label="{{ _('Name') }}" autocomplete="off"></td>
         <td>

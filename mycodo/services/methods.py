@@ -313,7 +313,7 @@ def _held(method: methods.Method) -> list[str]:
     return held
 
 
-def _all_held(method: methods.Method, every: Mapping[str, methods.Method]) -> dict[str, methods.Method]:
+def all_held(method: methods.Method, every: Mapping[str, methods.Method]) -> dict[str, methods.Method]:
     """Every method one holds, and those hold, by ID. One that isn't there is left out."""
     held: dict[str, methods.Method] = {}
     look = _held(method)
@@ -398,7 +398,7 @@ class MethodService:
             rows = self._rows(session)
             found = self._build(self._one(rows, method_id))
             every = self._every(rows)
-        return found, _all_held(found, every)
+        return found, all_held(found, every)
 
     def tried(
         self, method_id: str, rows: Sequence[Mapping[str, Any]]
@@ -419,7 +419,7 @@ class MethodService:
                 # A step that isn't saved yet has no ID, and a step needs one
                 given.append((str(one.get("id") or f"new {index + 1}"), options))
             found = build(row.type, row.id, row.name, row.options, given)
-        return found, _all_held(found, every), self._wrong(found, {**every, found.id: found})
+        return found, all_held(found, every), self._wrong(found, {**every, found.id: found})
 
     def units_for(self, kind: str, difference: bool = False) -> list[str]:
         """The units that values of a kind can be shown and typed in, the one they're stored in first.
@@ -478,7 +478,7 @@ class MethodService:
         """Another name, other settings, other points or steps, or all of it, checked as it is after all.
 
         The settings that are given change; the rest stay. ``rows`` are all of them, as for ``set_rows()``:
-        points of a day don't fit a schedule that runs once, and neither would be a change by itself.
+        points of a day don't fit a schedule of another cycle, and neither would be a change by itself.
         """
         with self._database.write() as session:
             stored = self._rows(session)
@@ -494,10 +494,29 @@ class MethodService:
                 if uses:
                     users = ", ".join(sorted({use.owner_name for use in uses}))
                     raise NotAllowed(f"What its values are can't be changed while something uses it: {users}")
+                # One that wasn't stored as a method is had no cycle that its points were set for
+                if rows is None and row.type == SCHEDULE and row.steps and row.id in was:
+                    self._keep_points(row, before)
             if rows is not None:
                 self._replace(row, rows)
             self._save(session, row, was, was.get(row.id))
             return self._info_after(session, row.id)
+
+    def _keep_points(self, row: db.Method, before: Mapping[str, Any]) -> None:
+        """Its points after its settings changed and they weren't given anew.
+
+        In another cycle they'd stand somewhere else, all of them on a Monday or at the cycle's beginning, and
+        what goes by it would go by that at once. So for that they're given with it. A week that begins on another
+        day has the same points, in another order.
+        """
+        cycle, was = row.options["cycle"], before.get("cycle", Cycle.DAY.value)
+        if cycle != was:
+            raise InvalidMethod("Its points were set for another cycle, and they'd stand somewhere else in this one")
+        if cycle == Cycle.WEEK.value and row.options["week_begins"] != before.get("week_begins", 0):
+            made = self._build(row)
+            assert isinstance(made, Schedule)
+            steps = list(row.steps)
+            self._arrange(row, [steps[index] for index in methods.in_order(made)])
 
     def copy(self, method_id: str, name: str | None = None) -> MethodInfo:
         """Another method like this one, the last in the list. It holds the same methods."""

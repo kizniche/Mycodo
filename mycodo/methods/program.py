@@ -21,10 +21,12 @@ for says when a day changes (see schedule.py for what the zone has to be).
 
 import dataclasses
 import datetime
+import functools
 import math
 
 from mycodo.methods import schedule as by_itself
 from mycodo.methods.types import (
+    LONGEST,
     MOST_POINTS,
     Counted,
     Does,
@@ -38,6 +40,7 @@ from mycodo.methods.types import (
     Record,
     Repeat,
     Step,
+    check_year,
 )
 
 UTC = datetime.UTC
@@ -100,6 +103,8 @@ def check(program: Program) -> None:
         seen[step.id] = row
         if not (math.isfinite(step.length) and step.length >= 0):
             raise MethodError(f"Step {row} needs a length of 0 or more", row)
+        if nominal(step) > LONGEST:
+            raise MethodError(f"Step {row} lasts more than 100 years", row)
         if step.counted is Counted.DAYS and (step.length < 1 or step.length != int(step.length)):
             raise MethodError(f"Step {row} is counted in days, so it lasts a whole number of them, at least 1", row)
         if step.does is Does.FOLLOW:
@@ -110,12 +115,18 @@ def check(program: Program) -> None:
         if step.does is Does.LINE:
             _check_line(program, index)
 
+    if round_length(program) > LONGEST:
+        raise MethodError("Its steps last more than 100 years together")
     if program.repeat is Repeat.TIMES and (program.times < 1 or program.times != int(program.times)):
         raise MethodError("It runs a whole number of times, at least once")
     if program.repeat is Repeat.FOR and not (math.isfinite(program.lasts) and program.lasts > 0):
         raise MethodError("It runs for so long, and that has to be more than 0")
-    if program.repeat is Repeat.UNTIL and (program.until is None or program.until.tzinfo is None):
-        raise MethodError("It runs until a date, which it needs, with its zone")
+    if program.repeat is Repeat.FOR and program.lasts > LONGEST:
+        raise MethodError("It runs for at most 100 years, or until it's stopped")
+    if program.repeat is Repeat.UNTIL:
+        if program.until is None or program.until.tzinfo is None:
+            raise MethodError("It runs until a date, which it needs, with its zone")
+        check_year(program.until, "The date it runs until")
     waits = any(step.ends is Ends.USER for step in steps)
     if steps and program.repeat is not Repeat.ONCE and not waits and round_length(program) < SHORTEST_ROUND:
         # One that repeats for ever in no time would never be walked to its end
@@ -225,6 +236,16 @@ def time_at(program: Program, index: int, round: int, step_time: float) -> float
     return round * round_length(program) + passed + min(max(step_time, 0.0), nominal(steps[index]))
 
 
+@functools.lru_cache(maxsize=1024)
+def _day_changes(zone: datetime.tzinfo, begins: datetime.time, day: datetime.date) -> datetime.datetime:
+    """When the day changes to a date, in UTC.
+
+    Kept: a place in a step of days asks for about twenty of them, the same ones each time, and a drawing asks for
+    thousands of places. A zone's own object is its key, as in schedule.py.
+    """
+    return by_itself.moment(zone, day, begins)
+
+
 class _Days:
     """When a day changes: at a time of day by the wall clock of a zone."""
 
@@ -233,7 +254,7 @@ class _Days:
         self.begins = begins.replace(tzinfo=None)
 
     def _change(self, day: datetime.date) -> datetime.datetime:
-        return by_itself.moment(self.zone, day, self.begins)
+        return _day_changes(self.zone, self.begins, day)
 
     # A date that a zone leaves out whole (Samoa, 30 December 2011) still has its change here, at the
     # moment the day after begins, so two changes fall on one moment. Counting by dates then counts one

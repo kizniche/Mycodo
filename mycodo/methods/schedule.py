@@ -36,6 +36,7 @@ import math
 
 from mycodo.methods.types import (
     LAST_DAY,
+    LONGEST,
     MOST_POINTS,
     Answer,
     Bezier,
@@ -50,6 +51,7 @@ from mycodo.methods.types import (
     Then,
     TooMuchToDraw,
     Value,
+    check_year,
 )
 
 UTC = datetime.UTC
@@ -476,8 +478,12 @@ def check(schedule: Schedule) -> None:
     if schedule.cycle is Cycle.EVERY:
         if not (math.isfinite(schedule.length) and schedule.length >= SHORTEST_CYCLE):
             raise MethodError("A cycle of any length lasts at least a second")
-        if schedule.start is not None and schedule.start.tzinfo is None:
-            raise MethodError("The cycle's start needs its zone")
+        if schedule.length > LONGEST:
+            raise MethodError("A cycle lasts at most 100 years")
+        if schedule.start is not None:
+            if schedule.start.tzinfo is None:
+                raise MethodError("The cycle's start needs its zone")
+            check_year(schedule.start, "The cycle's start")
     if schedule.cycle is Cycle.ONCE and schedule.end is End.VALUE:
         check_value(schedule, schedule.end_value, "The value after its end", None)
         if schedule.end_value is None:
@@ -525,6 +531,7 @@ def _check_place(schedule: Schedule, point: Point, row: int) -> None:
             raise MethodError(f"Point {row} needs a date and time", row)
         if point.at.tzinfo is not None:
             raise MethodError(f"Point {row}: its date and time are by the wall clock, without a zone", row)
+        check_year(point.at, f"Point {row}", row)
 
 
 def check_value(schedule: Method, value: Value, what: str, row: int | None) -> None:

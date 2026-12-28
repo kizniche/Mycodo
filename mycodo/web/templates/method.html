@@ -12,7 +12,7 @@
 
 <div id="work">{% include "partials/method_work.html" %}</div>
 
-<form class="card form method-settings" method="post" action="{{ here }}" id="settings">
+<form class="card form method-settings" method="post" action="{{ here }}" id="settings"{% if settings_unsaved %} data-unsaved{% endif %}>
   <h2>{{ _("Settings") }}</h2>
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <input type="hidden" name="mark" value="{{ mark }}">
@@ -66,7 +66,7 @@
         ("lowest", _("Between"), shown.symbol, ""),
         ("highest", _("and"), shown.symbol, ""),
         ("waves", _("How many waves in a cycle"), "", ""),
-        ("peak", _("First highest at"), "", _("A time of day such as 14:00, or how far through the cycle: 50 %% is its middle.")),
+        ("peak", _("First highest at"), "", _("How far through the cycle: 50 %% is its middle. For a cycle of a day it can be a time, such as 14:00.")),
       ] %}
       {% set name = "sine." ~ name %}
       <div class="field{% if errors.get(name) %} invalid{% endif %}"><label>{{ label }}<span class="with-unit"><input name="{{ name }}" value="{{ typed.get(name, '1' if name == 'sine.waves' else '') }}" autocomplete="off">{% if symbol %} <span class="muted">{{ symbol }}</span>{% endif %}</span></label>{% if help %}<span class="help">{{ help }}</span>{% endif %}{{ f.wrong(name) }}</div>

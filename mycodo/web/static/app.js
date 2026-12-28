@@ -225,6 +225,7 @@
   document.addEventListener("DOMContentLoaded", function () {
     // It was typed and refused
     if (document.querySelector("form.rows [data-drop]")) { unsaved["rows-form"] = true; }
+    if (document.querySelector("#settings[data-unsaved]")) { unsaved.settings = true; }
   });
   document.addEventListener("input", function (event) {
     var form = event.target.closest(KEPT);
@@ -274,6 +275,10 @@
     var parts = [Math.floor(whole / 3600), Math.floor(whole % 3600 / 60), whole % 60];
     return parts.map(function (part) { return (part < 10 ? "0" : "") + part; }).join(":");
   }
+  // How many digits after the point are worth saying: a hundredth of what's between two lines of the scale
+  function digits(step) {
+    return Math.min(12, Math.max(0, -Math.floor(Math.log10(Number(step) / 100) + 1e-9)));
+  }
   function readDrawing(event) {
     var picture = event.target.closest && event.target.closest("svg[data-drawing]");
     if (!picture) { return; }
@@ -293,7 +298,7 @@
       var part = (data.bottom - y) / (data.bottom - data.top);
       var number = Number(data.low) + part * (data.high - data.low);
       value = data.values === "on-off" ? (number > 0.5 ? "on" : "off") :
-        String(Number(number.toPrecision(3))) + (data.symbol ? " " + data.symbol : "");
+        String(Number(number.toFixed(digits(data.step)))) + (data.symbol ? " " + data.symbol : "");
     }
     said.textContent = timeText(data, seconds) + ": " + value;
     var cross = picture.querySelector(".cross");

@@ -26,11 +26,11 @@ from starlette.datastructures import FormData
 
 from mycodo import methods as calculation
 from mycodo.db import Permission
-from mycodo.methods import MOST_POINTS, How, Laid
+from mycodo.methods import LONGEST, MOST_POINTS, How, Laid
 from mycodo.methods.schedule import MONTHS, WEEKDAYS
 from mycodo.registry import LoadedModule
 from mycodo.services import DeviceInfo, InUse, LoginInfo, MethodInfo, NotFound, ServiceError
-from mycodo.services.methods import PROGRAM, SCHEDULE, InvalidMethod, build
+from mycodo.services.methods import PROGRAM, SCHEDULE, InvalidMethod, all_held, build
 from mycodo.units import UnitError, Units
 from mycodo.web import drawing, forms
 from mycodo.web.devices import KINDS, Site, _number, _text, plain
@@ -76,6 +76,28 @@ class Shown:
     symbol: str = ""
     out: Callable[[float], float] = float
     back: Callable[[float], float] = float
+    # Whether a line stays a line in the unit
+    linear: bool = True
+
+    @classmethod
+    def of_method(cls, units: Units, info: MethodInfo) -> "Shown":
+        """How a method's values are shown: in its unit, or in the one they're stored in where one of them can't be
+        in its unit, such as 0 in one that's a logarithm. Its page then opens, and its unit can be changed there."""
+        found = cls.of(units, info.settings)
+        shape = info.settings.get("shape")
+        numbers = [info.settings.get(name) for name in ("lowest", "highest", "end_value")]
+        numbers += [row.options.get("value") for row in info.rows]
+        if isinstance(shape, Mapping):
+            numbers += [each for name, each in shape.items() if name[0] == "y"]
+            if shape.get("type") == "sine" and all(map(_is_number, (shape.get("shift_y"), shape.get("amplitude")))):
+                numbers += [shape["shift_y"] - shape["amplitude"], shape["shift_y"] + shape["amplitude"]]
+        try:
+            for number in numbers:
+                if isinstance(number, int | float):
+                    found.out(float(number))
+        except (ArithmeticError, ValueError):
+            return cls.of(units, {**info.settings, "unit": ""})
+        return found
 
     @classmethod
     def of(cls, units: Units, settings: Mapping[str, Any]) -> "Shown":
@@ -100,11 +122,11 @@ class Shown:
         if difference:
             # 2 above is 3.6 above, not 35.6: a difference is converted without the offset
             return cls(False, kind, name, True, unit, symbol, lambda x: x * out.factor, lambda x: x * back.factor)
-        return cls(False, kind, name, False, unit, symbol, out, back)
+        return cls(False, kind, name, False, unit, symbol, out, back, out.linear)
 
     @property
     def values(self) -> Values:
-        return Values(self.out, self.symbol, self.on_off)
+        return Values(self.out, self.symbol, self.on_off, self.linear)
 
     @property
     def words(self) -> str:
@@ -151,6 +173,8 @@ def length_stored(number: str, unit: str) -> float:
         seconds = _number(number) * LENGTHS[unit]
     except (ValueError, KeyError):
         raise _Wrong("it needs a length of time") from None
+    if seconds > LONGEST:
+        raise _Wrong("it can last 100 years at most")
     # 1.1 hours are 3960 seconds, and not a ten millionth more
     return round(seconds, 6)
 
@@ -169,7 +193,7 @@ class Table:
         self.saved = {row.id: row.options for row in info.rows}
 
     def rows(self) -> list[Typed]:
-        return [self.typed(row.options) | {"id": row.id} for row in self.info.rows]
+        return [self.typed(row.options) | {"id": row.id, "like": ""} for row in self.info.rows]
 
     def typed(self, options: Mapping[str, Any]) -> Typed:
         """A stored point or step as it's typed. What can't be shown is empty: a restored database can hold it."""
@@ -204,7 +228,7 @@ class Table:
 
     def new(self, before: Typed | None) -> Typed:
         """An empty row to fill in, after another: the day it's on and what's likely to be next are filled in."""
-        empty = self.typed({"value": None}) | {"id": "", "length": "", "length_unit": "minutes"}
+        empty = self.typed({"value": None}) | {"id": "", "like": "", "length": "", "length_unit": "minutes"}
         empty |= {"time": "", "after": "", "after_unit": "minutes"}
         empty["does"] = "on" if self.shown.on_off else "stay"
         if before is not None:
@@ -231,7 +255,8 @@ class Table:
 
     def stored(self, row: Typed) -> dict[str, Any]:
         """A typed row as it's stored. Raises _Wrong for what can't be read."""
-        before = self.saved.get(row["id"])
+        # A copy is as the one it was made of was shown
+        before = self.saved.get(row["id"] or row["like"])
         was = self.typed(before) if before is not None else {}
 
         def kept(*names: str) -> bool:
@@ -241,7 +266,9 @@ class Table:
 
         found: dict[str, Any] = {"id": row["id"]} if row["id"] else {}
         does = row["does"]
-        if kept("does", "value"):
+        # A number that's as it was shown stays, also when only what it does was changed
+        numbers = ("stay", "line")
+        if kept("does", "value") or (does in numbers and was.get("does") in numbers and kept("value")):
             assert before is not None
             found["value"] = before.get("value")
         elif does in ("on", "off"):
@@ -346,7 +373,7 @@ class Table:
                 return rows, "Choose the days to copy it to."
             rows = [row for row in rows if row["weekday"] not in to_days]
             for to_day in sorted(to_days & set(map(str, range(7)))):
-                rows += [row | {"id": "", "weekday": to_day} for row in copied]
+                rows += [row | {"id": "", "like": row["id"] or row["like"], "weekday": to_day} for row in copied]
             first = int(self.info.settings.get("week_begins", 0))
             rows.sort(key=lambda row: ((int(row["weekday"] or 0) - first) % 7, row["time"]))
         return rows, ""
@@ -473,10 +500,12 @@ def _shape_stored(kind: str, form: Typed, shown: Shown, errors: dict[str, str]) 
             if name in ("lowest", "highest") or name[0] == "y":
                 numbers[name] = shown.number(typed)
             elif name == "peak":
-                numbers[name] = _peak(typed)
+                numbers[name] = _peak(typed, form.get("cycle", ""))
             else:
                 numbers[name] = _number(typed)
-        except (_Wrong, ValueError):
+        except _Wrong as error:
+            errors[f"{kind}.{name}"] = str(error).capitalize()
+        except ValueError:
             errors[f"{kind}.{name}"] = "A number is needed"
     if errors:
         return None
@@ -499,12 +528,20 @@ def _shape_stored(kind: str, form: Typed, shown: Shown, errors: dict[str, str]) 
     }
 
 
-def _peak(typed: str) -> float:
-    """Where in the cycle a wave is highest, 0 to 1: typed as a time of day, or as how far through it is."""
-    if ":" in typed:
-        at = time.fromisoformat(typed.zfill(5))
-        return (at.hour * 3600 + at.minute * 60 + at.second) / DAY
-    return _number(typed.removesuffix("%").strip()) / 100
+def _peak(typed: str, cycle: str) -> float:
+    """Where in the cycle a wave is highest, 0 to 1: typed as a time of day in a cycle of a day, or as how far
+    through it is. A number by itself could be either, so it's asked for again."""
+    in_day = cycle == "day"
+    try:
+        if in_day and ":" in typed:
+            at = time.fromisoformat(typed.zfill(5))
+            return (at.hour * 3600 + at.minute * 60 + at.second) / DAY
+        if typed.endswith("%"):
+            return _number(typed.removesuffix("%").strip()) / 100
+    except ValueError:
+        pass
+    part = "how far through the cycle it is, such as 25 %, is needed"
+    raise _Wrong(f"a time of day such as 14:00, or {part}" if in_day else part)
 
 
 def settings_read(
@@ -520,7 +557,7 @@ def settings_read(
     typed.setdefault("difference", "")
     errors: dict[str, str] = {}
     found: dict[str, Any] = {}
-    was = Shown.of(units, info.settings) if info is not None else None
+    was = Shown.of_method(units, info) if info is not None else None
     before = settings_typed(info, was) if info is not None and was is not None else {}
 
     def kept(*names: str) -> bool:
@@ -580,7 +617,8 @@ def settings_read(
             if "start" in typed and not kept("start"):
                 found["start"] = moment("start")
         shape = typed.get("shape", "")
-        if shape == "points":
+        # What runs once and what's on and off have no shape, and its field isn't shown for them
+        if shape == "points" or cycle == "once" or new.on_off:
             found["shape"] = None
         elif shape in ("sine", "bezier"):
             names = [f"{shape}.{name}" for name in (SINE if shape == "sine" else BEZIER)]
@@ -678,13 +716,16 @@ def label_of(units: Units, info: MethodInfo) -> str:
     return f"{info.name} · {info.type} · {Shown.of(units, info.settings).words}"
 
 
-def note_of(info: MethodInfo) -> str:
+def note_of(info: MethodInfo, every: Mapping[str, calculation.Method]) -> str:
     """What to say of a method where it's picked: what's wrong with it, or from when it counts."""
     if info.fault:
         return f"It can't be used as it is: {info.fault}"
-    if info.type == PROGRAM or (info.settings.get("cycle") == "every" and not info.settings.get("start")):
-        return "It begins when this is activated with it, and goes on after a restart. Start over begins it again."
-    return ""
+    method = every.get(info.id)
+    if method is None or not calculation.counts_from_start(method, every):
+        return ""
+    itself = info.type == PROGRAM or (info.settings.get("cycle") == "every" and not info.settings.get("start"))
+    what = "It" if itself else "What's laid over it"
+    return f"{what} begins when this is activated with it, and goes on after a restart. Start over begins it again."
 
 
 def small_drawing(site: Site, method_id: str, every: Mapping[str, calculation.Method] | None = None) -> Drawing:
@@ -698,17 +739,17 @@ def small_drawing(site: Site, method_id: str, every: Mapping[str, calculation.Me
         calculation.check_laid(method, every)
     except calculation.MethodError as error:
         return Drawing(problem=str(error))
-    values = Values(on_off=method.on_off)
-    return drawing.draw(method, every, datetime.now(system_zone()), values, small=True)
+    return drawing.draw_small(method, all_held(method, every), datetime.now(system_zone()))
 
 
 def method_picks(site: Site) -> tuple[list[forms.Pick], Callable[[str], Markup]]:
     """The methods an option can choose from, and what draws one."""
-    units = site.registry.units
+    units, every = site.registry.units, site.methods.every()
     listed = [
-        forms.Pick(info.id, label_of(units, info), kind=info.type, note=note_of(info)) for info in site.methods.all()
+        forms.Pick(info.id, label_of(units, info), kind=info.type, note=note_of(info, every))
+        for info in site.methods.all()
     ]
-    return listed, lambda method_id: small_drawing(site, method_id).svg
+    return listed, lambda method_id: small_drawing(site, method_id, every).svg
 
 
 def add_pages(app: FastAPI, site: Site) -> None:
@@ -821,10 +862,15 @@ def add_pages(app: FastAPI, site: Site) -> None:
         """A method's page, as saved or with what was typed and what's wrong with it."""
 
         def gather() -> dict[str, Any]:
-            shown = Shown.of(units, info.settings)
+            shown = Shown.of_method(units, info)
             span = request.query_params.get("span", "")
             every = methods.all() if info.type == PROGRAM else []
             users = users_of(info.id)
+            # While it's used its values stay of the kind they are, in any unit of it
+            choices = value_choices(shown.kind if users else "")
+            if shown.kind and shown.kind not in units.kinds:
+                # A kind that's gone: it's there to be kept, or the browser would choose another in its place
+                choices.append((shown.words, [(f"{shown.kind}|", shown.words)]))
             return {
                 "method": info,
                 "shown": shown,
@@ -834,8 +880,9 @@ def add_pages(app: FastAPI, site: Site) -> None:
                 "laid_choices": laid_choices(info),
                 "summary": summary_of(info),
                 "schedules": [one for one in every if one.type == SCHEDULE],
-                # While it's used its values stay of the kind they are, in any unit of it
-                "value_choices": value_choices(shown.kind if users else ""),
+                "value_choices": choices,
+                # What was typed in its settings and refused is on the page, and not saved
+                "settings_unsaved": typed is not None,
             }
 
         found = await run_in_threadpool(gather)
@@ -906,7 +953,7 @@ def add_pages(app: FastAPI, site: Site) -> None:
         page = None
         if not info.rows and not info.settings.get("shape") and login.user.may(Permission.EDIT_SETTINGS):
             # An empty table begins with a row to fill in
-            shown = Shown.of(units, info.settings)
+            shown = Shown.of_method(units, info)
             empty = "It has no steps yet." if info.type == PROGRAM else "It has no points yet."
             page = Page([Table(info, shown).new(None)], Drawing(problem=empty), spans=[""])
         steps = "steps" if info.type == PROGRAM else "points"
@@ -934,9 +981,13 @@ def add_pages(app: FastAPI, site: Site) -> None:
             )
         except ServiceError as error:
             fits = not info.rows or rows is not None or await run_in_threadpool(_fits_empty, info, settings)
-            return await method_page(
-                request, login, info, None, 400, typed=typed, problem=f"Not saved. {error}", take_rows=not fits
-            )
+            problem = f"Not saved. {error}"
+            if not fits:
+                rows_are = "steps" if info.type == PROGRAM else "points"
+                problem = (
+                    f"{problem.rstrip('.')}. To save the settings without its {rows_are}, tick the box below them."
+                )
+            return await method_page(request, login, info, None, 400, typed=typed, problem=problem, take_rows=not fits)
         await site.daemon.method_changed(info.id)
         return RedirectResponse(f"{PATH}/{info.id}?saved=1", 303)
 
@@ -954,7 +1005,7 @@ def add_pages(app: FastAPI, site: Site) -> None:
         """Its table: saved, or with ``do`` changed and drawn as it would be."""
         login, form = await sent(request)
         info = await run_in_threadpool(find, method_id)
-        shown = Shown.of(units, info.settings)
+        shown = Shown.of_method(units, info)
         table = Table(info, shown)
         typed, do = table.read(form), _text(form, "do")
         span = _text(form, "span") if _text(form, "span") in SPANS else ""

@@ -3,14 +3,14 @@
 {% set d = page.drawing %}
 <div class="drawing-head">
   <h2>{{ _("How it would be") if page.unsaved else _("How it goes") }}{% if d.now %} <span class="muted">{{ _("now %(value)s", value=d.now) }}</span>{% endif %}</h2>
-  {% if method.type == "schedule" and not d.about and may_edit %}
+  {% if method.type == "schedule" and d.stretches and may_edit %}
   <label class="inline-field">{{ _("Show") }}
     <select name="span" form="rows-form" hx-post="/methods/{{ method.id }}/rows" hx-trigger="change" hx-target="#drawing" hx-swap="innerHTML" hx-include="#rows-form" hx-vals='{"do": "draw"}'>
       <option value="">{{ _("Its cycle") if method.settings.cycle != "once" else _("All of it") }}</option>
       {% for key, (label, days) in span_choices.items() %}<option value="{{ key }}"{% if page.span == key %} selected{% endif %}>{{ _(label) }}</option>{% endfor %}
     </select>
   </label>
-  {% elif method.type == "schedule" and not d.about %}
+  {% elif method.type == "schedule" and d.stretches %}
   <form method="get" action="/methods/{{ method.id }}" class="bar">
     <select name="span" aria-label="{{ _('Show') }}">
       <option value="">{{ _("Its cycle") if method.settings.cycle != "once" else _("All of it") }}</option>

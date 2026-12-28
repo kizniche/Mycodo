@@ -5,6 +5,7 @@ Mycodo 8's duration method gave the numbers of the first test, for the same rows
 
 import dataclasses
 import datetime
+import itertools
 import json
 from zoneinfo import ZoneInfo
 
@@ -38,6 +39,7 @@ from mycodo.methods import (
     carried,
     check,
     check_laid,
+    counts_from_start,
     curve,
     freeze,
     next_step,
@@ -1188,3 +1190,75 @@ def test_lengths_that_arent_whole_seconds_add_up_the_same_for_a_place_and_a_read
     over = stands(tenths, record, after(START, 40))
     assert over.what is Is.FINISHED
     assert value(tenths, after(START, 40), by=over).what is Is.FINISHED
+
+
+def test_what_counts_from_a_start_is_found_however_deep_it_is():
+    def lamp(id: str, *laid: str, **more: object) -> Schedule:
+        return Schedule(**({"cycle": Cycle.DAY} | more), id=id, laid=tuple(Laid(How.TIMES, each) for each in laid))
+
+    every = lamp("every", cycle=Cycle.EVERY, length=60.0)
+    dated = lamp("dated", cycle=Cycle.EVERY, length=60.0, start=START)
+    known = {each.id: each for each in (every, dated, DIM, lamp("a", "dated"), lamp("b", "a", "every"), lamp("c", "c"))}
+    for method, does in (
+        (EIGHT, True),
+        (every, True),
+        (dated, False),
+        (known["a"], False),
+        (lamp("top", "b"), True),
+        (lamp("top", "dim"), True),
+        # One that leads back to itself, or isn't there, is no reason to go on for ever
+        (lamp("top", "c", "gone"), False),
+    ):
+        assert counts_from_start(method, known) is does, method.id
+
+
+def test_a_drawing_has_the_steps_of_a_program_that_is_laid_over_it():
+    laid = Program(id="laid", steps=(Step("a", length=100, value=100.0), Step("b", length=37.5, value=50.0)))
+    laid = dataclasses.replace(laid, repeat=Repeat.TIMES, times=3, end=End.LAST)
+    scaled = dataclasses.replace(STEADY, laid=(Laid(How.TIMES, "laid"),))
+    # By the clock, from a start that's before what's drawn
+    drawn = curve(scaled, after(START, 50), after(START, 500), START, methods={"laid": laid}, spread=1)
+    jumps = [at for (at, one), (_, other) in itertools.pairwise(seconds(drawn)) if one != other]
+    assert jumps == [100, 137.5, 237.5, 275, 375]
+
+    # And by the time of the program that has the place, which was frozen for 60 seconds in its first step
+    two = Program(id="two", steps=(Step("1", length=120, value=10.0), Step("2", length=300, value=10.0)))
+    two = dataclasses.replace(two, laid=(Laid(How.TIMES, "laid"),))
+    frozen = freeze(two, begin(START), after(START, 30)).record
+    record = resume(two, frozen, after(START, 90)).record
+    drawn = curve(two, after(START, 90), after(START, 400), methods={"laid": laid}, record=record, spread=1)
+    jumps = [at for (at, one), (_, other) in itertools.pairwise(seconds(drawn)) if one != other]
+    assert jumps == [160, 197.5, 297.5, 335]
+
+    # The points of the schedule that one of its steps follows are looked at in that step
+    ticks = Schedule(Cycle.EVERY, (Point(100.0), Point(0.0, after=10.0)), length=20.0, id="ticks")
+    follows = Program(id="laid", steps=(Step("a", length=30, value=50.0), Step("b", length=35, does=Does.FOLLOW)))
+    follows = dataclasses.replace(
+        follows, steps=(follows.steps[0], dataclasses.replace(follows.steps[1], schedule="ticks")), end=End.LAST
+    )
+    held = {"laid": follows, "ticks": ticks}
+    drawn = curve(scaled, START, after(START, 60), START, methods=held, spread=1)
+    jumps = [at for (at, one), (_, other) in itertools.pairwise(seconds(drawn)) if one != other]
+    assert jumps == [30, 40, 50]
+
+
+def test_what_lasts_too_long_or_is_too_far_away_is_refused():
+    far = datetime.datetime(26, 1, 1, tzinfo=UTC)
+    step = Step("a", length=60, value=1.0)
+    for steps, more, words in (
+        ((Step("a", length=36526, counted=Counted.DAYS, value=1.0),), {}, "Step 1 lasts more than 100 years"),
+        ((step, Step("b", length=1e308, value=1.0)), {}, "Step 2 lasts more than 100 years"),
+        ((Step("a", length=2e9, value=1.0), Step("b", length=2e9, value=1.0)), {}, "100 years together"),
+        ((step,), {"repeat": Repeat.FOR, "lasts": 1e12}, "at most 100 years"),
+        ((step,), {"repeat": Repeat.UNTIL, "until": far}, "year 26: it has to be from 1900 to 2200"),
+    ):
+        with pytest.raises(MethodError, match=words):
+            check(Program(steps=steps, **more))
+    check(Program(steps=(Step("a", length=36525, counted=Counted.DAYS, value=1.0),)))
+    # A cycle or a start like that would leave the calendar, in the daemon too
+    for more, words in (
+        ({"length": 1e11}, "at most 100 years"),
+        ({"length": 60.0, "start": far}, "cycle's start is in"),
+    ):
+        with pytest.raises(MethodError, match=words):
+            check(Schedule(Cycle.EVERY, (Point(1.0),), **more))
