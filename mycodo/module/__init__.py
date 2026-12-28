@@ -18,6 +18,7 @@ A module is one file with a declaration (``MODULE``, a dict) and a class::
 
 from mycodo.methods import Answer as MethodAnswer
 from mycodo.methods import Is
+from mycodo.module import tracking
 from mycodo.module.base import (
     API_VERSION,
     Action,
@@ -94,4 +95,5 @@ __all__ = [
     "PwmNotSetUp",
     "Reading",
     "SetupError",
+    "tracking",
 ]

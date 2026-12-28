@@ -176,6 +176,8 @@ class Context(Protocol):
 
     def method(self, option: Any) -> MethodAnswer: ...
 
+    def tracked(self, name: str) -> MethodAnswer: ...
+
     def history(
         self, measurement: Any, since: datetime, until: datetime | None = None, every: timedelta | None = None
     ) -> list[tuple[datetime, float]]: ...
@@ -296,6 +298,12 @@ class Module:
         Where the same method can be picked in two options, name the option: ``self.method("brightness")``.
         """
         return self._context.method(option)
+
+    def tracked(self, name: str) -> MethodAnswer:
+        """The value of options declared with ``tracking.options(name, of=...)``: the number, what the method
+        gives now, or the latest value of the measurement that's followed, whichever the user chose. It's an
+        answer as ``method()`` gives one, with its value in the storage unit of the measurement it's for."""
+        return self._context.tracked(name)
 
     def history(
         self, measurement: Any, since: datetime, until: datetime | None = None, every: timedelta | None = None

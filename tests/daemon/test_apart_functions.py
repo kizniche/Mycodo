@@ -12,7 +12,7 @@ import signal
 import sys
 import threading
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -23,6 +23,7 @@ from mycodo.daemon.runner import ERROR, RUNNING
 from mycodo.isolation.wire import ModuleFault
 from mycodo.measurements import Point
 from mycodo.module import ModuleError
+from mycodo.services import MethodService
 
 from ..helpers import eventually
 from .test_apart import is_there, service  # noqa: F401
@@ -626,3 +627,65 @@ async def test_with_the_service_as_systemd_runs_it(database, registry, store, tm
         await daemon.reload(device.id)
     finally:
         await daemon.stop()
+
+
+PLANNED = (
+    TOLD.replace('"id": "told", "name": "Told"', '"id": "planned", "name": "Planned"')
+    .replace(
+        """        {"id": "folder",""",
+        """        *tracking.options("target", of="level"),
+        {"id": "plan", "type": "method", "label": "Plan"},
+        {"id": "folder",""",
+    )
+    .replace("import Function, ModuleError", "import Function, ModuleError, tracking")
+)
+
+
+async def test_it_follows_methods_and_its_place_is_kept_by_mycodo(daemon, registry, steps, write_module, database):
+    registry.add_file(write_module(PLANNED, "planned.py"))
+    assert registry.problems == {}
+    service = MethodService(database, registry)
+    mash = service.add("program", "Mash", {"kind": "temperature"})
+    service.set_rows(mash.id, [{"length": 3600, "value": 50}, {"length": 3600, "value": 70}])
+    ahead = 0
+    daemon.methods.now = lambda: datetime.now(UTC) + timedelta(seconds=ahead)
+    probe = daemon.devices.add("input", "probe", name="Tent")
+    steps.does("")
+    picked = {"method": mash.id}
+    device = daemon.devices.add(
+        "function",
+        "planned",
+        options={
+            "folder": str(steps.folder),
+            "plan": picked,
+            "level": {"measurement": probe.measurements[0].id},
+            "target_source": "method",
+            "target_method": picked,
+        },
+    )
+    daemon.devices.update(device.id, enabled=True)
+    await daemon.reload(probe.id)
+    await daemon.reload(device.id)
+    await eventually(lambda: daemon.status_of(device.id).state == RUNNING)
+    says = "answer = self.method(self.options.plan); said = f'{answer.what} {answer.value} {answer.stands.number}'"
+    assert await do(daemon, device, says) == "value 50.0 1"
+    assert await do(daemon, device, "said = self.tracked('target').value") == "50.0"
+    ahead = 4000
+    assert await do(daemon, device, says) == "value 70.0 2"
+    assert await do(daemon, device, "said = self.tracked('target').value") == "70.0"
+    # Asked by its option it's one of its own, which begins again without the other
+    await daemon.command(device.id, "start_over", {"method": "target_method"})
+    assert await do(daemon, device, "said = self.method('target_method').value") == "50.0"
+    says = says.replace("self.options.plan", "'plan'")
+    assert await do(daemon, device, says) == "value 70.0 2"
+    # The place is Mycodo's: it isn't among what the module kept, and can't be written by it
+    assert await do(daemon, device, "said = dict(self.run_state)") == "{}"
+    with pytest.raises(ModuleError, match="that's Mycodo's"):
+        await do(daemon, device, "self.run_state['method:plan'] = {}; self.run_state.save()")
+    with pytest.raises(ModuleError, match="no value 'plan' to track"):
+        await do(daemon, device, "self.tracked('plan')")
+    # A process that ends doesn't take it along
+    await end(daemon, device)
+    await eventually(lambda: daemon.status_of(device.id).state == RUNNING, timeout=20)
+    await ran(steps)
+    assert await do(daemon, device, says) == "value 70.0 2"

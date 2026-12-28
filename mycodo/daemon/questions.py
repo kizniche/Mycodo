@@ -96,6 +96,7 @@ class Questions:
         self._slow: dict[str, Callable[..., Any]] = {
             "reading": lambda measurement, max_age: context.reading(str(measurement), max_age),
             "method": lambda option: context.method(option if option is None else str(option)).plain(),
+            "tracked": lambda name: context.tracked(str(name)).plain(),
             "store": context.store,
             "outputs.set": lambda channel, state, amount, duration: context.outputs.set(
                 str(channel), state=state, amount=amount, duration=duration

@@ -342,6 +342,9 @@ class GuestContext:
     def method(self, option: Any) -> MethodAnswer:
         return MethodAnswer.from_plain(self._guest.ask("method", None if option is None else _id(option, "method")))
 
+    def tracked(self, name: str) -> MethodAnswer:
+        return MethodAnswer.from_plain(self._guest.ask("tracked", str(name)))
+
     def history(
         self, measurement: Any, since: datetime, until: datetime | None = None, every: timedelta | None = None
     ) -> list[tuple[datetime, float]]:

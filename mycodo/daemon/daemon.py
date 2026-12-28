@@ -180,6 +180,8 @@ class Daemon:
         # the running devices, whose last value is what they are now. Read from modules' threads:
         # the set is replaced, never changed in place.
         self._on_change: dict[str, bool] = {}
+        # The unit each measurement's values are stored in, read from modules' threads too
+        self._stored_in: dict[str, str] = {}
         self._held: dict[str, tuple[str, ...]] = {}
         self._holding: frozenset[str] = frozenset()
         # When each device the daemon knows was last changed, to notice a change it wasn't told about
@@ -1001,6 +1003,7 @@ class Daemon:
                 for measurement_id in self._measurements.pop(device_id, ()):
                     self.writer.forget(measurement_id)
                     self._on_change.pop(measurement_id, None)
+                    self._stored_in.pop(measurement_id, None)
                 return None
             self._know(device)
             left = self._left.get(device_id)
@@ -1541,6 +1544,7 @@ class Daemon:
                 ),
                 clock_right=lambda: self.clock.right,
                 methods=self.methods,
+                stored_in=self._stored_in.get,
             )
             context.methods.use(picked)
         except Exception as error:
@@ -1624,6 +1628,7 @@ class Daemon:
         device can read them, on the loop, where the database isn't asked."""
         for measurement in device.measurements:
             self._on_change[measurement.id] = measurement.on_change
+            self._stored_in[measurement.id] = measurement.storage_unit
         if device.kind == DeviceKind.OUTPUT:
             self.sharing.know(device)
 

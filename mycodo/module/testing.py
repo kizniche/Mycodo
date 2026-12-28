@@ -24,6 +24,7 @@ from typing import Any
 from mycodo.hardware.gpio import Edge
 from mycodo.methods import Answer as MethodAnswer
 from mycodo.methods import Is
+from mycodo.module import tracking
 from mycodo.module.base import Answer, Module, ModuleError, Reading
 from mycodo.module.hardware import Bytes, PinError, PinInUse, PwmNotSetUp
 from mycodo.units import Units
@@ -371,6 +372,11 @@ class FakeContext:
         if isinstance(given, MethodAnswer):
             return given
         return MethodAnswer(Is.NOTHING if given is None else Is.VALUE, given)
+
+    def tracked(self, name: str) -> MethodAnswer:
+        """As in Mycodo, from the options, ``method_values`` and ``latest_values``. Nothing is converted: the
+        values given for a test are in the unit of the measurement that's controlled."""
+        return tracking.read(self, name)
 
     def run_again(self, when: float | datetime) -> None:
         self.again = when

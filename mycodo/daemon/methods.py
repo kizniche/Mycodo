@@ -354,9 +354,10 @@ class DeviceMethods:
         self._again.clear()
 
     def due_in(self) -> float | None:
-        """Seconds until one that was asked since then gives something else."""
+        """Seconds until one that was asked since then gives something else. Below 0 when that's past: a time
+        that was always a moment ahead would never come."""
         times = list(self._again.values())
-        return max((min(times) - self._methods.now()).total_seconds(), 0.0) + AFTER if times else None
+        return (min(times) - self._methods.now()).total_seconds() + AFTER if times else None
 
     def needs_the_clock(self, picked: Mapping[str, Picked] | None = None) -> bool | None:
         """Whether one of its methods can only be read once the system's clock is right: it goes by the time of

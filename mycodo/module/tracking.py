@@ -1,0 +1,165 @@
+"""Setpoint tracking: a value a Function goes by, which a user sets to a number, a method or a measurement.
+
+A controller declares the options with one call and asks for the value with another::
+
+    from mycodo.module import Function, tracking
+
+    MODULE = {
+        ...
+        "clock": "setpoint_wait_for_clock",
+        "options": [
+            {"id": "measurement", "type": "measurement", "label": "Measurement", "required": True},
+            *tracking.options("setpoint", of="measurement"),
+        ],
+    }
+
+    class Controller(Function):
+        def run(self):
+            setpoint = self.tracked("setpoint")
+            if setpoint.what == "value":
+                ...
+
+The answer is the same as a method's, whichever of the three is chosen (see ``self.method()``), and its
+value is in the storage unit of the measurement that's named in ``of``.
+"""
+
+import dataclasses
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any
+
+from mycodo.methods import Answer, Is
+
+if TYPE_CHECKING:
+    from mycodo.module.base import Context
+
+NUMBER, METHOD, MEASUREMENT = "number", "method", "measurement"
+# Seconds a measurement that's followed can be old, until a user sets something else
+MAX_AGE = 120
+
+Convert = Callable[[float], float]
+
+
+def options(name: str, *, of: str, label: str = "Setpoint", section: str = "") -> list[dict[str, Any]]:
+    """The options for a value that can be a number, a method or a measurement. All of them are taken up while
+    the Function runs.
+
+    :param name: the ID of the option with the number. The others' IDs begin with it
+    :param of: the ID of the option with the measurement that the value is one of
+    """
+
+    def shown(source: str) -> dict[str, Any]:
+        return {"option": f"{name}_source", "equals": source}
+
+    declared: list[dict[str, Any]] = [
+        {
+            "id": f"{name}_source",
+            "type": "select",
+            "label": f"{label} from",
+            "choices": [
+                {"value": NUMBER, "label": "A number"},
+                {"value": METHOD, "label": "A method: a schedule or a program"},
+                {"value": MEASUREMENT, "label": "Another measurement"},
+            ],
+            "default": NUMBER,
+        },
+        {
+            "id": name,
+            "type": "measurement_value",
+            "of": of,
+            "label": label,
+            "required": True,
+            "show_if": shown(NUMBER),
+        },
+        {
+            "id": f"{name}_method",
+            "type": "method",
+            "values_of": of,
+            "label": "Method",
+            "required": True,
+            "show_if": shown(METHOD),
+        },
+        {
+            "id": f"{name}_wait_for_clock",
+            "type": "boolean",
+            "label": "Wait until the clock is right",
+            "default": True,
+            "show_if": shown(METHOD),
+            "help": "A computer without a clock of its own doesn't know the time until it has it from the network.",
+        },
+        {
+            "id": f"{name}_measurement",
+            "type": "measurement",
+            "converts_to": of,
+            "label": "Measurement to follow",
+            "required": True,
+            "show_if": shown(MEASUREMENT),
+        },
+        {
+            "id": f"{name}_offset",
+            "type": "measurement_value",
+            "of": of,
+            "difference": True,
+            "label": "Offset",
+            "default": 0,
+            "show_if": shown(MEASUREMENT),
+            "help": "Added to the measurement: 2 is two above it, -2 two below.",
+        },
+        {
+            "id": f"{name}_max_age",
+            "type": "duration",
+            "label": "Maximum age",
+            "min": 1,
+            "default": MAX_AGE,
+            "show_if": shown(MEASUREMENT),
+            "help": "An older measurement isn't followed: there's no value then.",
+        },
+    ]
+    for option in declared:
+        option["live"] = True
+        if section:
+            option["section"] = section
+    return declared
+
+
+def read(
+    context: "Context",
+    name: str,
+    of_method: Convert = lambda value: value,
+    of_measurement: Convert = lambda value: value,
+) -> Answer:
+    """What ``self.tracked()`` gives, for whatever runs a module.
+
+    :param of_method: makes a method's value one of the measurement that the value is for
+    :param of_measurement: the same for the measurement that's followed. Each raises ValueError when it can't
+    """
+    chosen = context.options
+    source = getattr(chosen, f"{name}_source")
+    if source == NUMBER:
+        number = getattr(chosen, name)
+        return Answer(Is.NO_VALUE, why="No number is set") if number is None else Answer(Is.VALUE, float(number))
+    if source == METHOD:
+        picked = getattr(chosen, f"{name}_method")
+        answer = context.method(None if picked is None else f"{name}_method")
+        if answer.what is not Is.VALUE or answer.value is None:
+            return answer
+        if isinstance(answer.value, bool):
+            return Answer(Is.NO_VALUE, why="The method gives on and off, and a number is needed")
+        try:
+            value = of_method(answer.value)
+        except ValueError as error:
+            return Answer(Is.NO_VALUE, why=str(error))
+        if value == answer.value:
+            return answer
+        # What it's made of is in the method's own unit
+        return dataclasses.replace(answer, value=value, own=None, parts=())
+    followed = getattr(chosen, f"{name}_measurement")
+    if followed is None:
+        return Answer(Is.NO_VALUE, why="No measurement to follow is chosen")
+    newest = context.reading(followed, getattr(chosen, f"{name}_max_age"))
+    if newest is None:
+        return Answer(Is.NO_VALUE, why="The measurement it follows has no value that's new enough")
+    try:
+        value = of_measurement(newest.value)
+    except ValueError as error:
+        return Answer(Is.NO_VALUE, why=str(error))
+    return Answer(Is.VALUE, value + float(getattr(chosen, f"{name}_offset") or 0.0))

@@ -28,7 +28,7 @@ from mycodo.expressions import Expression, ExpressionError
 from mycodo.hardware.gpio import InputPin, OutputPin, Pins, PwmPin
 from mycodo.hardware.i2c import Buses, Device
 from mycodo.measurements import MeasurementStore, MeasurementWriter, Point, StoreError, read_values
-from mycodo.module import Answer, MethodAnswer, ModuleError, Reading
+from mycodo.module import Answer, MethodAnswer, ModuleError, Reading, tracking
 from mycodo.registry import InvalidOptions, LoadedModule
 from mycodo.registry import options as option_tools
 from mycodo.services import DeviceInfo, MeasurementInfo
@@ -542,8 +542,10 @@ class DeviceContext:
         devices: Callable[[Any], Any] | None = None,
         clock_right: Callable[[], bool] | None = None,
         methods: Methods | None = None,
+        stored_in: Callable[[str], str | None] | None = None,
     ) -> None:
         """
+        :param stored_in: the unit another device's measurement is stored in, by its ID
         :param methods: what the methods of all devices have in common: the daemon's
         :param devices: makes what the module activates and commands other devices with, given this context
         :param clock_right: says whether the system's clock is known to be right
@@ -558,6 +560,7 @@ class DeviceContext:
         :param outputs: makes what the module switches other devices' channels with, given this context
         """
         self.device = device
+        self._module, self._stored_in = module, stored_in or (lambda measurement_id: None)
         self.options = module.validate(device.options)
         self.channels: Mapping[int, Any] = {
             channel.number: SimpleNamespace(
@@ -673,6 +676,31 @@ class DeviceContext:
 
     def method(self, option: Any) -> MethodAnswer:
         return self.methods.answer(option)
+
+    def tracked(self, name: str) -> MethodAnswer:
+        declared = {option["id"]: option for option in self._module.options}
+        if name not in declared or f"{name}_source" not in declared:
+            raise ModuleError(f"There's no value {str(name)[:40]!r} to track: declare it with tracking.options()")
+        controlled = getattr(self.options, declared[name]["of"])
+        unit = self._stored_in(controlled.measurement) if controlled is not None else None
+
+        def converted(value: float, given: str | None) -> float:
+            if given is None or unit is None:
+                raise UnitError("The measurement that it's for isn't chosen, or isn't there any more")
+            return self.units.convert(value, given, unit)
+
+        def of_method(value: float) -> float:
+            picked = self.methods.picked.get(f"{name}_method")
+            method = picked.method if picked is not None else None
+            if method is not None and method.difference:
+                raise ValueError("The method gives differences, and a value of its own is needed")
+            return converted(value, self.units.values_in(method.kind)) if method is not None and method.kind else value
+
+        def of_measurement(value: float) -> float:
+            followed = getattr(self.options, f"{name}_measurement")
+            return converted(value, self._stored_in(followed.measurement) if followed is not None else None)
+
+        return tracking.read(self, name, of_method, of_measurement)
 
     def run_again(self, when: float | datetime) -> None:
         if isinstance(when, datetime):

@@ -729,8 +729,10 @@ def test_commands_and_the_clock_through_the_api(api, daemon):
     assert api.get(f"/devices/{function['id']}/commands").json() == [
         {"id": "run_now", "label": "Run", "confirm": "", "fields": []}
     ]
-    # Every Input has this one
-    assert [one["id"] for one in api.get(f"/devices/{gauge['id']}/commands").json()] == ["measure"]
+    # Every Input has the first, and what can follow a method the other
+    measure, over = api.get(f"/devices/{gauge['id']}/commands").json()
+    assert measure["id"] == "measure"
+    assert (over["id"], over["label"], over["fields"]) == ("start_over", "Start over", []) and over["confirm"]
     daemon.says = "Its Actions were started"
     ran = api.post(f"/devices/{function['id']}/commands/run_now")
     assert (ran.status_code, ran.json()) == (200, {"said": "Its Actions were started"})

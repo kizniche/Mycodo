@@ -42,6 +42,7 @@ from mycodo.module import ModuleError
 from mycodo.registry import InvalidOptions, LoadedModule, Registry, UnknownModule
 from mycodo.registry import options as option_tools
 from mycodo.registry.check import PERIOD_MAX
+from mycodo.registry.commands import commands as declared_commands
 from mycodo.units import UnitError, Units
 
 
@@ -1503,6 +1504,9 @@ class DeviceService:
             problem = self._check_target(session, reference.target, reference.id, declared)
             if problem:
                 errors[reference.option] = problem
+        for path, declared, chosen, measurement_id in option_tools.measured_alike(module.options, stored):
+            if path not in errors and (problem := self._misfit(session, declared["type"], chosen, measurement_id)):
+                errors[path] = problem
         if errors:
             raise InvalidOptions(errors)
         if module.cls is None and "validate" in module.methods and key != checked:
@@ -1668,9 +1672,42 @@ class DeviceService:
                 return f"This option takes a device of kind {' or '.join(option['kinds'])}"
             if "modules" in option and device.module not in option["modules"]:
                 return f"This option takes a device of the module {' or '.join(option['modules'])}"
-        elif session.get(Method, target_id) is None:
-            return "This method doesn't exist any more"
+        else:
+            method = session.get(Method, target_id)
+            if method is None:
+                return "This method doesn't exist any more"
+            if "kinds" in option and method.type not in option["kinds"]:
+                return f"This option takes a {' or a '.join(option['kinds'])}"
         return None
+
+    def _misfit(self, session: Session, chosen: str, chosen_id: str, measurement_id: str) -> str | None:
+        """Why the values of a chosen method or measurement can't be ones of another measurement, or None."""
+        wanted, units = session.get(Measurement, measurement_id), self._registry.units
+        if wanted is None:
+            return None
+        if chosen == "method":
+            method = session.get_one(Method, chosen_id)
+            if method.options.get("on_off"):
+                return "This method gives on and off, and a number is needed here"
+            if method.options.get("difference"):
+                return "This method gives differences, and a value of its own is needed here"
+            kind = str(method.options.get("kind") or "")
+            if not kind:
+                # Plain numbers are taken as they are
+                return None
+            what = "method"
+        else:
+            other = session.get_one(Measurement, chosen_id)
+            kind, what = other.kind, "measurement"
+        try:
+            given = units.values_in(kind) if chosen == "method" else self._storage_unit(kind, other.source_unit)
+            if units.convertible(given, self._storage_unit(wanted.kind, wanted.source_unit)):
+                return None
+            names = units.kind(kind).name, units.kind(wanted.kind).name
+        except UnitError:
+            # A kind or a unit that was removed: it says so when it's read
+            return None
+        return f"This {what} is of the kind {names[0]}, which can't be converted to {names[1]}"
 
     @staticmethod
     def _interlocked(session: Session, device: Device) -> list[Use]:
@@ -1956,10 +1993,9 @@ def _owner(row: Reference) -> tuple[str, Device | Widget | Method]:
 
 
 def commands_of(kind: str, module: LoadedModule | None) -> list[tuple[str, str]]:
-    """The commands a device has, each as its ID and what it's called: its module's, and for an Input
-    "Measure now", which Mycodo gives every one."""
-    declared = module.declaration.get("commands", ()) if module is not None else ()
-    found = [(str(command["id"]), str(command["label"])) for command in declared]
+    """The commands a device has, each as its ID and what it's called: its module's, "Start over" for one that
+    can follow a method, and for an Input "Measure now", which Mycodo gives every one."""
+    found = [(str(command["id"]), str(command["label"])) for command in declared_commands(module)]
     if kind == DeviceKind.INPUT and all(command != MEASURE for command, _ in found):
         found.insert(0, (MEASURE, "Measure now"))
     return found

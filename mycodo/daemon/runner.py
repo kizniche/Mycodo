@@ -27,6 +27,7 @@ from mycodo.module import ModuleError
 from mycodo.module.loading import ModuleLoadError
 from mycodo.registry import LoadedModule
 from mycodo.registry import options as option_tools
+from mycodo.registry.commands import commands as declared_commands
 
 # Seconds a module's setup(), one measure() and teardown() may take
 SETUP_TIMEOUT = 60.0
@@ -134,7 +135,7 @@ class Runner:
         """Run one of the commands the module declares, once what it's doing is done. Returns what it
         says. Raises LookupError for one it doesn't have, InvalidOptions for fields that don't fit, and
         what the module raises: that's told to who asked, and the device isn't in error for it."""
-        command = next((one for one in self._module.declaration.get("commands", []) if one["id"] == name), None)
+        command = next((one for one in declared_commands(self._module) if one["id"] == name), None)
         if command is None:
             raise LookupError(f"{self.device.name} has no command {name}")
         declared = command.get("fields", [])
@@ -146,6 +147,12 @@ class Runner:
         if self._stopped:
             raise ModuleError(f"{self.device.name} was stopped")
         values = {option["id"]: getattr(given, option["id"]) for option in declared}
+        if all(one["id"] != name for one in self._module.declaration.get("commands", ())):
+            # Mycodo's own, which the module knows nothing of
+            self._context.log.info("%s%s", command["label"], f", by {by}" if by else "")
+            if not self.start_over(str(values.get("method") or "")):
+                raise ModuleError("It has no method to start over with")
+            return "It begins again from its start"
         # A task of its own, so stop() can end it like the device's own task
         doing = asyncio.create_task(self._command(name, values), name=f"command-{self.device.id}")
         self._commands.add(doing)

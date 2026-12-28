@@ -17,8 +17,10 @@ from mycodo.daemon.context import RunState, SavedState
 from mycodo.daemon.daemon import Daemon
 from mycodo.daemon.methods import DeviceMethods, Methods
 from mycodo.db import DeviceState
+from mycodo.measurements import Point
 from mycodo.methods import Is
 from mycodo.module import ModuleError
+from mycodo.registry import InvalidOptions
 from mycodo.services import MethodService
 from mycodo.services.devices import METHOD_KEY
 
@@ -235,6 +237,7 @@ async def test_its_run_when_the_value_changes_and_along_a_line(
     assert place.due_in() == pytest.approx(1800, abs=1)
     clock.on(minutes=40)
     # Its time has come: nobody asked for this run but the method
+    assert place.due_in() < 0
     before = len(follows.answers)
     runner._wake.set()
     await eventually(lambda: len(follows.answers) == before + 1)
@@ -257,7 +260,8 @@ async def test_a_run_that_doesnt_ask_isnt_run_again_for_it(daemon, devices, foll
 
 async def test_one_that_was_off_for_long_is_walked_on_in_parts(daemon, devices, follows, clock, service, monkeypatch):
     monkeypatch.setattr(part, "STEPS_AT_ONCE", 5)
-    monkeypatch.setattr(part, "WALK_ON_AFTER", 0.0)
+    # At once: the clock of the test stands still
+    monkeypatch.setattr(part, "WALK_ON_AFTER", -1.0)
     made = service.add("program", "Long")
     service.set_rows(made.id, [{"length": 60, "value": number} for number in range(20)])
     device = add(devices, method=by(made))
@@ -577,3 +581,176 @@ def test_many_ask_at_the_same_time(database, devices, follows, service, mash):
         thread.join()
     assert wrong == [] and set(found) == {60.0} and len(found) == 160
     assert its.option_of(mash.id) == "method" and its.start_over() and its.answer(mash.id).value == 50.0
+
+
+# Setpoint tracking
+
+TRACKS = """
+from mycodo.module import Function, tracking
+
+MODULE = {
+    "kind": "function", "id": "tracks", "name": "Tracks", "period": None, "on_change": True,
+    "clock": "setpoint_wait_for_clock",
+    "options": [
+        {"id": "measurement", "type": "measurement", "label": "Measurement", "required": True},
+        *tracking.options("setpoint", of="measurement"),
+    ],
+}
+
+
+class Tracks(Function):
+    answers = []
+
+    def run(self):
+        Tracks.answers.append(self.tracked("setpoint"))
+"""
+
+
+@pytest.fixture
+def tracks(registry, write_module):
+    return registry.add_file(write_module(TRACKS, "tracks.py"), "builtin").cls
+
+
+@pytest.fixture
+def probe(devices):
+    """Its temperature is stored in celsius, its humidity in percent."""
+    return devices.add("input", "probe", name="Tent")
+
+
+def temperature(device):
+    return {"measurement": device.measurements[0].id}
+
+
+def humidity(device):
+    return {"measurement": device.measurements[1].id}
+
+
+async def test_a_setpoint_is_a_number_a_method_or_a_measurement(
+    daemon, devices, tracks, clock, day, probe, store, service
+):
+    other = devices.add("input", "probe", name="Outside")
+    device = devices.add("function", "tracks", options={"measurement": temperature(probe), "setpoint": 21})
+    devices.update(device.id, enabled=True)
+    await daemon.start()
+    await eventually(lambda: tracks.answers)
+    assert (tracks.answers[-1].what, tracks.answers[-1].value) == (Is.VALUE, 21.0)
+
+    async def with_options(**options):
+        before = len(tracks.answers)
+        devices.update(device.id, options={"measurement": temperature(probe), **options})
+        await daemon.reload(device.id)
+        await eventually(lambda: len(tracks.answers) > before)
+        return tracks.answers[-1]
+
+    answer = await with_options(setpoint_source="method", setpoint_method=by(day))
+    assert (answer.value, answer.next_change) == (20.0, BEGAN + timedelta(hours=8))
+    follows = {"setpoint_source": "measurement", "setpoint_measurement": temperature(other), "setpoint_offset": -2}
+    assert (await with_options(**follows)).what is Is.NO_VALUE
+    # A new value of what it follows runs it
+    before = len(tracks.answers)
+    daemon.writer.add(Point(other.measurements[0].id, datetime.now(UTC), 25.0))
+    daemon._publish_points(other.id, [Point(other.measurements[0].id, datetime.now(UTC), 25.0)])
+    await eventually(lambda: len(tracks.answers) > before)
+    assert tracks.answers[-1].value == 23.0
+    assert daemon._runners[device.id].device.options["setpoint_source"] == "measurement"
+
+
+async def test_what_a_method_gives_is_converted_to_what_its_for(daemon, devices, tracks, clock, service, probe, day):
+    """A concentration is stored in ppm, and the probe's humidity in percent."""
+    made = service.add("schedule", "CO2", {"kind": "co2"})
+    service.add_row(made.id, {"value": 5000})
+    device = devices.add(
+        "function",
+        "tracks",
+        options={"measurement": humidity(probe), "setpoint_source": "method", "setpoint_method": by(made)},
+    )
+    devices.update(device.id, enabled=True)
+    await daemon.start()
+    await eventually(lambda: tracks.answers)
+    assert (tracks.answers[-1].value, tracks.answers[-1].own) == (0.5, None)
+
+
+async def test_what_isnt_a_setpoint_is_refused_as_it_is_saved(devices, tracks, service, probe, day, database):
+    def refused(option, says, **options):
+        with pytest.raises(InvalidOptions) as error:
+            devices.add("function", "tracks", options={"measurement": temperature(probe), **options})
+        assert list(error.value.errors) == [option] and says in error.value.errors[option]
+
+    method = {"setpoint_source": "method"}
+    lights = service.add("schedule", "Lights", {"on_off": True})
+    shift = service.add("schedule", "Shift", {"kind": "temperature", "difference": True})
+    wet = service.add("schedule", "Wet", {"kind": "humidity"})
+    plain = service.add("schedule", "Plain")
+    refused("setpoint_method", "gives on and off", **method, setpoint_method=by(lights))
+    refused("setpoint_method", "gives differences", **method, setpoint_method=by(shift))
+    refused("setpoint_method", "can't be converted to Temperature", **method, setpoint_method=by(wet))
+    refused(
+        "setpoint_measurement",
+        "This measurement is of the kind",
+        setpoint_source="measurement",
+        setpoint_measurement=humidity(probe),
+    )
+    devices.add(
+        "function", "tracks", options={"measurement": temperature(probe), **method, "setpoint_method": by(plain)}
+    )
+    # One that isn't in use, or without a measurement yet, has nothing to fit
+    devices.add("function", "tracks", options={"measurement": temperature(probe), "setpoint_method": by(wet)})
+    device = devices.add("function", "tracks", options={**method, "setpoint_method": by(wet)})
+    # And another measurement chosen later is looked at too
+    with pytest.raises(InvalidOptions, match="can't be converted"):
+        devices.update(device.id, options={**method, "setpoint_method": by(wet), "measurement": temperature(probe)})
+
+
+async def test_a_method_of_another_type_is_refused(registry, devices, service, write_module, day, mash):
+    only = """
+from mycodo.module import Function
+MODULE = {
+    "kind": "function", "id": "runs_one", "name": "Runs one",
+    "options": [{"id": "program", "type": "method", "label": "Program", "kinds": ["program"]}],
+}
+class RunsOne(Function):
+    def run(self): pass
+"""
+    registry.add_file(write_module(only, "runs_one.py"), "builtin")
+    devices.add("function", "runs_one", options={"program": by(mash)})
+    with pytest.raises(InvalidOptions, match="takes a program"):
+        devices.add("function", "runs_one", options={"program": by(day)})
+
+
+# Start over
+
+
+async def test_start_over(daemon, devices, database, follows, clock, mash):
+    device = add(devices, method=by(mash))
+    await daemon.start()
+    await told(follows)
+    clock.on(minutes=130)
+    assert (await again(daemon, device, follows)).value == 70.0
+    with pytest.raises(InvalidOptions):
+        # It has more than one option for a method, and says which is meant
+        await daemon.command(device.id, "start_over", {})
+    before = len(follows.answers)
+    said = await daemon.command(device.id, "start_over", {"method": "method"}, by="the user kyle")
+    assert said == "It begins again from its start"
+    await told(follows, before + 1)
+    assert follows.answers[-1].value == 50.0
+    await eventually(lambda: datetime.fromisoformat(saved(database, device)["method"]["start"]) == clock.now)
+    with pytest.raises(ModuleError, match="no method"):
+        await daemon.command(device.id, "start_over", {"method": "second"})
+
+
+async def test_a_clock_put_right_doesnt_lose_the_time_mycodo_was_off(
+    unset, devices, database, follows, mash, jumps, system
+):
+    """A Pi that was off for an hour starts at the time it was switched off, until a time server is asked."""
+    device = add(devices, method=by(mash))
+    began = datetime.now(UTC) - timedelta(minutes=30)
+    with database.write() as session:
+        value = {"method": mash.id, "start": began.isoformat(), "clock_right": True, "by": "before"}
+        session.add(DeviceState(device_id=device.id, key=f"{METHOD_KEY}method", value=value))
+    await unset.start()
+    await eventually(lambda: unset.status_of(device.id).waits_for_clock)
+    system.kernel, jumps.ahead = True, 3600.0
+    answer = await told(follows)
+    # Half an hour before it went off and the hour since
+    assert answer.stands.number == 2 and answer.value == pytest.approx(60, abs=0.5)
