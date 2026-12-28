@@ -23,6 +23,7 @@ import dataclasses
 import datetime
 import functools
 import math
+from collections.abc import Collection
 
 from mycodo.methods import schedule as by_itself
 from mycodo.methods.types import (
@@ -42,6 +43,7 @@ from mycodo.methods.types import (
     Step,
     check_year,
 )
+from mycodo.text import lasts
 
 UTC = datetime.UTC
 DAY = 86400.0
@@ -426,21 +428,21 @@ def begin(at: datetime.datetime, *, now: bool = True, clock_right: bool = True) 
     return Record(began=at.astimezone(UTC), began_now=now, clock_right=clock_right)
 
 
-def moved(record: Record, seconds: float) -> Record:
+# The moments in a record
+MOMENTS = ("began", "entered", "counting_since", "frozen_since", "finished")
+
+
+def moved(record: Record, seconds: float, only: Collection[str] = MOMENTS) -> Record:
     """The record after the system's clock was set by so many seconds: every moment in it that was "now" as
-    it was written is moved along. A beginning that's a date someone set isn't."""
+    it was written is moved along. A beginning that's a date someone set isn't.
 
-    def along(when: datetime.datetime | None) -> datetime.datetime | None:
-        return when + datetime.timedelta(seconds=seconds) if when is not None else None
-
-    return dataclasses.replace(
-        record,
-        began=along(record.began) if record.began_now else record.began,
-        entered=along(record.entered),
-        counting_since=along(record.counting_since),
-        frozen_since=along(record.frozen_since),
-        finished=along(record.finished),
-    )
+    :param only: which of its moments (``MOMENTS``)
+    """
+    along = datetime.timedelta(seconds=seconds)
+    there = {name: getattr(record, name) for name in MOMENTS if name in only}
+    if not record.began_now:
+        there.pop("began", None)
+    return dataclasses.replace(record, **{name: when + along for name, when in there.items() if when is not None})
 
 
 def place(
@@ -596,6 +598,11 @@ def _stands(program: Program, record: Record, passed: tuple[Passed, ...], now: d
     )
 
 
+def _days_of(record: Record, at: datetime.datetime, day_begins: datetime.time | None) -> _Days:
+    assert record.began is not None and at.tzinfo is not None
+    return _Days(at.tzinfo, day_begins or record.began.astimezone(at.tzinfo).time())
+
+
 def _runs(found: Place) -> bool:
     return found.what is Is.VALUE
 
@@ -617,7 +624,12 @@ def freeze(program: Program, record: Record, at: datetime.datetime, day_begins: 
     found = place(program, record, at, day_begins)
     if not _runs(found) or found.frozen:
         return found
-    frozen = dataclasses.replace(found.record, frozen_since=at.astimezone(UTC))
+    frozen, now = found.record, at.astimezone(UTC)
+    if not found.waiting:
+        # With what it had up to now written down: from here on only this moment counts
+        frozen = _settled(program.steps[found.index], frozen, now, _days_of(frozen, at, day_begins))
+    assert frozen.counting_since is not None
+    frozen = dataclasses.replace(frozen, frozen_since=max(now, frozen.counting_since))
     return _then(found.passed, program, frozen, at, day_begins)
 
 
@@ -658,6 +670,147 @@ def previous_step(
     index = max(found.index - 1, 0)
     back = _entered(found.record, program.steps[index], index, found.record.round, at.astimezone(UTC))
     return _then(found.passed, program, back, at, day_begins)
+
+
+def _to_go_on(program: Program, record: Record, at: datetime.datetime, day_begins: datetime.time | None) -> Place:
+    """The place of a program that's to be put somewhere else. Raises MethodError for one that isn't running."""
+    found = place(program, record, at, day_begins)
+    if found.what is Is.FINISHED:
+        raise MethodError('It\'s finished. "Start over" begins it again')
+    if not _runs(found):
+        raise MethodError(found.why)
+    return found
+
+
+def _put(
+    program: Program, found: Place, index: int, round: int, now: datetime.datetime, counted: float, days: int
+) -> Record:
+    """The record of a place put into a step, with what it has had of it. In the step it was in, that was
+    entered when it was: a cycle that counts from it goes on as it did."""
+    record = _entered(found.record, program.steps[index], index, round, now)
+    if (index, round) == (found.index, found.record.round):
+        record = dataclasses.replace(record, entered=found.record.entered, more=found.record.more)
+    return dataclasses.replace(record, counted=counted, days=days)
+
+
+def at_day(
+    program: Program, record: Record, day: int, at: datetime.datetime, day_begins: datetime.time | None = None
+) -> Place:
+    """The place on a day of the run, counted from 1, in the round it's in: in the step that day falls in, on
+    that day of it, at the time of day it is now.
+
+    Raises MethodError, in words, for a day it doesn't have, and for a program without days.
+    """
+    found = _to_go_on(program, record, at, day_begins)
+    of = sum(whole_days(step) for step in program.steps)
+    if not of:
+        raise MethodError("This program has no days. Move it by a time")
+    if not 1 <= day <= of:
+        raise MethodError(f"It has {of} day{'' if of == 1 else 's'}")
+    index, left = 0, day - 1
+    while left >= whole_days(program.steps[index]):
+        left -= whole_days(program.steps[index])
+        index += 1
+    now, counted, days = at.astimezone(UTC), 0.0, left
+    if program.steps[index].counted is Counted.TIME:
+        # As far into that day as the day is now, and not into the one after it: a day can have 25 hours
+        today = (now - _days_of(found.record, at, day_begins).last(now)).total_seconds()
+        counted, days = left * DAY + min(today, DAY - 1), 0
+    put = _put(program, found, index, found.record.round, now, counted, days)
+    return _then(found.passed, program, put, at, day_begins)
+
+
+def shifted(
+    program: Program,
+    record: Record,
+    at: datetime.datetime,
+    day_begins: datetime.time | None = None,
+    *,
+    seconds: float = 0.0,
+    days: int = 0,
+) -> tuple[Place, str]:
+    """The place moved along by a time or by whole days, or back with less than 0, and in words what of that
+    was left over.
+
+    Two hours more is two hours further into the step, which then ends two hours sooner. Past a step's end
+    it goes on in the next, and before its beginning in the one before.
+
+    A step that's counted in days has no hours to be moved by: it's moved by whole days. Moved by a time
+    out of another step it stops there, at that step's beginning, or on its last day when it's moved back.
+    By days it goes on in it with the whole days that are left. It stops at the program's beginning, and at
+    the end of a step that waits for the user; past the program's end it's over.
+
+    Raises MethodError, in words, for what can't be done.
+    """
+    if bool(seconds) == bool(days) or not math.isfinite(seconds) or abs(seconds) + abs(days) * DAY > LONGEST:
+        raise MethodError("It's moved by a time or by days, 100 years at most")
+    found = _to_go_on(program, record, at, day_begins)
+    steps, amount = program.steps, seconds or days * DAY
+    index, round = found.index, found.record.round
+    step = steps[index]
+    if step.counted is Counted.DAYS and seconds:
+        raise MethodError("This step is counted in days. Move it by whole days: 1 day, 2 days")
+    if found.waiting and amount > 0:
+        raise MethodError('It waits at the end of its step. "Next step" is what it goes on with')
+
+    # Where it is in its step: the days it has had, or the time
+    position = (found.day - 1) * DAY if step.counted is Counted.DAYS else found.step_time
+    position += amount
+    over = waits = False
+    # What's left over, and why it stopped where it did, when that isn't a step counted in days
+    left, stopped = 0.0, ""
+    for walked in range(MOST_WALKED + 1):
+        if walked == MOST_WALKED:
+            raise MethodError("That's too far to move it at once")
+        step = steps[index]
+        length = nominal(step)
+        if position < 0:
+            if index == 0 and round == 0:
+                left, position = -position, 0.0
+                stopped = "It's at its beginning"
+                break
+            index, round = (index - 1, round) if index else (len(steps) - 1, round - 1)
+            step = steps[index]
+            if step.counted is Counted.TIME:
+                position += nominal(step)
+            else:
+                back = max(math.floor(-position / DAY), 1) if days else 1
+                left += max(-position - back * DAY, 0.0) if days else -position
+                position = nominal(step) - back * DAY
+                if not days:
+                    break
+        elif position >= length:
+            if step.ends is Ends.USER:
+                left, position, waits = position - length, length, True
+                stopped = f'It\'s at the end of step {index + 1}, which waits for "next step"'
+                break
+            position -= length
+            if index + 1 == len(steps) and (
+                program.repeat is Repeat.ONCE or (program.repeat is Repeat.TIMES and round + 1 >= program.times)
+            ):
+                over = True
+                break
+            index, round = (index + 1, round) if index + 1 < len(steps) else (0, round + 1)
+            if steps[index].counted is Counted.DAYS:
+                whole = math.floor(position / DAY) if days else 0
+                left, position = left + position - whole * DAY, whole * DAY
+                if not days:
+                    break
+        else:
+            break
+
+    now = at.astimezone(UTC)
+    in_days = steps[index].counted is Counted.DAYS
+    put = _put(program, found, index, round, now, 0.0 if in_days else position, int(position // DAY) if in_days else 0)
+    if over:
+        put = _after(program, put, index, now)
+    elif waits:
+        put = dataclasses.replace(put, waiting=True)
+    said = ""
+    if left > 0 and not over:
+        where_it_is = stopped or f"Step {index + 1} is counted in days"
+        said = f"{where_it_is}: {lasts(left)} {'was' if left == DAY else 'were'} left over"
+    return _then(found.passed, program, put, at, day_begins), said
 
 
 def carried(

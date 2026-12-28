@@ -345,9 +345,6 @@ class Record:
     waiting: bool = False
     # When it was over
     finished: datetime.datetime | None = None
-    # Which Actions ran: the step's ID, the round, and which list. The run's; nothing here reads it.
-    # The run keeps those of the round it's in, or a program that repeats would make it longer at each save.
-    ran: tuple[tuple[str, int, str], ...] = ()
     # The step's part, read with defaults: steps that wait for the process put more into it
     more: Mapping[str, Any] = field(default_factory=dict)
 
@@ -371,23 +368,12 @@ class Record:
             "frozen_since": text(self.frozen_since),
             "waiting": self.waiting,
             "finished": text(self.finished),
-            "ran": [list(each) for each in self.ran],
             "more": dict(self.more),
         }
 
     @classmethod
     def from_plain(cls, data: Mapping[str, Any]) -> "Record":
         """From plain data. What's missing or isn't what it should be has its default."""
-        ran = []
-        listed = data.get("ran")
-        for each in listed if isinstance(listed, list) else []:
-            if (
-                isinstance(each, list | tuple)
-                and len(each) == 3
-                and isinstance(each[0], str)
-                and isinstance(each[2], str)
-            ):
-                ran.append((each[0], _whole(each[1]), each[2]))
         more = data.get("more")
         return cls(
             began=_when(data.get("began")),
@@ -403,7 +389,6 @@ class Record:
             frozen_since=_when(data.get("frozen_since")),
             waiting=data.get("waiting") is True,
             finished=_when(data.get("finished")),
-            ran=tuple(ran),
             more=dict(more) if isinstance(more, Mapping) else {},
         )
 
@@ -452,6 +437,30 @@ class Passed:
     round: int
     entered: datetime.datetime | None
     left: datetime.datetime
+
+    def plain(self) -> dict[str, Any]:
+        entered = self.entered.isoformat() if self.entered else None
+        return {
+            "step": self.step,
+            "number": self.number,
+            "round": self.round,
+            "entered": entered,
+            "left": self.left.isoformat(),
+        }
+
+    @classmethod
+    def from_plain(cls, data: Mapping[str, Any]) -> "Passed | None":
+        """From plain data, or None for what isn't one."""
+        left = _when(data.get("left"))
+        if left is None:
+            return None
+        return cls(
+            str(data.get("step") or ""),
+            _whole(data.get("number")),
+            _whole(data.get("round")),
+            _when(data.get("entered")),
+            left,
+        )
 
 
 @dataclass(frozen=True, slots=True)

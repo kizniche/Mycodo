@@ -11,6 +11,7 @@ answer goes out.
 """
 
 from mycodo.methods.program import (
+    at_day,
     begin,
     carried,
     freeze,
@@ -20,6 +21,7 @@ from mycodo.methods.program import (
     previous_step,
     resume,
     settled,
+    shifted,
     where,
 )
 from mycodo.methods.reading import band, check, check_laid, counts_from_start, curve, value
@@ -94,6 +96,7 @@ __all__ = [
     "Then",
     "TooMuchToDraw",
     "Value",
+    "at_day",
     "band",
     "begin",
     "carried",
@@ -109,6 +112,7 @@ __all__ = [
     "previous_step",
     "resume",
     "settled",
+    "shifted",
     "turn_at",
     "value",
     "where",

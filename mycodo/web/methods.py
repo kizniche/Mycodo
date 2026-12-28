@@ -31,6 +31,7 @@ from mycodo.methods.schedule import MONTHS, WEEKDAYS
 from mycodo.registry import LoadedModule
 from mycodo.services import DeviceInfo, InUse, LoginInfo, MethodInfo, NotFound, ServiceError
 from mycodo.services.methods import PROGRAM, SCHEDULE, InvalidMethod, all_held, build
+from mycodo.text import lasts
 from mycodo.units import UnitError, Units
 from mycodo.web import drawing, forms
 from mycodo.web.devices import KINDS, Site, _number, _text, plain
@@ -395,7 +396,7 @@ class Table:
                 first, last = had / DAY + 1, (had + length) / DAY
                 found.append(f"day {first:.0f} to {last:.0f}" if last > first else f"day {first:.0f}")
             else:
-                found.append(f"to {drawing.lasts(had + length)}" if length else "")
+                found.append(f"to {lasts(had + length)}" if length else "")
             had += length
         return found
 
@@ -694,9 +695,7 @@ def summary_of(info: MethodInfo) -> str:
     saved, count = info.settings, len(info.rows)
     if info.type == SCHEDULE:
         cycle = str(saved.get("cycle", ""))
-        how = {"every": f"Every {drawing.lasts(saved.get('length') or 0)}", "once": "Once"}.get(
-            cycle, CYCLES.get(cycle, cycle)
-        )
+        how = {"every": f"Every {lasts(saved.get('length') or 0)}", "once": "Once"}.get(cycle, CYCLES.get(cycle, cycle))
         shape = saved.get("shape")
         if shape:
             return f"{how}, {'a sine wave' if shape.get('type') == 'sine' else 'a Bezier curve'}"
@@ -704,11 +703,11 @@ def summary_of(info: MethodInfo) -> str:
     seconds = sum(
         (row.options.get("length") or 0) * (DAY if row.options.get("counted") == "days" else 1) for row in info.rows
     )
-    how = f"{count} step{'' if count == 1 else 's'}, {drawing.lasts(seconds)}"
+    how = f"{count} step{'' if count == 1 else 's'}, {lasts(seconds)}"
     repeat = str(saved.get("repeat", "once"))
     more = {
         "times": f"{saved.get('times')} times",
-        "for": f"repeated for {drawing.lasts(saved.get('lasts') or 0)}",
+        "for": f"repeated for {lasts(saved.get('lasts') or 0)}",
         "until": "repeated until a date",
         "forever": "repeated until it's stopped",
     }.get(repeat, "")

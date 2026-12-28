@@ -27,8 +27,9 @@ from mycodo.methods import (
     Step,
     Then,
 )
+from mycodo.text import lasts, tidy
 from mycodo.web import drawing
-from mycodo.web.drawing import Values, draw, lasts, ticks, tidy
+from mycodo.web.drawing import Values, draw, ticks
 
 BERLIN = ZoneInfo("Europe/Berlin")
 NOON = datetime.datetime(2026, 6, 15, 12, tzinfo=BERLIN)

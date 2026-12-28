@@ -33,6 +33,7 @@ from mycodo.methods import (
     TooMuchToDraw,
     Value,
 )
+from mycodo.text import lasts, tidy
 
 logger = logging.getLogger(__name__)
 
@@ -103,31 +104,6 @@ class Drawing:
     problem: str = ""
     # Whether another stretch of a schedule can be asked for: not where it has no place in the calendar
     stretches: bool = True
-
-
-def tidy(value: float) -> str:
-    """A number as it's read: four digits of it, and no zeros at the end."""
-    if not value or not math.isfinite(value):
-        return "0" if not value else str(value)
-    digits = max(0, 3 - math.floor(math.log10(abs(value))))
-    text = f"{value:.{digits}f}"
-    return text.rstrip("0").rstrip(".") if "." in text else text
-
-
-def lasts(seconds: float) -> str:
-    """A length of time in words: "91 days", "1 h 30 min"."""
-    if not seconds < 1e12:
-        return "more than 30,000 years"
-    parts = []
-    left = seconds
-    for size, one, many in ((DAY, "day", "days"), (HOUR, "h", "h"), (MINUTE, "min", "min")):
-        count = int(left // size)
-        if count:
-            parts.append(f"{count} {one if count == 1 else many}")
-            left -= count * size
-    if left > 1e-9 or not parts:
-        parts.append(f"{tidy(left)} s")
-    return " ".join(parts[:3])
 
 
 def draw(
