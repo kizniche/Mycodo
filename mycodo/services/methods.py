@@ -1,0 +1,857 @@
+"""Methods: schedules and programs, as they're stored, checked and changed.
+
+Every change to a method goes through here. A method's settings are in its row's ``options``, with what's
+laid over it; its points (a schedule) or steps (a program) are rows of their own, and a step's ID is its
+row's ID, which is what a place is kept by. Each is JSON, checked with one model. What a method is, and
+whether it can be used as it is, is ``mycodo.methods``' to say: every write builds the method from what's
+stored and asks it. Values are in the storage unit of the method's kind of measurement; nothing is
+converted here.
+"""
+
+import datetime
+import math
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from typing import Annotated, Any, Literal
+
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    NaiveDatetime,
+    PlainValidator,
+    StrictBool,
+    StrictInt,
+    ValidationError,
+    model_validator,
+)
+from sqlalchemy import select
+from sqlalchemy.orm import Session, selectinload
+
+from mycodo import methods
+from mycodo.db import Database
+from mycodo.db import models as db
+from mycodo.db.base import new_id
+from mycodo.methods import (
+    After,
+    Bezier,
+    Counted,
+    Cycle,
+    Does,
+    End,
+    Ends,
+    How,
+    Laid,
+    MethodError,
+    Point,
+    Program,
+    Repeat,
+    Schedule,
+    Sine,
+    Step,
+    Then,
+)
+from mycodo.methods.types import MOST_POINTS
+from mycodo.registry import Registry
+from mycodo.services.devices import (
+    NAME_MAX,
+    UNSET,
+    InUse,
+    NotAllowed,
+    NotFound,
+    ServiceError,
+    Use,
+    _owner,
+    _Unset,
+)
+from mycodo.units import UnitError
+
+SCHEDULE = db.MethodType.SCHEDULE.value
+PROGRAM = db.MethodType.PROGRAM.value
+# What a method's values are. They can't change while something uses it.
+VALUES = ("on_off", "kind", "difference")
+
+
+class InvalidMethod(ServiceError):
+    """A method that can't be saved like that, in words. ``row`` is the point, step or entry it's about,
+    counted from 1, when it's about one."""
+
+    def __init__(self, message: str, row: int | None = None) -> None:
+        super().__init__(message)
+        self.row = row
+
+
+# As it's stored
+
+
+def _value(given: Any) -> bool | float | None:
+    """On or off stays that, a number becomes a float: True isn't 1 here."""
+    if given is None or isinstance(given, bool):
+        return given
+    if isinstance(given, int | float) and math.isfinite(given):
+        return float(given)
+    raise ValueError("a number, on or off, or nothing")
+
+
+def _finite(given: Any) -> float:
+    if isinstance(given, int | float) and not isinstance(given, bool) and math.isfinite(given):
+        return float(given)
+    raise ValueError("a number")
+
+
+_Value = Annotated[bool | float | None, PlainValidator(_value)]
+_Number = Annotated[float, PlainValidator(_finite)]
+
+
+class _Stored(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class LaidStored(_Stored):
+    id: str
+    how: How
+    method: str
+    finished: After = After.LAST
+
+
+class SineStored(_Stored):
+    type: Literal["sine"]
+    amplitude: _Number
+    frequency: _Number
+    shift_angle: _Number
+    shift_y: _Number
+
+
+class BezierStored(_Stored):
+    type: Literal["bezier"]
+    shift_angle: _Number
+    x0: _Number
+    y0: _Number
+    x1: _Number
+    y1: _Number
+    x2: _Number
+    y2: _Number
+    x3: _Number
+    y3: _Number
+
+
+class _Settings(_Stored):
+    on_off: StrictBool = False
+    # A kind of measurement's ID; nothing for a plain number
+    kind: str = ""
+    difference: StrictBool = False
+    lowest: _Number | None = None
+    highest: _Number | None = None
+    laid: list[LaidStored] = []
+
+
+class ScheduleSettings(_Settings):
+    cycle: Cycle = Cycle.DAY
+    shape: Annotated[SineStored | BezierStored, Field(discriminator="type")] | None = None
+    # Seconds, for a cycle of any length
+    length: _Number = 0.0
+    start: AwareDatetime | None = None
+    week_begins: StrictInt = 0
+    end: End = End.FINISHED
+    end_value: _Value = None
+
+
+class ProgramSettings(_Settings):
+    repeat: Repeat = Repeat.ONCE
+    times: StrictInt = 1
+    # Seconds
+    lasts: _Number = 0.0
+    until: AwareDatetime | None = None
+    end: End = End.FINISHED
+    end_value: _Value = None
+
+
+class PointStored(_Stored):
+    # Nothing (None) is a value too: nothing is given from here. So it has to be said, not left out.
+    value: _Value
+    then: Then = Then.STAY
+    time: datetime.time = datetime.time(0)
+    weekday: StrictInt = 0
+    # 0 is the month's last
+    day: StrictInt = 1
+    month: StrictInt = 1
+    # By the wall clock
+    at: NaiveDatetime | None = None
+    # Seconds
+    after: _Number = 0.0
+
+
+class StepStored(_Stored):
+    name: str = Field("", max_length=NAME_MAX)
+    # Seconds
+    length: _Number = 0.0
+    counted: Counted = Counted.TIME
+    does: Does = Does.STAY
+    value: _Value = None
+    # A schedule's ID, for a step that follows one
+    schedule: str = ""
+    ends: Ends = Ends.TIME
+
+    @model_validator(mode="after")
+    def _only_what_follows_names_one(self) -> "StepStored":
+        if self.does is not Does.FOLLOW:
+            self.schedule = ""
+            if "value" not in self.model_fields_set:
+                # As for a point: nothing has to be said
+                raise ValueError(_NO_VALUE)
+        return self
+
+
+_NO_VALUE = "value is missing: a number, on or off, or null for nothing from here"
+_SETTINGS: Mapping[str, type[_Settings]] = {SCHEDULE: ScheduleSettings, PROGRAM: ProgramSettings}
+_ROWS: Mapping[str, type[_Stored]] = {SCHEDULE: PointStored, PROGRAM: StepStored}
+_ROW_NAMES: Mapping[str, str] = {SCHEDULE: "Point", PROGRAM: "Step"}
+
+
+def _words(error: ValidationError, about: str = "") -> str:
+    """The first thing a model found wrong, for a person."""
+    first = error.errors()[0]
+    # A union's own names (sine, bezier) aren't a setting's
+    name = ".".join(str(part) for part in first["loc"] if part not in ("sine", "bezier"))
+    message = str(first["msg"])
+    if first["type"] == "extra_forbidden":
+        said = f"'{name}' isn't one of its settings"
+    elif first["type"] == "enum":
+        said = f"{name}: one of {str(first.get('ctx', {}).get('expected', '')).replace(' or ', ', ')}"
+    elif first["type"] == "missing":
+        said = _NO_VALUE if name == "value" else f"{name} is missing"
+    else:
+        for begins in ("Value error, ", "Input should be "):
+            message = message.removeprefix(begins)
+        said = f"{name}: {message}" if name else message
+    return f"{about}: {said}" if about else said
+
+
+def _checked(model: type[_Stored], given: Mapping[str, Any], about: str = "", row: int | None = None) -> dict[str, Any]:
+    try:
+        return model.model_validate(dict(given)).model_dump(mode="json")
+    except ValidationError as error:
+        raise InvalidMethod(_words(error, about), row) from None
+
+
+def build(
+    type: str, id: str, name: str, options: Mapping[str, Any], rows: Sequence[tuple[str, Mapping[str, Any]]]
+) -> methods.Method:
+    """The method that's stored like that, as ``mycodo.methods`` takes it. The one way from rows to a method.
+
+    :param rows: its points or steps in order, each as its row's ID and options
+    Raises InvalidMethod for what isn't stored as a method is. Whether it can be used is ``methods.check()``'s.
+    """
+    if type not in _SETTINGS:
+        raise InvalidMethod("It's neither a schedule nor a program")
+    try:
+        settings = _SETTINGS[type].model_validate(dict(options))
+    except ValidationError as error:
+        raise InvalidMethod(_words(error)) from None
+    stored: list[Any] = []
+    for index, (_, row) in enumerate(rows):
+        try:
+            stored.append(_ROWS[type].model_validate(dict(row)))
+        except ValidationError as error:
+            raise InvalidMethod(_words(error, f"{_ROW_NAMES[type]} {index + 1}"), index + 1) from None
+    common: dict[str, Any] = {
+        "id": id,
+        "name": name,
+        "on_off": settings.on_off,
+        "kind": settings.kind,
+        "difference": settings.difference,
+        "lowest": settings.lowest,
+        "highest": settings.highest,
+        "laid": tuple(Laid(entry.how, entry.method, entry.finished, entry.id) for entry in settings.laid),
+    }
+    if isinstance(settings, ScheduleSettings):
+        shape: Sine | Bezier | None = None
+        if isinstance(settings.shape, SineStored):
+            shape = Sine(**settings.shape.model_dump(exclude={"type"}))
+        elif isinstance(settings.shape, BezierStored):
+            shape = Bezier(**settings.shape.model_dump(exclude={"type"}))
+        return Schedule(
+            cycle=settings.cycle,
+            points=tuple(
+                Point(one.value, one.then, one.time, one.weekday, one.day, one.month, one.at, one.after)
+                for one in stored
+            ),
+            shape=shape,
+            length=settings.length,
+            start=settings.start,
+            week_begins=settings.week_begins,
+            end=settings.end,
+            end_value=settings.end_value,
+            **common,
+        )
+    assert isinstance(settings, ProgramSettings)
+    return Program(
+        steps=tuple(
+            Step(row_id, one.name, one.length, one.counted, one.does, one.value, one.schedule, one.ends)
+            for (row_id, _), one in zip(rows, stored, strict=True)
+        ),
+        repeat=settings.repeat,
+        times=settings.times,
+        lasts=settings.lasts,
+        until=settings.until,
+        end=settings.end,
+        end_value=settings.end_value,
+        **common,
+    )
+
+
+def _held(method: methods.Method) -> list[str]:
+    """The IDs of the methods one holds itself: laid over it, and the schedules its steps follow."""
+    held = [entry.method for entry in method.laid]
+    if isinstance(method, Program):
+        held += [step.schedule for step in method.steps if step.does is Does.FOLLOW and step.schedule]
+    return held
+
+
+# What's given back
+
+
+@dataclass(frozen=True, slots=True)
+class RowInfo:
+    """A point or a step: its row's ID and what's stored for it."""
+
+    id: str
+    options: dict[str, Any]
+
+
+@dataclass(frozen=True, slots=True)
+class LaidInfo:
+    """A method that's laid over this one."""
+
+    id: str
+    how: str
+    method: str
+    # Nothing for one that isn't there any more
+    method_name: str
+    finished: str
+
+
+@dataclass(frozen=True, slots=True)
+class MethodInfo:
+    id: str
+    # schedule or program
+    type: str
+    name: str
+    # Its settings, without what's laid over it
+    settings: dict[str, Any]
+    rows: tuple[RowInfo, ...]
+    laid: tuple[LaidInfo, ...]
+    # Why it can't be used as it is, or nothing. A restored database can hold one that couldn't be saved today.
+    fault: str = ""
+
+
+class MethodService:
+    def __init__(self, database: Database, registry: Registry) -> None:
+        self._database = database
+        self._registry = registry
+
+    # Reading
+
+    def all(self) -> list[MethodInfo]:
+        """Every method, in its order."""
+        with self._database.read() as session:
+            rows = self._rows(session)
+            every = self._every(rows)
+            names = {row.id: row.name for row in rows}
+            return [self._info(row, every, names) for row in rows]
+
+    def get(self, method_id: str) -> MethodInfo:
+        with self._database.read() as session:
+            rows = self._rows(session)
+            names = {row.id: row.name for row in rows}
+            return self._info(self._one(rows, method_id), self._every(rows), names)
+
+    def used_by(self, method_id: str) -> list[Use]:
+        """What uses a method: options of Functions, steps of programs and entries of other methods."""
+        with self._database.read() as session:
+            return self._uses(session, self._row(session, method_id))
+
+    def built(self, method_id: str) -> tuple[methods.Method, dict[str, methods.Method]]:
+        """A method as ``mycodo.methods`` takes it, and every method it holds, and those hold, by ID.
+
+        Raises InvalidMethod for one that isn't stored as a method is. One it holds that isn't is left out,
+        and ``value()`` says of it that it isn't there.
+        """
+        with self._database.read() as session:
+            rows = self._rows(session)
+            found = self._build(self._one(rows, method_id))
+            every = self._every(rows)
+        held: dict[str, methods.Method] = {}
+        look = _held(found)
+        while look:
+            one = every.get(look.pop())
+            if one is not None and one.id not in held and one.id != found.id:
+                held[one.id] = one
+                look += _held(one)
+        return found, held
+
+    def every(self) -> dict[str, methods.Method]:
+        """Every method that's stored as one is, by ID."""
+        with self._database.read() as session:
+            return self._every(self._rows(session))
+
+    # Changing a method
+
+    def add(self, type: str, name: str, settings: Mapping[str, Any] | None = None) -> MethodInfo:
+        """A new method, the last in the list, without points or steps yet."""
+        if type not in _SETTINGS:
+            raise ServiceError("A method is a schedule or a program")
+        with self._database.write() as session:
+            rows = self._rows(session)
+            row = db.Method(type=type, name=_name(name), position=_last(rows), options={})
+            row.options = self._settings(type, {}, settings or {})
+            session.add(row)
+            session.flush()
+            self._save(session, row, self._every(rows), None, new=True)
+            return self._info_after(session, row.id)
+
+    def change(
+        self, method_id: str, *, name: str | None = None, settings: Mapping[str, Any] | None = None
+    ) -> MethodInfo:
+        """Another name, other settings, or both. The settings that are given change; the rest stay."""
+        with self._database.write() as session:
+            rows = self._rows(session)
+            row = self._one(rows, method_id)
+            was = self._every(rows)
+            if name is not None:
+                row.name = _name(name)
+            if settings is not None:
+                before = row.options
+                row.options = self._settings(row.type, before, settings)
+                changed = [key for key in VALUES if before.get(key, _DEFAULTS[key]) != row.options[key]]
+                uses = self._uses(session, row) if changed else []
+                if uses:
+                    users = ", ".join(sorted({use.owner_name for use in uses}))
+                    raise NotAllowed(f"What its values are can't be changed while something uses it: {users}")
+            self._save(session, row, was, was.get(row.id))
+            return self._info_after(session, row.id)
+
+    def copy(self, method_id: str, name: str | None = None) -> MethodInfo:
+        """Another method like this one, the last in the list. It holds the same methods."""
+        with self._database.write() as session:
+            rows = self._rows(session)
+            row = self._one(rows, method_id)
+            options = dict(row.options)
+            options["laid"] = [{**entry, "id": new_id()} for entry in options.get("laid", [])]
+            made = db.Method(
+                type=row.type,
+                name=_name(name if name is not None else f"{row.name} (copy)"[:NAME_MAX]),
+                position=_last(rows),
+                options=options,
+            )
+            made.steps = [db.MethodStep(position=step.position, options=dict(step.options)) for step in row.steps]
+            session.add(made)
+            session.flush()
+            self._save(session, made, self._every(rows), None, new=True)
+            return self._info_after(session, made.id)
+
+    def delete(self, method_id: str) -> None:
+        """Deletes a method with its points or steps. The methods it holds stay.
+
+        Raises InUse while a Function, a step or another method uses it.
+        """
+        with self._database.write() as session:
+            row = self._row(session, method_id)
+            uses = self._uses(session, row)
+            if uses:
+                raise InUse(row.name, uses)
+            session.delete(row)
+
+    # Its points or steps
+
+    def add_row(self, method_id: str, options: Mapping[str, Any], after: str | None | _Unset = UNSET) -> MethodInfo:
+        """A new point or step: the last, or after the one that's named, or with None the first."""
+        with self._database.write() as session:
+            rows = self._rows(session)
+            row = self._one(rows, method_id)
+            was = self._every(rows)
+            steps = list(row.steps)
+            at = len(steps) if after is UNSET else self._after(steps, after)
+            made = db.MethodStep(options=_checked(_ROWS[row.type], options, f"{_ROW_NAMES[row.type]} {at + 1}", at + 1))
+            steps.insert(at, made)
+            self._arrange(row, steps)
+            self._save(session, row, was, was.get(row.id))
+            return self._info_after(session, row.id)
+
+    def change_row(
+        self,
+        method_id: str,
+        row_id: str,
+        options: Mapping[str, Any] | None = None,
+        after: str | None | _Unset = UNSET,
+    ) -> MethodInfo:
+        """Changes a point or step, moves it, or both, checked once as it is after both.
+
+        Of ``options``, what's given changes; the rest stays. With ``after`` it's put after another of the
+        method's, or with None in the first place. So a point changed from 12:00 to 03:00 and put first
+        is one change, which neither half would be by itself.
+        """
+        with self._database.write() as session:
+            rows = self._rows(session)
+            row = self._one(rows, method_id)
+            was = self._every(rows)
+            index, step = self._step(row, row_id)
+            if options is not None:
+                about = f"{_ROW_NAMES[row.type]} {index + 1}"
+                merged = {**step.options, **options}
+                follows = Does.FOLLOW.value
+                if step.options.get("does") == follows and merged.get("does") != follows and "value" not in options:
+                    # While it followed a schedule it had no value to say: what's stored for it is nothing,
+                    # and nobody said so. Now it has to be said.
+                    merged.pop("value", None)
+                step.options = _checked(_ROWS[row.type], merged, about, index + 1)
+            if after is not UNSET:
+                if after == row_id:
+                    raise NotAllowed("It can't be moved after itself")
+                steps = [one for one in row.steps if one.id != row_id]
+                steps.insert(self._after(steps, after), step)
+                self._arrange(row, steps)
+            self._save(session, row, was, was.get(row.id))
+            return self._info_after(session, row.id)
+
+    def move_row(self, method_id: str, row_id: str, after: str | None) -> MethodInfo:
+        """Moves a point or step after another of the method's, or with None to the first place."""
+        return self.change_row(method_id, row_id, after=after)
+
+    def delete_row(self, method_id: str, row_id: str) -> MethodInfo:
+        with self._database.write() as session:
+            rows = self._rows(session)
+            row = self._one(rows, method_id)
+            was = self._every(rows)
+            self._step(row, row_id)
+            self._arrange(row, [one for one in row.steps if one.id != row_id])
+            self._save(session, row, was, was.get(row.id))
+            return self._info_after(session, row.id)
+
+    def set_rows(self, method_id: str, rows: Sequence[Mapping[str, Any]]) -> MethodInfo:
+        """These are its points or steps, in this order, checked as a whole.
+
+        One with an ``id`` that's one of the method's keeps its row, so a place stays in its step. One
+        without is new. Those of the method that aren't listed go.
+        """
+        with self._database.write() as session:
+            all_rows = self._rows(session)
+            row = self._one(all_rows, method_id)
+            was = self._every(all_rows)
+            if len(rows) > MOST_POINTS:
+                # Before each is looked at: a million of them aren't read to say so
+                named = _ROW_NAMES[row.type].lower()
+                raise InvalidMethod(f"It has {len(rows)} {named}s; the most is {MOST_POINTS}")
+            there = {step.id: step for step in row.steps}
+            steps: list[db.MethodStep] = []
+            for index, given in enumerate(rows):
+                about = f"{_ROW_NAMES[row.type]} {index + 1}"
+                if not isinstance(given, Mapping):
+                    raise InvalidMethod(f"{about} isn't a {_ROW_NAMES[row.type].lower()}", index + 1)
+                options = {key: value for key, value in given.items() if key != "id"}
+                checked = _checked(_ROWS[row.type], options, about, index + 1)
+                row_id = given.get("id")
+                if row_id is None:
+                    steps.append(db.MethodStep(options=checked))
+                    continue
+                step = there.pop(row_id, None) if isinstance(row_id, str) else None
+                if step is None:
+                    raise InvalidMethod(
+                        f"{about} has an ID that isn't one of this method's, or is there twice", index + 1
+                    )
+                step.options = checked
+                steps.append(step)
+            self._arrange(row, steps)
+            self._save(session, row, was, was.get(row.id))
+            return self._info_after(session, row.id)
+
+    # What's laid over it
+
+    def lay(self, method_id: str, how: str, laid_id: str, finished: str = After.LAST.value) -> MethodInfo:
+        """Lays another method over this one: it scales it (times) or shifts it (plus)."""
+        with self._database.write() as session:
+            rows = self._rows(session)
+            row = self._one(rows, method_id)
+            was = self._every(rows)
+            self._one(rows, laid_id)
+            entry = {"id": new_id(), "how": how, "method": laid_id, "finished": finished}
+            self._set_laid(row, [*row.options.get("laid", []), entry])
+            self._save(session, row, was, was.get(row.id))
+            return self._info_after(session, row.id)
+
+    def change_laid(
+        self, method_id: str, entry_id: str, *, how: str | None = None, finished: str | None = None
+    ) -> MethodInfo:
+        with self._database.write() as session:
+            rows = self._rows(session)
+            row = self._one(rows, method_id)
+            was = self._every(rows)
+            entries = [dict(entry) for entry in row.options.get("laid", [])]
+            entry = self._entry(entries, entry_id)
+            if how is not None:
+                entry["how"] = how
+            if finished is not None:
+                entry["finished"] = finished
+            self._set_laid(row, entries)
+            self._save(session, row, was, was.get(row.id))
+            return self._info_after(session, row.id)
+
+    def unlay(self, method_id: str, entry_id: str) -> MethodInfo:
+        with self._database.write() as session:
+            rows = self._rows(session)
+            row = self._one(rows, method_id)
+            was = self._every(rows)
+            entries = list(row.options.get("laid", []))
+            entries.remove(self._entry(entries, entry_id))
+            self._set_laid(row, entries)
+            self._save(session, row, was, was.get(row.id))
+            return self._info_after(session, row.id)
+
+    # Inside
+
+    @staticmethod
+    def _rows(session: Session) -> list[db.Method]:
+        query = select(db.Method).order_by(db.Method.position, db.Method.name, db.Method.id)
+        return list(session.scalars(query.options(selectinload(db.Method.steps))))
+
+    @staticmethod
+    def _row(session: Session, method_id: str) -> db.Method:
+        row = session.get(db.Method, method_id) if isinstance(method_id, str) else None
+        if row is None:
+            raise NotFound("There's no such method")
+        return row
+
+    @staticmethod
+    def _one(rows: list[db.Method], method_id: str) -> db.Method:
+        for row in rows:
+            if row.id == method_id:
+                return row
+        raise NotFound("There's no such method")
+
+    @staticmethod
+    def _step(row: db.Method, row_id: str) -> tuple[int, db.MethodStep]:
+        for index, step in enumerate(row.steps):
+            if step.id == row_id:
+                return index, step
+        raise NotFound(f"The method has no such {_ROW_NAMES[row.type].lower()}")
+
+    @staticmethod
+    def _after(steps: list[db.MethodStep], after: str | None | _Unset) -> int:
+        """The place of what comes after the one that's named: 0 for None."""
+        if after is None:
+            return 0
+        for index, step in enumerate(steps):
+            if step.id == after:
+                return index + 1
+        raise NotFound("The one it's to come after isn't one of this method's")
+
+    @staticmethod
+    def _arrange(row: db.Method, steps: list[db.MethodStep]) -> None:
+        for position, step in enumerate(steps):
+            step.position = position
+        row.steps = steps
+
+    @staticmethod
+    def _entry(entries: list[Any], entry_id: str) -> Any:
+        for entry in entries:
+            if isinstance(entry, Mapping) and entry.get("id") == entry_id:
+                return entry
+        raise NotFound("Nothing like that is laid over the method")
+
+    @staticmethod
+    def _set_laid(row: db.Method, entries: list[Any]) -> None:
+        checked = []
+        for index, entry in enumerate(entries):
+            checked.append(_checked(LaidStored, entry, f"Entry {index + 1}", index + 1))
+        row.options = {**row.options, "laid": checked}
+
+    @staticmethod
+    def _settings(type: str, stored: Mapping[str, Any], given: Mapping[str, Any]) -> dict[str, Any]:
+        if "laid" in given:
+            raise InvalidMethod("What's laid over a method is changed by itself, not with its settings")
+        return _checked(_SETTINGS[type], {**stored, **given})
+
+    @staticmethod
+    def _build(row: db.Method) -> methods.Method:
+        return build(row.type, row.id, row.name, row.options, [(step.id, step.options) for step in row.steps])
+
+    def _every(self, rows: list[db.Method]) -> dict[str, methods.Method]:
+        """Every method that's stored as one is. One that isn't is left out: to what holds it, it isn't there."""
+        every = {}
+        for row in rows:
+            try:
+                every[row.id] = self._build(row)
+            except InvalidMethod:
+                continue
+        return every
+
+    def _fault(self, method: methods.Method, every: Mapping[str, methods.Method]) -> str:
+        """Why a method can't be used as it is, with the methods there are, or nothing."""
+        try:
+            methods.check(method)
+            if method.kind:
+                self._registry.units.kind(method.kind)
+            methods.check_laid(method, every)
+        except (MethodError, UnitError) as error:
+            return str(error)
+        return ""
+
+    def _wrong(self, method: methods.Method, every: Mapping[str, methods.Method]) -> InvalidMethod | None:
+        """Why a method can't be saved like that, with the methods there are, or None."""
+        try:
+            methods.check(method)
+            if method.kind:
+                try:
+                    self._registry.units.kind(method.kind)
+                except UnitError:
+                    return InvalidMethod("Choose a kind of measurement that there is")
+            methods.check_laid(method, every)
+        except MethodError as error:
+            return InvalidMethod(str(error), error.row)
+        return None
+
+    def _save(
+        self,
+        session: Session,
+        row: db.Method,
+        was: Mapping[str, methods.Method],
+        before: methods.Method | None,
+        new: bool = False,
+    ) -> None:
+        """Checks a method that's been changed, with the others, and writes who it uses.
+
+        One that couldn't be used before the change (a restored database can hold one, wrong in more than
+        one place) is saved all the same: its settings and its rows are changed by calls of their own, so
+        it's mended a part at a time. What's written was checked by itself, and the answer's ``fault`` says
+        what's still wrong.
+
+        :param was: every method as it was before this change
+        :param before: this one as it was, or None for a new one or one that couldn't be built
+        """
+        session.flush()
+        mending = not new and (before is None or bool(self._fault(before, was)))
+        try:
+            now = self._build(row)
+        except InvalidMethod:
+            if mending:
+                return
+            raise
+        every = {**was, now.id: now}
+        wrong_now = self._wrong(now, every)
+        if wrong_now is not None and not mending:
+            raise wrong_now
+        for holder in was.values():
+            # Refused only when this change breaks what holds it: one that was unsound already doesn't
+            # stop a change to what it holds
+            if holder.id == now.id or now.id not in _held(holder) or self._fault(holder, was):
+                continue
+            wrong = self._fault(holder, every)
+            if wrong:
+                raise InvalidMethod(f"'{holder.name}' uses it: {wrong}")
+        # Checked always, also while mending: a row that says who uses what has to point at a method
+        # that's there, or the database refuses the whole save without a word for the user
+        there = set(session.scalars(select(db.Method.id)))
+        wanted = {}
+        for number, entry in enumerate(now.laid, 1):
+            if entry.method not in there:
+                raise InvalidMethod(f"Entry {number}: the method isn't there any more", number)
+            wanted[f"laid.{entry.id}"] = entry.method
+        for number, step in enumerate(now.steps if isinstance(now, Program) else (), 1):
+            if step.does is not Does.FOLLOW:
+                continue
+            if not step.schedule:
+                raise InvalidMethod(f"Step {number} follows a schedule, and none is picked", number)
+            if step.schedule not in there:
+                raise InvalidMethod(f"Step {number}: the schedule isn't there any more", number)
+            wanted[f"step.{step.id}"] = step.schedule
+        for reference in list(row.references):
+            target = wanted.pop(reference.option, None)
+            if target is None:
+                row.references.remove(reference)
+            elif reference.to_method_id != target:
+                reference.to_method_id = target
+        for option, target in wanted.items():
+            row.references.append(db.Reference(option=option, to_method_id=target))
+        session.flush()
+
+    @staticmethod
+    def _uses(session: Session, row: db.Method) -> list[Use]:
+        """What uses a method, other than itself."""
+        found = session.scalars(
+            select(db.Reference).where(db.Reference.to_method_id == row.id).order_by(db.Reference.id)
+        )
+        uses = []
+        for reference in found:
+            if reference.from_method_id == row.id:
+                continue
+            owner_kind, owner = _owner(reference)
+            name = owner.name or f"a {getattr(owner, 'module', owner_kind)} {owner_kind}"
+            option = _where(owner, reference.option) if isinstance(owner, db.Method) else reference.option
+            uses.append(Use(owner_kind, owner.id, name, option, "method", row.id))
+        return uses
+
+    def _info(self, row: db.Method, every: Mapping[str, methods.Method], names: Mapping[str, str]) -> MethodInfo:
+        fault = ""
+        built = every.get(row.id)
+        if built is None:
+            try:
+                self._build(row)
+            except InvalidMethod as error:
+                fault = str(error)
+        else:
+            fault = self._fault(built, every)
+        entries = [entry for entry in row.options.get("laid", []) if isinstance(entry, Mapping)]
+        return MethodInfo(
+            id=row.id,
+            type=row.type,
+            name=row.name,
+            settings={key: value for key, value in row.options.items() if key != "laid"},
+            rows=tuple(RowInfo(step.id, dict(step.options)) for step in row.steps),
+            laid=tuple(
+                LaidInfo(
+                    str(entry.get("id", "")),
+                    str(entry.get("how", "")),
+                    str(entry.get("method", "")),
+                    names.get(str(entry.get("method", "")), ""),
+                    str(entry.get("finished", "")),
+                )
+                for entry in entries
+            ),
+            fault=fault,
+        )
+
+    def _info_after(self, session: Session, method_id: str) -> MethodInfo:
+        session.flush()
+        session.expire_all()
+        rows = self._rows(session)
+        names = {row.id: row.name for row in rows}
+        return self._info(self._one(rows, method_id), self._every(rows), names)
+
+
+_DEFAULTS: Mapping[str, Any] = {"on_off": False, "kind": "", "difference": False}
+
+
+def _last(rows: Sequence[db.Method]) -> int:
+    """The place after the last: after a delete, the count is a place that's taken."""
+    return max((row.position for row in rows), default=-1) + 1
+
+
+def _where(owner: db.Method, key: str) -> str:
+    """Where a method uses another, as a person finds it: the step by its number and name, or that it's
+    laid over it. The reference's own key has the row's ID, which nobody reads."""
+    part, _, part_id = key.partition(".")
+    if part == "step":
+        for index, step in enumerate(owner.steps):
+            if step.id == part_id:
+                name = str(step.options.get("name") or "")
+                return f"step {index + 1}" + (f", {name}" if name else "")
+    return "laid over it"
+
+
+def _name(name: Any) -> str:
+    if not isinstance(name, str) or not name.strip():
+        raise ServiceError("A method needs a name")
+    if len(name.strip()) > NAME_MAX:
+        raise ServiceError(f"A method's name has at most {NAME_MAX} characters")
+    return name.strip()

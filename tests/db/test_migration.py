@@ -4,6 +4,7 @@ import json
 
 import pytest
 from sqlalchemy import inspect, text
+from sqlalchemy.exc import IntegrityError
 
 from mycodo.db import Database, Role, current_revision, head_revision, migrate, upgrade
 from mycodo.db.base import Base
@@ -360,3 +361,30 @@ def test_devices_keep_what_they_have_when_how_actions_run_is_added(new_database)
         session.execute(text("DELETE FROM device WHERE id = 'f'"))
     with new_database.read() as session:
         assert session.execute(text("SELECT id FROM device ORDER BY id")).scalars().all() == ["o"]
+
+
+def test_a_method_becomes_a_schedule_or_a_program(new_database):
+    upgrade(new_database, "0006")
+    with new_database.write() as session:
+        # Nothing could make one of the six old types; one that's there all the same goes, with what's its
+        session.execute(
+            text("INSERT INTO method (id, type, name, position, options) VALUES ('m', 'daily', 'Day', 0, '{}')")
+        )
+        session.execute(text("INSERT INTO method_step (id, method_id, position, options) VALUES ('s', 'm', 0, '{}')"))
+        session.execute(
+            text("INSERT INTO reference (from_method_id, option, to_method_id) VALUES ('m', 'laid.x', 'm')")
+        )
+    upgrade(new_database)
+    with new_database.write() as session:
+        for table in ("method", "method_step", "reference"):
+            assert session.execute(text(f"SELECT count(*) FROM {table}")).scalar_one() == 0
+        session.execute(
+            text("INSERT INTO method (id, type, name, position, options) VALUES ('p', 'program', 'P', 0, '{}')")
+        )
+        session.execute(
+            text("INSERT INTO method (id, type, name, position, options) VALUES ('s', 'schedule', 'S', 1, '{}')")
+        )
+        with pytest.raises(IntegrityError, match="ck_method_type"):
+            session.execute(
+                text("INSERT INTO method (id, type, name, position, options) VALUES ('d', 'daily', 'D', 2, '{}')")
+            )

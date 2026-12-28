@@ -36,7 +36,7 @@ from mycodo.db import Database, Permission, current_revision, upgrade
 from mycodo.measurements import InfluxDBStore, MeasurementStore
 from mycodo.registry import Registry
 from mycodo.registry.kept import KeptRegistry
-from mycodo.services import DeviceService, LoginInfo, ServiceError, UserInfo, UserService
+from mycodo.services import DeviceService, LoginInfo, MethodService, ServiceError, UserInfo, UserService
 from mycodo.services.users import DENSITIES, NAME_MAX, THEMES
 from mycodo.text import is_sound, sound
 from mycodo.units.database import load_units
@@ -451,7 +451,8 @@ def create_app(
     )
     device_pages.add_pages(app, site)
     # The API is an application of its own: its description lists its addresses and none of the pages'
-    api = create_api(users, devices, registry, daemon, past_values, __version__, site.told.tell)
+    methods = MethodService(database, registry)
+    api = create_api(users, devices, methods, registry, daemon, past_values, __version__, site.told.tell)
     account_pages.add_pages(
         app, site, users, lambda request: request.cookies.get(LOGIN_COOKIE), _browser_cookie, api.openapi
     )

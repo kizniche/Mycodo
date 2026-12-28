@@ -14,6 +14,7 @@ from mycodo.services.devices import (
     ServiceError,
     Use,
 )
+from mycodo.services.methods import InvalidMethod, LaidInfo, MethodInfo, MethodService, RowInfo
 from mycodo.services.users import (
     ApiKeyInfo,
     LoginInfo,
@@ -39,6 +40,11 @@ __all__ = [
     "DeviceService",
     "GroupInfo",
     "InUse",
+    "InvalidMethod",
+    "LaidInfo",
+    "MethodInfo",
+    "MethodService",
+    "RowInfo",
     "Incomplete",
     "InterlockInfo",
     "MeasurementInfo",

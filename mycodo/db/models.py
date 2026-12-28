@@ -341,21 +341,21 @@ class Widget(Base):
 
 
 class MethodType(StrEnum):
-    DATE = "date"
-    DURATION = "duration"
-    DAILY = "daily"
-    DAILY_SINE = "daily_sine"
-    DAILY_BEZIER = "daily_bezier"
-    CASCADE = "cascade"
+    # Points that repeat by the clock
+    SCHEDULE = "schedule"
+    # Steps that run in order once it's started
+    PROGRAM = "program"
 
 
 class Method(Base):
-    """A setpoint that changes over time, followed by a PID or another Function."""
+    """A value that changes over time, for a setpoint or an output to follow: see ``mycodo.methods``.
+
+    Its settings are in ``options``, with what's laid over it. Its points (a schedule) or steps (a
+    program) are its ``steps`` rows. ``mycodo.services.methods`` checks and writes all of it.
+    """
 
     __tablename__ = "method"
-    __table_args__ = (
-        CheckConstraint("type IN ('date', 'duration', 'daily', 'daily_sine', 'daily_bezier', 'cascade')", name="type"),
-    )
+    __table_args__ = (CheckConstraint("type IN ('schedule', 'program')", name="type"),)
 
     id: Mapped[str] = mapped_column(String(ID_LENGTH), primary_key=True, default=new_id)
     type: Mapped[str]
@@ -366,7 +366,7 @@ class Method(Base):
     steps: Mapped[list["MethodStep"]] = relationship(
         back_populates="method", cascade="all, delete-orphan", passive_deletes=True, order_by="MethodStep.position"
     )
-    # What this method's steps refer to (a cascade's other methods)
+    # The methods it holds: laid over it, or a schedule that one of its steps follows
     references: Mapped[list["Reference"]] = relationship(
         back_populates="from_method",
         cascade="all, delete-orphan",
@@ -376,7 +376,7 @@ class Method(Base):
 
 
 class MethodStep(Base):
-    """One step of a method: its times, setpoints or curve points, by the method's type."""
+    """One point of a schedule or one step of a program."""
 
     __tablename__ = "method_step"
     __table_args__ = (Index(None, "method_id", "position"),)

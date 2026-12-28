@@ -32,7 +32,9 @@ from mycodo.services import (
     GroupInfo,
     Incomplete,
     InUse,
+    InvalidMethod,
     MeasurementInfo,
+    MethodService,
     NotFound,
     ServiceError,
     UserInfo,
@@ -469,6 +471,7 @@ _PROBLEMS: dict[int | str, dict[str, Any]] = {
 def create_api(
     users: UserService,
     devices: DeviceService,
+    methods: MethodService,
     registry: Registry,
     daemon: DaemonClient,
     store: Callable[[], MeasurementStore | None],
@@ -528,6 +531,9 @@ def create_api(
         if isinstance(error, Incomplete):
             wrong = dict.fromkeys(error.missing, "The device can't be activated without this")
             return JSONResponse({"error": str(error), "errors": wrong}, status_code=400)
+        if isinstance(error, InvalidMethod):
+            # The point, step or entry it's about, counted from 1, or null
+            return JSONResponse({"error": str(error), "row": error.row}, status_code=400)
         return JSONResponse({"error": str(error)}, status_code=400)
 
     @api.exception_handler(InvalidOptions)
@@ -1271,6 +1277,10 @@ def create_api(
         arranged()
         return GroupDeleted(name=gone.name, after=gone.after, devices=list(gone.devices))
 
+    # Here, since that file takes what a request sends as this one does
+    from mycodo.web.api_methods import add_methods
+
+    add_methods(api, methods, daemon, user_of, ApiError)
     return api
 
 

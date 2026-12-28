@@ -555,6 +555,9 @@ class Daemon:
             if self._may_have_actions(device_id):
                 await self._take_up_actions(device_id)
 
+    async def method_changed(self, method_id: str) -> None:
+        """A method was added, changed or deleted. Nothing in the daemon goes by a method yet."""
+
     async def reload_actions(self, device_id: str) -> None:
         """Take up the Actions of a Function or an Input as they are now: called after one was added, deleted
         or put in another order. The device itself goes on as it is: a sensor isn't set up again because
