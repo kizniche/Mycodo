@@ -22,6 +22,7 @@ from mycodo.methods.types import (
     Schedule,
     Sine,
     Then,
+    TooMuchToDraw,
     Value,
 )
 
@@ -38,6 +39,7 @@ __all__ = [
     "Schedule",
     "Sine",
     "Then",
+    "TooMuchToDraw",
     "Value",
     "check",
     "curve",

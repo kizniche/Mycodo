@@ -7,6 +7,7 @@ import pytest
 
 from mycodo.methods import (
     LAST_DAY,
+    Answer,
     Bezier,
     Cycle,
     End,
@@ -16,6 +17,7 @@ from mycodo.methods import (
     Schedule,
     Sine,
     Then,
+    TooMuchToDraw,
     check,
     curve,
     value,
@@ -415,7 +417,20 @@ def test_a_shape_is_kept_between_the_lowest_and_the_highest():
         (Schedule(Cycle.MONTH, (Point(1, day=32),)), "no day 32", 1),
         (Schedule(Cycle.WEEK, (Point(1, weekday=7),)), "one of seven", 1),
         (Schedule(Cycle.WEEK, (Point(1),), week_begins=7), "begins on one of its seven days", None),
-        (Schedule(Cycle.EVERY, (Point(1),)), "needs a length above 0", None),
+        (Schedule(Cycle.EVERY, (Point(1),)), "lasts at least a second", None),
+        (Schedule(Cycle.EVERY, (Point(1),), length=0.5), "lasts at least a second", None),
+        (
+            Schedule(
+                Cycle.ONCE, (Point(True, at=datetime.datetime(2026, 1, 1)),), on_off=True, end=End.VALUE, end_value=1
+            ),
+            "The value after its end has to be on or off",
+            None,
+        ),
+        (
+            Schedule(Cycle.ONCE, (Point(1, at=datetime.datetime(2026, 1, 1)),), end=End.VALUE, end_value=True),
+            "The value after its end has to be a number",
+            None,
+        ),
         (Schedule(Cycle.EVERY, (Point(1, after=10),), length=10), "the cycle lasts 10 s", 1),
         (
             Schedule(Cycle.EVERY, (Point(1),), length=10, start=datetime.datetime(2026, 1, 1)),
@@ -522,6 +537,208 @@ def test_the_points_to_draw_a_shape_are_spread_evenly():
 
 def test_too_long_a_stretch_to_draw_point_by_point_is_refused():
     day = utc("2026-06-15 00:00")
-    with pytest.raises(MethodError, match="too long a stretch"):
+    # It's not something wrong with the schedule, so it's not a MethodError
+    with pytest.raises(TooMuchToDraw, match="too long a stretch") as caught:
         curve(DAILY, day, day + datetime.timedelta(days=3650))
+    assert not isinstance(caught.value, MethodError)
     assert len(curve(DAILY, day, day + datetime.timedelta(days=30))) > 100
+
+
+def test_a_line_whose_two_ends_stand_at_one_moment():
+    month = Schedule(
+        Cycle.MONTH,
+        (Point(0, day=1), Point(10, LINE, day=29, time=clock("20:00")), Point(20, day=30, time=clock("06:00"))),
+    )
+    # In February both ends stand at the 28th, 20:00: the later one counts, and nothing is divided by 0
+    assert given(month, utc("2026-02-28 12:00")) == 0
+    assert given(month, utc("2026-02-28 20:00")) == 20
+    assert given(month, utc("2026-02-28 20:00"), before=True) == 0
+    assert given(month, utc("2026-03-30 01:00")) == pytest.approx(15)
+
+
+def test_a_weeks_line_from_its_last_day_to_its_first():
+    week = Schedule(
+        Cycle.WEEK, (Point(0, weekday=0, time=clock("12:00")), Point(70, LINE, weekday=6, time=clock("12:00")))
+    )
+    assert given(week, utc("2026-06-14 12:00")) == 70
+    assert given(week, utc("2026-06-15 00:00")) == pytest.approx(35)
+    assert given(week, utc("2026-06-15 12:00")) == 0
+
+
+@pytest.mark.parametrize(
+    "schedule",
+    [
+        Schedule(Cycle.WEEK, (Point(0, weekday=0), Point(1, weekday=6, time=clock("02:30")))),
+        Schedule(Cycle.MONTH, (Point(0, day=1), Point(1, day=29, time=clock("02:30")))),
+        Schedule(Cycle.YEAR, (Point(0, month=1, day=1), Point(1, month=3, day=29, time=clock("02:30")))),
+    ],
+)
+def test_a_point_of_a_week_a_month_and_a_year_on_the_day_the_clock_goes_forward(schedule):
+    # Sunday 29 March 2026 in Berlin: 02:30 isn't there, and the point stands where the clock jumps
+    assert given(schedule, utc("2026-03-29 00:59:59").astimezone(BERLIN)) == 0
+    assert given(schedule, utc("2026-03-29 01:00:00").astimezone(BERLIN)) == 1
+
+
+def test_a_point_of_a_week_on_the_day_the_clock_goes_back():
+    week = Schedule(Cycle.WEEK, (Point(0, weekday=0), Point(1, weekday=6, time=clock("02:30"))))
+    # Sunday 25 October 2026: 02:30 comes twice, and the point stands at the first
+    assert given(week, utc("2026-10-25 00:29:59").astimezone(BERLIN)) == 0
+    assert given(week, utc("2026-10-25 00:30:00").astimezone(BERLIN)) == 1
+
+
+def test_a_fixed_offset_reads_every_time_of_day_with_that_one_offset():
+    # What datetime.now().astimezone() gives is such a zone. It can't be told from a real one, so this
+    # says what happens: on the other side of a clock change every point stands an hour off.
+    winter = datetime.timezone(datetime.timedelta(hours=1))
+    noon = clock("12:00")
+    assert moment(BERLIN, datetime.date(2026, 7, 1), noon) == utc("2026-07-01 10:00")
+    assert moment(winter, datetime.date(2026, 7, 1), noon) == utc("2026-07-01 11:00")
+    day = Schedule(Cycle.DAY, (Point(0, time=clock("00:00")), Point(1, time=noon)))
+    assert given(day, utc("2026-07-01 10:30").astimezone(BERLIN)) == 1
+    assert given(day, utc("2026-07-01 10:30").astimezone(winter)) == 0
+
+
+@pytest.mark.parametrize(
+    ("schedule", "says"),
+    [
+        (Schedule(Cycle.ONCE, shape=Sine(1, 1, 0, 0)), "this runs once"),
+        (Schedule(Cycle.EVERY, (Point(1),)), "at least a second"),
+        (Schedule(Cycle.ONCE, (Point(1),)), "needs a date and time"),
+        (Schedule(Cycle.EVERY, (Point(1),), length=10, start=datetime.datetime(2026, 1, 1)), "start needs its zone"),
+        (Schedule(Cycle.DAY, (Point(1, LINE), Point(None, time=clock("06:00")))), "goes in a line to point 2"),
+    ],
+)
+def test_what_check_refuses_gives_no_value_with_its_words_and_doesnt_raise(schedule, says):
+    # A database that was restored can hold one, and it's asked in a Function's run
+    answer = value(schedule, utc("2026-06-15 12:00"), start=utc("2026-06-01 00:00"))
+    assert answer.what is Is.NO_VALUE
+    assert says in answer.why
+    day = utc("2026-06-15 00:00")
+    assert {number for _, number in curve(schedule, day, day + datetime.timedelta(days=1))} == {None}
+
+
+def test_a_start_on_a_schedule_that_has_no_use_for_one_is_left_alone():
+    day = Schedule(Cycle.DAY, (Point(1),), start=datetime.datetime(2026, 1, 1))
+    assert given(day, utc("2026-06-15 12:00")) == 1
+
+
+def test_on_and_off_with_a_value_after_its_end():
+    points = (Point(True, at=datetime.datetime(2026, 3, 1)), Point(True, at=datetime.datetime(2026, 3, 2)))
+    once = Schedule(Cycle.ONCE, points, on_off=True, end=End.VALUE, end_value=False)
+    assert given(once, utc("2026-03-01 12:00")) is True
+    assert given(once, utc("2026-03-05 12:00")) is False
+
+
+def test_a_bezier_curves_shift_goes_around_whatever_number_it_is():
+    def shifted(angle: float) -> object:
+        return given(Schedule(Cycle.DAY, shape=Bezier(angle, 24, 5, 20, 40, 4, 10, 0, 25)), utc("2026-06-15 07:00"))
+
+    assert shifted(-90) == pytest.approx(shifted(270))
+    assert shifted(450) == pytest.approx(shifted(90))
+    assert shifted(360) == pytest.approx(shifted(0))
+    assert shifted(90) != pytest.approx(shifted(0))
+
+
+def test_where_a_shapes_end_meets_its_beginning_it_has_two_values():
+    # A quarter of a wave in a day: it ends at 1 and begins at 0
+    wave = Schedule(Cycle.DAY, shape=Sine(1, 0.25, 0, 0))
+    midnight = utc("2026-06-16 00:00")
+    assert given(wave, midnight) == pytest.approx(0)
+    assert given(wave, midnight, before=True) == pytest.approx(1)
+    drawn = curve(wave, utc("2026-06-15 12:00"), utc("2026-06-16 12:00"), spread=4)
+    assert [(when, pytest.approx(number, abs=1e-9)) for when, number in drawn if when == midnight] == [
+        (midnight, 1),
+        (midnight, 0),
+    ]
+    # A curve that ends at 25 and begins at 5, as it is and shifted by a quarter of the day
+    plain = Schedule(Cycle.DAY, shape=Bezier(0, 24, 25, 20, 40, 4, 40, 0, 5))
+    assert given(plain, midnight) == pytest.approx(5)
+    assert given(plain, midnight, before=True) == pytest.approx(25)
+    shifted = Schedule(Cycle.DAY, shape=Bezier(90, 24, 25, 20, 40, 4, 40, 0, 5))
+    assert given(shifted, utc("2026-06-15 18:00")) == pytest.approx(5)
+    assert given(shifted, utc("2026-06-15 18:00"), before=True) == pytest.approx(25)
+    drawn = curve(shifted, utc("2026-06-15 12:00"), utc("2026-06-16 12:00"), spread=2)
+    assert [number for when, number in drawn if when == utc("2026-06-15 18:00")] == pytest.approx([25, 5])
+
+
+def test_the_points_to_draw_across_a_clock_change():
+    day = Schedule(Cycle.DAY, (Point(0, time=clock("00:00")), Point(1, time=clock("02:30"))))
+    drawn = curve(day, at("2026-03-29 00:00", BERLIN), at("2026-03-30 00:00", BERLIN))
+    assert drawn == [
+        (utc("2026-03-28 23:00"), 0.0),
+        (utc("2026-03-29 01:00"), 0.0),
+        (utc("2026-03-29 01:00"), 1.0),
+        (utc("2026-03-29 22:00"), 1.0),
+    ]
+
+
+def test_the_points_to_draw_once_from_before_it_begins_to_after_it_ends():
+    drawn = curve(DATES, at("2026-02-28 00:00", BERLIN), at("2026-03-08 00:00", BERLIN))
+    assert [number for _, number in drawn] == pytest.approx([20, 20, 30, None, None, 30, 10, None, None])
+    assert drawn[2][0] == drawn[3][0] == at("2026-03-03 18:00", BERLIN)
+
+
+def test_the_points_to_draw_a_cycle_of_any_length():
+    start = utc("2026-06-15 00:00")
+    every = Schedule(Cycle.EVERY, (Point(1, after=0), Point(2, after=1800)), length=3600, start=start)
+    minutes = datetime.timedelta(minutes=1)
+    drawn = curve(every, start + 10 * minutes, start + 130 * minutes)
+    assert [((when - start) / minutes, number) for when, number in drawn] == [
+        (10, 1.0),
+        (30, 1.0),
+        (30, 2.0),
+        (60, 2.0),
+        (60, 1.0),
+        (90, 1.0),
+        (90, 2.0),
+        (120, 2.0),
+        (120, 1.0),
+        (130, 1.0),
+    ]
+    # Without a start of its own and none from what reads it, there's nothing to draw yet
+    unstarted = Schedule(Cycle.EVERY, (Point(1),), length=3600)
+    assert {number for _, number in curve(unstarted, start, start + 60 * minutes)} == {None}
+
+
+def test_the_lowest_and_highest_count_last():
+    schedule = Schedule(Cycle.DAY, shape=Sine(4, 1, 0, 22), highest=24)
+    answer = value(schedule, utc("2026-06-15 06:00"))
+    assert (answer.value, answer.moving) == (24, True)
+
+
+def test_an_answer_to_plain_data_and_back():
+    answer = value(DATES, at("2026-03-02 11:11:11", BERLIN))
+    plain = answer.plain()
+    assert plain["what"] == "value"
+    assert plain["finishes"] == "2026-03-05T23:00:00+00:00"
+    assert Answer.from_plain(plain) == answer
+    assert Answer.from_plain(Answer(Is.NOTHING).plain()) == Answer(Is.NOTHING)
+    switch = Answer(Is.VALUE, True)
+    assert Answer.from_plain(switch.plain()).value is True
+    # What's missing has its default, and what isn't known is left out
+    assert Answer.from_plain({}) == Answer()
+    assert Answer.from_plain({"what": "something new", "value": "text", "more": 1}) == Answer()
+
+
+def test_a_shifted_curves_jump_is_drawn_where_the_moment_cant_be_written_exactly():
+    # A shift of 100 degrees puts the jump at 17:20 by the clock, which no number of seconds divides evenly
+    shifted = Schedule(Cycle.DAY, shape=Bezier(100, 24, 25, 20, 40, 4, 40, 0, 5), highest=24)
+    jump = utc("2026-06-15 17:20")
+    drawn = curve(shifted, utc("2026-06-15 12:00"), utc("2026-06-16 12:00"), spread=6)
+    assert [number for when, number in drawn if when == jump] == pytest.approx([24, 5])
+    assert given(shifted, jump - datetime.timedelta(seconds=1)) == pytest.approx(24)
+    assert given(shifted, jump + datetime.timedelta(seconds=1)) == pytest.approx(5, abs=0.01)
+    # Over a month the same jump is a part of the month's real length
+    month = Schedule(Cycle.MONTH, shape=Bezier(180, 24, 25, 20, 40, 4, 40, 0, 5))
+    drawn = curve(month, utc("2026-06-01 00:00"), utc("2026-07-01 00:00"), spread=3)
+    assert [number for when, number in drawn if when == utc("2026-06-16 00:00")] == pytest.approx([25, 5])
+
+
+def test_two_schedules_that_say_the_same_are_the_same_to_what_keeps_them():
+    one = Schedule(Cycle.DAY, (Point(1, time=clock("06:00")),), highest=5)
+    other = Schedule(Cycle.DAY, (Point(1, time=clock("06:00")),), highest=5)
+    assert one == other
+    assert hash(one) == hash(other)
+    assert hash(one) == hash(one)
+    assert one != Schedule(Cycle.DAY, (Point(2, time=clock("06:00")),), highest=5)
+    assert "_hash" not in repr(one)

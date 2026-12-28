@@ -1,8 +1,10 @@
 """What the methods package is made of."""
 
 import datetime
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field, fields
 from enum import StrEnum
+from typing import Any
 
 # What a point gives: a number, on or off, or None for "nothing from here"
 Value = float | bool | None
@@ -20,6 +22,10 @@ class MethodError(ValueError):
     def __init__(self, message: str, row: int | None = None) -> None:
         super().__init__(message)
         self.row = row
+
+
+class TooMuchToDraw(ValueError):
+    """A stretch of time with more points in it than a drawing is asked for point by point."""
 
 
 class Cycle(StrEnum):
@@ -100,7 +106,11 @@ class Bezier:
 
 @dataclass(frozen=True, slots=True)
 class Schedule:
-    """Points that repeat by the clock, or a shape in their place."""
+    """Points that repeat by the clock, or a shape in their place.
+
+    What's worked out for one is kept under it, so it's looked up at every value. Its hash goes over
+    every point, and is worked out once.
+    """
 
     cycle: Cycle
     points: tuple[Point, ...] = ()
@@ -115,10 +125,17 @@ class Schedule:
     week_begins: int = 0
     # Once: what it gives after its last point
     end: End = End.FINISHED
-    end_value: float | None = None
+    end_value: float | bool | None = None
     # The lowest and highest it can give
     lowest: float | None = None
     highest: float | None = None
+    _hash: int = field(default=0, init=False, repr=False, compare=False)
+
+    def __hash__(self) -> int:
+        if not self._hash:
+            found = hash(tuple(getattr(self, each.name) for each in fields(self) if each.compare))
+            object.__setattr__(self, "_hash", found or 1)
+        return self._hash
 
 
 class Is(StrEnum):
@@ -146,3 +163,32 @@ class Answer:
     next_change: datetime.datetime | None = None
     # When it finishes, or finished
     finishes: datetime.datetime | None = None
+
+    def plain(self) -> dict[str, Any]:
+        """As plain data, for the socket to a user's module and for the web API."""
+        return {
+            "what": self.what.value,
+            "value": self.value,
+            "why": self.why,
+            "moving": self.moving,
+            "next_change": self.next_change.isoformat() if self.next_change else None,
+            "finishes": self.finishes.isoformat() if self.finishes else None,
+        }
+
+    @classmethod
+    def from_plain(cls, data: Mapping[str, Any]) -> "Answer":
+        """From plain data. What's missing has its default, and what isn't known is left out."""
+
+        def when(text: Any) -> datetime.datetime | None:
+            return datetime.datetime.fromisoformat(text) if isinstance(text, str) else None
+
+        what = data.get("what")
+        value = data.get("value")
+        return cls(
+            what=Is(what) if what in set(Is) else Is.NO_VALUE,
+            value=value if isinstance(value, bool | int | float) else None,
+            why=str(data.get("why") or ""),
+            moving=data.get("moving") is True,
+            next_change=when(data.get("next_change")),
+            finishes=when(data.get("finishes")),
+        )

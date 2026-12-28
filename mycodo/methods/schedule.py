@@ -14,10 +14,17 @@ A cycle of any length counts real time from its start, and a clock change doesn'
 
 Two times in one zone are compared and subtracted by their wall clock in Python, which is an hour off
 across a clock change. So every moment here is in UTC, and the zone is only used to read a wall clock.
+
+The zone has to be one that knows its clock changes: a ZoneInfo. A fixed offset is a zone too, and it's
+what ``datetime.now().astimezone()`` gives. With one, every time of day is read with that one offset,
+so each point on the other side of a clock change stands an hour off, and nothing here can tell.
 """
 
+import bisect
 import calendar
+import dataclasses
 import datetime
+import functools
 import math
 
 from mycodo.methods.types import (
@@ -33,11 +40,30 @@ from mycodo.methods.types import (
     Schedule,
     Sine,
     Then,
+    TooMuchToDraw,
     Value,
 )
 
 UTC = datetime.UTC
 WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+# Not calendar.month_name, which goes by the process's locale
+MONTHS = (
+    "",
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+)
+# The shortest a cycle of any length can be, in seconds. A shorter one would ask to be run all the time.
+SHORTEST_CYCLE = 1.0
 
 
 def moment(zone: datetime.tzinfo, day: datetime.date, at: datetime.time) -> datetime.datetime:
@@ -118,10 +144,14 @@ def _day_of(schedule: Schedule, turn: int, point: Point) -> datetime.date:
     return first
 
 
+@functools.lru_cache(maxsize=128)
 def _moments(
     schedule: Schedule, turn: int, zone: datetime.tzinfo, origin: datetime.datetime | None
-) -> list[datetime.datetime]:
-    """The moment each point stands at in one turn of the cycle, in UTC."""
+) -> tuple[datetime.datetime, ...]:
+    """The moment each point stands at in one turn of the cycle, in UTC.
+
+    Kept: a value needs three turns of every point, and a drawing asks for a value at each of them.
+    """
     moments: list[datetime.datetime] = []
     for point in schedule.points:
         if schedule.cycle is Cycle.EVERY:
@@ -137,11 +167,13 @@ def _moments(
         if moments and at < moments[-1]:
             at = moments[-1]
         moments.append(at)
-    return moments
+    return tuple(moments)
 
 
 def _origin(schedule: Schedule, start: datetime.datetime | None) -> datetime.datetime | None:
     """Where a cycle of any length counts from, in UTC: its own start, or the start of what reads it."""
+    if schedule.cycle is not Cycle.EVERY:
+        return None
     found = schedule.start if schedule.start is not None else start
     if found is None:
         return None
@@ -159,53 +191,81 @@ def value(
 ) -> Answer:
     """What a schedule gives at a moment.
 
-    ``at`` has its zone. ``start`` is when what reads it started, for a cycle of any length that has
-    no start of its own. At a moment with two values (a jump) it gives the later one, or with ``before``
-    the earlier.
+    ``at`` has its zone, which has to know its clock changes (see above). ``start`` is when what reads
+    it started, for a cycle of any length that has no start of its own. At a moment with two values (a
+    jump) it gives the later one, or with ``before`` the earlier.
+
+    A schedule that ``check()`` refuses gives no value, with what's wrong with it: one from a database
+    that was restored doesn't raise in a Function's run.
     """
     if at.tzinfo is None:
         raise ValueError("A time needs its zone")
+    fault = _fault(schedule)
+    if fault:
+        return Answer(Is.NO_VALUE, why=fault)
+    answer = _own(schedule, at, start, before)
+    # The lowest and highest count last, after everything that makes the value
+    if answer.what is Is.VALUE and _is_number(answer.value):
+        assert answer.value is not None
+        kept = _kept(schedule, float(answer.value))
+        if kept != answer.value:
+            return dataclasses.replace(answer, value=kept)
+    return answer
+
+
+def _kept(schedule: Schedule, number: float) -> float:
+    """A number, kept between the schedule's lowest and highest."""
+    if schedule.lowest is not None:
+        number = max(number, schedule.lowest)
+    if schedule.highest is not None:
+        number = min(number, schedule.highest)
+    return number
+
+
+@functools.lru_cache(maxsize=512)
+def _fault(schedule: Schedule) -> str:
+    """What's wrong with a schedule, or nothing. Kept, so it's looked at once."""
+    try:
+        check(schedule)
+    except MethodError as error:
+        return str(error)
+    return ""
+
+
+def _own(schedule: Schedule, at: datetime.datetime, start: datetime.datetime | None, before: bool) -> Answer:
+    """What a schedule that's sound gives by itself."""
     origin = _origin(schedule, start)
     if schedule.cycle is Cycle.EVERY and origin is None:
         return Answer(Is.NOT_STARTED, why="What reads it hasn't started")
     if schedule.shape is not None:
-        return _shaped(schedule, schedule.shape, at, origin)
+        return _shaped(schedule, schedule.shape, at, origin, before)
     if not schedule.points:
         return Answer(Is.NO_VALUE, why="It has no points yet")
 
     zone = at.tzinfo
+    assert zone is not None
     now = at.astimezone(UTC)
-    points: list[Point] = []
-    moments: list[datetime.datetime] = []
+    points, count = schedule.points, len(schedule.points)
     if schedule.cycle is Cycle.ONCE:
-        points = list(schedule.points)
         moments = _moments(schedule, 0, zone, origin)
     else:
-        # The turn it's in, the one before for the point it comes from, and those after for the next
-        turn, step = _turn(schedule, at, origin), _next(schedule)
-        for each in (turn - step, turn, turn + step, turn + 2 * step):
-            points += schedule.points
-            moments += _moments(schedule, each, zone, origin)
+        moments = _around(schedule, _turn(schedule, at, origin), zone, origin)
 
-    # The point it's at is the last one whose moment has come. Of two at one moment that's the later.
-    here = -1
-    for index, each_moment in enumerate(moments):
-        if each_moment < now or (each_moment == now and not before):
-            here = index
-        else:
-            break
+    # The point it's at is the last one whose moment has come. Of two at one moment that's the later,
+    # or with ``before`` neither.
+    here = (bisect.bisect_left if before else bisect.bisect_right)(moments, now) - 1
 
     finishes = moments[-1] if schedule.cycle is Cycle.ONCE else None
     if here < 0:
         # Before a schedule that runs once begins, it gives its first value
         return _plain(points[0].value, next_change=moments[0], finishes=finishes)
-    if schedule.cycle is Cycle.ONCE and here == len(points) - 1:
+    if schedule.cycle is Cycle.ONCE and here == count - 1:
         return _ended(schedule, points[here], moments[here])
-    if here == len(points) - 1:
-        # Not reached: a cycle's next turns are in the list
-        return _plain(points[here].value)
+    if here == len(moments) - 1:
+        # Not reached: the turn after is in the list
+        return _plain(points[here % count].value)
 
-    point, to = points[here], points[here + 1]
+    point, to = points[here % count], points[(here + 1) % count]
     change = moments[here + 1]
     if point.then is Then.LINE and _is_number(point.value) and _is_number(to.value):
         assert point.value is not None and to.value is not None
@@ -213,6 +273,22 @@ def value(
         along = float(point.value) + (float(to.value) - float(point.value)) * part
         return Answer(Is.VALUE, along, moving=point.value != to.value, next_change=change, finishes=finishes)
     return _plain(point.value, next_change=change, finishes=finishes)
+
+
+@functools.lru_cache(maxsize=32)
+def _around(
+    schedule: Schedule, turn: int, zone: datetime.tzinfo, origin: datetime.datetime | None
+) -> tuple[datetime.datetime, ...]:
+    """Every point's moment in the turn before, a turn, and the turn after, in order.
+
+    The turn before has the point a moment in the turn comes from, the turn after the one it goes to.
+    """
+    step = _next(schedule)
+    return (
+        _moments(schedule, turn - step, zone, origin)
+        + _moments(schedule, turn, zone, origin)
+        + _moments(schedule, turn + step, zone, origin)
+    )
 
 
 def _plain(
@@ -230,37 +306,47 @@ def _ended(schedule: Schedule, last: Point, when: datetime.datetime) -> Answer:
     if schedule.end is End.LAST:
         return _plain(last.value, finishes=when)
     if schedule.end is End.VALUE and schedule.end_value is not None:
-        return Answer(Is.VALUE, float(schedule.end_value), finishes=when)
+        return _plain(schedule.end_value, finishes=when)
     return Answer(Is.FINISHED, finishes=when)
 
 
-def _part(schedule: Schedule, at: datetime.datetime, origin: datetime.datetime | None) -> float:
-    """The part of the cycle that has passed at a moment, from 0 to 1."""
+def _begins(
+    schedule: Schedule, turn: int, zone: datetime.tzinfo, origin: datetime.datetime | None
+) -> datetime.datetime:
+    """The moment a turn of a cycle begins, in UTC."""
+    if schedule.cycle is Cycle.EVERY:
+        assert origin is not None
+        return origin + datetime.timedelta(seconds=turn * schedule.length)
+    return moment(zone, _first_day(schedule, turn), datetime.time(0))
+
+
+def _part(schedule: Schedule, at: datetime.datetime, origin: datetime.datetime | None, before: bool = False) -> float:
+    """The part of the cycle that has passed at a moment, from 0 to 1.
+
+    Where one turn ends and the next begins it's 0, or with ``before`` 1.
+    """
     now = at.astimezone(UTC)
     if schedule.cycle is Cycle.EVERY:
         assert origin is not None
-        return ((now - origin).total_seconds() % schedule.length) / schedule.length
-    if schedule.cycle is Cycle.DAY:
+        part = ((now - origin).total_seconds() % schedule.length) / schedule.length
+    elif schedule.cycle is Cycle.DAY:
         # By the wall clock, as in Mycodo 8
-        return (at.hour * 3600 + at.minute * 60 + at.second + at.microsecond / 1e6) / 86400
-    zone = at.tzinfo
-    assert zone is not None
-    turn = _turn(schedule, at, origin)
-    midnight = datetime.time(0)
-    begins = moment(zone, _first_day(schedule, turn), midnight)
-    ends = moment(zone, _first_day(schedule, turn + _next(schedule)), midnight)
-    return min(max((now - begins).total_seconds() / (ends - begins).total_seconds(), 0.0), 1.0)
+        part = (at.hour * 3600 + at.minute * 60 + at.second + at.microsecond / 1e6) / 86400
+    else:
+        zone = at.tzinfo
+        assert zone is not None
+        turn = _turn(schedule, at, origin)
+        begins = _begins(schedule, turn, zone, origin)
+        ends = _begins(schedule, turn + _next(schedule), zone, origin)
+        part = min(max((now - begins).total_seconds() / (ends - begins).total_seconds(), 0.0), 1.0)
+    return 1.0 if before and part == 0 else part
 
 
 def _shaped(
-    schedule: Schedule, shape: Sine | Bezier, at: datetime.datetime, origin: datetime.datetime | None
+    schedule: Schedule, shape: Sine | Bezier, at: datetime.datetime, origin: datetime.datetime | None, before: bool
 ) -> Answer:
-    part = _part(schedule, at, origin)
-    result = sine(shape, part) if isinstance(shape, Sine) else bezier(shape, part)
-    if schedule.lowest is not None:
-        result = max(result, schedule.lowest)
-    if schedule.highest is not None:
-        result = min(result, schedule.highest)
+    part = _part(schedule, at, origin, before)
+    result = sine(shape, part) if isinstance(shape, Sine) else bezier(shape, part, before=before)
     return Answer(Is.VALUE, result, moving=True)
 
 
@@ -270,16 +356,21 @@ def sine(shape: Sine, part: float) -> float:
     return shape.amplitude * math.sin(math.radians(shape.frequency * (angle - shape.shift_angle))) + shape.shift_y
 
 
-def bezier(shape: Bezier, part: float) -> float:
+def bezier(shape: Bezier, part: float, *, before: bool = False) -> float:
     """Mycodo 8's Bezier curve at a part of the cycle, 0 to 1.
 
     The cycle goes from x3 to x0, which is what Mycodo 8 does when x3 is 0, as it is unless it's
     changed. With another x3 Mycodo 8 has no place on the curve for part of the day and gives 0
-    there; here the whole cycle has one.
+    there; here the whole cycle has one. The shift moves the curve along the cycle and goes around,
+    whatever number it is. Where the curve's end meets its beginning it gives the beginning, or with
+    ``before`` the end.
     """
-    shifted = part + shape.shift_angle / 360
-    if shifted > 1:
-        shifted -= 1
+    shifted = (part + shape.shift_angle % 360 / 360) % 1
+    return _along(shape, 1.0 if before and shifted == 0 else shifted)
+
+
+def _along(shape: Bezier, shifted: float) -> float:
+    """The curve's y at a part of its own way from x3 to x0, 0 to 1."""
     x = shape.x3 + shifted * (shape.x0 - shape.x3)
 
     def off(t: float) -> float:
@@ -316,7 +407,7 @@ def _where(schedule: Schedule, point: Point) -> str:
     if schedule.cycle is Cycle.MONTH:
         return f"the last day, {clock}" if point.day == LAST_DAY else f"day {point.day}, {clock}"
     if schedule.cycle is Cycle.YEAR:
-        return f"{point.day} {calendar.month_name[point.month]}, {clock}"
+        return f"{point.day} {MONTHS[point.month]}, {clock}"
     if schedule.cycle is Cycle.EVERY:
         return f"{point.after:g} s"
     return point.at.isoformat(sep=" ", timespec="seconds") if point.at is not None else "no date"
@@ -354,8 +445,8 @@ def check(schedule: Schedule) -> None:
     if not 0 <= schedule.week_begins <= 6:
         raise MethodError("A week begins on one of its seven days")
     if schedule.cycle is Cycle.EVERY:
-        if not (math.isfinite(schedule.length) and schedule.length > 0):
-            raise MethodError("A cycle needs a length above 0")
+        if not (math.isfinite(schedule.length) and schedule.length >= SHORTEST_CYCLE):
+            raise MethodError("A cycle of any length lasts at least a second")
         if schedule.start is not None and schedule.start.tzinfo is None:
             raise MethodError("The cycle's start needs its zone")
     if schedule.cycle is Cycle.ONCE and schedule.end is End.VALUE:
@@ -395,7 +486,7 @@ def _check_place(schedule: Schedule, point: Point, row: int) -> None:
             raise MethodError(f"Point {row}: a year has no month {point.month}", row)
         # 29 February is a day, in a year that has it
         if not 1 <= point.day <= calendar.monthrange(2024, point.month)[1]:
-            raise MethodError(f"Point {row}: {calendar.month_name[point.month]} has no day {point.day}", row)
+            raise MethodError(f"Point {row}: {MONTHS[point.month]} has no day {point.day}", row)
     if schedule.cycle is Cycle.EVERY and not (math.isfinite(point.after) and 0 <= point.after < schedule.length):
         raise MethodError(
             f"Point {row} is {point.after:g} s after the cycle begins, and the cycle lasts {schedule.length:g} s", row
@@ -480,8 +571,11 @@ def curve(
 
     Each is a moment, in UTC, and what it gives there, None where it gives no number. For points these are the
     points' own moments, with both sides of a jump and the edges of a gap; a line between two is
-    straight. For a shape they're spread evenly. It asks ``value()`` for each, so a drawing can't show
-    something else than what runs.
+    straight. For a shape they're spread evenly, with both sides of where its end meets its beginning.
+    It asks ``value()`` for each but those two sides, so a drawing can't show something else than
+    what runs.
+
+    Raises TooMuchToDraw for a stretch with more than ``most`` points in it.
     """
     if begin.tzinfo is None or end.tzinfo is None:
         raise ValueError("A time needs its zone")
@@ -495,20 +589,42 @@ def curve(
         answer = value(schedule, when.astimezone(zone), start, before=before)
         return answer.value if answer.what is Is.VALUE else None
 
-    origin = _origin(schedule, start)
-    if schedule.shape is not None or not schedule.points or (schedule.cycle is Cycle.EVERY and origin is None):
-        step = (end - begin) / spread
-        return [(begin + step * index, at(begin + step * index)) for index in range(spread + 1)]
-
-    if schedule.cycle is Cycle.ONCE:
+    assert zone is not None
+    # One that check() refuses is drawn as it runs: with no value
+    origin = None if _fault(schedule) else _origin(schedule, start)
+    drawable = not _fault(schedule) and not (schedule.cycle is Cycle.EVERY and origin is None)
+    if schedule.cycle is Cycle.ONCE or not drawable:
         turns = [0]
     else:
         step_turn = _next(schedule)
         first = _turn(schedule, begin.astimezone(zone), origin) - step_turn
         last = _turn(schedule, end.astimezone(zone), origin) + step_turn
         turns = list(range(first, last + 1, step_turn))
+
+    if schedule.shape is not None or not schedule.points or not drawable:
+        step = (end - begin) / spread
+        # Where a shape's end meets its beginning it can jump: both sides of it. Left out when there
+        # are more turns than points to draw, where it's a blur either way. The list of turns has
+        # three more than are in the stretch.
+        edges: set[datetime.datetime] = set()
+        if schedule.shape is not None and drawable and len(turns) <= spread + 3:
+            edges = {edge for turn in turns for edge in _edges(schedule, turn, zone, origin) if begin < edge < end}
+        evenly = [begin + step * index for index in range(spread + 1)]
+        spread_out = [(when, 0, at(when)) for when in evenly if when not in edges]
+        if edges:
+            # A shifted curve's edge is seldom a moment that can be written exactly, so its two sides
+            # aren't asked for there: they're the shape's own end and beginning
+            assert schedule.shape is not None
+            if isinstance(schedule.shape, Sine):
+                sides = (sine(schedule.shape, 1.0), sine(schedule.shape, 0.0))
+            else:
+                sides = (_along(schedule.shape, 1.0), _along(schedule.shape, 0.0))
+            for each in edges:
+                spread_out += [(each, 0, _kept(schedule, sides[0])), (each, 1, _kept(schedule, sides[1]))]
+        return [(when, number) for when, _, number in sorted(spread_out, key=lambda one: (one[0], one[1]))]
+
     if len(turns) * len(schedule.points) > most:
-        raise MethodError("That's too long a stretch to draw point by point")
+        raise TooMuchToDraw("That's too long a stretch to draw point by point")
     moments = sorted({each for turn in turns for each in _moments(schedule, turn, zone, origin) if begin < each < end})
 
     drawn: list[tuple[datetime.datetime, Value]] = [(begin, at(begin))]
@@ -519,3 +635,20 @@ def curve(
             drawn.append((each, later))
     drawn.append((end, at(end, before=True)))
     return drawn
+
+
+def _edges(
+    schedule: Schedule, turn: int, zone: datetime.tzinfo, origin: datetime.datetime | None
+) -> list[datetime.datetime]:
+    """The moments in a turn where a shape's end meets its beginning."""
+    begins = _begins(schedule, turn, zone, origin)
+    shift = schedule.shape.shift_angle % 360 / 360 if isinstance(schedule.shape, Bezier) else 0.0
+    if shift == 0:
+        return [begins]
+    # A shifted curve goes around inside the turn
+    if schedule.cycle is Cycle.DAY:
+        seconds = (1 - shift) * 86400
+        wall = (datetime.datetime.min + datetime.timedelta(seconds=seconds)).time()
+        return [moment(zone, _first_day(schedule, turn), wall)]
+    ends = _begins(schedule, turn + _next(schedule), zone, origin)
+    return [begins + (ends - begins) * (1 - shift)]
