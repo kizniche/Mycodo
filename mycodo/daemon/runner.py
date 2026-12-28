@@ -302,6 +302,7 @@ class Runner:
             self._is_new()
         self._take_late_setup()
         if not self._ready:
+            before = self._calls.running
             try:
                 await self._calls.call("setup", self._setup_timeout)
             except TookTooLong as error:
@@ -310,10 +311,11 @@ class Runner:
                 raise
             except asyncio.CancelledError:
                 # Stopped in the middle of it. In a thread it goes on, and what it opens is
-                # released once it has finished.
-                if self.stuck:
+                # released once it has finished. It can have finished in this very moment, too.
+                if self._calls.running is not before:
                     self._late_setup = self._calls.running
-                self._let_go()
+                else:
+                    self._let_go()
                 raise
             except Exception:
                 # What it took before it failed is free for the next try
