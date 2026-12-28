@@ -344,7 +344,7 @@ def test_widgets_and_methods_count_as_uses_and_are_cleared_too(database, devices
 def test_a_method_can_be_chosen(database, devices, chamber):
     _, _, regulator = chamber
     with database.write() as session:
-        method = Method(type=MethodType.DAILY, name="Day and night")
+        method = Method(type=MethodType.SCHEDULE, name="Day and night")
         session.add(method)
         session.flush()
         method_id = method.id

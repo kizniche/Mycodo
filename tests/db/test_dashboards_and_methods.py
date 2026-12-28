@@ -67,12 +67,12 @@ def test_a_widget_keeps_what_it_shows_from_being_deleted(database, add_input):
 
 def test_a_method_has_a_known_type(database):
     with pytest.raises(IntegrityError, match="ck_method_type"), database.write() as session:
-        session.add(Method(type="weekly", name="Weekly"))
+        session.add(Method(type="daily", name="Daily"))
 
 
 def test_a_methods_steps_come_back_in_order_and_go_with_it(database):
     with database.write() as session:
-        method = Method(type=MethodType.DURATION, name="Ramp up")
+        method = Method(type=MethodType.PROGRAM, name="Ramp up")
         for position, setpoint in ((1, 25), (0, 20), (2, 30)):
             method.steps.append(MethodStep(position=position, options={"setpoint": setpoint}))
         session.add(method)
@@ -89,8 +89,8 @@ def test_a_methods_steps_come_back_in_order_and_go_with_it(database):
 
 def test_a_method_in_use_cant_be_deleted(database, add_function):
     with database.write() as session:
-        ramp = Method(type=MethodType.DURATION, name="Ramp up")
-        cascade = Method(type=MethodType.CASCADE, name="Ramp, then hold")
+        ramp = Method(type=MethodType.PROGRAM, name="Ramp up")
+        cascade = Method(type=MethodType.SCHEDULE, name="Ramp, then hold")
         session.add_all([ramp, cascade])
         session.flush()
         cascade.references.append(Reference(option="steps.0.method", to_method=ramp))
@@ -111,7 +111,7 @@ def test_a_method_in_use_cant_be_deleted(database, add_function):
 
 def test_a_method_that_uses_itself_can_be_deleted(database):
     with database.write() as session:
-        method = Method(type=MethodType.CASCADE, name="Repeat")
+        method = Method(type=MethodType.SCHEDULE, name="Repeat")
         session.add(method)
         session.flush()
         method.references.append(Reference(option="steps.0.method", to_method=method))
@@ -144,7 +144,7 @@ def test_used_by_lists_devices_widgets_and_methods(database, add_input, add_func
 def test_a_reference_has_exactly_one_owner(database, add_input, add_function, owners):
     with pytest.raises(IntegrityError, match="ck_reference_one_owner"), database.write() as session:
         sensor = add_input(session)
-        method = Method(type=MethodType.DAILY, name="Day and night")
+        method = Method(type=MethodType.SCHEDULE, name="Day and night")
         session.add(method)
         dashboard = add_dashboard(session)
         ids = {

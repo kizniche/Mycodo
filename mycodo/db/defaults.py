@@ -26,9 +26,7 @@ _VIEW = {Permission.VIEW_SETTINGS, Permission.VIEW_CAMERA, Permission.VIEW_STATS
 # By key. As in Mycodo 8, plus edit_code, which only Admin has.
 BUILT_IN_ROLES: dict[str, frozenset[Permission]] = {
     "admin": frozenset(Permission),
-    "editor": frozenset(
-        {Permission.EDIT_SETTINGS, Permission.EDIT_CONTROLLERS, Permission.RESET_PASSWORD} | _VIEW
-    ),
+    "editor": frozenset({Permission.EDIT_SETTINGS, Permission.EDIT_CONTROLLERS, Permission.RESET_PASSWORD} | _VIEW),
     "monitor": frozenset({Permission.RESET_PASSWORD} | _VIEW),
     "guest": frozenset(),
     "kiosk": frozenset({Permission.VIEW_CAMERA, Permission.VIEW_STATS}),
