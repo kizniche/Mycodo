@@ -36,7 +36,7 @@ from mycodo.measurements import InfluxDBStore, MeasurementStore
 from mycodo.registry import Registry
 from mycodo.registry.kept import KeptRegistry
 from mycodo.services import DeviceService, LoginInfo, MethodService, Places, ServiceError, UserInfo, UserService
-from mycodo.services.users import DENSITIES, NAME_MAX, THEMES
+from mycodo.services.users import DENSITIES, MENU_PLACES, NAME_MAX, THEMES
 from mycodo.text import is_sound, sound
 from mycodo.units.database import load_units
 from mycodo.web import account as account_pages
@@ -242,6 +242,7 @@ def create_app(
             "csrf": login.csrf_token if login else "",
             "theme": user.theme if user else None,
             "density": (user.density if user else None) or DENSITIES[0],
+            "menu_place": (user.menu_place if user else None) or MENU_PLACES[0],
             "version": __version__,
             "own_file": own_files.address,
             "menu": [item for item in MENU if user and (item["needs"] is None or user.may(item["needs"]))],
@@ -401,10 +402,12 @@ def create_app(
         request: Request,
         theme: str | None = Form(None),
         density: str | None = Form(None),
+        menu_place: str | None = Form(None),
         back: str = Form(""),
         csrf: str = Form(""),
     ) -> Response:
-        """A user's own look: light or dark (or as the device has it), and how dense the pages are."""
+        """A user's own look: light or dark (or as the device has it), how dense the pages are, and where the
+        menu is."""
         login = _logged_in(request)
         _checked(request, login, csrf)
         changes: dict[str, Any] = {}
@@ -413,6 +416,8 @@ def create_app(
             changes["theme"] = None if theme == "auto" else theme
         if density is not None:
             changes["density"] = density
+        if menu_place is not None:
+            changes["menu_place"] = menu_place
         try:
             users.update(login.user.id, **changes)
         except ServiceError as error:

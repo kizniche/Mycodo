@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en"{% if theme %} data-theme="{{ theme }}"{% endif %} data-density="{{ density }}">
+<html lang="en"{% if theme %} data-theme="{{ theme }}"{% endif %} data-density="{{ density }}" data-menu-place="{{ menu_place }}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -52,6 +52,13 @@
                   <option value="compact"{% if density == "compact" %} selected{% endif %}>{{ _("Compact") }}</option>
                   <option value="comfortable"{% if density == "comfortable" %} selected{% endif %}>{{ _("Comfortable") }}</option>
                 </select>
+              </label>
+              <label>{{ _("Menu") }}
+                <select name="menu_place">
+                  <option value="side"{% if menu_place == "side" %} selected{% endif %}>{{ _("At the side") }}</option>
+                  <option value="top"{% if menu_place == "top" %} selected{% endif %}>{{ _("Along the top") }}</option>
+                </select>
+                <span class="help when-narrow">{{ _("On a narrow screen it opens from its button, whichever is chosen.") }}</span>
               </label>
               <button type="submit" class="primary">{{ _("Save") }}</button>
             </form>

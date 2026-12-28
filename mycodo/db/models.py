@@ -554,6 +554,8 @@ class User(Base):
     theme: Mapped[str | None]
     # compact or comfortable: how much room the pages give each thing
     density: Mapped[str | None]
+    # side or top: where the pages have the menu on a wide screen
+    menu_place: Mapped[str | None]
     landing_page: Mapped[str | None]
     # The user's display units where they differ from the site's, by dimension
     unit_preferences: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)

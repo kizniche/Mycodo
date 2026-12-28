@@ -54,6 +54,7 @@ HASH_WAIT = 10.0
 HASHES_WAITING = 4
 THEMES = ("light", "dark")
 DENSITIES = ("compact", "comfortable")
+MENU_PLACES = ("side", "top")
 _NAME = re.compile(r"[a-z0-9][a-z0-9._-]{1,63}")
 _EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 
@@ -101,6 +102,7 @@ class UserInfo:
     language: str | None
     theme: str | None
     density: str | None
+    menu_place: str | None
     created_at: datetime
 
     def may(self, permission: str) -> bool:
@@ -269,6 +271,7 @@ class UserService:
         language: str | None | _Unset = UNSET,
         theme: str | None | _Unset = UNSET,
         density: str | None | _Unset = UNSET,
+        menu_place: str | None | _Unset = UNSET,
     ) -> UserInfo:
         """Change what's given and leave the rest."""
         with self._database.write() as session:
@@ -294,6 +297,10 @@ class UserService:
                 if density is not None and density not in DENSITIES:
                     raise ServiceError(f"The density is one of {', '.join(DENSITIES)}")
                 user.density = density
+            if not isinstance(menu_place, _Unset):
+                if menu_place is not None and menu_place not in MENU_PLACES:
+                    raise ServiceError(f"The menu's place is one of {', '.join(MENU_PLACES)}")
+                user.menu_place = menu_place
             session.flush()
             return _user_info(user)
 
@@ -670,6 +677,7 @@ def _user_info(user: User) -> UserInfo:
         language=user.language,
         theme=user.theme,
         density=user.density,
+        menu_place=user.menu_place,
         created_at=user.created_at,
     )
 

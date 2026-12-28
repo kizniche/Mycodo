@@ -250,6 +250,15 @@ def test_a_users_own_look_is_kept_with_the_user(client):
     page = client.get("/system")
     assert 'data-theme="dark"' in page.text and 'data-density="comfortable"' in page.text
     assert client.post("/preferences", data=form | {"theme": "neon"}).status_code == 400
+    # The menu is at the side for whoever chose nothing
+    assert 'data-menu-place="side"' in page.text and '<option value="side" selected>' in page.text
+    client.post("/preferences", data=form | {"menu_place": "top"})
+    page = client.get("/system").text
+    assert 'data-menu-place="top"' in page and '<option value="top" selected>' in page
+    # Sent without it (from a page made before an update), it stays as chosen
+    client.post("/preferences", data=form)
+    assert 'data-menu-place="top"' in client.get("/system").text
+    assert client.post("/preferences", data=form | {"menu_place": "bottom"}).status_code == 400
     # "As this device has it"
     client.post("/preferences", data=form | {"theme": "auto"})
     assert "data-theme" not in client.get("/system").text

@@ -101,6 +101,31 @@ button.plain { background: none; }
   [data-menu-toggle] { display: none; }
 }
 
+/* The menu along the top, for a user who chose it: one bar with the pages, where this page is and what
+   the side has at its top right. It stays in sight. On a narrow screen both are the same. */
+@media (min-width: 701px) {
+  :root[data-menu-place="top"] { scroll-padding-top: 52px; }
+  :root[data-menu-place="top"] .frame { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto 1fr; }
+  :root[data-menu-place="top"] .main { display: contents; }
+  :root[data-menu-place="top"] main { grid-column: 1 / -1; }
+  :root[data-menu-place="top"] .menu, :root[data-menu-place="top"] .top { position: sticky; top: 0; background: var(--menu-bg); }
+  :root[data-menu-place="top"] .menu { width: auto; flex-direction: row; z-index: 20; border-right: 0; border-bottom: 1px solid var(--line); }
+  :root[data-menu-place="top"] .top { z-index: 21; }
+  :root[data-menu-place="top"] .top h1 { border-left: 1px solid var(--line); padding-left: 12px; line-height: 26px; }
+  :root[data-menu-place="top"] .menu a { min-height: 43px; padding: 0 10px; gap: 6px; white-space: nowrap; }
+  :root[data-menu-place="top"] .menu a.current { box-shadow: inset 0 -3px 0 var(--accent); }
+  :root[data-menu-place="top"] .menu .label { display: inline; }
+  :root[data-menu-place="top"] [data-menu-toggle] { display: none; }
+  :root[data-menu-place="top"] form.undo { top: 44px; }
+}
+/* Not wide enough for the names and the page's own beside them: the pages by their icons */
+@media (min-width: 701px) and (max-width: 1100px) {
+  :root[data-menu-place="top"] .menu .label { display: none; }
+}
+@media (min-width: 701px) and (max-width: 900px) {
+  :root[data-menu-place="top"] .daemon span:last-child { display: none; }
+}
+
 /* Lists, forms and what a device's page shows */
 h3 { font-size: .95rem; margin: var(--gap) 0 4px; font-weight: 600; }
 .small { font-size: .85rem; }

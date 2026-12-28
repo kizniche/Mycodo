@@ -388,3 +388,40 @@ def test_a_method_becomes_a_schedule_or_a_program(new_database):
             session.execute(
                 text("INSERT INTO method (id, type, name, position, options) VALUES ('d', 'daily', 'D', 2, '{}')")
             )
+
+
+def test_users_keep_what_they_have_when_the_place_of_the_menu_is_added(new_database):
+    upgrade(new_database, "0007")
+    with new_database.write() as session:
+        role = "r"
+        session.execute(text("INSERT INTO role (id, key, name) VALUES ('r', 'admin', 'Admin')"))
+        session.execute(
+            text(
+                "INSERT INTO user (id, name, email, password_hash, role_id, language, theme, density, landing_page, "
+                "unit_preferences, created_at) VALUES ('u', 'kyle', 'k@example.com', 'hash', :role, 'de', 'dark', "
+                "'comfortable', '/inputs', :units, '2026-12-01 00:00:00')"
+            ),
+            {"role": role, "units": json.dumps({"temperature": "fahrenheit"})},
+        )
+        session.execute(
+            text(
+                "INSERT INTO login (id, user_id, token_hash, csrf_token, created_at, last_seen_at, expires_at) VALUES "
+                "('l', 'u', 'x', 'y', '2026-12-01 00:00:00', '2026-12-01 00:00:00', '2027-12-01 00:00:00')"
+            )
+        )
+    upgrade(new_database)
+    with new_database.read() as session:
+        user = session.execute(text("SELECT * FROM user")).one()
+        assert (user.id, user.name, user.email, user.password_hash, user.role_id) == (
+            "u",
+            "kyle",
+            "k@example.com",
+            "hash",
+            role,
+        )
+        assert (user.language, user.theme, user.density, user.landing_page) == ("de", "dark", "comfortable", "/inputs")
+        assert json.loads(user.unit_preferences) == {"temperature": "fahrenheit"} and user.created_at[:4] == "2026"
+        # The menu stays where it was, and the user stays logged in
+        assert user.menu_place is None
+        assert session.execute(text("SELECT user_id FROM login")).scalar_one() == "u"
+        assert session.execute(text("PRAGMA foreign_key_check")).all() == []
