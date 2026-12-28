@@ -173,6 +173,8 @@ def length_stored(number: str, unit: str) -> float:
         seconds = _number(number) * LENGTHS[unit]
     except (ValueError, KeyError):
         raise _Wrong("it needs a length of time") from None
+    if seconds < 0:
+        raise _Wrong("it can't last less than nothing")
     if seconds > LONGEST:
         raise _Wrong("it can last 100 years at most")
     # 1.1 hours are 3960 seconds, and not a ten millionth more
@@ -408,19 +410,21 @@ def _clock(stored: str) -> str:
     return text.removesuffix(":00") if text.count(":") == 2 else text
 
 
-def _mark(info: MethodInfo) -> str:
+def _mark(info: MethodInfo, units: Units) -> str:
     """What the settings and the points or steps are, in short, as "settings.rows": a page that was loaded before
-    they were changed says another."""
+    they were changed says another. The unit the page shows is part of the first: it isn't always the one that's
+    set (see Shown.of_method)."""
+    shown = Shown.of_method(units, info).unit
     rows = [(row.id, sorted(row.options.items())) for row in info.rows]
     return ".".join(
-        hashlib.sha256(repr(what).encode()).hexdigest()[:16] for what in (sorted(info.settings.items()), rows)
+        hashlib.sha256(repr(what).encode()).hexdigest()[:16] for what in ((sorted(info.settings.items()), shown), rows)
     )
 
 
-def _settings_changed(info: MethodInfo, form: FormData) -> bool:
+def _settings_changed(info: MethodInfo, units: Units, form: FormData) -> bool:
     """Whether the settings aren't those the page was drawn with any more. The numbers typed on it can then be in
     another unit than the one that's set."""
-    return _text(form, "mark").partition(".")[0] != _mark(info).partition(".")[0]
+    return _text(form, "mark").partition(".")[0] != _mark(info, units).partition(".")[0]
 
 
 CHANGED_ELSEWHERE = "Its settings were changed elsewhere since this page was loaded."
@@ -605,8 +609,8 @@ def settings_read(
             return
         try:
             found[name] = length_stored(typed.get(name, ""), typed.get(f"{name}_unit", ""))
-        except _Wrong:
-            errors[name] = "A length of time is needed"
+        except _Wrong as error:
+            errors[name] = str(error).capitalize()
 
     if type == SCHEDULE:
         cycle = found["cycle"] = typed.get("cycle") or "day"
@@ -886,7 +890,7 @@ def add_pages(app: FastAPI, site: Site) -> None:
             }
 
         found = await run_in_threadpool(gather)
-        found |= _fixed(info) | {"errors": errors or {}, "problem": "", "note": "", "take_rows": False} | more
+        found |= _fixed(info, units) | {"errors": errors or {}, "problem": "", "note": "", "take_rows": False} | more
         return site.page(request, "method.html", login, status=status, **context(login, **found))
 
     # The lists
@@ -966,7 +970,7 @@ def add_pages(app: FastAPI, site: Site) -> None:
         """Its name and settings."""
         login, form = await sent(request)
         info = await run_in_threadpool(find, method_id)
-        if _settings_changed(info, form):
+        if _settings_changed(info, units, form):
             problem = f"Not saved. {CHANGED_ELSEWHERE} This is how they are now."
             return await method_page(request, login, info, None, 409, problem=problem)
         typed, settings, errors = settings_read(form, units, info, info.type)
@@ -980,25 +984,44 @@ def add_pages(app: FastAPI, site: Site) -> None:
                 lambda: methods.change(info.id, name=typed.get("name", ""), settings=settings, rows=rows)
             )
         except ServiceError as error:
-            fits = not info.rows or rows is not None or await run_in_threadpool(_fits_empty, info, settings)
+            # Only for what the points are why of: a name that's missing is no reason to lose them
+            in_the_way = isinstance(error, InvalidMethod) and rows is None
+            in_the_way = in_the_way and await run_in_threadpool(_rows_in_the_way, info, settings)
             problem = f"Not saved. {error}"
-            if not fits:
+            if in_the_way:
                 rows_are = "steps" if info.type == PROGRAM else "points"
                 problem = (
                     f"{problem.rstrip('.')}. To save the settings without its {rows_are}, tick the box below them."
                 )
-            return await method_page(request, login, info, None, 400, typed=typed, problem=problem, take_rows=not fits)
+            return await method_page(
+                request, login, info, None, 400, typed=typed, problem=problem, take_rows=in_the_way
+            )
         await site.daemon.method_changed(info.id)
         return RedirectResponse(f"{PATH}/{info.id}?saved=1", 303)
 
-    def _fits_empty(info: MethodInfo, settings: Mapping[str, Any]) -> bool:
-        """Whether it's something else than its points or steps that stops these settings from being saved."""
-        try:
-            made = build(info.type, info.id, info.name, {**info.settings, **settings}, [])
-            calculation.check(made)
-        except (InvalidMethod, calculation.MethodError):
+    def _rows_in_the_way(info: MethodInfo, settings: Mapping[str, Any]) -> bool:
+        """Whether it's its points or steps that stop these settings from being saved: without them they could be."""
+        laid = [{"id": one.id, "how": one.how, "method": one.method, "finished": one.finished} for one in info.laid]
+        options = {**info.settings, **settings, "laid": laid}
+        every = methods.every()
+
+        def sound(rows: Sequence[tuple[str, Mapping[str, Any]]]) -> bool:
+            try:
+                made = build(info.type, info.id, info.name, options, rows)
+                if isinstance(made, calculation.Schedule) and made.cycle is calculation.Cycle.WEEK:
+                    # As they'd be saved: in the order of a week that can begin on another day now
+                    points = tuple(made.points[index] for index in calculation.in_order(made))
+                    made = dataclasses.replace(made, points=points)
+                calculation.check(made)
+                calculation.check_laid(made, every)
+            except (InvalidMethod, calculation.MethodError):
+                return False
             return True
-        return False
+
+        if not info.rows or not sound([]):
+            return False
+        other_cycle = options.get("cycle") != info.settings.get("cycle")
+        return other_cycle or not sound([(row.id, row.options) for row in info.rows])
 
     @app.post(PATH + "/{method_id}/rows", response_class=HTMLResponse)
     async def rows(request: Request, method_id: str) -> Response:
@@ -1010,14 +1033,14 @@ def add_pages(app: FastAPI, site: Site) -> None:
         typed, do = table.read(form), _text(form, "do")
         span = _text(form, "span") if _text(form, "span") in SPANS else ""
         mark = _text(form, "mark")
-        stale = _settings_changed(info, form)
+        stale = _settings_changed(info, units, form)
         if stale and not do:
             problem = f"Not saved. {CHANGED_ELSEWHERE} This is how it is now."
             return await method_page(request, login, info, None, 409, problem=problem)
         if do:
             if stale:
                 page = await run_in_threadpool(page_of, info, shown, span)
-                page.problem, mark = f"{CHANGED_ELSEWHERE} Load it again.", _mark(info)
+                page.problem, mark = f"{CHANGED_ELSEWHERE} Load it again.", _mark(info, units)
             else:
                 typed, problem = table.changed(typed, do, form)
                 page = await run_in_threadpool(page_typed, info, shown, typed, span)
@@ -1026,7 +1049,7 @@ def add_pages(app: FastAPI, site: Site) -> None:
                 return await method_page(request, login, info, page, mark=mark)
             template = "partials/method_drawing.html" if do == "draw" else "partials/method_work.html"
             every = await run_in_threadpool(methods.all) if info.type == PROGRAM else []
-            more = {"method": info, "shown": shown, "page": page} | _fixed(info) | {"mark": mark}
+            more = {"method": info, "shown": shown, "page": page} | _fixed(info, units) | {"mark": mark}
             more["schedules"] = [one for one in every if one.type == SCHEDULE]
             return site.page(request, template, login, **context(login, **more))
 
@@ -1035,7 +1058,7 @@ def add_pages(app: FastAPI, site: Site) -> None:
             page.problem, page.wrong_row = "", row
             return await method_page(request, login, info, page, status, problem=problem)
 
-        if mark != _mark(info):
+        if mark != _mark(info, units):
             # Someone else's points would go without a word, and a step's ID may not be there any more
             for row in typed:
                 row["id"] = row["id"] if row["id"] in table.saved else ""
@@ -1117,12 +1140,12 @@ def add_pages(app: FastAPI, site: Site) -> None:
         return RedirectResponse(f"{PATH}?deleted=1", 303)
 
 
-def _fixed(info: MethodInfo) -> dict[str, Any]:
+def _fixed(info: MethodInfo, units: Units) -> dict[str, Any]:
     """What a method's page needs that's the same for every method."""
     first = info.settings.get("week_begins", 0)
     first = first if isinstance(first, int) else 0
     return {
-        "mark": _mark(info),
+        "mark": _mark(info, units),
         "zone": str(system_zone()),
         "cycles": CYCLES,
         "lengths": LENGTHS,

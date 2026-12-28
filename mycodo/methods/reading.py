@@ -756,6 +756,9 @@ class _Looked:
                         since, until = when(max(begins, at_first)), when(min(ends, at_last))
                         self._look(self.methods[step.schedule], since, until, led.entered or when(begins), deep + 1)
                     begins = ends
+            # Each time around: a program of many steps with a quick one laid over it has many of these
+            if len(self.moments) + len(self.near) + len(marks) > self.most:
+                raise TooMuchToDraw("That's too long a stretch to draw point by point")
         self.near |= {each for each in marks if begin < each < end}
 
     def at(self, when: datetime.datetime, before: bool = False) -> Value:

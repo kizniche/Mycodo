@@ -102,7 +102,7 @@ def test_a_schedule_is_added_with_its_cycle_and_a_program_without(client, method
     refused = client.post("/methods/add", data=form | {"type": ""})
     assert refused.status_code == 400 and "Choose one of the two" in said(refused) and 'value="Mash"' in refused.text
     refused = client.post("/methods/add", data=form | {"type": "schedule", "cycle": "every", "length": "long"})
-    assert refused.status_code == 400 and "A length of time is needed" in said(refused)
+    assert refused.status_code == 400 and "It needs a length of time" in said(refused)
     assert len(methods.all()) == 2
 
 
@@ -468,7 +468,7 @@ def test_what_cannot_be_counted_is_refused_and_the_list_opens_whatever_is_stored
     every = methods.add("schedule", "Every", {"cycle": "every", "length": 60})
     long = settings(client, every) | {"length": "4000000", "length_unit": "days"}
     refused = client.post(f"/methods/{every.id}", data=long)
-    assert refused.status_code == 400 and "A length of time is needed" in said(refused)
+    assert refused.status_code == 400 and "It can last 100 years at most" in said(refused)
     steps = methods.add("program", "Steps")
     typed = {"row.0.length": "1" + "0" * 306, "row.0.length_unit": "minutes", "row.0.does": "stay", "row.0.value": "1"}
     refused = client.post(f"/methods/{steps.id}/rows", data=table(client, steps) | typed)
@@ -600,3 +600,45 @@ def test_a_note_says_that_what_is_laid_over_it_counts_from_a_start(client, metho
     assert "It gives nothing" not in page.text and "It's drawn as if that were at the beginning" in said(page)
     assert 'name="span"' in page.text
     assert client.get("/methods").text.count('class="drawing small"') == 2
+
+
+def test_the_points_are_only_offered_to_go_when_they_are_why(client, methods, day):  # noqa: F811
+    def refused(method, change):
+        answer = client.post(f"/methods/{method.id}", data=settings(client, method) | change)
+        assert answer.status_code == 400, change
+        return 'name="take_rows"' in answer.text, said(answer)
+
+    offered, words = refused(day, {"name": "   "})
+    assert not offered and "needs a name" in words and "tick the box" not in words
+    # Also when the points would have to go for something else that's wrong
+    assert not refused(day, {"name": " ", "cycle": "week"})[0]
+    # What's laid over it is in the way of another kind, not its points
+    shift = methods.add("schedule", "Shift", {"kind": "temperature", "difference": True})
+    methods.lay(day.id, "plus", shift.id)
+    assert not refused(day, {"values": "humidity|percent"})[0]
+    # A limit that a point is past, and another cycle: those they are
+    assert refused(day, {"highest": "18"})[0]
+    assert refused(day, {"cycle": "week"})[0]
+
+
+def test_the_steps_that_follow_another_kind_can_go(client, methods, grow):  # noqa: F811
+    asked = settings(client, grow) | {"values": "humidity|percent"}
+    refused = client.post(f"/methods/{grow.id}", data=asked)
+    assert refused.status_code == 400 and 'name="take_rows"' in refused.text
+    assert client.post(f"/methods/{grow.id}", data=asked | {"take_rows": "1"}).status_code == 303
+    assert (methods.get(grow.id).settings["kind"], methods.get(grow.id).rows) == ("humidity", ())
+
+
+def test_a_length_below_nothing_is_said_and_not_worked_out(client, methods, grow):  # noqa: F811
+    typed = table(client, grow) | {"row.0.length": "-1" + "0" * 307, "row.0.length_unit": "minutes", "do": "draw"}
+    page = client.post(f"/methods/{grow.id}/rows", data=typed, headers=HTMX)
+    assert page.status_code == 200 and "Step 1: it can't last less than nothing" in said(page)
+
+
+def test_a_page_whose_unit_is_another_one_now_is_not_saved(client, methods, day, monkeypatch):  # noqa: F811
+    form = table(client, day)
+    # As when the one value that a user's own unit can't show was there, and isn't any more
+    real = pages.Shown.of_method.__func__
+    other = classmethod(lambda cls, units, info: dataclasses.replace(real(cls, units, info), unit="other"))
+    monkeypatch.setattr(pages.Shown, "of_method", other)
+    assert client.post(f"/methods/{day.id}/rows", data=form).status_code == 409

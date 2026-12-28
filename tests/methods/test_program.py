@@ -1262,3 +1262,13 @@ def test_what_lasts_too_long_or_is_too_far_away_is_refused():
     ):
         with pytest.raises(MethodError, match=words):
             check(Schedule(Cycle.EVERY, (Point(1.0),), **more))
+
+
+def test_what_is_laid_over_many_steps_is_counted_in_all_of_them():
+    steps = tuple(Step(f"s{index}", length=100, value=1.0) for index in range(100))
+    many = Program(id="many", steps=steps, laid=(Laid(How.TIMES, "quick"),))
+    quick = Program(id="quick", steps=(Step("a", length=2, value=1.0), Step("b", length=2, value=2.0)))
+    held = {"quick": dataclasses.replace(quick, repeat=Repeat.FOREVER)}
+    # 50 in each step is less than the most, and 5000 in all is more
+    with pytest.raises(TooMuchToDraw):
+        curve(many, START, after(START, 10_000), methods=held, record=begin(START), most=300)
