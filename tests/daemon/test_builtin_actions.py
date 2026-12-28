@@ -102,6 +102,13 @@ async def test_a_ramp_goes_up_in_steps_and_ends_at_a_manual_override(
     await asyncio.sleep(0.3)
     assert state_of(daemon, tank, 2).amount == 80.0
 
+    # Under a manual override it isn't begun, and what was asked for before counts again afterwards
+    await daemon.override(dimmer.id, amount=30, duration=60, by="kyle")
+    assert await daemon.run_actions(lights.id)
+    await eventually(lambda: "Lights: Sunrise: Not begun: kyle set a manual override" in told())
+    await daemon.give_back(dimmer.id)
+    await eventually(lambda: state_of(daemon, tank, 2).amount == 80.0)
+
     # From what it's at now, down, and a user takes the channel over in the middle
     devices.update(
         daemon._lists[lights.id]._steps[""][0].id,
@@ -122,9 +129,11 @@ async def test_a_ramp_goes_up_in_steps_and_ends_at_a_manual_override(
     assert state_of(daemon, tank, 2).amount == 100.0
 
 
+@pytest.mark.parametrize("asks", [{"do": "duty", "duty": 100}, {"do": "on"}, {"do": "off"}])
 async def test_a_ramp_ends_when_another_action_of_its_function_asks_for_the_channel(
-    daemon, devices, valves, builtin, told, monkeypatch
+    daemon, devices, valves, builtin, told, monkeypatch, asks
 ):
+    """ "On" too, which on a dimmer is what the ramp's last step was."""
     ramp = sys.modules[builtin.find("action", "ramp").cls.__module__]
     monkeypatch.setattr(ramp, "STEP", 0.1)
     tank = add(devices)
@@ -132,14 +141,48 @@ async def test_a_ramp_ends_when_another_action_of_its_function_asks_for_the_chan
     lights = made(devices, "function", "run_actions", "Lights")
     made(devices, "action", "ramp", "Sunrise", lights, True, channel=on(dimmer), to=80, over=2, lasts="until")
     made(devices, "action", "wait", "A while", lights, seconds=0.4)
-    made(devices, "action", "output", "Full", lights, channel=on(dimmer), do="duty", duty=100, lasts="until")
+    made(devices, "action", "output", "Full", lights, channel=on(dimmer), lasts="until", **asks)
     await daemon.start()
     await running(daemon, lights)
     assert await daemon.run_actions(lights.id)
     await eventually(lambda: "Lights: Sunrise: Ended at" in told())
     assert "Lights asks for something else by now" in told()
+    was = state_of(daemon, tank, 2)
     await asyncio.sleep(0.3)
-    assert state_of(daemon, tank, 2).amount == 100.0
+    now = state_of(daemon, tank, 2)
+    assert (now.state, now.amount) == (was.state, was.amount)
+    assert now.state == "off" if asks["do"] == "off" else 0 < now.amount <= asks.get("duty", 40)
+
+
+@pytest.mark.parametrize("lasts", [{"lasts": "until"}, {"lasts": "time", "duration": 0.3}])
+async def test_a_ramp_and_what_another_functions_action_asks_for(
+    daemon, devices, valves, builtin, told, monkeypatch, lasts
+):
+    """Of what's asked for without an end the last counts, so it ends the ramp and stays. A ramp for a time
+    leaves it alone: the highest counts, and once the ramp is over, what the other asked for."""
+    ramp = sys.modules[builtin.find("action", "ramp").cls.__module__]
+    monkeypatch.setattr(ramp, "STEP", 0.1)
+    tank = add(devices)
+    dimmer = tank.channels[2]
+    lights = made(devices, "function", "run_actions", "Lights")
+    made(devices, "action", "ramp", "Sunrise", lights, channel=on(dimmer), to=80, over=1, **lasts)
+    other = made(devices, "function", "run_actions", "Other")
+    made(devices, "action", "output", "Dim", other, channel=on(dimmer), do="duty", duty=30, lasts="until")
+    await daemon.start()
+    await running(daemon, tank)
+    await running(daemon, lights)
+    await running(daemon, other)
+    assert await daemon.run_actions(lights.id)
+    await eventually(lambda: (state_of(daemon, tank, 2).amount or 0) > 40)
+    assert await daemon.run_actions(other.id)
+    if lasts["lasts"] == "until":
+        await eventually(lambda: "Sunrise: Ended at" in told())
+        assert "Other asked for something else" in told()
+    else:
+        await eventually(lambda: "Sunrise: From 0 to 80 %" in told())
+    await eventually(lambda: state_of(daemon, tank, 2).amount == 30.0)
+    await asyncio.sleep(0.3)
+    assert state_of(daemon, tank, 2).amount == 30.0
 
 
 async def test_a_timer_runs_its_actions_and_goes_on_counting_when_its_started_again(

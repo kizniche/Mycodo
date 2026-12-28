@@ -43,15 +43,26 @@ class FakeOutputs:
         self.channels: dict[str, About] = {}
         # What the next set(), off() and keep_off() answer
         self.answer = Answer("done")
-        # What took each channel over, by its ID: asked with taken_over()
+        # The ``lapses`` of each set()
+        self.lapses: list[float | None] = []
+        # What took each channel over, by its ID: what set() with going_on answers
         self.taken: dict[str, str] = {}
         # What was asked of and counts still, which about() says too: a test empties it as time passes
         self.asked: set[str] = set()
 
     def set(
-        self, channel: Any, state: str | None = None, amount: float | None = None, duration: float | None = None
+        self,
+        channel: Any,
+        state: str | None = None,
+        amount: float | None = None,
+        duration: float | None = None,
+        going_on: bool = False,
+        lapses: float | None = None,
     ) -> Answer:
+        if going_on and (other := self.taken.get(_id(channel), "")):
+            return Answer("taken_over", other)
         self.calls.append(("set", _id(channel), state, amount, duration))
+        self.lapses.append(lapses)
         if state is not None or amount is not None:
             self.states[_id(channel)] = state if state is not None else amount  # type: ignore[assignment]
         self.asked.add(_id(channel))
@@ -81,9 +92,6 @@ class FakeOutputs:
     def about(self, channel: Any) -> About:
         about = self.channels.get(_id(channel), About("on_off"))
         return replace(about, asked=about.type != "amount" and _id(channel) in self.asked)
-
-    def taken_over(self, channel: Any) -> str:
-        return self.taken.get(_id(channel), "")
 
 
 class FakeDevices:

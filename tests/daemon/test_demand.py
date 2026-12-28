@@ -46,6 +46,54 @@ def test_on_while_any_function_asks():
     assert shown(fan) == (OFF, DEFAULT, ())
 
 
+def test_a_step_of_a_ramp_counts_as_asked_for_without_an_end_and_lapses():
+    light = Demand()
+    light.ask("a", "A", at(30.0), 0)
+    first = light.ask("r", "Ramp", at(10.0), 1, lapses=20)
+    # The last without an end, so the one before is over
+    assert shown(light, 1) == (at(10.0), ASKED, ("Ramp",)) and light.taken_from("a") == (ASKED, "Ramp")
+    assert light.number("r", 20.9) == first and light.number("r", 21) is None
+    # Asked again before that, for the same: it's another request
+    second = light.ask("r", "Ramp", at(10.0), 15, lapses=20)
+    assert second != first and light.number("r", 30) == second
+    assert light.decide(30).until == 35 and shown(light, 35)[:2] == (OFF, DEFAULT)
+    # Another that asks without an end takes its place, and one with an end doesn't
+    light.ask("r", "Ramp", at(10.0), 40, lapses=20)
+    light.ask("b", "B", at(5.0), 41, lasts=5)
+    assert shown(light, 41)[0] == at(10.0) and light.taken_from("r") is None
+    light.ask("a", "A", at(5.0), 42)
+    assert shown(light, 50) == (at(5.0), ASKED, ("A",)) and light.taken_from("r") == (ASKED, "A")
+
+
+def test_an_off_for_a_time_isnt_older_than_the_next_step_of_a_ramp():
+    light = Demand()
+    light.ask("r", "Ramp", at(10.0), 0, lapses=20)
+    light.ask("b", "B", OFF, 1, lasts=5)
+    # The ramp goes on meanwhile, and has a say again after that
+    light.ask("r", "Ramp", at(20.0), 2, lapses=20, going_on=True)
+    assert shown(light, 2)[0] == OFF
+    assert shown(light, 6) == (at(20.0), ASKED, ("Ramp",))
+    # Asked for anew, it's the later one
+    light.ask("b", "B", OFF, 7, lasts=5)
+    light.ask("r", "Ramp", at(30.0), 8, lapses=20)
+    assert shown(light, 8)[0] == at(30.0)
+    # Nor is there anything to go on from once it has lapsed
+    light.ask("b", "B", OFF, 27, lasts=5)
+    light.ask("r", "Ramp", at(40.0), 29, lapses=20, going_on=True)
+    assert shown(light, 29)[0] == at(40.0)
+
+
+def test_what_was_over_before_wasnt_taken_by_anyone():
+    light = Demand()
+    for later in (lambda: light.ask("b", "B", ON, 20), lambda: light.switch(ON, "kyle", 20)):
+        light.ask("a", "A", ON, 0, lasts=10)
+        later()
+        assert light.number("a", 20) is None and light.taken_from("a") is None
+    light.ask("a", "A", ON, 20, lasts=10)
+    light.switch(OFF, "kyle", 25)
+    assert light.taken_from("a") == (HAND, "kyle")
+
+
 def test_the_highest_duty_cycle_of_several():
     fan = Demand()
     fan.ask("h", "Humidity", at(30.0), 0)
@@ -483,7 +531,9 @@ def test_whatever_happens_in_whatever_order(seed):
         if what in ("control", "wait"):
             demand.control(function, function, now, knows=what == "control")
         elif what == "ask":
-            demand.ask(function, function, want, now, lasts=lasts if want.on else chance.choice([None, lasts]))
+            for_ever = chance.choice([True, False])
+            ends = {"lapses": lasts if want.on else None} if for_ever else {"lasts": lasts}
+            demand.ask(function, function, want, now, **ends)
         elif what == "rule":
             demand.ask(function, function, want, now, lasts=lasts, holds=True)
         elif what == "withdraw":

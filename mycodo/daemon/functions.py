@@ -24,7 +24,6 @@ from typing import TYPE_CHECKING, Any, TypeVar
 from mycodo.daemon.calling import Calls, Ended, TookTooLong
 from mycodo.daemon.clock import Clock
 from mycodo.daemon.context import ASKER_ENDED, ENDED_TEXT, STANDS_DOWN_KEY, DeviceContext, number_in_words
-from mycodo.daemon.demand import Want
 from mycodo.daemon.methods import Picked
 from mycodo.daemon.outputs import OFF, ON, check_duration
 from mycodo.daemon.runner import SETUP_TIMEOUT, STOP_TIMEOUT, Runner, Status
@@ -96,12 +95,12 @@ class FunctionOutputs:
         # What it asked for and keeps off since it was started
         self.asked: set[str] = set()
         self.kept_off: set[str] = set()
-        # What it last asked of each channel itself: an Action sees by it when its Function's request is
-        # another's by now
-        self._last: dict[str, Want] = {}
+        # The number of what it last asked of each channel itself: an Action sees by it when its Function's
+        # request is another's by now, also one for the same
+        self._last: dict[str, int] = {}
         # Its requests ended as it failed: until a run has worked, what's asked for is noted here
         self.failing = False
-        self._noted: list[tuple[str, str | None, float | None, float | None]] = []
+        self._noted: list[tuple[str, str | None, float | None, float | None, float | None]] = []
         # What a run switched, for the line in the device's log, and how much more than fits in one
         self._done: list[str] = []
         self._more = 0
@@ -117,9 +116,15 @@ class FunctionOutputs:
     # From the Function's thread
 
     def set(
-        self, channel: Any, state: str | None = None, amount: float | None = None, duration: float | None = None
+        self,
+        channel: Any,
+        state: str | None = None,
+        amount: float | None = None,
+        duration: float | None = None,
+        going_on: bool = False,
+        lapses: float | None = None,
     ) -> Answer:
-        return self._wait_for(self._set(_channel_id(channel), state, amount, duration))
+        return self._wait_for(self._set(_channel_id(channel), state, amount, duration, going_on, lapses))
 
     def off(self, channel: Any) -> Answer:
         return self.set(channel, OFF)
@@ -138,9 +143,6 @@ class FunctionOutputs:
 
     def about(self, channel: Any) -> About:
         return self._wait_for(self._about(_channel_id(channel)))
-
-    def taken_over(self, channel: Any) -> str:
-        return self._wait_for(self._taken_over(_channel_id(channel)))
 
     def _wait_for(self, asked: Coroutine[Any, Any, T]) -> T:
         if _on_a_loop():
@@ -185,46 +187,73 @@ class FunctionOutputs:
         except LookupError as error:
             raise ModuleError(str(error)) from None
 
-    async def _set(self, channel_id: str, state: str | None, amount: float | None, duration: float | None) -> Answer:
+    async def _set(
+        self,
+        channel_id: str,
+        state: str | None,
+        amount: float | None,
+        duration: float | None,
+        going_on: bool = False,
+        lapses: float | None = None,
+    ) -> Answer:
         self._may()
         self._not_its_own(channel_id)
-        if duration is not None:
-            check_duration(duration)
+        for seconds in (duration, lapses):
+            if seconds is not None:
+                check_duration(seconds)
         shared = self._sharing.is_shared(channel_id)
         if shared:
             _wanted(*self._shared(channel_id), state, amount)
+        noted = any(one[0] == channel_id for one in self._noted)
+        if going_on and shared and not noted and (other := self._taken_over(channel_id)):
+            # Looked at here and not before it asks: between the two, someone else could ask, and be asked over
+            return Answer("taken_over", other)
         if self.failing:
             if shared:
                 self._forget_noted(channel_id)
             elif len(self._noted) >= NOTED_MOST:
                 return Answer("failed", f"It failed before, and {NOTED_MOST} amounts wait for a run that works already")
-            self._noted.append((channel_id, state, amount, duration))
+            self._noted.append((channel_id, state, amount, duration, lapses))
             return Answer("waiting", FAILED_TEXT)
         if not shared:
             return await self._give(channel_id, state, amount, duration)
-        self._ask(channel_id, state, amount, duration)
-        return await self._answer(channel_id)
+        self._ask(channel_id, state, amount, duration, lapses, going_on)
+        number = self._last[channel_id]
+        answer = await self._answer(channel_id)
+        if not self.closed and (other := self._sharing.replaced(channel_id, self._id, self.name, number)):
+            # The answer is about what's asked for now, which isn't this any more
+            return Answer("taken_over", other)
+        return answer
 
     async def _about(self, channel_id: str) -> About:
         return self._sharing.about(channel_id, self._id)
 
-    async def _taken_over(self, channel_id: str) -> str:
+    def _taken_over(self, channel_id: str) -> str:
         last = self._last.get(channel_id)
         if last is None or not self._sharing.is_shared(channel_id):
             # It asked for nothing that lasts: an amount is given once
             return ""
         return self._sharing.taken_over(channel_id, self._id, self.name, last)
 
-    def _ask(self, channel_id: str, state: str | None, amount: float | None, duration: float | None) -> None:
+    def _ask(
+        self,
+        channel_id: str,
+        state: str | None,
+        amount: float | None,
+        duration: float | None,
+        lapses: float | None = None,
+        going_on: bool = False,
+    ) -> None:
         kind, label = self._shared(channel_id)
         on, wanted = _wanted(kind, label, state, amount)
         if not self.failing:
             self._take_control(channel_id)
         before = self._sharing.asked(channel_id, self._id)
-        self._sharing.ask(channel_id, self._id, self.name, on, wanted, duration, action=self._of is not None)
+        action = self._of is not None
+        self._last[channel_id] = self._sharing.ask(
+            channel_id, self._id, self.name, on, wanted, duration, action=action, lapses=lapses, going_on=going_on
+        )
         self.asked.add(channel_id)
-        if (wants := self._sharing.wants(channel_id, self._id)) is not None:
-            self._last[channel_id] = wants
         if on != before and (on or before is not None):
             self._did(f"{label} {ON if on else OFF}")
 
@@ -302,7 +331,7 @@ class FunctionOutputs:
         for one in noted:
             if self._sharing.is_shared(one[0]):
                 self._ask(*one)
-        for channel_id, state, amount, duration in noted:
+        for channel_id, state, amount, duration, _ in noted:
             if self.closed:
                 return
             if self._sharing.is_shared(channel_id):

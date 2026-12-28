@@ -1,4 +1,6 @@
 # Mycodo files
+# The manual's pages that tools/manual_reference.py writes
+/docs/reference/
 site/
 env/
 .venv

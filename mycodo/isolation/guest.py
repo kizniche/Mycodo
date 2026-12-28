@@ -436,9 +436,16 @@ class GuestOutputs:
         self._guest = guest
 
     def set(
-        self, channel: Any, state: str | None = None, amount: float | None = None, duration: float | None = None
+        self,
+        channel: Any,
+        state: str | None = None,
+        amount: float | None = None,
+        duration: float | None = None,
+        going_on: bool = False,
+        lapses: float | None = None,
     ) -> Answer:
-        answer: Answer = self._guest.ask("outputs.set", _id(channel, "channel"), state, amount, duration)
+        asked = (state, amount, duration, going_on, lapses)
+        answer: Answer = self._guest.ask("outputs.set", _id(channel, "channel"), *asked)
         return answer
 
     def off(self, channel: Any) -> Answer:
@@ -461,9 +468,6 @@ class GuestOutputs:
     def about(self, channel: Any) -> About:
         about: About = self._guest.ask("outputs.about", _id(channel, "channel"))
         return about
-
-    def taken_over(self, channel: Any) -> str:
-        return str(self._guest.ask("outputs.taken_over", _id(channel, "channel")))
 
 
 class GuestDevices:

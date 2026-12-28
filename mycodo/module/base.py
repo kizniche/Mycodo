@@ -64,7 +64,9 @@ class Change:
 class Answer:
     """What became of something that was asked of an output channel."""
 
-    # "done"; "waiting" for something to be over, and then it's done, if it's still asked for; "failed"
+    # "done"; "waiting" for something to be over, and then it's done, if it's still asked for; "failed"; or
+    # "taken_over": a user or another Action asked for something else meanwhile, or, for what was only to go
+    # on, before
     state: str
     # What it waits for, or what went wrong
     why: str = ""
@@ -111,9 +113,28 @@ class Outputs(Protocol):
     """
 
     def set(
-        self, channel: Any, state: str | None = None, amount: float | None = None, duration: float | None = None
+        self,
+        channel: Any,
+        state: str | None = None,
+        amount: float | None = None,
+        duration: float | None = None,
+        going_on: bool = False,
+        lapses: float | None = None,
     ) -> Answer:
-        """Turn a channel "on" or "off", or set an amount (a duty cycle, a volume), optionally for some seconds."""
+        """Turn a channel "on" or "off", or set an amount (a duty cycle, a volume), optionally for some seconds.
+
+        ``going_on`` and ``lapses`` are for a Function or its Action that asks in steps, like a ramp. For an
+        amount that's given once, and for an Input, they change nothing.
+
+        :param going_on: ask only while what this last asked of the channel still counts. Otherwise nothing is
+            asked, and the answer is "taken_over" with why: a user set a manual override or switched it, another
+            Action of this Function asked for something else, or its time is over. So it doesn't go on against
+            them. Another Function's Action only takes its place where both ask without a duration: the last one
+            counts then.
+        :param lapses: without a duration, the seconds after which it ends all the same unless it's asked again.
+            It counts as asked for without an end, so another Action that asks so takes its place, and nothing
+            is left on when the one that asks in steps ends in the middle.
+        """
 
     def off(self, channel: Any) -> Answer: ...
 
@@ -133,13 +154,6 @@ class Outputs(Protocol):
     def about(self, channel: Any) -> About:
         """For a Function or its Action: a channel's type and its shortest times, as they're set now, and
         whether a user has overridden it."""
-
-    def taken_over(self, channel: Any) -> str:
-        """For a Function or its Action: why what this last asked of the channel isn't what's asked of it any
-        more, in words: a user set a manual override or switched it, another Function's Action or another
-        Action of this Function asked for something else, or its time is over. Nothing while it still is.
-        Something that asks in steps (a ramp) looks at this before each, so it doesn't go on against a
-        switch by hand."""
 
 
 class Devices(Protocol):

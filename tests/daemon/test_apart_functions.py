@@ -450,7 +450,7 @@ async def test_what_still_runs_of_a_deactivated_one_switches_nothing(daemon, add
 async def test_one_that_says_it_asks_from_a_loop_holds_up_nobody(daemon, add, fan, what):
     """It has no async def methods. The daemon would wait for itself, and stop for good."""
     device = await add(period=60, fan=fan.channels[0])
-    given = {"outputs.set": ["on", None, None], "outputs.keep_off": ["why"]}.get(what, [])
+    given = {"outputs.set": ["on", None, None, False, None], "outputs.keep_off": ["why"]}.get(what, [])
     asked = {"ask": 9999, "what": what, "given": [fan.channels[0].id, *given], "on_a_loop": True}
     lies = (
         "import mycodo.isolation.wire as wire\nguest, answered, answer = self._context._guest, threading.Event(), []\n"

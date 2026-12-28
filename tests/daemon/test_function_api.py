@@ -144,7 +144,8 @@ async def test_a_paused_one_takes_nothing_over_as_its_started_again(daemon, devi
     await daemon.start()
     pid = function(devices, period=60, fan=on(channel))
     await daemon.reload(pid.id)
-    await eventually(lambda: regulator.runs)
+    # It stands down as its run ends, not as it begins
+    await eventually(lambda: regulator.runs and not daemon.sharing.controlled_by(channel.id))
     await daemon.switch(channel.id, state="on")
 
     before = len(sets(valves))

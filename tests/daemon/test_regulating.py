@@ -142,6 +142,8 @@ async def test_paused_a_user_can_switch_it_and_a_restart_leaves_it_paused(
     await again.start()
     try:
         await shows(again, pid, "Paused")
+        # The Output may still be starting: nothing is known of it until then
+        await eventually(lambda: again._channel_state(dimmer.id) is not None)
         assert again._channel_state(dimmer.id) == "off"
         await again.command(pid.id, "resume", {})
         await goes_to(again, dimmer, 40.0)

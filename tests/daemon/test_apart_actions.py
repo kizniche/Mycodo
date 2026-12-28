@@ -165,9 +165,8 @@ async def test_all_a_users_action_can_ask_for(daemon, function, action, tank, to
     idle = daemon.devices.add("function", "told", name="Idle", options={"folder": str(function.steps.folder)})
     asks = await action("Asks", valve=tank.channels[2], other=idle)
     for does, says in (
-        ("said = repr(outputs.taken_over(valve))", "''"),
-        ("said = outputs.set(valve, amount=40).state", "done"),
-        ("said = repr(outputs.taken_over(valve))", "''"),
+        ("said = outputs.set(valve, amount=30).state", "done"),
+        ("said = outputs.set(valve, amount=40, going_on=True).state", "done"),
         ("said = outputs.state(valve)", "40.0"),
         ("devices.activate(other)", "done"),
         ("said = devices.command(other, 'do', code='said = self.options.setpoint')", "20.0"),

@@ -3,22 +3,22 @@ name: Deploy docs
 # Publishes this branch's manual into its folder of https://kizniche.github.io/Mycodo/
 # (the gh-pages branch): /8/ for 8.x, /9/ for Mycodo 9. Run it from the Actions tab,
 # choosing the branch, after a release or a change to the manual.
-# See tools/deploy_docs.py.
+# See tools/deploy_docs.py. The 8.x branch has its own copy of this workflow.
 on:
   workflow_dispatch:
     inputs:
       version:
         description: "Manual folder: the major version (8 for the 8.x branch)"
         required: true
-        default: "8"
+        default: "9"
       title:
         description: "Name in the manual's version menu"
         required: true
-        default: "8.x"
+        default: "9 (not released)"
       default:
         description: "Open this version at https://kizniche.github.io/Mycodo/ (only for the newest stable release)"
         type: boolean
-        default: true
+        default: false
 
 permissions:
   contents: write
@@ -26,6 +26,9 @@ permissions:
 concurrency:
   group: docs-deploy
   cancel-in-progress: false
+
+env:
+  UV_VERSION: "0.14.0"
 
 jobs:
   deploy:
@@ -39,8 +42,16 @@ jobs:
         uses: actions/setup-python@v7
         with:
           python-version: '3.11'
+      - name: Install uv
+        run: pip install "uv==${UV_VERSION}"
+      - name: Install Mycodo from the lock file
+        run: uv sync --locked --no-dev --python "$(which python)"
+      - name: Write the reference pages from Mycodo's modules, command, settings and API
+        run: uv run --no-sync python tools/manual_reference.py
       - name: Install MkDocs and mike
         run: pip install -r docs/requirements.txt
+      - name: Build it once, to stop at a link that leads nowhere
+        run: mkdocs build --strict
       - name: Publish
         env:
           VERSION: ${{ inputs.version }}

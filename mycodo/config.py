@@ -1,34 +1,7 @@
 """Where a Mycodo installation keeps things: read from /etc/mycodo/mycodo.toml.
 
-::
-
-    [paths]
-    data = "/var/lib/mycodo"
-    run = "/run/mycodo"
-    cache = "/var/cache/mycodo"
-
-    [influxdb]
-    url = "http://127.0.0.1:8086"
-    org = "mycodo"
-    bucket = "mycodo"
-    token = "..."
-
-    [web]
-    http_port = 80
-    https_port = 443
-    nginx_site = true
-
-    [hardware]
-    board = "raspberry_pi_4"
-
-    [modules]
-    first_id = 70000
-
-Anything left out has the value shown here, except the board, which is recognized by itself:
-naming one (a file of mycodo/boards, or "none") is for a system that isn't recognized right.
-
-``first_id`` is the first of the 6000 user IDs that users' modules run as, each device's as its own. The
-installer looks whether they're free, and takes another first one with ``--modules-first-id``.
+``SETTINGS`` has what the file can hold, with what each setting is for and what it is when it's left out. The
+manual's page about the file is made from it (tools/manual_reference.py).
 
 The file holds the InfluxDB token, so only root and the mycodo user can read it.
 """
@@ -37,18 +10,52 @@ import os
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 DEFAULT_FILE = Path("/etc/mycodo/mycodo.toml")
 # Set to use another file, as the tests and a development setup do
 ENVIRONMENT_VARIABLE = "MYCODO_CONFIG"
 
-_KEYS = {
-    "paths": {"data", "run", "cache"},
-    "influxdb": {"url", "org", "bucket", "token"},
-    "web": {"http_port", "https_port", "nginx_site", "keep_nginx_default"},
-    "hardware": {"board"},
-    "modules": {"first_id"},
-}
+
+@dataclass(frozen=True)
+class Setting:
+    """One setting of the file: the field of Config it's for, and what the manual says about it."""
+
+    field: str
+    about: str
+
+
+SETTINGS: dict[str, dict[str, Setting]] = {
+    "paths": {
+        "data": Setting("data_dir", "The folder with the settings database, your own modules (in `custom`), and "
+                        "measurements that couldn't be written to InfluxDB yet."),
+        "run": Setting("run_dir", "The folder with the socket that the web interface reaches the daemon through."),
+        "cache": Setting("cache_dir", "What Mycodo can make again by itself. It can be emptied."),
+    },
+    "influxdb": {
+        "url": Setting("influxdb_url", "Where InfluxDB is."),
+        "org": Setting("influxdb_org", "The organization in InfluxDB."),
+        "bucket": Setting("influxdb_bucket", "The bucket that measurements are stored in."),
+        "token": Setting("influxdb_token", "What Mycodo shows InfluxDB to be let in. The installer makes one that's "
+                         "good for this bucket only."),
+    },
+    "web": {
+        "http_port": Setting("web_http_port", "The port for http. It only sends a browser on to https."),
+        "https_port": Setting("web_https_port", "The port the web interface is at."),
+        "nginx_site": Setting("web_nginx_site", "`false` when you put the web interface into a site of your own in "
+                              "nginx: Mycodo then leaves nginx alone."),
+        "keep_nginx_default": Setting("web_keep_nginx_default", "`true` when you chose to keep the site that nginx "
+                                      "came with on port 80. The installer doesn't ask again."),
+    },
+    "hardware": {
+        "board": Setting("board", "The board whose pins this computer has, for one that isn't recognized right, or "
+                         "`none`. Left out, Mycodo recognizes it by itself."),
+    },
+    "modules": {
+        "first_id": Setting("modules_first_id", "The first of the 6000 user IDs that your own modules run as, each "
+                            "device's as its own. The installer looks whether they're free."),
+    },
+}  # fmt: skip
 # The settings that are numbers, and the ones that are true or false. Every other one is text.
 _PORTS = {"http_port", "https_port"}
 # The least and the highest that the first of the users' modules' user IDs can be: above the system's own, and
@@ -137,13 +144,13 @@ def load(path: Path | None = None) -> Config:
     except (OSError, tomllib.TOMLDecodeError) as error:
         raise ConfigError(f"{file} can't be read: {error}") from None
     for section, values in data.items():
-        if section not in _KEYS:
-            raise ConfigError(f"{file}: unknown section [{section}]. The sections: {', '.join(sorted(_KEYS))}")
+        if section not in SETTINGS:
+            raise ConfigError(f"{file}: unknown section [{section}]. The sections: {', '.join(sorted(SETTINGS))}")
         if not isinstance(values, dict):
             raise ConfigError(f"{file}: {section} is a section: write [{section}] on a line, and its settings under it")
         for key, value in values.items():
-            if key not in _KEYS[section]:
-                known = ", ".join(sorted(_KEYS[section]))
+            if key not in SETTINGS[section]:
+                known = ", ".join(sorted(SETTINGS[section]))
                 raise ConfigError(f"{file}: unknown setting {key} in [{section}]. Its settings: {known}")
             if key in _PORTS:
                 if isinstance(value, bool) or not isinstance(value, int) or not 0 < value < 65536:
@@ -159,21 +166,9 @@ def load(path: Path | None = None) -> Config:
                     raise ConfigError(f"{file}: {key} in [{section}] is true or false, such as {key} = false")
             elif not isinstance(value, str) or not value:
                 raise ConfigError(f'{file}: {key} in [{section}] is text, such as {key} = "..."')
-    paths, influxdb, web = data.get("paths", {}), data.get("influxdb", {}), data.get("web", {})
-    hardware = data.get("hardware", {})
-    default = Config()
-    return Config(
-        data_dir=Path(paths.get("data", default.data_dir)),
-        run_dir=Path(paths.get("run", default.run_dir)),
-        cache_dir=Path(paths.get("cache", default.cache_dir)),
-        influxdb_url=influxdb.get("url", default.influxdb_url),
-        influxdb_org=influxdb.get("org", default.influxdb_org),
-        influxdb_bucket=influxdb.get("bucket", default.influxdb_bucket),
-        influxdb_token=influxdb.get("token", default.influxdb_token),
-        web_http_port=web.get("http_port", default.web_http_port),
-        web_https_port=web.get("https_port", default.web_https_port),
-        web_nginx_site=web.get("nginx_site", default.web_nginx_site),
-        web_keep_nginx_default=web.get("keep_nginx_default", default.web_keep_nginx_default),
-        board=hardware.get("board"),
-        modules_first_id=data.get("modules", {}).get("first_id", default.modules_first_id),
-    )
+    given_values: dict[str, Any] = {
+        SETTINGS[section][key].field: Path(value) if section == "paths" else value
+        for section, values in data.items()
+        for key, value in values.items()
+    }
+    return Config(**given_values)

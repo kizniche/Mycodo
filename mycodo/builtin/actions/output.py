@@ -25,14 +25,16 @@ MODULE: ActionModule = {
                 {"value": "amount", "label": "To give an amount"},
             ],
             "required": True,
-            "help": "Off means that this Function doesn't ask for it any more. A PID, a schedule or another "
-            "Function that asks for on keeps it on: to let one decide alone, set an order on the output's page.",
+            "help": "Off ends what this Function asked for, also for a time. Of what Actions ask for until "
+            "something switches it, the last one counts, also another Function's. A PID, a schedule or another "
+            "Function's Action that asks for on for a time keeps it on. To let one decide alone, set an order on "
+            "the output's page.",
         },
         {
             "id": "duty",
             "type": "number",
             "label": "Duty cycle",
-            "unit": "percent",
+            "unit": "%",
             "min": 0,
             "max": 100,
             "required": True,
@@ -93,4 +95,6 @@ class SwitchOutput(Action):
             what += f" for {duration:g} s"
         elif options.do in ("on", "duty"):
             what += " until something switches it"
+        if answer.state == "taken_over":
+            return f"{what} (over already: {answer.why})"
         return f"{what} (not yet: {answer.why})" if answer.state == "waiting" and answer.why else what
