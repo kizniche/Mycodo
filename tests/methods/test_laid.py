@@ -517,12 +517,12 @@ def test_what_a_methods_values_cant_be(schedule, says):
     assert says in value(schedule, NOON).why
 
 
-def test_a_cycle_of_a_second_over_a_year_is_counted_and_not_listed():
-    began = datetime.datetime.now(UTC)
-    year = datetime.timedelta(days=365)
-    quick = Schedule(Cycle.EVERY, (Point(1), Point(2, after=0.5)), length=1, start=utc("2026-01-01 00:00"))
+def test_a_cycle_of_a_second_over_thousands_of_years_is_counted_and_not_listed():
+    # 220 thousand million turns: a list of them is more than any memory holds, so this only passes
+    # when they're counted
+    begin, end = utc("2026-01-01 00:00"), utc("9000-01-01 00:00")
+    quick = Schedule(Cycle.EVERY, (Point(1), Point(2, after=0.5)), length=1, start=begin)
     with pytest.raises(TooMuchToDraw):
-        curve(quick, utc("2026-01-01 00:00"), utc("2026-01-01 00:00") + year)
-    wave = Schedule(Cycle.EVERY, shape=Sine(1, 1, 0, 0), length=1, start=utc("2026-01-01 00:00"))
-    assert len(curve(wave, utc("2026-01-01 00:00"), utc("2026-01-01 00:00") + year, spread=100)) == 101
-    assert datetime.datetime.now(UTC) - began < datetime.timedelta(seconds=2)
+        curve(quick, begin, end)
+    wave = Schedule(Cycle.EVERY, shape=Sine(1, 1, 0, 0), length=1, start=begin)
+    assert len(curve(wave, begin, end, spread=100)) == 101
