@@ -866,6 +866,30 @@ async def test_one_that_asks_and_fails_every_time_doesnt_switch_over_and_over(da
     assert wanted(daemon, fan)["controllers"] == ["PID"] and daemon.status_of(pid.id).state == "running"
 
 
+async def test_a_failing_one_goes_on_from_what_it_asked_itself(daemon, devices, valves, steered):
+    """What it asks while it fails is only noted. Asked in steps, the last step counts, not the first."""
+    fan = add(devices, "Fan")
+    answers, fails = [], True
+
+    def does(self):
+        # Nothing of its own is there to go on from
+        answers.append(self.outputs.set(self.options.fan, "on", going_on=True).state)
+        answers.append(self.outputs.set(self.options.fan, "off").state)
+        answers.append(self.outputs.set(self.options.fan, "on", going_on=True).state)
+        if fails:
+            raise ValueError("no")
+
+    steered.does["PID"] = does
+    function(devices, fan=on(fan.channels[0]))
+    await daemon.start()
+    await running(daemon, fan)
+    # After one failed run what it asked for still counts, and from the second on it doesn't
+    await eventually(lambda: len(answers) >= 12)
+    assert answers[:12] == ["done"] * 6 + ["taken_over", "waiting", "waiting"] * 2
+    fails = False
+    await at(daemon, fan, "on", "PID")
+
+
 async def test_what_a_failing_one_keeps_off_counts_at_once(daemon, devices, valves, steered):
     pump = add(devices, "Pump", settings={0: {"default": "on"}})
     empty = False

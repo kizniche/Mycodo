@@ -110,8 +110,8 @@ class Questions:
             "tracked": lambda name: context.tracked(str(name)).plain(),
             "program": lambda option, do, given: context.methods.program(str(option), str(do), _named(given)),
             "store": context.store,
-            "outputs.set": lambda channel, state, amount, duration, going_on: context.outputs.set(
-                str(channel), state=state, amount=amount, duration=duration, going_on=bool(going_on)
+            "outputs.set": lambda channel, state, amount, duration, going_on, lapses: context.outputs.set(
+                str(channel), state=state, amount=amount, duration=duration, going_on=bool(going_on), lapses=lapses
             ),
             "outputs.release": lambda channel: context.outputs.release(str(channel)),
             "outputs.keep_off": lambda channel, why: context.outputs.keep_off(str(channel), str(why)[:SHOWN_MOST]),

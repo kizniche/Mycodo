@@ -93,4 +93,6 @@ class SwitchOutput(Action):
             what += f" for {duration:g} s"
         elif options.do in ("on", "duty"):
             what += " until something switches it"
+        if answer.state == "taken_over":
+            return f"{what} (over already: {answer.why})"
         return f"{what} (not yet: {answer.why})" if answer.state == "waiting" and answer.why else what

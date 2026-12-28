@@ -356,16 +356,18 @@ class Sharing:
         lasts: float | None = None,
         holds: bool = False,
         action: bool = False,
-    ) -> None:
-        """Make a Function's request for a channel, or change it. See ``Demand.ask()``."""
+        lapses: float | None = None,
+    ) -> int:
+        """Make a Function's request for a channel, or change it, and return its number. See ``Demand.ask()``."""
         share = self._share(channel_id)
         if amount is not None and not 0 <= amount <= 100:
             raise ValueError("A duty cycle is from 0 to 100")
         if share.type == "pwm" and on and amount is None:
             amount = self.last_amount(channel_id)
         want = Want(on, amount if share.type == "pwm" and on else None)
-        share.demand.ask(function, name, want, _now(), lasts, holds, action)
+        number = share.demand.ask(function, name, want, _now(), lasts, holds, action, lapses)
         self._look_at(share)
+        return number
 
     def is_shared(self, channel_id: str) -> bool:
         """Whether a channel is one that can be asked for: on or off, or a duty cycle, not an amount."""
@@ -400,27 +402,34 @@ class Sharing:
         want = self._share(channel_id).demand.asked(function, _now())
         return want.on if want is not None else None
 
-    def wants(self, channel_id: str, function: str) -> Want | None:
-        """What a Function asks of a channel now. None when it doesn't ask."""
-        return self._share(channel_id).demand.asked(function, _now())
-
-    def taken_over(self, channel_id: str, function: str, name: str, last: Want) -> str:
+    def taken_over(self, channel_id: str, function: str, name: str, last: int) -> str:
         """Why what one of a Function's askers last asked of a channel isn't what's asked of it any more, in
         words. Nothing while it is: also while something else has the say for now, like a channel that's
-        kept off, since it counts again afterwards."""
+        kept off, since it counts again afterwards.
+
+        :param last: the number of what it last asked
+        """
         demand, now = self._share(channel_id).demand, _now()
         decision = demand.decide(now)
         if decision.source == OVERRIDE:
             return f"{' and '.join(decision.by) or 'a user'} set a manual override"
-        wants = demand.asked(function, now)
-        if wants is None:
-            taken = demand.taken_from(function)
-            if taken is not None:
-                # Who took over, not only that it's over
-                how, by = taken
-                return f"{by or 'a user'} switched it" if how == HAND else f"{by} asked for something else"
-            return "what it asked for has ended"
-        return "" if wants == last else f"{name} asks for something else by now"
+        if demand.number(function, now) == last:
+            return ""
+        return self.replaced(channel_id, function, name, last) or "what it asked for has ended"
+
+    def replaced(self, channel_id: str, function: str, name: str, last: int) -> str:
+        """Who asked for something else since, in words. Nothing when nobody did, also when its time is over
+        or its Output was deleted."""
+        if (share := self._shares.get(channel_id)) is None:
+            return ""
+        demand = share.demand
+        number = demand.number(function, _now())
+        if number is not None:
+            return "" if number == last else f"{name} asks for something else by now"
+        if (taken := demand.taken_from(function)) is None:
+            return ""
+        how, by = taken
+        return f"{by or 'a user'} switched it" if how == HAND else f"{by} asked for something else"
 
     def controls_only(self, function: str, channel_ids: Iterable[str]) -> None:
         """A Function that's started again with other settings controls these channels and no others."""

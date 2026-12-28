@@ -65,7 +65,8 @@ class Answer:
     """What became of something that was asked of an output channel."""
 
     # "done"; "waiting" for something to be over, and then it's done, if it's still asked for; "failed"; or
-    # "taken_over", for what was only to go on
+    # "taken_over": a user or another Action asked for something else meanwhile, or, for what was only to go
+    # on, before
     state: str
     # What it waits for, or what went wrong
     why: str = ""
@@ -118,13 +119,20 @@ class Outputs(Protocol):
         amount: float | None = None,
         duration: float | None = None,
         going_on: bool = False,
+        lapses: float | None = None,
     ) -> Answer:
         """Turn a channel "on" or "off", or set an amount (a duty cycle, a volume), optionally for some seconds.
 
-        :param going_on: for a Function or its Action that asks in steps, like a ramp: ask only while what this
-            last asked of the channel still counts. Otherwise nothing is asked, and the answer is "taken_over"
-            with why: a user set a manual override or switched it, another Function's Action or another Action
-            of this Function asked for something else, or its time is over. So it doesn't go on against them.
+        ``going_on`` and ``lapses`` are for a Function or its Action that asks in steps, like a ramp. For an
+        amount that's given once, and for an Input, they change nothing.
+
+        :param going_on: ask only while what this last asked of the channel still counts. Otherwise nothing is
+            asked, and the answer is "taken_over" with why: a user set a manual override or switched it, another
+            Function's Action or another Action of this Function asked for something else, or its time is over.
+            So it doesn't go on against them.
+        :param lapses: without a duration, the seconds after which it ends all the same unless it's asked again.
+            It counts as asked for without an end, so another Action that asks so takes its place, and nothing
+            is left on when the one that asks in steps ends in the middle.
         """
 
     def off(self, channel: Any) -> Answer: ...

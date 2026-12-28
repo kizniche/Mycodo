@@ -1116,6 +1116,10 @@ async def test_what_goes_on_in_steps_doesnt_ask_over_someone_else(daemon, device
     await asks(second, 60)
     assert await goes_on(first, 50) == "PID asks for something else by now"
     assert state_of(daemon, tank, 2).amount == 60.0
+    # Also when it's the same that's asked for
+    await asks(first, 60)
+    assert await goes_on(second, 60) == "PID asks for something else by now"
+    await asks(second, 60)
     # A manual override, by whoever set it
     await daemon.override(dimmer.id, state="off", duration=60, by="kyle")
     assert await goes_on(second, 65) == "kyle set a manual override"
@@ -1137,6 +1141,43 @@ async def test_what_goes_on_in_steps_doesnt_ask_over_someone_else(daemon, device
     # Asked anew, it counts again
     await asks(second, 30)
     assert await goes_on(second, 35) == "done"
+
+
+@pytest.mark.parametrize("who", ["another Action", "a user", "nobody"])
+async def test_whats_replaced_while_its_done_is_answered_so(daemon, devices, valves, acts, act, who):
+    """Not with what became of the other one: a slow relay takes its time for both."""
+    tank = add(devices)
+    valve = tank.channels[0]
+    pid = function(devices)
+    first = action(devices, pid, "First", valve=on(valve))
+    second = action(devices, pid, "Second", valve=on(valve))
+    said = {}
+
+    def asks(name, state, duration=None):
+        def does(self, values):
+            answer = self.outputs.set(self.options.valve, state, duration=duration)
+            said[name] = (answer.state, answer.why)
+
+        return does
+
+    act.does["First"] = asks("First", "on", 0.1 if who == "nobody" else None)
+    act.does["Second"] = asks("Second", "off")
+    await daemon.start()
+    await running(daemon, pid)
+    await running(daemon, tank)
+    valves.delay = 0.3
+    under_way = asyncio.create_task(daemon.run_action(first.id))
+    await eventually(lambda: daemon.sharing.asked(valve.id, pid.id))
+    if who == "another Action":
+        await daemon.run_action(second.id)
+    elif who == "a user":
+        await daemon.switch(valve.id, state="off", by="kyle")
+    await under_way
+    # What only had its time isn't replaced
+    why = {"another Action": "PID asks for something else by now", "a user": "kyle switched it"}.get(who)
+    assert said["First"] == ("taken_over", why) if why else said["First"][0] != "taken_over"
+    if who == "another Action":
+        assert said["Second"][0] == "done"
 
 
 async def test_a_parents_actions_are_taken_up_when_taking_it_up_fails(daemon, devices, valves, acts, act, monkeypatch):

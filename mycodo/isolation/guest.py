@@ -442,8 +442,10 @@ class GuestOutputs:
         amount: float | None = None,
         duration: float | None = None,
         going_on: bool = False,
+        lapses: float | None = None,
     ) -> Answer:
-        answer: Answer = self._guest.ask("outputs.set", _id(channel, "channel"), state, amount, duration, going_on)
+        asked = (state, amount, duration, going_on, lapses)
+        answer: Answer = self._guest.ask("outputs.set", _id(channel, "channel"), *asked)
         return answer
 
     def off(self, channel: Any) -> Answer:

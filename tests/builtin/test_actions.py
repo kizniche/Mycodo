@@ -95,12 +95,18 @@ def test_an_output_that_isnt_switched_fails_the_action_and_one_thats_held_back_s
     context.outputs.answer = Answer("waiting", "Fan is kept off by Door open")
     said, _ = switch({"do": "on", "lasts": "time", "duration": 60}, context)
     assert said == "On for 60 s (not yet: Fan is kept off by Door open)"
+    context.outputs.answer = Answer("taken_over", "kyle switched it")
+    assert switch({"do": "on", "lasts": "until"}, context)[0] == (
+        "On until something switches it (over already: kyle switched it)"
+    )
 
 
 def ramped(options, context=None, **played):
     context = context or FakeContext()
     action = create(ramp.Ramp, {"channel": FAN, "lasts": "until"} | options, context)
-    return action.run({}), [(call[3], call[4]) for call in context.outputs.calls], context
+    # What each step asked for, with the seconds after which it's over
+    said, asks = action.run({}), context.outputs
+    return said, [(call[3], call[4] or lapses) for call, lapses in zip(asks.calls, asks.lapses, strict=True)], context
 
 
 def test_a_ramp_goes_from_what_the_channel_is_at_in_steps(monkeypatch):
@@ -109,8 +115,10 @@ def test_a_ramp_goes_from_what_the_channel_is_at_in_steps(monkeypatch):
     context.outputs.states[ID] = 20.0
     said, sets, _ = ramped({"to": 80, "over": 4}, context)
     # Each step but the last ends by itself a little later: a ramp that ends in the middle leaves nothing
-    assert sets == [(35.0, 17.0), (50.0, 17.0), (65.0, 17.0), (80.0, None)]
-    assert context.slept == [1.0, 2.0, 3.0, 4.0]
+    assert sets == [(20.0, 17.0), (35.0, 17.0), (50.0, 17.0), (65.0, 17.0), (80.0, None)]
+    assert context.slept == [0.0, 1.0, 2.0, 3.0, 4.0]
+    # They count as asked for without an end, as the last one is
+    assert {call[4] for call in context.outputs.calls} == {None}
     assert said == "From 20 to 80 % in 4 s, until something switches it"
 
 
@@ -119,13 +127,21 @@ def test_a_ramp_ends_at_its_value_for_the_chosen_time_and_starts_at_zero_from_of
     context = FakeContext()
     context.outputs.states[ID] = "off"
     said, sets, _ = ramped({"to": 100, "over": 2, "lasts": "time", "duration": 3600}, context)
-    assert sets == [(50.0, 17.0), (100.0, 3600.0)]
+    assert sets == [(0.0, 17.0), (50.0, 17.0), (100.0, 3600.0)]
+    assert None not in {call[4] for call in context.outputs.calls}
     assert said == "From 0 to 100 % in 2 s, for 3600 s"
+
+
+def test_a_ramp_from_what_isnt_known_asks_for_nothing_before_its_first_step(monkeypatch):
+    monkeypatch.setattr(ramp.time, "monotonic", lambda: 50.0)
+    said, sets, context = ramped({"to": 100, "over": 2})
+    assert sets == [(50.0, 17.0), (100.0, None)] and context.slept == [1.0, 2.0]
 
 
 def test_a_long_ramp_has_at_most_600_steps(monkeypatch):
     monkeypatch.setattr(ramp.time, "monotonic", lambda: 50.0)
     _, sets, context = ramped({"to": 60, "over": 3600})
+    # Nothing is known of the channel, so there's no step for what it's at
     assert len(sets) == ramp.STEPS_MOST and sets[0] == (pytest.approx(0.1), 27.0) and sets[-1] == (60.0, None)
     assert context.slept[:2] == [6.0, 12.0]
 
@@ -144,6 +160,12 @@ def test_a_ramp_doesnt_go_on_against_a_switch_by_hand(monkeypatch):
     said, sets, _ = ramped({"to": 80, "over": 4}, context)
     assert sets == [(20.0, 17.0), (40.0, 17.0)]
     assert said == "Ended at 40 %: kyle set a manual override"
+    # Also one that comes before the first step
+    context = FakeContext()
+    context.outputs.states[ID] = 20.0
+    context.sleep = lambda seconds: context.outputs.taken.update({ID: "kyle switched it"} if seconds else {})
+    said, sets, _ = ramped({"to": 80, "over": 4}, context)
+    assert sets == [(20.0, 17.0)] and said == "Ended at 20 %: kyle switched it"
 
 
 def test_a_ramp_ends_when_its_run_is_over_and_fails_when_the_channel_cant_be_set(monkeypatch):

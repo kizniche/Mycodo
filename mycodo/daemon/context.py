@@ -369,8 +369,9 @@ class DeviceOutputs:
         amount: float | None = None,
         duration: float | None = None,
         going_on: bool = False,
+        lapses: float | None = None,
     ) -> Answer:
-        # Nothing it asks for lasts, so nothing takes it over: going_on changes nothing
+        # Nothing it asks for lasts, so nothing takes it over: going_on and lapses change nothing
         asked = self._switch(_channel_id(channel), state=state, amount=amount, duration=duration, by=self._by)
         try:
             on_the_loop = asyncio.get_running_loop() is self._loop
@@ -427,6 +428,7 @@ class NoOutputs:
         amount: float | None = None,
         duration: float | None = None,
         going_on: bool = False,
+        lapses: float | None = None,
     ) -> Answer:
         raise ModuleError("There's nothing to switch outputs with here")
 

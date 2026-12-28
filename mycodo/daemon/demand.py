@@ -73,6 +73,8 @@ class _Ask:
     # Which came last: two can be asked in the same instant
     number: int
     ends: float | None = None
+    # Asked for without an end, also where it lapses unless it's asked again
+    endless: bool = False
     # For as long as a rule's condition holds, not until the next Action
     holds: bool = False
     # Made by one of the Function's Actions, not by its own runs: it doesn't end because the Function is
@@ -160,29 +162,34 @@ class Demand:
         lasts: float | None = None,
         holds: bool = False,
         action: bool = False,
-    ) -> None:
-        """Make a Function's request, or change the one it has.
+        lapses: float | None = None,
+    ) -> int:
+        """Make a Function's request, or change the one it has. Returns its number.
 
         :param lasts: seconds from now. None: until it asks for something else.
         :param holds: for a rule, as long as its condition is true
         :param action: one of its Actions asks
+        :param lapses: for one without an end: seconds after which it ends unless it's asked again. A ramp's
+            step is one: it counts like any other without an end, and doesn't stay when the ramp is cut off.
         """
         self._number += 1
         self._kept = None
-        ends = None if lasts is None else now + lasts
-        self._asks[function] = _Ask(name, want, self._number, ends, holds, action)
+        endless, seconds = lasts is None, lapses if lasts is None else lasts
+        ends = None if seconds is None else now + seconds
+        self._asks[function] = _Ask(name, want, self._number, ends, endless, holds, action)
         self._taken.pop(function, None)
-        if ends is None and not holds and function not in self._controllers:
+        if endless and not holds and function not in self._controllers:
             # Of what Actions ask without an end, the last one counts: the ones before it are over
             self._hand = None
             over = [
                 other
                 for other, ask in self._asks.items()
-                if not (other == function or other in self._controllers or ask.holds or ask.ends is not None)
+                if not (other == function or other in self._controllers or ask.holds or not ask.endless)
             ]
             for other in over:
                 del self._asks[other]
                 self._taken[other] = (ASKED, name)
+        return self._number
 
     def withdraw(self, function: str, own: bool = False) -> None:
         """A Function doesn't ask any more. One that controls the channel still does: it's off.
@@ -201,7 +208,7 @@ class Demand:
         with other settings has a moment to say what it wants now. Not what one of its Actions asked for."""
         ask = self._asks.get(function)
         if ask is not None and not ask.action and (ask.ends is None or ask.ends > at):
-            self._asks[function] = replace(ask, ends=at)
+            self._asks[function] = replace(ask, ends=at, endless=False)
 
     def uncontrol(self, function: str) -> None:
         """A Function doesn't control the channel any more: another one was chosen in its options. What
@@ -221,6 +228,11 @@ class Demand:
         """What a Function asks for now."""
         ask = self._asks.get(function)
         return ask.want if ask is not None and ask.live(now) else None
+
+    def number(self, function: str, now: float) -> int | None:
+        """Which request of a Function's counts now: another number is another request, also for the same."""
+        ask = self._asks.get(function)
+        return ask.number if ask is not None and ask.live(now) else None
 
     def taken_from(self, function: str) -> tuple[str, str] | None:
         """What ended a Function's request since it last asked, when that wasn't the Function itself or
@@ -423,11 +435,11 @@ class Demand:
         """What the Functions that aren't in the order decide, or None when none of them has a say."""
         actions = {function: ask for function, ask in asks.items() if not ask.holds and not self._in(function)}
         # Off for a time comes before an "on" without an end that was asked for earlier
-        off_since = max((ask.number for ask in actions.values() if not ask.want.on and ask.ends is not None), default=0)
+        off_since = max((ask.number for ask in actions.values() if not ask.want.on and not ask.endless), default=0)
         on = [
             ask
             for function, ask in asks.items()
-            if ask.want.on and not (function in actions and ask.ends is None and ask.number < off_since)
+            if ask.want.on and not (function in actions and ask.endless and ask.number < off_since)
         ]
         if on:
             highest = max((ask.want.amount for ask in on if ask.want.amount is not None), default=None)

@@ -43,7 +43,7 @@ These settings of a channel count for everyone, by hand or not:
 | **Longest time on** | It goes off after that, whoever switched it on. You choose whether it rests for a while or stays off until you say so. | pumps, heaters, anything that floods or burns |
 | **Never on together with** | The second one isn't switched on until the first is off, and longer if you say so. | heating and cooling, a motor's two directions |
 
-What a Function or an override asks for isn't lost then: it's done as soon as it can be, and the output's page says what it waits for. When you switch an output by hand that nothing controls, the page tells you why not and how long it still takes, and you press again after that.
+What a Function or an override asks for isn't lost then: it's done as soon as it can be, and the output's page says what it waits for. When you switch *on* by hand what nothing controls, the page tells you why not yet, and you press again later. An *off* by hand is done by itself once the shortest time on is over.
 
 ## An output that doesn't obey
 

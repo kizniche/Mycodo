@@ -217,7 +217,7 @@ def test_a_module_does_all_it_can_through_the_daemon(process):
     assert [asked[0] for asked in process.asked] == [
         "history", "outputs.set", "outputs.state", "state.save", "store", "problem", "reading",
     ]  # fmt: skip
-    assert process.asked[1] == ("outputs.set", "c1", "on", None, 5, False)
+    assert process.asked[1] == ("outputs.set", "c1", "on", None, 5, False, None)
     assert process.asked[3] == ("state.save", "count", "5") and process.asked[4] == ("store", {0: 3.0}, None)
     assert process.asked[6] == ("reading", SOURCE, 60)
     assert process.lines() == ["It rests, False, on", "printed Air"]
