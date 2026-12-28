@@ -137,8 +137,42 @@ class Bezier:
     y3: float
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Method:
+    """What every method has, a schedule and a program alike. These are given by name."""
+
+    # Its ID and name, for one that's named by another and for the words of an answer
+    id: str = ""
+    name: str = ""
+    # What its values are: on and off, or numbers. Numbers are of a kind of measurement, by its name, or
+    # plain ones (""). Of a kind they can be differences ("2 above"), which is what shifts another.
+    on_off: bool = False
+    kind: str = ""
+    difference: bool = False
+    # The lowest and highest it can give
+    lowest: float | None = None
+    highest: float | None = None
+    # The methods laid over it
+    laid: tuple[Laid, ...] = ()
+    _hash: int = field(default=0, init=False, repr=False, compare=False)
+    # What check() says is wrong with it: None until it's asked, "" for nothing
+    _checked: str | None = field(default=None, init=False, repr=False, compare=False)
+
+    def _tuples(self, *names: str) -> None:
+        """Makes a tuple of what was given as a list, so the method can be hashed."""
+        for name in ("laid", *names):
+            if not isinstance(getattr(self, name), tuple):
+                object.__setattr__(self, name, tuple(getattr(self, name)))
+
+    def _hash_once(self) -> int:
+        if not self._hash:
+            found = hash(tuple(getattr(self, each.name) for each in fields(self) if each.compare))
+            object.__setattr__(self, "_hash", found or 1)
+        return self._hash
+
+
 @dataclass(frozen=True, slots=True)
-class Schedule:
+class Schedule(Method):
     """Points that repeat by the clock, or a shape in their place.
 
     What's worked out for one is kept under it, so it's looked up at every value. Its hash goes over
@@ -153,8 +187,6 @@ class Schedule:
     cycle: Cycle
     points: tuple[Point, ...] = ()
     shape: Sine | Bezier | None = None
-    # Its values are on and off, not numbers
-    on_off: bool = False
     # Every: the cycle's length in seconds, and when the first one began. Without a start it counts from
     # the start of what reads it.
     length: float = 0.0
@@ -164,33 +196,203 @@ class Schedule:
     # Once: what it gives after its last point
     end: End = End.FINISHED
     end_value: float | bool | None = None
-    # The lowest and highest it can give
-    lowest: float | None = None
-    highest: float | None = None
-    # What every method has. Its ID and name, for one that's named by another and for the words of an answer.
-    id: str = ""
-    name: str = ""
-    # What its values are: a kind of measurement by its name, or "" for a plain number. Of a kind they
-    # can be differences ("2 above"), which is what shifts another.
-    kind: str = ""
-    difference: bool = False
-    # The methods laid over it
-    laid: tuple[Laid, ...] = ()
-    _hash: int = field(default=0, init=False, repr=False, compare=False)
-    # What check() says is wrong with it: None until it's asked, "" for nothing
-    _checked: str | None = field(default=None, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
-        if not isinstance(self.points, tuple):
-            object.__setattr__(self, "points", tuple(self.points))
-        if not isinstance(self.laid, tuple):
-            object.__setattr__(self, "laid", tuple(self.laid))
+        self._tuples("points")
 
     def __hash__(self) -> int:
-        if not self._hash:
-            found = hash(tuple(getattr(self, each.name) for each in fields(self) if each.compare))
-            object.__setattr__(self, "_hash", found or 1)
-        return self._hash
+        return self._hash_once()
+
+
+class Counted(StrEnum):
+    """How a step's length is counted."""
+
+    # Exact time, in seconds: a mash
+    TIME = "time"
+    # Whole days: it's over when the day changes after its last one, and its first can be short
+    DAYS = "days"
+
+
+class Does(StrEnum):
+    """What the value does in a step."""
+
+    STAY = "stay"
+    # In a line from its value to the next step's
+    LINE = "line"
+    # It follows a schedule
+    FOLLOW = "follow"
+
+
+class Ends(StrEnum):
+    """How a step ends."""
+
+    # When its time is over
+    TIME = "time"
+    # When its time is over it stands at its end, until a user says "next step"
+    USER = "user"
+
+
+class Repeat(StrEnum):
+    """How often a program runs."""
+
+    ONCE = "once"
+    TIMES = "times"
+    # For so long of its own time, which can end in the middle of a round
+    FOR = "for"
+    UNTIL = "until"
+    FOREVER = "forever"
+
+
+@dataclass(frozen=True, slots=True)
+class Step:
+    """One step of a program."""
+
+    # Its own ID, which a place is kept by: a step put in before it doesn't move the place
+    id: str
+    name: str = ""
+    # How long it lasts: seconds, or whole days. 0 seconds is a jump.
+    length: float = 0.0
+    counted: Counted = Counted.TIME
+    does: Does = Does.STAY
+    # Stay and line: its value. None says "nothing from here".
+    value: Value = None
+    # Follow: the ID of the schedule
+    schedule: str = ""
+    ends: Ends = Ends.TIME
+
+
+@dataclass(frozen=True, slots=True)
+class Program(Method):
+    """Steps that run in order once it's started."""
+
+    steps: tuple[Step, ...] = ()
+    repeat: Repeat = Repeat.ONCE
+    # Times: how many rounds. For: seconds of its own time. Until: a moment, with its zone.
+    times: int = 1
+    lasts: float = 0.0
+    until: datetime.datetime | None = None
+    # What it gives when it's over
+    end: End = End.FINISHED
+    end_value: float | bool | None = None
+
+    def __post_init__(self) -> None:
+        self._tuples("steps")
+
+    def __hash__(self) -> int:
+        return self._hash_once()
+
+
+def _when(text: Any) -> datetime.datetime | None:
+    if not isinstance(text, str):
+        return None
+    try:
+        found = datetime.datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return found if found.tzinfo is not None else None
+
+
+def _number(found: Any) -> float | None:
+    return float(found) if isinstance(found, int | float) and not isinstance(found, bool) else None
+
+
+def _whole(found: Any) -> int:
+    return found if isinstance(found, int) and not isinstance(found, bool) and found >= 0 else 0
+
+
+@dataclass(frozen=True, slots=True)
+class Record:
+    """The place a program is at: what's kept and saved. Every moment in it is in UTC.
+
+    ``place()`` works out from it where the program stands at a moment, and gives it back walked
+    forward. It's the same record wherever it's kept: by a Function for itself, or by a run that others
+    read by.
+    """
+
+    # When the program began, and whether that was "now" or a date that's set. A moment that was made
+    # by "now" is moved along when the system's clock is set; a date that's set isn't.
+    began: datetime.datetime | None = None
+    began_now: bool = True
+    # The step it's in, by the step's ID, with its number beside it, counted from 0: where it was
+    # when a changed program has no step of that ID any more. And the round, counted from 0.
+    step: str = ""
+    number: int = 0
+    round: int = 0
+    # When that step was entered, and whether the clock was right then. Kept as it is: a cycle that
+    # counts from it and the day in the step go by it.
+    entered: datetime.datetime | None = None
+    clock_right: bool = True
+    # Since when it's counting, which is another moment after a Resume, and the seconds and the days
+    # counted in the step before that
+    counting_since: datetime.datetime | None = None
+    counted: float = 0.0
+    days: int = 0
+    # Since when it's frozen
+    frozen_since: datetime.datetime | None = None
+    # It stands at the step's end and waits for the user
+    waiting: bool = False
+    # When it was over
+    finished: datetime.datetime | None = None
+    # Which Actions ran: the step's ID, the round, and which list. The run's; nothing here reads it.
+    ran: tuple[tuple[str, int, str], ...] = ()
+    # The step's part, read with defaults: steps that wait for the process put more into it
+    more: Mapping[str, Any] = field(default_factory=dict)
+
+    def plain(self) -> dict[str, Any]:
+        """As plain data, to save and to send."""
+
+        def text(when: datetime.datetime | None) -> str | None:
+            return when.isoformat() if when else None
+
+        return {
+            "began": text(self.began),
+            "began_now": self.began_now,
+            "step": self.step,
+            "number": self.number,
+            "round": self.round,
+            "entered": text(self.entered),
+            "clock_right": self.clock_right,
+            "counting_since": text(self.counting_since),
+            "counted": self.counted,
+            "days": self.days,
+            "frozen_since": text(self.frozen_since),
+            "waiting": self.waiting,
+            "finished": text(self.finished),
+            "ran": [list(each) for each in self.ran],
+            "more": dict(self.more),
+        }
+
+    @classmethod
+    def from_plain(cls, data: Mapping[str, Any]) -> "Record":
+        """From plain data. What's missing or isn't what it should be has its default."""
+        ran = []
+        listed = data.get("ran")
+        for each in listed if isinstance(listed, list) else []:
+            if (
+                isinstance(each, list | tuple)
+                and len(each) == 3
+                and isinstance(each[0], str)
+                and isinstance(each[2], str)
+            ):
+                ran.append((each[0], _whole(each[1]), each[2]))
+        more = data.get("more")
+        return cls(
+            began=_when(data.get("began")),
+            began_now=data.get("began_now") is not False,
+            step=str(data.get("step") or ""),
+            number=_whole(data.get("number")),
+            round=_whole(data.get("round")),
+            entered=_when(data.get("entered")),
+            clock_right=data.get("clock_right") is not False,
+            counting_since=_when(data.get("counting_since")),
+            counted=max(_number(data.get("counted")) or 0.0, 0.0),
+            days=_whole(data.get("days")),
+            frozen_since=_when(data.get("frozen_since")),
+            waiting=data.get("waiting") is True,
+            finished=_when(data.get("finished")),
+            ran=tuple(ran),
+            more=dict(more) if isinstance(more, Mapping) else {},
+        )
 
 
 class Is(StrEnum):
@@ -228,6 +430,100 @@ class Part:
 
 
 @dataclass(frozen=True, slots=True)
+class Passed:
+    """A step that a place was walked through."""
+
+    step: str
+    # The step's number, counted from 0, and the round, counted from 0
+    number: int
+    round: int
+    entered: datetime.datetime | None
+    left: datetime.datetime
+
+
+@dataclass(frozen=True, slots=True)
+class Place:
+    """Where a program stands at a moment: its record walked forward, and what follows from it."""
+
+    # The record as it is at that moment: what to write down when it differs from the one given
+    record: Record
+    # The steps it was walked through on the way, in order
+    passed: tuple[Passed, ...] = ()
+    # It runs (a value), hasn't started, is finished, or can't be said (no value), with why
+    what: Is = Is.NO_VALUE
+    why: str = ""
+    # The step it's in, counted from 0, and the step's time: what everything in the step goes by
+    index: int = 0
+    step_time: float = 0.0
+    # The day in the step, from 1, or 0 where the step has no days
+    day: int = 0
+    # When the step ends, or the program if that's sooner. None while it's frozen, waits or is over.
+    ends: datetime.datetime | None = None
+    # The program's own time, in seconds: the lengths of the steps it has passed, as the program has
+    # them, and the time in this one. What reads by it goes by this.
+    time: float = 0.0
+    frozen: bool = False
+    waiting: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class Stands:
+    """Where a program stands, beside what it gives."""
+
+    # The step: its ID, its number counted from 1, of how many, and its name
+    step: str = ""
+    number: int = 0
+    of: int = 0
+    name: str = ""
+    # The round, counted from 1
+    round: int = 1
+    # The day in the step and of how many, and the day of the run and of how many. 0 where there are
+    # no days to show: a program of minutes and hours.
+    day: int = 0
+    days: int = 0
+    run_day: int = 0
+    run_days: int = 0
+    # When the step ends. None while it's frozen or waits.
+    ends: datetime.datetime | None = None
+    # It's a value also while it's frozen, or waits at a step's end for the user
+    frozen: bool = False
+    waiting: bool = False
+
+    def plain(self) -> dict[str, Any]:
+        return {
+            "step": self.step,
+            "number": self.number,
+            "of": self.of,
+            "name": self.name,
+            "round": self.round,
+            "day": self.day,
+            "days": self.days,
+            "run_day": self.run_day,
+            "run_days": self.run_days,
+            "ends": self.ends.isoformat() if self.ends else None,
+            "frozen": self.frozen,
+            "waiting": self.waiting,
+        }
+
+    @classmethod
+    def from_plain(cls, data: Mapping[str, Any]) -> "Stands":
+        return cls(
+            step=str(data.get("step") or ""),
+            number=_whole(data.get("number")),
+            of=_whole(data.get("of")),
+            name=str(data.get("name") or ""),
+            round=_whole(data.get("round")) or 1,
+            day=_whole(data.get("day")),
+            days=_whole(data.get("days")),
+            run_day=_whole(data.get("run_day")),
+            run_days=_whole(data.get("run_days")),
+            ends=_when(data.get("ends")),
+            frozen=data.get("frozen") is True,
+            waiting=data.get("waiting") is True,
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class Answer:
     """What a method gives at one moment. Every part has a default, since it's sent to a user's module too."""
 
@@ -245,6 +541,8 @@ class Answer:
     # With methods laid over it: what the method gave by itself, and what each of them gave
     own: float | None = None
     parts: tuple[Part, ...] = ()
+    # For a program: where it stands
+    stands: Stands | None = None
 
     def plain(self) -> dict[str, Any]:
         """As plain data, for the socket to a user's module and for the web API."""
@@ -258,6 +556,7 @@ class Answer:
             "limit": self.limit,
             "own": self.own,
             "parts": [part.plain() for part in self.parts],
+            "stands": self.stands.plain() if self.stands else None,
         }
 
     @classmethod
@@ -299,6 +598,7 @@ class Answer:
         if not isinstance(value, bool):
             value = number(value)
         limit = data.get("limit")
+        stands = data.get("stands")
         return cls(
             what=kind(what) or Is.NO_VALUE,
             value=value,
@@ -309,4 +609,5 @@ class Answer:
             limit=limit if limit in ("lowest", "highest") else "",
             own=number(data.get("own")),
             parts=tuple(parts),
+            stands=Stands.from_plain(stands) if isinstance(stands, Mapping) else None,
         )

@@ -42,6 +42,7 @@ from mycodo.methods.types import (
     Cycle,
     End,
     Is,
+    Method,
     MethodError,
     Point,
     Schedule,
@@ -97,7 +98,7 @@ def _offset(zone: datetime.tzinfo, seconds: int) -> datetime.timedelta | None:
     return datetime.datetime.fromtimestamp(seconds, UTC).astimezone(zone).utcoffset()
 
 
-def _is_number(value: Value) -> bool:
+def is_number(value: Value) -> bool:
     return isinstance(value, int | float) and not isinstance(value, bool)
 
 
@@ -189,8 +190,8 @@ def _origin(schedule: Schedule, start: datetime.datetime | None) -> datetime.dat
     return found.astimezone(UTC)
 
 
-def kept(schedule: Schedule, number: float) -> float:
-    """A number, kept between the schedule's lowest and highest."""
+def kept(schedule: Method, number: float) -> float:
+    """A number, kept between a method's lowest and highest."""
     if schedule.lowest is not None:
         number = max(number, schedule.lowest)
     if schedule.highest is not None:
@@ -252,21 +253,21 @@ def own(
     finishes = moments[-1] if schedule.cycle is Cycle.ONCE else None
     if here < 0:
         # Before a schedule that runs once begins, it gives its first value
-        return _plain(points[0].value, next_change=moments[0], finishes=finishes)
+        return plain(points[0].value, next_change=moments[0], finishes=finishes)
     if schedule.cycle is Cycle.ONCE and here == count - 1:
         return _ended(schedule, points[here], moments[here], last_goes_on)
     if here == len(moments) - 1:
         # Not reached: the turn after is in the list
-        return _plain(points[here % count].value)
+        return plain(points[here % count].value)
 
     point, to = points[here % count], points[(here + 1) % count]
     change = moments[here + 1]
-    if point.then is Then.LINE and _is_number(point.value) and _is_number(to.value):
+    if point.then is Then.LINE and is_number(point.value) and is_number(to.value):
         assert point.value is not None and to.value is not None
         part = (now - moments[here]).total_seconds() / (change - moments[here]).total_seconds()
         along = float(point.value) + (float(to.value) - float(point.value)) * part
         return Answer(Is.VALUE, along, moving=point.value != to.value, next_change=change, finishes=finishes)
-    return _plain(point.value, next_change=change, finishes=finishes)
+    return plain(point.value, next_change=change, finishes=finishes)
 
 
 @functools.lru_cache(maxsize=32)
@@ -285,7 +286,7 @@ def _around(
     )
 
 
-def _plain(
+def plain(
     value: Value, next_change: datetime.datetime | None = None, finishes: datetime.datetime | None = None
 ) -> Answer:
     if value is None:
@@ -298,9 +299,9 @@ def _plain(
 def _ended(schedule: Schedule, last: Point, when: datetime.datetime, last_goes_on: bool) -> Answer:
     """What a schedule that runs once gives from its last point on."""
     if schedule.end is End.LAST or (last_goes_on and schedule.end is End.FINISHED):
-        return _plain(last.value, finishes=when)
+        return plain(last.value, finishes=when)
     if schedule.end is End.VALUE and schedule.end_value is not None:
-        return _plain(schedule.end_value, finishes=when)
+        return plain(schedule.end_value, finishes=when)
     return Answer(Is.FINISHED, finishes=when)
 
 
@@ -424,22 +425,27 @@ def _place(schedule: Schedule, point: Point) -> tuple[float, ...]:
     return (point.at.replace(tzinfo=UTC).timestamp(),)
 
 
+def check_values(method: Method) -> None:
+    """Raises MethodError for what any method's values can't be: a schedule's and a program's alike."""
+    if method.lowest is not None and method.highest is not None and method.lowest > method.highest:
+        raise MethodError("Its lowest value is above its highest")
+    for limit in (method.lowest, method.highest):
+        if limit is not None and not math.isfinite(limit):
+            raise MethodError("Its lowest and highest have to be numbers")
+    if method.on_off and (method.lowest is not None or method.highest is not None):
+        raise MethodError("On and off have no lowest and highest")
+    if method.on_off and (method.kind or method.difference):
+        raise MethodError("On and off is no kind of measurement, and has no differences")
+    if method.difference and not method.kind:
+        raise MethodError("Only values of a kind of measurement can be differences")
+
+
 def check(schedule: Schedule) -> None:
     """Raises MethodError, in words, for a schedule that can't be used as it is.
 
     One without points or a shape is no error: it gives no value until it has some.
     """
-    if schedule.lowest is not None and schedule.highest is not None and schedule.lowest > schedule.highest:
-        raise MethodError("Its lowest value is above its highest")
-    for limit in (schedule.lowest, schedule.highest):
-        if limit is not None and not math.isfinite(limit):
-            raise MethodError("Its lowest and highest have to be numbers")
-    if schedule.on_off and (schedule.lowest is not None or schedule.highest is not None):
-        raise MethodError("On and off have no lowest and highest")
-    if schedule.on_off and (schedule.kind or schedule.difference):
-        raise MethodError("On and off is no kind of measurement, and has no differences")
-    if schedule.difference and not schedule.kind:
-        raise MethodError("Only values of a kind of measurement can be differences")
+    check_values(schedule)
     if not 0 <= schedule.week_begins <= 6:
         raise MethodError("A week begins on one of its seven days")
     if schedule.cycle is Cycle.EVERY:
@@ -448,7 +454,7 @@ def check(schedule: Schedule) -> None:
         if schedule.start is not None and schedule.start.tzinfo is None:
             raise MethodError("The cycle's start needs its zone")
     if schedule.cycle is Cycle.ONCE and schedule.end is End.VALUE:
-        _check_value(schedule, schedule.end_value, "The value after its end", None)
+        check_value(schedule, schedule.end_value, "The value after its end", None)
         if schedule.end_value is None:
             raise MethodError("It says a value goes on after its end, and has none")
 
@@ -461,7 +467,7 @@ def check(schedule: Schedule) -> None:
     for index, point in enumerate(schedule.points):
         row = index + 1
         _check_place(schedule, point, row)
-        _check_value(schedule, point.value, f"Point {row}", row)
+        check_value(schedule, point.value, f"Point {row}", row)
         if index and _place(schedule, point) < _place(schedule, schedule.points[index - 1]):
             raise MethodError(
                 f"Point {row} is at {_where(schedule, point)}, before point {row - 1} at "
@@ -496,14 +502,15 @@ def _check_place(schedule: Schedule, point: Point, row: int) -> None:
             raise MethodError(f"Point {row}: its date and time are by the wall clock, without a zone", row)
 
 
-def _check_value(schedule: Schedule, value: Value, what: str, row: int | None) -> None:
+def check_value(schedule: Method, value: Value, what: str, row: int | None) -> None:
+    """Raises for a value that a method of these values can't have. None, "nothing from here", is one it can."""
     if value is None:
         return
     if schedule.on_off:
         if not isinstance(value, bool):
             raise MethodError(f"{what} has to be on or off", row)
         return
-    if not _is_number(value) or not math.isfinite(value):
+    if not is_number(value) or not math.isfinite(value):
         raise MethodError(f"{what} has to be a number", row)
     if schedule.lowest is not None and value < schedule.lowest:
         raise MethodError(f"{what} is {value:g}, below the lowest, {schedule.lowest:g}", row)
@@ -537,7 +544,7 @@ def _check_shape(schedule: Schedule, shape: Sine | Bezier) -> None:
     if schedule.on_off:
         raise MethodError("On and off can't follow a shape")
     numbers = [getattr(shape, name) for name in shape.__slots__]
-    if not all(_is_number(number) and math.isfinite(number) for number in numbers):
+    if not all(is_number(number) and math.isfinite(number) for number in numbers):
         raise MethodError("A shape's settings have to be numbers")
     if isinstance(shape, Sine):
         return

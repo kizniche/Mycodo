@@ -2,14 +2,25 @@
 
 A method is a schedule or a program. A schedule is points that repeat by the clock, over a day, a week,
 a month, a year or any length, and what it gives follows from the time alone. A program is steps that
-run once it's started.
+run in order once it's started, and what it gives follows from the place it's at. One method can be
+laid over another, to scale it or to shift it.
 
 This package works the values out and nothing else: it has no database and no clock of its own. A
-method comes in as plain data and a time with its zone, and an answer goes out.
+method comes in as plain data, with a time that has its zone and, for a program, its place, and an
+answer goes out.
 """
 
-from mycodo.methods.reading import check_laid, curve, value
-from mycodo.methods.schedule import check
+from mycodo.methods.program import (
+    begin,
+    freeze,
+    next_step,
+    place,
+    previous_step,
+    resume,
+    settled,
+    where,
+)
+from mycodo.methods.reading import check, check_laid, curve, value
 from mycodo.methods.types import (
     LAST_DAY,
     MOST_DEEP,
@@ -18,16 +29,27 @@ from mycodo.methods.types import (
     After,
     Answer,
     Bezier,
+    Counted,
     Cycle,
+    Does,
     End,
+    Ends,
     How,
     Is,
     Laid,
+    Method,
     MethodError,
     Part,
+    Passed,
+    Place,
     Point,
+    Program,
+    Record,
+    Repeat,
     Schedule,
     Sine,
+    Stands,
+    Step,
     Then,
     TooMuchToDraw,
     Value,
@@ -41,21 +63,40 @@ __all__ = [
     "After",
     "Answer",
     "Bezier",
+    "Counted",
     "Cycle",
+    "Does",
     "End",
+    "Ends",
     "How",
     "Is",
     "Laid",
+    "Method",
     "MethodError",
     "Part",
+    "Passed",
+    "Place",
     "Point",
+    "Program",
+    "Record",
+    "Repeat",
     "Schedule",
     "Sine",
+    "Stands",
+    "Step",
     "Then",
     "TooMuchToDraw",
     "Value",
+    "begin",
     "check",
     "check_laid",
     "curve",
+    "freeze",
+    "next_step",
+    "place",
+    "previous_step",
+    "resume",
+    "settled",
     "value",
+    "where",
 ]
