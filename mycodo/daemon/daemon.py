@@ -59,7 +59,15 @@ from mycodo.module.program import PROGRAM, RUN_MODULE, WAIT_FOR_CLOCK
 from mycodo.registry import InvalidOptions, LoadedModule, Registry, UnknownModule
 from mycodo.registry import options as option_tools
 from mycodo.services import DeviceInfo, DeviceService, MethodService, NotFound
-from mycodo.services.devices import METHOD_KEY, RUN_KEY, STATE_MEASUREMENTS, CantCheck, action_lists, check_failed
+from mycodo.services.devices import (
+    METHOD_KEY,
+    RUN_KEY,
+    STATE_MEASUREMENTS,
+    CantCheck,
+    action_lists,
+    check_failed,
+    lists_undone,
+)
 from mycodo.services.devices import ServiceError as NotChanged
 from mycodo.units import UnitError
 from mycodo.units.database import load_units
@@ -816,7 +824,8 @@ class Daemon:
         if not ids:
             return
         remark = functools.partial(runner.remark, "actions")
-        lists = Lists(runner.device, ids, runner.log, self._action_runner, self._why_no_action, remark)
+        undoes = lists_undone(module)
+        lists = Lists(runner.device, ids, runner.log, self._action_runner, self._why_no_action, remark, undoes)
         self._lists[runner.device.id] = lists
         if isinstance(runner, FunctionRunner):
             runner.lists = lists

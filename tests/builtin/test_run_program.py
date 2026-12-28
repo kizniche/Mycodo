@@ -116,6 +116,78 @@ def test_its_finished(grow):
     assert goes(function, context, over) == []
 
 
+def over(number, finishes, **more):
+    found = at(number, finished=True, value=None, **more)
+    return MethodAnswer(Is.FINISHED, finishes=finishes, stands=found.stands)
+
+
+LATER = NOW + timedelta(hours=1)
+
+
+@pytest.mark.parametrize(
+    ("before", "answer", "passed", "lists"),
+    [
+        # A program for so long, or until a date: over in the middle of its second step
+        (2, over(2, LATER), [], [("ends", 2), ("finished", 2)]),
+        # Over as a step ended: that one's among those it passed
+        (3, over(3, NOW), left(3), [("ends", 3), ("finished", 3)]),
+        (2, over(3, NOW), left(2), [("ends", 2), ("finished", 3)]),
+        # The step it was in was taken out, and there's none in its place
+        (3, over(2, NOW), [], [("finished", 2)]),
+    ],
+)
+def test_the_step_it_finishes_in_ends(grow, before, answer, passed, lists):
+    function, context = grow
+    goes(function, context, at(before))
+    assert goes(function, context, answer, passed) == lists
+    assert goes(function, context, answer) == []
+
+
+@pytest.mark.parametrize(
+    ("wanted", "lists"),
+    [
+        ("current", [("finished", 2)]),
+        ("every", [("ends", 1), ("begins", 2), ("ends", 2), ("finished", 2)]),
+        ("none", []),
+    ],
+)
+def test_the_step_it_finishes_in_counts_as_one_that_passed(wanted, lists):
+    function, context = made(after_time_off=wanted)
+    goes(function, context, at(1))
+    assert goes(function, context, over(2, LATER), left(1)) == lists
+
+
+def test_a_step_that_gives_nothing_runs_its_actions_and_says_why(grow):
+    function, context = grow
+    goes(function, context, at(1))
+    empty = MethodAnswer(Is.NO_VALUE, why="Lights has no points yet", stands=at(2).stands)
+    assert goes(function, context, empty, left(1)) == [("ends", 1), ("begins", 2)]
+    assert context.problems[-1] == "Lights has no points yet" and context.shown.startswith("Day 4 of 91, Vegetative")
+    goes(function, context, at(2))
+    assert context.problems[-1] == ""
+
+
+def test_what_passed_is_kept_while_it_isnt_known_where_it_is(grow):
+    function, context = grow
+    goes(function, context, at(1))
+    with pytest.raises(ModuleError, match="still being brought up"):
+        goes(function, context, MethodAnswer(Is.NO_VALUE, why="It's still being brought up to now"), left(1))
+    assert ran(context) == []
+    # And the step it was in hasn't begun again after that
+    assert goes(function, context, at(2), context.program_passed) == [("ends", 1), ("begins", 2)]
+
+
+def test_another_program_goes_on_in_a_step_that_has_begun(grow):
+    function, context = grow
+    goes(function, context, at(2))
+    context.program_carried = {"b": "z"}
+    other = MethodAnswer(Is.VALUE, 25.0, stands=Stands("z", 2, 3, "Leaf"))
+    assert goes(function, context, other) == []
+    # Its end is that step's
+    passed = [Passed("z", 1, 0, NOW, NOW, "Leaf")]
+    assert goes(function, context, at(3), passed) == [("ends", 2), ("begins", 3)]
+
+
 def test_what_it_shows_and_records(grow):
     function, context = grow
     goes(function, context, at(2, day=9))

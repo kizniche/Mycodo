@@ -696,8 +696,12 @@ class _Looked:
         self.led = self._leads(program, at_end)
         # Each step it's in between the two moments, with when it was entered and left
         spans = [(each.number, each.entered, each.left) for each in at_end.passed]
-        if at_end.record.finished is None:
+        finished = at_end.record.finished
+        if finished is None:
             spans.append((at_end.index, at_end.record.entered, self.end))
+        elif not at_end.passed or at_end.passed[-1].left < finished:
+            # Its time was up in the middle of a step, which it hasn't passed
+            spans.append((at_end.index, at_end.record.entered, finished))
         for number, entered, left in spans:
             step = program.steps[number] if number < len(program.steps) else None
             if step is None or step.does is not Does.FOLLOW or step.schedule not in self.methods:

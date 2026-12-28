@@ -704,6 +704,8 @@ class Run:
     stands: str
     drawing: Drawing
     readers: list[Reader]
+    # It waits until the system's clock is right: before that it can't be said where it is
+    waits: bool = False
 
 
 @dataclass(frozen=True)
@@ -754,21 +756,24 @@ def moved_by(changes: Sequence[tuple[Standing, Standing]]) -> list[Moved]:
         jumps = after is None or (before.step, before.finished) != (after.step, after.finished)
         words = says(was.answer), says(then.answer)
         if jumps or words[0] != words[1]:
-            where = after.step if after is not None and not after.finished else "over"
+            where = "nowhere" if after is None else "over" if after.finished else after.step
             found.append(Moved(was.device_name, *words, jumps, f"{was.device_id}.{was.option}.{where}"))
     return found
 
 
-def run_of(site: Site, run: DeviceInfo) -> Run | None:
+def run_of(site: Site, run: DeviceInfo, waits: bool = False) -> Run | None:
     """Where a run is, and what goes by it, each with its method's line along the run's program. None for one
-    that has no program."""
+    that has no program.
+
+    :param waits: it waits until the system's clock is right
+    """
     every, found = site.methods.every(), []
     infos = {info.id: info for info in site.methods.all()}
     info = infos.get((run.options.get(RUN_PROGRAM) or {}).get("method", ""))
     if info is None:
         return None
     program, now = every.get(info.id), datetime.now(system_zone())
-    stand, picture = site.places.of_run(run.id), Drawing()
+    stand, picture = None if waits else site.places.of_run(run.id), Drawing()
     if isinstance(program, calculation.Program) and not info.fault:
         places = [(stand.along, "now")] if stand is not None and stand.along is not None else []
         shown = Shown.of_method(site.registry.units, info)
@@ -783,11 +788,12 @@ def run_of(site: Site, run: DeviceInfo) -> Run | None:
         except NotFound:
             continue
         user = _device_user(device, device, one.option, site.registry.find(device.kind, device.module))
-        user = dataclasses.replace(user, **_standing(one, isinstance(method, calculation.Program)))
+        if not waits:
+            user = dataclasses.replace(user, **_standing(one, isinstance(method, calculation.Program)))
         name = infos[one.method_id].name if one.method_id in infos else ""
         found.append(Reader(user, name, f"{PATH}/{one.method_id}", drawn))
     stands = says(stand.answer) if stand is not None else ""
-    return Run(info.name, f"{PATH}/{info.id}", stands, picture, found)
+    return Run(info.name, f"{PATH}/{info.id}", stands, picture, found, waits)
 
 
 def _standing(one: Standing, steps: bool) -> dict[str, Any]:
@@ -1015,7 +1021,8 @@ def add_pages(app: FastAPI, site: Site) -> None:
         found = await run_in_threadpool(gather)
         found |= (
             _fixed(info, units)
-            | {"errors": errors or {}, "problem": "", "note": "", "take_rows": False, "settings_move": []}
+            | {"errors": errors or {}, "problem": "", "note": "", "settings_move": []}
+            | {"take_rows": False, "rows_taken": False}
             | more
         )
         return site.page(request, "method.html", login, status=status, **context(login, **found))
@@ -1106,7 +1113,7 @@ def add_pages(app: FastAPI, site: Site) -> None:
             return await method_page(request, login, info, None, 400, typed=typed, errors=errors, problem=problem)
         # Asked for where the points don't fit what's set: they go, and the settings are saved
         rows: list[Any] | None = [] if "take_rows" in form else None
-        moved = await run_in_threadpool(_moved_by_settings, info, settings) if rows is None else []
+        moved = await run_in_threadpool(_moved_by_settings, info, settings, rows)
         if seen_of(moved) != _text(form, "seen") and seen_of(moved):
             problem = f"Not saved yet. {MOVES}"
             return await method_page(
@@ -1119,6 +1126,8 @@ def add_pages(app: FastAPI, site: Site) -> None:
                 problem=problem,
                 settings_move=moved,
                 settings_seen=seen_of(moved),
+                take_rows=rows is not None,
+                rows_taken=rows is not None,
             )
         try:
             await run_in_threadpool(
@@ -1129,25 +1138,39 @@ def add_pages(app: FastAPI, site: Site) -> None:
             in_the_way = isinstance(error, InvalidMethod) and rows is None
             in_the_way = in_the_way and await run_in_threadpool(_rows_in_the_way, info, settings)
             problem = f"Not saved. {error}"
+            # Where that leaves what uses it is said beside the box
+            moved = await run_in_threadpool(_moved_by_settings, info, settings, []) if in_the_way else []
             if in_the_way:
                 rows_are = "steps" if info.type == PROGRAM else "points"
                 problem = (
                     f"{problem.rstrip('.')}. To save the settings without its {rows_are}, tick the box below them."
                 )
             return await method_page(
-                request, login, info, None, 400, typed=typed, problem=problem, take_rows=in_the_way
+                request,
+                login,
+                info,
+                None,
+                400,
+                typed=typed,
+                problem=problem,
+                take_rows=in_the_way,
+                settings_move=moved,
+                settings_seen=seen_of(moved),
             )
         await site.daemon.method_changed(info.id)
         return RedirectResponse(f"{PATH}/{info.id}?saved=1", 303)
 
-    def _moved_by_settings(info: MethodInfo, settings: Mapping[str, Any]) -> list[Moved]:
-        """What uses a program and would be elsewhere in it with these settings: finished, when it runs once."""
+    def _moved_by_settings(info: MethodInfo, settings: Mapping[str, Any], rows: list[Any] | None) -> list[Moved]:
+        """What uses a program and would be elsewhere in it with these settings: finished, when it runs once.
+
+        :param rows: the steps it's saved with, or None for those it has
+        """
         if info.type != PROGRAM:
             return []
         laid = [{"id": one.id, "how": one.how, "method": one.method, "finished": one.finished} for one in info.laid]
-        rows = [(row.id, row.options) for row in info.rows]
+        its = [(row.id, row.options) for row in info.rows] if rows is None else rows
         try:
-            made = build(info.type, info.id, info.name, {**info.settings, **settings, "laid": laid}, rows)
+            made = build(info.type, info.id, info.name, {**info.settings, **settings, "laid": laid}, its)
             calculation.check(made)
         except (InvalidMethod, calculation.MethodError):
             # Saving it says what's wrong

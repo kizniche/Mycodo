@@ -681,9 +681,11 @@ async def test_it_follows_methods_and_its_place_is_kept_by_mycodo(daemon, regist
     # It can go on with a program as a user would, and is told the steps that were passed by themselves
     says = says.replace("answer = self.method('plan')", "answer = self.program('plan').previous_step()")
     assert await do(daemon, device, says) == "value 50.0 1"
-    assert await do(daemon, device, "said = len(self.program('plan').passed)") == "0"
+    assert await do(daemon, device, "said = len(self.program('plan').look().passed)") == "0"
     ahead += 4000
-    passed = "said = [(one.number, one.round, one.left.tzinfo is not None) for one in self.program('plan').passed]"
+    passed = (
+        "said = [(one.number, one.round, one.left.tzinfo is not None) for one in self.program('plan').look().passed]"
+    )
     assert await do(daemon, device, passed) == "[(0, 0, True)]"
     assert await do(daemon, device, passed) == "[]"
     with pytest.raises(ModuleError, match="has no days"):

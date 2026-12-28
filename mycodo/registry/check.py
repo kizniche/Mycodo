@@ -218,15 +218,19 @@ def _check_lists(actions: Any) -> list[Problem]:
         return wrong
     ids = []
     for one in actions:
-        if not isinstance(one, Mapping) or set(one) != {"id", "label"}:
+        if not isinstance(one, Mapping) or not {"id", "label"} <= set(one) <= {"id", "label", "help", "undoes"}:
             return wrong
         if not isinstance(one["id"], str) or not METHOD_NAME.fullmatch(one["id"]):
             return [Problem("actions", "A list's id is lowercase letters, digits and _, and begins with a letter")]
         if not isinstance(one["label"], str) or not one["label"].strip():
             return [Problem("actions", "Each list has a label: what a user reads above it")]
+        if not isinstance(one.get("help", ""), str):
+            return [Problem("actions", "A list's help is a text")]
         ids.append(one["id"])
     if len(set(ids)) != len(ids):
         return [Problem("actions", "Two lists have the same id")]
+    if any("undoes" in one and (one["undoes"] not in ids or one["undoes"] == one["id"]) for one in actions):
+        return [Problem("actions", "undoes names another of the lists by its id")]
     return []
 
 

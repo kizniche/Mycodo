@@ -1244,6 +1244,16 @@ def test_a_drawing_has_the_steps_of_a_program_that_is_laid_over_it():
     assert jumps == [30, 40, 50]
 
 
+def test_a_step_that_a_program_is_over_in_is_drawn_with_what_it_follows():
+    ticks = Schedule(Cycle.EVERY, (Point(100.0), Point(0.0, after=10.0)), length=20.0, id="ticks")
+    steps = (Step("a", length=30, value=50.0), Step("b", length=300, does=Does.FOLLOW, schedule="ticks"))
+    for more in ({"repeat": Repeat.FOR, "lasts": 65.0}, {"repeat": Repeat.UNTIL, "until": after(START, 65)}):
+        program = Program(id="p", steps=steps, **more)
+        drawn = curve(program, START, after(START, 100), methods={"ticks": ticks}, record=begin(START))
+        jumps = [at for (at, one), (_, other) in itertools.pairwise(seconds(drawn)) if one != other]
+        assert jumps == [30, 40, 50, 60, 65]
+
+
 def test_what_lasts_too_long_or_is_too_far_away_is_refused():
     far = datetime.datetime(26, 1, 1, tzinfo=UTC)
     step = Step("a", length=60, value=1.0)

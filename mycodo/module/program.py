@@ -10,6 +10,7 @@ What can't be done raises ModuleError with the reason, for the user to read.
 """
 
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
 
@@ -18,6 +19,19 @@ from mycodo.methods import Answer, Passed
 # The Function that comes with Mycodo and runs a program that others read by, and its options for the program
 # and for the time of day a new day begins at
 RUN_MODULE, PROGRAM, DAY_BEGINS, WAIT_FOR_CLOCK = "run_program", "program", "day_begins", "wait_for_clock"
+
+
+@dataclass(frozen=True)
+class Look:
+    """Where a program stands, and what happened to it since that was asked last."""
+
+    answer: Answer
+    # The steps it passed by itself, the oldest first: each is given once. At most as many as the program has
+    # steps, the last ones, however long Mycodo was off.
+    passed: tuple[Passed, ...] = ()
+    # When another program was picked and goes on at the place of the one before: the step it was in, by its ID,
+    # and the step of the other program that goes on as that one
+    carried: Mapping[str, str] = field(default_factory=dict)
 
 
 class Run:
@@ -36,12 +50,16 @@ class Run:
         """What the program gives now, and where it stands: as ``self.method()``."""
         return self._answer("answer")
 
-    @property
-    def passed(self) -> tuple[Passed, ...]:
-        """The steps it passed by itself since this was asked last, the oldest first: each is given once. At
-        most as many as the program has steps, the last ones, however long Mycodo was off."""
-        found = (Passed.from_plain(one) for one in self._ask("passed", {}).get("passed", ()))
-        return tuple(one for one in found if one is not None)
+    def look(self) -> Look:
+        """Where it stands, with the steps it passed since this was asked last, both of the same moment. While
+        it can't be said where it stands (``answer.stands`` is None), the steps are kept for the next time."""
+        found = self._ask("look", {})
+        passed = (Passed.from_plain(one) for one in found.get("passed") or ())
+        return Look(
+            Answer.from_plain(found.get("answer") or {}),
+            tuple(one for one in passed if one is not None),
+            dict(found.get("carried") or {}),
+        )
 
     def freeze(self) -> Answer:
         """Let its time stand, until ``resume()``."""

@@ -193,6 +193,63 @@ def test_what_goes_by_a_run_waits_with_it_and_moves_with_a_change_to_its_program
     assert "Waiting for Grow run" in said(client.get(f"/methods/{grow.id}"))
 
 
+def test_a_change_that_moves_what_reads_another_program_by_a_run_is_asked_about(client, methods, devices, grow, begun):
+    run = begun(11)
+    side = methods.add("program", "Side", {"kind": "humidity"})
+    steps = [("Humid", 12, 80), ("Dry", 30, 50)]
+    methods.set_rows(side.id, [{"name": n, "length": d, "counted": "days", "value": v} for n, d, v in steps])
+    tent = reader(devices, side, run)
+    # The run goes on in its first step, on the first day. What goes by its time is at that day too
+    methods.set_rows(grow.id, [{"id": row.id} | row.options for row in methods.get(grow.id).rows])
+    asked = client.post(f"/methods/{grow.id}/rows", data=table(client, grow) | {"row.0.length": "5"})
+    text = " ".join(said(asked).split())
+    assert asked.status_code == 409 and "Grow run: Day 12 of 42" in text and "Side tent: Day 12 of 42, Humid" in text
+    # Now one whose run stays in its step, and only the reader is somewhere else
+    devices.update(run.id, enabled=False)
+    late = begun(20, "Late run")
+    devices.update(tent.id, options={"plan": {"method": side.id}, "plan_run": {"device": late.id}})
+    asked = client.post(f"/methods/{grow.id}/rows", data=table(client, grow) | {"row.0.length": "4"})
+    text = " ".join(said(asked).split())
+    assert asked.status_code == 409 and "Side tent: Day 21 of 42, Dry, day 9 of 30" in text
+    assert "→ Day 11 of 42, Humid, day 11 of 12" in text
+    seen = re.search(r'name="seen" value="([^"]*)"', asked.text)[1]
+    assert tent.id in seen and late.id not in seen
+
+
+def test_steps_that_are_taken_away_under_a_run_are_asked_about(client, methods, grow, begun):
+    begun(11)
+    change = settings(client, grow) | {"highest": "20"}
+    # The page that offers the box says what ticking it does, and whoever ticks it there has seen that
+    offered = client.post(f"/methods/{grow.id}", data=change)
+    text = " ".join(said(offered).split())
+    assert offered.status_code == 400 and 'name="take_rows"' in offered.text
+    assert "Seedling, day 12 of 14" in text and "→ It has no steps yet" in text
+    # Without having seen it nothing is saved
+    unseen = client.post(f"/methods/{grow.id}", data=change | {"take_rows": "1"})
+    assert unseen.status_code == 409 and len(methods.get(grow.id).rows) == 2
+    form = fields(unseen.text, f'action="/methods/{grow.id}" id="settings"')
+    assert form["take_rows"] == "1" and form["seen"]
+    form = fields(offered.text, f'action="/methods/{grow.id}" id="settings"') | {"take_rows": "1"}
+    assert client.post(f"/methods/{grow.id}", data=form).status_code == 303
+    assert methods.get(grow.id).rows == ()
+
+
+def test_a_run_that_waits_for_the_clock_says_that_in_place_of_where_it_is(client, devices, grow, begun, daemon):
+    run = begun(11)
+    reader(devices, grow, run)
+    daemon.states[run.id] = {"state": "running", "waiting": "the clock isn't right yet", "waits_for_clock": True}
+    for page in (client.get(f"/functions/{run.id}"), client.get(f"/functions/{run.id}/run")):
+        text = said(page)
+        assert "It waits until the system's clock is right" in text and "Waits with this run" in text
+        assert "Day 12 of" not in text and ">now</text>" not in page.text
+
+
+def test_a_runs_page_says_what_its_lists_do(client, begun):
+    page = said(client.get(f"/functions/{begun(1).id}"))
+    assert "Not when the run is put on another step or day" in page
+    assert "They end, and those that are due now run" in page and "is left out, which its log says" in page
+
+
 def test_only_a_run_has_the_part_and_it_needs_the_right_to_look(client, devices, day, begun, daemon):
     lamp = reader(devices, day, begun(1))
     assert 'id="run-place"' not in client.get(f"/functions/{lamp.id}").text

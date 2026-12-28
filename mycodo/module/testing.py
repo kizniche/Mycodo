@@ -351,6 +351,8 @@ class FakeContext:
         # What was done with a program, in order, and the steps it passed that weren't asked for yet
         self.program_asked: list[tuple[str, dict[str, Any]]] = []
         self.program_passed: list[Passed] = []
+        # The step of a program that was picked instead, by the ID of the one it goes on as
+        self.program_carried: dict[str, str] = {}
         # What the module recorded with store(), slept for, and passed to its Actions
         self.stored: list[tuple[dict[int, float], datetime | None]] = []
         self.slept: list[float] = []
@@ -384,12 +386,16 @@ class FakeContext:
 
     def program(self, option: Any) -> Run:
         """What ``method_values`` has for it, whatever is done with it: that's noted in ``program_asked``. The
-        steps in ``program_passed`` are given once."""
+        steps in ``program_passed`` are given once, when it's known where it stands."""
 
         def ask(do: str, given: Mapping[str, Any]) -> Mapping[str, Any]:
-            if do == "passed":
+            if do == "look":
+                answer = self.method(option)
+                if answer.stands is None:
+                    return {"answer": answer.plain()}
                 passed, self.program_passed = self.program_passed, []
-                return {"passed": [one.plain() for one in passed]}
+                carried, self.program_carried = self.program_carried, {}
+                return {"answer": answer.plain(), "passed": [one.plain() for one in passed], "carried": carried}
             if do != "answer":
                 self.program_asked.append((do, dict(given)))
             return {"answer": self.method(option).plain()}

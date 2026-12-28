@@ -23,6 +23,7 @@ from mycodo.daemon.calling import Calls, TookTooLong, seen
 from mycodo.daemon.context import SHOWN_MOST, DeviceContext
 from mycodo.daemon.functions import ActionOutputs
 from mycodo.daemon.runner import RUNNING, SETUP_TIMEOUT, STOP_TIMEOUT, Runner, Status, reason
+from mycodo.methods import MOST_POINTS
 from mycodo.module import ModuleError
 from mycodo.registry import LoadedModule
 from mycodo.registry.check import TIME_LIMIT_MAX
@@ -35,6 +36,9 @@ ACTION_TIMEOUT = 60.0
 TAKES_MORE = 10.0
 # Seconds an Action has to return in, once it's told that its run is over
 END_WAIT = 5.0
+# How many lists wait for the ones before them at most: every step of a program that passed while Mycodo was off
+# can be asked for at once. Past that, the oldest are left out.
+MOST_IN_LINE = 2 * MOST_POINTS + 100
 # A list that's started over more often than this in some seconds is started over once in a while only,
 # until it's fewer: two Functions whose Actions run each other would do nothing else
 OVER_OFTEN, OVER_SECONDS, OVER_SLOWED_TO = 5, 10.0, 2.0
@@ -275,6 +279,7 @@ class Lists:
         runner_of: Callable[[str], ActionRunner | None],
         why_not: Callable[[str], str],
         remark: Callable[[str], None],
+        undoes: Mapping[str, str] | None = None,
     ) -> None:
         """
         :param ids: the lists it has, "" where there's one
@@ -282,7 +287,9 @@ class Lists:
         :param runner_of: an Action's runner by its ID, or None when it can't run
         :param why_not: why it can't
         :param remark: says something of how the lists are run on the parent's page, until it's taken back
+        :param undoes: the lists that undo another, each with that one
         """
+        self._undoes = dict(undoes or {})
         self.name, self.ids, self.again = parent.name, ids, parent.actions_again
         self._log, self._runner_of, self._why_not, self._remark = log, runner_of, why_not, remark
         self._steps: dict[str, list[Step]] = {}
@@ -296,6 +303,8 @@ class Lists:
         # Runs that are to come one after the other, and what sees to them
         self._line: deque[tuple[str, dict[str, Any]]] = deque()
         self._in_line: asyncio.Task[None] | None = None
+        # The list of those that's at it, or was last
+        self._at: str | None = None
 
     def take_up(self, parent: DeviceInfo, actions: Sequence[DeviceInfo]) -> None:
         """Its Actions as they are now, in their order. A run that's under way goes on with them."""
@@ -350,22 +359,63 @@ class Lists:
         return True
 
     def run_in_order(self, runs: Iterable[tuple[str, Mapping[str, Any]]]) -> None:
-        """Start lists one after the other, on the loop: the next begins when the one before it is done. Raises
-        ModuleError for a list there isn't, and once nothing is run any more."""
+        """Start lists one after the other, on the loop: the next begins when the one before it is done.
+
+        When some from before still go on, these come after them, or with "start over" in their place. One
+        that waits and whose time is over by now isn't run, and neither is what undoes it: with Actions that
+        take longer than what they're for, it would fall further and further behind.
+
+        Raises ModuleError for a list there isn't, and once nothing is run any more.
+        """
         wanted = [(which, dict(values) | {"time": datetime.now(UTC)}) for which, values in runs]
         for which, _ in wanted:
             self.check(which)
         if self.closed:
             raise ModuleError(self.closed)
-        self._line += wanted
-        if self._line and (self._in_line is None or self._in_line.done()):
-            self._in_line = asyncio.create_task(self._go_through(), name="actions-in-order")
-            self._in_line.add_done_callback(self._looked_at)
+        if not wanted:
+            return
+        at = self._at if self._in_line is not None and not self._in_line.done() else None
+        if at is None:
+            self._line += wanted
+            self._go_in_order()
+        elif self.again == START_OVER and not self._too_often(at):
+            assert self._in_line is not None
+            self._in_line.cancel()
+            self._line.clear()
+            self._line += wanted
+            self._go_in_order(ending=at)
+        else:
+            self._line += self._without_what_is_over(wanted)
 
-    async def _go_through(self) -> None:
+    def _go_in_order(self, ending: str | None = None) -> None:
+        self._in_line = asyncio.create_task(self._go_through(ending), name="actions-in-order")
+        self._in_line.add_done_callback(self._looked_at)
+
+    def _without_what_is_over(self, wanted: list[tuple[str, dict[str, Any]]]) -> list[tuple[str, dict[str, Any]]]:
+        """Those that are to wait too, once what waits last and what's over with them is left out: a step's
+        Actions that never had their turn, when the next step begins."""
+        out = []
+        if self._line and self._line[-1][0] in self._undoes.values():
+            out = [self._line.pop()]
+            if self._undoes.get(wanted[0][0]) == out[0][0]:
+                out, wanted = [*out, wanted[0]], wanted[1:]
+        while len(self._line) > MOST_IN_LINE:
+            out.append(self._line.popleft())
+        if out:
+            said = ", ".join(str(values.get("message") or which or "its Actions") for which, values in out)
+            self._log.warning("Left out, as its time was over while the Actions before it still ran: %s", said)
+        return wanted
+
+    async def _go_through(self, ending: str | None = None) -> None:
+        """
+        :param ending: a list whose run is ended first
+        """
+        if ending is not None:
+            await self._end_run_of(ending, self._of[ending].task)
+            self._log.info("Its Actions that still ran are ended, for those that are due now")
         while self._line and not self.closed:
             which, values = self._line[0]
-            one = self._of[which]
+            one, self._at = self._of[which], which
             if one.running and self.again != START_OVER:
                 # From before. Not said as left out: it comes after it
                 assert one.task is not None
@@ -472,6 +522,12 @@ class Lists:
         return True
 
     async def _start_over(self, which: str, running: "asyncio.Task[None] | None", values: Mapping[str, Any]) -> None:
+        await self._end_run_of(which, running)
+        self._log.info("Its Actions are started over")
+        await self._go(which, values)
+
+    async def _end_run_of(self, which: str, running: "asyncio.Task[None] | None") -> None:
+        """End a list's run, and wait until each of its Actions has returned."""
         one = self._of[which]
         # This list's, and no other's: the run, and the Actions it didn't wait for
         tasks = {task for task in (running, *one.beside) if task is not None and not task.done()}
@@ -486,8 +542,6 @@ class Lists:
             if isinstance(error, Exception):
                 # The list is started over all the same
                 self._log.error("An Action's run couldn't be ended: %s", reason(error), exc_info=error)
-        self._log.info("Its Actions are started over")
-        await self._go(which, values)
 
     def _too_often(self, which: str) -> bool:
         """Whether a list isn't started over this time: it was, very often, a moment ago."""

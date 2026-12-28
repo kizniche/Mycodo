@@ -5,12 +5,13 @@ Mycodo keeps where it is (``self.program()``), also over a restart. This shows t
 Actions as steps begin and end, and has the commands that change it.
 """
 
-from collections.abc import Mapping, Sequence
-from datetime import date
+from collections.abc import Mapping
+from datetime import UTC, date, datetime
 from typing import Any
 
 from mycodo.methods.words import says
 from mycodo.module import Function, FunctionModule, Is, MethodAnswer, ModuleError, Passed
+from mycodo.module.program import Look
 
 MODULE: FunctionModule = {
     "kind": "function",
@@ -24,7 +25,13 @@ MODULE: FunctionModule = {
     "clock": "wait_for_clock",
     "actions": [
         {"id": "begins", "label": "When a step begins"},
-        {"id": "ends", "label": "When a step ends"},
+        {
+            "id": "ends",
+            "label": "When a step ends",
+            "undoes": "begins",
+            "help": 'By itself or with "Next step". Not when the run is put on another step or day, moved or started '
+            "over: what a step switched on stays on then, unless the Actions of the step it's put on see to it.",
+        },
         {"id": "finished", "label": "When it's finished"},
     ],
     "measurements": [
@@ -148,13 +155,13 @@ AT, OVER = "at", "over"
 
 class RunProgram(Function):
     def run(self) -> None:
-        run = self.program(self.options.program)
-        # First: what passed since then is told only from the first time that it's asked
-        passed = run.passed
-        answer = run.answer
-        if answer.what is Is.NO_VALUE:
-            raise ModuleError(answer.why)
-        self._follow(passed, answer)
+        look = self.program(self.options.program).look()
+        gives_nothing = look.answer.what is Is.NO_VALUE
+        if gives_nothing and look.answer.stands is None:
+            raise ModuleError(look.answer.why)
+        self._follow(look)
+        # It's known where it is, though not what it gives: a step that follows a schedule without points
+        self.problem(look.answer.why if gives_nothing else "")
 
     # Its commands
 
@@ -190,31 +197,34 @@ class RunProgram(Function):
         """
         run = self.program(self.options.program)
         # What passed before that is seen to first
-        self._follow(run.passed, run.answer)
-        answer = change(run)
-        self._follow(run.passed, answer, again)
-        return ". ".join(part for part in (says(answer), run.said) if part)
+        self._follow(run.look())
+        change(run)
+        said, look = run.said, run.look()
+        self._follow(look, again, by_a_command=True)
+        return ". ".join(part for part in (says(look.answer), said) if part)
 
     # What it does as it goes
 
-    def _follow(self, passed: Sequence[Passed], answer: MethodAnswer, again: bool = False) -> None:
-        lists = self._lists(passed, answer, again)
-        self.show(says(answer))
-        self._record(answer)
+    def _follow(self, look: Look, again: bool = False, by_a_command: bool = False) -> None:
+        lists = self._lists(look, again, by_a_command)
+        self.show(says(look.answer))
+        self._record(look.answer)
         if lists:
             self.run_actions_in_order(*lists)
 
-    def _lists(
-        self, passed: Sequence[Passed], answer: MethodAnswer, again: bool
-    ) -> list[tuple[str, Mapping[str, Any]]]:
+    def _lists(self, look: Look, again: bool, by_a_command: bool) -> list[tuple[str, Mapping[str, Any]]]:
         """The lists of Actions that are due, in order, and note that they were seen to: each is run once, also
         when Mycodo stops before they're done."""
-        stands, was = answer.stands, self.run_state.get(AT)
+        answer, stands, was = look.answer, look.answer.stands, self.run_state.get(AT)
         if stands is None:
-            if was is not None:
+            if was is not None and answer.what is Is.NOT_STARTED:
                 # It begins again on a date
                 del self.run_state[AT]
             return []
+        if isinstance(was, list) and was[0] in look.carried:
+            # Another program was picked, and goes on in the step of its number: that one has begun
+            was = self.run_state[AT] = [look.carried[was[0]], was[1]]
+        passed = look.passed if by_a_command else self._with_the_last(look, was)
         now: Any = OVER if stands.finished else [stands.step, stands.round]
         # One that never began here is late too: it was activated after the date it starts on
         late, wanted = len(passed) > (0 if was is None else 1), self.options.after_time_off
@@ -231,6 +241,22 @@ class RunProgram(Function):
                 lists.append((about, self._values(answer, about)))
             self.run_state[AT] = now
         return lists
+
+    @staticmethod
+    def _with_the_last(look: Look, was: Any) -> tuple[Passed, ...]:
+        """The steps it passed, with the one it was in when its time was up: a program that runs for so long or
+        until a date is over in the middle of a step, which ends then too."""
+        stands, over = look.answer.stands, look.answer.finishes
+        if stands is None or not stands.finished or was == OVER:
+            return look.passed
+        if look.passed and over is not None and look.passed[-1].left >= over:
+            # It was over as that step ended
+            return look.passed
+        if not look.passed and isinstance(was, list) and was[0] != stands.step:
+            # The step it was in was taken out, and there's none in its place
+            return look.passed
+        left = over or datetime.now(UTC)
+        return (*look.passed, Passed(stands.step, stands.number - 1, stands.round - 1, None, left, stands.name))
 
     def _values(self, answer: MethodAnswer, about: str, passed: Passed | None = None) -> dict[str, Any]:
         """What the Actions are given."""

@@ -33,7 +33,7 @@ from mycodo.module.program import PROGRAM
 from mycodo.registry.options import Chosen
 from mycodo.services import MethodService, ServiceError
 from mycodo.services.devices import METHOD_KEY
-from mycodo.services.places import day, gone_on, moment, new_day, record_of
+from mycodo.services.places import GoneOn, day, gone_on, moment, new_day, passed_too, record_of
 from mycodo.zone import system_zone
 
 if TYPE_CHECKING:
@@ -271,9 +271,9 @@ class Methods:
             before = self.runs.get(run_id)
             old = before.picked if before is not None else None
             if row is not None and kept is not None and picked is not None and old is not None:
-                record = _gone_on(old, picked, kept, self.now(jumped))
-                if record is not None:
-                    row.value = kept = {**kept, "method": picked.id, "record": record.plain()}
+                gone = _gone_on(old, picked, kept, self.now(jumped))
+                if gone is not None:
+                    row.value = kept = gone.kept(kept, picked.id, _steps(picked.method))
         return RunAsKept(name, picked, kept, jumped, waits)
 
     def run_now(self, run: RunAsKept) -> tuple[Place | None, datetime]:
@@ -293,7 +293,11 @@ class Methods:
             self.runs[run_id] = dataclasses.replace(run, kept=kept)
 
 
-def _gone_on(old: Picked, new: Picked, kept: Mapping[str, Any], now: datetime) -> Record | None:
+def _steps(method: Method | None) -> int:
+    return len(method.steps) if isinstance(method, Program) else 0
+
+
+def _gone_on(old: Picked, new: Picked, kept: Mapping[str, Any], now: datetime) -> GoneOn | None:
     return gone_on(old.method, old.chosen, new.method, new.chosen, kept, now, STEPS_AT_ONCE)
 
 
@@ -407,13 +411,13 @@ class DeviceMethods:
         time it had in it. Returns what's kept now."""
         kept = self._kept(option) or {}
         try:
-            record = _gone_on(old, new, kept, now)
+            gone = _gone_on(old, new, kept, now)
         except MethodError as error:
             # Refused as it was saved, unless the programs were changed since
             self._log.warning("The program that's picked begins from its start: %s", error)
             return kept
-        if record is not None:
-            kept = {**kept, "method": new.id, "record": record.plain()}
+        if gone is not None:
+            kept = gone.kept(kept, new.id, _steps(new.method))
             self._keep(option, kept)
         return kept
 
@@ -578,12 +582,7 @@ class DeviceMethods:
 
     def _put(self, option: str, program: Program, kept: dict[str, Any], found: Place) -> None:
         """Write a place down, with the steps it passed for a module that wants to know them."""
-        kept = {**kept, "record": found.record.plain()}
-        if found.passed and option in self._tells:
-            passed = [*(kept.get("passed") or ()), *(one.plain() for one in found.passed)]
-            # After a long time off, those of the last round
-            kept["passed"] = passed[-len(program.steps) :]
-        self._keep(option, kept)
+        self._keep(option, passed_too(kept, found.passed, len(program.steps)) | {"record": found.record.plain()})
 
     def program(self, option: Any, do: str, given: Mapping[str, Any]) -> dict[str, Any]:
         """What a module asks of a program at its own place, or does with it (see ``mycodo.module.program``).
@@ -606,8 +605,8 @@ class DeviceMethods:
             kept, now = self._kept(path), self._now()
             if method is None or kept is None:
                 raise ModuleError(one.fault or "It hasn't started")
-            if do == "passed":
-                return {"passed": self._passed(path, method, one, kept, now)}
+            if do == "look":
+                return self._look(path, kept)
             if do == "start_over":
                 self._begin(path, one, now, day(given.get("on")))
             else:
@@ -616,19 +615,21 @@ class DeviceMethods:
         self._tell()
         return {"answer": answer, "said": said}
 
-    def _passed(
-        self, option: str, program: Program, one: Picked, kept: dict[str, Any], now: datetime
-    ) -> list[dict[str, Any]]:
-        """The steps passed since this was asked last. From the first time on they're kept until it's asked."""
+    def _look(self, option: str, kept: dict[str, Any]) -> dict[str, Any]:
+        """Where a program stands, with the steps passed since this was asked last. From the first time on
+        they're kept until it's asked and known where it stands."""
         if option not in self._tells:
             self._tells.add(option)
-            self._keep(option, kept := {**kept, "tells": True})
-        self._walk(option, program, one, kept, now)
+            self._keep(option, {**kept, "tells": True})
+        answer = self._asked(option)
+        found: dict[str, Any] = {"answer": answer.plain()}
+        if answer.stands is None:
+            return found
         kept = dict(self._kept(option) or {})
-        passed = kept.pop("passed", None)
-        if passed:
+        told = {name: kept.pop(name) for name in ("passed", "carried") if name in kept}
+        if told:
             self._keep(option, kept)
-        return list(passed or ())
+        return found | told
 
     def _change(
         self,

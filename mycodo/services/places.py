@@ -4,7 +4,7 @@ The daemon writes a place down whenever it moves on (``mycodo.daemon.methods``),
 can say where a run is, also while it isn't running. Nothing here writes.
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from datetime import time as time_of_day
@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from mycodo import methods as calc
 from mycodo.db import Database, Device, DeviceState, Reference
-from mycodo.methods import Answer, Is, Method, MethodError, Place, Program, Record
+from mycodo.methods import Answer, Is, Method, MethodError, Passed, Place, Program, Record
 from mycodo.methods.program import MOST_WALKED, round_length
 from mycodo.module.program import PROGRAM, RUN_MODULE
 from mycodo.registry import Registry
@@ -59,6 +59,38 @@ def record_of(kept: Mapping[str, Any], now: datetime) -> Record:
     return calc.begin(moment(kept.get("start")) or now, now=not kept.get("starts"), clock_right=right)
 
 
+@dataclass(frozen=True, slots=True)
+class GoneOn:
+    """A place after its program was changed, or another picked."""
+
+    record: Record
+    # The steps it passed since its record was written, by the program it had, and those that were over at the
+    # change
+    passed: tuple[Passed, ...] = ()
+    # The step it was in and the one of another program that goes on as that, by their IDs
+    carried: tuple[str, str] | None = None
+
+    def kept(self, kept: Mapping[str, Any], method_id: str, steps: int) -> dict[str, Any]:
+        """What's to be kept of it now, from what was.
+
+        :param steps: how many steps the program has
+        """
+        now = passed_too(kept, self.passed, steps) | {"method": method_id, "record": self.record.plain()}
+        if self.carried is not None and kept.get("tells"):
+            was, goes_on = self.carried
+            before = {one: goes_on if other == was else other for one, other in (kept.get("carried") or {}).items()}
+            now["carried"] = before | {was: goes_on}
+        return now
+
+
+def passed_too(kept: Mapping[str, Any], passed: Sequence[Passed], steps: int) -> dict[str, Any]:
+    """What's kept of a place, with steps it passed besides, for a module that wants to know them."""
+    if not passed or not kept.get("tells"):
+        return dict(kept)
+    # After a long time off, those of the last round
+    return {**kept, "passed": [*(kept.get("passed") or ()), *(one.plain() for one in passed)][-steps:]}
+
+
 def gone_on(
     was: Method | None,
     was_chosen: Chosen,
@@ -67,8 +99,8 @@ def gone_on(
     kept: Mapping[str, Any],
     now: datetime,
     most: int = MOST_WALKED,
-) -> Record | None:
-    """The record of a place whose program was changed, or for which another was picked, or whose days begin at
+) -> GoneOn | None:
+    """The place of something whose program was changed, or for which another was picked, or whose days begin at
     another time: what it had until now by the one before is written down first, or a step that was made
     shorter would have been over before the change. None when nothing of that was changed. Raises MethodError
     when another program can't go on there."""
@@ -78,10 +110,14 @@ def gone_on(
         return None
     record, begins = record_of(kept, now), new_day(was_chosen, kept)
     if was_chosen.method != chosen.method:
-        return calc.carried(was, record, to, now, begins)
+        found = calc.place(was, record, now, begins)
+        record = calc.carried(was, record, to, now, begins)
+        changed = found.record.step and record.step != found.record.step
+        return GoneOn(record, found.passed, (found.record.step, record.step) if changed else None)
     found = calc.place(was, record, now, begins, most=most)
     record = found.record if found.behind else calc.settled(was, found.record, now, begins)
-    return calc.place(to, record, now, new_day(chosen, kept), most=most).record
+    after = calc.place(to, record, now, new_day(chosen, kept), most=most)
+    return GoneOn(after.record, (*found.passed, *after.passed))
 
 
 # Where each stands
@@ -135,21 +171,33 @@ class Places:
             return [self._stands(session, one, now) for one in self._that_pick(session, method_id)]
 
     def after(self, method_id: str, changed: Method, held: Mapping[str, Method]) -> list[tuple[Standing, Standing]]:
-        """Where each of those stands now, and where it would once the program is changed to that.
+        """Where each of those stands now, and where it would once the program is changed to that. Also what
+        reads another program by a run of this one: it goes by the run's time, which is another one then.
 
         :param changed: the program as it would be, and in ``held`` every method it would hold
         """
         now, found = self._now(), []
         with self._database.read() as session:
-            for one in self._that_pick(session, method_id):
+            picking = self._that_pick(session, method_id)
+            for one in picking:
                 then = replace(one, method=changed, held=held)
-                if not one.chosen.by and one.kept is not None:
-                    record = gone_on(one.method, one.chosen, changed, one.chosen, one.kept, now)
-                    if record is not None:
-                        then = replace(then, kept={**one.kept, "record": record.plain()})
+                if not one.chosen.by:
+                    then = replace(then, kept=self._kept_after(one, changed, now))
                 by = changed if one.chosen.by else None
                 found.append((self._stands(session, one, now), self._stands(session, then, now, by)))
+            for run in picking:
+                if run.device.module != RUN_MODULE:
+                    continue
+                for one in self._that_read_by(session, run.device.id):
+                    if one.chosen.method != method_id and isinstance(one.method, Program):
+                        found.append((self._stands(session, one, now), self._stands(session, one, now, changed)))
         return found
+
+    @staticmethod
+    def _kept_after(one: _One, changed: Method, now: datetime) -> Mapping[str, Any] | None:
+        """What would be kept of a place once its program is changed to that."""
+        gone = gone_on(one.method, one.chosen, changed, one.chosen, one.kept, now) if one.kept is not None else None
+        return one.kept if gone is None else {**(one.kept or {}), "record": gone.record.plain()}
 
     def of_run(self, run_id: str) -> Standing | None:
         """Where a run stands. None for one that isn't active, or isn't one."""
@@ -161,14 +209,9 @@ class Places:
     def readers(self, run_id: str) -> list[Standing]:
         """Where each active device stands that reads a method by this run. One that reads a schedule by it
         stands nowhere: that has no steps."""
-        now, found = self._now(), []
+        now = self._now()
         with self._database.read() as session:
-            for device in self._owners(session, Reference.to_device_id == run_id):
-                for option, chosen in self._chosen(device).items():
-                    one = self._one(session, device, option, chosen) if chosen.by == run_id else None
-                    if one is not None:
-                        found.append(self._stands(session, one, now))
-        return found
+            return [self._stands(session, one, now) for one in self._that_read_by(session, run_id)]
 
     # How
 
@@ -202,6 +245,15 @@ class Places:
                     found.append(one)
         return found
 
+    def _that_read_by(self, session: Session, run_id: str) -> list[_One]:
+        found = []
+        for device in self._owners(session, Reference.to_device_id == run_id):
+            for option, chosen in self._chosen(device).items():
+                one = self._one(session, device, option, chosen) if chosen.by == run_id else None
+                if one is not None:
+                    found.append(one)
+        return found
+
     def _run(self, session: Session, run_id: str) -> _One | None:
         device = session.get(Device, run_id)
         if device is None or not device.enabled or device.module != RUN_MODULE:
@@ -217,16 +269,14 @@ class Places:
 
     def _stands(self, session: Session, one: _One, now: datetime, changed: Method | None = None) -> Standing:
         """
-        :param changed: the program a run would have, when it's that which is changed and read by the same run
+        :param changed: the program its run would have
         """
         by, name, apart, place = one.chosen.by, "", False, None
         if by:
             row, run = session.get(Device, by), self._run(session, by)
             name = row.name if row is not None else ""
             if run is not None and changed is not None and run.chosen.method == changed.id and run.kept is not None:
-                record = gone_on(run.method, run.chosen, changed, run.chosen, run.kept, now)
-                kept = run.kept if record is None else {**run.kept, "record": record.plain()}
-                run = replace(run, method=changed, kept=kept)
+                run = replace(run, method=changed, kept=self._kept_after(run, changed, now))
             place = self._place(run, now) if run is not None else None
             if place is None or place.what is Is.NOT_STARTED:
                 answer = Answer(Is.NOT_STARTED, why=f"Waiting for {name}")

@@ -56,6 +56,7 @@ from mycodo.services.devices import (
     action_lists,
     channel_label,
     commands_of,
+    lists_undone,
 )
 from mycodo.units import UnitError, Units
 from mycodo.web import forms
@@ -241,6 +242,8 @@ class ActionList:
     actions: list[ActionView]
     # False for a list the module had once and hasn't any more: what's in it never runs
     there: bool = True
+    # What its module says of it
+    help: str = ""
 
 
 @dataclass
@@ -884,6 +887,9 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
         lists = lists_of(parent)
         if not lists:
             return []
+        module = registry.find(parent.kind, parent.module)
+        declared = module.declaration.get("actions") if module is not None else None
+        helps = {one["id"]: str(one.get("help", "")) for one in declared} if isinstance(declared, list) else {}
         its = await run_in_threadpool(devices.all, None, parent.id)
         states = await daemon.devices() if parent.enabled and any(one.enabled for one in its) else {}
         known = {which for which, _ in lists}
@@ -918,7 +924,7 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
                         down,
                     )
                 )
-            found.append(ActionList(which, label, views, which in known))
+            found.append(ActionList(which, label, views, which in known, helps.get(which, "")))
         return found
 
     def command_views(device: DeviceInfo, module: LoadedModule | None, picks: forms.Picks) -> list[CommandView]:
@@ -1022,12 +1028,15 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
 
     # A device's own page
 
-    def run_place(device: DeviceInfo) -> Any:
-        """Where a run is in its program, and what goes by it. None for any other device."""
+    def run_place(device: DeviceInfo, waits: bool) -> Any:
+        """Where a run is in its program, and what goes by it. None for any other device.
+
+        :param waits: it waits until the system's clock is right
+        """
         # Imported here: the methods' pages use this module's parts
         from mycodo.web.methods import run_of
 
-        return run_of(site, device) if device.module == RUN_MODULE else None
+        return run_of(site, device, waits) if device.module == RUN_MODULE else None
 
     async def device_page(
         request: Request,
@@ -1073,7 +1082,7 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
             for one in device.measurements
         }
         used = await run_in_threadpool(devices.used_by_lines, device.id)
-        run = await run_in_threadpool(run_place, device)
+        run = await run_in_threadpool(run_place, device, found.waits_for_clock)
         return site.page(
             request,
             "device.html",
@@ -1104,6 +1113,7 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
                 commands=command_views(device, module, picks),
                 uses=await run_in_threadpool(devices.uses_lines, device.id) if kind.key in WITH_ACTIONS else [],
                 list_choices=lists_of(device) if kind.key in WITH_ACTIONS else [],
+                in_order=bool(lists_undone(module)),
                 lists=lists,
                 actions_inactive=sum(not view.action.enabled for view in every),
                 actions_count=len(every),
@@ -1655,7 +1665,9 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
     async def run_part(request: Request, device_id: str) -> Response:
         login = await run_in_threadpool(site.logged_in, request, Permission.VIEW_SETTINGS)
         device = await run_in_threadpool(find_for_part, device_id)
-        run = await run_in_threadpool(run_place, device) if device is not None else None
+        if device is None:
+            return gone(request, login)
+        run = await run_in_threadpool(run_place, device, (await row(device)).waits_for_clock)
         if run is None:
             return gone(request, login)
         return site.page(request, "partials/run_place.html", login, **context(login, run=run))

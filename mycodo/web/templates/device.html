@@ -131,10 +131,11 @@
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <label for="actions-again">{{ _("Asked for again while they still run") }}</label>
     <select id="actions-again" name="again">
-      <option value="skip"{% if not start_over %} selected{% endif %}>{{ _("Skip it: they finish first") }}</option>
-      <option value="start_over"{% if start_over %} selected{% endif %}>{{ _("Start over from the first") }}</option>
+      <option value="skip"{% if not start_over %} selected{% endif %}>{{ _("They finish first") if in_order else _("Skip it: they finish first") }}</option>
+      <option value="start_over"{% if start_over %} selected{% endif %}>{{ _("They end, and those that are due now run") if in_order else _("Start over from the first") }}</option>
     </select>
     <button type="submit" class="primary">{{ _("Save") }}</button>
+    {% if in_order %}<span class="muted small">{{ _("When they finish first, a step that's over before its Actions had their turn is left out, which its log says.") }}</span>{% endif %}
   </form>
   {% endif %}
   {% endif %}

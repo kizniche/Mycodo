@@ -2101,6 +2101,12 @@ def action_lists(kind: str, module: LoadedModule | None) -> tuple[str, ...]:
     return ("",) if declared else ()
 
 
+def lists_undone(module: LoadedModule | None) -> dict[str, str]:
+    """Of a Function's lists of Actions those that undo another, each with that one, by their IDs."""
+    declared = module.declaration.get("actions", False) if module is not None else False
+    return {one["id"]: one["undoes"] for one in declared if "undoes" in one} if isinstance(declared, list) else {}
+
+
 def _default_period(module: LoadedModule) -> float | None:
     """Seconds between runs of a new device: the module's, or a usual one for modules that run periodically."""
     declared = module.declaration.get("period")

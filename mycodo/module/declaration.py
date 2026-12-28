@@ -163,11 +163,17 @@ class OutputModule(_Module, total=False):
     measurements: list[Measurement]
 
 
-class ActionList(TypedDict):
+class ActionList(TypedDict, total=False):
     """One of a Function's lists of Actions."""
 
-    id: str
-    label: str
+    id: Required[str]
+    label: Required[str]
+    # What a user should know about it, read under its label
+    help: str
+    # For lists that run_actions_in_order() runs: the id of the list this one follows, for the same thing. "When a
+    # step ends" undoes "When a step begins". When the time of both is over before the first had its turn,
+    # neither is run.
+    undoes: str
 
 
 class FunctionModule(_Module, total=False):

@@ -4,6 +4,7 @@
 
 import asyncio
 import contextlib
+import threading
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -33,10 +34,16 @@ MODULE = {"kind": "action", "id": "notes", "name": "Notes", "applies_to": ["func
 class Notes(Action):
     ran = []
     takes = 0.0
+    hold = None
 
     def run(self, values):
         Notes.ran.append((values["message"], "starts"))
         time.sleep(Notes.takes)
+        while Notes.hold is not None and not Notes.hold.is_set():
+            self.sleep(0.01)
+            if self.stopping:
+                Notes.ran.append((values["message"], "stopped"))
+                return "Stopped"
         Notes.ran.append((values["message"], "done"))
         return "Noted"
 """
@@ -236,11 +243,79 @@ async def test_another_program_goes_on_at_its_place(daemon, devices, database, n
     devices.update(device.id, options={"program": {"method": other.id}})
     await daemon.reload(device.id)
     await shows(daemon, device, "Day 7 of 15, Leaf, day 2 of 5")
-    # It's another step, which begins
-    await noted(notes, "Step 2, Leaf, begins")
-    # Also one that's picked while Mycodo is off
-    await daemon.stop()
-    devices.update(device.id, options={"program": {"method": grow.id}})
+    # It goes on as the step that has begun: a dose isn't given twice. It ends as that one.
+    await on(daemon, device, clock, days=4)
+    await noted(notes, "Step 2, Leaf, ends", "Step 3, Bud, begins")
+
+
+@pytest.mark.parametrize(
+    "how", [{"repeat": "for", "lasts": 4 * 86400}, {"repeat": "until", "until": "2026-03-05T00:00:00+00:00"}]
+)
+async def test_the_step_its_over_in_ends(daemon, devices, notes, clock, service, how):
+    """A pump that's switched on as a step begins, and off as it ends."""
+    method = program(service, "Grow", [("Germinate", 2, 24), ("Vegetative", 3, 22)], **how)
+    device = run(devices, method)
+    await daemon.start()
+    await noted(notes, "Step 1, Germinate, begins")
+    await on(daemon, device, clock, days=2, seconds=1)
+    await noted(notes, "Step 1, Germinate, ends", "Step 2, Vegetative, begins")
+    await on(daemon, device, clock, days=2)
+    await shows(daemon, device, "Finished 2026-03-0")
+    await noted(notes, "Step 2, Vegetative, ends", "It's finished")
+
+
+async def test_a_step_its_moved_out_of_doesnt_end(daemon, devices, notes, clock, grow):
+    device = run(devices, grow)
+    await daemon.start()
+    await noted(notes, "Step 1, Germinate, begins")
+    await daemon.command(device.id, "move", {"by": 30, "unit": "days"})
+    await noted(notes, "It's finished")
+    assert await daemon.run_actions(device.id, "ends")
+    await noted(notes, "Run now")
+
+
+async def test_a_step_that_a_change_makes_shorter_ends(daemon, devices, notes, clock, grow, service):
+    device = run(devices, grow)
+    await daemon.start()
+    await noted(notes, "Step 1, Germinate, begins")
+    await on(daemon, device, clock, days=3)
+    await noted(notes, "Step 1, Germinate, ends", "Step 2, Vegetative, begins")
+    rows = [{"id": row.id} | row.options for row in service.get(grow.id).rows]
+    rows[1]["length"] = 1
+    service.set_rows(grow.id, rows)
+    await daemon.method_changed(grow.id)
+    await shows(daemon, device, "Flower, day 1 of 4")
+    await noted(notes, "Step 2, Vegetative, ends", "Step 3, Flower, begins")
+
+
+async def test_actions_that_take_longer_than_the_steps(daemon, devices, notes, clock, grow, caplog):
+    """What comes while they run waits. A step that's over before its turn is left out, begin and end, so it
+    doesn't fall further and further behind."""
+    hold = notes.hold = threading.Event()
+    device = run(devices, grow)
+    await daemon.start()
+    await eventually(lambda: notes.ran == [("Step 1, Germinate, begins", "starts")])
+    await daemon.command(device.id, "next_step", {})
+    await daemon.command(device.id, "next_step", {})
+    hold.set()
+    await noted(notes, "Step 1, Germinate, begins", "Step 1, Germinate, ends", "Step 3, Flower, begins")
+    assert "still ran: Step 2, Vegetative, begins, Step 2, Vegetative, ends" in caplog.text
+
+
+async def test_or_what_is_due_ends_those_that_still_run(daemon, devices, notes, clock, grow):
+    hold = notes.hold = threading.Event()
+    device = run(devices, grow)
+    devices.update(device.id, actions_again="start_over")
+    await daemon.start()
+    await eventually(lambda: notes.ran == [("Step 1, Germinate, begins", "starts")])
+    await daemon.command(device.id, "next_step", {})
+    # It's told to stop, and they don't wait for its time
+    await eventually(lambda: ("Step 1, Germinate, ends", "starts") in notes.ran)
+    assert notes.ran[1] == ("Step 1, Germinate, begins", "stopped")
+    await daemon.command(device.id, "at_day", {"day": 7})
+    await eventually(lambda: ("Step 3, Flower, begins", "starts") in notes.ran)
+    assert not [one for one in notes.ran if "Vegetative" in one[0]]
+    hold.set()
 
 
 async def test_another_program_picked_while_mycodo_was_off(
