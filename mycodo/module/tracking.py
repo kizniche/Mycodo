@@ -35,13 +35,22 @@ if TYPE_CHECKING:
 NUMBER, METHOD, MEASUREMENT = "number", "method", "measurement"
 # Seconds a measurement that's followed can be old, until a user sets something else
 MAX_AGE = 120
+# How the ID of the option ends that says whether to wait until the clock is right
+WAIT_FOR_CLOCK = "_wait_for_clock"
 
 Convert = Callable[[float], float]
 
 
-def options(name: str, *, of: str, label: str = "Setpoint", section: str = "") -> list[dict[str, Any]]:
+def options(
+    name: str, *, of: str, label: str = "Setpoint", section: str = "", wait_for_clock: bool = True
+) -> list[dict[str, Any]]:
     """The options for a value that can be a number, a method or a measurement. All of them are taken up while
     the Function runs.
+
+    With ``wait_for_clock`` there's one among them that says whether to wait until the system's clock is right,
+    and the module names it: ``"clock": "<name>_wait_for_clock"``. A module names one option there. So one with
+    several such values leaves it out of each, declares a boolean option of its own that's for all of them, and
+    names that.
 
     :param name: the ID of the option with the number. The others' IDs begin with it
     :param of: the ID of the option with the measurement that the value is one of
@@ -79,7 +88,7 @@ def options(name: str, *, of: str, label: str = "Setpoint", section: str = "") -
             "show_if": shown(METHOD),
         },
         {
-            "id": f"{name}_wait_for_clock",
+            "id": f"{name}{WAIT_FOR_CLOCK}",
             "type": "boolean",
             "label": "Wait until the clock is right",
             "default": True,
@@ -114,6 +123,8 @@ def options(name: str, *, of: str, label: str = "Setpoint", section: str = "") -
             "help": "An older measurement isn't followed: there's no value then.",
         },
     ]
+    if not wait_for_clock:
+        declared = [option for option in declared if option["id"] != f"{name}{WAIT_FOR_CLOCK}"]
     for option in declared:
         option["live"] = True
         if section:

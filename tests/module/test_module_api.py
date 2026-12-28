@@ -7,6 +7,7 @@ import pytest
 
 from mycodo.builtin.inputs import system_cpu_load
 from mycodo.module import Answer, Change, Function, Is, MethodAnswer, ModuleError, calc, tracking
+from mycodo.module.loading import ModuleLoadError
 from mycodo.module.testing import FakeContext, create
 from mycodo.registry import InvalidOptions, load_file
 from mycodo.units import Units
@@ -269,3 +270,13 @@ def test_the_options_of_a_setpoint_are_live_and_in_their_section():
 def test_what_a_method_says_is_sent_to_a_process_and_back():
     given = MethodAnswer(Is.VALUE, 21.0, next_change=datetime(2026, 3, 1, tzinfo=UTC), moving=True)
     assert MethodAnswer.from_plain(given.plain()) == given
+
+
+def test_an_option_to_wait_for_the_clock_that_does_nothing_is_a_mistake(write_module):
+    second = '*tracking.options("setpoint", of="measurement", section="Setpoint"),'
+    two = TRACKS.replace(second, second + ' *tracking.options("night", of="measurement"),')
+    with pytest.raises(ModuleLoadError) as wrong:
+        loaded(write_module, two)
+    assert [problem.field for problem in wrong.value.problems] == ["options.night_wait_for_clock"]
+    one = two.replace('"night", of="measurement"', '"night", of="measurement", wait_for_clock=False')
+    assert loaded(write_module, one).__name__ == "Tracks"

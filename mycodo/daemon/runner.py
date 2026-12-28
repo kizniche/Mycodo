@@ -191,6 +191,10 @@ class Runner:
         """Its methods as they are now: one of them, or one that they hold, may have been changed."""
         self._context.methods.use(picked)
 
+    def close_methods(self) -> None:
+        """It's taken out of service: what still runs of it saves no place in a method any more."""
+        self._context.methods.close()
+
     def start_over(self, which: str = "") -> bool:
         """Begin again with the method of an option, or with all it has. Returns whether there was one."""
         return self._context.methods.start_over(which)

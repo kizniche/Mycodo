@@ -694,10 +694,12 @@ class DeviceService:
                 raise ServiceError("A device is active or not: enabled is true or false")
             activating = enabled is True and not device.enabled
             if enabled is False and device.enabled:
-                # It begins anew when it's activated again: a Function, and any device with a method
+                # It begins anew when it's activated again: a Function, and any device with a method. So do
+                # its Actions, which run only while it does.
+                ending = select(Device.id).where((Device.id == device.id) | (Device.parent_id == device.id))
                 session.execute(
                     delete(DeviceState).where(
-                        DeviceState.device_id == device.id, DeviceState.key.startswith(RUN_KEY, autoescape=True)
+                        DeviceState.device_id.in_(ending), DeviceState.key.startswith(RUN_KEY, autoescape=True)
                     )
                 )
             if not isinstance(enabled, _Unset):

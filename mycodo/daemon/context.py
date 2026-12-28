@@ -585,7 +585,11 @@ class DeviceContext:
         self.again: float | datetime | None = None
         # The methods that are picked in its options
         self.methods = DeviceMethods(
-            methods or Methods(database), self.state, self.run_state, self.log, lambda: self.device.period
+            methods or Methods(database),
+            self.state,
+            self.log,
+            lambda: self.device.period,
+            lambda: option_tools.methods_chosen(module.options, self.device.options, hidden=True),
         )
         self.units = units
         self._loop = loop

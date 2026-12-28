@@ -579,11 +579,11 @@ class FunctionRunner(Runner):
         if device is None:
             return
         self._context.options = self._module.validate(device.options)
+        self._context.renamed(device)
         if self._new_methods is not None:
             # With the options they're picked in: a run doesn't have the ones of the other
             self._context.methods.use(self._new_methods)
             self._new_methods = None
-        self._context.renamed(device)
         if device.period != self.device.period:
             # From now on, not from when it would have been run next
             self._due = asyncio.get_running_loop().time()

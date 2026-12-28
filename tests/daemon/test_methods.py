@@ -85,7 +85,7 @@ def service(database, registry):
 @pytest.fixture
 def clock(daemon, monkeypatch):
     time = Time()
-    monkeypatch.setattr(daemon.methods, "now", lambda: time.now)
+    monkeypatch.setattr(daemon.methods, "now", lambda *_: time.now)
     return time
 
 
@@ -167,7 +167,7 @@ async def test_a_program_begins_when_its_activated_and_goes_on_at_its_place(
     await daemon.stop()
     clock.on(minutes=45)
     later = Daemon(database, registry, store, pending_file=tmp_path / "other.jsonl", write_interval=0.02)
-    later.methods.now = lambda: clock.now
+    later.methods.now = lambda *_: clock.now
     follows.answers.clear()
     await later.start()
     try:
@@ -290,10 +290,10 @@ async def test_another_method_begins_when_its_picked(daemon, devices, database, 
     # It wasn't started again for that
     assert daemon._runners[device.id] is runner
     await eventually(lambda: saved(database, device)["method"]["method"] == other.id)
-    # Nothing is kept of one that isn't in use
-    devices.update(device.id, options={"by": "number", "method": by(other)})
+    # Nothing is kept of one that isn't picked any more
+    devices.update(device.id, options={"method": None})
     await daemon.reload(device.id)
-    await eventually(lambda: follows.answers[-1].why == part.NOT_IN_USE)
+    await eventually(lambda: follows.answers[-1].why == part.NOT_PICKED)
     await eventually(lambda: saved(database, device) == {})
 
 
@@ -330,13 +330,15 @@ async def test_a_changed_program_stays_in_its_step(daemon, devices, follows, clo
     clock.on(minutes=30)
     service.add_row(mash.id, {"name": "New", "length": 60, "value": 1}, after=None)
     await daemon.method_changed(mash.id)
-    answer = await told(follows, 3)
-    assert (answer.stands.number, answer.stands.name, answer.value) == (3, "Heat", 60.0)
+    # It may have been run once more before that, for the time that went by
+    await eventually(lambda: follows.answers[-1].stands.number == 3)
+    answer = follows.answers[-1]
+    assert (answer.stands.name, answer.value) == ("Heat", 60.0)
     # Taken out: the one that's at its number now begins
     service.delete_row(mash.id, rows[1])
     await daemon.method_changed(mash.id)
-    answer = await told(follows, 4)
-    assert (answer.stands.name, answer.stands.ends) == ("Rest", clock.now + timedelta(hours=1))
+    await eventually(lambda: follows.answers[-1].stands.name == "Rest")
+    assert follows.answers[-1].stands.ends == clock.now + timedelta(hours=1)
 
 
 async def test_a_change_runs_what_holds_it_all_the_way_up(daemon, devices, follows, clock, service, day):
@@ -358,6 +360,14 @@ async def test_a_change_runs_what_holds_it_all_the_way_up(daemon, devices, follo
     service.change_row(day.id, day.rows[0].id, {"value": 24})
     await daemon.check_for_changes()
     assert (await told(follows, 3)).value == 24.0
+    # Without a change the methods aren't read again
+    pick, reads = daemon.methods.pick, []
+    daemon.methods.pick = lambda wanted: reads.append(wanted) or pick(wanted)
+    await daemon.check_for_changes()
+    assert reads == []
+    service.delete_row(day.id, day.rows[1].id)
+    await daemon.check_for_changes()
+    assert len(reads) == 1
     assert daemon.status_of(device.id).state == "running"
 
 
@@ -425,7 +435,7 @@ async def test_a_program_from_before_this_start_waits(
     await unset.stop()
     follows.answers.clear()
     later = Daemon(database, registry, store, pending_file=tmp_path / "other.jsonl", write_interval=0.02)
-    later.clock, later.methods.now = system.clock(), lambda: clock.now
+    later.clock, later.methods.now = system.clock(), lambda *_: clock.now
     await later.start()
     try:
         await eventually(lambda: later.status_of(device.id).waits_for_clock)
@@ -484,7 +494,7 @@ def test_until_the_daemon_has_seen_a_jump_the_time_is_as_before(database, jumps)
     before = methods.now()
     jumps.ahead = 3 * 86400.0
     assert methods.now() - before < timedelta(seconds=5)
-    methods.apart += jumps.ahead
+    methods.clock_was_set(jumps.ahead, True)
     assert methods.now() - before > timedelta(days=2)
 
 
@@ -560,9 +570,9 @@ def test_many_ask_at_the_same_time(database, devices, follows, service, mash):
     """A module's thread, a process's questions and the loop: one walks the place at a time."""
     device = add(devices, enabled=False)
     methods, time = Methods(database, service), Time()
-    methods.now = lambda: time.now
+    methods.now = lambda *_: time.now
     state = SavedState(database, device.id)
-    its = DeviceMethods(methods, state, RunState(state), part.logger, lambda: None)
+    its = DeviceMethods(methods, state, part.logger, lambda: None)
     its.use(methods.pick({device.id: {"method": mash.id}})[device.id])
     time.on(minutes=90)
     found, wrong = [], []
@@ -754,3 +764,204 @@ async def test_a_clock_put_right_doesnt_lose_the_time_mycodo_was_off(
     answer = await told(follows)
     # Half an hour before it went off and the hour since
     assert answer.stands.number == 2 and answer.value == pytest.approx(60, abs=0.5)
+
+
+@pytest.fixture
+def off_since(database, mash):
+    """Say that a device began with the mash half an hour before the system was switched off."""
+
+    def off_since(device):
+        began = datetime.now(UTC) - timedelta(minutes=30)
+        with database.write() as session:
+            value = {"method": mash.id, "start": began.isoformat(), "clock_right": True, "by": "before"}
+            session.add(DeviceState(device_id=device.id, key=f"{METHOD_KEY}method", value=value))
+
+    return off_since
+
+
+async def test_the_time_is_said_to_be_right_before_the_jump_was_seen(unset, devices, follows, mash, jumps, off_since):
+    device = add(devices, method=by(mash))
+    off_since(device)
+    await unset.start()
+    await eventually(lambda: unset.status_of(device.id).waits_for_clock)
+    # Set by hand, and the button pressed at once
+    jumps.ahead = 3600.0
+    await unset.clock_is_right()
+    await told(follows)
+    await asyncio.sleep(0.1)
+    answer = await again(unset, device, follows)
+    assert answer.stands.number == 2 and answer.value == pytest.approx(60, abs=0.5)
+
+
+async def test_the_clock_is_set_while_the_system_is_asked_about_it(
+    unset, devices, follows, mash, jumps, off_since, monkeypatch
+):
+    monkeypatch.setattr("mycodo.daemon.daemon.CLOCK_INTERVAL", 0.05)
+    device = add(devices, method=by(mash))
+    off_since(device)
+    await unset.start()
+    await eventually(lambda: unset.status_of(device.id).waits_for_clock)
+
+    def synchronized():
+        jumps.ahead = 3600.0
+        return True
+
+    unset.clock._synchronized = synchronized
+    await told(follows)
+    await asyncio.sleep(0.1)
+    answer = await again(unset, device, follows)
+    assert answer.stands.number == 2 and answer.value == pytest.approx(60, abs=0.5)
+
+
+@pytest.mark.parametrize("seconds", [3 * 86400.0, -3 * 86400.0])
+async def test_one_thats_asked_while_the_places_are_moved(daemon, devices, follows, mash, jumps, seconds):
+    """A module's thread asks after the first devices were moved and before its own was."""
+    daemon.clock = Clock(linux=False)
+    device = add(devices, method=by(mash))
+    await daemon.start()
+    ends = (await told(follows)).stands.ends
+    runner, between = daemon._runners[device.id], []
+    move, place = runner.clock_was_moved, runner._context.methods
+
+    def moved(*given):
+        between.append(place.answer("method"))
+        move(*given)
+        between.append(place.answer("method"))
+
+    runner.clock_was_moved = moved
+    jumps.ahead = seconds
+    await eventually(lambda: between)
+    before, after = between
+    assert (before.stands.number, after.stands.number) == (1, 1)
+    assert before.stands.ends == ends
+    assert after.stands.ends - ends == pytest.approx(timedelta(seconds=seconds), abs=timedelta(seconds=1))
+
+
+async def test_a_program_keeps_its_place_while_a_number_is_used(daemon, devices, database, follows, clock, mash, day):
+    device = add(devices, method=by(mash))
+    await daemon.start()
+    await told(follows)
+    clock.on(minutes=30)
+    devices.update(device.id, options={"by": "number", "method": by(mash)})
+    await daemon.reload(device.id)
+    await eventually(lambda: follows.answers[-1].why == part.NOT_IN_USE)
+    # Time goes on meanwhile
+    clock.on(minutes=100)
+    devices.update(device.id, options={"by": "method", "method": by(mash)})
+    await daemon.reload(device.id)
+    await eventually(lambda: follows.answers[-1].what is Is.VALUE)
+    assert (follows.answers[-1].stands.number, follows.answers[-1].value) == (3, 70.0)
+    # It's another start once the option had another one, or none
+    devices.update(device.id, options={"by": "number", "method": None})
+    await daemon.reload(device.id)
+    await eventually(lambda: saved(database, device) == {})
+
+
+def test_one_that_was_closed_saves_no_place(database, devices, follows, service, mash):
+    """A call that outlasts its device's stop, of whatever kind: the place is the next one's, or was emptied."""
+    device = add(devices, enabled=False)
+    methods, time = Methods(database, service), Time()
+    methods.now = lambda *_: time.now
+    its = DeviceMethods(methods, SavedState(database, device.id), part.logger, lambda: None)
+    its.use(methods.pick({device.id: {"method": mash.id}})[device.id])
+    its.answer("method")
+    its.close()
+    kept = saved(database, device)
+    time.on(minutes=90)
+    assert its.answer("method").value == 60.0
+    its.clock_was_set(3600.0, True)
+    assert its.start_over() and saved(database, device) == kept
+
+
+ACTS = """
+from mycodo.module import Action
+
+MODULE = {
+    "kind": "action", "id": "acts", "name": "Acts", "applies_to": ["function"],
+    "options": [{"id": "method", "type": "method", "label": "Method"}],
+}
+
+
+class Acts(Action):
+    def run(self, event):
+        return str(self.method(self.options.method).value)
+"""
+HOLDS = """
+from mycodo.module import Function
+
+MODULE = {"kind": "function", "id": "holds", "name": "Holds", "period": None, "actions": True}
+
+
+class Holds(Function):
+    def run(self): pass
+"""
+
+
+async def test_the_actions_of_a_deactivated_function_begin_anew_with_it(
+    daemon, devices, database, registry, write_module, clock, mash
+):
+    registry.add_file(write_module(ACTS, "acts.py"), "builtin")
+    registry.add_file(write_module(HOLDS, "holds.py"), "builtin")
+    assert registry.problems == {}
+    parent = devices.add("function", "holds")
+    action = devices.add("action", "acts", parent_id=parent.id, options={"method": by(mash)})
+    devices.update(action.id, enabled=True)
+    devices.update(parent.id, enabled=True)
+    await daemon.start()
+    assert await daemon.run_action(action.id) == "50.0"
+    clock.on(minutes=130)
+    assert await daemon.run_action(action.id) == "70.0"
+    # The parent started again isn't the parent deactivated
+    devices.update(parent.id, log_level="debug")
+    await daemon.reload(parent.id)
+    assert await daemon.run_action(action.id) == "70.0"
+    devices.update(parent.id, enabled=False)
+    assert saved(database, action) == {}
+    await daemon.reload(parent.id)
+    assert saved(database, action) == {}
+    devices.update(parent.id, enabled=True)
+    await daemon.reload(parent.id)
+    assert await daemon.run_action(action.id) == "50.0"
+    devices.update(action.id, enabled=False)
+    await daemon.reload(action.id)
+    assert saved(database, action) == {}
+
+
+TWO = """
+from mycodo.module import Function, tracking
+
+MODULE = {
+    "kind": "function", "id": "two", "name": "Two", "period": None, "clock": "wait",
+    "options": [
+        {"id": "measurement", "type": "measurement", "label": "Measurement", "required": True},
+        {"id": "wait", "type": "boolean", "label": "Wait until the clock is right", "default": True},
+        *tracking.options("day", of="measurement", label="Day", wait_for_clock=False),
+        *tracking.options("night", of="measurement", label="Night", wait_for_clock=False),
+    ],
+}
+
+
+class Two(Function):
+    answers = []
+
+    def run(self):
+        Two.answers.append((self.tracked("day").value, self.tracked("night").value))
+"""
+
+
+async def test_two_tracked_values_wait_with_one_option(unset, devices, registry, write_module, probe, day, clock):
+    two = registry.add_file(write_module(TWO, "two.py"), "builtin").cls
+    assert registry.problems == {}
+    night = {"night_source": "method", "night_method": by(day)}
+    waits, anyway = (
+        devices.add("function", "two", options={"measurement": temperature(probe), "day": 25, "wait": wait, **night})
+        for wait in (True, False)
+    )
+    for device in (waits, anyway):
+        devices.update(device.id, enabled=True)
+    await unset.start()
+    await eventually(lambda: two.answers == [(25.0, 20.0)])
+    await eventually(lambda: unset.status_of(waits.id).waits_for_clock)
+    assert not unset.status_of(anyway.id).waits_for_clock
+    await unset.clock_is_right()
+    await eventually(lambda: not unset.status_of(waits.id).waits_for_clock)

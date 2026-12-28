@@ -633,7 +633,7 @@ PLANNED = (
     TOLD.replace('"id": "told", "name": "Told"', '"id": "planned", "name": "Planned"')
     .replace(
         """        {"id": "folder",""",
-        """        *tracking.options("target", of="level"),
+        """        *tracking.options("target", of="level", wait_for_clock=False),
         {"id": "plan", "type": "method", "label": "Plan"},
         {"id": "folder",""",
     )
@@ -648,7 +648,7 @@ async def test_it_follows_methods_and_its_place_is_kept_by_mycodo(daemon, regist
     mash = service.add("program", "Mash", {"kind": "temperature"})
     service.set_rows(mash.id, [{"length": 3600, "value": 50}, {"length": 3600, "value": 70}])
     ahead = 0
-    daemon.methods.now = lambda: datetime.now(UTC) + timedelta(seconds=ahead)
+    daemon.methods.now = lambda *_: datetime.now(UTC) + timedelta(seconds=ahead)
     probe = daemon.devices.add("input", "probe", name="Tent")
     steps.does("")
     picked = {"method": mash.id}

@@ -9,6 +9,7 @@ converted here.
 """
 
 import datetime
+import hashlib
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -26,7 +27,7 @@ from pydantic import (
     ValidationError,
     model_validator,
 )
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session, selectinload
 
 from mycodo import methods
@@ -395,6 +396,16 @@ class MethodService:
         """Every method that's stored as one is, by ID."""
         with self._database.read() as session:
             return self._every(self._rows(session))
+
+    def stamp(self) -> str:
+        """Another one whenever anything of a method is stored otherwise than before. Made of the rows as they're
+        in the database: reading and checking every method takes several times as long."""
+        found = hashlib.sha256()
+        with self._database.read() as session:
+            for table in ("method", "method_step"):
+                for row in session.execute(text(f"SELECT * FROM {table} ORDER BY id")):
+                    found.update(repr(tuple(row)).encode())
+        return found.hexdigest()
 
     # Changing a method
 

@@ -508,15 +508,19 @@ def references(options: Sequence[Mapping[str, Any]], values: Mapping[str, Any]) 
     return found
 
 
-def methods_chosen(options: Sequence[Mapping[str, Any]], values: Mapping[str, Any]) -> dict[str, str]:
+def methods_chosen(
+    options: Sequence[Mapping[str, Any]], values: Mapping[str, Any], hidden: bool = False
+) -> dict[str, str]:
     """The IDs of the methods that are picked, by the option. Not in one that's hidden: it isn't in use.
+
+    :param hidden: also in those
 
     An option in a list is named with its item's own ID (``zones.<id>.method``), so it's the same one when
     the items are put in another order.
     """
     found = {}
     for path, option, value, shown in _walk(options, values):
-        if option["type"] != "method" or not value or not shown:
+        if option["type"] != "method" or not value or not (shown or hidden):
             continue
         parts = path.split(".")
         if len(parts) == 3:

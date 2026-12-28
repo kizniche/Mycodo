@@ -32,7 +32,7 @@ from mycodo.services.devices import METHOD_KEY
 from mycodo.zone import system_zone
 
 if TYPE_CHECKING:
-    from mycodo.daemon.context import RunState, SavedState
+    from mycodo.daemon.context import SavedState
 
 logger = logging.getLogger(__name__)
 
@@ -113,33 +113,46 @@ def _when(text: Any) -> datetime | None:
     return found if found.tzinfo is not None else None
 
 
+@dataclass(frozen=True, slots=True)
+class Seen:
+    """The system's clock as the daemon last saw it. Replaced as a whole: modules' threads read it."""
+
+    # How far it is from the clock that never jumps
+    apart: float
+    # By how much it was set in all since the daemon started
+    jumped: float = 0.0
+    # Whether it's known to be right
+    right: bool = True
+
+
 class Methods:
     """What the methods of all devices have in common: where they're stored, and what time it is."""
 
-    def __init__(
-        self, database: Database, service: MethodService | None = None, clock_right: Callable[[], bool] = lambda: True
-    ) -> None:
+    def __init__(self, database: Database, service: MethodService | None = None) -> None:
         """
         :param service: what reads the methods. None: only the places of ones that were read are kept
         """
         self._database, self._service = database, service
-        self.clock_right = clock_right
         # This start of the daemon: a place that another one wrote is from before it
         self.run = uuid.uuid4().hex
         # The system's zone, found when it's first needed
         self.zone: tzinfo | None = None
-        # How far the system's clock is from the one that never jumps, as the daemon last saw it
-        self.apart = time.time() - time.monotonic()
+        self.seen = Seen(time.time() - time.monotonic())
         # How often a method was changed or the clock was set: whoever read something and waited for it
         # sees whether it's still so
         self.changes = 0
 
-    def now(self) -> datetime:
+    def now(self, jumped: float | None = None) -> datetime:
         """The time, in the system's zone. When the clock was just set, it's as it was before until the
-        daemon has seen that and moved what's kept: a program isn't walked through three days in between."""
-        steady, now = time.monotonic(), time.time()
-        if abs(now - steady - self.apart) > CLOCK_JUMP:
-            now = steady + self.apart
+        daemon has seen that and moved what's kept: a program isn't walked through three days in between.
+
+        :param jumped: by how much the clock had been set in all when the places of the one who asks were
+            moved. None: they're moved
+        """
+        seen, steady, now = self.seen, time.monotonic(), time.time()
+        apart = seen.apart if jumped is None else seen.apart - (seen.jumped - jumped)
+        if apart != seen.apart or abs(now - steady - apart) > CLOCK_JUMP:
+            now = steady + apart
         if self.zone is None:
             self.zone = system_zone()
         return datetime.fromtimestamp(now, self.zone)
@@ -159,6 +172,10 @@ class Methods:
             for device_id, options in wanted.items()
         }
 
+    def stamp(self) -> str:
+        """Another one when any method was changed. Reads the database."""
+        return self._service.stamp() if self._service is not None else ""
+
     @staticmethod
     def _picked(service: MethodService, method_id: str, every: Mapping[str, Method]) -> Picked:
         method = every.get(method_id)
@@ -176,10 +193,18 @@ class Methods:
                 look += _holds(one)
         return Picked(method_id, method, held)
 
-    def move_saved(self, seconds: float, was_right: bool, running: frozenset[str]) -> None:
+    def clock_was_set(self, seconds: float, right: bool) -> None:
+        """The system's clock was set by so many seconds, or is known to be right now. Each device has the
+        time as it was until its own places are moved."""
+        self.changes += 1
+        self.seen = Seen(self.seen.apart + seconds, self.seen.jumped + seconds, right)
+
+    def move_saved(self, seconds: float, was_right: bool, right: bool, running: frozenset[str]) -> None:
         """The system's clock was set: move what's saved of the devices that don't run. What a running one
-        has is in memory too, and moved there. Writes to the database."""
-        right = self.clock_right()
+        has is in memory too, and moved there. Writes to the database.
+
+        :param right: whether it was right after that. It can be set once more before this is written
+        """
         with self._database.write() as session:
             for row in session.scalars(
                 select(DeviceState).where(DeviceState.key.startswith(METHOD_KEY, autoescape=True))
@@ -195,19 +220,33 @@ class DeviceMethods:
         self,
         methods: Methods,
         state: "SavedState",
-        run_state: "RunState",
         log: "logging.Logger | logging.LoggerAdapter[logging.Logger]",
         period: Callable[[], float | None],
+        chosen: Callable[[], Mapping[str, str]] = dict,
     ) -> None:
         """
         :param period: seconds between two runs of the device, or None
+        :param chosen: the ID of the method in each of its options, also in those that aren't in use
         """
-        self._methods, self._state, self._run_state, self._log = methods, state, run_state, log
-        self._period = period
+        self._methods, self._state, self._log = methods, state, log
+        self._period, self._chosen = period, chosen
         self._lock = threading.Lock()
+        # The clock as it was when this device's places were last moved: they and the time belong together
+        self._jumped, self._right = methods.seen.jumped, methods.seen.right
+        # True once the device was taken out of service: what still runs of it saves no place any more
+        self._closed = False
         self._picked: dict[str, Picked] = {}
         # When each that was asked wants to be asked again
         self._again: dict[str, datetime] = {}
+
+    def _now(self) -> datetime:
+        return self._methods.now(self._jumped)
+
+    def close(self) -> None:
+        """The device is being stopped. A call of its module that outlasts that doesn't write its place over
+        the one of the device that's started after it, nor after what's saved of it was emptied."""
+        with self._lock:
+            self._closed = True
 
     # Which methods it has
 
@@ -217,10 +256,13 @@ class DeviceMethods:
 
     def use(self, picked: Mapping[str, Picked]) -> bool:
         """These are its methods from now on, by the option each is picked in. One that wasn't picked there
-        before begins now. One that was and has been changed goes on at its place. Returns whether anything
+        before begins now. One that was and has been changed goes on at its place, and so does one whose
+        option wasn't in use for a while: a setpoint that was a number for an hour. Returns whether anything
         is another than before."""
         with self._lock:
-            now, before = self._methods.now(), self._picked
+            now, before = self._now(), self._picked
+            # Those that are the same stay the ones they are: the new ones aren't kept beside them
+            picked = {option: before[option] if before.get(option) == one else one for option, one in picked.items()}
             for option in list(before):
                 if option not in picked:
                     self._again.pop(option, None)
@@ -229,7 +271,7 @@ class DeviceMethods:
                 if kept is None or kept.get("method") != one.id:
                     self._begin(option, one, now)
                     continue
-                if kept.get("clock_right") is False and self._methods.clock_right():
+                if kept.get("clock_right") is False and self._right:
                     # The clock was set while Mycodo was off: by how much isn't known
                     self._log.info(
                         "Its method%s began while the system's clock wasn't right, which it is now: its times are "
@@ -240,10 +282,11 @@ class DeviceMethods:
                 old = before.get(option)
                 if old is not None and old.method != one.method:
                     self._go_on(option, old, one, now)
-            for key in [key for key in self._state if key.startswith(METHOD_KEY)]:
-                if key.removeprefix(METHOD_KEY) not in picked:
-                    self._keep(key.removeprefix(METHOD_KEY), None)
-            self._picked = dict(picked)
+            chosen = self._chosen()
+            for option in self._places():
+                if option not in picked and (self._kept(option) or {}).get("method") != chosen.get(option, ""):
+                    self._keep(option, None)
+            self._picked = picked
             return self._picked != before
 
     def _go_on(self, option: str, old: Picked, new: Picked, now: datetime) -> None:
@@ -262,7 +305,7 @@ class DeviceMethods:
         """Begin again with the method of an option, or of every one in a list of that ID. Returns whether
         there was one."""
         with self._lock:
-            now, found = self._methods.now(), False
+            now, found = self._now(), False
             for option, one in self._picked.items():
                 if not which or option == which or option.startswith(f"{which}."):
                     self._begin(option, one, now)
@@ -271,13 +314,16 @@ class DeviceMethods:
 
     # What's kept
 
+    def _places(self) -> list[str]:
+        """The options it has a place for, also those that aren't in use."""
+        return [key.removeprefix(METHOD_KEY) for key in self._state if key.startswith(METHOD_KEY)]
+
     def _kept(self, option: str) -> dict[str, Any] | None:
         kept = self._state.get(METHOD_KEY + option)
         return kept if isinstance(kept, dict) else None
 
     def _keep(self, option: str, kept: dict[str, Any] | None) -> None:
-        if self._run_state.ended:
-            # It was deactivated: what still runs of it doesn't bring back what was emptied then
+        if self._closed:
             return
         writing = self._state.save(METHOD_KEY + option, kept, gone=kept is None)
         # Not waited for: whoever waits for the lock can be the daemon's loop
@@ -290,13 +336,13 @@ class DeviceMethods:
             {
                 "method": one.id,
                 "start": now.astimezone(UTC).isoformat(),
-                "clock_right": self._methods.clock_right(),
+                "clock_right": self._right,
                 "by": self._methods.run,
             },
         )
 
     def _start(self, kept: Mapping[str, Any]) -> datetime:
-        return _when(kept.get("start")) or self._methods.now().astimezone(UTC)
+        return _when(kept.get("start")) or self._now().astimezone(UTC)
 
     def _record(self, kept: Mapping[str, Any]) -> Record:
         record = kept.get("record")
@@ -321,7 +367,7 @@ class DeviceMethods:
             path = self.option_of(option)
             if path is None:
                 return Answer(Is.NO_VALUE, why=NOT_IN_USE)
-            one, now, kept = self._picked[path], self._methods.now(), self._kept(path)
+            one, now, kept = self._picked[path], self._now(), self._kept(path)
             if one.method is None:
                 return Answer(Is.NO_VALUE, why=one.fault)
             if kept is None:
@@ -357,7 +403,7 @@ class DeviceMethods:
         """Seconds until one that was asked since then gives something else. Below 0 when that's past: a time
         that was always a moment ahead would never come."""
         times = list(self._again.values())
-        return (min(times) - self._methods.now()).total_seconds() + AFTER if times else None
+        return (min(times) - self._now()).total_seconds() + AFTER if times else None
 
     def needs_the_clock(self, picked: Mapping[str, Picked] | None = None) -> bool | None:
         """Whether one of its methods can only be read once the system's clock is right: it goes by the time of
@@ -376,9 +422,12 @@ class DeviceMethods:
         return False
 
     def clock_was_set(self, seconds: float, was_right: bool) -> None:
-        """The system's clock was set by so many seconds, or is known to be right now."""
+        """The system's clock was set by so many seconds, or is known to be right now. The time this device
+        goes by and its places change together: a module that asks at any moment has both as they were, or
+        both as they are now."""
         with self._lock:
-            for option in self._picked:
+            self._jumped, self._right = self._jumped + seconds, self._methods.seen.right
+            for option in self._places():
                 kept = self._kept(option)
                 if kept is not None and (seconds or kept.get("clock_right") is False):
-                    self._keep(option, _moved(kept, seconds, was_right, self._methods.clock_right()))
+                    self._keep(option, _moved(kept, seconds, was_right, self._right))
