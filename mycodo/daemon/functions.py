@@ -24,6 +24,7 @@ from mycodo.daemon.calling import Calls, Ended, TookTooLong
 from mycodo.daemon.clock import Clock
 from mycodo.daemon.context import ASKER_ENDED, ENDED_TEXT, DeviceContext
 from mycodo.daemon.demand import Want
+from mycodo.daemon.methods import Picked
 from mycodo.daemon.outputs import OFF, ON, check_duration
 from mycodo.daemon.runner import SETUP_TIMEOUT, STOP_TIMEOUT, Runner, Status
 from mycodo.daemon.sharing import Sharing
@@ -419,6 +420,7 @@ class FunctionRunner(Runner):
         self._in_a_run = False
         # Settings to take up before the next run
         self._new: DeviceInfo | None = None
+        self._new_methods: Mapping[str, Picked] | None = None
         self._measurements: frozenset[str] = frozenset()
         self._channels: dict[str, str | float | None] = {}
         # Its lists of Actions, when it has any: the daemon's. Those a run asked for while it's failing
@@ -559,9 +561,14 @@ class FunctionRunner(Runner):
             return False
         return True
 
-    def refresh(self, device: DeviceInfo) -> None:
-        """Take up its name, when it runs, and its live options, before the next run. That's now."""
+    def refresh(self, device: DeviceInfo, picked: Mapping[str, Picked] | None = None) -> None:
+        """Take up its name, when it runs, and its live options, before the next run. That's now.
+
+        :param picked: the methods picked in those options. None: the ones it has
+        """
         self._new = device
+        if picked is not None:
+            self._new_methods = picked
         self._at_once = True
         # Not after the time that the next process waits for
         self._calls.hurry()
@@ -572,6 +579,10 @@ class FunctionRunner(Runner):
         if device is None:
             return
         self._context.options = self._module.validate(device.options)
+        if self._new_methods is not None:
+            # With the options they're picked in: a run doesn't have the ones of the other
+            self._context.methods.use(self._new_methods)
+            self._new_methods = None
         self._context.renamed(device)
         if device.period != self.device.period:
             # From now on, not from when it would have been run next
@@ -582,9 +593,31 @@ class FunctionRunner(Runner):
         self._watch()
 
     @property
+    def picked(self) -> dict[str, Picked]:
+        return dict(self._new_methods) if self._new_methods is not None else super().picked
+
+    def take_up_methods(self, picked: Mapping[str, Picked]) -> None:
+        if self._new_methods is not None:
+            # Taken up with the options, before the run that's next
+            self._new_methods = picked
+        elif self._context.methods.use(picked):
+            self.look_again()
+
+    def start_over(self, which: str = "") -> bool:
+        found = super().start_over(which)
+        if found:
+            self.look_again()
+        return found
+
+    def look_again(self) -> None:
+        """Run it now: what it goes by is something else."""
+        self._at_once = True
+        self._wake.set()
+
+    @property
     def by_the_clock(self) -> bool:
-        """Whether it goes by the time of day."""
-        return self._clock_option is not None
+        """Whether it goes by the time of day, or follows a method."""
+        return self._clock_option is not None or bool(self.picked)
 
     def clock_was_set(self) -> None:
         """The clock is right now, or jumped: what goes by the time of day is worked out again."""
@@ -600,7 +633,10 @@ class FunctionRunner(Runner):
         if self._clock_option not in option_tools.shown_options(self._module.options, options):
             # It's for something that isn't chosen: a timer that doesn't go by the time of day
             return False
-        return bool(options.get(self._clock_option, True))
+        if not options.get(self._clock_option, True):
+            return False
+        # One with methods waits only for those that need the clock: a program that begins now runs at once
+        return self._context.methods.needs_the_clock(self._new_methods) is not False
 
     # Running it
 
@@ -714,6 +750,9 @@ class FunctionRunner(Runner):
             times.append(now + (self._again - datetime.now(UTC)).total_seconds())
         elif self._again is not None:
             times.append(self._again)
+        method = self._context.methods.due_in()
+        if method is not None:
+            times.append(now + method)
         if self._changed:
             times.append(max(self._earliest, now))
         return max(min(times), soonest) if times else None
@@ -731,6 +770,7 @@ class FunctionRunner(Runner):
         if self._slowed:
             self._earliest = began + SLOWED_TO
         self._again = context.again = None
+        context.methods.begin_run()
         context.waits = self._outputs.late = ""
         self._outputs.forget()
         self._lists_noted.clear()

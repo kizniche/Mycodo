@@ -16,6 +16,8 @@ A module is one file with a declaration (``MODULE``, a dict) and a class::
             return {0: 21.5}
 """
 
+from mycodo.methods import Answer as MethodAnswer
+from mycodo.methods import Is
 from mycodo.module.base import (
     API_VERSION,
     Action,
@@ -74,7 +76,9 @@ __all__ = [
     "Input",
     "InputModule",
     "InputPin",
+    "Is",
     "Measurement",
+    "MethodAnswer",
     "Module",
     "ModuleError",
     "NoAnswer",

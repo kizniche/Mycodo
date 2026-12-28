@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, ClassVar, Protocol
 
+from mycodo.methods import Answer as MethodAnswer
 from mycodo.module import calc as calculations
 
 API_VERSION = 1
@@ -173,6 +174,8 @@ class Context(Protocol):
 
     def reading(self, measurement: Any, max_age: timedelta | float | None = None) -> Reading | None: ...
 
+    def method(self, option: Any) -> MethodAnswer: ...
+
     def history(
         self, measurement: Any, since: datetime, until: datetime | None = None, every: timedelta | None = None
     ) -> list[tuple[datetime, float]]: ...
@@ -272,6 +275,27 @@ class Module:
     def reading(self, measurement: Any, max_age: timedelta | float | None = None) -> Reading | None:
         """As ``latest()``, with the value's time and its age in seconds."""
         return self._context.reading(measurement, max_age)
+
+    def method(self, option: Any) -> MethodAnswer:
+        """What the method that's picked in an option of type ``method`` gives now: a schedule's value at this
+        time, or a program's at the step it's in::
+
+            answer = self.method(self.options.brightness)
+            if answer.what == "value":
+                self.outputs.set(self.options.lamp, amount=answer.value)
+
+        ``what`` says what the answer is. ``value`` is a number in the storage unit of the method's kind of
+        measurement, or on or off as True or False. ``nothing`` says "nothing from here", ``not_started``
+        and ``finished`` that there's no value yet or any more, and ``no_value`` that it can't say, with
+        ``why``. A program also says where it stands (``answer.stands``).
+
+        Mycodo keeps the place: a program begins when the device is activated with it, goes on after a
+        restart, and has "Start over" on the device's page. A Function that asks is run again when the value
+        next changes, and every 15 seconds along a line if it has no period.
+
+        Where the same method can be picked in two options, name the option: ``self.method("brightness")``.
+        """
+        return self._context.method(option)
 
     def history(
         self, measurement: Any, since: datetime, until: datetime | None = None, every: timedelta | None = None

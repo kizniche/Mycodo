@@ -316,6 +316,9 @@ NAME_MAX = 100
 CHANNEL_SETTINGS: Final = "mycodo"
 # What a Function was in the middle of is saved with this before its name: it ends when it's deactivated
 RUN_KEY: Final = "run:"
+# And in that, the place it has in each method it follows, by the option. The daemon's own: its module
+# doesn't see it.
+METHOD_KEY: Final = f"{RUN_KEY}method:"
 # What a Function or an Input does when its Actions are asked for while they still run: leave it, or end
 # the run and begin again from the first one
 # The command every Input has
@@ -689,8 +692,8 @@ class DeviceService:
             if not isinstance(enabled, _Unset | bool):
                 raise ServiceError("A device is active or not: enabled is true or false")
             activating = enabled is True and not device.enabled
-            if enabled is False and device.enabled and device.kind == DeviceKind.FUNCTION:
-                # It begins anew when it's activated again
+            if enabled is False and device.enabled:
+                # It begins anew when it's activated again: a Function, and any device with a method
                 session.execute(
                     delete(DeviceState).where(
                         DeviceState.device_id == device.id, DeviceState.key.startswith(RUN_KEY, autoescape=True)

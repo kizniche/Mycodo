@@ -21,17 +21,18 @@ from typing import Any
 from sqlalchemy import select
 
 from mycodo.boards import choose
+from mycodo.daemon.methods import DeviceMethods, Methods
 from mycodo.db import Database, DeviceState
 from mycodo.db import Device as DeviceRow
 from mycodo.expressions import Expression, ExpressionError
 from mycodo.hardware.gpio import InputPin, OutputPin, Pins, PwmPin
 from mycodo.hardware.i2c import Buses, Device
 from mycodo.measurements import MeasurementStore, MeasurementWriter, Point, StoreError, read_values
-from mycodo.module import Answer, ModuleError, Reading
+from mycodo.module import Answer, MethodAnswer, ModuleError, Reading
 from mycodo.registry import InvalidOptions, LoadedModule
 from mycodo.registry import options as option_tools
 from mycodo.services import DeviceInfo, MeasurementInfo
-from mycodo.services.devices import RUN_KEY
+from mycodo.services.devices import METHOD_KEY, RUN_KEY
 from mycodo.units import UnitError, Units
 
 logger = logging.getLogger(__name__)
@@ -47,6 +48,7 @@ I2C_ON_THE_LOOP = (
 )
 HISTORY_ON_THE_LOOP = "history() waits for the store, so it's for a plain def method, not an async def one"
 ENDED_TEXT = "The module's process has ended"
+MYCODOS_KEY = "A key of run_state can't begin with method: that's Mycodo's"
 # Characters of the line a Function says of what it's doing
 SHOWN_MOST = 300
 
@@ -157,7 +159,10 @@ class SavedState(MutableMapping[str, Any]):
 
 
 class RunState(MutableMapping[str, Any]):
-    """The part of a Function's saved state that ends when a user deactivates it: ``self.run_state``."""
+    """The part of a Function's saved state that ends when a user deactivates it: ``self.run_state``.
+
+    The places it has in methods are in that part too, and aren't the module's: it doesn't find them here,
+    and can't write one."""
 
     def __init__(self, state: SavedState) -> None:
         self._state = state
@@ -165,18 +170,30 @@ class RunState(MutableMapping[str, Any]):
         self.ended = False
 
     def __getitem__(self, key: str) -> Any:
+        if not self.is_its_own(key):
+            raise KeyError(key)
         return self._state[RUN_KEY + key]
 
     def __setitem__(self, key: str, value: Any) -> None:
         if self.ended:
             raise ModuleError("The Function was deactivated: what it was in the middle of isn't saved any more")
+        if not self.is_its_own(key):
+            raise ModuleError(MYCODOS_KEY)
         self._state[RUN_KEY + key] = value
 
     def __delitem__(self, key: str) -> None:
+        if not self.is_its_own(key):
+            raise KeyError(key)
         del self._state[RUN_KEY + key]
 
     def __iter__(self) -> Iterator[str]:
-        return (key.removeprefix(RUN_KEY) for key in self._state if key.startswith(RUN_KEY))
+        keys = (key.removeprefix(RUN_KEY) for key in self._state if key.startswith(RUN_KEY))
+        return (key for key in keys if self.is_its_own(key))
+
+    @staticmethod
+    def is_its_own(key: str) -> bool:
+        """Whether a key can be the module's, and isn't one of those Mycodo keeps the place in a method under."""
+        return not f"{RUN_KEY}{key}".startswith(METHOD_KEY)
 
     def __len__(self) -> int:
         return sum(1 for _ in self)
@@ -524,8 +541,10 @@ class DeviceContext:
         state: SavedState | None = None,
         devices: Callable[[Any], Any] | None = None,
         clock_right: Callable[[], bool] | None = None,
+        methods: Methods | None = None,
     ) -> None:
         """
+        :param methods: what the methods of all devices have in common: the daemon's
         :param devices: makes what the module activates and commands other devices with, given this context
         :param clock_right: says whether the system's clock is known to be right
         :param state: its saved state, read already: the daemon reads it in its database's thread
@@ -561,6 +580,10 @@ class DeviceContext:
         self.run_state = RunState(self.state)
         self.shown = self.waits = ""
         self.again: float | datetime | None = None
+        # The methods that are picked in its options
+        self.methods = DeviceMethods(
+            methods or Methods(database), self.state, self.run_state, self.log, lambda: self.device.period
+        )
         self.units = units
         self._loop = loop
         self.bus = DeviceBus(
@@ -647,6 +670,9 @@ class DeviceContext:
             # Stored when it changes, and negative: from then on what it's at isn't known
             return None
         return Reading(found[0].value, found[0].time, found[1])
+
+    def method(self, option: Any) -> MethodAnswer:
+        return self.methods.answer(option)
 
     def run_again(self, when: float | datetime) -> None:
         if isinstance(when, datetime):

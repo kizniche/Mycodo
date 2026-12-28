@@ -22,6 +22,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from mycodo.hardware.gpio import Edge
+from mycodo.methods import Answer as MethodAnswer
+from mycodo.methods import Is
 from mycodo.module.base import Answer, Module, ModuleError, Reading
 from mycodo.module.hardware import Bytes, PinError, PinInUse, PwmNotSetUp
 from mycodo.units import Units
@@ -313,8 +315,11 @@ class FakeContext:
         state: Mapping[str, Any] | None = None,
         channels: Mapping[int, Any] | None = None,
         measurements: Mapping[int, Any] | None = None,
+        methods: Mapping[str, MethodAnswer | float | bool | None] | None = None,
     ) -> None:
         """
+        :param methods: what the methods give, by the option each is picked in or by its ID: an answer, a
+            value, or None for "nothing from here"
         :param latest: other measurements' newest values, by measurement ID
         :param history: other measurements' past values, by measurement ID
         :param state: what the module saved before
@@ -340,6 +345,7 @@ class FakeContext:
         self.stopping = False
         self.latest_values = dict(latest or {})
         self.history_values = dict(history or {})
+        self.method_values = dict(methods or {})
         # What the module recorded with store(), slept for, and passed to its Actions
         self.stored: list[tuple[dict[int, float], datetime | None]] = []
         self.slept: list[float] = []
@@ -355,6 +361,16 @@ class FakeContext:
         """The value in ``latest_values``, as one that came just now."""
         value = self.latest_values.get(_id(measurement))
         return None if value is None else Reading(value, datetime.now(UTC), 0.0)
+
+    def method(self, option: Any) -> MethodAnswer:
+        """What ``method_values`` has for it. It has no value when that has nothing."""
+        named = _id(option)
+        if option is None or named not in self.method_values:
+            return MethodAnswer(Is.NO_VALUE, why="No method is picked" if option is None else f"No answer for {named}")
+        given = self.method_values[named]
+        if isinstance(given, MethodAnswer):
+            return given
+        return MethodAnswer(Is.NOTHING if given is None else Is.VALUE, given)
 
     def run_again(self, when: float | datetime) -> None:
         self.again = when

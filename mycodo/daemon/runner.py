@@ -21,6 +21,7 @@ from typing import Any
 
 from mycodo.daemon.calling import Calls, Here, TookTooLong
 from mycodo.daemon.context import DeviceContext
+from mycodo.daemon.methods import Picked
 from mycodo.isolation.wire import ModuleFault
 from mycodo.module import ModuleError
 from mycodo.module.loading import ModuleLoadError
@@ -173,6 +174,23 @@ class Runner:
     async def _in_its_turn(self, name: str, values: Mapping[str, Any]) -> Any:
         await self._set_up()
         return await self._calls.call(name, COMMAND_TIMEOUT, fields=values)
+
+    @property
+    def picked(self) -> dict[str, Picked]:
+        """The methods that are picked in its options, by the option."""
+        return self._context.methods.picked
+
+    def take_up_methods(self, picked: Mapping[str, Picked]) -> None:
+        """Its methods as they are now: one of them, or one that they hold, may have been changed."""
+        self._context.methods.use(picked)
+
+    def start_over(self, which: str = "") -> bool:
+        """Begin again with the method of an option, or with all it has. Returns whether there was one."""
+        return self._context.methods.start_over(which)
+
+    def clock_was_moved(self, seconds: float, was_right: bool) -> None:
+        """The system's clock was set by so many seconds, or is known to be right now."""
+        self._context.methods.clock_was_set(seconds, was_right)
 
     def _turn_for_a_command(self) -> contextlib.AbstractAsyncContextManager[Any]:
         return self._lock
