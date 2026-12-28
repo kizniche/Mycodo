@@ -639,6 +639,15 @@ class DeviceService:
             )
         )
 
+    def change_options(self, device_id: str, values: Mapping[str, Any]) -> DeviceInfo:
+        """Change some of a device's options and leave the others as they are at that moment. For its own
+        module. Returns the device with its passwords and keys, as the daemon has it."""
+        nothing = (UNSET, UNSET, UNSET, UNSET, UNSET, UNSET)
+        self._with_checks(
+            functools.partial(self._update, device_id, *nothing, values, False, (UNSET, UNSET, UNSET), some=True)
+        )
+        return self.get(device_id, secrets=True)
+
     def _update(
         self,
         device_id: str,
@@ -652,7 +661,11 @@ class DeviceService:
         edit_code: bool,
         ran: tuple[str | _Unset, bool | _Unset, str | _Unset],
         checked: str | None,
+        some: bool = False,
     ) -> DeviceInfo:
+        """
+        :param some: the options given are some of them, and the others stay
+        """
         with self._database.write() as session:
             device = self._device(session, device_id)
             self._set_how_actions_run(session, device, *ran)
@@ -689,6 +702,8 @@ class DeviceService:
             if not isinstance(options, _Unset):
                 if module is None:
                     raise ServiceError(f"The module {device.module} isn't installed, so its options can't be changed")
+                if some:
+                    options = {**(device.options or {}), **options}
                 self._set_options(session, device, module, options, edit_code, checked)
                 self._not_its_functions_own(session, device, module)
                 self._commands_there_are(session, device, module)
@@ -779,7 +794,7 @@ class DeviceService:
             measurement = session.get(Measurement, measurement_id)
             if measurement is None:
                 raise NotFound("There's no such measurement")
-            self._change_measurement(measurement, given)
+            self._change_measurement(session, measurement, given)
             session.flush()
             return self._info(measurement.device, secrets=False)
 
@@ -947,11 +962,23 @@ class DeviceService:
             for measurement_id, given in changes.items():
                 if measurement_id not in own:
                     raise NotFound("There's no such measurement")
-                self._change_measurement(own[measurement_id], given)
+                self._change_measurement(session, own[measurement_id], given)
             session.flush()
             return self._info(device, secrets=False)
 
-    def _change_measurement(self, measurement: Measurement, given: Mapping[str, Any]) -> None:
+    def _go_by(self, session: Session, measurement: Measurement) -> list[Measurement]:
+        """The measurements of other devices that are of this one (``values_of``), such as the setpoints for it."""
+        found = []
+        rows = select(Reference).where(Reference.to_measurement_id == measurement.id)
+        for row in session.scalars(rows.where(Reference.from_device_id.is_not(None))):
+            device = session.get_one(Device, row.from_device_id)
+            module = self._registry.find(device.kind, device.module)
+            declared = module.declaration.get("measurements", ()) if module is not None else ()
+            channels = {one["channel"] for one in declared if one.get("values_of") == row.option}
+            found += [one for one in device.measurements if one.channel and one.channel.number in channels]
+        return found
+
+    def _change_measurement(self, session: Session, measurement: Measurement, given: Mapping[str, Any]) -> None:
         unknown = set(given) - {"name", "enabled", "display_unit"}
         if unknown:
             raise ServiceError(f"A measurement has no {', '.join(sorted(unknown))} to set")
@@ -965,6 +992,10 @@ class DeviceService:
             stored_in = self._storage_unit(measurement.kind, measurement.source_unit)
             if unit is not None and unit not in self.display_units(measurement.kind, stored_in):
                 raise ServiceError(f"Values stored in {stored_in} can't be shown in {unit}")
+            for other in self._go_by(session, measurement):
+                # One that was given another unit of its own keeps it
+                if other.kind == measurement.kind and other.display_unit == measurement.display_unit:
+                    other.display_unit = unit
             measurement.display_unit = unit
         if "enabled" in given:
             enabled = given["enabled"]
@@ -1516,6 +1547,9 @@ class DeviceService:
         for path, declared, chosen, measurement_id in option_tools.measured_alike(module.options, stored):
             if path not in errors and (problem := self._misfit(session, declared["type"], chosen, measurement_id)):
                 errors[path] = problem
+        for path, chosen, unit in option_tools.given_in(module.options, stored):
+            if path not in errors and (problem := self._not_in(session, chosen, unit)):
+                errors[path] = problem
         if errors:
             raise InvalidOptions(errors)
         if module.cls is None and "validate" in module.methods and key != checked:
@@ -1583,32 +1617,43 @@ class DeviceService:
     ) -> None:
         """A measurement of what a method gives (``values_of``) is of the kind and in the unit of the method
         that's picked. Once the device was active with one, its values are recorded: another kind would mix
-        with them."""
+        with them. The same for one that's of a measurement: a setpoint is in the unit of what it's for, and is
+        shown in the unit that one is."""
         chosen = option_tools.methods_chosen(module.options, stored)
         for declared in module.declaration.get("measurements", ()):
-            picked = chosen.get(declared.get("values_of", ""))
+            of, units = declared.get("values_of", ""), self._registry.units
+            picked, measured = chosen.get(of), stored.get(of)
             method = session.get(Method, picked.method) if picked is not None else None
-            if method is None:
+            shown = None
+            if isinstance(measured, Mapping) and "measurement" in measured:
+                found = session.get(Measurement, measured["measurement"])
+                if found is None:
+                    continue
+                kind, shown = found.kind, found.display_unit
+                unit = units.storage_unit(kind, found.source_unit)
+            elif method is not None:
+                kind = str(method.options.get("kind") or "")
+                unit = units.values_in(kind) if kind else declared["unit"]
+                if method.options.get("on_off"):
+                    kind, unit = STATE_MEASUREMENTS["on_off"]
+                kind = kind or declared["kind"]
+            else:
                 continue
-            units, kind = self._registry.units, str(method.options.get("kind") or "")
-            unit = units.values_in(kind) if kind else declared["unit"]
-            if method.options.get("on_off"):
-                kind, unit = STATE_MEASUREMENTS["on_off"]
-            kind = kind or declared["kind"]
             for measurement in device.measurements:
                 if measurement.channel is None or measurement.channel.number != declared["channel"]:
                     continue
-                if measurement.kind == kind:
+                same = measurement.kind == kind
+                if same and units.storage_unit(kind, measurement.source_unit) == units.storage_unit(kind, unit):
                     continue
                 if session.get(DeviceState, (device.id, RECORDED_KEY)) is not None:
-                    was, now = (units.kind(one).name.lower() for one in (measurement.kind, kind))
-                    raise InvalidOptions(
-                        {
-                            declared["values_of"]: f"{device.name} has recorded values of the kind {was}. Add another "
-                            f"{module.name} for a method of the kind {now}"
-                        }
-                    )
-                measurement.kind, measurement.source_unit, measurement.display_unit = kind, unit, None
+                    if same:
+                        # A kind can have units that don't convert into each other
+                        why = f"in {measurement.source_unit}. Add another {module.name} for one in {unit}"
+                    else:
+                        was, now = (units.kind(one).name.lower() for one in (measurement.kind, kind))
+                        why = f"of the kind {was}. Add another {module.name} for one of the kind {now}"
+                    raise InvalidOptions({declared["values_of"]: f"{device.name} has recorded values {why}"})
+                measurement.kind, measurement.source_unit, measurement.display_unit = kind, unit, shown
 
     def _listed_measurements(
         self, session: Session, device: Device, module: LoadedModule, stored: Mapping[str, Any]
@@ -1786,6 +1831,21 @@ class DeviceService:
             # A kind or a unit that was removed: it says so when it's read
             return None
         return f"This {what} is of the kind {names[0]}, which can't be converted to {names[1]}"
+
+    def _not_in(self, session: Session, method_id: str, unit: str) -> str | None:
+        """Why a method's values can't be in a unit, or None. On and off can, and so can plain numbers."""
+        method, units = session.get_one(Method, method_id), self._registry.units
+        kind = str(method.options.get("kind") or "")
+        if method.options.get("difference"):
+            return "This method gives differences, and a value of its own is needed here"
+        if method.options.get("on_off") or not kind:
+            return None
+        try:
+            if units.convertible(units.values_in(kind), unit):
+                return None
+            return f"This method is of the kind {units.kind(kind).name}, and {units.unit(unit).name.lower()} is needed"
+        except UnitError:
+            return None
 
     @staticmethod
     def _interlocked(session: Session, device: Device) -> list[Use]:

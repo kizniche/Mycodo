@@ -18,6 +18,7 @@ import contextlib
 import logging
 import sys
 from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -25,9 +26,10 @@ from mycodo.hardware.gpio import Edge
 from mycodo.methods import Answer as MethodAnswer
 from mycodo.methods import Is, Passed
 from mycodo.module import tracking
-from mycodo.module.base import Answer, Module, ModuleError, Reading
+from mycodo.module.base import About, Answer, Module, ModuleError, Reading
 from mycodo.module.hardware import Bytes, PinError, PinInUse, PwmNotSetUp
 from mycodo.module.program import Run
+from mycodo.module.values import Values
 from mycodo.units import Units
 
 
@@ -37,11 +39,14 @@ class FakeOutputs:
     def __init__(self) -> None:
         self.calls: list[tuple[Any, ...]] = []
         self.states: dict[str, str | float] = {}
-
+        # What about() says of each channel, by its ID: on or off without limits for one that isn't here
+        self.channels: dict[str, About] = {}
         # What the next set(), off() and keep_off() answer
         self.answer = Answer("done")
         # What took each channel over, by its ID: asked with taken_over()
         self.taken: dict[str, str] = {}
+        # What was asked of and counts still, which about() says too: a test empties it as time passes
+        self.asked: set[str] = set()
 
     def set(
         self, channel: Any, state: str | None = None, amount: float | None = None, duration: float | None = None
@@ -49,15 +54,18 @@ class FakeOutputs:
         self.calls.append(("set", _id(channel), state, amount, duration))
         if state is not None or amount is not None:
             self.states[_id(channel)] = state if state is not None else amount  # type: ignore[assignment]
+        self.asked.add(_id(channel))
         return self.answer
 
     def off(self, channel: Any) -> Answer:
         self.calls.append(("off", _id(channel)))
+        self.asked.add(_id(channel))
         self.states[_id(channel)] = "off"
         return self.answer
 
     def release(self, channel: Any) -> None:
         self.calls.append(("release", _id(channel)))
+        self.asked.discard(_id(channel))
 
     def keep_off(self, channel: Any, why: str) -> Answer:
         self.calls.append(("keep_off", _id(channel), why))
@@ -69,6 +77,10 @@ class FakeOutputs:
 
     def state(self, channel: Any) -> str | float | None:
         return self.states.get(_id(channel))
+
+    def about(self, channel: Any) -> About:
+        about = self.channels.get(_id(channel), About("on_off"))
+        return replace(about, asked=about.type != "amount" and _id(channel) in self.asked)
 
     def taken_over(self, channel: Any) -> str:
         return self.taken.get(_id(channel), "")
@@ -336,6 +348,11 @@ class FakeContext:
         self.run_state: dict[str, Any] = {}
         self.shown = self.waits = ""
         self.again: float | datetime | None = None
+        # Why it wants no say over its channels, whether a run is its period's own, and the options it saved
+        self.stands_down = ""
+        self.on_time = True
+        self.period: float | None = 60.0
+        self.saved_options: list[dict[str, Any]] = []
         self.outputs = FakeOutputs()
         self.devices = FakeDevices()
         # Whether the system's clock is known to be right, and what run_actions() answers: whether they
@@ -346,6 +363,8 @@ class FakeContext:
         self.bus = FakeBus(self)
         self.stopping = False
         self.latest_values = dict(latest or {})
+        # The unit each measurement is stored in, by its ID, for stored_in()
+        self.stored_units: dict[str, str] = {}
         self.history_values = dict(history or {})
         self.method_values = dict(methods or {})
         # What was done with a program, in order, and the steps it passed that weren't asked for yet
@@ -413,6 +432,21 @@ class FakeContext:
 
     def waiting(self, why: str) -> None:
         self.waits = why
+
+    def stand_down(self, why: str) -> None:
+        self.stands_down = why
+
+    def save_options(self, values: Mapping[str, Any]) -> Any:
+        """The options with these, not checked: noted in ``saved_options``."""
+        self.saved_options.append(dict(values))
+        return Values({**vars(self.options), **values})
+
+    def stored_in(self, measurement: Any) -> str | None:
+        """What ``stored_units`` has for it, by its ID."""
+        return self.stored_units.get(_id(measurement))
+
+    def with_unit(self, measurement: Any, value: float, difference: bool = False, per: bool = False) -> str:
+        return f"{round(value, 2):g}"
 
     def history(
         self, measurement: Any, since: datetime, until: datetime | None = None, every: timedelta | None = None

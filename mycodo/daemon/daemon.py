@@ -192,6 +192,8 @@ class Daemon:
         self._on_change: dict[str, bool] = {}
         # The unit each measurement's values are stored in, read from modules' threads too
         self._stored_in: dict[str, str] = {}
+        # And the one it's shown in
+        self._shown_in: dict[str, str] = {}
         self._held: dict[str, tuple[str, ...]] = {}
         self._holding: frozenset[str] = frozenset()
         # When each device the daemon knows was last changed, to notice a change it wasn't told about
@@ -949,15 +951,18 @@ class Daemon:
         if device_id == asker.parent_id and not active and device_id in self._lists:
             self._lists[device_id].no_more(f"{changed.name} was deactivated by its own Action")
         # Not waited for: taking it up waits for the one that asks
+        self._reload_soon(device_id)
+        return True
+
+    def _reload_soon(self, device_id: str) -> None:
         taking_up = asyncio.create_task(self.reload(device_id), name=f"asked-{device_id}")
         self._taking_up.add(taking_up)
         taking_up.add_done_callback(self._taken_up)
-        return True
 
     def _taken_up(self, task: "asyncio.Task[Any]") -> None:
         self._taking_up.discard(task)
         if not task.cancelled() and task.exception() is not None:
-            logger.error("A device a module activated or deactivated wasn't taken up", exc_info=task.exception())
+            logger.error("A device that a module changed wasn't taken up", exc_info=task.exception())
 
     async def _asked_to_command(
         self, asker: DeviceInfo, device_id: str, command: str, fields: Mapping[str, Any]
@@ -979,6 +984,49 @@ class Daemon:
             # Whatever the other device's module raised: for the one that asks it's what the command said
             raise ModuleError(reason(error)) from None
 
+    async def _save_its_options(self, device_id: str, values: dict[str, Any]) -> None:
+        """A Function changes options of its own, which its module has when this returns. The lock a reload
+        holds isn't waited for: that can be waiting for the command this is asked from."""
+        runner = self._runners.get(device_id)
+        if not isinstance(runner, FunctionRunner) or runner.closed:
+            raise ModuleError("The Function was stopped: its options aren't changed any more")
+        before = runner.device.options
+        if all(before.get(name) == value for name, value in values.items()):
+            return
+        self._count_ask(device_id)
+        given = runner.taken_up
+        try:
+            changed = await self._in_database(lambda: self.devices.change_options(device_id, values))
+        except InvalidOptions as error:
+            raise ModuleError(f"It can't be set: {error}") from None
+        except NotChanged as error:
+            raise ModuleError(str(error)) from None
+        module = self.registry.get(changed.kind, changed.module)
+        picked, _ = await self._with_methods(changed, module, lambda picked: None)
+        latest = changed
+        while given != runner.taken_up:
+            # It was given a user's meanwhile, which can be from after this was saved
+            given = runner.taken_up
+            try:
+                latest = await self._in_database(lambda: self.devices.get(device_id, secrets=True))
+            except NotFound:
+                return
+            picked, _ = await self._with_methods(latest, module, lambda picked: None)
+        if self._runners.get(device_id) is not runner or runner.closed:
+            return
+        if not runner.same_work(latest):
+            # A user saved something else too, for which it's started again, with this. Not left to whoever
+            # says so, who may not get through; nor waited for, since that waits for the one that asks
+            self._reload_soon(device_id)
+            return
+        for option in module.options:
+            name = option["id"]
+            if name in values and changed.options.get(name) != before.get(name):
+                now, was = (runner.option_in_words(option, one.get(name)) for one in (changed.options, before))
+                runner.log.info("%s: %s, was %s", option["label"], now, was)
+        runner.take_up_now(latest, picked)
+        self._changed_at[device_id] = latest.updated_at
+
     async def _reload(self, device_id: str) -> Status | None:
         lock = self._locks.get(device_id)
         if lock is None:
@@ -991,15 +1039,22 @@ class Daemon:
             runner = self._runners.get(device_id)
             changed: DeviceInfo | None = None
             if isinstance(runner, FunctionRunner):
-                try:
-                    changed = await self._in_database(lambda: self.devices.get(device_id, secrets=True))
-                except NotFound:
-                    changed = None
-                if changed is not None and changed.enabled and runner.same_work(changed):
+                while True:
+                    given = runner.taken_up
+                    try:
+                        changed = await self._in_database(lambda: self.devices.get(device_id, secrets=True))
+                    except NotFound:
+                        changed = None
+                    if changed is None or not changed.enabled or not runner.same_work(changed):
+                        break
                     # Its name, when it runs, and options such as a setpoint are taken up as it runs
                     module = self.registry.get(changed.kind, changed.module)
                     picked, _ = await self._with_methods(changed, module, lambda picked: None)
+                    if given != runner.taken_up:
+                        # It changed its own options meanwhile, which these may be from before
+                        continue
                     runner.refresh(changed, picked)
+                    self._know(changed)
                     self._changed_at[device_id] = changed.updated_at
                     return runner.status
                 # Deactivated: its requests end now, not once it has stopped
@@ -1084,6 +1139,7 @@ class Daemon:
                     self.writer.forget(measurement_id)
                     self._on_change.pop(measurement_id, None)
                     self._stored_in.pop(measurement_id, None)
+                    self._shown_in.pop(measurement_id, None)
                 return None
             self._know(device)
             left = self._left.get(device_id)
@@ -1625,6 +1681,7 @@ class Daemon:
                 clock_right=lambda: self.clock.right,
                 methods=self.methods,
                 stored_in=self._stored_in.get,
+                shown_in=self._shown_in.get,
             )
             context.methods.use(picked, last)
         except Exception as error:
@@ -1649,6 +1706,7 @@ class Daemon:
                 calls=apart,
             )
         elif device.kind == DeviceKind.FUNCTION:
+            context.on_save_options = lambda values, device_id=device.id: self._save_its_options(device_id, values)
             runner = FunctionRunner(
                 module,
                 context,
@@ -1703,12 +1761,21 @@ class Daemon:
     def _functions(self) -> list[FunctionRunner]:
         return [runner for runner in self._runners.values() if isinstance(runner, FunctionRunner)]
 
+    async def units_changed(self, device_id: str) -> None:
+        """A device's measurements are shown in other units: a Function says values in those. So can those of
+        others be that go by them, such as the setpoints for them."""
+        for device in await self._in_database(self.devices.all):
+            for measurement in device.measurements:
+                if measurement.id in self._shown_in:
+                    self._shown_in[measurement.id] = measurement.display_unit or measurement.storage_unit
+
     def _know(self, device: DeviceInfo) -> None:
         """Which of a device's measurements are stored only when they change, active or not: another
         device can read them, on the loop, where the database isn't asked."""
         for measurement in device.measurements:
             self._on_change[measurement.id] = measurement.on_change
             self._stored_in[measurement.id] = measurement.storage_unit
+            self._shown_in[measurement.id] = measurement.display_unit or measurement.storage_unit
         if device.kind == DeviceKind.OUTPUT:
             self.sharing.know(device)
 

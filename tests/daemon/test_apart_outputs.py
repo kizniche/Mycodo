@@ -22,7 +22,7 @@ from mycodo.daemon.daemon import Daemon
 from mycodo.daemon.outputs import UNKNOWN, NotKnown, Refused
 from mycodo.daemon.runner import ERROR, RUNNING
 from mycodo.hardware.gpio import Pins
-from mycodo.module import ModuleError
+from mycodo.module import About, ModuleError
 from mycodo.services import DeviceService
 
 from ..hardware.test_gpio import PlayedChips
@@ -607,6 +607,7 @@ async def test_the_first_switch_on_that_ended_its_process_can_have_been_done(dae
 async def test_a_dose_is_given_once_and_a_level_is_set_again(daemon, add, hardware, level):
     tank = await add({3: {"max_on": 60, "after_max_on": "stay_off"}}, module="apart_levels", again=level)
     pump = tank.channels[3].id
+    assert daemon.sharing.about(pump) == About("amount", level=level)
     await daemon.switch(pump, amount=5, duration=30, by="kyle")
     until, on_at = state(daemon, tank, 3).until, state(daemon, tank, 3).on_at
     options = {"folder": str(hardware.folder), "again": level}

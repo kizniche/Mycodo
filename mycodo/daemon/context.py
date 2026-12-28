@@ -12,12 +12,14 @@ import json
 import logging
 import math
 import threading
-from collections.abc import Callable, Iterator, Mapping, MutableMapping, Sequence
+from collections.abc import Callable, Coroutine, Iterator, Mapping, MutableMapping, Sequence
 from contextvars import ContextVar
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from datetime import time as clock_time
 from types import SimpleNamespace
 from typing import Any, TypeVar
 
+from pydantic import BaseModel
 from sqlalchemy import select
 
 from mycodo.boards import choose
@@ -30,11 +32,13 @@ from mycodo.hardware.i2c import Buses, Device
 from mycodo.measurements import MeasurementStore, MeasurementWriter, Point, StoreError, read_values
 from mycodo.module import Answer, MethodAnswer, ModuleError, Reading, Run, tracking
 from mycodo.module.program import RUN_MODULE, WAIT_FOR_CLOCK
+from mycodo.module.values import Values
 from mycodo.registry import InvalidOptions, LoadedModule
 from mycodo.registry import options as option_tools
 from mycodo.services import DeviceInfo, MeasurementInfo
 from mycodo.services.devices import METHOD_KEY, RUN_KEY
 from mycodo.units import UnitError, Units
+from mycodo.units.shown import in_unit
 
 T = TypeVar("T")
 
@@ -51,7 +55,11 @@ I2C_ON_THE_LOOP = (
 )
 HISTORY_ON_THE_LOOP = "history() waits for the store, so it's for a plain def method, not an async def one"
 ENDED_TEXT = "The module's process has ended"
-MYCODOS_KEY = "A key of run_state can't begin with method: that's Mycodo's"
+MYCODOS_KEY = "A key of run_state can't begin with method: or mycodo: those are Mycodo's"
+# Under this it's kept that a Function stands down: one that's paused takes no channel over as it starts
+STANDS_DOWN_KEY = f"{RUN_KEY}mycodo:stands_down"
+# The options a Function can't change itself: they choose what it reads, or hold what isn't its to change
+NOT_ITS_OWN = ("measurement", "measurements", "device", "channel", "secret", "code", "group_list")
 # Characters of the line a Function says of what it's doing
 SHOWN_MOST = 300
 
@@ -169,7 +177,7 @@ class RunState(MutableMapping[str, Any]):
 
     def __init__(self, state: SavedState) -> None:
         self._state = state
-        # True once the Function was deactivated: what still runs of it saves nothing any more
+        # True once the Function was deactivated: what still runs of it, and its teardown(), save nothing any more
         self.ended = False
 
     def __getitem__(self, key: str) -> Any:
@@ -178,10 +186,10 @@ class RunState(MutableMapping[str, Any]):
         return self._state[RUN_KEY + key]
 
     def __setitem__(self, key: str, value: Any) -> None:
-        if self.ended:
-            raise ModuleError("The Function was deactivated: what it was in the middle of isn't saved any more")
         if not self.is_its_own(key):
             raise ModuleError(MYCODOS_KEY)
+        if self.ended:
+            return
         self._state[RUN_KEY + key] = value
 
     def __delitem__(self, key: str) -> None:
@@ -196,7 +204,7 @@ class RunState(MutableMapping[str, Any]):
     @staticmethod
     def is_its_own(key: str) -> bool:
         """Whether a key can be the module's, and isn't one of those Mycodo keeps the place in a method under."""
-        return not f"{RUN_KEY}{key}".startswith(METHOD_KEY)
+        return not f"{RUN_KEY}{key}".startswith((METHOD_KEY, f"{RUN_KEY}mycodo:"))
 
     def __len__(self) -> int:
         return sum(1 for _ in self)
@@ -551,8 +559,10 @@ class DeviceContext:
         clock_right: Callable[[], bool] | None = None,
         methods: Methods | None = None,
         stored_in: Callable[[str], str | None] | None = None,
+        shown_in: Callable[[str], str | None] | None = None,
     ) -> None:
         """
+        :param shown_in: and the unit it's shown in
         :param stored_in: the unit another device's measurement is stored in, by its ID
         :param methods: what the methods of all devices have in common: the daemon's
         :param devices: makes what the module activates and commands other devices with, given this context
@@ -569,6 +579,7 @@ class DeviceContext:
         """
         self.device = device
         self._module, self._stored_in = module, stored_in or (lambda measurement_id: None)
+        self._shown_in = shown_in or self._stored_in
         self.options = module.validate(device.options)
         self.channels: Mapping[int, Any] = {
             channel.number: SimpleNamespace(
@@ -591,6 +602,11 @@ class DeviceContext:
         self.run_state = RunState(self.state)
         self.shown = self.waits = ""
         self.again: float | datetime | None = None
+        # Why it wants no say over its channels, and whether this run is its period's own
+        self.stands_down = ""
+        self.on_time = True
+        # Saves some of its own options, on the loop: its runner has them before this returns
+        self.on_save_options: Callable[[dict[str, Any]], Coroutine[Any, Any, None]] | None = None
         # The methods that are picked in its options
         self.methods = DeviceMethods(
             methods or Methods(database),
@@ -735,6 +751,50 @@ class DeviceContext:
 
     def waiting(self, why: str) -> None:
         self.waits = str(why)[:SHOWN_MOST] or "It can't know yet what it wants"
+
+    def stand_down(self, why: str) -> None:
+        self.stands_down = str(why)[:SHOWN_MOST] or "It stands down"
+
+    def save_options(self, values: Mapping[str, Any]) -> Any:
+        """Save some of a Function's own options. Returns all of them, as they are now."""
+        if self.on_save_options is None:
+            raise ModuleError("Only a Function changes options of its own")
+        if self._on_the_loop():
+            raise ModuleError("save_options() waits for the database, so it's for a plain def method")
+        declared = {option["id"]: option for option in self._module.options}
+        for name in values:
+            if name not in declared:
+                raise ModuleError(f"There's no option {str(name)[:40]!r}")
+            if not declared[name].get("live") or declared[name]["type"] in NOT_ITS_OWN:
+                raise ModuleError(f"The option {name} isn't one that a module can change itself")
+        saving = self.on_save_options({name: _as_given(value) for name, value in values.items()})
+        try:
+            asyncio.run_coroutine_threadsafe(saving, self._loop).result()
+        except RuntimeError:
+            saving.close()
+            raise ModuleError("Mycodo is stopping") from None
+        except concurrent.futures.CancelledError:
+            raise ModuleError("Mycodo is stopping") from None
+        return self.options
+
+    def stored_in(self, measurement: Any) -> str | None:
+        return self._stored_in(_measurement_id(measurement))
+
+    def with_unit(self, measurement: Any, value: float, difference: bool = False, per: bool = False) -> str:
+        measurement_id = _measurement_id(measurement)
+        stored, shown = self._stored_in(measurement_id), self._shown_in(measurement_id)
+        if stored is None:
+            return number_in_words(value)
+        how = in_unit({"difference": difference, "per": per}, self.units, stored, shown or stored)
+        try:
+            value = how.out(value)
+        except (ArithmeticError, ValueError):
+            how = in_unit({"difference": difference, "per": per}, self.units, stored, stored)
+        return f"{number_in_words(value)} {how.said}".rstrip()
+
+    @property
+    def period(self) -> float | None:
+        return self.device.period
 
     def history(
         self,
@@ -900,6 +960,20 @@ class DeviceContext:
             told(str(message))
         else:
             self._loop.call_soon_threadsafe(told, str(message))
+
+
+def number_in_words(value: float) -> str:
+    """A number for a line someone reads: 22.35, 0.0123."""
+    return f"{round(value, 2):.10g}" if abs(value) >= 1 or not value else f"{value:.3g}"
+
+
+def _as_given(value: Any) -> Any:
+    """An option's value as it's saved, from one a module has: what it was given in a command's field."""
+    if isinstance(value, BaseModel):
+        return value.model_dump(mode="json")
+    if isinstance(value, Values):
+        return dict(vars(value))
+    return value.isoformat() if isinstance(value, date | clock_time) else value
 
 
 def _channel_options(module: LoadedModule, channel: Any) -> Any:

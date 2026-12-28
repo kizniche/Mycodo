@@ -18,9 +18,10 @@ A module is one file with a declaration (``MODULE``, a dict) and a class::
 
 from mycodo.methods import Answer as MethodAnswer
 from mycodo.methods import Is, Passed
-from mycodo.module import tracking
+from mycodo.module import tracking, uptime
 from mycodo.module.base import (
     API_VERSION,
+    About,
     Action,
     Answer,
     Change,
@@ -62,6 +63,7 @@ from mycodo.module.program import Run
 
 __all__ = [
     "API_VERSION",
+    "About",
     "Action",
     "ActionModule",
     "Answer",
@@ -99,4 +101,5 @@ __all__ = [
     "Run",
     "SetupError",
     "tracking",
+    "uptime",
 ]

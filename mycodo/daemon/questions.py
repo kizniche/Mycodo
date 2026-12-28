@@ -33,6 +33,7 @@ from mycodo.hardware.i2c import Device
 from mycodo.isolation import wire
 from mycodo.module import ModuleError
 from mycodo.module.hardware import I2CError, PinError
+from mycodo.registry import options as option_tools
 from mycodo.services.devices import RUN_KEY
 
 # Questions of one module that are answered at the same time. One that waits for a pin's edges takes long.
@@ -94,6 +95,13 @@ class Questions:
                 [(str(which), _named(values)) for which, values in lists]
             ),
             "clock_right": lambda: context.clock_right,
+            "on_time": lambda: context.on_time,
+            "stand_down": context.stand_down,
+            "with_unit": lambda measurement, value, difference, per: context.with_unit(
+                str(measurement), float(value), bool(difference), bool(per)
+            ),
+            "stored_in": lambda measurement: context.stored_in(str(measurement)),
+            "period": lambda: context.period,
             "outputs.state": lambda channel: context.outputs.state(str(channel)),
         }
         self._slow: dict[str, Callable[..., Any]] = {
@@ -108,6 +116,8 @@ class Questions:
             "outputs.release": lambda channel: context.outputs.release(str(channel)),
             "outputs.keep_off": lambda channel, why: context.outputs.keep_off(str(channel), str(why)[:SHOWN_MOST]),
             "outputs.free": lambda channel: context.outputs.free(str(channel)),
+            "save_options": lambda values: option_tools.finished(context.save_options(_named(values))),
+            "outputs.about": lambda channel: context.outputs.about(str(channel)),
             "outputs.taken_over": lambda channel: context.outputs.taken_over(str(channel)),
             "devices.activate": lambda device, active: context.devices.activate(str(device), active),
             "devices.command": lambda device, command, fields: context.devices.command(
@@ -218,10 +228,10 @@ class Questions:
         if not isinstance(key, str):
             raise TypeError("A key of the saved state is text")
         if name == "run_state":
-            if self._context.run_state.ended:
-                raise ModuleError("The Function was deactivated: what it was in the middle of isn't saved any more")
             if not self._context.run_state.is_its_own(key):
                 raise ModuleError(MYCODOS_KEY)
+            if self._context.run_state.ended:
+                return
             key = RUN_KEY + key
         elif key.startswith(OWN_KEYS):
             raise ModuleError(f"A key of the saved state can't begin with {key.partition(':')[0]}: that's Mycodo's")

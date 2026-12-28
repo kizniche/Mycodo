@@ -3,6 +3,7 @@
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from mycodo.registry import options as option_tools
 from mycodo.registry.loader import LoadedModule
 
 # Begins again with a method: every device that can have one has this command
@@ -55,3 +56,20 @@ def commands(module: LoadedModule | None) -> list[Mapping[str, Any]]:
         return []
     added = start_over(module)
     return [*module.declaration.get("commands", ()), *([added] if added is not None else [])]
+
+
+def offered(module: LoadedModule | None, values: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """The commands that say something to a device with these options, for its page. Without those whose show_if
+    doesn't hold, and without "Start over" where no method is followed."""
+    if module is None:
+        return []
+    own = [command["id"] for command in module.declaration.get("commands", ())]
+    return [
+        command
+        for command in commands(module)
+        if (
+            option_tools.holds(command.get("show_if"), module.options, values)
+            if command["id"] in own
+            else option_tools.follows_a_method(module.options, values)
+        )
+    ]

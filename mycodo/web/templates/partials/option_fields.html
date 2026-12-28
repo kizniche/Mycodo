@@ -1,13 +1,19 @@
 {# A field for each of a module's options, drawn from what the module declares (see mycodo/web/forms.py) #}
 {# form_at: where the form is drawn again, for one that isn't a device's own page (an Action's) #}
 {% macro redraw(f) %}{% if f.controls %} hx-post="{{ form_at if form_at is defined and form_at else "/" ~ kind.path ~ "/" ~ device.id }}/form" hx-trigger="change" hx-target="#options" hx-swap="innerHTML" hx-include="closest form"{% endif %}{% endmacro %}
-{% macro text_value(value) %}{{ "" if value is none else value }}{% endmacro %}
+{% macro text_value(value) %}{{ "" if value is none else value|int if value is float and value|abs < 1e15 and value == value|int else value }}{% endmacro %}
 {% macro one(f) %}
 <div class="field{% if f.error %} invalid{% endif %}">
   {# Only a field that can be changed says it's there: what can't be is never read from the form #}
   {% if f.editable %}<input type="hidden" name="shown.{{ f.id }}" value="1">{% endif %}
+  {# What it was filled in with: left as it is, the option keeps what's saved then #}
+  {% if f.was is not none %}<input type="hidden" name="was.{{ f.id }}" value="{{ f.was }}">{% endif %}
+  {% if f.in_unit %}<input type="hidden" name="unit.{{ f.id }}" value="{{ f.in_unit.unit }}">{% endif %}
   {% set d = f.declared %}
-  {% if not f.editable %}
+  {% if f.type == "measurement_value" and not f.editable and f.note %}
+    <span class="label">{{ f.label }}</span>
+    <span class="help">{{ f.note }}</span>
+  {% elif not f.editable %}
     <span class="label">{{ f.label }}</span>
     <code class="readonly">{{ f.value|tojson if f.value is not none else "–" }}</code>
     <span class="help">{{ _("Your role can't change code.") if f.type == "code" else _("Can't be changed on this page yet.") }}</span>
@@ -75,6 +81,11 @@
     <label>{{ f.label }}{% if f.required %} <span class="needed">*</span>{% endif %}
       <span class="with-unit"><input name="{{ f.name }}" value="{{ text_value(f.value) }}" inputmode="decimal" autocomplete="off"{{ redraw(f) }}>
       {% if f.type == "duration" %}<span class="muted">{{ _("seconds") }}</span>{% elif d.get("unit") %}<span class="muted">{{ d.get("unit") }}</span>{% endif %}</span>
+    </label>
+  {% elif f.type == "measurement_value" %}
+    <label>{{ f.label }}{% if f.required %} <span class="needed">*</span>{% endif %}
+      <span class="with-unit"><input name="{{ f.name }}" value="{{ f.text }}" inputmode="decimal" autocomplete="off"{{ redraw(f) }}>
+      {% if f.in_unit.said %}<span class="muted">{{ f.in_unit.said }}</span>{% endif %}</span>
     </label>
   {% elif f.type == "time_of_day" %}
     <label>{{ f.label }}<input type="time" name="{{ f.name }}" value="{{ text_value(f.value) }}" step="1"></label>

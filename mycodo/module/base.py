@@ -68,10 +68,30 @@ class Answer:
     state: str
     # What it waits for, or what went wrong
     why: str = ""
+    # It's to be off, nothing else asks for it to be on, and only for a moment it isn't yet: its shortest time
+    # on isn't over, or its Output is at it. What must not be on together with it waits for that
+    going_off: bool = False
 
     @property
     def done(self) -> bool:
         return self.state == "done"
+
+
+@dataclass(frozen=True)
+class About:
+    """What's set for an output channel, and whether a user has the say over it now."""
+
+    # "on_off", "pwm", or "amount" for one that gives a volume or another amount
+    type: str
+    # The shortest time it's on and off, in seconds: an "on" that's shorter lasts so long all the same
+    min_on: float = 0.0
+    min_off: float = 0.0
+    # Who switches it by a manual override. Empty: nobody
+    override: str = ""
+    # For an amount: it's a level that stays, such as a valve's position, and not a dose that's given once
+    level: bool = False
+    # Whether what this Function asked of it last still counts: its time isn't over, and no failure ended it
+    asked: bool = False
 
 
 class Outputs(Protocol):
@@ -110,6 +130,10 @@ class Outputs(Protocol):
     def state(self, channel: Any) -> str | float | None:
         """ "on", "off", an amount, or None when it isn't known."""
 
+    def about(self, channel: Any) -> About:
+        """For a Function or its Action: a channel's type and its shortest times, as they're set now, and
+        whether a user has overridden it."""
+
     def taken_over(self, channel: Any) -> str:
         """For a Function or its Action: why what this last asked of the channel isn't what's asked of it any
         more, in words: a user set a manual override or switched it, another Function's Action or another
@@ -135,8 +159,8 @@ class Devices(Protocol):
 class Context(Protocol):
     """What Mycodo gives a running module. The daemon has one; mycodo.module.testing has one for tests."""
 
-    @property
-    def options(self) -> Any: ...
+    # A Function's are others once it saved some
+    options: Any
 
     @property
     def channels(self) -> Mapping[int, Any]: ...
@@ -170,6 +194,20 @@ class Context(Protocol):
 
     @property
     def run_state(self) -> MutableMapping[str, Any]: ...
+
+    @property
+    def on_time(self) -> bool: ...
+
+    def stand_down(self, why: str) -> None: ...
+
+    def save_options(self, values: Mapping[str, Any]) -> Any: ...
+
+    def with_unit(self, measurement: Any, value: float, difference: bool = False, per: bool = False) -> str: ...
+
+    def stored_in(self, measurement: Any) -> str | None: ...
+
+    @property
+    def period(self) -> float | None: ...
 
     def latest(self, measurement: Any, max_age: timedelta | float | None = None) -> float | None: ...
 
@@ -210,6 +248,11 @@ class Module:
 
     def __init__(self, context: Context) -> None:
         self._context = context
+
+    @property
+    def period(self) -> float | None:
+        """The device's period in seconds, as its user set it. None for a module without one."""
+        return self._context.period
 
     @property
     def options(self) -> Any:
@@ -315,6 +358,22 @@ class Module:
         which steps it passed, and to freeze it, go to another step or day, or begin again."""
         return self._context.program(option)
 
+    def stored_in(self, measurement: Any) -> str | None:
+        """The unit a measurement's values are in, by its key: ``"celsius"``. For ``self.units.convert()``. None
+        when the measurement isn't there any more."""
+        return self._context.stored_in(measurement)
+
+    def with_unit(self, measurement: Any, value: float, difference: bool = False, per: bool = False) -> str:
+        """A value of a measurement as its user reads it: in the unit it's shown in, such as "72.5 °F". For a
+        line the module shows or logs.
+
+        :param measurement: an option of type ``measurement``
+        :param value: in the measurement's storage unit, as ``latest()`` and ``tracked()`` give it
+        :param difference: it's one ("2 above"), which is converted without an offset
+        :param per: it's something per unit of the measurement, such as a gain: "5.56 per °F"
+        """
+        return self._context.with_unit(measurement, value, difference, per)
+
     def history(
         self, measurement: Any, since: datetime, until: datetime | None = None, every: timedelta | None = None
     ) -> list[tuple[datetime, float]]:
@@ -419,7 +478,8 @@ class Function(Module):
     @property
     def run_state(self) -> MutableMapping[str, Any]:
         """What the Function was in the middle of (the step of a method, the time that's left). As
-        ``state``, but emptied when a user deactivates it, so it begins anew when it's activated again."""
+        ``state``, but emptied when a user deactivates it, so it begins anew when it's activated again.
+        What ``teardown()`` writes to it then isn't kept."""
         return self._context.run_state
 
     def run_again(self, when: float | datetime) -> None:
@@ -437,6 +497,29 @@ class Function(Module):
         measurement yet". They stay as they are, for as long as they would have, instead of going off. One
         that was set "on" without a time stays on for as long as this waits, so give a time."""
         self._context.waiting(why)
+
+    def stand_down(self, why: str) -> None:
+        """Say, in a run, that it wants no say over the channels it controls: "Paused". They go to their
+        default state, or to the next Function that controls them, and a user can switch them. Until a run
+        that doesn't say it: also after a restart, where one that's paused takes nothing over first."""
+        self._context.stand_down(why)
+
+    @property
+    def on_time(self) -> bool:
+        """In a run: whether it's one of those its period is for. False for one between them, since something
+        changed, a setting was saved, or it asked for it."""
+        return self._context.on_time
+
+    def save_options(self, **values: Any) -> None:
+        """Change some of its own options, as a user does on its page: a command that sets the setpoint. Only
+        ones declared ``live``, and none that choose a device or a measurement, or hold a password or code.
+        ``self.options`` has them when this returns, unless a user has just saved something else too that the
+        Function is started again for: then it has them after that. Raises ModuleError with what's wrong with a
+        value.
+
+        It writes the settings, and is for what a user asked for, not for each run: what the module keeps for
+        itself goes in ``self.state``."""
+        self._context.options = self._context.save_options(values)
 
     @property
     def clock_right(self) -> bool:

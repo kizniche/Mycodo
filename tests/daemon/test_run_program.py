@@ -429,7 +429,7 @@ def test_what_it_records_is_of_the_programs_kind(devices, database, notes, grow,
     with pytest.raises(InvalidOptions, match="Tent 1 has recorded values of the kind humidity"):
         devices.update(device.id, options={"program": {"method": grow.id}})
     devices.update(device.id, enabled=False)
-    with pytest.raises(InvalidOptions, match="Add another Run a Program for a method of the kind temperature"):
+    with pytest.raises(InvalidOptions, match="Add another Run a Program for one of the kind temperature"):
         devices.update(device.id, options={"program": {"method": grow.id}})
     with database.read() as session:
         assert session.get(DeviceState, (device.id, RECORDED_KEY)) is not None

@@ -49,7 +49,7 @@ from mycodo.daemon.outputs import (
     Step,
 )
 from mycodo.daemon.runner import reason
-from mycodo.module import ModuleError
+from mycodo.module import About, Answer, ModuleError
 from mycodo.services import DeviceInfo
 from mycodo.services.devices import channel_label
 
@@ -80,6 +80,9 @@ class _Share:
     label: str
     type: str
     demand: Demand = field(default_factory=Demand)
+    # Its shortest times on and off, in seconds
+    min_on: float = 0.0
+    min_off: float = 0.0
     # Why it isn't at what it should be yet
     waiting: str = ""
     # The same as it was found in the channel's turn: it's said once it's known what came of that
@@ -154,6 +157,7 @@ class Sharing:
                     # Except which Function decides: that's what the order is for, so the channel follows
                     share.demand.order = order
                     self._look_at(share)
+            share.min_on, share.min_off = (float(settings.get(name) or 0.0) for name in ("min_on", "min_off"))
             after = settings.get("after_max_on")
             share.demand.rest = float(after) if isinstance(after, int | float) else None
         for share in [one for one in self._shares.values() if one.device_id == device.id]:
@@ -367,6 +371,20 @@ class Sharing:
         """Whether a channel is one that can be asked for: on or off, or a duty cycle, not an amount."""
         return channel_id in self._shares
 
+    def about(self, channel_id: str, function: str = "") -> About:
+        """What's set for a channel. One that isn't known here takes amounts.
+
+        :param function: who wants to know, and whether it asks for something itself
+        """
+        share = self._shares.get(channel_id)
+        if share is None:
+            found = self._find(channel_id)
+            return About("amount", level=found is not None and not found[0].channels[found[1]].dose)
+        decision = share.demand.decide(_now())
+        override = " and ".join(decision.by) or "a user" if decision.source == OVERRIDE else ""
+        asked = share.demand.asked(function, _now()) is not None
+        return About(share.type, share.min_on, share.min_off, override, asked=asked)
+
     def last_amount(self, channel_id: str) -> float:
         """The duty cycle that "on" alone means."""
         found = self._find(channel_id)
@@ -427,9 +445,8 @@ class Sharing:
             share.demand.rename(function, name)
             self._look_at(share)
 
-    async def answer(self, channel_id: str, function: str, keep_off: bool = False) -> tuple[bool | None, str]:
-        """Wait until what a Function asks of a channel is done, or it's known why it isn't. Returns
-        True and nothing; False and what's in the way for now; or None and what went wrong.
+    async def answer(self, channel_id: str, function: str, keep_off: bool = False) -> Answer:
+        """Wait until what a Function asks of a channel is done, or it's known why it isn't.
 
         :param keep_off: for one that keeps it off, whatever it asks for besides
         """
@@ -442,25 +459,43 @@ class Sharing:
         if want is not None and (
             decision.want.on != want.on or (decision.source == OVERRIDE and decision.want.amount != want.amount)
         ):
-            return False, _in_the_way(share, decision)
+            return Answer("waiting", _in_the_way(share, decision))
         found = self._find(channel_id)
         if found is not None and found[0].channels[found[1]].lost:
-            return None, found[0].channels[found[1]].problem
+            return Answer("failed", found[0].channels[found[1]].problem)
         if share.failed:
-            return None, (found[0].channels[found[1]].problem if found is not None else "") or share.waiting
+            problem = found[0].channels[found[1]].problem if found is not None else ""
+            return Answer("failed", problem or share.waiting)
         if want is not None and not want.on and not share.waiting and found is not None:
             # Its Output is at it, which isn't done yet: nothing else may count on it
             channel = found[0].channels[found[1]]
             if channel.off_waits and not channel.overdue:
                 left = channel.timer.when() - now if channel.timer is not None else 0.0
-                return False, f"{share.label} stays on for {max(left, 0.0):.0f} s more: its shortest time on isn't over"
+                why = f"{share.label} stays on for {max(left, 0.0):.0f} s more: its shortest time on isn't over"
+                return Answer("waiting", why, going_off=True)
             if channel.overdue or channel.may_be_on is not False:
-                return None, channel.problem or f"It isn't known whether {share.label} is off"
-        return not share.waiting, share.waiting
+                return Answer("failed", channel.problem or f"It isn't known whether {share.label} is off")
+        return Answer("waiting" if share.waiting else "done", share.waiting)
+
+    def goes_off(self, channel_id: str) -> bool:
+        """Whether a channel is to be off, with all that's asked of it, and its Output is at it for the first
+        time. One that failed before can fail for hours."""
+        share, found = self._share(channel_id), self._find(channel_id)
+        if share.failed or found is None or found[0].channels[found[1]].overdue:
+            return False
+        return not share.demand.decide(_now()).want.on
 
     def withdraw(self, channel_id: str, function: str) -> None:
         share = self._share(channel_id)
         share.demand.withdraw(function)
+        self._look_at(share)
+
+    def stand_down(self, channel_id: str, function: str) -> None:
+        """A Function wants no say over a channel for now: its request ends, and it doesn't control it. What
+        one of its Actions asked for stays, and what it keeps off."""
+        share = self._share(channel_id)
+        share.demand.withdraw(function, own=True)
+        share.demand.uncontrol(function)
         self._look_at(share)
 
     def lapse(self, function: str, after: float) -> None:

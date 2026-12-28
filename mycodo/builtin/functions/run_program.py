@@ -26,9 +26,9 @@ MODULE: FunctionModule = {
         "at, and goes on to the next step when it's time.",
         "By itself this switches nothing. What the program does is up to you: add Actions that run when a step "
         "begins or ends, to switch the lights or write in the log.",
-        "Other Functions can also go by it, where they have an option for that, so all of them are at the same day "
-        "of the grow. Freeze it, or put it on another day, and they follow. None of the Functions that come with "
-        "Mycodo has that option yet.",
+        "Other Functions can go by it, so all of them are at the same day of the grow: choose this Function under "
+        '"Goes by the run" of a PID, an On/Off Control or a Follow Function. Freeze it, or put it on another day, '
+        "and they follow.",
         "To set it up: make a program under Methods, pick it on this Function's page under Program, and save. Add the "
         "Actions you want and activate each of them. Activate this Function last: it begins at once, or on the date "
         "you set, and an Action for the first step's beginning that's added later has missed it.",

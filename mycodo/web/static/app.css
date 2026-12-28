@@ -288,6 +288,12 @@ form.command { margin-top: var(--gap); }
 form.command + form.command { border-top: 1px solid var(--line); padding-top: var(--gap); }
 form.command p { margin: 0; }
 form.command fieldset { display: grid; gap: var(--gap); border: 0; margin: 0; padding: 0; }
+/* One that asks for nothing: what it does stands beside its button */
+form.command.plain fieldset { grid-template-columns: minmax(7em, max-content) minmax(0, 1fr); align-items: center; }
+form.command.plain fieldset > p { order: 1; max-width: 80ch; }
+form.command.plain .bar > button { width: 100%; }
+form.command.plain:has(+ .plain) .said:empty { display: none; }
+details.advanced > form.command:first-of-type { margin-top: 0; }
 form.add-action { margin-top: var(--gap); }
 details.delete > summary { cursor: pointer; color: var(--muted); }
 details.delete form { margin-top: var(--gap); }

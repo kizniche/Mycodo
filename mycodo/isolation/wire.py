@@ -17,7 +17,7 @@ from collections.abc import Mapping, Set
 from datetime import date, datetime, time, timedelta
 from typing import Any, NoReturn
 
-from mycodo.module import Answer, Change, ModuleError, Reading, SetupError
+from mycodo.module import About, Answer, Change, ModuleError, Reading, SetupError
 from mycodo.module.hardware import I2CError, NoAnswer, NoSuchPin, PinError, PinInUse, PwmNotSetUp
 from mycodo.module.values import Values
 from mycodo.text import sound
@@ -123,7 +123,9 @@ def _out(value: Any) -> Any:
     if isinstance(value, Change):
         return {"$change": [value.kind, value.id, value.value, value.time.isoformat()]}
     if isinstance(value, Answer):
-        return {"$answer": [value.state, value.why]}
+        return {"$answer": [value.state, value.why, value.going_off]}
+    if isinstance(value, About):
+        return {"$about": [value.type, value.min_on, value.min_off, value.override, value.level, value.asked]}
     if isinstance(value, list | tuple | Set):
         return [_out(one) for one in value]
     if callable(getattr(type(value), "__float__", None)):
@@ -170,8 +172,11 @@ def _in(value: Any) -> Any:
         kind, changed, now, at = given
         return Change(str(kind), str(changed), now, datetime.fromisoformat(at))
     if key == "$answer":
-        state, why = given
-        return Answer(str(state), str(why))
+        state, why, going_off = given
+        return Answer(str(state), str(why), bool(going_off))
+    if key == "$about":
+        kind, on, off, override, level, asked = given
+        return About(str(kind), float(on), float(off), str(override), bool(level), bool(asked))
     raise WireError(f"A value of a kind that isn't known: {key[:40]}")
 
 

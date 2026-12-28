@@ -5,6 +5,7 @@ for each from that declaration, so a module needs no page of its own. Options of
 pages can't edit yet are shown as they are and keep their saved value.
 """
 
+import json
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -17,13 +18,13 @@ from starlette.datastructures import FormData
 from mycodo.hardware.i2c import SYS, buses, identity, what
 from mycodo.registry import options as option_tools
 from mycodo.units import UnitError
+from mycodo.units.shown import InUnit, in_unit
 
-# The option types a page has a field for. The rest (several measurements, a value of a measurement) come
-# with the Functions that have them.
+# The option types a page has a field for. The rest (several measurements) come with the Functions that have them.
 EDITABLE = {
     "text", "multiline_text", "secret", "integer", "number", "duration", "boolean", "select", "multi_select",
     "time_of_day", "date", "gpio_pin", "i2c", "spi", "uart", "bluetooth", "code", "group_list", "kind", "unit",
-    "channel", "device", "measurement", "method",
+    "channel", "device", "measurement", "measurement_value", "method",
 }  # fmt: skip
 # The types that choose something of another device, which a page needs the others for (Picks)
 CHOSEN = {"channel", "device", "measurement", "method"}
@@ -32,6 +33,11 @@ ITEM_ID, REMOVE = option_tools.ITEM_ID, "remove"
 PREFIX = "option."
 # A field that's on the form says so, so a checkbox that isn't ticked can be told from one that isn't there
 SHOWN = "shown."
+# What a field was filled in with, for one whose option can change while its page is open, and the unit it's in
+WAS, IN_UNIT = "was.", "unit."
+# What's never sent to a page a second time, or has parts that are looked at one by one
+_NOT_KEPT = ("secret", "code", "group_list")
+CHOOSE_FIRST = "Choose the measurement first."
 _LABELS = {"i2c": "I2C bus and address", "spi": "SPI bus", "uart": "Serial port", "bluetooth": "Bluetooth address"}
 _HEX = re.compile(r"(?:0x)?([0-9a-f]{1,2})")
 # What the bus picker sends for "the bus this was set up on", when that bus isn't on the system
@@ -75,6 +81,8 @@ class Picks:
     methods: Sequence[Pick] = ()
     # Draws a method, by its ID, for under the option that has chosen it
     draw: Callable[[str], Markup] | None = None
+    # By measurement ID: the unit its values are stored in, and the one it's shown in
+    measured: Mapping[str, tuple[str, str]] = field(default_factory=dict)
 
 
 @dataclass
@@ -114,6 +122,15 @@ class Field:
     items: list[Item] = field(default_factory=list)
     # For a method: the one that's chosen, drawn
     drawing: Markup = Markup("")
+    # For a value of a measurement: as it's shown, and in which unit. None: no measurement is chosen
+    in_unit: InUnit | None = None
+    # What the saved value is on this form, sent back with it. None: nothing to send
+    was: str | None = None
+
+    @property
+    def text(self) -> str:
+        """A number as it's shown."""
+        return self.in_unit.shown(self.value) if self.in_unit is not None else str(self.value or "")
 
     @property
     def name(self) -> str:
@@ -133,8 +150,13 @@ def fields(
     units: Any = None,
     path: str = "",
     picks: Picks | None = None,
+    around: Mapping[str, Any] | None = None,
+    saved: Mapping[str, Any] | None = None,
 ) -> list[Field]:
     """A field for each option that's shown for these values.
+
+    :param around: for a command's fields: the device's own options, one of which such a value belongs to
+    :param saved: the values that are saved, when ``values`` aren't those but what was typed
 
     :param typed_again: the whole page is shown again after a save that was refused. What was typed
         into a password or key field isn't sent back, so such a field says to type it again.
@@ -146,14 +168,20 @@ def fields(
     :param picks: the other devices with their channels and measurements, for the options that choose one.
         Without them such an option is shown and can't be changed.
     """
-    errors = errors or {}
+    errors, around, saved = errors or {}, around or {}, values if saved is None else saved
+    measured = picks.measured if picks is not None else {}
     shown = option_tools.shown_options(options, values)
+    if picks is not None:
+        types = {pick.id: pick.type for pick in picks.channels}
+        shown -= {option["id"] for option in options if _for_another_type(option, values, types)}
     controlling = {option["show_if"]["option"] for option in options if option.get("show_if")}
     # The units offered depend on the kind chosen: the form is drawn again when it changes
     controlling |= {option["id"] for option in options if option["type"] == "kind"}
     # So do the commands, on the device. And what's said under a channel is about the one that's chosen.
     controlling |= {option["command_of"] for option in options if option.get("command_of")}
     controlling |= {option["id"] for option in options if option["type"] in ("channel", "method")}
+    # And the unit of a value, on the measurement
+    controlling |= {option["of"] for option in options if option["type"] == "measurement_value"}
     found = []
     for option in options:
         if option["id"] not in shown:
@@ -177,6 +205,13 @@ def fields(
             controls=option["id"] in controlling,
             retype=typed_again and kind == "secret" and bool(value),
         )
+        if one.editable and option.get("live") and not path and kind not in _NOT_KEPT:
+            one.was = json.dumps(saved.get(option["id"]))
+        if kind == "measurement_value":
+            one.in_unit = _unit_of(option, values, around, units, measured) if units is not None else None
+            one.editable = one.in_unit is not None
+            one.note = "" if one.editable else CHOOSE_FIRST
+            one.was = one.in_unit.shown(saved.get(option["id"])) if one.in_unit is not None else None
         if kind in ("select", "multi_select"):
             chosen = value if isinstance(value, list) else [value]
             one.choices = [
@@ -223,8 +258,9 @@ def fields(
             if not measures:
                 one.note = "Choose what it measures first."
         elif kind == "group_list":
-            saved = [item for item in value or [] if isinstance(item, Mapping)]
-            for index, item in enumerate([*saved, {}]):
+            items = [item for item in value or [] if isinstance(item, Mapping)]
+            before = {item.get(ITEM_ID): item for item in saved.get(option["id"]) or [] if isinstance(item, Mapping)}
+            for index, item in enumerate([*items, {}]):
                 inner = fields(
                     option.get("options", []),
                     item,
@@ -235,6 +271,8 @@ def fields(
                     path=f"{path}{option['id']}.{index}.",
                     picks=picks,
                     device_id=device_id,
+                    around=values,
+                    saved=before.get(item.get(ITEM_ID), item),
                 )
                 one.items.append(Item(item.get(ITEM_ID), inner))
             # What's wrong with the list as a whole: what's wrong with an item is at its fields
@@ -261,6 +299,15 @@ def fields(
                 )
         found.append(one)
     return found
+
+
+def _for_another_type(option: Mapping[str, Any], values: Mapping[str, Any], types: Mapping[str, str]) -> bool:
+    """Whether an option is for channels of another type than the one that's chosen."""
+    show_if = option.get("show_if") or {}
+    chosen = values.get(show_if.get("option", ""))
+    if "types" not in show_if or not isinstance(chosen, Mapping):
+        return False
+    return types.get(str(chosen.get("channel"))) not in show_if["types"]
 
 
 def _offered(option: Mapping[str, Any], picks: Picks, device_id: str | None) -> list[Pick]:
@@ -325,24 +372,54 @@ def read(
     current: Mapping[str, Any],
     may_edit_code: bool = False,
     path: str = "",
+    units: Any = None,
+    measured: Mapping[str, tuple[str, str]] | None = None,
+    around: Mapping[str, Any] | None = None,
+    wrong: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """The options a posted form says, on top of the saved ones.
+
+    An option that can change while its page is open (a setpoint that's set by a command) keeps what's
+    saved now when its field is as it was shown. So the page of someone who changes a gain doesn't put
+    an older setpoint back.
+
+    :param units: Mycodo's units, for values of a measurement
+    :param measured: for those too: by measurement ID, the unit it's stored in and the one it's shown in
+    :param around: as for fields()
+    :param wrong: gets what's wrong with a value, by option ID: one that was typed in another unit than the
+        measurement is shown in now. Without it, as when the form is only drawn again, the number stays.
 
     An option that wasn't on the form (hidden by another option, or of a type the pages can't
     edit) keeps its value. What was typed is passed on as it is where it isn't a value of the
     option's type, so the check of the options says what's wrong with it, at its field.
     """
     values = dict(current)
-    for option in options:
+    # Values of a measurement last: which one it is can be on the form after them
+    for option in sorted(options, key=lambda one: bool(one["type"] == "measurement_value")):
         kind, name = option["type"], PREFIX + path + option["id"]
         if SHOWN + path + option["id"] not in form or kind not in EDITABLE or (kind == "code" and not may_edit_code):
             continue
         if kind == "group_list":
-            values[option["id"]] = _items(option, form, current.get(option["id"]), may_edit_code, path)
+            more = {"units": units, "measured": measured, "around": values, "wrong": wrong}
+            values[option["id"]] = _items(option, form, current.get(option["id"]), may_edit_code, path, more)
             continue
         typed = form.get(name)
         text = typed.strip() if isinstance(typed, str) else ""
         value: Any
+        if kind == "measurement_value":
+            now = _unit_of(option, values, around or {}, units, measured) if units is not None else None
+            if now is not None:
+                before = _unit_of(option, current, around or {}, units, measured, stored=True)
+                same = before is None or before.unit == _stored(option, values, around or {}, measured)
+                untouched = same and text == _field(form, WAS + path + option["id"])
+                typed_in = _field(form, IN_UNIT + path + option["id"])
+                chosen = _chosen_measurement(option, values, around or {})
+                if untouched and (typed_in == now.unit or chosen == _chosen_measurement(option, current, around or {})):
+                    continue
+                values[option["id"]] = now.typed(text)
+                if typed_in != now.unit and wrong is not None and text:
+                    wrong[path + option["id"]] = f"This is in {now.said} now, and was typed in another unit: look at it"
+            continue
         if kind in ("text", "gpio_pin", "time_of_day", "date", "kind", "unit"):
             value = text or None
         elif kind in ("multiline_text", "code"):
@@ -384,11 +461,61 @@ def read(
         else:
             address, adapter = _part(form, name, "address").upper(), _part(form, name, "adapter")
             value = ({"address": address} | ({"adapter": adapter} if adapter else {})) if address else None
+        if WAS + path + option["id"] in form and _same(kind, value, _field(form, WAS + path + option["id"])):
+            continue
         values[option["id"]] = value
     return values
 
 
-def _items(option: Mapping[str, Any], form: FormData, saved: Any, may_edit_code: bool, path: str) -> list[Any]:
+def _field(form: FormData, name: str) -> str:
+    typed = form.get(name)
+    return typed.strip() if isinstance(typed, str) else ""
+
+
+def _same(kind: str, value: Any, was: str) -> bool:
+    """Whether what a form says is what the field was filled in with."""
+    try:
+        before = json.loads(was)
+    except ValueError:
+        return False
+    if kind == "time_of_day":
+        # A field without seconds sends none
+        value, before = (f"{one}:00" if isinstance(one, str) and len(one) == 5 else one for one in (value, before))
+    return bool(value == before) or (value in (None, "", []) and before in (None, "", []))
+
+
+def _chosen_measurement(option: Mapping[str, Any], values: Mapping[str, Any], around: Mapping[str, Any]) -> str:
+    """The measurement that an option's value is of."""
+    chosen = values.get(option["of"]) if option["of"] in values else around.get(option["of"])
+    return str(chosen.get("measurement") or "") if isinstance(chosen, Mapping) else ""
+
+
+def _stored(
+    option: Mapping[str, Any], values: Mapping[str, Any], around: Mapping[str, Any], measured: Any
+) -> str | None:
+    units = (measured or {}).get(_chosen_measurement(option, values, around))
+    return units[0] if units is not None else None
+
+
+def _unit_of(
+    option: Mapping[str, Any],
+    values: Mapping[str, Any],
+    around: Mapping[str, Any],
+    units: Any,
+    measured: Mapping[str, tuple[str, str]] | None,
+    stored: bool = False,
+) -> InUnit | None:
+    """How a value of a measurement is shown: in the unit that one is shown in. None without one.
+
+    :param stored: as it's stored instead
+    """
+    known = (measured or {}).get(_chosen_measurement(option, values, around))
+    return in_unit(option, units, known[0], known[0] if stored else known[1]) if known is not None else None
+
+
+def _items(
+    option: Mapping[str, Any], form: FormData, saved: Any, may_edit_code: bool, path: str, more: Mapping[str, Any]
+) -> list[Any]:
     """A list's items as the form says: each kept item by its ID, in the form's order, less those to
     be removed, and the empty one at the end added when something was filled in."""
     name = PREFIX + path + option["id"]
@@ -416,6 +543,7 @@ def _items(option: Mapping[str, Any], form: FormData, saved: Any, may_edit_code:
             dict(before.get(item_id) or {}),
             may_edit_code,
             f"{path}{option['id']}.{place}.",
+            **more,
         )
         if item_id is None and all(item.get(key) in (None, "", [], defaults.get(key)) for key in item):
             # The empty one at the end, left empty

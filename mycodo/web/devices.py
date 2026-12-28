@@ -33,6 +33,7 @@ from mycodo.module.program import RUN_MODULE
 from mycodo.registry import InvalidOptions, LoadedModule, Registry
 from mycodo.registry import options as option_tools
 from mycodo.registry.commands import commands as declared_commands
+from mycodo.registry.commands import offered
 from mycodo.services import (
     DeviceInfo,
     DeviceService,
@@ -255,6 +256,8 @@ class CommandView:
     help: str
     confirm: str
     fields: list[forms.Field]
+    # Folded away below the others
+    advanced: bool = False
 
 
 def chooses_devices(module: LoadedModule | None) -> bool:
@@ -270,6 +273,12 @@ def chooses_devices(module: LoadedModule | None) -> bool:
         )
 
     return has(module.options)
+
+
+def _measured_units(listed: Sequence[DeviceInfo]) -> dict[str, tuple[str, str]]:
+    """By measurement ID: the unit its values are stored in, and the one it's shown in."""
+    every = (measurement for one in listed for measurement in one.measurements)
+    return {one.id: (one.storage_unit, one.display_unit or one.storage_unit) for one in every}
 
 
 def chooses_a(module: LoadedModule | None, type: str) -> bool:
@@ -880,7 +889,14 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
             forms.Pick(one.id, f"{one.name} · {called.get(one.kind, one.kind)}", kind=one.kind, module=one.module)
             for one in top
         ]
-        return forms.Picks(listed, channels, measurements, commands, shared, listed_methods, draw)
+        measured = _measured_units(top)
+        return forms.Picks(listed, channels, measurements, commands, shared, listed_methods, draw, measured)
+
+    def units_for(options: Sequence[Mapping[str, Any]]) -> Mapping[str, tuple[str, str]]:
+        """The units of the measurements there are, for a form with values of one."""
+        if not any(option["type"] in ("measurement_value", "group_list") for option in options):
+            return {}
+        return _measured_units(devices.all())
 
     def lists_of(device: DeviceInfo) -> list[tuple[str, str]]:
         """The lists of Actions a device has, each as its ID and what its module calls it ("" where
@@ -940,15 +956,17 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
     def command_views(device: DeviceInfo, module: LoadedModule | None, picks: forms.Picks) -> list[CommandView]:
         """The commands of a device, each with the fields it asks for. "Measure now" has a button of its own."""
         found = []
-        for command in declared_commands(module):
+        for command in offered(module, device.options):
             fields = command.get("fields", [])
             begins = option_tools.to_stored(option_tools.validate(option_tools.build_model("fields", fields), {}))
-            asked = forms.fields(fields, begins, units=registry.units, picks=picks, device_id=device.id)
+            asked = forms.fields(
+                fields, begins, units=registry.units, picks=picks, device_id=device.id, around=device.options
+            )
             for one in asked:
                 # The device's own form is the one that's drawn again when an option changes
                 one.controls = False
             label, says, confirm = (str(command.get(name, "")) for name in ("label", "help", "confirm"))
-            found.append(CommandView(command["id"], label, says, confirm, asked))
+            found.append(CommandView(command["id"], label, says, confirm, asked, bool(command.get("advanced"))))
         return found
 
     def context(login: LoginInfo, **more: Any) -> dict[str, Any]:
@@ -1080,6 +1098,7 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
                 device_id=device.id,
                 units=registry.units,
                 picks=picks,
+                saved=device.options,
             )
             if module is not None
             else []
@@ -1191,7 +1210,10 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
             except ValueError:
                 errors[name] = "A number of seconds is needed"
         if module is not None:
-            typed["options"] = forms.read(module.options, form, device.options, may_code)
+            measured = await run_in_threadpool(units_for, module.options)
+            typed["options"] = forms.read(
+                module.options, form, device.options, may_code, units=registry.units, measured=measured, wrong=errors
+            )
             changes["options"] = typed["options"]
         if not errors:
             try:
@@ -1240,7 +1262,10 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
         may_code = login.user.may(Permission.EDIT_CODE)
         found = []
         if module is not None:
-            values = forms.read(module.options, form, device.options, may_code)
+            picks = await run_in_threadpool(picks_for, device)
+            values = forms.read(
+                module.options, form, device.options, may_code, units=registry.units, measured=picks.measured
+            )
             found = forms.fields(
                 module.options,
                 values,
@@ -1250,7 +1275,8 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
                 pins=await pins_for(module.options),
                 device_id=device.id,
                 units=registry.units,
-                picks=await run_in_threadpool(picks_for, device),
+                picks=picks,
+                saved=device.options,
             )
         return site.page(request, "partials/option_fields.html", login, **context(login, fields=found, device=device))
 
@@ -1275,8 +1301,10 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
         except ServiceError as error:
             return await device_page(request, login, device, 400, problem=str(error))
         if any(changes[one.id]["enabled"] != one.enabled for one in device.measurements):
-            # What's recorded is the daemon's business. A name or the unit it's shown in isn't.
+            # What's recorded is a reason to start it again. The unit it's shown in is only said to the daemon.
             await daemon.reload(device.id)
+        elif any(changes[one.id]["display_unit"] != one.display_unit for one in device.measurements):
+            await daemon.units_changed(device.id)
         return RedirectResponse(f"{base}/{device.id}?saved=1#measurements", 303)
 
     @app.post(base + "/{device_id}/active")
@@ -1400,11 +1428,23 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
         command = next((one for one in declared_commands(module) if one["id"] == command_id), None)
         if command is None:
             raise site.refused("There's no such command", 404)
-        problem, said, wrong = "", "", {}
+        problem, said = "", ""
+        wrong: dict[str, str] = {}
+        asked = command.get("fields", [])
+        fields = forms.read(
+            asked,
+            form,
+            {},
+            units=registry.units,
+            measured=await run_in_threadpool(units_for, asked),
+            around=device.options,
+            wrong=wrong,
+        )
         if command.get("confirm") and "sure" not in form:
             problem = "Tick the box first: it's asked before this runs."
+        elif wrong:
+            problem = "Not run. Open the page again: a measurement is shown in another unit now."
         else:
-            fields = forms.read(command.get("fields", []), form, {})
             try:
                 said = await daemon.command(device.id, command_id, fields, by=f"the user {login.user.name}")
             except DaemonDown:
@@ -1774,6 +1814,7 @@ def _action_pages(
                 device_id=action.id,
                 units=registry.units,
                 picks=await run_in_threadpool(picks_for, action, parent),
+                saved=action.options,
             )
             if module is not None
             else []
@@ -1912,12 +1953,22 @@ def _action_pages(
         changes: dict[str, Any] = {"name": typed["name"], "log_level": typed["log_level"], "no_wait": typed["no_wait"]}
         if typed["list"] != action.action_list:
             changes["action_list"] = typed["list"]
-        if module is not None:
-            typed["options"] = forms.read(module.options, form, action.options, may_code)
-            changes["options"] = typed["options"]
         errors: dict[str, str] = {}
+        if module is not None:
+            picks = await run_in_threadpool(picks_for, action, parent)
+            typed["options"] = forms.read(
+                module.options,
+                form,
+                action.options,
+                may_code,
+                units=registry.units,
+                measured=picks.measured,
+                wrong=errors,
+            )
+            changes["options"] = typed["options"]
         try:
-            await run_in_threadpool(lambda: devices.update(action.id, edit_code=may_code, **changes))
+            if not errors:
+                await run_in_threadpool(lambda: devices.update(action.id, edit_code=may_code, **changes))
         except InvalidOptions as error:
             errors = dict(error.errors)
         except Incomplete as error:
@@ -1960,15 +2011,19 @@ def _action_pages(
         may_code = login.user.may(Permission.EDIT_CODE)
         found = []
         if module is not None:
+            picks = await run_in_threadpool(picks_for, action, parent)
             found = forms.fields(
                 module.options,
-                forms.read(module.options, form, action.options, may_code),
+                forms.read(
+                    module.options, form, action.options, may_code, units=registry.units, measured=picks.measured
+                ),
                 None,
                 action.saved_secrets,
                 may_code,
                 device_id=action.id,
                 units=registry.units,
-                picks=await run_in_threadpool(picks_for, action, parent),
+                picks=picks,
+                saved=action.options,
             )
         more = context(login, fields=found, device=action, form_at=f"{base}/{parent.id}/actions/{action.id}")
         return site.page(request, "partials/option_fields.html", login, **more)

@@ -1,0 +1,507 @@
+"""The PID, the on/off control and Follow: what they ask of their outputs, run by run."""
+
+import json
+import uuid
+from types import SimpleNamespace
+
+import pytest
+
+from mycodo.builtin.functions import follow, on_off_control, pid
+from mycodo.control import driving, regulating
+from mycodo.methods import Answer as MethodAnswer
+from mycodo.methods import Is
+from mycodo.module import About, Answer, ModuleError, uptime
+from mycodo.module.testing import FakeContext, create
+from mycodo.registry import InvalidOptions, Registry
+
+
+def _id(name):
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, name))
+
+
+NAMES = {_id(name): name for name in ("air", "other", "heater", "fan", "plan")}
+AIR, HEATER, FAN = {"measurement": _id("air")}, {"channel": _id("heater")}, {"channel": _id("fan")}
+OTHER, PLAN = {"measurement": _id("other")}, {"method": _id("plan")}
+
+
+class Run:
+    """A Function on a clock the test plays, run every period."""
+
+    def __init__(self, monkeypatch, tmp_path):
+        self.now = 1000.0
+        self.boot = tmp_path / "boot_id"
+        self.boot.write_text("one")
+        clock = SimpleNamespace(monotonic=lambda: self.now)
+        for module in (driving, regulating, pid, follow, uptime):
+            monkeypatch.setattr(module, "time", clock)
+        monkeypatch.setattr(uptime, "BOOT_ID", self.boot)
+        self.context = FakeContext(latest={_id("air"): 20.0})
+
+    def make(self, module, context=None, period=30.0, types=None, **options):
+        cls = {"pid": pid.PID, "on_off": on_off_control.OnOffControl, "follow": follow.Follow}[module]
+        first = {"measurement": AIR, "setpoint": 24, "raise_output": HEATER, "lower_output": FAN}
+        self.context = context or self.context
+        self.context.period = period
+        for channel, about in (types or {}).items():
+            self.context.outputs.channels[_id(channel)] = about if isinstance(about, About) else About(about)
+        options = options if module == "follow" else first | options
+        self.function = create(cls, options, self.context)
+        self.function.setup()
+        return self
+
+    def run(self, air=None, on_time=True, wait=None):
+        """One run, a period after the last. Returns what was asked in it."""
+        if air is not None:
+            self.context.latest_values[_id("air")] = air
+        self.context.on_time, self.context.stands_down, self.context.waits = on_time, "", ""
+        self.context.outputs.calls.clear()
+        self.context.problems.clear()
+        self.function.run()
+        self.now += self.context.period if wait is None else wait
+        return [(what, NAMES[channel], *more) for what, channel, *more in self.context.outputs.calls]
+
+    @property
+    def shown(self):
+        return self.context.shown
+
+    @property
+    def problem(self):
+        return self.context.problems[-1] if self.context.problems else ""
+
+    def stored(self):
+        return self.context.stored[-1][0]
+
+
+@pytest.fixture
+def play(monkeypatch, tmp_path):
+    return Run(monkeypatch, tmp_path)
+
+
+# The PID
+
+
+def test_an_output_on_or_off_is_on_for_its_part_of_the_period(play):
+    play.make("pid", kp=10, ki=0)
+    # 4 °C too cold at 10 % per °C: 40 % of 30 seconds
+    assert play.run(20) == [("set", "heater", "on", None, pytest.approx(12))]
+    assert play.shown == "20, setpoint 24, raising at 40 %"
+    assert play.stored() == {0: 24, 1: 40, 3: 40, 4: 0, 5: 0}
+    assert play.run(25) == [("off", "heater")]
+    assert play.shown == "25, setpoint 24, off"
+
+
+def test_a_duty_cycle_is_set_with_an_end_to_it(play):
+    play.make("pid", kp=10, ki=0, raise_least=20, raise_most=60, types={"heater": "pwm"})
+    # The period, and 5 seconds that it's late at most
+    assert play.run(20) == [("set", "heater", None, 40, 35)]
+    assert play.run(23) == [("set", "heater", None, 20, 35)]
+    assert play.run(10) == [("set", "heater", None, 60, 35)]
+    assert play.run(25) == [("off", "heater")]
+
+
+def test_one_thats_never_off_is_so_only_while_it_works(play):
+    play.make("pid", kp=10, ki=0, raise_least=20, raise_always=True, types={"heater": "pwm"})
+    assert play.run(26) == [("set", "heater", None, 20, 35)]
+    play.function.pause()
+    assert play.run() == [] and play.context.stands_down == "Paused"
+    play.function.resume()
+    play.context.latest_values.clear()
+    assert play.run() == [] and play.context.stands_down
+
+
+def test_an_amount_is_a_part_of_the_most_and_the_time_of_the_last_one_is_kept(play):
+    options = {"kp": 10, "ki": 0, "raise_amount": 5, "raise_dose": 1, "types": {"heater": "amount"}}
+    play.make("pid", **options)
+    assert play.run(20) == [("set", "heater", None, 2, None)]
+    # 10 %: saved up to the smallest
+    assert play.run(23) == [] and play.run(23) == [("set", "heater", None, 1, None)]
+    # Not between two periods, nor by one that's started again before a period is over
+    assert play.run(20, on_time=False, wait=5) == []
+    context = play.context
+    play.now -= 15
+    play.make("pid", FakeContext(latest={_id("air"): 20.0}, state=context.state), **options)
+    assert play.run() == [] and play.run() == [("set", "heater", None, 2, None)]
+    # The computer was started anew: it isn't known when that was, so a period is waited
+    play.boot.write_text("two")
+    play.make("pid", FakeContext(latest={_id("air"): 20.0}, state=play.context.state), **options)
+    assert play.run() == [] and play.run() == [("set", "heater", None, 2, None)]
+
+
+def test_an_amount_isnt_left_out_after_a_run_that_took_long(play):
+    options = {"direction": "both", "raise_amount": 5, "types": {"heater": "amount"}}
+    play.make("pid", kp=10, ki=0, **options)
+    off = play.context.outputs.off
+
+    def slow(channel):
+        play.now += 4
+        return off(channel)
+
+    play.context.outputs.off = slow
+    given = [("off", "fan"), ("set", "heater", None, 2, None)]
+    assert play.run(20, wait=26) == given
+    # The next period begins 26 seconds after that one was over
+    play.context.outputs.off = off
+    assert play.run(20) == given
+
+
+def test_an_amount_that_failed_counts_as_given(play):
+    play.make("pid", kp=10, ki=0, raise_amount=5, types={"heater": "amount"})
+    play.context.outputs.answer = Answer("failed", "The pump doesn't answer")
+    assert play.run(20, wait=1) and play.shown.endswith("raising at 40 %. The pump doesn't answer")
+    assert play.run(20) == []
+
+
+def test_what_an_amount_needs(play):
+    with pytest.raises(ModuleError, match="Set the most per run"):
+        play.make("pid", types={"heater": "amount"})
+    with pytest.raises(ModuleError, match="stays at it"):
+        play.make("pid", raise_amount=5, types={"heater": About("amount", level=True)})
+
+
+def test_the_one_that_isnt_wanted_goes_off_first(play):
+    play.make("pid", kp=10, ki=0, direction="both", band=0.5, types={"heater": "pwm", "fan": "pwm"})
+    assert play.run(20) == [("off", "fan"), ("set", "heater", None, 35, 35)]
+    assert play.run(28) == [("off", "heater"), ("set", "fan", None, 35, 35)]
+    assert play.shown.endswith("lowering at 35 %")
+    assert play.run(24.2) == [("off", "heater"), ("off", "fan")]
+
+    # While that one can't be off yet, the other isn't asked for
+    play.run(20)
+    answers = {"heater": Answer("waiting", "Its shortest time on", going_off=True)}
+    outputs = play.context.outputs
+    off = outputs.off
+    outputs.off = lambda channel: (off(channel), answers.get(NAMES[channel.channel], Answer("done")))[1]
+    assert play.run(28) == [("off", "heater")]
+    assert play.shown.endswith("Its shortest time on")
+    # One that something else wants on is no reason: that can last for hours
+    answers["heater"] = Answer("waiting", "Heater is on: that's what Damp asks for")
+    assert play.run(28) == [("off", "heater"), ("set", "fan", None, 35, 35)]
+    assert play.shown.endswith("lowering at 35 %. Heater is on: that's what Damp asks for")
+    answers.clear()
+    assert play.run(28) == [("off", "heater"), ("set", "fan", None, 35, 35)]
+
+
+def test_the_integral_doesnt_grow_for_an_output_that_doesnt_follow(play):
+    def integral(**about):
+        play.make("pid", FakeContext(), kp=1, ki=1, types={"heater": About("pwm", **about)})
+        for _ in range(10):
+            play.run(20)
+        return play.stored()[4]
+
+    assert integral() == pytest.approx(18) and integral(override="kyle") == 0
+    # Nor for one that couldn't be switched on
+    play.make("pid", FakeContext(), kp=1, ki=1, types={"heater": "pwm"})
+    play.context.outputs.answer = Answer("waiting", "The tank is empty")
+    for _ in range(10):
+        play.run(20)
+    assert play.stored()[4] == 0
+
+
+def test_the_integral_over_a_restart(play):
+    options = {"kp": 1, "ki": 1, "types": {"heater": "pwm"}}
+
+    def again(after, boot="", **changed):
+        """What it is in the first run after a stop of so many seconds."""
+        play.make("pid", FakeContext(), **options)
+        for _ in range(11):
+            play.run(20)
+        play.function.teardown()
+        kept = json.loads(json.dumps(play.context.run_state))
+        play.now += after
+        if boot:
+            play.boot.write_text(boot)
+        context = FakeContext()
+        context.run_state = kept
+        context.latest_values[_id("other")] = 20.0
+        play.make("pid", context, **options | changed)
+        play.run(20)
+        return play.stored()[4]
+
+    assert again(60) == pytest.approx(20) and again(560) == pytest.approx(20)
+    # Too long ago, of another output or measurement, or from before the computer was started
+    assert again(700) == 0 and again(60, raise_output=FAN) == 0
+    assert again(60, measurement=OTHER) == 0
+    assert again(60, boot="two") == 0
+
+
+def test_hold_pause_and_resume(play):
+    play.make("pid", kp=10, ki=0, types={"heater": "pwm"})
+    play.run(20)
+    assert "Held" in play.function.hold() and play.context.again == 0
+    assert play.run(10) == [("set", "heater", None, 40, 35)] and play.shown.endswith("raising at 40 %, held")
+    # Without a measurement it goes off, and then on as it was held
+    play.context.latest_values.clear()
+    assert play.run() == [] and play.context.stands_down
+    assert play.run(23) == [("set", "heater", None, 40, 35)]
+    play.function.pause()
+    assert play.run() == [] and play.shown == "Paused"
+    with pytest.raises(ModuleError, match="resume it first"):
+        play.function.hold()
+    # Paused is kept, and held isn't
+    context = FakeContext(latest={_id("air"): 20.0})
+    context.run_state = dict(play.context.run_state)
+    play.make("pid", context, kp=10, ki=0, types={"heater": "pwm"})
+    assert play.run() == [] and play.context.stands_down == "Paused"
+    play.function.resume()
+    assert play.run() == [("set", "heater", None, 40, 35)]
+    assert "wasn't" in play.function.resume()
+
+
+def test_without_a_measurement(play):
+    play.context.latest_values.clear()
+    play.make("pid", max_age=60)
+    # It has just begun: it may come yet
+    assert play.run(wait=58) == [] and play.context.waits and play.context.again == 5
+    assert play.run(wait=2) == [] and play.context.again == 2
+    assert play.run() == [] and "no measurement" in play.problem and play.context.stands_down
+    # Once it had one, that it's gone is a problem at once
+    assert play.run(20) and play.problem == "" and not play.context.stands_down
+    play.context.latest_values.clear()
+    play.run()
+    assert "no measurement" in play.problem and play.context.stands_down
+
+
+def test_a_percentage_without_a_measurement(play):
+    play.make("pid", without="percent", raise_without=30, types={"heater": "pwm"})
+    play.run(20)
+    play.context.latest_values.clear()
+    assert play.run() == [("set", "heater", None, 30, 35)]
+    assert play.shown == "Without a measurement: raising at 30 %" and "no measurement" in play.problem
+
+
+def test_a_schedule_that_says_nothing_isnt_an_error(play):
+    methods = play.context.method_values
+    play.make("pid", setpoint_source="method", setpoint_method=PLAN)
+    for what, said in ((Is.NOTHING, "no setpoint for now"), (Is.FINISHED, ""), (Is.NOT_STARTED, "hasn't started")):
+        methods["setpoint_method"] = MethodAnswer(what)
+        assert play.run(20) == [("off", "heater")]
+        assert play.shown.startswith("Off: ") and said in play.shown and play.problem == ""
+        assert play.stored() == {1: 0}
+    methods["setpoint_method"] = MethodAnswer(Is.NO_VALUE, why="The method was deleted")
+    play.run(20)
+    assert play.context.waits == "No setpoint: The method was deleted"
+    methods["setpoint_method"] = 22.0
+    assert play.run(20)[0][:3] == ("set", "heater", "on")
+    methods["setpoint_method"] = MethodAnswer(Is.NO_VALUE, why="The method was deleted")
+    play.run(20)
+    assert play.problem == "No setpoint: The method was deleted"
+
+
+def test_its_setpoint_by_a_command(play):
+    play.make("pid")
+    assert play.function.set_setpoint(26) == "The setpoint is 26" and play.context.again == 0
+    assert play.function.change_setpoint(-1.5) == "The setpoint is 24.5"
+    assert play.context.saved_options == [{"setpoint": 26}, {"setpoint": 24.5}]
+    play.context.method_values["setpoint_method"] = 21.0
+    said = play.function.choose_method(SimpleNamespace(method="plan"))
+    assert said == "The setpoint follows it: 21 now"
+    for change in (play.function.set_setpoint, play.function.change_setpoint):
+        with pytest.raises(ModuleError, match="under Methods"):
+            change(1)
+
+
+def test_the_gains_of_mycodo_8(play):
+    play.make("pid")
+    said = play.function.convert(10, 1, 5, 30, False)
+    assert said == "Kp 33.33, Ki 6.67, Kd 8.33. Not saved" and not play.context.saved_options
+    # A duty cycle was a part of the period there too
+    play.make("pid", types={"heater": "pwm"})
+    assert play.function.convert(10, 1, 5, 30, False) == said
+    # An amount was in its own unit: at most 5 ml here
+    play.make("pid", raise_amount=5, types={"heater": "amount"})
+    assert "Saved" in play.function.convert(1, 0.1, 0.5, 30, True)
+    assert play.context.saved_options == [{"kp": 20, "ki": 4, "kd": 5}]
+    # Two that 100 % isn't the same of
+    both = {"direction": "both", "types": {"heater": "amount", "fan": "amount"}}
+    play.make("pid", raise_amount=5, lower_amount=5, **both)
+    assert play.function.convert(1, 0.1, 0.5, 30, False) == "Kp 20, Ki 4, Kd 5. Not saved"
+    play.make("pid", raise_amount=5, lower_amount=2, **both)
+    assert "Kp 20, Ki 4, Kd 5, right for the output that raises it" in play.function.convert(1, 0.1, 0.5, 30, False)
+
+
+def test_a_method_isnt_chosen_under_a_run(play):
+    play.make("pid", setpoint_source="method", setpoint_method=PLAN, setpoint_run={"device": _id("tent")})
+    with pytest.raises(ModuleError, match="Goes by the run"):
+        play.function.choose_method(PLAN)
+    assert not play.context.saved_options
+
+
+def test_at_least_is_no_more_than_at_most(play):
+    # For an output that's on or off by now, "At least" isn't shown: it isn't refused
+    found = Registry.with_builtin().get("function", "pid")
+    found.cls.validate(found.validate({"raise_least": 30, "raise_most": 20}))
+    play.make("pid", kp=10, ki=0, raise_least=30, raise_most=20, types={"heater": "pwm"})
+    assert play.run(20) == [("set", "heater", None, 20, 35)]
+
+
+@pytest.mark.parametrize("module", ["pid", "on_off"])
+def test_the_same_output_cant_do_both(play, module):
+    registry = Registry.with_builtin()
+    found = registry.get("function", {"pid": "pid", "on_off": "on_off_control"}[module])
+    options = found.validate({"direction": "both", "raise_output": FAN, "lower_output": FAN})
+    with pytest.raises(ModuleError, match="can't both raise and lower"):
+        found.cls.validate(options)
+    # Only while both are used
+    found.cls.validate(found.validate({"direction": "raise", "raise_output": FAN, "lower_output": FAN}))
+
+
+# The on/off control
+
+
+def test_it_goes_on_below_and_off_above(play):
+    play.make("on_off", period=60, setpoint=24, below=0.5, above=1)
+    on, off = [("set", "heater", "on", None, 66)], [("off", "heater")]
+    assert [play.run(air) for air in (24, 23.5, 23.4, 24, 25, 25.1, 24, 23.4)] == [off, off, on, on, on, off, off, on]
+    assert play.stored() == {0: 24, 1: 100}
+    play.make("on_off", FakeContext(), period=60, direction="lower", setpoint=24, below=0.5, above=1)
+    on, off = [("set", "fan", "on", None, 66)], [("off", "fan")]
+    assert [play.run(air) for air in (24, 25, 25.1, 24, 23.5, 23.4, 24)] == [off, off, on, on, on, off, off]
+
+
+def test_one_thats_on_isnt_switched_on_again_at_each_value(play):
+    play.make("on_off", period=60, setpoint=24, below=0.5, above=1)
+    on, asked = [("set", "heater", "on", None, 66)], play.context.outputs.asked
+    assert play.run(20, wait=2) == on
+    assert play.run(20.1, on_time=False, wait=2) == [] and play.run(20.2, on_time=False, wait=2) == []
+    assert play.shown.endswith("raising")
+    # The period's own run asks for longer
+    assert play.run(20.3, wait=2) == on and play.run(20.3, on_time=False, wait=2) == []
+    # Nothing is asked for any more after two runs that failed
+    asked.clear()
+    assert play.run(20.4, on_time=False, wait=2) == on
+    # Nor when it was longer ago than a period, since the period's own run failed: it would go off
+    assert play.run(20, wait=62) == on
+    assert play.run(20, on_time=False, wait=2) == on and play.run(20, on_time=False, wait=2) == []
+    # Who has overridden it is said at once
+    play.context.outputs.channels[_id("heater")] = About("on_off", override="kyle")
+    play.context.outputs.answer = Answer("waiting", "It's overridden by kyle")
+    assert play.run(20, on_time=False, wait=2) == on and play.shown.endswith("overridden by kyle")
+    play.context.outputs.channels.clear()
+    play.context.outputs.answer = Answer("done")
+    assert play.run(20, on_time=False, wait=2) == on and play.run(20, on_time=False, wait=2) == []
+    # Off in between
+    assert play.run(26, on_time=False) == [("off", "heater")] and play.run(20, on_time=False) == on
+    # One that waits for something says what's so now, and one that failed is tried again by Mycodo
+    play.context.outputs.answer = Answer("waiting", "The tank is empty")
+    assert play.run(20, wait=2) == on and play.run(20, on_time=False, wait=2) == on
+    play.context.outputs.answer = Answer("failed", "No answer")
+    assert play.run(20, wait=2) == on and play.run(20, on_time=False) == []
+    assert play.shown.endswith("raising. No answer")
+
+
+def test_with_both_each_goes_on_until_the_setpoint(play):
+    play.make("on_off", period=60, direction="both", setpoint=24, below=1, above=1)
+
+    def at(air):
+        play.run(air)
+        return play.stored()[1], play.stored()[2]
+
+    found = [at(air) for air in (23.5, 22.9, 23.9, 24, 24.9, 25.1, 24.1, 24, 22.5, 25.5)]
+    neither, heats, cools = (0, 0), (100, 0), (0, 100)
+    assert found == [neither, heats, heats, neither, neither, cools, cools, neither, heats, cools]
+
+
+def test_a_duty_cycle_for_on_and_for_the_rest(play):
+    types = {"fan": "pwm"}
+    play.make("on_off", direction="lower", below=1, above=1, lower_on=80, lower_idle=20, types=types)
+    assert play.run(24) == [("set", "fan", None, 20, 35)] and play.run(26) == [("set", "fan", None, 80, 35)]
+
+
+def test_what_was_on_goes_on_after_a_short_stop(play):
+    def after(seconds):
+        play.make("on_off", FakeContext(), below=1, above=1)
+        play.run(22)
+        play.function.teardown()
+        context = FakeContext()
+        context.run_state = play.context.run_state
+        play.now += seconds
+        play.make("on_off", context, below=1, above=1)
+        return play.run(24)[0][:3]
+
+    assert after(60) == ("set", "heater", "on") and after(700) == ("off", "heater")
+
+
+def test_its_two_distances(play):
+    found = Registry.with_builtin().get("function", "on_off_control")
+
+    def check(**options):
+        found.cls.validate(found.validate(options))
+
+    check()
+    check(below=0, above=1)
+    with pytest.raises(ModuleError, match="has to be above 0"):
+        check(below=0, above=0)
+    with pytest.raises(ModuleError, match="Both distances"):
+        check(below=0, above=1, direction="both")
+    with pytest.raises(InvalidOptions):
+        check(below=-1, above=1)
+
+
+# Follow
+
+
+def test_it_follows_on_and_off_and_a_percentage(play):
+    methods = play.context.method_values
+    play.make("follow", period=60, method=PLAN, output=FAN)
+    methods["method"] = True
+    assert play.run() == [("set", "fan", "on", None, 66)] and play.shown == "On"
+    methods["method"] = False
+    assert play.run() == [("off", "fan")] and play.shown == "Off"
+    methods["method"] = 40.0
+    with pytest.raises(ModuleError, match="on or off, and a percentage is followed"):
+        play.run()
+    play.make("follow", period=60, method=PLAN, output=FAN, least=20, most=80, types={"fan": "pwm"})
+    assert play.run(wait=2) == [("set", "fan", None, 40, 66)] and play.shown == "40 %" and play.stored() == {0: 40}
+    assert play.run(on_time=False) == []
+    methods["method"] = 5.0
+    assert play.run(on_time=False) == [("set", "fan", None, 20, 66)]
+    methods["method"] = None
+    assert play.run() == [("off", "fan")] and play.shown == "Off, the method has nothing for now"
+
+
+def test_it_follows_a_measurement_by_two_points(play):
+    options = {
+        "source": "measurement",
+        "measurement": AIR,
+        "output": FAN,
+        "from_value": 22,
+        "from_percent": 20,
+        "to_value": 30,
+        "types": {"fan": "pwm"},
+    }
+    play.make("follow", **options)
+    found = [play.run(air)[0][3] for air in (15, 22, 26, 30, 40)]
+    assert found == [20, 20, 60, 100, 100] and play.shown == "100 %, 40"
+    # The other way round: less the warmer it is
+    play.make("follow", **options | {"from_value": 30, "to_value": 22})
+    assert [play.run(air)[0][3] for air in (15, 26, 40)] == [100, 60, 20]
+    found = Registry.with_builtin().get("function", "follow")
+    with pytest.raises(ModuleError, match="two values are the same"):
+        found.cls.validate(found.validate({"source": "measurement", "from_value": 22, "to_value": 22}))
+
+
+def test_it_follows_a_measurement_thats_a_percentage(play):
+    options = {"source": "measurement", "scale": "as_it_is", "measurement": AIR, "output": FAN}
+    play.context.stored_units[_id("air")] = "percent"
+    play.make("follow", types={"fan": "pwm"}, **options)
+    assert play.run(35)[0][3] == 35
+    play.context.stored_units[_id("air")] = "celsius"
+    with pytest.raises(ModuleError, match="isn't a percentage"):
+        play.run()
+
+
+def test_an_amount_every_period(play):
+    play.context.method_values["method"] = 50.0
+    play.make("follow", period=60, method=PLAN, output=FAN, amount=10, types={"fan": "amount"})
+    assert play.run() == [("set", "fan", None, 5, None)] and play.run(on_time=False) == []
+    assert play.run() == [("set", "fan", None, 5, None)]
+
+
+def test_without_a_value_and_paused(play):
+    options = {"source": "measurement", "measurement": AIR, "output": FAN, "from_value": 20, "to_value": 30}
+    play.make("follow", without="percent", without_percent=25, types={"fan": "pwm"}, **options)
+    play.run(25)
+    play.context.latest_values.clear()
+    assert play.run()[0][3] == 25 and play.problem
+    play.function.pause()
+    assert play.run() == [] and play.context.stands_down == "Paused"

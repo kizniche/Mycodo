@@ -6,7 +6,7 @@ import uuid
 
 import pytest
 
-from mycodo.registry import InvalidOptions, Reference
+from mycodo.registry import InvalidOptions, Reference, Registry, commands
 from mycodo.registry import options as tools
 
 M1, M2, M3, C1, D1 = (str(uuid.uuid4()) for _ in range(5))
@@ -422,3 +422,40 @@ def test_a_date_in_a_year_nobody_means_is_refused(typed):
     with pytest.raises(tools.InvalidOptions, match="from 1900 to 2200"):
         tools.validate(model, {"on": typed})
     assert tools.to_stored(tools.validate(model, {"on": "2026-03-01"})) == {"on": "2026-03-01"}
+
+
+def test_the_commands_that_say_something_to_a_device():
+    pid = Registry.with_builtin().find("function", "pid")
+    method = {"method": "3e5b2a52-7b0c-4c55-9d5e-6a1f0c2b9e11"}
+
+    def offered(**options):
+        return {command["id"] for command in commands.offered(pid, options)}
+
+    by_number = {"set_setpoint", "change_setpoint"}
+    always = {"choose_method", "hold", "pause", "resume", "convert"}
+    assert offered(setpoint_source="number") == always | by_number
+    assert offered(setpoint_source="method", setpoint_method=method) == always | {"start_over"}
+    # One that was chosen before counts for nothing while it isn't followed
+    assert offered(setpoint_source="number", setpoint_method=method) == always | by_number
+    assert commands.offered(None, {}) == []
+
+
+def test_an_option_for_some_types_of_channel():
+    options = [
+        {"id": "fan", "type": "channel", "label": "Fan"},
+        {"id": "least", "type": "number", "label": "At least", "show_if": {"option": "fan", "types": ["pwm"]}},
+    ]
+    assert tools.check_options(options, "options") == []
+    # Without a channel there's no type
+    assert tools.shown_options(options, {}) == {"fan"}
+    assert tools.shown_options(options, {"fan": {"channel": "x"}}) == {"fan", "least"}
+    assert (
+        "can't be required" in tools.check_options([options[0], options[1] | {"required": True}], "options")[0].message
+    )
+    for wrong in ({"option": "fan", "types": []}, {"option": "fan", "types": ["pwm"], "equals": 1}):
+        assert (
+            "with 'types' is"
+            in tools.check_options([options[0], options[1] | {"show_if": wrong}], "options")[0].message
+        )
+    text = options[0] | {"type": "text"}
+    assert "with 'types' is" in tools.check_options([text, options[1]], "options")[0].message

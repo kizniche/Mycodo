@@ -157,7 +157,7 @@ def test_the_fields_of_a_form(tmp_path):
     # No bus on this system: a number is typed
     assert by_id["i2c"].buses == []
     # Code only for a role that may set it. What's chosen of another device needs the others to choose
-    # from, and so does a method. A value of a measurement isn't edited on these pages yet.
+    # from, and so does a method. A value of a measurement needs the measurement.
     assert not by_id["formula"].editable and not by_id["source"].editable and by_id["label"].editable
     assert not by_id["plan"].editable and not by_id["target"].editable
     assert {one.id: one for one in forms.fields(OPTIONS, values, may_edit_code=True, sys=tmp_path)}["formula"].editable

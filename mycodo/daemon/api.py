@@ -62,6 +62,10 @@ def create_app(daemon: Daemon) -> Starlette:
         found = await daemon.reload(request.path_params["device_id"])
         return JSONResponse({"active": found is not None, "status": found.as_dict() if found else None})
 
+    async def units_changed(request: Request) -> Response:
+        await daemon.units_changed(request.path_params["device_id"])
+        return JSONResponse({})
+
     async def method_changed(request: Request) -> Response:
         await daemon.method_changed(request.path_params["method_id"])
         return JSONResponse({})
@@ -357,6 +361,7 @@ def create_app(daemon: Daemon) -> Starlette:
             Route("/devices/{device_id}", device),
             Route("/devices/{device_id}/log", log),
             Route("/devices/{device_id}/reload", reload, methods=["POST"]),
+            Route("/devices/{device_id}/units", units_changed, methods=["POST"]),
             Route("/methods/{method_id}/changed", method_changed, methods=["POST"]),
             Route("/devices/{device_id}/measure", measure, methods=["POST"]),
             Route("/devices/{device_id}/command", command, methods=["POST"]),

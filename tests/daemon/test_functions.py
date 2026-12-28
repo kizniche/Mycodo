@@ -169,11 +169,12 @@ async def test_what_still_runs_of_a_deactivated_one_switches_nothing(daemon, dev
     def slow(self):
         inside.set()
         go.wait(5)
-        for asks in (lambda: self.outputs.set(self.options.fan, "on"), lambda: self.run_state.update(step=2)):
-            try:
-                asks()
-            except ModuleError as error:
-                said.append(str(error))
+        try:
+            self.outputs.set(self.options.fan, "on")
+        except ModuleError as error:
+            said.append(str(error))
+        self.run_state["step"] = 2
+        said.append(dict(self.run_state))
 
     steered.does["PID"] = slow
     pid = function(devices, fan=on(fan.channels[0]))
@@ -185,7 +186,7 @@ async def test_what_still_runs_of_a_deactivated_one_switches_nothing(daemon, dev
     await eventually(lambda: not wanted(daemon, fan)["controlled"])
     go.set()
     await stopping
-    assert len(said) == 2 and "can't switch anything any more" in said[0] and "deactivated" in said[1]
+    assert len(said) == 2 and "can't switch anything any more" in said[0] and said[1] == {}
     assert state_of(daemon, fan).state == "off" and wanted(daemon, fan)["asking"] == []
     # Nor does the end of that run make it one that controls the channel again
     assert not wanted(daemon, fan)["controlled"]

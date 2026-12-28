@@ -234,7 +234,7 @@ class Guest:
         answering.add_done_callback(self._answers.discard)
         if what == "store" and given and isinstance(given[0], Mapping):
             return 1 + VALUE_COUNTS * len(given[0])
-        return SAVE_COUNTS if what.startswith(("state.", "run_state.")) else 1
+        return SAVE_COUNTS if what.startswith(("state.", "run_state.", "save_options")) else 1
 
     async def _answer(self, number: int, what: str, given: list[Any], on_a_loop: bool) -> None:
         try:

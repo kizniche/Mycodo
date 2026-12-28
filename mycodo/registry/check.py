@@ -158,7 +158,7 @@ def check_declaration(declaration: Any, units: Units) -> list[Problem]:
             problems += found
             if not found:
                 problems += _check_defaults(declaration[field], field)
-    problems += _check_commands(declaration.get("commands", []))
+    problems += _check_commands(declaration.get("commands", []), declaration.get("options", []))
     problems += _check_waiting(declaration)
     if kind != "function":
         problems += _only_for_functions(declaration)
@@ -188,7 +188,7 @@ def check_declaration(declaration: Any, units: Units) -> list[Problem]:
         methods = [
             one.get("id")
             for one in (listed if isinstance(listed, list) else [])
-            if isinstance(one, Mapping) and one.get("type") == "method"
+            if isinstance(one, Mapping) and one.get("type") in ("method", "measurement")
         ]
         problems += _check_measurements(declaration.get("measurements", []), units, methods=methods)
     else:
@@ -292,7 +292,7 @@ def _check_waiting(declaration: Mapping[str, Any]) -> list[Problem]:
     ]
 
 
-def _check_commands(commands: Any) -> list[Problem]:
+def _check_commands(commands: Any, options: Any) -> list[Problem]:
     if not isinstance(commands, list):
         return [Problem("commands", "commands is a list of {'id': ..., 'label': ...}")]
     problems = []
@@ -308,13 +308,26 @@ def _check_commands(commands: Any) -> list[Problem]:
         seen.add(command["id"])
         if not isinstance(command.get("label"), str):
             problems.append(Problem(where, "Add a label: the text on the command's button"))
-        if set(command) - {"id", "label", "help", "confirm", "fields"}:
-            problems.append(Problem(where, "A command has an id, a label, and optionally help, confirm and fields"))
+        if set(command) - {"id", "label", "help", "confirm", "fields", "show_if", "advanced"}:
+            text = "A command has an id, a label, and optionally help, confirm, fields, show_if and advanced"
+            problems.append(Problem(where, text))
+        if not isinstance(command.get("advanced", False), bool):
+            problems.append(Problem(where, "advanced is True or False"))
+        if "show_if" in command and not _names_an_option(command["show_if"], options):
+            text = "show_if is {'option': id of an option of the module, 'equals': value}, or 'in': [values]"
+            problems.append(Problem(where, text))
         if not isinstance(command.get("help", ""), str):
             problems.append(Problem(where, "A command's help is a text"))
         if "fields" in command:
-            problems += check_options(command["fields"], f"{where}.fields")
+            problems += check_options(command["fields"], f"{where}.fields", around=options)
     return problems
+
+
+def _names_an_option(show_if: Any, options: Any) -> bool:
+    if not isinstance(show_if, Mapping) or set(show_if) not in ({"option", "equals"}, {"option", "in"}):
+        return False
+    known = [option.get("id") for option in options if isinstance(option, Mapping)] if isinstance(options, list) else []
+    return show_if["option"] in known and ("in" not in show_if or isinstance(show_if["in"], list))
 
 
 def _booleans(declaration: Mapping[str, Any]) -> set[Any]:
@@ -432,7 +445,7 @@ def _check_measurements(
                     )  # fmt: skip
                 )
         if "values_of" in measurement and measurement["values_of"] not in methods:
-            problems.append(Problem(where, "values_of names an option of type method of the module"))
+            problems.append(Problem(where, "values_of names an option of type method or measurement of the module"))
         if set(measurement) - {"channel", "kind", "unit", "name", "help", "enabled", "on_change", "range", "values_of"}:
             problems.append(
                 Problem(

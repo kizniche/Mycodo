@@ -7,7 +7,7 @@ from decimal import Decimal
 import pytest
 
 from mycodo.isolation import wire
-from mycodo.module import Answer, Change, ModuleError, Reading, SetupError
+from mycodo.module import About, Answer, Change, ModuleError, Reading, SetupError
 from mycodo.module.hardware import NoAnswer, PwmNotSetUp
 from mycodo.module.values import Values
 
@@ -44,7 +44,8 @@ def there(message, most=wire.MOST_FROM_A_MODULE):
         Values({"i2c": Values({"bus": 1}), "$odd": [Values({})]}),
         Reading(21.5, NOW, 3.0),
         Change("channel", "abc", "on", NOW),
-        Answer("waiting", "why"),
+        Answer("waiting", "why", going_off=True),
+        About("pwm", 5.0, 6.0, "kyle", level=True, asked=True),
     ],
 )
 def test_a_value_arrives_as_it_was(value):

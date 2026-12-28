@@ -141,6 +141,13 @@ def test_a_complete_declaration_has_no_problems(declaration):
         (INPUT, {"guide": ["One", 2]}, "guide", "a list of texts"),
         (INPUT, {"period_help": 1}, "period_help", "This is text"),
         (INPUT, {"commands": [{"id": "clean", "label": "Clean", "help": 1}]}, "commands.clean", "help is a text"),
+        (INPUT, {"commands": [{"id": "clean", "label": "Clean", "advanced": 1}]}, "commands.clean", "True or False"),
+        (
+            INPUT,
+            {"commands": [{"id": "clean", "label": "Clean", "show_if": {"option": "nowhere", "equals": 1}}]},
+            "commands.clean",
+            "id of an option of the module",
+        ),
         (INPUT, {"measurements": [{"channel": 0, "kind": "temperature", "unit": "celsius", "help": 1}]},
          "measurements[0]", "help is a text"),
         (INPUT, {"period": None}, "period", "Only a Function can have None for its period"),
