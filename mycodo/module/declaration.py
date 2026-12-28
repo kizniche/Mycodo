@@ -127,6 +127,11 @@ class Command(TypedDict, total=False):
     # Asked before it runs
     confirm: str
     fields: list[Option]
+    # As an option's: {"option": "source", "equals": "number"}. Its button is only shown while that's saved. It can
+    # still be run, by an Action for example, so the method has to look too.
+    show_if: dict[str, Any]
+    # Folded away below the others: for one that's seldom needed
+    advanced: bool
 
 
 class Dependency(TypedDict, total=False):

@@ -29,22 +29,25 @@ MEASUREMENTS: list[Any] = [
         "kind": "duty_cycle",
         "unit": "percent",
         "name": "Raising",
-        "help": "How much it asks of the output that raises the measurement: 0 % is off.",
+        "help": "How much it asks of the output that raises the measurement: 0 % is off. Nothing without one.",
     },
     {
         "channel": LOWERING,
         "kind": "duty_cycle",
         "unit": "percent",
         "name": "Lowering",
-        "help": "How much it asks of the output that lowers the measurement: 0 % is off.",
+        "help": "How much it asks of the output that lowers the measurement: 0 % is off. Nothing without one.",
     },
 ]
 
+# Its setpoint is a number that's typed
+BY_NUMBER: Any = {"option": "setpoint_source", "equals": NUMBER}
 COMMANDS: list[Any] = [
     {
         "id": "set_setpoint",
         "label": "Set the setpoint",
-        "help": "Saves another setpoint. Not while it follows a method or a measurement.",
+        "help": "Saves another setpoint, and goes by it at once.",
+        "show_if": BY_NUMBER,
         "fields": [
             {"id": "to", "type": "measurement_value", "of": "measurement", "label": "Setpoint", "required": True}
         ],
@@ -53,6 +56,7 @@ COMMANDS: list[Any] = [
         "id": "change_setpoint",
         "label": "Change the setpoint",
         "help": "Raises the setpoint by so much, or lowers it with a minus: -1.",
+        "show_if": BY_NUMBER,
         "fields": [
             {
                 "id": "by",
@@ -68,6 +72,7 @@ COMMANDS: list[Any] = [
         "id": "choose_method",
         "label": "Follow this method",
         "help": "The setpoint then comes from this schedule or program, which begins now.",
+        "advanced": True,
         "fields": [{"id": "method", "type": "method", "label": "Method", "required": True}],
     },
     HOLD,

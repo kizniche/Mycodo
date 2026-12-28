@@ -308,13 +308,26 @@ def _check_commands(commands: Any, options: Any) -> list[Problem]:
         seen.add(command["id"])
         if not isinstance(command.get("label"), str):
             problems.append(Problem(where, "Add a label: the text on the command's button"))
-        if set(command) - {"id", "label", "help", "confirm", "fields"}:
-            problems.append(Problem(where, "A command has an id, a label, and optionally help, confirm and fields"))
+        if set(command) - {"id", "label", "help", "confirm", "fields", "show_if", "advanced"}:
+            text = "A command has an id, a label, and optionally help, confirm, fields, show_if and advanced"
+            problems.append(Problem(where, text))
+        if not isinstance(command.get("advanced", False), bool):
+            problems.append(Problem(where, "advanced is True or False"))
+        if "show_if" in command and not _names_an_option(command["show_if"], options):
+            text = "show_if is {'option': id of an option of the module, 'equals': value}, or 'in': [values]"
+            problems.append(Problem(where, text))
         if not isinstance(command.get("help", ""), str):
             problems.append(Problem(where, "A command's help is a text"))
         if "fields" in command:
             problems += check_options(command["fields"], f"{where}.fields", around=options)
     return problems
+
+
+def _names_an_option(show_if: Any, options: Any) -> bool:
+    if not isinstance(show_if, Mapping) or set(show_if) not in ({"option", "equals"}, {"option", "in"}):
+        return False
+    known = [option.get("id") for option in options if isinstance(option, Mapping)] if isinstance(options, list) else []
+    return show_if["option"] in known and ("in" not in show_if or isinstance(show_if["in"], list))
 
 
 def _booleans(declaration: Mapping[str, Any]) -> set[Any]:

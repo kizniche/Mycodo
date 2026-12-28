@@ -375,7 +375,8 @@ class Sharing:
         """What's set for a channel. One that isn't known here takes amounts."""
         share = self._shares.get(channel_id)
         if share is None:
-            return About("amount")
+            found = self._find(channel_id)
+            return About("amount", level=found is not None and not found[0].channels[found[1]].dose)
         decision = share.demand.decide(_now())
         override = " and ".join(decision.by) or "a user" if decision.source == OVERRIDE else ""
         return About(share.type, share.min_on, share.min_off, override)

@@ -137,6 +137,8 @@ def test_an_amount_that_failed_counts_as_given(play):
 def test_what_an_amount_needs(play):
     with pytest.raises(ModuleError, match="Set the most per run"):
         play.make("pid", types={"heater": "amount"})
+    with pytest.raises(ModuleError, match="stays at it"):
+        play.make("pid", raise_amount=5, types={"heater": About("amount", level=True)})
 
 
 def test_the_one_that_isnt_wanted_goes_off_first(play):

@@ -637,3 +637,14 @@ def test_a_device_is_saved_and_activated_with_one_button(client, daemon, databas
     assert client.post(here, data=action_form(client, **(typed | {"every": "60"}))).status_code == 403
     kept = client.devices.get(timer.id)
     assert kept.options["every"] == 600 and not kept.enabled
+
+
+def test_a_pids_page_offers_what_goes_with_its_output(client):
+    pid = add_function(client, "pid", "Heat")
+    page = client.get(f"/functions/{pid.id}").text
+    # Its commands that are seldom needed are folded away, and the method isn't begun again without one
+    card = page.split('id="commands"')[1]
+    first, more = card.split('<details class="advanced">')[:2]
+    assert "Set the setpoint" in first and "Convert gains" not in first and "Convert gains" in more
+    assert "Start over" not in card
+    assert 'name="option.raise_least"' not in page and 'name="option.raise_amount"' not in page

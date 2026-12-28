@@ -33,6 +33,7 @@ from mycodo.module.program import RUN_MODULE
 from mycodo.registry import InvalidOptions, LoadedModule, Registry
 from mycodo.registry import options as option_tools
 from mycodo.registry.commands import commands as declared_commands
+from mycodo.registry.commands import offered
 from mycodo.services import (
     DeviceInfo,
     DeviceService,
@@ -255,6 +256,8 @@ class CommandView:
     help: str
     confirm: str
     fields: list[forms.Field]
+    # Folded away below the others
+    advanced: bool = False
 
 
 def chooses_devices(module: LoadedModule | None) -> bool:
@@ -953,7 +956,7 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
     def command_views(device: DeviceInfo, module: LoadedModule | None, picks: forms.Picks) -> list[CommandView]:
         """The commands of a device, each with the fields it asks for. "Measure now" has a button of its own."""
         found = []
-        for command in declared_commands(module):
+        for command in offered(module, device.options):
             fields = command.get("fields", [])
             begins = option_tools.to_stored(option_tools.validate(option_tools.build_model("fields", fields), {}))
             asked = forms.fields(
@@ -963,7 +966,7 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
                 # The device's own form is the one that's drawn again when an option changes
                 one.controls = False
             label, says, confirm = (str(command.get(name, "")) for name in ("label", "help", "confirm"))
-            found.append(CommandView(command["id"], label, says, confirm, asked))
+            found.append(CommandView(command["id"], label, says, confirm, asked, bool(command.get("advanced"))))
         return found
 
     def context(login: LoginInfo, **more: Any) -> dict[str, Any]:

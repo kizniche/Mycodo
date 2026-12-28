@@ -125,7 +125,7 @@ def _out(value: Any) -> Any:
     if isinstance(value, Answer):
         return {"$answer": [value.state, value.why]}
     if isinstance(value, About):
-        return {"$about": [value.type, value.min_on, value.min_off, value.override]}
+        return {"$about": [value.type, value.min_on, value.min_off, value.override, value.level]}
     if isinstance(value, list | tuple | Set):
         return [_out(one) for one in value]
     if callable(getattr(type(value), "__float__", None)):
@@ -175,8 +175,8 @@ def _in(value: Any) -> Any:
         state, why = given
         return Answer(str(state), str(why))
     if key == "$about":
-        kind, on, off, override = given
-        return About(str(kind), float(on), float(off), str(override))
+        kind, on, off, override, level = given
+        return About(str(kind), float(on), float(off), str(override), bool(level))
     raise WireError(f"A value of a kind that isn't known: {key[:40]}")
 
 

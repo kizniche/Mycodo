@@ -119,7 +119,12 @@ class Driven:
         return self._function.outputs.about(self.channel)
 
     def look(self) -> None:
-        """Raises ModuleError for what's missing in its settings."""
+        """Raises ModuleError for what's missing in its settings, and for an output it can't drive."""
+        if self.about().level:
+            raise ModuleError(
+                "This output is set to a level and stays at it, such as the position of a valve, so it would stay "
+                "open when this stops. Choose one that's on or off, has a duty cycle, or gives an amount"
+            )
         if self.about().type == AMOUNT and not self._option("amount", 0):
             raise ModuleError("Set the most per run: this output gives an amount, and that's what 100 % is")
 

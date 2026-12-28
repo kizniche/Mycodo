@@ -85,6 +85,8 @@ class About:
     min_off: float = 0.0
     # Who switches it by a manual override. Empty: nobody
     override: str = ""
+    # For an amount: it's a level that stays, such as a valve's position, and not a dose that's given once
+    level: bool = False
 
 
 class Outputs(Protocol):

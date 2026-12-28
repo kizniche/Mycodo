@@ -237,7 +237,8 @@ def check_options(options: Any, field: str, top_level: bool = True, around: Any 
                 )
             elif "types" in show_if:
                 by = next(o for o in options if isinstance(o, Mapping) and o.get("id") == named)
-                if set(show_if) != {"option", "types"} or not _texts(show_if["types"]) or by["type"] != "channel":
+                types = show_if["types"]
+                if set(show_if) != {"option", "types"} or not types or not _texts(types) or by["type"] != "channel":
                     problems.append(
                         Problem(
                             f"{field}[{index}].show_if",
@@ -526,6 +527,16 @@ def _shown(option: Mapping[str, Any], options: Sequence[Mapping[str, Any]], valu
 def shown_options(options: Sequence[Mapping[str, Any]], values: Mapping[str, Any]) -> set[str]:
     """The IDs of the options a form shows for these values: the ones whose show_if holds."""
     return {option["id"] for option in options if _shown(option, options, values)}
+
+
+def holds(show_if: Mapping[str, Any] | None, options: Sequence[Mapping[str, Any]], values: Mapping[str, Any]) -> bool:
+    """Whether the condition of something that goes with these options holds, such as a command's."""
+    return _shown({"id": "", "show_if": show_if}, options, values)
+
+
+def follows_a_method(options: Sequence[Mapping[str, Any]], values: Mapping[str, Any]) -> bool:
+    """Whether a method is chosen in an option that's shown."""
+    return any(option["type"] == "method" and value and shown for _, option, value, shown in _walk(options, values))
 
 
 def _walk(

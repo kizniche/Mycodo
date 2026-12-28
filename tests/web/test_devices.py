@@ -335,7 +335,7 @@ def test_a_devices_page_is_drawn_from_what_its_module_declares(client):
     assert 'hx-post="/inputs/' + device.id + '/form"' in page
     part = client.post(f"/inputs/{device.id}/form", data=settings(client, **{"option.mode": "exact"}))
     assert part.status_code == 200 and "<html" not in part.text
-    assert 'name="option.settle" value="2.0"' in part.text and 'value="North"' in part.text
+    assert 'name="option.settle" value="2"' in part.text and 'value="North"' in part.text
     assert client.devices.get(device.id).options["mode"] == "fast"
 
 

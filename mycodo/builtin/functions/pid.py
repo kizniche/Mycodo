@@ -122,6 +122,7 @@ MODULE: FunctionModule = {
         {
             "id": "convert",
             "label": "Convert gains of Mycodo 8",
+            "advanced": True,
             "help": "Mycodo 8's gains were for one period, in seconds of the output. This works out what they are "
             "here, from the numbers on the PID's page in Mycodo 8. If the measurement was in another unit there, have "
             "it shown in that unit here first. The setpoint and the band aren't changed.",

@@ -1,7 +1,7 @@
 {# A field for each of a module's options, drawn from what the module declares (see mycodo/web/forms.py) #}
 {# form_at: where the form is drawn again, for one that isn't a device's own page (an Action's) #}
 {% macro redraw(f) %}{% if f.controls %} hx-post="{{ form_at if form_at is defined and form_at else "/" ~ kind.path ~ "/" ~ device.id }}/form" hx-trigger="change" hx-target="#options" hx-swap="innerHTML" hx-include="closest form"{% endif %}{% endmacro %}
-{% macro text_value(value) %}{{ "" if value is none else value }}{% endmacro %}
+{% macro text_value(value) %}{{ "" if value is none else value|int if value is float and value == value|int else value }}{% endmacro %}
 {% macro one(f) %}
 <div class="field{% if f.error %} invalid{% endif %}">
   {# Only a field that can be changed says it's there: what can't be is never read from the form #}
