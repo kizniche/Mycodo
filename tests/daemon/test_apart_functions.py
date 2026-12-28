@@ -22,7 +22,7 @@ from mycodo.daemon.daemon import Daemon
 from mycodo.daemon.runner import ERROR, RUNNING
 from mycodo.isolation.wire import ModuleFault
 from mycodo.measurements import Point
-from mycodo.module import About, ModuleError
+from mycodo.module import About, Answer, ModuleError
 from mycodo.services import MethodService
 
 from ..helpers import eventually
@@ -183,17 +183,20 @@ async def test_it_runs_in_a_process_of_its_own(daemon, add, fan, steps, caplog):
     assert await do(daemon, pid, "said = (dict(self.run_state), dict(self.state))") == "({}, {'total': 7})"
 
 
+DONE = str(Answer("done"))
+
+
 async def test_all_a_function_can_ask_for(daemon, add, fan, steps):
     inlet, drain = fan.channels[:2]
     device = await add(period=60, fan=inlet, valve=drain)
     for asks, says in (
-        ("outputs.set(fan, 'on')", "Answer(state='done', why='')"),
+        ("outputs.set(fan, 'on')", DONE),
         ("outputs.state(fan)", "on"),
-        ("outputs.set(fan, 'on', duration=30)", "Answer(state='done', why='')"),
-        ("outputs.keep_off(fan, 'The tank is empty')", "Answer(state='done', why='')"),
+        ("outputs.set(fan, 'on', duration=30)", DONE),
+        ("outputs.keep_off(fan, 'The tank is empty')", DONE),
         ("outputs.set(fan, 'on').state", "waiting"),
         ("outputs.free(fan)", ""),
-        ("outputs.off(fan)", "Answer(state='done', why='')"),
+        ("outputs.off(fan)", DONE),
         ("outputs.release(fan)", ""),
         ("outputs.set(valve, 'on').done", "True"),
         ("outputs.set('other', 'on').state", "failed"),
@@ -708,7 +711,7 @@ async def test_what_a_regulating_one_asks_from_a_process_of_its_own(daemon, add,
     channel = fan.channels[0]
     device = await add("outputs.set(fan, 'on')", fan=channel)
     await eventually(lambda: daemon._channel_state(channel.id) == "on")
-    assert await do(daemon, device, "said = str(outputs.about(fan))") == str(About("on_off"))
+    assert await do(daemon, device, "said = str(outputs.about(fan))") == str(About("on_off", asked=True))
 
     # It has the option it saved at once, and its next runs have it
     code = "self.save_options(setpoint=self.options.setpoint + 1); said = f'{self.options.setpoint:g}'"
