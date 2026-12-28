@@ -107,6 +107,17 @@ def test_these_options_are_declared_correctly():
         ),
         ([{"id": "a", "type": "gpio_pin", "label": "x", "can": "fly"}], "options.a", 'can is "pwm" or left out'),
         ([{"id": "a", "type": "text", "label": "x", "can": "pwm"}], "options.a", "can"),
+        ([{"id": "a", "type": "method", "label": "x", "kinds": ["daily"]}], "options.a", "schedule and program"),
+        ([{"id": "a", "type": "method", "label": "x", "kinds": "program"}], "options.a", "kinds is a list"),
+        ([{"id": "a", "type": "method", "label": "x", "values_of": "b"}], "options.a", "'values_of' names"),
+        ([{"id": "a", "type": "measurement", "label": "x", "converts_to": "a"}], "options.a", "'converts_to' names"),
+        ([{"id": "a", "type": "number", "label": "x", "values_of": "b"}], "options.a", "values_of"),
+        (
+            [{"id": "b", "type": "measurement", "label": "x"},
+             {"id": "a", "type": "measurement_value", "label": "y", "of": "b", "difference": "yes"}],
+            "options.a",
+            "difference",
+        ),
     ],
 )  # fmt: skip
 def test_what_is_wrong_with_a_declaration_is_said_with_its_place(options, field, message):
@@ -234,6 +245,23 @@ def test_everything_the_values_point_at_is_found_with_its_path(model):
         Reference("rules.1.sensor", "measurement", M1),
     ]
     assert tools.references(OPTIONS, tools.to_stored(tools.validate(model, {}))) == []
+
+
+def test_the_methods_in_use_are_found_by_where_theyre_picked():
+    options = [
+        {"id": "by", "type": "select", "label": "By", "choices": ["number", "method"]},
+        {"id": "plan", "type": "method", "label": "Plan", "show_if": {"option": "by", "equals": "method"}},
+        {
+            "id": "zones",
+            "type": "group_list",
+            "label": "Zones",
+            "options": [{"id": "plan", "type": "method", "label": "Plan"}],
+        },
+    ]
+    assert tools.check_options(options, "options") == []
+    values = {"by": "method", "plan": {"method": "m"}, "zones": [{"id": "z", "plan": {"method": "n"}}, {"id": "y"}]}
+    assert tools.methods_chosen(options, values) == {"plan": "m", "zones.z.plan": "n"}
+    assert tools.methods_chosen(options, values | {"by": "number"}) == {"zones.z.plan": "n"}
 
 
 def test_required_options_without_a_value_are_listed(model):

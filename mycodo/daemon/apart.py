@@ -31,7 +31,6 @@ from mycodo.module.loading import ModuleLoadError, Problem, read_file
 from mycodo.registry import LoadedModule
 from mycodo.registry import options as option_tools
 from mycodo.registry.loader import digest
-from mycodo.services.devices import RUN_KEY
 from mycodo.text import sound
 
 # Seconds loading a module's file can take: what it imports at the top is loaded with it
@@ -478,9 +477,7 @@ class Apart:
             ],
             "measurements": [dataclasses.asdict(measurement) for measurement in context.measurements.values()],
             "state": {key: value for key, value in context.state.items() if not key.startswith(OWN_KEYS)},
-            "run_state": {
-                key.removeprefix(RUN_KEY): value for key, value in context.state.items() if key.startswith(RUN_KEY)
-            },
+            "run_state": dict(context.run_state),
         }
 
     async def call(

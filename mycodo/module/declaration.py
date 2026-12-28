@@ -69,6 +69,13 @@ class Option(TypedDict, total=False):
     modules: list[str]
     types: list[str]
     of: str
+    # For a measurement_value: it's a difference ("2 above"), not a value of its own
+    difference: bool
+    # For a method: the ID of the option of type measurement that its values are for. One whose values can't
+    # be converted to that measurement's unit isn't accepted. ``kinds`` can hold "schedule" and "program".
+    values_of: str
+    # For a measurement: the ID of the option with another one, which it has to convert to
+    converts_to: str
     # For a text: it's the ID of a command of the device chosen in this option of type device. Pages
     # offer that device's commands, and it's checked to be one of them when it's saved.
     command_of: str

@@ -405,6 +405,23 @@ def begin(at: datetime.datetime, *, now: bool = True, clock_right: bool = True) 
     return Record(began=at.astimezone(UTC), began_now=now, clock_right=clock_right)
 
 
+def moved(record: Record, seconds: float) -> Record:
+    """The record after the system's clock was set by so many seconds: every moment in it that was "now" as
+    it was written is moved along. A beginning that's a date someone set isn't."""
+
+    def along(when: datetime.datetime | None) -> datetime.datetime | None:
+        return when + datetime.timedelta(seconds=seconds) if when is not None else None
+
+    return dataclasses.replace(
+        record,
+        began=along(record.began) if record.began_now else record.began,
+        entered=along(record.entered),
+        counting_since=along(record.counting_since),
+        frozen_since=along(record.frozen_since),
+        finished=along(record.finished),
+    )
+
+
 def place(
     program: Program,
     record: Record,

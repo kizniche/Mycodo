@@ -8,6 +8,7 @@ from typing import Any
 from mycodo.isolation.libraries import LibraryError, needs_of
 from mycodo.module.base import API_VERSION
 from mycodo.module.loading import Problem
+from mycodo.module.tracking import WAIT_FOR_CLOCK
 from mycodo.registry.options import InvalidOptions, build_model, check_options, validate
 from mycodo.text import all_sound
 from mycodo.units import UnitError, Units
@@ -156,6 +157,7 @@ def check_declaration(declaration: Any, units: Units) -> list[Problem]:
             if not found:
                 problems += _check_defaults(declaration[field], field)
     problems += _check_commands(declaration.get("commands", []))
+    problems += _check_waiting(declaration)
     if kind != "function":
         problems += _only_for_functions(declaration)
 
@@ -259,6 +261,23 @@ def _only_for_functions(declaration: Mapping[str, Any]) -> list[Problem]:
                 if name in option:
                     problems.append(Problem(f"{field}.{option.get('id')}", f"{name} is for a Function's options"))
     return problems
+
+
+def _check_waiting(declaration: Mapping[str, Any]) -> list[Problem]:
+    """The option of a tracked value that says to wait for the clock does that only when ``clock`` names it."""
+    options = declaration.get("options", [])
+    ids = [str(one.get("id")) for one in options if isinstance(one, Mapping)] if isinstance(options, list) else []
+    return [
+        Problem(
+            f"options.{one}",
+            "clock doesn't name this option, so it does nothing. Name it there, or give tracking.options() "
+            "wait_for_clock=False: a module with several tracked values declares one option that's for all of them",
+        )
+        for one in ids
+        if one.endswith(WAIT_FOR_CLOCK)
+        and f"{one.removesuffix(WAIT_FOR_CLOCK)}_source" in ids
+        and declaration.get("clock") != one
+    ]
 
 
 def _check_commands(commands: Any) -> list[Problem]:

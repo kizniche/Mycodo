@@ -23,6 +23,7 @@ from mycodo.daemon.context import (
     ENDED_TEXT,
     HISTORY_ON_THE_LOOP,
     I2C_ON_THE_LOOP,
+    MYCODOS_KEY,
     OWN_KEYS,
     SHOWN_MOST,
     DeviceContext,
@@ -94,6 +95,8 @@ class Questions:
         }
         self._slow: dict[str, Callable[..., Any]] = {
             "reading": lambda measurement, max_age: context.reading(str(measurement), max_age),
+            "method": lambda option: context.method(option if option is None else str(option)).plain(),
+            "tracked": lambda name: context.tracked(str(name)).plain(),
             "store": context.store,
             "outputs.set": lambda channel, state, amount, duration: context.outputs.set(
                 str(channel), state=state, amount=amount, duration=duration
@@ -213,6 +216,8 @@ class Questions:
         if name == "run_state":
             if self._context.run_state.ended:
                 raise ModuleError("The Function was deactivated: what it was in the middle of isn't saved any more")
+            if not self._context.run_state.is_its_own(key):
+                raise ModuleError(MYCODOS_KEY)
             key = RUN_KEY + key
         elif key.startswith(OWN_KEYS):
             raise ModuleError(f"A key of the saved state can't begin with {key.partition(':')[0]}: that's Mycodo's")

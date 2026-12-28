@@ -7,6 +7,7 @@ listens what's happening: new values, and devices starting, failing and stopping
 
 import asyncio
 import contextlib
+import dataclasses
 import functools
 import json
 import logging
@@ -34,6 +35,7 @@ from mycodo.daemon.devicelog import DEVICE_LOGGER, DeviceLog, Line
 from mycodo.daemon.files import NotDone, UserFiles
 from mycodo.daemon.functions import CARRY_ON_FOR, ActionOutputs, FunctionOutputs, FunctionRunner
 from mycodo.daemon.libraries import TYPED, Libraries, NoLibraries
+from mycodo.daemon.methods import CLOCK_JUMP, Methods, Picked, Seen
 from mycodo.daemon.outputs import (
     OFF,
     ON,
@@ -54,7 +56,8 @@ from mycodo.isolation.service import SOCKET, Modules, ServiceError
 from mycodo.measurements import InfluxDBStore, MeasurementStore, MeasurementWriter, Point
 from mycodo.module import ModuleError
 from mycodo.registry import InvalidOptions, LoadedModule, Registry, UnknownModule
-from mycodo.services import DeviceInfo, DeviceService, NotFound
+from mycodo.registry import options as option_tools
+from mycodo.services import DeviceInfo, DeviceService, MethodService, NotFound
 from mycodo.services.devices import RUN_KEY, STATE_MEASUREMENTS, CantCheck, action_lists, check_failed
 from mycodo.services.devices import ServiceError as NotChanged
 from mycodo.units import UnitError
@@ -67,8 +70,6 @@ EVENT_BACKLOG = 1000
 # Seconds between the daemon's own looks at the database for changes it wasn't told about
 CHECK_INTERVAL = 60.0
 _LAG_INTERVAL = 1.0
-# Seconds the system's clock has to jump for what goes by the time of day to be worked out again
-CLOCK_JUMP = 2.0
 # Seconds between looks at whether the clock is right, until it is, and between the notes of a right time
 CLOCK_INTERVAL, CLOCK_SAVED_EVERY = 5.0, 600.0
 # Devices are started in this order: what a Function uses is there when it runs
@@ -180,6 +181,8 @@ class Daemon:
         # the running devices, whose last value is what they are now. Read from modules' threads:
         # the set is replaced, never changed in place.
         self._on_change: dict[str, bool] = {}
+        # The unit each measurement's values are stored in, read from modules' threads too
+        self._stored_in: dict[str, str] = {}
         self._held: dict[str, tuple[str, ...]] = {}
         self._holding: frozenset[str] = frozenset()
         # When each device the daemon knows was last changed, to notice a change it wasn't told about
@@ -211,6 +214,10 @@ class Daemon:
         self._left: dict[str, OutputRunner] = {}
         # What each Output's channels should be at, from all that want something of them
         self.clock = clock if clock is not None else Clock()
+        # The methods that devices follow, and what time it is for them
+        self.methods = Methods(database, MethodService(database, registry))
+        # The methods as they were at the last check for changes that the daemon wasn't told of
+        self._methods_stamp = ""
         self.sharing = Sharing(self._running_channel, self._publish_channel, lambda: self.clock.right)
         # Why options that an older version of a module saved couldn't be converted
         self._not_converted: dict[str, str] = {}
@@ -419,6 +426,8 @@ class Daemon:
         await self._read_partners()
         self._tasks.append(asyncio.create_task(self._say_its_running(), name="running-file"))
         await asyncio.to_thread(self.clock.look)
+        # As it is when the first device starts: nothing has gone by it before
+        self.methods.seen = Seen(time.time() - time.monotonic(), right=self.clock.right)
         self._tasks.append(asyncio.create_task(self._watch_the_clock(), name="clock"))
         for device in listed:
             self._know(device)
@@ -556,7 +565,42 @@ class Daemon:
                 await self._take_up_actions(device_id)
 
     async def method_changed(self, method_id: str) -> None:
-        """A method was added, changed or deleted. Nothing in the daemon goes by a method yet."""
+        """A method was added, changed or deleted: what follows it, or one that holds it, all the way up, has it
+        as it is now. A Function is run at once."""
+        if not self._stopped:
+            self.methods.changes += 1
+            await self._take_up_methods()
+
+    async def _take_up_methods(self) -> None:
+        """Give each running device its methods as they are in the database. Nothing happens to one that has
+        them so already."""
+        wanted = {
+            device_id: {option: one.id for option, one in picked.items()}
+            for device_id, runner in self._runners.items()
+            if (picked := runner.picked)
+        }
+        if not wanted:
+            return
+        found = await self._in_database(self.methods.pick, wanted)
+        for device_id, picked in found.items():
+            runner = self._runners.get(device_id)
+            # Not one whose options were changed meanwhile: it was given its methods with them
+            if runner is not None and wanted[device_id] == {option: one.id for option, one in runner.picked.items()}:
+                runner.take_up_methods(picked)
+
+    async def _with_methods(
+        self, device: DeviceInfo, module: LoadedModule, read: Callable[[], T]
+    ) -> tuple[dict[str, Picked], T]:
+        """The methods picked in a device's options, and something else that's read after them. Read again when
+        a method was changed or the clock was set in the meantime: whoever was told of that didn't have this
+        device yet."""
+        wanted = {device.id: option_tools.methods_chosen(module.options, device.options)}
+        while True:
+            before = self.methods.changes
+            picked = await self._in_database(self.methods.pick, wanted) if wanted[device.id] else {device.id: {}}
+            found = await self._in_database(read)
+            if before == self.methods.changes:
+                return picked[device.id], found
 
     async def reload_actions(self, device_id: str) -> None:
         """Take up the Actions of a Function or an Input as they are now: called after one was added, deleted
@@ -618,6 +662,8 @@ class Daemon:
             if lists is None and parent_id in self._lists:
                 self._lists.pop(parent_id).close("Its Function or Input isn't running any more")
             wanted = {one.id: one for one in listed if one.enabled} if lists is not None else {}
+            listed_off = {one.id for one in listed if not one.enabled}
+            parent_off = parent_now is None or not parent_now.enabled
             known = {action_id for action_id, of in self._parent_of.items() if of == parent_id}
             for action_id in known:
                 runner, now = self._runners.get(action_id), wanted.get(action_id)
@@ -630,6 +676,9 @@ class Daemon:
                 ):
                     continue
                 await self._stop_action(action_id)
+                if action_id in listed_off or parent_off:
+                    # What it was in the middle of ends with it, or with its Function or Input
+                    await self._in_database(self._forget_run, action_id)
             for action_id in known:
                 # One that was stuck in a call when it was stopped: once the call has returned, its module
                 # releases what it holds, whether or not it's started again
@@ -663,6 +712,7 @@ class Daemon:
         runner = self._runners.pop(action_id, None)
         if runner is None:
             return
+        runner.close_methods()
         self._let_go(action_id)
         try:
             stopped = await runner.stop()
@@ -880,7 +930,9 @@ class Daemon:
                     changed = None
                 if changed is not None and changed.enabled and runner.same_work(changed):
                     # Its name, when it runs, and options such as a setpoint are taken up as it runs
-                    runner.refresh(changed)
+                    module = self.registry.get(changed.kind, changed.module)
+                    picked, _ = await self._with_methods(changed, module, lambda: None)
+                    runner.refresh(changed, picked)
                     self._changed_at[device_id] = changed.updated_at
                     return runner.status
                 # Deactivated: its requests end now, not once it has stopped
@@ -900,6 +952,8 @@ class Daemon:
                     self._hold(changed)
                     return runner.status
             runner = self._runners.pop(device_id, None)
+            if runner is not None:
+                runner.close_methods()
             held = self._held.get(device_id, ())
             self._let_go(device_id)
             # An Output started again while the daemon runs, still driving what it did, carries on as
@@ -962,6 +1016,7 @@ class Daemon:
                 for measurement_id in self._measurements.pop(device_id, ()):
                     self.writer.forget(measurement_id)
                     self._on_change.pop(measurement_id, None)
+                    self._stored_in.pop(measurement_id, None)
                 return None
             self._know(device)
             left = self._left.get(device_id)
@@ -985,6 +1040,9 @@ class Daemon:
                 self._not_running.pop(device_id, None)
                 device = await self._in_database(lambda: self.devices.get(device_id, secrets=True))
                 self._changed_at[device_id] = device.updated_at
+            if not device.enabled and runner is not None and not isinstance(runner, FunctionRunner):
+                # As a Function's, above: the place it had in a method
+                await self._in_database(self._forget_run, device_id)
             if not device.enabled or device.kind == DeviceKind.ACTION:
                 # Also one that couldn't be started any more, and still kept something off
                 self.sharing.leave(device_id)
@@ -1020,7 +1078,7 @@ class Daemon:
                 logger.warning("What the module of a deleted device kept wasn't deleted: %s", error)
 
     def _forget_run(self, device_id: str) -> None:
-        """A Function that was deactivated has stopped: what it saved of its run since then ends too."""
+        """A device that was deactivated has stopped: what it saved of its run since then ends too."""
         saved = SavedState(self.database, device_id)
         for key in [key for key in saved if key.startswith(RUN_KEY)]:
             del saved[key]
@@ -1045,7 +1103,7 @@ class Daemon:
         if not self.clock.right:
             logger.info("The clock is right%s", f", says {by}" if by else "")
             self.clock.user_says_right()
-            await self._clock_was_set()
+            await self._see_the_clock()
 
     async def measure(self, device_id: str) -> dict[int, float]:
         """Have a running Input measure now. Raises LookupError when it isn't running."""
@@ -1476,6 +1534,9 @@ class Daemon:
             self._cant_run(device, f"Devices of kind {device.kind} aren't run by this version of Mycodo yet")
             return
         try:
+            picked, state = await self._with_methods(
+                device, module, lambda: SavedState(self.database, device.id, self._database_thread)
+            )
             context = DeviceContext(
                 device,
                 module,
@@ -1484,7 +1545,7 @@ class Daemon:
                 self.store,
                 self.registry.units,
                 asyncio.get_running_loop(),
-                state=await self._in_database(SavedState, self.database, device.id, self._database_thread),
+                state=state,
                 on_stored=lambda points, device_id=device.id: self._publish_points(device_id, points),  # type: ignore[misc]
                 buses=self.buses,
                 pins=self.pins,
@@ -1495,7 +1556,10 @@ class Daemon:
                     made, module, self._asked_to_activate, self._asked_to_command, asyncio.get_running_loop()
                 ),
                 clock_right=lambda: self.clock.right,
+                methods=self.methods,
+                stored_in=self._stored_in.get,
             )
+            context.methods.use(picked)
         except Exception as error:
             self._cant_run(device, reason(error))
             return
@@ -1577,6 +1641,7 @@ class Daemon:
         device can read them, on the loop, where the database isn't asked."""
         for measurement in device.measurements:
             self._on_change[measurement.id] = measurement.on_change
+            self._stored_in[measurement.id] = measurement.storage_unit
         if device.kind == DeviceKind.OUTPUT:
             self.sharing.know(device)
 
@@ -1664,6 +1729,12 @@ class Daemon:
             if self._actions_as.get(parent_id) != (_as_they_are(actions[parent_id]) if parent_id in actions else None)
         ]
         await asyncio.gather(*(self._take_up_actions(parent_id) for parent_id in others if parent_id not in changed))
+        if any(runner.picked for runner in self._runners.values()):
+            stamp = await self._in_database(self.methods.stamp)
+            if stamp != self._methods_stamp:
+                self.methods.changes += 1
+                await self._take_up_methods()
+                self._methods_stamp = stamp
 
     async def _check_every_interval(self) -> None:
         while True:
@@ -1841,28 +1912,51 @@ class Daemon:
         """Until the clock is right, see whether it is; then keep a note of the time. And see when it
         jumps: what goes by the time of day is worked out again then."""
         loop = asyncio.get_running_loop()
-        apart = time.time() - loop.time()
         looked, saved = loop.time(), None
         while True:
             await asyncio.sleep(_LAG_INTERVAL)
             now = loop.time()
-            before, apart = apart, time.time() - now
-            jumped = abs(apart - before) > CLOCK_JUMP
-            was_right = self.clock.right
-            if not was_right and (jumped or now - looked >= CLOCK_INTERVAL):
+            if not self.clock.right and (abs(self._jump()) > CLOCK_JUMP or now - looked >= CLOCK_INTERVAL):
                 looked = now
                 await asyncio.to_thread(self.clock.look)
                 if self.clock.right:
                     logger.info("The system's clock is right now")
-            if jumped:
-                logger.warning("The system's clock was set %+.0f seconds", apart - before)
-            if jumped or self.clock.right != was_right:
-                await self._clock_was_set()
+            await self._see_the_clock()
             if self.clock.right and (saved is None or now - saved >= CLOCK_SAVED_EVERY):
                 saved = now
                 await asyncio.to_thread(self.clock.save)
 
-    async def _clock_was_set(self) -> None:
+    def _jump(self) -> float:
+        """By how many seconds the system's clock was set since the daemon last saw it. Small ones are none:
+        a clock that's kept right by a time server goes a little faster or slower."""
+        return time.time() - time.monotonic() - self.methods.seen.apart
+
+    async def _see_the_clock(self) -> None:
+        """Hand on what became of the system's clock since it was last seen. After it was looked at whether
+        it's right: a time server sets it and says so in one, and a user presses the button right after
+        setting it. The jump was one of a clock that was wrong then."""
+        seen, seconds = self.methods.seen, self._jump()
+        jumped = abs(seconds) > CLOCK_JUMP
+        if jumped:
+            logger.warning("The system's clock was set %+.0f seconds", seconds)
+        if jumped or self.clock.right != seen.right:
+            await self._clock_was_set(seconds if jumped else 0.0, seen.right)
+        else:
+            self.methods.seen = dataclasses.replace(seen, apart=seen.apart + seconds)
+
+    async def _clock_was_set(self, seconds: float, was_right: bool) -> None:
+        """The system's clock was set by so many seconds, or is known to be right now.
+
+        :param was_right: whether it was right before that
+        """
+        right = self.clock.right
+        self.methods.clock_was_set(seconds, right)
+        for runner in self._runners.values():
+            runner.clock_was_moved(seconds, was_right)
+        try:
+            await self._in_database(self.methods.move_saved, seconds, was_right, right, frozenset(self._runners))
+        except Exception:
+            logger.exception("The places in methods that were saved couldn't be moved with the clock")
         self.sharing.clock_was_set()
         for runner in self._functions():
             runner.clock_was_set()

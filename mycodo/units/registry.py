@@ -114,6 +114,11 @@ class Units:
             return dimension.storage_unit
         return unit
 
+    def values_in(self, kind: str) -> str:
+        """The unit that values of a kind are in where no sensor says one, as a method's: the storage unit of the
+        unit a new measurement of the kind has. Raises UnitError for an unknown kind."""
+        return self.storage_unit(kind, self.reported_in(kind)[0])
+
     def _find(self, source: Unit, target: Unit) -> Conversion | None:
         if source.key == target.key:
             return Conversion(source.key, target.key)

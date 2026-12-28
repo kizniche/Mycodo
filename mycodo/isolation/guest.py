@@ -37,7 +37,7 @@ from typing import Any, NoReturn
 
 import mycodo
 from mycodo.isolation import libraries, wire
-from mycodo.module import Answer, Change, Function, Module, ModuleError, Reading
+from mycodo.module import Answer, Change, Function, MethodAnswer, Module, ModuleError, Reading
 from mycodo.module.hardware import Bytes
 from mycodo.module.loading import (
     ModuleLoadError,
@@ -338,6 +338,12 @@ class GuestContext:
     def reading(self, measurement: Any, max_age: timedelta | float | None = None) -> Reading | None:
         found: Reading | None = self._guest.ask("reading", _id(measurement, "measurement"), max_age)
         return found
+
+    def method(self, option: Any) -> MethodAnswer:
+        return MethodAnswer.from_plain(self._guest.ask("method", None if option is None else _id(option, "method")))
+
+    def tracked(self, name: str) -> MethodAnswer:
+        return MethodAnswer.from_plain(self._guest.ask("tracked", str(name)))
 
     def history(
         self, measurement: Any, since: datetime, until: datetime | None = None, every: timedelta | None = None

@@ -83,9 +83,10 @@ class Clock:
         self.right = not (sys.platform.startswith("linux") if linux is None else linux)
 
     def look(self) -> bool:
-        """Ask the system whether its clock is right, unless that's known already."""
-        if not self.right:
-            self.right = self._synchronized() or self._was_right() or self._as_a_chip_says()
+        """Ask the system whether its clock is right, unless that's known already. A user can say that it is
+        while the system is asked, so its no isn't written."""
+        if not self.right and (self._synchronized() or self._was_right() or self._as_a_chip_says()):
+            self.right = True
         return self.right
 
     def user_says_right(self) -> None:

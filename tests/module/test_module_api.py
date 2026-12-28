@@ -6,7 +6,8 @@ from datetime import UTC, datetime
 import pytest
 
 from mycodo.builtin.inputs import system_cpu_load
-from mycodo.module import Answer, Change, ModuleError, calc
+from mycodo.module import Answer, Change, Function, Is, MethodAnswer, ModuleError, calc, tracking
+from mycodo.module.loading import ModuleLoadError
 from mycodo.module.testing import FakeContext, create
 from mycodo.registry import InvalidOptions, load_file
 from mycodo.units import Units
@@ -202,3 +203,80 @@ def test_a_modules_pins_are_played_without_hardware(write_module):
     module = create(cls, {"pin": "GPIO18"}, context)
     with pytest.raises(SetupError, match="PWM isn't set up for GPIO18. Run: sudo mycodo-admin hardware pwm GPIO18"):
         module.setup()
+
+
+TRACKS = """
+from mycodo.module import Function, tracking
+
+MODULE = {
+    "kind": "function", "id": "tracks", "name": "Tracks", "clock": "setpoint_wait_for_clock",
+    "options": [
+        {"id": "measurement", "type": "measurement", "label": "Measurement", "required": True},
+        {"id": "plan", "type": "method", "label": "Plan"},
+        *tracking.options("setpoint", of="measurement", section="Setpoint"),
+    ],
+}
+
+
+class Tracks(Function):
+    def run(self):
+        return self.tracked("setpoint")
+"""
+METHOD = "3d5f1c1e-7a52-4b0e-8d53-0a5f0c9b7e11"
+OTHER = "5a0f7d9a-93a5-4a57-a2f4-5a2c1a1f8c22"
+
+
+def tracks(write_module, context, **options):
+    return create(loaded(write_module, TRACKS), {"measurement": {"measurement": MEASUREMENT}, **options}, context)
+
+
+def test_a_method_is_played_in_a_test(write_module):
+    context = FakeContext(methods={"plan": 21.5})
+    module = tracks(write_module, context, plan={"method": METHOD})
+    assert module.method("plan") == MethodAnswer(Is.VALUE, 21.5)
+    assert module.method(module.options.plan).what is Is.NO_VALUE
+    context.method_values[METHOD] = None
+    assert module.method(module.options.plan).what is Is.NOTHING
+    context.method_values[METHOD] = MethodAnswer(Is.FINISHED)
+    assert module.method(module.options.plan).what == "finished"
+    assert module.method(None).why == "No method is picked"
+
+
+def test_a_setpoint_thats_tracked_is_one_of_three(write_module):
+    context = FakeContext(latest={OTHER: 18.0}, methods={"setpoint_method": 21.0})
+    assert tracks(write_module, context, setpoint=20).run().value == 20.0
+    assert tracks(write_module, context).run().what is Is.NO_VALUE
+    method = {"setpoint_source": "method", "setpoint_method": {"method": METHOD}}
+    assert tracks(write_module, context, **method).run().value == 21.0
+    assert tracks(write_module, context, setpoint_source="method").run().why == "No method is picked"
+    context.method_values["setpoint_method"] = True
+    assert "on and off" in tracks(write_module, context, **method).run().why
+    context.method_values["setpoint_method"] = MethodAnswer(Is.FINISHED)
+    assert tracks(write_module, context, **method).run().what is Is.FINISHED
+    follows = {"setpoint_source": "measurement", "setpoint_measurement": {"measurement": OTHER}}
+    assert tracks(write_module, context, **follows, setpoint_offset=-1.5).run().value == 16.5
+    context.latest_values.clear()
+    assert "new enough" in tracks(write_module, context, **follows).run().why
+    assert "No measurement" in tracks(write_module, context, setpoint_source="measurement").run().why
+
+
+def test_the_options_of_a_setpoint_are_live_and_in_their_section():
+    options = tracking.options("target", of="measurement", label="Target", section="Goal")
+    assert options[0]["id"] == "target_source" and options[1]["label"] == "Target"
+    assert all(option["live"] and option["section"] == "Goal" for option in options)
+    assert Function.tracked.__doc__
+
+
+def test_what_a_method_says_is_sent_to_a_process_and_back():
+    given = MethodAnswer(Is.VALUE, 21.0, next_change=datetime(2026, 3, 1, tzinfo=UTC), moving=True)
+    assert MethodAnswer.from_plain(given.plain()) == given
+
+
+def test_an_option_to_wait_for_the_clock_that_does_nothing_is_a_mistake(write_module):
+    second = '*tracking.options("setpoint", of="measurement", section="Setpoint"),'
+    two = TRACKS.replace(second, second + ' *tracking.options("night", of="measurement"),')
+    with pytest.raises(ModuleLoadError) as wrong:
+        loaded(write_module, two)
+    assert [problem.field for problem in wrong.value.problems] == ["options.night_wait_for_clock"]
+    one = two.replace('"night", of="measurement"', '"night", of="measurement", wait_for_clock=False')
+    assert loaded(write_module, one).__name__ == "Tracks"

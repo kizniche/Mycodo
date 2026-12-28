@@ -26,6 +26,7 @@ from mycodo.db import Permission
 from mycodo.measurements import MeasurementStore, read_values
 from mycodo.measurements.types import Function, StoreError
 from mycodo.registry import InvalidOptions, Registry
+from mycodo.registry.commands import commands as declared_commands
 from mycodo.services import (
     DeviceInfo,
     DeviceService,
@@ -855,14 +856,15 @@ def create_api(
     @api.get(
         "/devices/{device_id}/commands",
         summary="The commands a device has",
-        description='What its module declares, and for an Input "measure", which every one has.',
+        description='What its module declares, "start_over" for one that can follow a method, and for an Input '
+        '"measure", which every one has.',
         tags=["Devices"],
     )
     async def commands(request: Request, device_id: str) -> list[CommandOut]:
         await user_of(request, Permission.VIEW_SETTINGS)
         device = await run_in_threadpool(devices.get, device_id)
         module = registry.find(device.kind, device.module)
-        declared = {one["id"]: one for one in (module.declaration.get("commands", ()) if module is not None else ())}
+        declared = {one["id"]: one for one in declared_commands(module)}
         return [
             CommandOut(
                 id=command,

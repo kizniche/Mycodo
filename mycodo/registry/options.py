@@ -104,12 +104,12 @@ TYPES: dict[str, set[str]] = {
     "duration": {"min", "max"},
     "time_of_day": set(),
     "date": set(),
-    "measurement": {"kinds", "device_kinds"},
+    "measurement": {"kinds", "device_kinds", "converts_to"},
     "measurements": {"kinds", "device_kinds", "min_items", "max_items"},
-    "measurement_value": {"of", "min", "max"},
+    "measurement_value": {"of", "difference", "min", "max"},
     "channel": {"types", "controls"},
     "device": {"kinds", "modules"},
-    "method": set(),
+    "method": {"kinds", "values_of"},
     "gpio_pin": {"can"},
     "i2c": {"addresses"},
     "spi": set(),
@@ -243,6 +243,14 @@ def check_options(options: Any, field: str, top_level: bool = True) -> list[Prob
                 problems.append(
                     Problem(f"{field}.{option.get('id')}", "'of' names the measurement option its value belongs to")
                 )
+        for key, what in (("values_of", "its values are for"), ("converts_to", "it's converted to")):
+            if key in option:
+                rest = [o for o in options if isinstance(o, Mapping) and o is not option]
+                target = next((o for o in rest if o.get("id") == option.get(key)), None)
+                if target is None or target.get("type") != "measurement":
+                    problems.append(
+                        Problem(f"{field}.{option.get('id')}", f"'{key}' names the measurement option {what}")
+                    )
     return problems
 
 
@@ -252,6 +260,10 @@ def _holds_a_channel(option: Mapping[str, Any]) -> bool:
     return option.get("type") == "channel" or (
         isinstance(inside, list) and any(isinstance(one, Mapping) and _holds_a_channel(one) for one in inside)
     )
+
+
+def _texts(value: Any) -> bool:
+    return isinstance(value, list) and all(isinstance(one, str) for one in value)
 
 
 def _whole(pattern: str) -> str:
@@ -295,7 +307,7 @@ def _check_type(option: Mapping[str, Any], option_type: str, where: str, top_lev
     for name in ("min", "max", "step", "min_length", "max_length", "min_items", "max_items"):
         if name in option and (isinstance(option[name], bool) or not isinstance(option[name], int | float)):
             problems.append(Problem(where, f"{name} is a number"))
-    for name in ("controls", "live"):
+    for name in ("controls", "live", "difference"):
         if name in option and not isinstance(option[name], bool):
             problems.append(Problem(where, f"{name} is True or False"))
     if option.get("live") and not top_level:
@@ -320,6 +332,9 @@ def _check_type(option: Mapping[str, Any], option_type: str, where: str, top_lev
     listed = isinstance(types, list) and all(isinstance(value, str) for value in types)
     if option_type == "channel" and listed and not set(types) <= {"on_off", "pwm", "amount"}:
         problems.append(Problem(where, "types can hold on_off, pwm and amount"))
+    kinds = option.get("kinds", [])
+    if option_type == "method" and _texts(kinds) and not set(kinds) <= {"schedule", "program"}:
+        problems.append(Problem(where, "kinds of a method can hold schedule and program"))
     if option_type == "gpio_pin" and "can" in option and option["can"] != "pwm":
         problems.append(Problem(where, 'can is "pwm" or left out'))
     if option_type == "group_list":
@@ -491,6 +506,43 @@ def references(options: Sequence[Mapping[str, Any]], values: Mapping[str, Any]) 
         else:
             found.append(Reference(path, target, value[target]))
     return found
+
+
+def methods_chosen(
+    options: Sequence[Mapping[str, Any]], values: Mapping[str, Any], hidden: bool = False
+) -> dict[str, str]:
+    """The IDs of the methods that are picked, by the option. Not in one that's hidden: it isn't in use.
+
+    :param hidden: also in those
+
+    An option in a list is named with its item's own ID (``zones.<id>.method``), so it's the same one when
+    the items are put in another order.
+    """
+    found = {}
+    for path, option, value, shown in _walk(options, values):
+        if option["type"] != "method" or not value or not (shown or hidden):
+            continue
+        parts = path.split(".")
+        if len(parts) == 3:
+            item = values[parts[0]][int(parts[1])]
+            parts[1] = str(item.get(ITEM_ID) or parts[1])
+        found[".".join(parts)] = str(value["method"])
+    return found
+
+
+def measured_alike(
+    options: Sequence[Mapping[str, Any]], values: Mapping[str, Any]
+) -> Iterator[tuple[str, Mapping[str, Any], str, str]]:
+    """What's chosen in each option whose values have to fit a measurement that's chosen in another
+    (``values_of``, ``converts_to``): the option's path and declaration, the ID of what's chosen, and the
+    measurement's ID. Not in an option that's hidden, nor while no measurement is chosen."""
+    for path, option, value, shown in _walk(options, values):
+        named = option.get("values_of") or option.get("converts_to")
+        if not named or not value or not shown:
+            continue
+        measurement = get_path(values, f"{path.rpartition('.')[0]}.{named}".lstrip("."))
+        if measurement:
+            yield path, option, str(value[option["type"]]), str(measurement["measurement"])
 
 
 def missing_required(options: Sequence[Mapping[str, Any]], values: Mapping[str, Any]) -> list[str]:

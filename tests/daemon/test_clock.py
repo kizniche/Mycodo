@@ -88,6 +88,17 @@ def test_a_file_that_cant_be_written_is_a_line_in_the_log(system, caplog):
     assert "couldn't be written" in caplog.text
 
 
+def test_a_user_who_says_so_while_the_system_is_asked_isnt_overruled(system):
+    clock = system.clock()
+
+    def asked():
+        clock.user_says_right()
+        return False
+
+    clock._synchronized = asked
+    assert clock.look() and clock.right
+
+
 def test_asking_this_system_doesnt_fail():
     assert synchronized() in (True, False)
     assert Clock().look() in (True, False)

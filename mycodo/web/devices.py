@@ -30,6 +30,7 @@ from starlette.datastructures import FormData
 from mycodo.db import Permission
 from mycodo.hardware.i2c import identity
 from mycodo.registry import InvalidOptions, LoadedModule, Registry
+from mycodo.registry.commands import commands as declared_commands
 from mycodo.services import (
     DeviceInfo,
     DeviceService,
@@ -884,10 +885,9 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
         return found
 
     def command_views(device: DeviceInfo, module: LoadedModule | None, picks: forms.Picks) -> list[CommandView]:
-        """The commands a device's module declares, each with the fields it asks for. "Measure now" has a
-        button of its own."""
+        """The commands of a device, each with the fields it asks for. "Measure now" has a button of its own."""
         found = []
-        for command in module.declaration.get("commands", ()) if module is not None else ():
+        for command in declared_commands(module):
             asked = forms.fields(command.get("fields", []), {}, units=registry.units, picks=picks, device_id=device.id)
             for one in asked:
                 # The device's own form is the one that's drawn again when an option changes
@@ -1309,8 +1309,7 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
         site.checked(request, login, _text(form, "csrf"))
         device = await run_in_threadpool(find, device_id)
         module = registry.find(device.kind, device.module)
-        declared = module.declaration.get("commands", ()) if module is not None else ()
-        command = next((one for one in declared if one["id"] == command_id), None)
+        command = next((one for one in declared_commands(module) if one["id"] == command_id), None)
         if command is None:
             raise site.refused("There's no such command", 404)
         problem, said, wrong = "", "", {}
