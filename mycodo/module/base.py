@@ -513,7 +513,9 @@ class Function(Module):
     def save_options(self, **values: Any) -> None:
         """Change some of its own options, as a user does on its page: a command that sets the setpoint. Only
         ones declared ``live``, and none that choose a device or a measurement, or hold a password or code.
-        ``self.options`` has them when this returns. Raises ModuleError with what's wrong with a value.
+        ``self.options`` has them when this returns, unless a user has just saved something else too that the
+        Function is started again for: then it has them after that. Raises ModuleError with what's wrong with a
+        value.
 
         It writes the settings, and is for what a user asked for, not for each run: what the module keeps for
         itself goes in ``self.state``."""

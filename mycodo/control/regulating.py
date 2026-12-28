@@ -336,7 +336,7 @@ class Regulating(Driving):
                 'method on this Function\'s page, and choose the method and clear "Goes by the run" there'
             )
         self.save_options(setpoint_source=METHOD, setpoint_method=method)
-        if self.options.setpoint_method != method:
+        if (self.options.setpoint_source, self.options.setpoint_method) != (METHOD, method):
             # It's started again with it, since something else was saved too
             return "The setpoint follows it"
         self.run_again(0)
