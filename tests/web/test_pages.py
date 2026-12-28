@@ -197,6 +197,19 @@ def test_every_page_tells_the_browser_what_it_may_do(client):
     assert "<script>" not in page and "style=" not in page and "onclick" not in page
 
 
+def test_on_a_phone_the_menu_is_away_until_its_button_opens_it(client):
+    set_up(client)
+    page = client.get("/system").text
+    assert '<nav class="menu" id="menu"' in page and 'data-menu-toggle aria-controls="menu"' in page
+    style = client.get("/static/app.css").text
+    phone = style.split("@media (max-width: 700px) {")[1].split("\n}")[0]
+    # The page has the whole width, and the button stays in sight and isn't covered by the menu
+    assert '.menu, :root[data-menu="rail"] .menu { display: none; }' in phone
+    assert ".top { position: sticky; top: 0; z-index: 21; }" in phone and "z-index: 20;" in phone
+    # Without the script nothing would open it
+    assert "@media (max-width: 700px) and (scripting: none)" in style
+
+
 def test_the_system_page_and_the_daemons_state_at_the_top(client, daemon):
     set_up(client)
     page = client.get("/system").text

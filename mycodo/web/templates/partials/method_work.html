@@ -4,7 +4,7 @@
 {% set cycle = method.settings.cycle %}
 {% set here = "/methods/" ~ method.id ~ "/rows" %}
 {% macro choices(name, listed, chosen, label) %}<select name="{{ name }}" aria-label="{{ label }}">{% for value, text in listed %}<option value="{{ value }}"{% if value|string == chosen %} selected{% endif %}>{{ text }}</option>{% endfor %}</select>{% endmacro %}
-{% macro act(do, text, label) %}<button type="submit" name="do" value="{{ do }}" id="do-{{ do|replace('.', '-') }}" formnovalidate hx-post="{{ here }}" hx-vals='{"do": "{{ do }}"}' title="{{ label }}" aria-label="{{ label }}">{{ text }}</button>{% endmacro %}
+{% macro act(do, text, label, look="") %}<button type="submit"{% if look %} class="{{ look }}"{% endif %} name="do" value="{{ do }}" id="do-{{ do|replace('.', '-') }}" formnovalidate hx-post="{{ here }}" hx-vals='{"do": "{{ do }}"}' title="{{ label }}" aria-label="{{ label }}">{{ text }}</button>{% endmacro %}
 {% macro schedule_choice(at, row) %}
 <span class="if-follow"><select name="{{ at }}schedule" aria-label="{{ _('Schedule') }}">
   <option value="">{{ _("Choose a schedule") }}</option>
@@ -86,7 +86,7 @@
   </div>
   {% if may_edit %}
   <div class="bar padded">
-    {{ act("add", _("Add a step") if steps else _("Add a point"), _("Add one at the end")) }}
+    {{ act("add", _("Add a step") if steps else _("Add a point"), _("Add one at the end"), "primary") }}
     {% if cycle == "week" %}
     <details class="copy-day"><summary>{{ _("Copy a day to others") }}</summary>
       <div class="bar">

@@ -546,7 +546,7 @@ def test_what_each_role_may_do_with_devices(client, daemon):
     page = client.get(f"/inputs/{device.id}").text
     assert (
         "<fieldset disabled>" in page
-        and 'class="primary">Save<' not in page
+        and 'class="primary">Save<' not in page.split("<main>")[1]
         and "Measure now" not in page
         and "Delete this" not in page
     )

@@ -7,17 +7,17 @@
   {# htmx keeps parts of a page up to date. Its own styles would be inline, which the pages don't allow.
      An answer that's an error is never put into a page: what was there stays until the next good one. #}
   <meta name="htmx-config" content='{"includeIndicatorCSS": false, "noSwap": [204, 304, "4xx", "5xx"]}'>
-  <link rel="icon" href="/static/icon.svg?v={{ version }}" type="image/svg+xml">
-  <link rel="stylesheet" href="/static/app.css?v={{ version }}">
-  <script src="/static/vendor/htmx.min.js?v={{ version }}" defer></script>
-  <script src="/static/app.js?v={{ version }}" defer></script>
+  <link rel="icon" href="{{ own_file("icon.svg") }}" type="image/svg+xml">
+  <link rel="stylesheet" href="{{ own_file("app.css") }}">
+  <script src="{{ own_file("vendor/htmx.min.js") }}" defer></script>
+  <script src="{{ own_file("app.js") }}" defer></script>
 </head>
 {# Every request htmx sends from a page carries the token its forms carry #}
 <body{% if csrf %} hx-headers:inherited='{"X-CSRF-Token": "{{ csrf }}"}'{% endif %}>
 {% from "icons.html" import icon %}
 {% if user %}
 <div class="frame">
-  <nav class="menu" aria-label="{{ _('Pages') }}">
+  <nav class="menu" id="menu" aria-label="{{ _('Pages') }}">
     <a class="brand" href="/"><span class="brand-mark">M</span><span class="label">Mycodo</span></a>
     {% for item in menu %}
     <a class="menu-item{% if active == item.id %} current{% endif %}" href="{{ item.href }}" title="{{ _(item.label) }}">
@@ -27,7 +27,7 @@
   </nav>
   <div class="main">
     <header class="top">
-      <button class="icon-button" type="button" data-menu-toggle aria-label="{{ _('Show or hide the menu') }}">{{ icon("menu") }}</button>
+      <button class="icon-button" type="button" data-menu-toggle aria-controls="menu" aria-label="{{ _('Show or hide the menu') }}">{{ icon("menu") }}</button>
       <h1>{% block heading %}{% endblock %}</h1>
       <div class="top-right">
         {# A link to the System page for those whose role may open it #}
@@ -53,7 +53,7 @@
                   <option value="comfortable"{% if density == "comfortable" %} selected{% endif %}>{{ _("Comfortable") }}</option>
                 </select>
               </label>
-              <button type="submit">{{ _("Save") }}</button>
+              <button type="submit" class="primary">{{ _("Save") }}</button>
             </form>
             <a href="/account">{{ _("Your account") }}</a>
             <form method="post" action="/logout">

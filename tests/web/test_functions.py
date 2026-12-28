@@ -148,8 +148,8 @@ def test_an_action_is_added_inactive_set_up_and_then_activated(client, daemon):
     assert "The Action is added, and not active yet. Set it up below, then save and activate it." in own.text
     assert f'<a href="/functions/{function.id}#actions">Evening</a> › Output' in own.text
     assert ">Not active<" in own.text and "It's left out when the list runs." in own.text
-    # Both buttons, and the one that activates is the one that stands out
-    assert '<button type="submit" class="">Save</button>' in own.text
+    # It's saved as it is, or activated with it
+    assert '<button type="submit" class="primary">Save</button>' in own.text.split("<main>")[1]
     assert '<button type="submit" name="activate" value="1" class="primary">Save and activate</button>' in own.text
     # A channel is chosen from those there are
     channel = relay.channels[0].id

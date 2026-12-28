@@ -26,7 +26,7 @@
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <input type="hidden" name="back" value="/{{ here }}">
       {% if row.device.enabled %}<button type="submit" name="active" value="off">{{ _("Deactivate") }}</button>
-      {% else %}<button type="submit" name="active" value="on">{{ _("Activate") }}</button>{% endif %}
+      {% else %}<button type="submit" name="active" value="on" class="primary">{{ _("Activate") }}</button>{% endif %}
     </form>
     {% endif %}
   </td>

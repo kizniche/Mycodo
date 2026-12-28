@@ -6,7 +6,7 @@
 <p class="muted">{{ _("A method is a value that changes over time: a setpoint that goes from day to night, a mash that climbs in steps, a light that brightens in the morning. A Function follows it.") }}</p>
 {% macro listed(title, what, lines, type, empty) %}
 <section class="card flush" id="{{ type }}s">
-  <div class="group-head"><h2>{{ title }}</h2>{% if may_edit %}<a class="button" href="/methods/add?type={{ type }}">{{ _("Add") }}</a>{% endif %}</div>
+  <div class="group-head"><h2>{{ title }}</h2>{% if may_edit %}<a class="button primary" href="/methods/add?type={{ type }}">{{ _("Add") }}</a>{% endif %}</div>
   <p class="pad muted small">{{ what }}</p>
   {% if lines %}
   <table class="list">

@@ -24,7 +24,6 @@ from urllib.parse import quote, urlparse
 from argon2 import PasswordHasher
 from fastapi import FastAPI, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
-from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
 from starlette.concurrency import run_in_threadpool
@@ -45,6 +44,7 @@ from mycodo.web import devices as device_pages
 from mycodo.web import methods as method_pages
 from mycodo.web.api import create_api
 from mycodo.web.daemon import DaemonChecks, DaemonClient
+from mycodo.web.files import OwnFiles
 
 logger = logging.getLogger("mycodo.web")
 HERE = Path(__file__).parent
@@ -167,16 +167,17 @@ def create_app(
         title="Mycodo", version=__version__, docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan
     )
     app.state.users, app.state.daemon, app.state.database = users, daemon, database
-    app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
+    own_files = OwnFiles(HERE / "static", "/static")
+    app.mount("/static", own_files, name="static")
 
     @app.middleware("http")
     async def headers(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
         response = await call_next(request)
         for name, value in SECURITY_HEADERS.items():
             response.headers.setdefault(name, value)
-        if not request.url.path.startswith("/static/"):
-            # A page shows settings and values: not kept by the browser or anything in between
-            response.headers.setdefault("Cache-Control", "no-store")
+        # A page shows settings and values: not kept by the browser or anything in between. The files
+        # the pages load say for themselves how long they're kept
+        response.headers.setdefault("Cache-Control", "no-store")
         return response
 
     @app.exception_handler(NotLoggedIn)
@@ -242,6 +243,7 @@ def create_app(
             "theme": user.theme if user else None,
             "density": (user.density if user else None) or DENSITIES[0],
             "version": __version__,
+            "own_file": own_files.address,
             "menu": [item for item in MENU if user and (item["needs"] is None or user.may(item["needs"]))],
             "themes": THEMES,
             "densities": DENSITIES,

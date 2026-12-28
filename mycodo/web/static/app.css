@@ -65,6 +65,8 @@ label { display: grid; gap: 3px; font-size: .9rem; color: var(--muted); }
 input, select, button { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); min-height: var(--row); padding: 0 8px; }
 input:focus, select:focus, button:focus-visible, summary:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 button { cursor: pointer; }
+/* Green adds, saves or activates, red deletes for good, and every other button is plain, wherever on a
+   page it stands. Of On and Off, green is the one it is now. */
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
 button.plain { background: none; }
 .icon-button { display: inline-grid; place-items: center; width: 32px; padding: 0; border-color: transparent; background: none; }
@@ -72,19 +74,31 @@ button.plain { background: none; }
 .warn-text { color: var(--warn); }
 .notice { display: block; border: 1px solid var(--warn); border-radius: var(--radius); padding: var(--gap); margin: 6px 0; }
 
-.facts { display: grid; grid-template-columns: minmax(120px, max-content) 1fr; gap: 4px 16px; margin: 0; }
+.facts { display: grid; grid-template-columns: minmax(120px, max-content) minmax(0, 1fr); gap: 4px 16px; margin: 0; }
 .facts dt { color: var(--muted); }
-.facts dd { margin: 0; font-family: var(--mono); font-size: .92rem; }
+.facts dd { margin: 0; overflow-wrap: anywhere; font-family: var(--mono); font-size: .92rem; }
 .tag { display: inline-block; padding: 0 6px; border: 1px solid var(--line); border-radius: var(--radius); }
 .tag.running { color: var(--good); } .tag.error { color: var(--bad); } .tag.starting { color: var(--warn); }
 
 @media (max-width: 700px) {
-  .menu { width: 46px; }
-  .menu .label { display: none; }
-  :root[data-menu="open"] .menu { position: fixed; inset: 0 auto 0 0; width: 190px; z-index: 20; }
-  :root[data-menu="open"] .menu .label { display: inline; }
+  /* The page has the whole width. The menu comes over it, under the bar with the button that opens
+     and closes it, which stays in sight wherever the page is scrolled to. */
+  html { scroll-padding-top: 52px; }
+  .top { position: sticky; top: 0; z-index: 21; }
+  .menu, :root[data-menu="rail"] .menu { display: none; }
+  :root[data-menu="open"] { overflow: hidden; }
+  :root[data-menu="open"] .menu { display: block; position: fixed; inset: 44px auto 0 0; width: min(260px, 80vw); z-index: 20; overflow-y: auto; }
+  :root[data-menu="open"] .frame::before { content: ""; position: fixed; inset: 0; z-index: 15; background: rgba(0, 0, 0, .5); }
+  .menu .brand { display: none; }
+  .menu a { min-height: 44px; }
   .daemon span:last-child { display: none; }
-  .facts { grid-template-columns: 1fr; }
+  .facts { grid-template-columns: minmax(0, 1fr); }
+}
+/* Without the script nothing opens the menu, so it's always there: a row above the page */
+@media (max-width: 700px) and (scripting: none) {
+  .frame { display: block; }
+  .menu { display: flex; flex-wrap: wrap; }
+  [data-menu-toggle] { display: none; }
 }
 
 /* Lists, forms and what a device's page shows */
@@ -171,6 +185,7 @@ label.rank { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
 [data-arrangement][data-elsewhere][data-behind] > .elsewhere-note { display: block; }
 /* What was just done, with what undoes it: in sight wherever on the page it was done */
 form.undo { position: sticky; top: 0; z-index: 2; background: var(--panel); padding: 6px 8px; margin-bottom: var(--gap); border-radius: var(--radius); box-shadow: 0 1px 4px rgba(0, 0, 0, .25); }
+@media (max-width: 700px) { form.undo { top: 44px; } }
 form.undo span { flex: 1; min-width: 160px; }
 /* Where a new device is listed: the name of a new group only when that's chosen */
 .new-group { min-width: 160px; }
@@ -238,14 +253,14 @@ table.actions-list tr.not-active td:nth-child(2) a { color: var(--muted); }
 table.actions-list td.order-cell { white-space: nowrap; width: 1%; }
 table.actions-list td.actions form { display: inline; }
 form.moves { display: inline-flex; gap: 2px; margin-left: 6px; }
-form.moves button { padding: 0 6px; }
+form.moves button { min-width: var(--row); padding: 0 6px; }
 form.command { margin-top: var(--gap); }
 form.command fieldset { display: grid; gap: var(--gap); border: 0; margin: 0; padding: 0; }
 form.add-action { margin-top: var(--gap); }
 details.delete > summary { cursor: pointer; color: var(--muted); }
 details.delete form { margin-top: var(--gap); }
 /* The mark of a field that's needed stays beside the field's name, and what's typed in goes under both */
-label:has(> .needed) { grid-template-columns: max-content 1fr; column-gap: 4px; }
+label:has(> .needed), .field label:has(> .needed) { grid-template-columns: max-content minmax(0, 1fr); column-gap: 4px; }
 label:has(> .needed) > :not(.needed) { grid-column: 1 / -1; }
 
 /* Methods: their drawings, and the table of their points or steps */
@@ -271,9 +286,8 @@ label:has(> .needed) > :not(.needed) { grid-column: 1 / -1; }
 .when-narrow { display: none; }
 @media (max-width: 700px) { .when-narrow { display: inline; } }
 /* A long name in a list to pick from doesn't make the page wider than the screen */
-.method-settings fieldset, .method-settings .group-fields, .method-settings .field, form.rows fieldset { grid-template-columns: minmax(0, 1fr); }
-.method-settings .field label { grid-template-columns: minmax(0, 1fr); }
-.method-settings select { min-width: 0; max-width: 100%; }
+fieldset, .group-fields, .field, #options, details.advanced[open], .field label { grid-template-columns: minmax(0, 1fr); }
+select { min-width: 0; max-width: 100%; }
 #work { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap); }
 #work > p { margin: 0; }
 /* On a narrow page a drawing is scrolled, not shrunk until its text can't be read */
