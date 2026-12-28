@@ -409,3 +409,32 @@ def test_whole_numbers_are_whole_numbers_and_too_many_rows_are_counted_first(ser
     with pytest.raises(InvalidMethod, match="It has 1001 steps; the most is 1000") as refused:
         service.set_rows(program.id, [{"nothing": "right"}] * 1001)
     assert refused.value.row is None
+
+
+def test_while_mending_a_step_cannot_follow_a_schedule_that_is_not_there(service, database, grow, day):
+    with database.write() as session:
+        # Unsound, as a restored database can have it: a length below nothing
+        session.execute(
+            text("UPDATE method_step SET options = json_set(options, '$.length', -5) WHERE id = :id"),
+            {"id": grow.rows[0].id},
+        )
+    assert service.get(grow.id).fault.startswith("Step 1 needs a length")
+    with pytest.raises(InvalidMethod, match="Step 2: the schedule isn't there any more") as refused:
+        service.change_row(grow.id, grow.rows[1].id, {"schedule": "nothing"})
+    assert refused.value.row == 2
+    with pytest.raises(InvalidMethod, match="Step 3 follows a schedule, and none is picked"):
+        service.add_row(grow.id, {"length": 60, "does": "follow"})
+    assert references(database) == [(grow.id, f"step.{grow.rows[1].id}", day.id)]
+    # What's wrong with it otherwise is still taken, and it's mended
+    assert service.change_row(grow.id, grow.rows[1].id, {"name": "Later"}).fault.startswith("Step 1 needs a length")
+    assert service.change_row(grow.id, grow.rows[0].id, {"length": 60}).fault == ""
+
+
+def test_a_step_that_stops_following_has_to_say_its_value(service, grow):
+    following = grow.rows[1].id
+    with pytest.raises(InvalidMethod, match="Step 2: value is missing") as refused:
+        service.change_row(grow.id, following, {"does": "stay"})
+    assert refused.value.row == 2
+    assert service.change_row(grow.id, following, {"does": "stay", "value": None}).rows[1].options["value"] is None
+    # One that stays and has its value keeps it when something else of it changes
+    assert service.change_row(grow.id, grow.rows[0].id, {"name": "Seed"}).rows[0].options["value"] == 18.0

@@ -499,7 +499,13 @@ class MethodService:
             index, step = self._step(row, row_id)
             if options is not None:
                 about = f"{_ROW_NAMES[row.type]} {index + 1}"
-                step.options = _checked(_ROWS[row.type], {**step.options, **options}, about, index + 1)
+                merged = {**step.options, **options}
+                follows = Does.FOLLOW.value
+                if step.options.get("does") == follows and merged.get("does") != follows and "value" not in options:
+                    # While it followed a schedule it had no value to say: what's stored for it is nothing,
+                    # and nobody said so. Now it has to be said.
+                    merged.pop("value", None)
+                step.options = _checked(_ROWS[row.type], merged, about, index + 1)
             if after is not UNSET:
                 if after == row_id:
                     raise NotAllowed("It can't be moved after itself")
@@ -743,9 +749,22 @@ class MethodService:
             wrong = self._fault(holder, every)
             if wrong:
                 raise InvalidMethod(f"'{holder.name}' uses it: {wrong}")
-        wanted = {f"laid.{entry.id}": entry.method for entry in now.laid}
-        if isinstance(now, Program):
-            wanted |= {f"step.{step.id}": step.schedule for step in now.steps if step.does is Does.FOLLOW}
+        # Checked always, also while mending: a row that says who uses what has to point at a method
+        # that's there, or the database refuses the whole save without a word for the user
+        there = set(session.scalars(select(db.Method.id)))
+        wanted = {}
+        for number, entry in enumerate(now.laid, 1):
+            if entry.method not in there:
+                raise InvalidMethod(f"Entry {number}: the method isn't there any more", number)
+            wanted[f"laid.{entry.id}"] = entry.method
+        for number, step in enumerate(now.steps if isinstance(now, Program) else (), 1):
+            if step.does is not Does.FOLLOW:
+                continue
+            if not step.schedule:
+                raise InvalidMethod(f"Step {number} follows a schedule, and none is picked", number)
+            if step.schedule not in there:
+                raise InvalidMethod(f"Step {number}: the schedule isn't there any more", number)
+            wanted[f"step.{step.id}"] = step.schedule
         for reference in list(row.references):
             target = wanted.pop(reference.option, None)
             if target is None:
