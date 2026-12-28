@@ -18,6 +18,11 @@ across a clock change. So every moment here is in UTC, and the zone is only used
 The zone has to be one that knows its clock changes: a ZoneInfo. A fixed offset is a zone too, and it's
 what ``datetime.now().astimezone()`` gives. With one, every time of day is read with that one offset,
 so each point on the other side of a clock change stands an hour off, and nothing here can tell.
+
+What's kept for a schedule is kept under its zone too, by which object that is. ``ZoneInfo("Europe/Berlin")``
+is one object however often it's asked for. ``ZoneInfo.from_file()`` makes a new one each time, and
+nothing kept is found again under it: whoever makes the system's zone that way makes it once, and
+again only when it changes.
 """
 
 import bisect
@@ -222,14 +227,20 @@ def _kept(schedule: Schedule, number: float) -> float:
     return number
 
 
-@functools.lru_cache(maxsize=512)
 def _fault(schedule: Schedule) -> str:
-    """What's wrong with a schedule, or nothing. Kept, so it's looked at once."""
-    try:
-        check(schedule)
-    except MethodError as error:
-        return str(error)
-    return ""
+    """What's wrong with a schedule, or nothing.
+
+    Looked at once, and kept on the schedule itself, not under what it's equal to: see Schedule.
+    """
+    found = schedule._checked
+    if found is None:
+        try:
+            check(schedule)
+            found = ""
+        except MethodError as error:
+            found = str(error)
+        object.__setattr__(schedule, "_checked", found)
+    return found
 
 
 def _own(schedule: Schedule, at: datetime.datetime, start: datetime.datetime | None, before: bool) -> Answer:

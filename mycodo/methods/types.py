@@ -109,7 +109,12 @@ class Schedule:
     """Points that repeat by the clock, or a shape in their place.
 
     What's worked out for one is kept under it, so it's looked up at every value. Its hash goes over
-    every point, and is worked out once.
+    every point, and is worked out once. For that the points are a tuple: a list given for them is
+    made one.
+
+    Two that differ only in True, 1 and 1.0 are equal, since Python says so of those values. Their
+    moments are the same, so those are kept under either. Whether one is sound isn't the same (on and
+    off can't be 1), so that's kept on the schedule itself.
     """
 
     cycle: Cycle
@@ -130,6 +135,12 @@ class Schedule:
     lowest: float | None = None
     highest: float | None = None
     _hash: int = field(default=0, init=False, repr=False, compare=False)
+    # What check() says is wrong with it: None until it's asked, "" for nothing
+    _checked: str | None = field(default=None, init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.points, tuple):
+            object.__setattr__(self, "points", tuple(self.points))
 
     def __hash__(self) -> int:
         if not self._hash:
@@ -180,13 +191,20 @@ class Answer:
         """From plain data. What's missing has its default, and what isn't known is left out."""
 
         def when(text: Any) -> datetime.datetime | None:
-            return datetime.datetime.fromisoformat(text) if isinstance(text, str) else None
+            if not isinstance(text, str):
+                return None
+            try:
+                return datetime.datetime.fromisoformat(text)
+            except ValueError:
+                return None
 
         what = data.get("what")
         value = data.get("value")
+        if not isinstance(value, bool):
+            value = float(value) if isinstance(value, int | float) else None
         return cls(
-            what=Is(what) if what in set(Is) else Is.NO_VALUE,
-            value=value if isinstance(value, bool | int | float) else None,
+            what=Is(what) if isinstance(what, str) and what in set(Is) else Is.NO_VALUE,
+            value=value,
             why=str(data.get("why") or ""),
             moving=data.get("moving") is True,
             next_change=when(data.get("next_change")),

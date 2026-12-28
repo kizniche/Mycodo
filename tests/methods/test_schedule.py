@@ -742,3 +742,34 @@ def test_two_schedules_that_say_the_same_are_the_same_to_what_keeps_them():
     assert hash(one) == hash(one)
     assert one != Schedule(Cycle.DAY, (Point(2, time=clock("06:00")),), highest=5)
     assert "_hash" not in repr(one)
+
+
+def test_whether_a_schedule_is_sound_isnt_taken_from_one_its_equal_to():
+    # True, 1 and 1.0 are equal in Python, so these two are, and one of them can't be used
+    def twins() -> tuple[Schedule, Schedule]:
+        return (
+            Schedule(Cycle.DAY, (Point(1, time=clock("06:00")),), on_off=True),
+            Schedule(Cycle.DAY, (Point(True, time=clock("06:00")),), on_off=True),
+        )
+
+    refused, sound = twins()
+    assert refused == sound
+    noon = utc("2026-06-15 12:00")
+    assert value(refused, noon).why == "Point 1 has to be on or off"
+    assert value(sound, noon).value is True
+    # And asked in the other order
+    refused, sound = twins()
+    assert value(sound, noon).value is True
+    assert value(refused, noon).what is Is.NO_VALUE
+
+
+def test_points_given_as_a_list_are_made_a_tuple():
+    listed = Schedule(Cycle.DAY, [Point(1, time=clock("06:00"))])  # type: ignore[arg-type]
+    assert listed.points == (Point(1, time=clock("06:00")),)
+    assert given(listed, utc("2026-06-15 12:00")) == 1
+
+
+def test_an_answer_from_plain_data_that_isnt_what_it_should_be():
+    assert Answer.from_plain({"what": ["value"], "next_change": "soon", "finishes": 5}) == Answer()
+    assert Answer.from_plain({"what": "value", "value": 3}).value == 3.0
+    assert isinstance(Answer.from_plain({"what": "value", "value": 3}).value, float)
