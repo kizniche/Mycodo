@@ -31,9 +31,13 @@ from mycodo.methods import (
     Repeat,
     Schedule,
     Step,
+    Then,
+    TooMuchToDraw,
+    band,
     begin,
     check,
     check_laid,
+    curve,
     freeze,
     next_step,
     place,
@@ -805,3 +809,150 @@ def test_a_schedule_in_a_step_is_a_level_of_how_deep_methods_hold_each_other():
     with pytest.raises(MethodError, match=f"more than {MOST_DEEP}"):
         check_laid(too_deep[str(MOST_DEEP - 1)], {**too_deep, "top": top})
     check_laid(fits[str(MOST_DEEP - 2)], {**fits, "top": top})
+
+
+def seconds(drawn: list[tuple[datetime.datetime, object]]) -> list[tuple[float, object]]:
+    return [((when - START).total_seconds(), number) for when, number in drawn]
+
+
+def test_a_program_is_drawn_by_where_its_steps_begin_with_both_sides_of_a_jump():
+    drawn = curve(EIGHT, after(START, -100), after(START, 1700), record=begin(START))
+    assert seconds(drawn) == [
+        (-100.0, None),
+        (0.0, None),
+        (0.0, 20.0),
+        # No jump where the line meets the step it goes to: one point
+        (600.0, 30.0),
+        (900.0, 30.0),
+        (900.0, 25.0),
+        (1500.0, 20.0),
+        (1500.0, None),
+        (1700.0, None),
+    ]
+    assert all(when.tzinfo is UTC for when, _ in drawn)
+
+
+def test_a_program_is_drawn_from_its_record_as_it_goes_on_if_nobody_touches_it():
+    frozen = freeze(EIGHT, begin(START), after(START, 100)).record
+    flat = 20 + 10 * 100 / 600
+    assert seconds(curve(EIGHT, START, after(START, 1700), record=frozen)) == [(0.0, flat), (1700.0, flat)]
+
+    waiting = curve(WAITS, after(START, 300), after(START, 2000), record=begin(START))
+    assert seconds(waiting) == [(300.0, 25.0), (600.0, 30.0), (2000.0, 30.0)]
+
+    # In the middle of it, from the place it's at
+    record = place(EIGHT, begin(START), after(START, 1000)).record
+    assert seconds(curve(EIGHT, after(START, 1000), after(START, 1600), record=record)) == [
+        (1000.0, pytest.approx(25 - 5 * 100 / 600)),
+        (1500.0, 20.0),
+        (1500.0, None),
+        (1600.0, None),
+    ]
+    with pytest.raises(ValueError, match="drawn from the record"):
+        curve(EIGHT, START, after(START, 10))
+
+
+def test_a_drawing_has_a_steps_schedule_only_while_the_program_is_in_that_step():
+    every = Schedule(Cycle.EVERY, (Point(1.0, after=0), Point(2.0, after=50)), length=100, id="every")
+    program = Program(
+        id="p",
+        steps=(
+            Step("wait", length=130, value=0.0),
+            Step("cycle", length=170, does=Does.FOLLOW, schedule="every"),
+            Step("after", length=100, value=5.0),
+        ),
+    )
+    drawn = curve(program, START, after(START, 400), record=begin(START), methods={"every": every})
+    assert seconds(drawn) == [
+        (0.0, 0.0),
+        (130.0, 0.0),
+        (130.0, 1.0),
+        (180.0, 1.0),
+        (180.0, 2.0),
+        (230.0, 2.0),
+        (230.0, 1.0),
+        (280.0, 1.0),
+        (280.0, 2.0),
+        (300.0, 2.0),
+        (300.0, 5.0),
+        (400.0, 5.0),
+    ]
+
+
+def test_a_drawing_has_the_points_of_what_is_laid_over_a_program():
+    every = Schedule(Cycle.EVERY, (Point(100.0, after=0), Point(50.0, after=400)), length=1000, id="every")
+    scaled = dataclasses.replace(WAITS, laid=(Laid(How.TIMES, "every"),))
+    drawn = curve(scaled, START, after(START, 700), record=begin(START), methods={"every": every})
+    assert seconds(drawn) == [
+        (0.0, 20.0),
+        (400.0, pytest.approx(20 + 10 * 400 / 600)),
+        (400.0, pytest.approx((20 + 10 * 400 / 600) / 2)),
+        (600.0, 15.0),
+        (700.0, 15.0),
+    ]
+
+
+NIGHT = Schedule(
+    Cycle.DAY, (Point(22.0, time=datetime.time(8)), Point(16.0, time=datetime.time(20))), id="night", name="Flowering"
+)
+SEASON = Program(
+    id="season",
+    steps=(
+        Step("veg", length=28, counted=Counted.DAYS, does=Does.FOLLOW, schedule="daily"),
+        Step("flower", length=63, counted=Counted.DAYS, does=Does.FOLLOW, schedule="night"),
+    ),
+)
+
+
+def test_a_grow_of_91_days_is_a_band_between_day_and_night():
+    methods = {"daily": DAILY, "night": NIGHT}
+    start = at("2026-06-01 06:00")
+    end = at("2026-08-31 06:00")
+    record = begin(start)
+
+    # Point by point it's two for each change of day and night, and that can be too many
+    assert len(curve(SEASON, start, end, record=record, methods=methods)) == 2 + 2 * 2 * 91 + 2
+    with pytest.raises(TooMuchToDraw):
+        curve(SEASON, start, end, record=record, methods=methods, most=100)
+
+    by_day = band(SEASON, start, end, record=record, methods=methods, stretches=91)
+    assert len(by_day) == 91
+    assert (by_day[0].begin, by_day[0].end) == (start, at("2026-06-02 06:00"))
+    assert by_day[-1].end == end
+    assert [(each.lowest, each.highest) for each in by_day] == [(18.0, 25.0)] * 28 + [(16.0, 22.0)] * 63
+
+    # A stretch that the change of step is in has both
+    by_13_days = band(SEASON, start, end, record=record, methods=methods, stretches=7)
+    assert [(each.lowest, each.highest) for each in by_13_days] == [(18.0, 25.0)] * 2 + [(16.0, 25.0)] + [
+        (16.0, 22.0)
+    ] * 4
+
+
+def test_a_band_of_a_line_of_on_and_off_and_of_nothing():
+    ramp = Schedule(
+        Cycle.ONCE,
+        (
+            Point(0.0, Then.LINE, at=datetime.datetime(2026, 6, 1, 12)),
+            Point(100.0, at=datetime.datetime(2026, 6, 1, 13)),
+        ),
+    )
+    found = band(ramp, at("2026-06-01 11:00"), at("2026-06-01 13:00"), stretches=4)
+    # A stretch's lowest and highest are a line's two ends in it
+    assert [(each.lowest, each.highest) for each in found] == [(0.0, 0.0), (0.0, 0.0), (0.0, 50.0), (50.0, 100.0)]
+
+    # Where it gives nothing there's no number
+    half = Schedule(Cycle.DAY, (Point(None), Point(5.0, time=datetime.time(12))))
+    found = band(half, at("2026-06-01 00:00"), at("2026-06-02 00:00"), stretches=2)
+    assert [(each.lowest, each.highest) for each in found] == [(None, None), (5.0, 5.0)]
+
+    lights = Schedule(
+        Cycle.DAY, (Point(True, time=datetime.time(6)), Point(False, time=datetime.time(18))), on_off=True
+    )
+    found = band(lights, at("2026-06-01 00:00"), at("2026-06-02 00:00"), stretches=4)
+    assert [(each.lowest, each.highest) for each in found] == [(0.0, 0.0), (1.0, 1.0), (1.0, 1.0), (0.0, 0.0)]
+    found = band(lights, at("2026-06-01 00:00"), at("2026-06-02 00:00"), stretches=3)
+    assert [(each.lowest, each.highest) for each in found] == [(0.0, 1.0), (1.0, 1.0), (0.0, 1.0)]
+
+    assert band(lights, at("2026-06-02 00:00"), at("2026-06-01 00:00")) == []
+    with pytest.raises(ValueError, match="at least one stretch"):
+        band(lights, at("2026-06-01 00:00"), at("2026-06-02 00:00"), stretches=0)

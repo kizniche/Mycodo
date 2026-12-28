@@ -20,10 +20,11 @@ can't be given that place: it goes by the time of the program that has the place
 steps passed and the time in the one it's in.
 """
 
+import bisect
 import dataclasses
 import datetime
 import math
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 
 from mycodo.methods import program as programs
 from mycodo.methods import schedule as by_itself
@@ -42,10 +43,12 @@ from mycodo.methods.types import (
     Part,
     Place,
     Program,
+    Record,
     Repeat,
     Schedule,
     Stands,
     Step,
+    Stretch,
     TooMuchToDraw,
     Value,
 )
@@ -72,8 +75,9 @@ def value(
     ``at`` has its zone, which has to know its clock changes (see schedule.py). ``start`` is when what
     reads it started, for a cycle of any length that has no start of its own; without one it's when
     the program of the place began. At a moment with two values (a jump) it gives the later one, or
-    with ``before`` the earlier. ``methods`` has the methods it holds, laid over it or in a step, and
-    those they hold, by their IDs.
+    with ``before`` the earlier; where a program's own step ends that's for its place to say, which
+    ``place()`` takes ``before`` for too. ``methods`` has the methods it holds, laid over it or in a
+    step, and those they hold, by their IDs.
 
     A program is given ``place``, its own place at that moment, or ``by``, the place of the run it's
     read by. Without either it hasn't started.
@@ -516,6 +520,159 @@ def _deep(id: str, method: Method, methods: Methods, way: list[tuple[str, Method
     return deepest
 
 
+class _Looked:
+    """A method between two moments: where a drawing has to look, and what the method gives there."""
+
+    def __init__(
+        self,
+        method: Method,
+        begin: datetime.datetime,
+        end: datetime.datetime,
+        start: datetime.datetime | None,
+        methods: Methods,
+        record: Record | None,
+        day_begins: datetime.time | None,
+        spread: int,
+        most: int,
+    ) -> None:
+        if begin.tzinfo is None or end.tzinfo is None:
+            raise ValueError("A time needs its zone")
+        if isinstance(method, Program) and record is None:
+            raise ValueError("A program is drawn from the record of its place")
+        self.method = method
+        self.zone = begin.tzinfo
+        self.begin, self.end = begin.astimezone(UTC), end.astimezone(UTC)
+        self.start = start
+        self.methods = methods
+        self.record = record if isinstance(method, Program) else None
+        self.day_begins = day_begins
+        self.spread = spread
+        self.most = most
+        # Where a value can jump or a line turns: looked at from both sides
+        self.moments: set[datetime.datetime] = set()
+        # A jump at a moment that can't be written exactly: looked at just before and just after
+        self.near: set[datetime.datetime] = set()
+        # Something in it follows a shape, or goes by a time that isn't the clock's
+        self.evenly = False
+        # The record walked forward, and up to when: moments are asked in order
+        self.walked: tuple[datetime.datetime, Record] | None = None
+        self.seen: set[tuple[str, datetime.datetime, datetime.datetime, datetime.datetime | None]] = set()
+        if self.end > self.begin:
+            self._look(method, self.begin, self.end, start, 0)
+            self.near -= self.moments
+
+    def _count(self) -> None:
+        if len(self.moments) + len(self.near) > self.most:
+            raise TooMuchToDraw("That's too long a stretch to draw point by point")
+
+    def _look(
+        self, each: Method, begin: datetime.datetime, end: datetime.datetime, start: datetime.datetime | None, deep: int
+    ) -> None:
+        """Notes where to look for one method between two moments, and for the methods it holds."""
+        key = (each.id, begin, end, start)
+        if key in self.seen or deep > MOST_DEEP + 1 or end <= begin:
+            return
+        self.seen.add(key)
+        if isinstance(each, Schedule):
+            found = by_itself.marks(each, begin, end, self.zone, start, spread=self.spread, most=self.most)
+            self.moments |= found.moments
+            self.near |= found.near
+            self.evenly = self.evenly or found.spread
+        elif each is self.method and self.record is not None:
+            assert isinstance(each, Program)
+            start = start or self.record.began
+            self._look_at_steps(each, self.record, deep)
+        else:
+            # A program without a place of its own goes by the time of the one that has it, and its
+            # steps begin where that time says: not at moments known from here
+            self.evenly = True
+        self._count()
+        for entry in each.laid:
+            if entry.method in self.methods:
+                self._look(self.methods[entry.method], begin, end, start, deep + 1)
+
+    def _look_at_steps(self, program: Program, record: Record, deep: int) -> None:
+        """Notes where a program's steps begin, and where to look in the steps that follow a schedule."""
+        if programs.fault(program) or not program.steps:
+            return
+        at_end = programs.place(
+            program, record, self.end.astimezone(self.zone), self.day_begins, whole_rounds=False, most=self.most + 1
+        )
+        if len(at_end.passed) > self.most:
+            raise TooMuchToDraw("That's too long a stretch to draw point by point")
+        edges = [record.began, at_end.record.finished, *(each.left for each in at_end.passed)]
+        if at_end.waiting:
+            # Where its step's time was over and it began to wait: a line ends there
+            edges.append(at_end.record.counting_since)
+        # Where one step ends and the next begins is looked at from both sides, as a point is
+        self.moments |= {edge for edge in edges if edge is not None and self.begin < edge < self.end}
+        if at_end.what is Is.NOT_STARTED:
+            return
+        # Each step it's in between the two moments, with when it was entered and left
+        spans = [(each.number, each.entered, each.left) for each in at_end.passed]
+        if at_end.record.finished is None:
+            spans.append((at_end.index, at_end.record.entered, self.end))
+        for number, entered, left in spans:
+            step = program.steps[number] if number < len(program.steps) else None
+            if step is None or step.does is not Does.FOLLOW or step.schedule not in self.methods:
+                continue
+            since = max(entered or self.begin, self.begin)
+            self._look(self.methods[step.schedule], since, min(left, self.end), entered or self.start, deep + 1)
+
+    def at(self, when: datetime.datetime, before: bool = False) -> Value:
+        """What the method gives at a moment, None where that's no number and nothing."""
+        local = when.astimezone(self.zone)
+        place = None
+        if self.record is not None:
+            assert isinstance(self.method, Program)
+            record = self.record
+            if self.walked is not None and self.walked[0] <= when:
+                record = self.walked[1]
+            place = programs.place(self.method, record, local, self.day_begins, before=before)
+            self.walked = (when, place.record)
+        answer = value(self.method, local, self.start, place=place, before=before, methods=self.methods)
+        return answer.value if answer.what is Is.VALUE else None
+
+    def drawn(self, evenly: int, also: Iterable[datetime.datetime] = ()) -> list[tuple[datetime.datetime, int, Value]]:
+        """Every moment looked at, in order, with which side of it (0 the earlier) and what's given there.
+
+        ``evenly`` is into how many parts the stretch is cut for moments spread evenly, or 0 for none.
+        ``also`` has more moments to look at, between the two.
+        """
+        if self.end <= self.begin:
+            return []
+        # A moment, its side, the moment that's asked, and whether from before
+        asks = [(self.begin, 0, self.begin, False), (self.end, 0, self.end, True)]
+        marked = self.moments | self.near
+        if evenly:
+            part = (self.end - self.begin) / evenly
+            between = (self.begin + part * index for index in range(1, evenly))
+            also = {*also, *between}
+        asks += [(when, 0, when, False) for when in also if when not in marked and self.begin < when < self.end]
+        for when in self.moments:
+            asks += [(when, 0, when, True), (when, 1, when, False)]
+        for when in self.near:
+            asks += [(when, 0, when - NEAR, False), (when, 1, when + NEAR, False)]
+        # Asked in the order of time, so a program's place is walked forward once
+        asks.sort(key=lambda ask: (ask[2], ask[3] is False))
+        given = sorted(((when, side, self.at(asked, before)) for when, side, asked, before in asks), key=_in_order)
+        drawn: list[tuple[datetime.datetime, int, Value]] = []
+        for when, side, number in given:
+            if side and when in self.moments and drawn and drawn[-1][0] == when and _same(drawn[-1][2], number):
+                # No jump there: one point
+                continue
+            drawn.append((when, side, number))
+        return drawn
+
+
+def _in_order(one: tuple[datetime.datetime, int, Value]) -> tuple[datetime.datetime, int]:
+    return one[0], one[1]
+
+
+def _same(one: Value, other: Value) -> bool:
+    return one is other or (type(one) is type(other) and one == other)
+
+
 def curve(
     method: Method,
     begin: datetime.datetime,
@@ -523,65 +680,81 @@ def curve(
     start: datetime.datetime | None = None,
     *,
     methods: Methods | None = None,
+    record: Record | None = None,
+    day_begins: datetime.time | None = None,
     spread: int = 240,
     most: int = 5000,
 ) -> list[tuple[datetime.datetime, Value]]:
     """The points to draw a method by between two moments, in order.
 
     Each is a moment, in UTC, and what it gives there, None where it gives no number. These are the
-    moments of its own points and of the points of every method laid over it, with both sides of a
-    jump and the edges of a gap; a line between two is straight. Where one of them follows a shape,
-    points are spread evenly too, with both sides of where the shape's end meets its beginning. It asks
+    moments of its own points and of the points of every method it holds, with both sides of a jump
+    and the edges of a gap; a line between two is straight. Where one of them follows a shape, points
+    are spread evenly too, with both sides of where the shape's end meets its beginning. It asks
     ``value()`` for each, so a drawing can't show something else than what runs.
 
-    Raises TooMuchToDraw for a stretch with more than ``most`` points in it.
+    A program is drawn from ``record``, the record of its place, with ``day_begins`` as ``place()``
+    takes it: as it goes on from there if nobody touches it, so one that's frozen stays where it is.
+    For one that isn't running yet, ``begin()`` makes the record of a start. Its points are where its
+    steps begin too, and in a step that follows a schedule that schedule's.
+
+    A program without a place of its own (one laid over what's drawn) is drawn by points spread
+    evenly, since where its steps begin isn't known from here. A method read by a run isn't drawn
+    here yet.
+
+    Raises TooMuchToDraw for a stretch with more than ``most`` points in it: ``band()`` is for those.
     """
-    if begin.tzinfo is None or end.tzinfo is None:
-        raise ValueError("A time needs its zone")
-    if end <= begin:
+    looked = _Looked(method, begin, end, start, methods or {}, record, day_begins, spread, most)
+    return [(when, number) for when, _, number in looked.drawn(spread if looked.evenly else 0)]
+
+
+def band(
+    method: Method,
+    begin: datetime.datetime,
+    end: datetime.datetime,
+    start: datetime.datetime | None = None,
+    *,
+    methods: Methods | None = None,
+    record: Record | None = None,
+    day_begins: datetime.time | None = None,
+    stretches: int = 240,
+    most: int = 20000,
+) -> list[Stretch]:
+    """The lowest and highest a method gives in each of so many equal stretches between two moments.
+
+    For what has more points than a drawing can show one by one: a day and night over the 91 days of a
+    grow is a band between the two. It looks where ``curve()`` looks, and at each stretch's edges, so
+    for points and steps the lowest and highest are exact; a shape is looked at a few times in each
+    stretch. On and off count as 1 and 0. The other arguments are ``curve()``'s.
+
+    Raises TooMuchToDraw for more than ``most`` points in all.
+    """
+    if stretches < 1:
+        raise ValueError("A band has at least one stretch")
+    looked = _Looked(method, begin, end, start, methods or {}, record, day_begins, stretches, most)
+    if looked.end <= looked.begin:
         return []
-    zone = begin.tzinfo
-    begin, end = begin.astimezone(UTC), end.astimezone(UTC)
-    methods = methods or {}
-
-    def at(when: datetime.datetime, before: bool = False) -> Value:
-        answer = value(method, when.astimezone(zone), start, before=before, methods=methods)
-        return answer.value if answer.what is Is.VALUE else None
-
-    # The method and everything laid over it, each once
-    moments: set[datetime.datetime] = set()
-    near: set[datetime.datetime] = set()
-    evenly = False
-    seen: set[str] = set()
-    waiting = [(method.id, method)]
-    while waiting:
-        id, each = waiting.pop()
-        if id in seen:
+    width = (looked.end - looked.begin) / stretches
+    edges = [looked.begin + width * index for index in range(stretches)] + [looked.end]
+    also = set(edges)
+    if looked.evenly:
+        also |= {edge + width * part / 4 for edge in edges[:-1] for part in (1, 2, 3)}
+    drawn = looked.drawn(0, also)
+    two_sided = {when for when, side, _ in drawn if side}
+    lowest: list[float | None] = [None] * stretches
+    highest: list[float | None] = [None] * stretches
+    for when, side, given in drawn:
+        index = min(bisect.bisect_right(edges, when) - 1, stretches - 1)
+        into = [index]
+        if index and when == edges[index] and not side:
+            # Where two stretches meet: what's given up to there is the earlier one's, and the later
+            # one's too where nothing jumps
+            into = [index - 1] if when in two_sided else [index - 1, index]
+        if given is None:
             continue
-        seen.add(id)
-        if not isinstance(each, Schedule):
-            raise NotImplementedError("The drawing of a program comes with the next piece")
-        found = by_itself.marks(each, begin, end, zone, start, spread=spread, most=most)
-        moments |= found.moments
-        near |= found.near
-        evenly = evenly or found.spread
-        if len(moments) + len(near) > most:
-            raise TooMuchToDraw("That's too long a stretch to draw point by point")
-        waiting += [(held, methods[held]) for held, _ in _holds(each) if held in methods]
-    near -= moments
-
-    drawn: list[tuple[datetime.datetime, int, Value]] = [(begin, 0, at(begin)), (end, 0, at(end, before=True))]
-    if evenly:
-        step = (end - begin) / spread
-        for index in range(1, spread):
-            when = begin + step * index
-            if when not in moments and when not in near:
-                drawn.append((when, 0, at(when)))
-    for when in moments:
-        earlier, later = at(when, before=True), at(when)
-        drawn.append((when, 0, earlier))
-        if later != earlier:
-            drawn.append((when, 1, later))
-    for when in near:
-        drawn += [(when, 0, at(when - NEAR)), (when, 1, at(when + NEAR))]
-    return [(when, number) for when, _, number in sorted(drawn, key=lambda one: (one[0], one[1]))]
+        number = float(given)
+        for each in into:
+            low, high = lowest[each], highest[each]
+            lowest[each] = number if low is None else min(low, number)
+            highest[each] = number if high is None else max(high, number)
+    return [Stretch(edges[index], edges[index + 1], lowest[index], highest[index]) for index in range(stretches)]

@@ -20,7 +20,7 @@ from mycodo.methods.program import (
     settled,
     where,
 )
-from mycodo.methods.reading import check, check_laid, curve, value
+from mycodo.methods.reading import band, check, check_laid, curve, value
 from mycodo.methods.types import (
     LAST_DAY,
     MOST_DEEP,
@@ -50,6 +50,7 @@ from mycodo.methods.types import (
     Sine,
     Stands,
     Step,
+    Stretch,
     Then,
     TooMuchToDraw,
     Value,
@@ -84,9 +85,11 @@ __all__ = [
     "Sine",
     "Stands",
     "Step",
+    "Stretch",
     "Then",
     "TooMuchToDraw",
     "Value",
+    "band",
     "begin",
     "check",
     "check_laid",

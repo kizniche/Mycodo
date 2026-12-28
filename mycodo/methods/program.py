@@ -406,7 +406,9 @@ def place(
     at: datetime.datetime,
     day_begins: datetime.time | None = None,
     *,
+    before: bool = False,
     whole_rounds: bool = True,
+    most: int = MOST_WALKED,
 ) -> Place:
     """Where a program stands at a moment, from its record.
 
@@ -418,9 +420,13 @@ def place(
     under another number. When it isn't there any more, the step that's now at its number begins, or
     the program is over when there's none.
 
+    At the moment a step ends it's in the next, or with ``before`` still in that one, at its end, and a
+    program that begins or is over at that moment hasn't or isn't yet.
+
     Whole rounds of steps of exact time are passed by dividing, and the last of them step by step, so
     a round of a minute after a year off is walked quickly and its steps are still listed.
-    ``whole_rounds`` off walks every step, for a drawing.
+    ``whole_rounds`` off walks every step, for a drawing, and ``most`` is through how many steps at most:
+    what's left is walked the next time it's asked.
     """
     if at.tzinfo is None:
         raise ValueError("A time needs its zone")
@@ -431,7 +437,7 @@ def place(
     steps = program.steps
     if not steps:
         return Place(record, what=Is.NO_VALUE, why="It has no steps yet")
-    if record.began is None or now < record.began:
+    if record.began is None or now < record.began or (before and now == record.began):
         return Place(record, what=Is.NOT_STARTED, why="It hasn't started")
     days = _Days(at.tzinfo, day_begins or record.began.astimezone(at.tzinfo).time())
 
@@ -439,7 +445,7 @@ def place(
     ends: datetime.datetime | None = None
     if record.entered is None or record.counting_since is None:
         record = _entered(record, steps[0], 0, 0, record.began)
-    for _ in range(MOST_WALKED):
+    for _ in range(most):
         ends = None
         if record.finished is not None:
             break
@@ -457,7 +463,7 @@ def place(
             break
         step = steps[index]
         ends, over = _ends(program, step, index, record, days)
-        if now < ends:
+        if now < ends or (before and now == ends):
             break
         if over:
             record = dataclasses.replace(_settled(step, record, ends, days), finished=ends)

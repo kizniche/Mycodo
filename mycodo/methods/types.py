@@ -467,6 +467,16 @@ class Place:
 
 
 @dataclass(frozen=True, slots=True)
+class Stretch:
+    """A stretch of time in a drawing, and the lowest and highest a method gives in it. None: no number."""
+
+    begin: datetime.datetime
+    end: datetime.datetime
+    lowest: float | None
+    highest: float | None
+
+
+@dataclass(frozen=True, slots=True)
 class Stands:
     """Where a program stands, beside what it gives."""
 
