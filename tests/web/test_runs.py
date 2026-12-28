@@ -245,8 +245,14 @@ def test_a_run_that_waits_for_the_clock_says_that_in_place_of_where_it_is(client
 
 
 def test_a_runs_page_says_what_its_lists_do(client, begun):
-    page = said(client.get(f"/functions/{begun(1).id}"))
+    here = f"/functions/{begun(1).id}"
+    page = said(client.get(here))
     assert "Not when the run is put on another step or day" in page
+    # How they run is asked once there's one
+    assert "They end, and those that are due now run" not in page
+    added = client.post(f"{here}/actions/add", data={"csrf": client.csrf, "module": "wait", "list": "begins"})
+    assert added.status_code == 303
+    page = said(client.get(here))
     assert "They end, and those that are due now run" in page and "is left out, which its log says" in page
 
 
