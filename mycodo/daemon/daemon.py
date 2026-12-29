@@ -35,10 +35,13 @@ from mycodo.daemon.devicelog import DEVICE_LOGGER, DeviceLog, Line
 from mycodo.daemon.files import NotDone, UserFiles
 from mycodo.daemon.functions import CARRY_ON_FOR, ActionOutputs, FunctionOutputs, FunctionRunner
 from mycodo.daemon.libraries import TYPED, Libraries, NoLibraries
+from mycodo.daemon.linked import LinkedRunner, Others, is_held_off
 from mycodo.daemon.methods import CLOCK_JUMP, Methods, Picked, RunAsKept, Seen
 from mycodo.daemon.outputs import (
+    HOLD_KEY,
     OFF,
     ON,
+    STARTUP,
     UNKNOWN,
     ChannelState,
     NotKnown,
@@ -69,6 +72,7 @@ from mycodo.services.devices import (
     lists_undone,
 )
 from mycodo.services.devices import ServiceError as NotChanged
+from mycodo.services.linked import Link, links, switches_others
 from mycodo.units import UnitError
 from mycodo.units.database import load_units
 
@@ -231,6 +235,20 @@ class Daemon:
         # The methods as they were at the last check for changes that the daemon wasn't told of
         self._methods_stamp = ""
         self.sharing = Sharing(self._running_channel, self._publish_channel, lambda: self.clock.right)
+        self._others = Others(
+            self._switch_linked,
+            self._state_of_channel,
+            self._name_of_channel,
+            lambda: self._stopped,
+            self._wanted_of,
+            self._is_starting,
+            self.sharing.look_again,
+        )
+        # The Outputs that switch others and aren't started yet: their channel, what it switches, and whether
+        # it's held off
+        self._linked_yet: dict[str, tuple[str, list[Link], bool]] = {}
+        # The devices whose settings are being taken up: one that runs is stopped and started again
+        self._reloading: set[str] = set()
         # Why options that an older version of a module saved couldn't be converted
         self._not_converted: dict[str, str] = {}
         self._stopped = False
@@ -378,6 +396,9 @@ class Daemon:
     async def _only_stop(self, device: DeviceInfo) -> bool:
         """One Output to what it stops as, for stop_outputs()."""
         module = self.registry.find(device.kind, device.module)
+        if switches_others(module):
+            # Each of the Outputs it switches has its own
+            return True
         if module is None and self._reading is not None:
             # For its own file, not for all of them: another's can hang
             loop = asyncio.get_running_loop()
@@ -448,8 +469,13 @@ class Daemon:
                 self._parent_of[device.id] = device.parent_id
         # An Action is run by its Function or Input, not on its own
         active = [device for device in listed if device.enabled and device.kind != DeviceKind.ACTION]
+        self._linked_yet, saved = await self._in_database(self._linked_of, active)
+        for device_id, state in saved.items():
+            # Before the first Output starts, which can be one of theirs
+            self.sharing.restore(device_id, state)
         for device in sorted(active, key=lambda one: _ORDER.index(DeviceKind(one.kind))):
             await self._start(device)
+        self._linked_yet = {}
         for parent_id in list(self._lists):
             await self._take_up_actions(parent_id)
         self._tasks.append(asyncio.create_task(self._read_users_files(listed), name="users-files"))
@@ -570,11 +596,14 @@ class Daemon:
         if parent_id is not None:
             await self._take_up_actions(parent_id, again=(device_id,))
             return self.status_of(device_id)
+        self._reloading.add(device_id)
         try:
             return await self._reload(device_id)
         finally:
+            self._reloading.discard(device_id)
             if device_id in self.methods.runs:
                 await self._look_at_runs((device_id,))
+            self._tell_linked(device_id)
             # Also when that failed: for a parent that's deactivated nothing else stops its Actions
             if self._may_have_actions(device_id):
                 await self._take_up_actions(device_id)
@@ -1245,6 +1274,7 @@ class Daemon:
         amount: float | None = None,
         duration: float | None = None,
         by: str = "",
+        again: bool = False,
     ) -> ChannelState:
         """Set an Output's channel, by hand or for an Input. Raises LookupError when its Output isn't
         running, Refused when a Function controls it (then ``override()`` does it), and what
@@ -1257,7 +1287,7 @@ class Daemon:
             raise Refused(f"{label} is controlled by {name}: a manual override switches it, for as long as you say")
         on, wanted = runner.wanted(number, state, amount)
         taken = self.sharing.taken(channel_id, on, wanted, by, duration)
-        return await runner.switch(number, state, amount, duration, by, taken=taken)
+        return await runner.switch(number, state, amount, duration, by, taken=taken, again=again)
 
     async def hold(self, channel_id: str, hold: str | None, by: str = "") -> ChannelState:
         """Keep a channel off or on until it's released (None). One that a Function controls isn't held
@@ -1373,6 +1403,80 @@ class Daemon:
                     if channel.id == channel_id:
                         return runner, channel.number
         return None
+
+    def _state_of_channel(self, channel_id: str) -> ChannelState | None:
+        found = self._running_channel(channel_id)
+        return found[0].channels[found[1]] if found is not None else None
+
+    async def _switch_linked(self, channel_id: str, state: str, by: str, again: bool) -> ChannelState:
+        return await self.switch(channel_id, state, by=by, again=again)
+
+    def _wanted_of(self, channel_id: str) -> bool | None:
+        """What Functions, an override or a limit want of a channel, also by way of an Output that switches it."""
+        wanted = self.sharing.wants(channel_id)
+        if wanted is not None:
+            return wanted
+        for runner in self._runners.values():
+            if not isinstance(runner, LinkedRunner):
+                continue
+            for link in runner.links:
+                if link.channel_id == channel_id:
+                    of_it = [self._wanted_of(channel.id) for channel in runner.channels.values()]
+                    if of_it and of_it[0] is not None:
+                        return of_it[0] != link.invert
+        return None
+
+    def _linked_of(
+        self, listed: Iterable[DeviceInfo]
+    ) -> tuple[dict[str, tuple[str, list[Link], bool]], dict[str, SavedState]]:
+        """The Outputs that switch others, and what's saved of each."""
+        found, saved = {}, {}
+        for device in listed:
+            if switches_others(self.registry.find(device.kind, device.module)):
+                saved[device.id] = state = SavedState(self.database, device.id, self._database_thread)
+                for channel in device.channels:
+                    held = is_held_off(state.get(HOLD_KEY + channel.id))
+                    found[device.id] = (channel.id, links(device.options), held)
+        return found, saved
+
+    def _kept_off(self, channel_id: str) -> str | None:
+        """For an Output that starts: what keeps a channel from starting as on. That's an Output that switches it,
+        also by way of another, and is held off or overridden to off. One that's inverted there isn't kept from
+        anything."""
+        linked = dict(self._linked_yet)
+        for runner in self._runners.values():
+            if isinstance(runner, LinkedRunner):
+                for channel in runner.channels.values():
+                    linked[runner.device.id] = (channel.id, runner.links, runner.held_off)
+        switched = {channel: which for channel, which, _ in linked.values()}
+        for holds, which, held in linked.values():
+            off = held or self.sharing.overridden_off(holds)
+            waiting = [(link.channel_id, link.invert) for link in which] if off else []
+            while waiting:
+                one, goes_on = waiting.pop()
+                if one == channel_id and not goes_on:
+                    by = f"{STARTUP} ({self._name_of_channel(holds)} is kept off)"
+                    self.sharing.kept_off(channel_id, by)
+                    return by
+                waiting += [(link.channel_id, link.invert != goes_on) for link in switched.get(one, ())]
+        return None
+
+    def _is_starting(self, channel_id: str) -> bool:
+        device_id = self.sharing.device_of(channel_id) or ""
+        runner = self._runners.get(device_id)
+        return device_id in self._reloading or (isinstance(runner, OutputRunner) and runner.is_starting)
+
+    def _tell_linked(self, device_id: str) -> None:
+        """An Output runs now, or doesn't any more: those that switch others look whether it's one of theirs."""
+        for runner in list(self._runners.values()):
+            if isinstance(runner, LinkedRunner) and runner.device.id != device_id:
+                runner.outputs_changed()
+
+    def _name_of_channel(self, channel_id: str) -> str:
+        try:
+            return self.sharing.type_of(channel_id)[1]
+        except LookupError:
+            return "An output that was deleted"
 
     def _channel_state(self, channel_id: str) -> str | float | None:
         """What a channel is at, as a module asks: "on", "off", a duty cycle, or None."""
@@ -1704,7 +1808,8 @@ class Daemon:
         apart = self._apart(module, context)
         if device.kind == DeviceKind.OUTPUT:
             self.sharing.restore(device.id, context.state)
-            runner = OutputRunner(
+            made = functools.partial(LinkedRunner, others=self._others) if switches_others(module) else OutputRunner
+            runner = made(
                 module,
                 context,
                 on_change=self._publish_status,
@@ -1714,6 +1819,7 @@ class Daemon:
                 not_known=device.id in self._unset_outputs,
                 starts_off=self.sharing.starts_off,
                 wants_off=self.sharing.wants_off,
+                kept_off=self._kept_off,
                 on_longest=self.sharing.ran_out,
                 stop_timeout=self._stop_timeout,
                 calls=apart,
@@ -1897,12 +2003,17 @@ class Daemon:
         self._publish({"type": "status", "device": device_id} | status.as_dict())
         if status.state == RUNNING:
             self.sharing.running(device_id)
+        elif status.state == ERROR and isinstance(self._runners.get(device_id), OutputRunner):
+            self._tell_linked(device_id)
 
     def _publish_channel(self, channel: ChannelState) -> None:
         self._publish({"type": "channel"} | self.describe(channel))
 
     def _channel_changed(self, channel: ChannelState) -> None:
         self.sharing.changed(channel)
+        for one in self._runners.values():
+            if isinstance(one, LinkedRunner) and one.switches(channel.id):
+                one.outputs_changed()
         self._publish_channel(channel)
         value = self._value_of(channel)
         for runner in self._functions():

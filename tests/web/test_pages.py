@@ -382,6 +382,32 @@ def test_the_line_to_the_daemon_is_closed_when_the_web_server_stops(client, daem
     assert daemon.closed
 
 
+def test_a_switch_that_takes_long_isnt_a_daemon_that_doesnt_run(tmp_path):
+    import asyncio
+
+    import httpx
+
+    from mycodo.web.daemon import DaemonClient, DaemonDown, DaemonRefused
+
+    def takes_long(request):
+        raise httpx.ReadTimeout("", request=request)
+
+    async def ask():
+        line = DaemonClient(tmp_path / "daemon.sock")
+        await line._client.aclose()
+        line._client = httpx.AsyncClient(transport=httpx.MockTransport(takes_long), base_url="http://daemon")
+        try:
+            with pytest.raises(DaemonRefused, match="still at it") as refused:
+                await line.switch("c", "on")
+            assert refused.value.slow
+            with pytest.raises(DaemonDown):
+                await line._get("/devices")
+        finally:
+            await line.close()
+
+    asyncio.run(ask())
+
+
 def test_a_daemon_that_answers_with_an_error_counts_as_not_running(tmp_path, caplog):
     import asyncio
 

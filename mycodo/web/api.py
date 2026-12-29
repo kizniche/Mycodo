@@ -176,6 +176,10 @@ class ChannelStateOut(BaseModel):
     hold: str | None = Field(description="on or off while a user holds it so, which nothing else changes")
     hold_by: str
     overdue: bool = Field(default=False, description="It should be off by now, and is tried again until it is")
+    partly: bool = Field(
+        default=False,
+        description="For an Output that switches others: some of them are at something else, or it isn't known at what",
+    )
     reported: bool | float | None = Field(description="What the hardware says, where it can be asked")
     problem: str = Field(description="A switch that failed, or hardware that reports something else")
     wanted: ChannelWantedOut | None = Field(default=None, description="null for a channel of type amount")
@@ -1095,7 +1099,8 @@ def create_api(
             return channel_answer(await doing)
         except DaemonRefused as error:
             # Kept as it is by a hold or a limit: nothing is wrong, and it isn't done
-            raise ApiError(409 if error.kept else 404 if error.missing else 400, str(error)) from None
+            code = 504 if error.slow else 409 if error.kept else 404 if error.missing else 400
+            raise ApiError(code, str(error)) from None
 
     @api.get("/channels", summary="What every running Output's channels are at", tags=["Outputs"])
     async def list_channels(request: Request) -> list[ChannelStateOut]:
@@ -1126,6 +1131,7 @@ def create_api(
         responses={
             404: {"model": Problem, "description": "No such channel of an Output that's running"},
             409: {"model": Problem, "description": "Kept as it is, with why"},
+            504: {"model": Problem, "description": "It takes long, and is still being done"},
         },
     )
     async def set_channel(request: Request, channel_id: str, wanted: ChannelSet) -> ChannelStateOut:
@@ -1149,6 +1155,7 @@ def create_api(
         responses={
             404: {"model": Problem, "description": "No such channel of an Output that's running"},
             409: {"model": Problem, "description": "Can't be held so now, with why"},
+            504: {"model": Problem, "description": "It takes long, and is still being done"},
         },
     )
     async def hold_channel(request: Request, channel_id: str, wanted: ChannelHold) -> ChannelStateOut:
@@ -1166,6 +1173,7 @@ def create_api(
         responses={
             404: {"model": Problem, "description": "No such channel of an Output that's running"},
             409: {"model": Problem, "description": "Kept off, with by what and why"},
+            504: {"model": Problem, "description": "It takes long, and is still being done"},
         },
     )
     async def override_channel(request: Request, channel_id: str, wanted: ChannelOverride) -> ChannelStateOut:

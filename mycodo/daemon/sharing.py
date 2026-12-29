@@ -35,8 +35,10 @@ from mycodo.daemon.demand import (
     Want,
 )
 from mycodo.daemon.demand import OFF as WANT_OFF
+from mycodo.daemon.linked import LinkedRunner
 from mycodo.daemon.outputs import (
     LONGEST,
+    MEMBERS,
     OFF,
     ON,
     OUTSIDE,
@@ -44,6 +46,7 @@ from mycodo.daemon.outputs import (
     TIMER,
     ChannelState,
     NotRunning,
+    NotSwitched,
     OutputRunner,
     Refused,
     Step,
@@ -100,6 +103,12 @@ class _Share:
     # The end its Output was told for what it's on for, the number of the timer that made, and the duty
     # cycle asked for: None when it wasn't switched on from here
     told: tuple[float | None, int, float | None] | None = None
+    # The decision that was last carried out: for a channel that can be only partly what it says it is
+    carried: Decision | None = None
+    # What it was last to be switched to, and the decision that couldn't be carried out for all of the outputs it
+    # switches: tried again for the rest
+    trying: Decision | None = None
+    tried: Decision | None = None
     # The running Output it was last seen on
     runner: OutputRunner | None = None
     # How many times that had started: more once its module's process ended and it was set again
@@ -262,6 +271,19 @@ class Sharing:
             return None
         return _by(decision)
 
+    def overridden_off(self, channel_id: str) -> bool:
+        """Whether a user's override keeps a channel off now, also one that was brought back."""
+        share = self._shares.get(channel_id)
+        decision = share.demand.decide(_now()) if share is not None else None
+        return decision is not None and decision.source == OVERRIDE and not decision.want.on
+
+    def kept_off(self, channel_id: str, by: str) -> None:
+        """An Output starts a channel as off for what isn't one of those that ask: it stays so as after a switch
+        by hand, unless something does ask."""
+        share = self._shares.get(channel_id)
+        if share is not None and share.demand.decide(_now()).source == DEFAULT:
+            share.demand.switch(WANT_OFF, by, _now())
+
     def wants_off(self, channel_id: str, held_on: bool = False) -> str | None:
         """For an Output whose module's process ended: what says that a channel that was on is off now."""
         share = self._shares.get(channel_id)
@@ -325,11 +347,23 @@ class Sharing:
                 # it's told again with that for as long as nothing has switched it.
                 share.startup = channel.since
                 demand.by_hand_is_over()
-            elif channel.by == OUTSIDE and channel.since != share.outside:
+            elif channel.by in (OUTSIDE, MEMBERS) and channel.since != share.outside:
                 share.outside = channel.since
-                if free:
+                if channel.follows and share.carried is None and demand.decide(now).source == ASKED:
+                    # The first of its outputs runs now. Nobody switched it, so what an Action asked for before
+                    # that still counts
+                    pass
+                elif free:
                     # As good as a switch by hand. Where something controls it, it's switched back.
-                    self._taken(share, channel, Want(bool(channel.on), channel.amount), OUTSIDE, None)
+                    timed = channel.timer is not None and channel.timer_by == TIMER
+                    lasts = channel.timer.when() - now if timed and channel.timer is not None else None
+                    self._taken(share, channel, Want(bool(channel.on), channel.amount), channel.by, lasts)
+                elif channel.by == MEMBERS and share.carried is not None and share.carried.want.on != channel.on:
+                    # Not at once: two that switch the same output, and are asked for different things, would
+                    # switch it to and fro as fast as it can be
+                    share.not_before = now + outputs.OFF_AGAIN_MOST
+                    sooner = share.timer.when() if share.timer is not None else share.not_before
+                    self._later(share, min(share.not_before, sooner))
             if channel.hold == OFF and free and demand.decide(now).want.on:
                 # Released later, it stays off until something switches it
                 demand.switch(WANT_OFF, channel.hold_by, now)
@@ -370,6 +404,10 @@ class Sharing:
         self._look_at(share)
         return number
 
+    def device_of(self, channel_id: str) -> str | None:
+        share = self._shares.get(channel_id)
+        return share.device_id if share is not None else None
+
     def is_shared(self, channel_id: str) -> bool:
         """Whether a channel is one that can be asked for: on or off, or a duty cycle, not an amount."""
         return channel_id in self._shares
@@ -387,6 +425,12 @@ class Sharing:
         override = " and ".join(decision.by) or "a user" if decision.source == OVERRIDE else ""
         asked = share.demand.asked(function, _now()) is not None
         return About(share.type, share.min_on, share.min_off, override, asked=asked)
+
+    def wants(self, channel_id: str) -> bool | None:
+        """Whether something other than a switch by hand wants a channel on now, or off. None when nothing does."""
+        share = self._shares.get(channel_id)
+        decision = share.demand.decide(_now()) if share is not None else None
+        return None if decision is None or decision.source in (HAND, DEFAULT, WAITING) else decision.want.on
 
     def last_amount(self, channel_id: str) -> float:
         """The duty cycle that "on" alone means."""
@@ -559,7 +603,9 @@ class Sharing:
             # Its Output's own timer says when it ends. When that has run out, it's over here too.
             lasts = max(min(lasts, channel.timer.when() - now - JUST_BEFORE), 0.0)
         share.demand.switch(want, by, now, lasts)
-        share.told = (share.demand.decide(now).until, channel.timer_number, want.amount) if want.on else None
+        decision = share.demand.decide(now)
+        share.told = (decision.until, channel.timer_number, want.amount) if want.on else None
+        share.carried = decision
         self._forget_ended(share)
 
     async def take_over(
@@ -645,6 +691,13 @@ class Sharing:
 
     # Carrying it out
 
+    def look_again(self, channel_id: str) -> None:
+        """What kept a channel from being what it should be can be over, however soon after that."""
+        share = self._shares.get(channel_id)
+        if share is not None:
+            share.not_before = 0.0
+            self._look_at(share)
+
     def _look_at(self, share: _Share, what: int = NEW) -> None:
         """See that a channel is at what it should be, soon and in the background."""
         if self._stopped or self._shares.get(share.channel_id) is not share:
@@ -686,6 +739,19 @@ class Sharing:
             share.waiting = error.about
             if error.wait is not None and error.about != str(error):
                 until = _now() + error.wait
+            if isinstance(error, NotSwitched):
+                # As after a failure: that it's told about, by itself and by those it did switch, is no reason to
+                # look again at once
+                share.tried, share.not_before = share.trying, again
+                if share.todo == HAPPENED:
+                    share.todo = 0
+                if error.rest_done and found is not None and self.wants(share.channel_id) is None:
+                    # Nobody but a user asked for it, and the others were switched since: they stay as they are
+                    channel = found[0].channels[found[1]]
+                    if isinstance(found[0], LinkedRunner):
+                        found[0].keep_on(channel)
+                    self._taken(share, channel, Want(bool(channel.on), channel.amount), MEMBERS, None)
+                    share.tried, share.not_before, share.waiting, again = None, 0.0, "", None
         except Exception as error:
             # Said by the Output, on the channel and in its log. An off is tried again there.
             share.failed += 1
@@ -696,7 +762,10 @@ class Sharing:
                 # That it failed is what happened
                 share.todo = 0
         else:
-            share.failed, share.not_before, share.waiting = 0, 0.0, share.held
+            share.failed, share.waiting, share.tried = 0, share.held, None
+            if share.not_before > _now():
+                # Set back by hand as its turn ended (changed()): that's looked at then, and not before
+                again = share.not_before
         if until is None or share.waiting_until is None or abs(until - share.waiting_until) > 0.5:
             share.waiting_until = until
         now = _now()
@@ -731,6 +800,17 @@ class Sharing:
         want, share.held, share.changes = decision.want, "", decision.again
         # It's looked at now, however soon after a failure: what happens while it's switched counts again
         share.not_before = 0.0
+        if channel.follows and channel.on is None and decision.source in (DEFAULT, WAITING):
+            # Nothing is known yet of the outputs it switches: they have default states of their own
+            return None
+        # Some of the outputs it switches aren't what it is. That's put right by a new request, not by itself:
+        # a user can have switched one of them
+        anew = channel.partly and _is_new(decision, share.carried)
+        rest = share.tried is not None and not _is_new(decision, share.tried)
+        if channel.follows and share.carried is not None and share.carried.want.on and not want.on:
+            # The end of the time it was on for, which its Output's timer has tried already
+            rest = rest or decision.number == share.carried.number
+        share.trying = decision
         if channel.hold is not None:
             if channel.hold == ON and decision.source in ENDS_HOLD_ON:
                 # A hold on doesn't count against what keeps it off
@@ -740,10 +820,17 @@ class Sharing:
             return None
         if not want.on:
             share.told = None
-            if channel.overdue or channel.off_waits or (channel.on is False and not channel.unsure):
-                # Off, or its Output is at it
+            if channel.overdue or channel.off_waits:
+                # Its Output is at it
                 return None
-            return Step(False, by=_by(decision))
+            if channel.on is False and not channel.unsure and not anew:
+                share.carried = decision
+                return None
+
+            def is_off(channel: ChannelState) -> None:
+                share.carried = decision
+
+            return Step(False, by=_by(decision), again=rest, done=is_off)
         if channel.overdue and (share.failed or channel.timer_by == LONGEST):
             raise Refused(f"{share.label} is switched off first: that failed, and is tried again", wait=1.0)
         if (
@@ -754,16 +841,20 @@ class Sharing:
             and share.told[:2] == (decision.until, channel.timer_number)
             # What was asked for just now isn't asked for again, whatever its Output made of it
             and want.amount in (None, channel.amount, share.told[2])
+            and not anew
         ):
+            # It's what's asked already. What's switched by hand from here on is later than this request
+            share.carried = decision
             return None
 
         def done(channel: ChannelState) -> None:
             share.told = (decision.until, channel.timer_number, want.amount) if channel.on else None
+            share.carried = decision
 
         lasts = None if decision.until is None else decision.until - now
         if lasts is not None and lasts < TOO_SHORT:
             return None
-        return Step(True, want.amount, lasts, _by(decision), again=share.failed > 0, done=done)
+        return Step(True, want.amount, lasts, _by(decision), again=share.failed > 0 or rest, done=done)
 
     # For the pages
 
@@ -809,6 +900,13 @@ class Sharing:
             "held_back": demand.held_back(now),
             "rests_until": _shown_time(rest, now) if rest is not None else None,
         }
+
+
+def _is_new(decision: Decision, before: Decision | None) -> bool:
+    """Whether what a channel should be at was asked for since something else was carried out."""
+    if before is None or decision.number > before.number or decision.want.on != before.want.on:
+        return True
+    return decision.source in (KEEP_OFF, LIMIT) and decision.source != before.source
 
 
 def _in_the_way(share: _Share, decision: Decision) -> str:

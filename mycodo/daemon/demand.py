@@ -23,7 +23,7 @@ that isn't set.
 """
 
 from collections.abc import Iterable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 # Where a decision comes from
 LIMIT, OVERRIDE, KEEP_OFF, ASKED, HAND, DEFAULT = "limit", "override", "keep_off", "asked", "hand", "default"
@@ -64,6 +64,8 @@ class Decision:
     by: tuple[str, ...] = ()
     until: float | None = None
     again: float | None = None
+    # Which request it comes from: a later one has a higher number. 0 for what nobody asked for
+    number: int = field(default=0, compare=False)
 
 
 @dataclass(frozen=True)
@@ -82,6 +84,8 @@ class _Ask:
     action: bool = False
     # The number it counts from: of one that's asked in steps, like a ramp, the first step's
     place: int = 0
+    # The number of the first one that asked for the same, of a Function that asks for it in each run
+    since: int = 0
 
     def live(self, now: float) -> bool:
         return self.ends is None or now < self.ends
@@ -94,6 +98,7 @@ class Override:
     ends: float | None = None
     # The Functions the user was told keep the channel off, and who wants it on anyway
     despite: frozenset[str] = frozenset()
+    number: int = 0
 
 
 class Demand:
@@ -180,9 +185,11 @@ class Demand:
         self._kept = None
         before = self._asks.get(function)
         place = before.place if going_on and before is not None and before.live(now) else self._number
+        same = not action and before is not None and before.live(now) and before.want.on == want.on
+        since = before.since if same and before is not None else self._number
         endless, seconds = lasts is None, lapses if lasts is None else lasts
         ends = None if seconds is None else now + seconds
-        self._asks[function] = _Ask(name, want, self._number, ends, endless, holds, action, place)
+        self._asks[function] = _Ask(name, want, self._number, ends, endless, holds, action, place, since)
         self._taken.pop(function, None)
         if endless and not holds and function not in self._controllers:
             # Of what Actions ask without an end, the last one counts: the ones before it are over
@@ -336,7 +343,9 @@ class Demand:
         :param despite: the Functions that keep the channel off, of ``kept_off_by()``, that the user was
             told about and doesn't mind. One that keeps it off later counts until the user says so again.
         """
-        self.override = Override(want, by, None if lasts is None else now + lasts, frozenset(despite))
+        self._number += 1
+        ends = None if lasts is None else now + lasts
+        self.override = Override(want, by, ends, frozenset(despite), self._number)
         self._kept = None
         if want.on:
             self.end_limit()
@@ -413,7 +422,7 @@ class Demand:
         if override is not None and override.ends is not None and now >= override.ends:
             override = None
         if override is not None and (not override.want.on or override.despite.issuperset(self._keep_off)):
-            return Decision(override.want, OVERRIDE, (override.by,))
+            return Decision(override.want, OVERRIDE, (override.by,), number=override.number)
         if self._keep_off:
             return Decision(OFF, KEEP_OFF, tuple(name for name, _ in self._keep_off.values()))
         asks = {function: ask for function, ask in self._asks.items() if ask.live(now)}
@@ -429,14 +438,15 @@ class Demand:
             return Decision(kept.want if kept is not None and kept.live(now) else self.default, WAITING, waiting)
         if self._hand is not None:
             # On for a time is off afterwards, whatever the default state: that's what was asked
-            return Decision(self._hand.want if self._hand.live(now) else OFF, HAND, (self._hand.name,))
+            want = self._hand.want if self._hand.live(now) else OFF
+            return Decision(want, HAND, (self._hand.name,), number=self._hand.number)
         return Decision(self.default, DEFAULT)
 
     def _alone(self, function: str, asks: dict[str, _Ask]) -> Decision | None:
         """What a Function in the order decides, or None when it leaves it to the next."""
         ask = asks.get(function)
         if ask is not None:
-            return Decision(ask.want, ASKED, (ask.name,))
+            return Decision(ask.want, ASKED, (ask.name,), number=ask.since)
         name, knows = self._controllers.get(function, ("", False))
         return Decision(OFF, ASKED, (name,)) if knows else None
 
@@ -452,14 +462,16 @@ class Demand:
         ]
         if on:
             highest = max((ask.want.amount for ask in on if ask.want.amount is not None), default=None)
-            return Decision(Want(True, highest), ASKED, tuple(ask.name for ask in on))
+            number = max(ask.since for ask in on)
+            return Decision(Want(True, highest), ASKED, tuple(ask.name for ask in on), number=number)
         off = [ask.name for ask in asks.values() if not ask.want.on]
         off += [
             name
             for function, (name, knows) in self._controllers.items()
             if knows and function not in self.order and function not in asks
         ]
-        return Decision(OFF, ASKED, tuple(off)) if off else None
+        number = max((ask.since for ask in asks.values()), default=0)
+        return Decision(OFF, ASKED, tuple(off), number=number) if off else None
 
     def _in(self, function: str) -> bool:
         return function in self._controllers

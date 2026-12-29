@@ -45,13 +45,23 @@ class DaemonRefused(Exception):
     """
 
     def __init__(
-        self, message: str, kept: bool = False, missing: bool = False, errors: Mapping[str, str] | None = None
+        self,
+        message: str,
+        kept: bool = False,
+        missing: bool = False,
+        errors: Mapping[str, str] | None = None,
+        slow: bool = False,
     ) -> None:
         super().__init__(message)
         # What's wrong with each option, where that's what it's about
         self.errors = dict(errors or {})
         # missing: what it was asked about isn't there, or isn't running
         self.kept, self.missing = kept, missing
+        # slow: it isn't done yet, and can still be
+        self.slow = slow
+
+
+SLOW = "That takes longer than usual. Mycodo is still at it: look again in a moment"
 
 
 class DaemonClient:
@@ -290,6 +300,11 @@ class DaemonClient:
     async def _send(self, method: str, path: str, **more: Any) -> Any:
         try:
             response = await self._client.request(method, path, **more)
+        except httpx.ReadTimeout:
+            if more.get("timeout") == SWITCH_TIMEOUT:
+                # It has the request, and one that switches others waits for the slowest of them
+                raise DaemonRefused(SLOW, slow=True) from None
+            raise DaemonDown from None
         except httpx.TransportError:
             raise DaemonDown from None
         try:

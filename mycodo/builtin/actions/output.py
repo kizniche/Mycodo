@@ -1,4 +1,4 @@
-"""Switch an output channel: on, off, to a duty cycle, or give an amount."""
+"""Switch an output channel: on, off, the other way round, to a duty cycle, or give an amount."""
 
 from collections.abc import Mapping
 from typing import Any
@@ -10,7 +10,8 @@ MODULE: ActionModule = {
     "id": "output",
     "name": "Output",
     "manufacturer": "Mycodo",
-    "description": "Switches an output channel on or off, sets its duty cycle, or has it give an amount.",
+    "description": "Switches an output channel on, off or the other way round, sets its duty cycle, or has it "
+    "give an amount.",
     "applies_to": ["function", "input"],
     "options": [
         {"id": "channel", "type": "channel", "label": "Channel", "required": True},
@@ -21,11 +22,13 @@ MODULE: ActionModule = {
             "choices": [
                 {"value": "on", "label": "On"},
                 {"value": "off", "label": "Off"},
+                {"value": "toggle", "label": "Toggle: on if it's off, off if it's on"},
                 {"value": "duty", "label": "To a duty cycle"},
                 {"value": "amount", "label": "To give an amount"},
             ],
             "required": True,
-            "help": "Off ends what this Function asked for, also for a time. Of what Actions ask for until "
+            "help": "Toggle is for a button. When it isn't known whether the output is on, it switches it off. "
+            "Off ends what this Function asked for, also for a time. Of what Actions ask for until "
             "something switches it, the last one counts, also another Function's. A PID, a schedule or another "
             "Function's Action that asks for on for a time keeps it on. To let one decide alone, set an order on "
             "the output's page.",
@@ -58,8 +61,9 @@ MODULE: ActionModule = {
                 {"value": "until", "label": "Until something switches it"},
             ],
             "required": True,
-            "show_if": {"option": "do", "in": ["on", "duty"]},
-            "help": "Without a time it stays so until the next Action, a switch by hand, or until its Function is "
+            "show_if": {"option": "do", "in": ["on", "toggle", "duty"]},
+            "help": "For what it switches on. "
+            "Without a time it stays so until the next Action, a switch by hand, or until its Function is "
             "deactivated. After a restart of Mycodo it's over.",
         },
         {
@@ -78,13 +82,17 @@ MODULE: ActionModule = {
 class SwitchOutput(Action):
     def run(self, values: Mapping[str, Any]) -> str:
         options = self.options
-        timed = options.do in ("on", "duty") and options.lasts == "time"
+        do = options.do
+        if do == "toggle":
+            # Not known counts as on: off is the safe one
+            do = "on" if self.outputs.state(options.channel) == "off" else "off"
+        timed = do in ("on", "duty") and options.lasts == "time"
         duration = float(options.duration) if timed else None
-        if options.do == "off":
+        if do == "off":
             answer, what = self.outputs.off(options.channel), "Off"
-        elif options.do == "on":
+        elif do == "on":
             answer, what = self.outputs.set(options.channel, "on", duration=duration), "On"
-        elif options.do == "duty":
+        elif do == "duty":
             answer = self.outputs.set(options.channel, amount=options.duty, duration=duration)
             what = f"{options.duty:g} %"
         else:
@@ -93,7 +101,7 @@ class SwitchOutput(Action):
             raise ModuleError(answer.why or "The channel wasn't switched")
         if timed:
             what += f" for {duration:g} s"
-        elif options.do in ("on", "duty"):
+        elif do in ("on", "duty"):
             what += " until something switches it"
         if answer.state == "taken_over":
             return f"{what} (over already: {answer.why})"

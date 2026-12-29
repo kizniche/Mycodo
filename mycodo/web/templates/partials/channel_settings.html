@@ -1,4 +1,6 @@
 {# Mycodo's own settings for each channel of an Output: the same for every output, whatever its module. #}
+{# One that switches other outputs: they have a default state and a state to stop as of their own #}
+{% set linked = device.module == "linked_outputs" %}
 {% for view in row.channels %}
 {% set settings = view.channel.settings or {} %}
 {% set where = "/" ~ kind.path ~ "/" ~ device.id ~ "/channels/" ~ view.channel.id %}
@@ -9,7 +11,7 @@
     <div class="field"><label>{{ _("Name") }}<input name="name" value="{{ view.channel.name }}" maxlength="100" placeholder="{{ _('Channel %(number)s', number=view.channel.number) }}" autocomplete="off"></label></div>
     {% for name, label, choices in (
       ("default", _("Default state"), [("off", _("Off")), ("on", _("On"))]),
-      ("shutdown", _("When Mycodo stops"), [("off", _("Off")), ("on", _("On")), ("keep", _("Left as it is"))]),
+      ("shutdown", _("When it's deactivated") if linked else _("When Mycodo stops"), [("off", _("Off")), ("on", _("On")), ("keep", _("Left as it is"))]),
     ) %}
     {% set value = settings.get(name, "off") %}
     <div class="field">
@@ -22,11 +24,12 @@
           {% if view.channel.type == "pwm" %}<input name="{{ name }}_duty" value="{{ value|plain if value is number else '' }}" inputmode="decimal" size="4" aria-label="{{ _('Duty cycle') }}" autocomplete="off"> %{% endif %}
         </span>
       </label>
-      <span class="help">{% if name == "default" %}{{ _("What it's at when nothing decides otherwise: each time Mycodo starts or the Output is activated, whatever it was before, and once a Function that controlled it is deactivated or fails. One that's held off, or overridden to off, stays off. Saving another one switches nothing now.") }}{% else %}{{ _("What it's left at when Mycodo is stopped or updated, or the Output is deactivated. Nothing can be switched in a power cut.") }}{% endif %}</span>
+      <span class="help">{% if linked and name == "default" %}{{ _("What its outputs are switched to once a Function that controlled this one is deactivated or fails. Starting this one switches nothing: each of its outputs has a default state of its own.") }}{% elif linked %}{{ _("What its outputs are switched to when this one is deactivated. When Mycodo is stopped or updated, each of them goes to what it's set to itself.") }}{% elif name == "default" %}{{ _("What it's at when nothing decides otherwise: each time Mycodo starts or the Output is activated, whatever it was before, and once a Function that controlled it is deactivated or fails. One that's held off, or overridden to off, stays off. Saving another one switches nothing now.") }}{% else %}{{ _("What it's left at when Mycodo is stopped or updated, or the Output is deactivated. Nothing can be switched in a power cut.") }}{% endif %}</span>
     </div>
     {% endfor %}
     <details class="advanced"{% if settings.get("min_on") or settings.get("min_off") or settings.get("max_on") or settings.get("interlocks") %} open{% endif %}>
       <summary>{{ _("Limits") }}</summary>
+      {% if linked %}<p class="help">{{ _("What's set here, and a hold, only count for what goes through this one. An output of the list that's switched by itself goes by its own limits.") }}</p>{% endif %}
       {% for name, label, help in (
         ("min_on", _("Shortest time on"), _("Once on, it goes off no sooner, whoever asks.")),
         ("min_off", _("Shortest time off"), _("Once off, it goes on no sooner, whoever asks.")),

@@ -14,6 +14,7 @@
   <div class="state-line">
     <b>{{ view.name }}</b>
     {% if device.enabled %}<span class="tag {{ 'running' if view.state == 'on' else 'inactive' }}">{{ states.get(view.state, view.state) }}{% if view.state == "on" and live.get("amount") is not none and view.channel.type == "pwm" %} {{ live.get("amount")|plain }} %{% endif %}</span>{% endif %}
+    {% if live.get("partly") and view.state != "unknown" %}<span class="tag inactive">{{ _("Not all of its outputs") }}</span>{% endif %}
     {% if live.get("hold") %}<span class="tag starting">{{ _("Held %(state)s by %(who)s", state=states.get(live.get("hold"), live.get("hold"))|lower, who=live.get("hold_by") or _("a user")) }}</span>{% endif %}
     {% if override %}<span class="tag starting">{{ _("Manual: %(state)s", state=states.get(override.state, override.state)|lower) }}{% if override.state == "on" and override.amount is not none and view.channel.type == "pwm" %} {{ override.amount|plain }} %{% endif %} {% if override.until %}{{ _("until") }} <time datetime="{{ override.until }}">{{ override.until|clock }}</time>{% else %}{{ given_back }}{% endif %}{% if wanted.controllers %}, {{ _("then back to %(who)s", who=wanted.controllers|join(_(" and "))) }}{% endif %}</span>{% endif %}
   </div>
