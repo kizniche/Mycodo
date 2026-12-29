@@ -165,6 +165,14 @@ class DaemonClient:
         except DaemonDown:
             return
 
+    async def location_changed(self) -> None:
+        """Tell the daemon that Mycodo's location was changed: what goes by the sun is worked out again. Not an
+        error when the daemon isn't running, as for ``reload``."""
+        try:
+            await self._send("POST", "/location/changed")
+        except DaemonDown:
+            return
+
     async def reload_actions(self, device_id: str) -> None:
         """Tell the daemon that an Action of a Function or an Input was added, deleted or put in another
         order. Its Actions are taken up, and the device itself isn't started again. Not an error when the

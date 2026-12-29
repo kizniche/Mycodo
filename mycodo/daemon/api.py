@@ -70,6 +70,10 @@ def create_app(daemon: Daemon) -> Starlette:
         await daemon.method_changed(request.path_params["method_id"])
         return JSONResponse({})
 
+    async def location_changed(request: Request) -> Response:
+        await daemon.location_changed()
+        return JSONResponse({})
+
     async def reload_actions(request: Request) -> Response:
         """Take up a Function's or an Input's Actions as they are now. The device itself goes on as it is."""
         await daemon.reload_actions(request.path_params["device_id"])
@@ -363,6 +367,7 @@ def create_app(daemon: Daemon) -> Starlette:
             Route("/devices/{device_id}/reload", reload, methods=["POST"]),
             Route("/devices/{device_id}/units", units_changed, methods=["POST"]),
             Route("/methods/{method_id}/changed", method_changed, methods=["POST"]),
+            Route("/location/changed", location_changed, methods=["POST"]),
             Route("/devices/{device_id}/measure", measure, methods=["POST"]),
             Route("/devices/{device_id}/command", command, methods=["POST"]),
             Route("/devices/{device_id}/actions/run", run_actions, methods=["POST"]),

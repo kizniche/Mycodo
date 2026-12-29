@@ -30,7 +30,7 @@ import sys
 import threading
 import traceback
 from collections.abc import Callable, Iterator, Mapping, MutableMapping, Sequence
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from types import MappingProxyType, ModuleType, SimpleNamespace
 from typing import Any, NoReturn
@@ -49,6 +49,7 @@ from mycodo.module.loading import (
     run_text,
 )
 from mycodo.module.program import Run
+from mycodo.sun import SunDay
 from mycodo.units import Units
 
 # Bytes of a thread's stack. The usual 8 MB each counts against what a module may use of the memory.
@@ -342,6 +343,9 @@ class GuestContext:
 
     def method(self, option: Any) -> MethodAnswer:
         return MethodAnswer.from_plain(self._guest.ask("method", None if option is None else _id(option, "method")))
+
+    def sun(self, day: date) -> SunDay:
+        return SunDay(*self._guest.ask("sun", day))
 
     def tracked(self, name: str) -> MethodAnswer:
         return MethodAnswer.from_plain(self._guest.ask("tracked", str(name)))

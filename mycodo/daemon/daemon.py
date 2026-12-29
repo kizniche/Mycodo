@@ -61,7 +61,7 @@ from mycodo.module import ModuleError
 from mycodo.module.program import PROGRAM, RUN_MODULE, WAIT_FOR_CLOCK
 from mycodo.registry import InvalidOptions, LoadedModule, Registry, UnknownModule
 from mycodo.registry import options as option_tools
-from mycodo.services import DeviceInfo, DeviceService, MethodService, NotFound
+from mycodo.services import DeviceInfo, DeviceService, MethodService, NotFound, SettingsService
 from mycodo.services.devices import (
     METHOD_KEY,
     RUN_KEY,
@@ -73,6 +73,7 @@ from mycodo.services.devices import (
 )
 from mycodo.services.devices import ServiceError as NotChanged
 from mycodo.services.linked import Link, links, switches_others
+from mycodo.sun import Place
 from mycodo.units import UnitError
 from mycodo.units.database import load_units
 
@@ -232,6 +233,9 @@ class Daemon:
         # The methods that devices follow, and what time it is for them
         self.methods = Methods(database, MethodService(database, registry))
         self.methods.on_run = self._run_changed
+        # Where Mycodo is, for sunrise and sunset
+        self.settings = SettingsService(database)
+        self._place: Place | None = None
         # The methods as they were at the last check for changes that the daemon wasn't told of
         self._methods_stamp = ""
         self.sharing = Sharing(self._running_channel, self._publish_channel, lambda: self.clock.right)
@@ -460,6 +464,7 @@ class Daemon:
         await self._read_partners()
         self._tasks.append(asyncio.create_task(self._say_its_running(), name="running-file"))
         await asyncio.to_thread(self.clock.look)
+        self._place = await self._in_database(self.settings.location)
         # As it is when the first device starts: nothing has gone by it before
         self.methods.seen = Seen(time.time() - time.monotonic(), right=self.clock.right)
         self._tasks.append(asyncio.create_task(self._watch_the_clock(), name="clock"))
@@ -614,6 +619,18 @@ class Daemon:
         if not self._stopped:
             self.methods.changes += 1
             await self._take_up_methods()
+
+    async def location_changed(self) -> None:
+        """Mycodo is said to be somewhere else: a Function that goes by the sun is run at once."""
+        place = await self._in_database(self.settings.location)
+        if place == self._place or self._stopped:
+            return
+        self._place = place
+        # Not where: a log is sent to others who help
+        logger.info("The location was %s", "changed" if place is not None else "taken out")
+        for runner in self._functions():
+            if runner.goes_by_the_sun:
+                runner.look_again()
 
     async def _take_up_methods(self) -> None:
         """Give each running device its methods as they are in the database. Nothing happens to one that has
@@ -1799,6 +1816,7 @@ class Daemon:
                 methods=self.methods,
                 stored_in=self._stored_in.get,
                 shown_in=self._shown_in.get,
+                place=lambda: self._place,
             )
             context.methods.use(picked, last)
         except Exception as error:

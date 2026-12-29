@@ -12,10 +12,7 @@ submit one in the user's name.
 
 import contextlib
 import logging
-import platform
 import secrets
-import shutil
-import sys
 from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -35,13 +32,23 @@ from mycodo.db import Database, Permission, current_revision, upgrade
 from mycodo.measurements import InfluxDBStore, MeasurementStore
 from mycodo.registry import Registry
 from mycodo.registry.kept import KeptRegistry
-from mycodo.services import DeviceService, LoginInfo, MethodService, Places, ServiceError, UserInfo, UserService
+from mycodo.services import (
+    DeviceService,
+    LoginInfo,
+    MethodService,
+    Places,
+    ServiceError,
+    SettingsService,
+    UserInfo,
+    UserService,
+)
 from mycodo.services.users import DENSITIES, MENU_PLACES, NAME_MAX, THEMES
 from mycodo.text import is_sound, sound
 from mycodo.units.database import load_units
 from mycodo.web import account as account_pages
 from mycodo.web import devices as device_pages
 from mycodo.web import methods as method_pages
+from mycodo.web import system as system_pages
 from mycodo.web.api import create_api
 from mycodo.web.daemon import DaemonChecks, DaemonClient
 from mycodo.web.files import OwnFiles
@@ -426,22 +433,6 @@ def create_app(
 
     # Pages
 
-    @app.get("/system", response_class=HTMLResponse)
-    async def system(request: Request) -> Response:
-        login = await run_in_threadpool(_logged_in, request, Permission.VIEW_SETTINGS)
-        free = shutil.disk_usage(config.data_dir if config.data_dir.exists() else Path("/")).free
-        return _page(
-            request,
-            "system.html",
-            login,
-            active="system",
-            daemon=await daemon.status(),
-            python=sys.version.split()[0],
-            system=f"{platform.system()} {platform.release()} ({platform.machine()})",
-            free_gb=free / 2**30,
-            data_dir=config.data_dir,
-        )
-
     @app.get("/live/daemon", response_class=HTMLResponse)
     async def live_daemon(request: Request) -> Response:
         """The daemon's state for the top bar, asked for again every few seconds by every page."""
@@ -450,6 +441,7 @@ def create_app(
 
     devices = DeviceService(database, registry, checks=DaemonChecks(daemon))
     methods = MethodService(database, registry)
+    settings = SettingsService(database)
     site = device_pages.Site(
         page=_page,
         logged_in=_logged_in,
@@ -464,8 +456,9 @@ def create_app(
     app.state.told = site.told
     device_pages.add_pages(app, site)
     method_pages.add_pages(app, site)
+    system_pages.add_pages(app, site, settings, config.data_dir)
     # The API is an application of its own: its description lists its addresses and none of the pages'
-    api = create_api(users, devices, methods, registry, daemon, past_values, __version__, site.told.tell)
+    api = create_api(users, devices, methods, settings, registry, daemon, past_values, __version__, site.told.tell)
     account_pages.add_pages(
         app, site, users, lambda request: request.cookies.get(LOGIN_COOKIE), _browser_cookie, api.openapi
     )

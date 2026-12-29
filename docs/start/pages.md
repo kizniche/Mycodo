@@ -7,7 +7,7 @@ The menu is at the side. On a phone it opens from the button at the top left.
 | **Overview** | Everything you've set up, in your groups: what each is doing now, and its newest values. |
 | **Inputs**, **Outputs**, **Functions** | The same, one kind at a time. |
 | **Methods** | Values that change over time, for a Function to follow: schedules and programs. |
-| **System** | How Mycodo and the computer are doing. |
+| **System** | How Mycodo and the computer are doing, and where Mycodo is, for sunrise and sunset. |
 
 At the top right you see whether the daemon runs, and your name. Under your name are the theme, how close together things stand, where the menu is, and **Your account**.
 

@@ -31,6 +31,7 @@ def test_they_load_with_the_other_modules_that_come_with_mycodo():
         "wait",
     ]
     assert sorted(module.id for module in registry.all("function")) == [
+        "at_time",
         "follow",
         "on_off_control",
         "pid",
