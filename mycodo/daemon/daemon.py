@@ -1164,6 +1164,7 @@ class Daemon:
                 await self._convert([device_id])
                 self._not_running.pop(device_id, None)
                 device = await self._in_database(lambda: self.devices.get(device_id, secrets=True))
+                self._know(device)
                 self._changed_at[device_id] = device.updated_at
             if not device.enabled and runner is not None and not isinstance(runner, FunctionRunner):
                 # As a Function's, above: the place it had in a method
@@ -1531,7 +1532,8 @@ class Daemon:
         """A user's module was read: what an older version of it saved is converted, and its devices start."""
         self._look_after_libraries([module])
         its = [one for one in await self._in_database(self.devices.all, module.kind) if one.module == module.id]
-        await self._add_what_is_new([device.id for device in its])
+        # The others get it once they're converted: what they pick in their options can say what it's of
+        await self._add_what_is_new([device.id for device in its if not self._is_older(device)])
         # Those that are active are converted as they're started
         await asyncio.gather(*(self.reload(device.id) for device in its if device.enabled))
         await self._convert([device.id for device in its if not device.enabled and self._is_older(device)])
@@ -1549,7 +1551,9 @@ class Daemon:
     async def _convert(self, device_ids: list[str]) -> None:
         """Convert options of users' modules. Not in the database's thread: their processes are waited for."""
         if device_ids:
-            self._say_converted(await asyncio.to_thread(self.devices.upgrade_options, device_ids))
+            results = await asyncio.to_thread(self.devices.upgrade_options, device_ids)
+            self._say_converted(results)
+            await self._add_what_is_new([device_id for device_id, problem in results.items() if problem is None])
 
     def _say_converted(self, results: Mapping[str, str | None]) -> None:
         for device_id, problem in results.items():

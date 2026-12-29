@@ -22,7 +22,7 @@ from mycodo.daemon.runner import ERROR, RUNNING
 from mycodo.db import Channel, Device, Measurement
 from mycodo.registry import InvalidOptions, Registry, kept
 from mycodo.registry.kept import KeptRegistry
-from mycodo.services.devices import CantCheck, ServiceError
+from mycodo.services.devices import CantCheck, DeviceService, ServiceError
 from mycodo.web.app import create_app as create_web
 from mycodo.web.daemon import DaemonClient
 
@@ -541,6 +541,37 @@ MODULE["measurements"].append({"channel": 1, "kind": "humidity", "unit": "percen
     assert len(daemon.devices.get(load.id).measurements) == len(load.measurements) - 1
     daemon = await begin()
     assert [one.kind for one in daemon.devices.get(load.id).measurements] == [one.kind for one in load.measurements]
+
+
+async def test_what_a_module_has_new_comes_once_the_options_are_converted(begin, write, monkeypatch):
+    write()
+    daemon = await begin()
+    await were_read(daemon)
+    running, resting = await activated(daemon), await asyncio.to_thread(daemon.devices.add, "input", "mine")
+    more = (
+        UPGRADES
+        + """
+    def measure(self): return {0: 21.5, 1: 40.0}
+
+MODULE["measurements"].append({"channel": 1, "kind": "humidity", "unit": "percent"})
+"""
+    )
+    write(methods=more, version=2, low="lowest")
+    # The version its options were of as each device was given what's new
+    were, add = {}, DeviceService.add_what_is_new
+
+    def seen(service, device_ids=None):
+        were.update({one: service.get(one).options_version for one in device_ids or ()})
+        return add(service, device_ids)
+
+    monkeypatch.setattr(DeviceService, "add_what_is_new", seen)
+    daemon = await begin()
+    await were_read(daemon)
+    await measures(daemon, running)
+    await eventually(lambda: len(daemon.devices.get(resting.id).measurements) == 2)
+    assert were == {running.id: 2, resting.id: 2}
+    gained = daemon.devices.get(running.id).measurements[1]
+    await eventually(lambda: gained.id in daemon.latest([gained.id]))
 
 
 async def test_a_module_whose_options_take_long_to_convert_holds_up_no_other(begin, write):

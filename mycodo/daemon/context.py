@@ -24,7 +24,7 @@ from sqlalchemy import select
 
 from mycodo.boards import choose
 from mycodo.daemon.methods import DeviceMethods, Methods
-from mycodo.db import Database, DeviceState
+from mycodo.db import Database, DeviceKind, DeviceState
 from mycodo.db import Device as DeviceRow
 from mycodo.expressions import Expression, ExpressionError
 from mycodo.hardware.gpio import InputPin, OutputPin, Pins, PwmPin
@@ -594,9 +594,7 @@ class DeviceContext:
             for channel in device.channels
         }
         self.measurements: Mapping[int, MeasurementInfo] = {
-            measurement.channel: measurement
-            for measurement in _stored_by(module, device)
-            if measurement.enabled and measurement.channel is not None
+            number: measurement for number, measurement in _stored_by(module, device).items() if measurement.enabled
         }
         logger = logging.getLogger(f"mycodo.device.{device.id}")
         logger.setLevel(logging.DEBUG if device.log_level == "debug" else logging.INFO)
@@ -982,20 +980,16 @@ def _as_given(value: Any) -> Any:
     return value.isoformat() if isinstance(value, date | clock_time) else value
 
 
-def _stored_by(module: LoadedModule, device: DeviceInfo) -> list[MeasurementInfo]:
-    """The measurements a module's values go to: the last one of a channel is the one it stores to. What an Output's
-    channel is set to isn't among them, unless the module declares it: Mycodo records that itself."""
+def _stored_by(module: LoadedModule, device: DeviceInfo) -> dict[int, MeasurementInfo]:
+    """The measurement a module's values of each channel go to, also one the user turned off. What an Output's channel
+    is set to isn't among them, unless the module declares it: Mycodo records that itself."""
     own = {(one["channel"], one["kind"]) for one in module.declaration.get("measurements", [])}
-    states = {
-        (channel.number, STATE_MEASUREMENTS[channel.type][0])
-        for channel in device.channels
-        if channel.type in STATE_MEASUREMENTS
-    }
-    there = [
-        one for one in device.measurements if (one.channel, one.kind) in own or (one.channel, one.kind) not in states
-    ]
+    # Of any type: a channel that was on or off can be one with a duty cycle by now
+    states = {kind for kind, _ in STATE_MEASUREMENTS.values()} if device.kind == DeviceKind.OUTPUT else set()
+    there = [one for one in device.measurements if (one.channel, one.kind) in own or one.kind not in states]
     # One the module had on that channel before, and doesn't any more, comes before what it has now
-    return sorted(there, key=lambda one: (one.channel, one.kind) in own)
+    there.sort(key=lambda one: (one.channel, one.kind) in own)
+    return {one.channel: one for one in there if one.channel is not None}
 
 
 def _channel_options(module: LoadedModule, channel: Any) -> Any:

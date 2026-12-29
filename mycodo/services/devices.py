@@ -523,6 +523,7 @@ class DeviceService:
                 channel.number = max(LISTED_FROM - 1, *(other.number for other in device.channels)) + 1
                 session.flush()
         channels = {channel.number: channel for channel in device.channels}
+        before = set(channels)
 
         def channel_of(number: int, name: str = "") -> Channel:
             if number not in channels:
@@ -584,6 +585,9 @@ class DeviceService:
                             device=device, kind=state[0], source_unit=state[1], position=len(device.measurements)
                         )
                     )
+                    if declared["channel"] in before:
+                        # It's of another type now: on or off before, and a duty cycle now
+                        added.append(state[0])
         if added:
             # The module's own come first, as it lists them, and then the others: those the user listed, an Output's
             # states, and what the module had once
@@ -608,7 +612,9 @@ class DeviceService:
                 .outerjoin(Channel, Channel.device_id == Device.id)
                 .outerjoin(Measurement, Measurement.channel_id == Channel.id)
             ):
-                has.setdefault(device_id, (kind, module_id, set()))[2].update((number, (number, *measured)))
+                has.setdefault(device_id, (kind, module_id, set()))[2].update(
+                    (number, (number, measured[0]), (number, *measured))
+                )
         found = {}
         for device_id, (kind, module_id, there) in has.items():
             module = self._registry.find(kind, module_id)
@@ -619,6 +625,12 @@ class DeviceService:
             # An Output's channel that's there can have gained one, and another kind or unit is worth a warning. One
             # that follows what's picked in the options is what that is
             wanted |= {(one["channel"], one["kind"], one["unit"]) for one in measures if not one.get("values_of")}
+            if kind == DeviceKind.OUTPUT:
+                wanted |= {
+                    (one["channel"], STATE_MEASUREMENTS[one["type"]][0])
+                    for one in module.declaration["channels"]
+                    if one["type"] in STATE_MEASUREMENTS
+                }
             if wanted <= there and not module.declaration.get("measurements_from"):
                 continue
             try:

@@ -124,6 +124,24 @@ def test_a_slow_fan_isnt_learned_as_right_at_a_power_it_hasnt_had(sensors):
     assert Fan(fan.folder, state=again.context.state).at(5300)[1] == ""
 
 
+def test_a_slow_fan_is_right_again_at_any_power_thats_known(sensors):
+    fan = Fan(pis_fan(sensors))
+    fan.at(1500, 51, times=5)
+    fan.at(3560, 125, times=5)
+    assert "too slow" in fan.at(2000, times=5)[1]
+    # Cleaned, and idling at 20 % since
+    assert fan.at(1500, 51, times=5)[1] == ""
+
+
+def test_what_was_said_of_a_slow_fan_doesnt_come_back_with_the_option(sensors):
+    fan = Fan(pis_fan(sensors))
+    fan.at(3560, 125, times=5)
+    assert "too slow" in fan.at(2000, times=5)[1]
+    off = Fan(fan.folder, state=fan.context.state, slow=0)
+    assert off.at(2000)[1] == ""
+    assert Fan(fan.folder, state=off.context.state).at(3560)[1] == ""
+
+
 def test_a_speed_that_belongs_to_another_power_isnt_learned(sensors):
     fan = Fan(pis_fan(sensors))
     # Every second reading comes right after it ran at a higher power

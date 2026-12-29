@@ -26,6 +26,7 @@ MODULE: InputModule = {
         "fan reaches at each power, once it has held it for a few minutes. Set this up while the fan is "
         "all right. A faster speed than the one learned takes its place, a slower one never does, so a fan that "
         "wears out over a year is still noticed.",
+        "After you clean a slow fan, the error goes once the fan has run for a few minutes at a power Mycodo knows. "
         "After you put in another fan, press “Learn again”.",
         "A computer with several fans gets one of these for each. Leave Fan empty and activate it: the error lists "
         "the fans and how fast each turns now. One that's at 0 is often a connector with nothing on it.",
@@ -165,6 +166,9 @@ class FanSpeed(Input):
         self.learned: dict[str, float] = dict(kept.get("speeds", {})) if kept.get("of") == self.learned_of else {}
         # What was said of a fan that's too slow holds over a restart, until it's seen to be right again
         self.slow = str(kept.get("slow", "")) if self.learned and self.options.slow else ""
+        if self.learned and kept.get("slow") and not self.slow:
+            # It isn't to be said any more. Nor when that's wanted again, much later
+            self._keep()
         self.recent: dict[str, deque[float]] = {}
         self.at: float | None = None
         self.since = 0.0
@@ -248,12 +252,12 @@ class FanSpeed(Input):
         learned = (known is None or usual > known * FASTER) and max(readings) <= min(readings) * ALIKE
         if learned:
             self.learned[step] = usual
-        if known is not None and power >= STARTS_FROM:
-            # Four of the five: one that was just told to run faster is slow for a moment. Under that power a little
-            # less of it is a lot less speed, and no fault
+        if known is not None:
+            # Four of the five: one that was just told to run faster is slow for a moment
             if sorted(readings)[-2] >= known * (self.options.slow or 0) / 100:
                 self.slow = ""
-            elif not slow:
+            elif not slow and power >= STARTS_FROM:
+                # Under that power a little less of it is a lot less speed, and no fault
                 self.slow = f"The fan is too slow: {usual:.0f} rpm, and it should be about {known:.0f}"
                 # What was read at other powers may be of a fan that was slow already
                 self.recent = {step: readings}

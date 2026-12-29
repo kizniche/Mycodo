@@ -1283,6 +1283,20 @@ def test_an_output_gains_a_measurement_on_a_channel_it_has(database, write_modul
     assert newer.add_what_is_new() == {}
 
 
+def test_an_outputs_channel_thats_of_another_type_now_has_its_state_recorded(database, write_module, tmp_path):
+    def version(type):
+        registry = Registry()
+        text = RELAYS.replace("HOW_MANY", "1").replace('"on_off"', f'"{type}"')
+        registry.add_file(write_module(text, "grows.py"))
+        return DeviceService(database, registry, sys=tmp_path / "sys")
+
+    device = version("on_off").add("output", "grows")
+    newer = version("pwm")
+    assert newer.add_what_is_new() == {device.id: ["duty_cycle"]}
+    assert [one.kind for one in newer.get(device.id).measurements] == ["boolean", "duty_cycle"]
+    assert newer.add_what_is_new() == {}
+
+
 def test_what_a_device_gains_is_listed_where_its_module_has_it(database, write_module, tmp_path, caplog):
     def version(*measurements):
         registry = Registry()

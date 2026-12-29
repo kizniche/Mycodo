@@ -1,6 +1,7 @@
 """What a running module gets from the daemon, and how one Input is run."""
 
 import asyncio
+import dataclasses
 import threading
 import time
 import uuid
@@ -12,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import select
 
-from mycodo.daemon.context import DeviceContext, SavedState
+from mycodo.daemon.context import DeviceContext, SavedState, _stored_by
 from mycodo.daemon.runner import ERROR, RUNNING, STOPPED, InputRunner, spread
 from mycodo.db import Device, Measurement
 from mycodo.measurements import MeasurementWriter, Point
@@ -114,6 +115,11 @@ async def test_what_an_output_measures_isnt_taken_for_what_its_set_to(
         registry.units,
         asyncio.get_running_loop(),
     )
+    # One it had on that channel once doesn't get what's of another kind now, also when that isn't recorded
+    was = dataclasses.replace(added.measurements[0], id="was", kind="energy")
+    now_off = dataclasses.replace(added.measurements[0], enabled=False)
+    device = dataclasses.replace(added, measurements=[now_off, was])
+    assert _stored_by(registry.get("output", "metered"), device) == {0: now_off}
     # The module has a measurement of its own on channel 0 only: on 1 there's nothing for it to store to
     context.store({0: 60.0, 1: 5.0})
     await writer.flush()
