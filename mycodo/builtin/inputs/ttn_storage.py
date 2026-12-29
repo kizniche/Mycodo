@@ -258,8 +258,8 @@ class TtnStorage(Input):
     async def _ask(self, again: bool = False) -> int:
         """Record what came since the last message, and say how things are. Returns how many new messages came.
 
-        Only the newest one is a new value for Actions and Functions. Those before it are late, and so is what's
-        read once more.
+        Only the newest one with a value that's listed is new for Actions and Functions. The others are late, and
+        so is what's read once more.
         """
         async with self.asking:
             last = self.at.get("received_at")
@@ -267,8 +267,10 @@ class TtnStorage(Input):
             if last is not None and not again:
                 after = _before(last, OVERLAP if self.known else OVERLAP_AT_START)
             begins, count, names = after, 0, set[str]()
-            # The newest new message, until it's known whether there's one after it
-            newest: Message | None = None
+            # The newest new message and its values, until it's known whether there's one after it
+            newest: tuple[Message, dict[int, float]] | None = None
+            # Whether the server has more than it sent so far
+            more = False
             try:
                 while not self.stopping:
                     page = await self._page(after)
@@ -286,13 +288,19 @@ class TtnStorage(Input):
                     for one in wanted:
                         names.update(one.payload)
                         self.known.add(one.received)
+                        listed = self._listed(one)
                         if last is not None and _order(one.received) <= _order(last):
-                            self._record(one, late=True)
+                            self._record(one, listed, late=True)
                             continue
                         count += 1
+                        if newest is not None and newest[1] and not listed:
+                            # Such as a message of its state after one of what it measured
+                            self._record(one, listed, late=True)
+                            continue
                         if newest is not None:
-                            self._record(newest, late=True)
-                        newest = one
+                            self._record(*newest, late=True)
+                        newest = one, listed
+                    more = len(page.messages) >= PAGE or bool(page.broke_off)
                     if wanted:
                         after = wanted[-1].received
                         if _order(after) > _order(self.at.get("received_at") or ""):
@@ -304,7 +312,8 @@ class TtnStorage(Input):
                         break
             finally:
                 if newest is not None:
-                    self._record(newest)
+                    # When it ended in the middle, the next time brings a newer one
+                    self._record(*newest, late=more)
                     self._keep()
             self.problem(self._wrong(names, bool(self.at.get("received_at")) and after != begins))
             return count
@@ -317,8 +326,10 @@ class TtnStorage(Input):
         since = _order(_before(self.at["received_at"], OVERLAP))
         self.known = {one for one in self.known if _order(one) >= since}
 
-    def _record(self, message: Message, late: bool = False) -> None:
-        values, payload = dict(message.signal), message.payload
+    def _listed(self, message: Message) -> dict[int, float]:
+        """The values that are listed and in this message, by channel."""
+        values: dict[int, float] = {}
+        payload = message.payload
         for path, channel in self.readers:
             try:
                 # A name can have a dot in it
@@ -333,7 +344,11 @@ class TtnStorage(Input):
                 continue
             if path not in self.at.setdefault("found", []):
                 self.at["found"] = [*self.at["found"], path]
-        if values:
+        return values
+
+    def _record(self, message: Message, listed: dict[int, float], late: bool) -> None:
+        # The signal after them: an Action is told the first one as the value
+        if values := listed | message.signal:
             self.store(values, _time(message.received), late=late)
 
     def _wrong(self, names: set[str], read: bool) -> str:

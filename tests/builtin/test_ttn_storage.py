@@ -131,7 +131,7 @@ async def test_of_several_messages_only_the_newest_is_a_new_value(storage, monke
     await module.ask_now()
     assert [values[2] for values, _ in context.stored] == [0, 1, 2, 3, 4]
     assert [values[2] for values, _ in context.stored_late] == [0, 1, 2, 3]
-    # A network that goes away in the middle: the newest there was is the new one
+    # A network that goes away in the middle, with more to come: the newest there was so far isn't a new one
     storage.messages += [(f"2026-12-28T1{place}:00:00Z", {"t": place}) for place in range(5, 9)]
     context.stored.clear(), context.stored_late.clear()
     page, asked = module._page, []
@@ -145,10 +145,33 @@ async def test_of_several_messages_only_the_newest_is_a_new_value(storage, monke
     monkeypatch.setattr(module, "_page", breaks)
     with pytest.raises(ModuleError, match="away"):
         await module.ask_now()
-    assert [values[2] for values, _ in context.stored] == [5] and context.stored_late == []
+    assert [values[2] for values, _ in context.stored] == [values[2] for values, _ in context.stored_late] == [5]
     await module.ask_now()
     assert [values[2] for values, _ in context.stored] == [5, 6, 7, 8]
-    assert [values[2] for values, _ in context.stored_late] == [6, 7]
+    assert [values[2] for values, _ in context.stored_late] == [5, 6, 7]
+    # After an answer that wasn't full there was no more: it's new
+    monkeypatch.setattr(ttn_storage, "PAGE", 10)
+    storage.messages.append(("2026-12-28T19:00:00Z", {"t": 9}))
+    asked.clear()
+    with pytest.raises(ModuleError, match="away"):
+        await module.ask_now()
+    assert context.stored[-1][0] == {2: 9.0} and context.stored_late[-1][0] == {2: 7.0}
+
+
+async def test_a_message_without_the_listed_values_isnt_the_new_one(storage):
+    storage.heard = [{"rssi": -97, "snr": 8}]
+    storage.messages = [("2026-12-28T10:00:00Z", {"t": 1}), ("2026-12-28T10:01:00Z", {"version": 2})]
+    module, context = node("t", signal=True)
+    await module.setup()
+    assert await module.ask_now() == "2 messages"
+    assert [values for values, _ in context.stored_late] == [{0: -97.0, 1: 8.0}]
+    new = next(values for values, time in context.stored if time.minute == 0)
+    # What an Action gets as {value} is the first one: not the signal
+    assert new == {2: 1.0, 0: -97.0, 1: 8.0} and next(iter(new)) == 2
+    # Alone, it's the new one: the signal is
+    storage.messages.append(("2026-12-28T10:30:00Z", {"version": 2}))
+    await module.ask_now()
+    assert len(context.stored) == 3 and len(context.stored_late) == 1
 
 
 async def test_all_is_read_once_more_by_the_loop(storage):
@@ -193,7 +216,7 @@ async def test_a_message_that_cant_be_read_holds_up_no_other(storage, caplog):
     storage.answer = httpx.Response(200, content="\n".join(lines).encode())
     with pytest.raises(ModuleError, match="broke off: stream reset"):
         await module.ask_now()
-    assert context.stored[-1][0] == {2: 3.0} and context.state["at"]["received_at"] == "2026-12-28T12:00:00Z"
+    assert context.stored_late[-1][0] == {2: 3.0} and context.state["at"]["received_at"] == "2026-12-28T12:00:00Z"
 
 
 async def test_a_value_that_isnt_a_number_is_said_to_be_there(storage):
