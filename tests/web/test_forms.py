@@ -131,6 +131,43 @@ def test_an_option_that_wasnt_on_the_form_keeps_its_value():
     assert forms.read(OPTIONS, typed, current, may_edit_code=True)["formula"] == "import os"
 
 
+def test_what_comes_up_in_an_item_begins_at_its_default():
+    inner = [
+        {"id": "at", "type": "select", "choices": ["time", "sunset"], "default": "time"},
+        {"id": "place", "type": "number", "show_if": {"option": "at", "equals": "sunset"}},
+        {"id": "minutes", "type": "integer", "default": 0, "show_if": {"option": "at", "equals": "sunset"}},
+        {
+            "id": "zenith",
+            "type": "select",
+            "choices": ["normal", "own"],
+            "default": "normal",
+            "show_if": {"option": "at", "equals": "sunset"},
+        },
+        {"id": "angle", "type": "number", "default": 94, "show_if": {"option": "zenith", "equals": "own"}},
+    ]
+    options = [{"id": "times", "type": "group_list", "options": inner}]
+
+    def drawn(values):
+        """What each item's fields are filled in with, the empty one at the end last."""
+        (found,) = forms.fields(options, values)
+        return [{one.id.rsplit(".", 1)[1]: one.value for one in item.fields} for item in found.items]
+
+    def chosen(**typed):
+        """What the form says with these in the empty item."""
+        sent = [("shown.times", "1"), ("option.times.0.id", "")]
+        for name, value in typed.items():
+            sent += [(f"shown.times.0.{name}", "1"), (f"option.times.0.{name}", value)]
+        return forms.read(options, FormData(sent), {})
+
+    empty = {"at": None}
+    assert drawn({}) == [empty]
+    # A sunset is chosen in the empty one: what comes up with it is filled in
+    assert drawn(chosen(at="sunset")) == [{"at": "sunset", "place": None, "minutes": 0, "zenith": "normal"}, empty]
+    # So is what comes up with that one, and what was emptied stays empty
+    own = {"at": "sunset", "place": 51.5, "minutes": None, "zenith": "own", "angle": 94}
+    assert drawn(chosen(at="sunset", place="51.5", minutes="", zenith="own")) == [own, empty]
+
+
 def test_the_fields_of_a_form(tmp_path):
     values = {"mode": "fast", "samples": 4, "days": ["tue"], "i2c": {"bus": 1, "address": "0x49"}, "key": None}
     errors = {"count": "Input should be greater than or equal to 1", "i2c.address": "String should match pattern"}

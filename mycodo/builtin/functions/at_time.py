@@ -131,8 +131,9 @@ MODULE: FunctionModule = {
                     "default": NORMAL,
                     "required": True,
                     "show_if": BY_THE_SUN,
-                    "help": "How far from straight above the sun is at the moment that counts. At civil dusk it's "
-                    "still light enough outside to see what you do, and at astronomical dusk the sky is dark.",
+                    "help": "How low the sun is when it counts as risen or set: its angle from straight up, so 90 is "
+                    "the horizon. A larger one is later in the evening and earlier in the morning. 90.8° is the "
+                    "sunrise and sunset you know, and at 108° the sky is dark.",
                 },
                 {
                     "id": "zenith_angle",
@@ -144,7 +145,7 @@ MODULE: FunctionModule = {
                     "unit": "°",
                     "required": True,
                     "show_if": {"option": "zenith", "equals": OWN},
-                    "help": "90 is level with the horizon. Less is before the sun has set, more is after it.",
+                    "help": "84 is while the sun is still up, a little above the horizon. 94 is once it's below it.",
                 },
             ],
         },

@@ -30,7 +30,7 @@ Three more settings change the moment:
 
 - **Time offset**: minutes after it, or with a minus before it. -30 is half an hour before sunset.
 - **Date offset**: the sun of another day of the year. With 30, today's sunset comes at the time it has 30 days from now. With 182, a light in June follows the days of December.
-- **Zenith**: how far from straight above the sun is at the moment that counts.
+- **Zenith**: how low the sun is when it counts as risen or set. It's the angle between straight up and the sun: 0° is overhead and 90° is the horizon. A larger one is later in the evening and earlier in the morning. Leave it at 90.8° for the sunrise and sunset you know.
 
 | Zenith | In the morning and in the evening | What it's like |
 |---|---|---|
@@ -39,7 +39,7 @@ Three more settings change the moment:
 | 102° | nautical dawn and dusk | the horizon at sea can just be seen |
 | 108° | astronomical dawn and dusk | the sky is dark |
 
-Between sunset and dusk lie some twenty minutes at the equator, and in summer far from it more than an hour. So for a light that's to go on when it gets dark, civil dusk follows the seasons better than a number of minutes after sunset. With **Another** you enter an angle of your own: 84° is when the sun is still 6° above the horizon.
+A time offset is always the same number of minutes, and a zenith is always the same height of the sun, so about the same daylight. The two differ most far from the equator: between sunset and civil dusk lie some twenty minutes at the equator, and in summer in Oslo more than an hour and a half. So for a light outside that's to go on once it's dark, civil or nautical dusk follows the seasons better than a number of minutes after sunset. A light that's to be on before it gets dark needs a moment before sunset: a time offset of -30, or more where it's dark inside earlier. With **Another** you enter an angle of your own: 84° is when the sun is still 6° above the horizon.
 
 A place in another time zone has its sunset while it's another time where you are. The Actions run at that very moment: at the sunset of Tokyo it's morning in London.
 

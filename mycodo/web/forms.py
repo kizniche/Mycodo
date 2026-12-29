@@ -260,10 +260,13 @@ def fields(
         elif kind == "group_list":
             items = [item for item in value or [] if isinstance(item, Mapping)]
             before = {item.get(ITEM_ID): item for item in saved.get(option["id"]) or [] if isinstance(item, Mapping)}
+            # One that has only come up now, since another was chosen, begins at its default. One that was emptied
+            # stays empty, and so does all of the item at the end that nothing was typed in yet.
+            start = {inner["id"]: inner["default"] for inner in option.get("options", []) if "default" in inner}
             for index, item in enumerate([*items, {}]):
                 inner = fields(
                     option.get("options", []),
-                    item,
+                    start | dict(item) if item else item,
                     errors,
                     may_edit_code=may_edit_code,
                     sys=sys,
