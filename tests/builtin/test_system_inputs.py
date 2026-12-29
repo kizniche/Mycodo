@@ -1,11 +1,19 @@
 """The Inputs that measure the computer Mycodo runs on, against files as Linux writes them."""
 
+import asyncio
 import shutil
 from types import SimpleNamespace
 
 import pytest
 
-from mycodo.builtin.inputs import system_disk, system_memory, system_temperature, system_uptime
+from mycodo.builtin.inputs import (
+    raspberry_pi_power,
+    system_cpu_load,
+    system_disk,
+    system_memory,
+    system_temperature,
+    system_uptime,
+)
 from mycodo.module import ModuleError, SetupError
 from mycodo.module.testing import FakeContext, create
 
@@ -106,3 +114,66 @@ def test_uptime(tmp_path, monkeypatch):
     (tmp_path / "uptime").write_text("")
     with pytest.raises(ModuleError, match="how long"):
         module.measure()
+
+
+def test_how_much_of_the_processors_time_is_used(tmp_path, monkeypatch):
+    stat = tmp_path / "stat"
+    monkeypatch.setattr(system_cpu_load, "STAT", stat)
+    monkeypatch.setattr(system_cpu_load.os, "getloadavg", lambda: (0.5, 0.25, 0.1), raising=False)
+    module = create(system_cpu_load.SystemCpuLoad, {}, FakeContext())
+    module.setup()
+    stat.write_text("cpu  100 0 100 700 100 0 0 0 50 0\ncpu0 1 2 3\n")
+    assert module.measure() == {0: 0.5, 1: 0.25, 2: 0.1}
+    # Asked again at once: no time has passed
+    assert 3 not in module.measure()
+    # 200 of 800 hundredths of a second were used. Waiting for a disk isn't use
+    stat.write_text("cpu  250 0 140 1200 200 10 0 0 90 0\n")
+    assert module.measure()[3] == pytest.approx(25.0)
+    # The time spent waiting for a disk went back
+    stat.write_text("cpu  260 0 140 1200 100 10 0 100 90 0\n")
+    assert module.measure()[3] == 100.0
+    stat.write_text("intr 1 2 3\n")
+    with pytest.raises(ModuleError, match="how busy"):
+        module.measure()
+
+
+@pytest.fixture
+def anyio_backend():
+    return "asyncio"
+
+
+@pytest.mark.anyio
+async def test_a_raspberry_pis_voltage_is_recorded_when_it_changes(tmp_path, monkeypatch, caplog):
+    monkeypatch.setattr(raspberry_pi_power, "SENSORS", tmp_path)
+    monkeypatch.setattr(raspberry_pi_power, "LOOK_EVERY", 0.01)
+    for place, name in enumerate(("cpu_thermal", "rpi_volt")):
+        (tmp_path / f"hwmon{place}").mkdir()
+        (tmp_path / f"hwmon{place}" / "name").write_text(f"{name}\n")
+    alarm = tmp_path / "hwmon1" / "in0_lcrit_alarm"
+    alarm.write_text("0\n")
+    context = FakeContext()
+    module = create(raspberry_pi_power.RaspberryPiPower, {}, context)
+    module.setup()
+    task = asyncio.create_task(module.listen())
+
+    async def recorded(*values):
+        async with asyncio.timeout(5):
+            while [stored[0] for stored, _ in context.stored] != list(values):
+                await asyncio.sleep(0.01)
+
+    await recorded(0.0)
+    await asyncio.sleep(0.05)
+    alarm.write_text("1\n")
+    await recorded(0.0, 1.0)
+    alarm.write_text("0\n")
+    await recorded(0.0, 1.0, 0.0)
+    alarm.unlink()
+    with pytest.raises(ModuleError, match="didn't say"):
+        await asyncio.wait_for(task, 5)
+
+
+def test_another_computer_doesnt_say_whether_its_voltage_is_right(tmp_path, monkeypatch):
+    monkeypatch.setattr(raspberry_pi_power, "SENSORS", tmp_path)
+    (tmp_path / "hwmon0").mkdir()
+    with pytest.raises(SetupError, match="Only a Raspberry Pi"):
+        create(raspberry_pi_power.RaspberryPiPower, {}, FakeContext()).setup()

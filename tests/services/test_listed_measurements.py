@@ -131,3 +131,24 @@ def test_an_item_that_something_uses_isnt_taken_out_unseen(database, write_modul
     assert [one.id for one in kept.measurements] == [items[0]["id"]]
     devices.delete(regulator.id)
     assert devices.update(broker.id, options=listed()).measurements == ()
+
+
+def test_measurements_the_module_declares_itself_stay_beside_the_listed_ones(devices):
+    added = devices.add("input", "ttn_storage")
+    signal = [(one.id, one.channel, one.kind) for one in added.measurements]
+    assert [one[1:] for one in signal] == [(0, "signal_strength"), (1, "signal_to_noise")]
+    listed = [
+        {"path": "TempC_SHT", "kind": "temperature", "unit": "celsius", "name": "Air"},
+        {"path": "Hum_SHT", "kind": "humidity", "unit": "percent"},
+    ]
+    saved = devices.update(added.id, options={"values": listed})
+    assert [(one.channel, one.kind) for one in saved.measurements] == [
+        (0, "signal_strength"),
+        (1, "signal_to_noise"),
+        (2, "temperature"),
+        (3, "humidity"),
+    ]
+    # One of the listed ones goes, and only that
+    without = devices.update(added.id, options={"values": saved.options["values"][1:]})
+    assert [(one.channel, one.kind) for one in without.measurements][2:] == [(3, "humidity")]
+    assert [(one.id, one.channel, one.kind) for one in without.measurements][:2] == signal

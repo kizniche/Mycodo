@@ -30,6 +30,8 @@ class Storage:
         self.messages, self.asked, self.answer = [], [], None
         # Whether a message at the time that's asked from is sent again
         self.with_the_last = False
+        # How the gateways heard each message
+        self.heard = None
 
         def client(key):
             headers = {"Authorization": f"Bearer {key}"}
@@ -51,6 +53,8 @@ class Storage:
         lines = []
         for time, payload in kept[:limit]:
             uplink = {} if payload is None else {"decoded_payload": payload}
+            if self.heard is not None and "rx_metadata" in request.url.params["field_mask"]:
+                uplink["rx_metadata"] = self.heard
             lines.append(json.dumps({"result": {"received_at": time, "uplink_message": uplink}}))
         return httpx.Response(200, text="\n".join(lines) + ("\n" if lines else ""))
 
@@ -60,9 +64,13 @@ def storage(monkeypatch):
     return Storage(monkeypatch)
 
 
-def node(*paths, state=None, **options):
+def node(*paths, state=None, signal=False, **options):
+    """The Input with these values listed, on the channels after the two of the signal."""
     items = [{"id": str(uuid.uuid4()), "path": path, "kind": "temperature", "unit": "celsius"} for path in paths]
-    context = FakeContext(measurements={place: SimpleNamespace(id=item["id"]) for place, item in enumerate(items)})
+    channels = {place: SimpleNamespace(id=item["id"]) for place, item in enumerate(items, 2)}
+    if signal:
+        channels |= {0: SimpleNamespace(id="signal"), 1: SimpleNamespace(id="noise")}
+    context = FakeContext(measurements=channels)
     context.state.update(state or {})
     given = {"network": "nam1", "application": "my-app", "device": "node-1", "key": KEY, "values": items}
     return create(ttn_storage.TtnStorage, given | options, context), context
@@ -77,8 +85,8 @@ async def test_each_message_is_recorded_at_its_time_and_asked_for_once(storage):
     await module.setup()
     assert await module.ask_now() == "2 messages"
     assert context.stored == [
-        ({0: 21.5, 1: 55.1}, datetime(2026, 12, 28, 10, 0, 0, 123456, UTC)),
-        ({0: 22.0}, datetime(2026, 12, 28, 10, 20, tzinfo=UTC)),
+        ({2: 21.5, 3: 55.1}, datetime(2026, 12, 28, 10, 0, 0, 123456, UTC)),
+        ({2: 22.0}, datetime(2026, 12, 28, 10, 20, tzinfo=UTC)),
     ]
     assert context.problems[-1] == ""
     first = storage.asked[0]
@@ -94,7 +102,7 @@ async def test_each_message_is_recorded_at_its_time_and_asked_for_once(storage):
     assert await again.ask_now() == "No new message" and context.stored == []
     assert storage.asked[-1].url.params["after"] == "2026-12-28T10:20:00Z"
     storage.messages.append(("2026-12-28T10:20:00.000000001Z", {"TempC_SHT": 23}))
-    assert await again.ask_now() == "1 message" and context.stored[0][0] == {0: 23.0}
+    assert await again.ask_now() == "1 message" and context.stored[0][0] == {2: 23.0}
     # What's still kept, once more: and the place it's at stays
     assert await again.read_again() == "3 messages" and len(context.stored) == 4
     assert context.state["at"]["received_at"] == "2026-12-28T10:20:00.000000001Z"
@@ -111,7 +119,7 @@ async def test_more_messages_than_one_answer_has(storage, monkeypatch):
     module, context = node("t")
     await module.setup()
     assert await module.ask_now() == "35 messages"
-    assert [values[0] for values, _ in context.stored] == list(range(35))
+    assert [values[2] for values, _ in context.stored] == list(range(35))
 
 
 async def test_another_device_begins_from_the_beginning(storage):
@@ -130,7 +138,26 @@ async def test_a_value_inside_another_and_one_with_a_dot_in_its_name(storage):
     module, context = node("air.temperature", "soil.t", "door")
     await module.setup()
     await module.ask_now()
-    assert context.stored[0][0] == {0: 20.5, 1: 9.0, 2: 1.0}
+    assert context.stored[0][0] == {2: 20.5, 3: 9.0, 4: 1.0}
+
+
+async def test_the_signal_at_the_gateway_that_heard_it_best(storage):
+    storage.messages = [("2026-12-28T10:00:00Z", {"t": 1})]
+    storage.heard = [{"rssi": -80, "snr": -3.5}, {"rssi": -97.0, "snr": 8.25}, {"snr": 12}, {}, None]
+    module, context = node("t", signal=True)
+    await module.setup()
+    await module.ask_now()
+    assert context.stored[0][0] == {0: -97.0, 1: 8.25, 2: 1.0}
+    asked = storage.asked[0].url.params["field_mask"]
+    assert asked == "up.uplink_message.decoded_payload,up.uplink_message.rx_metadata"
+    # A ratio of 0 is left out by the server
+    storage.heard = [{"rssi": -110}, {"rssi": -90, "snr": -7}]
+    await module.read_again()
+    assert context.stored[1][0] == {0: -110.0, 1: 0.0, 2: 1.0}
+    # Nobody says how it was heard
+    for storage.heard in ([], "none", [{"rssi": "strong"}]):
+        await module.read_again()
+        assert context.stored[-1][0] == {2: 1.0}
 
 
 async def test_a_name_no_message_has_is_said_with_those_there_are(storage):
@@ -138,7 +165,7 @@ async def test_a_name_no_message_has_is_said_with_those_there_are(storage):
     module, context = node("TempC_SHT", "Temp")
     await module.setup()
     await module.ask_now()
-    assert context.stored[0][0] == {0: 21.5}
+    assert context.stored[0][0] == {2: 21.5}
     assert context.problems[-1] == "No value called Temp in its messages. There are: BatV, TempC_SHT"
     # Still so when nothing new has come
     await module.ask_now()

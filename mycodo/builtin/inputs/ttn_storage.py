@@ -21,6 +21,8 @@ NETWORKS = {
     "au1": "au1.cloud.thethings.network",
 }
 
+SIGNAL, NOISE = 0, 1
+
 MODULE: InputModule = {
     "kind": "input",
     "id": "ttn_storage",
@@ -40,7 +42,21 @@ MODULE: InputModule = {
     "interfaces": ["network"],
     "dependencies": [{"pip": "httpx", "version": ">=0.28", "imports": "httpx"}],
     "listens": True,
-    "measurements": [],
+    "measurements": [
+        {
+            "channel": SIGNAL,
+            "kind": "signal_strength",
+            "unit": "decibel_milliwatt",
+            "help": "RSSI, at the gateway that heard the device best. Around -70 is strong, -120 is about to be lost.",
+        },
+        {
+            "channel": NOISE,
+            "kind": "signal_to_noise",
+            "unit": "decibel",
+            "help": "SNR, at the same gateway. Above 0 is good. LoRa is still heard far below it, down to about -20 "
+            "at its slowest.",
+        },
+    ],
     "measurements_from": "values",
     "options": [
         {
@@ -88,7 +104,7 @@ MODULE: InputModule = {
             "type": "group_list",
             "label": "Values",
             "min_items": 1,
-            "help": "Each one is a measurement. on, off, true and false count as 1 and 0.",
+            "help": "Each one is a measurement, besides those of the signal. on, off, true and false count as 1 and 0.",
             "options": [
                 {
                     "id": "path",
@@ -170,6 +186,7 @@ class TtnStorage(Input):
         )
         channels = {measurement.id: channel for channel, measurement in self.measurements.items()}
         self.readers = [(item.path.strip(), channels[item.id]) for item in options.values if item.id in channels]
+        self.signal = bool({SIGNAL, NOISE} & self.measurements.keys())
         # The time of the last message it has, as the server wrote it, and the values that were found since it's
         # this device's. Another device begins from the beginning.
         of = f"{host}/{self.application}/{self.device}"
@@ -218,9 +235,9 @@ class TtnStorage(Input):
                 new = [one for one in page if after is None or _order(one[0]) > _order(after)]
                 if not new:
                     break
-                for received, payload in new:
+                for received, payload, signal in new:
                     names.update(payload)
-                    self._record(received, payload)
+                    self._record(received, payload, signal)
                 count += len(new)
                 after = new[-1][0]
                 if _order(after) > _order(self.at.get("received_at") or after) or "received_at" not in self.at:
@@ -232,8 +249,8 @@ class TtnStorage(Input):
             self.problem(self._wrong(count, names))
             return count
 
-    def _record(self, received: str, payload: dict[str, Any]) -> None:
-        values = {}
+    def _record(self, received: str, payload: dict[str, Any], signal: dict[int, float]) -> None:
+        values = dict(signal)
         for path, channel in self.readers:
             try:
                 # A name can have a dot in it
@@ -270,14 +287,15 @@ class TtnStorage(Input):
             return f"No message from {self.device} for {_long(quiet)}"
         return ""
 
-    async def _page(self, after: str | None) -> list[tuple[str, dict[str, Any]]]:
-        """The oldest messages that came after this time, each with its time and its named values."""
+    async def _page(self, after: str | None) -> list[tuple[str, dict[str, Any], dict[int, float]]]:
+        """The oldest messages that came after this time, each with its time, its named values and its signal."""
         import httpx
 
         asked = {
             "order": "received_at",
             "limit": str(PAGE),
-            "field_mask": "up.uplink_message.decoded_payload",
+            "field_mask": "up.uplink_message.decoded_payload"
+            + (",up.uplink_message.rx_metadata" if self.signal else ""),
         }
         if after is not None:
             asked["after"] = after
@@ -303,8 +321,15 @@ class TtnStorage(Input):
             if not isinstance(result, dict) or not _TIME.fullmatch(str(result.get("received_at"))):
                 raise ModuleError(f"{self.host} answered something that isn't a message: {line[:80]!r}")
             uplink = result.get("uplink_message")
-            payload = uplink.get("decoded_payload") if isinstance(uplink, dict) else None
-            messages.append((str(result["received_at"]), payload if isinstance(payload, dict) else {}))
+            uplink = uplink if isinstance(uplink, dict) else {}
+            payload = uplink.get("decoded_payload")
+            messages.append(
+                (
+                    str(result["received_at"]),
+                    payload if isinstance(payload, dict) else {},
+                    _signal(uplink.get("rx_metadata")) if self.signal else {},
+                )
+            )
         return sorted(messages, key=lambda one: _order(one[0]))
 
     def _refused(self, status: int, body: str) -> str:
@@ -319,6 +344,22 @@ class TtnStorage(Input):
             429: "it was asked too often",
         }.get(status, f"it answered {status}")
         return f"{self.host}: {why}" + (f" ({said})" if said else "")
+
+
+def _signal(gateways: Any) -> dict[int, float]:
+    """The signal at the gateway that heard a message best. Nothing when none says how it heard it."""
+    heard = []
+    for gateway in gateways if isinstance(gateways, list) else []:
+        strength = gateway.get("rssi") if isinstance(gateway, dict) else None
+        # The server leaves out what's 0: no message comes in at 0 dBm, so a strength that isn't there isn't
+        # known. A ratio that isn't there is 0.
+        ratio = gateway.get("snr", 0.0) if isinstance(gateway, dict) else None
+        if isinstance(strength, int | float) and isinstance(ratio, int | float):
+            heard.append((float(ratio), float(strength)))
+    if not heard:
+        return {}
+    ratio, strength = max(heard)
+    return {SIGNAL: strength, NOISE: ratio}
 
 
 def _message(error: Any) -> str:

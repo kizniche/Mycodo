@@ -1660,7 +1660,8 @@ class DeviceService:
     ) -> None:
         """A module whose measurements the user lists: a measurement for each item of the list, with the
         item's ID and kind, unit and name. One whose item is gone goes with it, and its channel (its
-        values stay in the store); a new one gets a channel of its own, after the device's others.
+        values stay in the store); a new one gets a channel of its own, after the device's others. Those the
+        module declares itself stay as they are.
         """
         listed = module.declaration.get("measurements_from")
         if not listed:
@@ -1682,7 +1683,13 @@ class DeviceService:
         if errors:
             raise InvalidOptions(errors)
         wanted = {str(item[option_tools.ITEM_ID]): (index, item) for index, item in enumerate(items)}
-        gone = [measurement for measurement in device.measurements if measurement.id not in wanted]
+        always = {declared["channel"] for declared in module.declaration["measurements"]}
+        gone = [
+            measurement
+            for measurement in device.measurements
+            if measurement.id not in wanted
+            and (measurement.channel is None or measurement.channel.number not in always)
+        ]
         # Its own options are written anew after this, and its Actions stay as they are: they count here
         uses = self._uses(session, device, [measurement.id for measurement in gone]) if gone else []
         if uses:
@@ -1698,8 +1705,10 @@ class DeviceService:
         session.refresh(device)
         existing = {measurement.id: measurement for measurement in device.measurements}
         defaults = option_tools.to_stored(option_tools.validate(module.channel_options_model, {}))
-        taken = {channel.number for channel in device.channels}
+        taken = {channel.number for channel in device.channels} | always
         for measurement_id, (index, item) in wanted.items():
+            # After those the module declares itself
+            index += len(always)
             kind, unit, name = str(item["kind"]), str(item["unit"]), str(item.get("name") or "")
             found = existing.get(measurement_id)
             if found is None:

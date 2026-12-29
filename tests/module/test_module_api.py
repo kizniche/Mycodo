@@ -1,11 +1,9 @@
 """What a module file uses: the base classes, the test helpers and the shared calculations."""
 
-import os
 from datetime import UTC, datetime
 
 import pytest
 
-from mycodo.builtin.inputs import system_cpu_load
 from mycodo.module import Answer, Change, Function, Is, MethodAnswer, ModuleError, calc, tracking
 from mycodo.module.loading import ModuleLoadError
 from mycodo.module.testing import FakeContext, create
@@ -16,12 +14,6 @@ from ..conftest import NOTIFY, REGULATOR, SENSOR
 
 MEASUREMENT = "0b0e7a52-5f3b-4d5a-9d0e-3f5f3d1c2a10"
 CHANNEL = "7c9f2f64-1f0a-4a0b-8c0d-2e4f6a8b0c1d"
-
-
-def test_the_built_in_cpu_load_input(monkeypatch):
-    monkeypatch.setattr(os, "getloadavg", lambda: (0.5, 0.25, 0.1), raising=False)
-    module = create(system_cpu_load.SystemCpuLoad)
-    assert module.measure() == {0: 0.5, 1: 0.25, 2: 0.1}
 
 
 def loaded(write_module, text):
