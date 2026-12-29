@@ -743,7 +743,8 @@ async def test_an_output_started_again_while_the_daemon_runs_carries_on_as_it_wa
     await running(daemon, tank)
     inlet, drain, dimmer = tank.channels
     await daemon.switch(inlet.id, "on", by="the user kyle")
-    await daemon.switch(drain.id, "on", duration=0.6, by="the user kyle")
+    # Long enough that it's still on when the Output is started again, also on a slow system
+    await daemon.switch(drain.id, "on", duration=3, by="the user kyle")
     await daemon.hold(dimmer.id, "on", by="the user kyle")
     before = {number: state_of(daemon, tank, number) for number in (0, 1, 2)}
     since, until = before[0].since, (before[0].until, before[1].until)
