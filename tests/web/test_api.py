@@ -38,9 +38,6 @@ class Api:
     def post(self, path, json=None, **more):
         return self.ask("POST", path, json=json, **more)
 
-    def put(self, path, json=None, **more):
-        return self.ask("PUT", path, json=json, **more)
-
     def patch(self, path, json=None, **more):
         return self.ask("PATCH", path, json=json, **more)
 
@@ -756,29 +753,6 @@ def test_commands_and_the_clock_through_the_api(api, daemon):
     assert daemon.asked_for[-1] == ("clock", by)
     daemon.up = False
     assert api.post("/clock/right").status_code == 503
-
-
-def test_the_location_through_the_api(api, daemon, database):
-    assert api.get("/location").json() == {"latitude": None, "longitude": None}
-    greenwich = {"latitude": 51.4779, "longitude": -0.0015}
-    assert api.put("/location", json=greenwich).json() == greenwich
-    assert api.get("/location").json() == greenwich and daemon.asked_for == [("location",)]
-    for wrong, said in (
-        ({"latitude": 91, "longitude": 0}, "between -90 and 90"),
-        ({"latitude": 51, "longitude": 181}, "between -180 and 180"),
-        ({"latitude": 51, "longitude": None}, "takes both"),
-    ):
-        refused = api.put("/location", json=wrong)
-        assert refused.status_code == 400 and said in refused.json()["error"]
-    assert api.put("/location", json={"latitude": 51}).status_code == 400
-    assert api.get("/location").json() == greenwich
-    # Who sees the devices doesn't see where they are
-    sees = key_with(api, database, "Sees", "view_settings", "edit_controllers")
-    assert (
-        api.get("/location", key=sees).status_code == api.put("/location", json=greenwich, key=sees).status_code == 403
-    )
-    nowhere = {"latitude": None, "longitude": None}
-    assert api.put("/location", json=nowhere).json() == api.get("/location").json() == nowhere
 
 
 def test_what_runs_devices_through_the_api_needs_the_permission_to(api, daemon, database):

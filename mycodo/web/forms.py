@@ -260,10 +260,13 @@ def fields(
         elif kind == "group_list":
             items = [item for item in value or [] if isinstance(item, Mapping)]
             before = {item.get(ITEM_ID): item for item in saved.get(option["id"]) or [] if isinstance(item, Mapping)}
+            # One that has only come up now, since another was chosen, begins at its default. One that was emptied
+            # stays empty, and so does all of the item at the end that nothing was typed in yet.
+            start = {inner["id"]: inner["default"] for inner in option.get("options", []) if "default" in inner}
             for index, item in enumerate([*items, {}]):
                 inner = fields(
                     option.get("options", []),
-                    item,
+                    start | dict(item) if item else item,
                     errors,
                     may_edit_code=may_edit_code,
                     sys=sys,
@@ -530,6 +533,9 @@ def _items(
     defaults = option_tools.to_stored(
         option_tools.validate(option_tools.build_model("item", option.get("options", []), item=True), {})
     )
+    # What the empty item at the end can have without anything having been typed or chosen, besides a box that
+    # isn't ticked: the default of what came up with something that's emptied again. The rest begins empty.
+    came_up = {one["id"] for one in option.get("options", []) if one.get("show_if")}
     found = []
     for place in places:
         here = f"{name}.{place}."
@@ -545,7 +551,10 @@ def _items(
             f"{path}{option['id']}.{place}.",
             **more,
         )
-        if item_id is None and all(item.get(key) in (None, "", [], defaults.get(key)) for key in item):
+        if item_id is None and all(
+            value in (None, "", []) or value is False or (key in came_up and value == defaults.get(key))
+            for key, value in item.items()
+        ):
             # The empty one at the end, left empty
             continue
         item[ITEM_ID] = item_id

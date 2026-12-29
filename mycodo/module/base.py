@@ -18,7 +18,8 @@ from typing import Any, ClassVar, Protocol
 from mycodo.methods import Answer as MethodAnswer
 from mycodo.module import calc as calculations
 from mycodo.module.program import Run
-from mycodo.sun import SunDay
+from mycodo.sun import HORIZON, Place, SunDay
+from mycodo.sun import sun as sun_at
 
 API_VERSION = 1
 # A value's name in braces, in a text an Action fills in
@@ -234,8 +235,6 @@ class Context(Protocol):
 
     def program(self, option: Any) -> Run: ...
 
-    def sun(self, day: date) -> SunDay: ...
-
     def history(
         self, measurement: Any, since: datetime, until: datetime | None = None, every: timedelta | None = None
     ) -> list[tuple[datetime, float]]: ...
@@ -375,14 +374,31 @@ class Module:
         which steps it passed, and to freeze it, go to another step or day, or begin again."""
         return self._context.program(option)
 
-    def sun(self, day: date) -> SunDay:
-        """The sun where Mycodo is, on a day of the calendar: ``rise``, ``noon`` and ``set``, each a time in UTC.
+    def sun(self, day: date, latitude: float, longitude: float, zenith: float = HORIZON) -> SunDay:
+        """The sun at a place on a day of the calendar: ``rise``, ``noon`` and ``set``, each a time in UTC. The
+        place is the user's to choose: declare options for its latitude and longitude.
+
         Near the poles there are days without a sunrise and a sunset: they're None then, and ``up`` says whether
         the sun is up all day.
 
-        Raises ModuleError while nobody has said where Mycodo is. A Function that has asked is run again when
-        the location is changed."""
-        return self._context.sun(day)
+        :param latitude: in degrees, north is above 0
+        :param longitude: in degrees, east is above 0
+        :param zenith: how far from straight above the sun is at the moment that counts, in degrees. 96 gives
+            civil dawn and dusk, 102 nautical and 108 astronomical ones.
+        """
+        if not isinstance(day, date):
+            raise ModuleError("sun() takes a day: a date")
+        if any(isinstance(one, bool) or not isinstance(one, int | float) for one in (latitude, longitude, zenith)):
+            raise ModuleError("sun() takes a latitude, a longitude and a zenith: numbers, in degrees")
+        # Only here: each process of a user's module begins with what this file loads, and few ask for the sun
+        from mycodo.zone import system_zone
+
+        try:
+            return sun_at(Place(latitude, longitude), day, system_zone(), zenith)
+        except OverflowError:
+            raise ModuleError("sun() can't work out a day that far away") from None
+        except ValueError as error:
+            raise ModuleError(str(error)) from None
 
     def stored_in(self, measurement: Any) -> str | None:
         """The unit a measurement's values are in, by its key: ``"celsius"``. For ``self.units.convert()``. None

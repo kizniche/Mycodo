@@ -37,11 +37,8 @@ from mycodo.registry import InvalidOptions, LoadedModule
 from mycodo.registry import options as option_tools
 from mycodo.services import DeviceInfo, MeasurementInfo
 from mycodo.services.devices import METHOD_KEY, RUN_KEY, STATE_MEASUREMENTS
-from mycodo.sun import Place, SunDay
-from mycodo.sun import sun as sun_at
 from mycodo.units import UnitError, Units
 from mycodo.units.shown import in_unit
-from mycodo.zone import system_zone
 
 T = TypeVar("T")
 
@@ -569,10 +566,8 @@ class DeviceContext:
         methods: Methods | None = None,
         stored_in: Callable[[str], str | None] | None = None,
         shown_in: Callable[[str], str | None] | None = None,
-        place: Callable[[], Place | None] = lambda: None,
     ) -> None:
         """
-        :param place: where Mycodo is, when that's known
         :param shown_in: and the unit it's shown in
         :param stored_in: the unit another device's measurement is stored in, by its ID
         :param methods: what the methods of all devices have in common: the daemon's
@@ -628,8 +623,6 @@ class DeviceContext:
             else None,
         )
         self.units = units
-        # Where Mycodo is, and whether the module goes by that: it's run again when the place is another
-        self._place, self.asked_the_sun = place, False
         self._loop = loop
         self.bus = DeviceBus(
             self.options,
@@ -745,20 +738,6 @@ class DeviceContext:
             return converted(value, self._stored_in(followed.measurement) if followed is not None else None)
 
         return tracking.read(self, name, of_method, of_measurement)
-
-    def sun(self, day: date) -> SunDay:
-        if not isinstance(day, date):
-            raise ModuleError("sun() takes a day: a date")
-        self.asked_the_sun = True
-        place = self._place()
-        if place is None:
-            raise ModuleError(
-                "Mycodo doesn't know where it is, for sunrise and sunset. Enter its location under System"
-            )
-        try:
-            return sun_at(place, day, system_zone())
-        except (OverflowError, ValueError):
-            raise ModuleError("sun() can't work out a day that far away") from None
 
     def program(self, option: Any) -> Run:
         return Run(lambda do, given: self.methods.program(option, do, given))

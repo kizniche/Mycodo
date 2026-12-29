@@ -124,6 +124,23 @@ def test_the_modules_own_check_runs(devices, chamber):
         devices.update(regulator.id, options=regulator.options | {"setpoint": 5000})
 
 
+def test_a_required_option_its_module_has_since_with_a_default_doesnt_hold_up_activating(database):
+    """As one that was set up before an update: what's saved doesn't have the option, and the device runs."""
+    devices = DeviceService(database, Registry.with_builtin())
+    sunset = {"at": "sunset", "latitude": 51.48, "longitude": -0.25}
+    lights = devices.add("function", "at_time")
+    with database.write() as session:
+        session.get(Device, lights.id).options = {"times": [sunset], "days": ["monday"]}
+    assert devices.update(lights.id, enabled=True).options["times"][0]["zenith"] == "normal"
+    # One without a default is still asked for
+    devices.update(lights.id, enabled=False)
+    with database.write() as session:
+        session.get(Device, lights.id).options = {"times": [{"at": "sunset"}], "days": ["monday"]}
+    with pytest.raises(Incomplete) as error:
+        devices.update(lights.id, enabled=True)
+    assert error.value.missing == ["times.0.latitude", "times.0.longitude"]
+
+
 def test_a_device_is_activated_once_its_required_options_are_set(devices):
     sensor = devices.add("input", "test_sensor")
     with pytest.raises(Incomplete) as error:

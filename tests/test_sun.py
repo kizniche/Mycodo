@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from mycodo.sun import Place, sun
+from mycodo.sun import HORIZON, Place, sun
 
 # From the U.S. Naval Observatory (the first) and timeanddate.com: the times as they print them, on that place's clock
 PUBLISHED = [
@@ -67,3 +67,30 @@ def test_no_place(place):
 def test_a_moment_is_in_utc():
     assert isinstance(sun(Place(0, 0), date(2026, 1, 1), UTC).noon, datetime)
     assert sun(Place(0, 0), date(2026, 1, 1), ZoneInfo("Asia/Tokyo")).noon.tzinfo is UTC
+
+
+def test_dawn_and_dusk_as_published():
+    # timeanddate.com, for Greenwich on 2026-12-21, on the clock there
+    printed = {96: ("07:22", "16:33"), 102: ("06:39", "17:16"), 108: ("05:58", "17:57")}
+    for zenith, times in printed.items():
+        found = sun(Place(51.48, 0.0), date(2026, 12, 21), UTC, zenith)
+        for moment, said in zip((found.rise, found.set), times, strict=True):
+            exact = datetime.fromisoformat(f"2026-12-21T{said}:00+00:00")
+            assert abs(moment - exact) <= timedelta(seconds=120), f"{moment:%H:%M:%S}, and published is {said}"
+
+
+def test_dawn_and_dusk_are_further_out():
+    greenwich, day = Place(51.48, 0.0), date(2026, 12, 21)
+    each = [sun(greenwich, day, UTC, zenith) for zenith in (84, HORIZON, 96, 102, 108)]
+    for higher, lower in zip(each, each[1:], strict=False):
+        assert lower.rise < higher.rise < higher.noon == lower.noon < higher.set < lower.set
+    # The sun is as low as that at each: nothing but the angle differs. In June it doesn't get dark there
+    june = date(2026, 6, 21)
+    assert sun(greenwich, june, UTC, 102).set is not None
+    never = sun(greenwich, june, UTC, 108)
+    assert (never.rise, never.set, never.up) == (None, None, True)
+    # And it's never straight above
+    assert not sun(greenwich, june, UTC, 20).up and sun(greenwich, june, UTC, 20).rise is None
+    for wrong in (-1, 180.5, float("nan")):
+        with pytest.raises(ValueError, match="zenith"):
+            sun(greenwich, day, UTC, wrong)

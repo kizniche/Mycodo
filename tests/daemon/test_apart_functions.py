@@ -24,6 +24,7 @@ from mycodo.isolation.wire import ModuleFault
 from mycodo.measurements import Point
 from mycodo.module import About, Answer, ModuleError
 from mycodo.services import MethodService
+from mycodo.zone import system_zone
 
 from ..helpers import eventually
 from .test_apart import is_there, service  # noqa: F401
@@ -707,19 +708,22 @@ async def test_it_follows_methods_and_its_place_is_kept_by_mycodo(daemon, regist
     assert await do(daemon, device, says) == "value 70.0 2"
 
 
-async def test_it_asks_for_the_sun_from_a_process_of_its_own(daemon, add, steps):
+async def test_the_sun_of_any_place_from_a_process_of_its_own(daemon, add, steps):
     device = await add()
-    says = "from datetime import date; day = self.sun(date(2026, 6, 21)); said = f'{day.rise:%H:%M %Z} {day.up}'"
-    with pytest.raises(ModuleError, match="doesn't know where it is"):
-        await do(daemon, device, says)
-    daemon.settings.set_location(51.48, 0.0)
-    await daemon.location_changed()
-    assert await do(daemon, device, says) == "03:42 UTC False"
-    assert (
-        await do(daemon, device, "from datetime import date; said = self.sun(date(2026, 6, 21)).set.tzname()") == "UTC"
-    )
-    with pytest.raises(ModuleError, match="takes a day"):
-        await do(daemon, device, "self.sun('tomorrow')")
+    says = "from datetime import date; day = self.sun(date(2026, 6, 21), 51.48, 0.0{}); said = f'{{{}}}'"
+    assert await do(daemon, device, says.format("", "day.rise:%H:%M %Z} {day.up")) == "03:42 UTC False"
+    assert await do(daemon, device, says.format(", zenith=108", "day.rise} {day.up")) == "None True"
+    # Its day is a day of the calendar here
+    zone = "from mycodo.zone import system_zone; said = system_zone().key"
+    assert await do(daemon, device, zone) == system_zone().key
+    for asked, wrong in (
+        ("'tomorrow', 0, 0", "takes a day"),
+        ("date(2026, 6, 21), None, 0", "takes a latitude"),
+        ("date(2026, 6, 21), 91, 0", "latitude is between"),
+        ("date(2026, 6, 21), 0, 0, 200", "zenith is between"),
+    ):
+        with pytest.raises(ModuleError, match=wrong):
+            await do(daemon, device, f"from datetime import date; self.sun({asked})")
 
 
 async def test_what_a_regulating_one_asks_from_a_process_of_its_own(daemon, add, fan, steps):

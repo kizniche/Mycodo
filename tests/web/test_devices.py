@@ -190,9 +190,6 @@ class Daemon:
     async def run_action(self, action_id, by=""):
         self._asked_for("action", action_id, by)
 
-    async def location_changed(self):
-        self._asked_for("location")
-
     async def clock_is_right(self, by=""):
         self._asked_for("clock", by)
         return True
