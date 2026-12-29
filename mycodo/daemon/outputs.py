@@ -271,6 +271,7 @@ class OutputRunner(Runner):
         not_known: bool = False,
         starts_off: Callable[[str, bool, bool], str | None] | None = None,
         wants_off: Callable[[str, bool], str | None] | None = None,
+        kept_off: Callable[[str], str | None] | None = None,
         on_longest: Callable[[str, bool], None] | None = None,
         setup_timeout: float = SETUP_TIMEOUT,
         stop_timeout: float = STOP_TIMEOUT,
@@ -291,6 +292,8 @@ class OutputRunner(Runner):
         :param starts_off: says for a channel's ID what wants it off now, whatever it was at or is set
             to start as, or None
         :param wants_off: the same once its module's process has ended, for a channel that was on
+        :param kept_off: says for a channel's ID what keeps it from starting as on, when it doesn't carry on as it
+            was, or None
         :param on_longest: told a channel's ID when its longest time on is over, and once more when it's
             off only later: then with True
         """
@@ -298,6 +301,7 @@ class OutputRunner(Runner):
         self._on_channel, self._blocked = on_channel, blocked
         self._resume = resume
         self._starts_off, self._wants_off, self._on_longest = starts_off, wants_off, on_longest
+        self._kept_off = kept_off
         self._retry_interval, self._check_interval = retry_interval, check_interval
         self._closing = False
         # Channels that couldn't be set to what they stop as
@@ -746,6 +750,8 @@ class OutputRunner(Runner):
                 _in_log(channel),
                 held.get("by", "a user"),
             )
+        if off_by is None and self._kept_off is not None:
+            off_by = self._kept_off(channel.id)
         if off_by is not None:
             wanted_by = off_by
             return False, channel, lambda: off(wanted_by)
@@ -859,6 +865,7 @@ class OutputRunner(Runner):
         by: str = "",
         force: bool = False,
         taken: Callable[[ChannelState], None] | None = None,
+        again: bool = False,
     ) -> ChannelState:
         """Set a channel: "on" or "off", a duty cycle for a PWM channel, optionally for some seconds.
 
@@ -870,9 +877,12 @@ class OutputRunner(Runner):
             times don't keep it from being switched
         :param taken: called in the channel's turn once it's done, or an off is taken: one that failed is
             tried again until it works
+        :param again: it's tried again: what's wrong was said the first time
         """
         self._keep_an_off(number, state, amount, duration, by, force, taken)
-        return await self._to_the_end(number, lambda: self._switch(number, state, amount, duration, by, force, taken))
+        return await self._to_the_end(
+            number, lambda: self._switch(number, state, amount, duration, by, force, taken, again)
+        )
 
     async def follow(self, number: int, step: Callable[[ChannelState], Step | None]) -> ChannelState:
         """Switch a channel to what ``step`` says once it's its turn, or leave it for None. Raises as
@@ -961,6 +971,7 @@ class OutputRunner(Runner):
         by: str,
         force: bool,
         taken: Callable[[ChannelState], None] | None,
+        again: bool = False,
     ) -> ChannelState:
         self._keep_an_off(number, state, amount, duration, by, force, taken)
         self._must_run()
@@ -971,7 +982,7 @@ class OutputRunner(Runner):
             if not on:
                 raise ModuleError("A time is for switching on, and is more than 0 seconds")
         try:
-            await self._switched(channel, on, amount, duration, by, force)
+            await self._switched(channel, on, amount, duration, by, force, again)
         except Refused:
             raise
         except Exception:
@@ -1427,11 +1438,11 @@ class OutputRunner(Runner):
                 self._record(channel)
             if self._started and not self._closing:
                 if not on:
-                    self._off_again(channel, by, tries)
+                    self._off_again(channel, by, tries, again)
                 elif not channel.on and channel.type != "amount" and by != STARTUP:
                     # Nothing would end it if it did go on: neither its time nor its longest time on.
                     # An amount isn't on or off, and 0 is another value.
-                    self._off_again(channel, NOT_KNOWN, tries)
+                    self._off_again(channel, NOT_KNOWN, tries, again)
             elif self._started and not on:
                 # The Output that's started in its place tries it again
                 self._no_timer(channel)
@@ -1647,17 +1658,19 @@ class OutputRunner(Runner):
                 # What went wrong is the channel's problem, and in the log. It's tried again.
                 pass
 
-    def _off_again(self, channel: ChannelState, by: str, failed: int) -> None:
+    def _off_again(self, channel: ChannelState, by: str, failed: int, again: bool = False) -> None:
         """An off that didn't work: tried again until it does, something else switches the channel, or the
         Output stops. What it switches (a heater, a valve) may be on until then.
 
         :param failed: how many times it has been tried again already
+        :param again: what's wrong was said before
         """
         wait = min(OFF_AGAIN * 2.0 ** min(failed, 20), OFF_AGAIN_MOST)
         self._off_later(channel, wait, by, True)
         channel.overdue = failed + 1
         if not failed:
-            self._context.log.error(
+            self._context.log.log(
+                logging.DEBUG if again else logging.ERROR,
                 "%s%s: %s. It's switched off again until it is, by %s",
                 _in_log(channel),
                 _overdue(channel),

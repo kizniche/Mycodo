@@ -399,7 +399,7 @@ def test_a_switch_that_takes_long_isnt_a_daemon_that_doesnt_run(tmp_path):
         try:
             with pytest.raises(DaemonRefused, match="still at it") as refused:
                 await line.switch("c", "on")
-            assert refused.value.kept
+            assert refused.value.slow
             with pytest.raises(DaemonDown):
                 await line._get("/devices")
         finally:

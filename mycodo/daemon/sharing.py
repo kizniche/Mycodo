@@ -35,6 +35,7 @@ from mycodo.daemon.demand import (
     Want,
 )
 from mycodo.daemon.demand import OFF as WANT_OFF
+from mycodo.daemon.linked import LinkedRunner
 from mycodo.daemon.outputs import (
     LONGEST,
     MEMBERS,
@@ -270,6 +271,13 @@ class Sharing:
             return None
         return _by(decision)
 
+    def kept_off(self, channel_id: str, by: str) -> None:
+        """An Output starts a channel as off for what isn't one of those that ask: it stays so as after a switch
+        by hand, unless something does ask."""
+        share = self._shares.get(channel_id)
+        if share is not None and share.demand.decide(_now()).source == DEFAULT:
+            share.demand.switch(WANT_OFF, by, _now())
+
     def wants_off(self, channel_id: str, held_on: bool = False) -> str | None:
         """For an Output whose module's process ended: what says that a channel that was on is off now."""
         share = self._shares.get(channel_id)
@@ -335,7 +343,11 @@ class Sharing:
                 demand.by_hand_is_over()
             elif channel.by in (OUTSIDE, MEMBERS) and channel.since != share.outside:
                 share.outside = channel.since
-                if free:
+                if channel.follows and share.carried is None and demand.decide(now).source == ASKED:
+                    # The first of its outputs runs now. Nobody switched it, so what an Action asked for before
+                    # that still counts
+                    pass
+                elif free:
                     # As good as a switch by hand. Where something controls it, it's switched back.
                     timed = channel.timer is not None and channel.timer_by == TIMER
                     lasts = channel.timer.when() - now if timed and channel.timer is not None else None
@@ -673,6 +685,13 @@ class Sharing:
 
     # Carrying it out
 
+    def look_again(self, channel_id: str) -> None:
+        """What kept a channel from being what it should be can be over, however soon after that."""
+        share = self._shares.get(channel_id)
+        if share is not None:
+            share.not_before = 0.0
+            self._look_at(share)
+
     def _look_at(self, share: _Share, what: int = NEW) -> None:
         """See that a channel is at what it should be, soon and in the background."""
         if self._stopped or self._shares.get(share.channel_id) is not share:
@@ -723,6 +742,8 @@ class Sharing:
                 if error.rest_done and found is not None and self.wants(share.channel_id) is None:
                     # Nobody but a user asked for it, and the others were switched since: they stay as they are
                     channel = found[0].channels[found[1]]
+                    if isinstance(found[0], LinkedRunner):
+                        found[0].keep_on(channel)
                     self._taken(share, channel, Want(bool(channel.on), channel.amount), MEMBERS, None)
                     share.tried, share.not_before, share.waiting, again = None, 0.0, "", None
         except Exception as error:

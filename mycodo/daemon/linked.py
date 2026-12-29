@@ -10,7 +10,7 @@ only those that weren't switched are tried again: the others may have been switc
 """
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -43,8 +43,8 @@ LEAST_WAIT = 1.0
 class Others:
     """The other Outputs' channels, for one that switches them: the daemon's."""
 
-    # Switches a channel by its ID: on or off, and by what. Raises why it can't be
-    switch: Callable[[str, str, str], Awaitable[Any]]
+    # Switches a channel by its ID: on or off, by what, and whether that's tried again. Raises why it can't be
+    switch: Callable[[str, str, str, bool], Awaitable[Any]]
     # What a channel is at. None while its Output isn't running
     state: Callable[[str], ChannelState | None]
     # What a channel is called, also while its Output isn't running
@@ -55,6 +55,23 @@ class Others:
     wanted: Callable[[str], bool | None]
     # Whether a channel's Output is only being started, or started again: what it's at is known in a moment
     starting: Callable[[str], bool]
+    # Has what's asked of a channel looked at once more, also soon after it couldn't be done
+    look_again: Callable[[str], None]
+
+
+@dataclass(frozen=True)
+class _Wrong:
+    """Why one of them wasn't switched, and the seconds until it can be, where that's known."""
+
+    why: str
+    wait: float | None
+    # Kept as it is by a hold, a limit, or something it's never on together with: nothing failed
+    refused: bool
+
+
+def is_held_off(hold: Any) -> bool:
+    """Whether what's saved of a channel's hold is that it's held off."""
+    return isinstance(hold, Mapping) and hold.get("hold") == OFF
 
 
 class LinkedRunner(OutputRunner):
@@ -79,6 +96,12 @@ class LinkedRunner(OutputRunner):
         self._to_look = False
         for channel in self.channels.values():
             channel.follows = True
+
+    @property
+    def held_off(self) -> bool:
+        """Whether it's held off, also from before it was started."""
+        holds = [self._context.state.get(HOLD_KEY + channel.id) for channel in self.channels.values()]
+        return any(is_held_off(hold) for hold in holds)
 
     def switches(self, channel_id: str) -> bool:
         return any(link.channel_id == channel_id for link in self.links)
@@ -107,10 +130,12 @@ class LinkedRunner(OutputRunner):
 
     def _any_on(self) -> bool:
         """Whether any of them is still on, or off for an inverted one, as when this one is on. One that's off as
-        soon as its shortest time on is over is on until then."""
+        soon as its shortest time on is over is on until then, and one that switches others until those are off."""
         for link in self.links:
             channel = self._others.state(link.channel_id)
-            if channel is not None and channel.state != "unknown" and bool(channel.on) != link.invert:
+            if channel is None or channel.state == "unknown":
+                continue
+            if bool(channel.on) != link.invert or (channel.lingers and not link.invert):
                 return True
         return False
 
@@ -159,36 +184,62 @@ class LinkedRunner(OutputRunner):
         is off while this one is held off. Not what a user switched it to some time ago, and not one that carries on
         as it was."""
         before, self._unknown = self._unknown, {link.channel_id for link in self.links if self._at(link) is None}
+        came = before - self._unknown
         wanted = False if channel.hold == OFF else self._others.wanted(channel.id)
         if wanted is None or channel.hold == ON:
             return
         if channel.hold is None and channel.on != wanted:
             # It isn't yet what's asked, since it can't be: it's never on together with something that's on, or a
             # shortest time isn't over. All of them are switched once it can.
+            if came:
+                self._others.look_again(channel.id)
             return
         late = []
         for link in self.links:
             state = self._others.state(link.channel_id)
-            if link.channel_id in before - self._unknown and state is not None and state.by.startswith(STARTUP):
+            if link.channel_id not in came or state is None or not state.by.startswith(STARTUP):
+                continue
+            # A hold switches nothing on by itself: an inverted one is what it's set to start as
+            if self._at(link) != wanted and not (channel.hold == OFF and link.invert):
                 late.append(link)
         if late:
             self._last = wanted
             await self._switch_these(late, wanted)
 
-    async def _switch_these(self, these: list[Link], on: bool) -> None:
-        """At the same time: one that takes long, or doesn't answer, doesn't hold up the others."""
+    async def _switch_these(self, these: list[Link], on: bool, again: bool = False) -> None:
+        """At the same time: one that takes long, or doesn't answer, doesn't hold up the others.
+
+        :param again: they couldn't be switched before, which was said then
+        """
         for link in these:
             self._not_done.pop(link.channel_id, None)
-        results = await asyncio.gather(*(self._switch_one(link, on) for link in these))
-        failed = {link.channel_id: wrong for link, wrong in zip(these, results, strict=True) if wrong is not None}
-        self._not_done |= {channel_id: why for channel_id, (why, _) in failed.items()}
+
+        async def switch(some: list[Link]) -> dict[Link, _Wrong]:
+            results = await asyncio.gather(*(self._switch_one(link, on, again) for link in some))
+            return {link: wrong for link, wrong in zip(some, results, strict=True) if wrong is not None}
+
+        failed = await switch(these)
+        # One that goes on as another goes off can be one that's never on together with it: now it can be on
+        refused = [link for link, wrong in failed.items() if wrong.refused and link.invert != on]
+        if refused and any(link.invert == on for link in these):
+            for link in refused:
+                del failed[link]
+            failed |= await switch(refused)
+        self._not_done |= {link.channel_id: wrong.why for link, wrong in failed.items()}
+        self._no_rest_later()
+        if self._not_done:
+            waits = [wrong.wait for wrong in failed.values() if wrong.wait is not None]
+            self._do_the_rest_in(min(waits, default=outputs.OFF_AGAIN_MOST))
+
+    def _do_the_rest_in(self, seconds: float) -> None:
+        self._no_rest_later()
+        self._rest_wait = max(seconds, min(LEAST_WAIT, outputs.OFF_AGAIN_MOST))
+        self._rest_later = asyncio.get_running_loop().call_later(self._rest_wait, self._rest_soon)
+
+    def _no_rest_later(self) -> None:
         if self._rest_later is not None:
             self._rest_later.cancel()
             self._rest_later = None
-        if failed:
-            waits = [outputs.OFF_AGAIN_MOST if wait is None else wait for _, wait in failed.values()]
-            self._rest_wait = max(min(waits), min(LEAST_WAIT, outputs.OFF_AGAIN_MOST))
-            self._rest_later = asyncio.get_running_loop().call_later(self._rest_wait, self._rest_soon)
 
     def _rest_soon(self) -> None:
         self._rest_later = None
@@ -201,12 +252,23 @@ class LinkedRunner(OutputRunner):
         asked at all, that's asked of it again (sharing.py), and nothing is to do here."""
         for channel in self.channels.values():
             async with self._turns.turn(channel.number):
-                if not self._started or self._stopped or self._closing or channel.hold is not None:
+                if not self._started or self._stopped or self._closing:
                     return
                 rest = [link for link in self.links if link.channel_id in self._not_done]
-                if rest and channel.on is not None and channel.on == self._last == self._others.wanted(channel.id):
-                    await self._switch_these(rest, channel.on)
+                if not rest:
+                    return
+                asked = self._others.wanted(channel.id) if channel.hold is None else None
+                if channel.on is not None and channel.on == self._last == asked:
+                    await self._switch_these(rest, channel.on, again=True)
                     self._follow(channel)
+                else:
+                    # It can be asked again: by a Function that's only being started again, for one
+                    self._do_the_rest_in(outputs.OFF_AGAIN_MOST)
+
+    def keep_on(self, channel: ChannelState) -> None:
+        """It stays on after the time it was on for, since others of them were switched on meanwhile."""
+        self._keep_to_the_longest(channel)
+        self._tell(channel)
 
     def _follow(self, channel: ChannelState) -> None:
         """Take over what follows from what they're at."""
@@ -219,7 +281,12 @@ class LinkedRunner(OutputRunner):
             self._has_changed(channel, on)
         else:
             channel.lost = False
-        all_known = len(self._counted) == len(self.links)
+        # One whose Output isn't active has nothing to say
+        all_known = all(
+            link.channel_id in self._counted
+            or (self._others.state(link.channel_id) is None and not self._others.starting(link.channel_id))
+            for link in self.links
+        )
         if channel.on is False and not channel.lingers and all_known and channel.timer is not None:
             # None of them is on any more: one that's switched on later isn't for the time that was left
             self._no_timer(channel)
@@ -261,9 +328,10 @@ class LinkedRunner(OutputRunner):
                     self._off_later(channel, max(left, 0.0), was.timer_by, was.timer_by not in (TIMER, LONGEST))
                 self._keep_to_the_longest(channel)
             elif (held := self._context.state.get(HOLD_KEY + channel.id)) is not None:
-                if held.get("hold") == OFF:
+                if is_held_off(held):
                     channel.hold, channel.hold_by = OFF, str(held.get("by", ""))
-                    # What was held off to work on doesn't start with Mycodo, whatever each is set to start as
+                    # What was held off to work on isn't on when Mycodo starts, whatever each is set to start as.
+                    # Those that start with it start as off (Daemon._kept_off): these ran already.
                     self._unknown = {link.channel_id for link in self.links}
                     await self._switch_late(channel)
                 else:
@@ -274,8 +342,7 @@ class LinkedRunner(OutputRunner):
         return False, channel, start
 
     async def _shut_down(self) -> None:
-        if self._rest_later is not None:
-            self._rest_later.cancel()
+        self._no_rest_later()
         if not self._others.stopping():
             await super()._shut_down()
 
@@ -300,7 +367,7 @@ class LinkedRunner(OutputRunner):
     async def _set_module(self, channel: ChannelState, on: bool, amount: float | None, duration: float | None) -> None:
         rest = [link for link in self.links if link.channel_id in self._not_done] if self._rest else []
         self._last = on
-        await self._switch_these(rest or self.links, on)
+        await self._switch_these(rest or self.links, on, again=bool(rest))
         done = self._is_on() == on
         self._take_note(channel, on if done else channel.on)
         if not done:
@@ -311,26 +378,27 @@ class LinkedRunner(OutputRunner):
                 rest_done=bool(rest) and not self._not_done,
             )
 
-    async def _switch_one(self, link: Link, on: bool) -> tuple[str, float | None] | None:
-        """Returns what's wrong when it isn't what it should be afterwards, and the seconds until it can be, where
-        that's known."""
+    async def _switch_one(self, link: Link, on: bool, again: bool) -> "_Wrong | None":
+        """Returns what's wrong when it isn't what it should be afterwards."""
         wanted, name = ON if on != link.invert else OFF, self._others.name(link.channel_id)
-        channel, wait = self._others.state(link.channel_id), None
+        channel, wait, refused = self._others.state(link.channel_id), None, False
         # One that switches others itself has its answer when the last of those has
         most = OUTPUT_TIMEOUT * 2 if channel is not None and channel.follows else OUTPUT_TIMEOUT
         try:
             async with asyncio.timeout(most):
-                await self._others.switch(link.channel_id, wanted, f"the output {self.device.name}")
+                await self._others.switch(link.channel_id, wanted, f"the output {self.device.name}", again)
         except TimeoutError:
             why = f"it wasn't switched in {most:g} seconds"
         except Exception as error:
-            why, wait = reason(error), error.wait if isinstance(error, Refused) else None
+            why = reason(error)
+            if isinstance(error, Refused):
+                wait, refused = error.wait, True
         else:
             return None
         if self._at(link) == on:
             # Something else has it there already
             return None
-        return why if name in why else f"{name} wasn't switched {wanted}: {why}", wait
+        return _Wrong(why if name in why else f"{name} wasn't switched {wanted}: {why}", wait, refused)
 
     async def _look(self, channel: ChannelState, just_set: bool = False, again: bool = False) -> None:
         self._take_note(channel, channel.on)
