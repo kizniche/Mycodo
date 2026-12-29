@@ -168,6 +168,17 @@ def test_what_comes_up_in_an_item_begins_at_its_default():
     assert drawn(chosen(at="sunset", place="51.5", minutes="", zenith="own")) == [own, empty]
 
 
+def test_the_empty_item_isnt_added_for_a_box_that_isnt_ticked():
+    inner = [{"id": "name", "type": "text"}, {"id": "counts", "type": "boolean", "default": True}]
+    options = [{"id": "pumps", "type": "group_list", "options": inner}]
+    sent = [("shown.pumps", "1"), ("option.pumps.0.id", "")]
+    sent += [("shown.pumps.0.name", "1"), ("option.pumps.0.name", ""), ("shown.pumps.0.counts", "1")]
+    # A new item's box begins unticked, also one that's on by default
+    assert forms.read(options, FormData(sent), {}) == {"pumps": []}
+    ticked = forms.read(options, FormData([*sent, ("option.pumps.0.counts", "1")]), {})
+    assert ticked["pumps"][0]["counts"] is True
+
+
 def test_the_fields_of_a_form(tmp_path):
     values = {"mode": "fast", "samples": 4, "days": ["tue"], "i2c": {"bus": 1, "address": "0x49"}, "key": None}
     errors = {"count": "Input should be greater than or equal to 1", "i2c.address": "String should match pattern"}
