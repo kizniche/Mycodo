@@ -1,6 +1,7 @@
 """What a running module gets from the daemon, and how one Input is run."""
 
 import asyncio
+import dataclasses
 import threading
 import time
 import uuid
@@ -12,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import select
 
-from mycodo.daemon.context import DeviceContext, SavedState
+from mycodo.daemon.context import DeviceContext, SavedState, _stored_by
 from mycodo.daemon.runner import ERROR, RUNNING, STOPPED, InputRunner, spread
 from mycodo.db import Device, Measurement
 from mycodo.measurements import MeasurementWriter, Point
@@ -82,6 +83,51 @@ async def test_values_are_stored_in_the_storage_unit_and_only_what_is_recorded(m
     assert await values_of(store, writer, runner.device, 2) == []
     assert [point.time for point in runner.stored[:2]] == [time, time]
     assert writer.latest(runner.device.measurements[0].id).value == 100.0
+
+
+METERED = """
+from mycodo.module import Output
+
+MODULE = {
+    "kind": "output", "id": "metered", "name": "Metered",
+    "channels": [{"channel": 0, "type": "on_off", "name": "A"}, {"channel": 1, "type": "on_off", "name": "B"}],
+    "measurements": [{"channel": 0, "kind": "power", "unit": "watt"}],
+}
+
+
+class Metered(Output):
+    def set(self, channel, state=None, amount=None, duration=None):
+        pass
+"""
+
+
+async def test_what_an_output_measures_isnt_taken_for_what_its_set_to(
+    database, registry, devices, store, writer, write_module
+):
+    registry.add_file(write_module(METERED, "metered.py"))
+    added = devices.add("output", "metered")
+    context = DeviceContext(
+        devices.get(added.id, secrets=True),
+        registry.get("output", "metered"),
+        database,
+        writer,
+        store,
+        registry.units,
+        asyncio.get_running_loop(),
+    )
+    # One it had on that channel once doesn't get what's of another kind now, also when that isn't recorded
+    was = dataclasses.replace(added.measurements[0], id="was", kind="energy")
+    now_off = dataclasses.replace(added.measurements[0], enabled=False)
+    device = dataclasses.replace(added, measurements=[now_off, was])
+    assert _stored_by(registry.get("output", "metered"), device) == {0: now_off}
+    # The module has a measurement of its own on channel 0 only: on 1 there's nothing for it to store to
+    context.store({0: 60.0, 1: 5.0})
+    await writer.flush()
+    recorded = {
+        (one.channel, one.kind): [point.value for point in await store.range(one.id, LONG_AGO, FAR_AHEAD)]
+        for one in added.measurements
+    }
+    assert recorded == {(0, "power"): [60.0], (0, "boolean"): [], (1, "boolean"): []}
 
 
 async def test_a_value_that_isnt_a_number_is_left_out_and_the_rest_is_stored(make, store, writer, caplog):

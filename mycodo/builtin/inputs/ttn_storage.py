@@ -33,7 +33,7 @@ MODULE: InputModule = {
     "message arrived.",
     "guide": [
         "In The Things Network's console, open the application and activate the Storage Integration under "
-        "Integrations. Messages are kept from then on: for a day on the free network, longer on a paid one.",
+        "Integrations. Messages are kept from then on: for a day or two on the free network, longer on a paid one.",
         "The device needs a payload formatter there, which makes named values such as TempC_SHT of the bytes it "
         "sends. Many devices bring theirs. The names are what's asked for under Values.",
         "Under API keys, make a key with the right to read application traffic, and only that one. It's shown once.",
@@ -164,6 +164,8 @@ OVERLAP = 300
 # The same for the first time after a start, when nothing is known: the device's last value counts again then, and
 # what wasn't written yet when the power went is recorded
 OVERLAP_AT_START = 3600
+# As The Things Stack makes them: a type, an ID and the key itself, each in base32
+_KEY = re.compile(r"NNSXS\.[A-Z2-7]+\.[A-Z2-7]+")
 _HOST = re.compile(r"[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:\d{1,5})?")
 
 
@@ -192,8 +194,11 @@ class TtnStorage(Input):
     def validate(cls, options: Any) -> None:
         if options.network == "other" and options.host and not _HOST.fullmatch(options.host.strip()):
             raise ModuleError("Server is a host name, without https:// before it or a path after it")
-        if options.key and not re.fullmatch(r"[!-~]+", options.key.strip()):
-            raise ModuleError("The API key has a character in it that no key has. Copy it again")
+        if options.key and not _KEY.fullmatch(options.key.strip()):
+            raise ModuleError(
+                "That's not an API key of The Things Network. One is about 100 characters: NNSXS, a dot, then "
+                "capital letters and digits with another dot among them. Copy it with the button beside the key"
+            )
 
     async def setup(self) -> None:
         options = self.options

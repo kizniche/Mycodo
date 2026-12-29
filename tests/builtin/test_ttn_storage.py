@@ -395,7 +395,7 @@ async def test_a_server_of_its_own(storage):
     for wrong in ("https://ttn.example.org", "ttn.example.org/console", "a b"):
         with pytest.raises(ModuleError, match="host name"):
             ttn_storage.TtnStorage.validate(SimpleNamespace(network="other", host=wrong, key=None))
-    with pytest.raises(ModuleError, match="Copy it again"):
+    with pytest.raises(ModuleError, match="not an API key of The Things Network"):
         ttn_storage.TtnStorage.validate(SimpleNamespace(network="eu1", host=None, key="NNSXS.\u2026"))
     # Just added: nothing is set yet
     ttn_storage.TtnStorage.validate(SimpleNamespace(network=None, host=None, key=None))
