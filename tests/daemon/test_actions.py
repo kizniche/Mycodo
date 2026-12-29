@@ -977,11 +977,14 @@ async def test_values_that_came_late_are_recorded_and_run_nothing(
     assert registry.problems == {}
     steered = make("reacts", '"on_change": True,', CHANGED)
     logger = devices.add("input", "logger", name="Logger")
-    logger = devices.update(logger.id, enabled=True)
     action(devices, logger, "Tell")
     level = logger.measurements[0].id
-    function(devices, module="reacts", period=None, level={"measurement": level})
+    follows = function(devices, module="reacts", period=None, level={"measurement": level})
     await daemon.start()
+    await running(daemon, follows)
+    # Only now: it stores its values once, and Inputs are started before Functions
+    devices.update(logger.id, enabled=True)
+    await daemon.reload(logger.id)
     await eventually(lambda: act.ran and steered.changes)
     await asyncio.sleep(0.1)
     assert [(name, values["value"], values["time"]) for name, values in act.ran] == [
