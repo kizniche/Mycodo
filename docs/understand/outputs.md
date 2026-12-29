@@ -1,85 +1,85 @@
 # Who decides about an output
 
-You can switch an output by hand, several Functions can use it, and it has limits of its own. This page says who wins.
+An output can be switched by hand, used by several Functions at once, and restricted by limits of its own. Sooner or later these will contradict each other, and this page explains which of them prevails.
 
-## Functions ask, Mycodo decides
+## Functions request, Mycodo decides
 
-A Function doesn't switch an output. It *asks* for it: "on", "at 40 %", "on for 60 seconds". Mycodo takes together what everyone asks and sets the output.
+A Function never switches an output directly. It makes a *request*, such as "on", "at 40 %", or "on for 60 seconds", and Mycodo sets the output according to all the requests that exist for it.
 
-| What's asked | What happens |
+| What's requested | What the output does |
 | --- | --- |
-| Several want something on or off | It's on while any of them asks for on. |
-| Several want a duty cycle | It gets the highest one. |
-| Several Actions want something "until something switches it" | The last one counts, also when it says "off". |
-| Nobody asks, and a Function that holds or follows something is in charge of it | It's off. |
-| Nobody asks, and nobody is in charge | Its **Default state**. |
+| Several Functions request on or off | It's on as long as at least one of them requests on. |
+| Several Functions request a duty cycle | It's set to the highest one. |
+| Several Actions request something "until something switches it" | The last one counts, even if it requested off. |
+| Nothing is requested, but a Function is in control of it | It's off. |
+| Nothing is requested, and no Function is in control | It's in its **Default state**. |
 
-An example: a fan is used by a Function against heat and by one against humidity. It's warm enough, but too humid: the fan runs. Neither has to know about the other.
+Take an exhaust fan that's used by two Functions, one that regulates temperature and one that regulates humidity. If the temperature is fine but it's too humid, the fan runs, and neither Function needs to know that the other exists.
 
-"In charge" are a PID, a Bang-Bang Control and a Follow Function, for as long as they work. A Timer is only in charge while it asks for something.
+A PID, a Bang-Bang Control, and a Follow Function are *in control* of their outputs for as long as they're working, even while they request nothing. A Timer is only in control during the time it requests something.
 
 ## Left as it is
 
-**Default state** can also be **Left as it is**. Starting Mycodo then switches nothing: a light that was on before an update is still on after it, provided that **When Mycodo stops** leaves it alone as well. Mycodo asks the device what it's at. One that can't say has an unknown state until something switches it.
+The **Default state** can also be **Left as it is**, in which case nothing is switched when Mycodo starts. A light that was on before an update is still on after it, provided that **When Mycodo stops** is set to leave it alone too. Mycodo asks the device what state it's in, and if the device can't tell, the state is unknown until something switches it.
 
-From then on it stays as you or an Action switched it. There's one exception, on purpose. It goes *off* after something that was meant to end:
+From then on it remains the way you or an Action switched it. The exception is anything that was meant to be temporary, after which the output turns *off*:
 
-- a time it was on for, or a manual override
-- a Function that was in charge, once it's deactivated or fails, or has had nothing to go by for a minute after Mycodo started
+- when a duration it was turned on for has passed, or a manual override has ended
+- when a Function that was in control of it is deactivated or fails, or still has no measurement to work with one minute after Mycodo started
 
-So a heater doesn't stay on because the thermostat that switched it on is gone. A GPIO pin has the choice only if it can be read back, since a pin is reset when the computer starts.
+Without this exception, a heater would remain on because the thermostat that turned it on no longer exists. A GPIO pin only offers this choice if its state can be read back, since pins are reset when the computer starts.
 
-## A device that misses a command
+## Devices that miss a command
 
-A relay on a pin does what it's told. A plug on Wi-Fi can miss a command, and Mycodo then believes something that isn't so. With **Force Command** ticked in a channel's settings, what a Function or an Action asks for is sent each time, although the output should be at it already. It's ticked from the beginning for outputs on the network, over Bluetooth and for linked outputs. What you switch by hand is always sent.
+A relay that's wired to a pin does what the pin does. A plug on Wi-Fi may miss a command, and from then on Mycodo assumes a state that the plug isn't in. With **Force Command** enabled in the settings of the channel, every request of a Function or an Action is sent to the device, even if it should already be in that state. This is enabled by default for outputs that are reached over a network or Bluetooth, and for linked outputs. Anything you switch by hand is always sent.
 
-## When one is to decide alone
+## Giving one Function priority
 
-Sometimes "on while any asks" is wrong. Say a tent has a good sensor and a cheap one as a backup, each with a Bang-Bang Control for the same heater. The backup should only heat when the good one has failed. Then give them an order.
+The rule that an output is on while anything requests it isn't always what you want. Suppose a tent has a good sensor and an inexpensive one as a backup, each with its own Bang-Bang Control for the same heater. The backup should only take over if the good sensor fails, not add its opinion while both are working.
 
-On the output's page, under **Which Function decides**, give a number to the ones that decide alone. Number 1 decides, on *and* off, while it works. When it fails, has no measurement, is paused or deactivated, the next one takes over. The ones without a number come after those that have one.
+For this, assign numbers under **Which Function decides** on the page of the output. The Function with number 1 has the sole decision, both on *and* off, for as long as it works. If it fails, has no measurement, or is paused or deactivated, the next one takes over. Functions without a number come after all of those that have one.
 
-For the next one to take over when the sensor fails, number 1 has to let go: under **Without a measurement**, leave **Without one, the outputs** at **Go to their default state**. With a percentage it goes on deciding.
+There's one setting to check for this to work. When its sensor fails, the first Function has to give up control, which it does if **Without one, the outputs** is set to **Go to their default state** under **Without a measurement**. If you've set a percentage there instead, it keeps deciding.
 
 ## Switching by hand
 
-- __Nothing controls the output:__ **On** and **Off** switch it, and it stays so.
-- __A Function controls it:__ the Function would switch it back a moment later. So Mycodo asks for how long, and calls it a __manual override__. The page shows until when, and who has it then. **Give back now** ends it.
-- **Hold off** and **Hold on** switch it and keep it so, whatever asks for something else, until you release it. They're there while no Function controls the output. With one, the override is what you want.
+- __If no Function controls the output__, **On** and **Off** switch it, and it stays that way.
+- __If a Function controls it__, anything you switch would be reversed moments later. Mycodo therefore asks how long your decision should last, and calls this a __manual override__. The page shows when it ends and which Function will take over. **Give back now** ends it early.
+- **Hold off** and **Hold on** switch the output and keep it there until you release it, regardless of any request. They're available while no Function controls the output. If one does, use an override.
 
-An override or hold to *off* lasts over a restart of Mycodo: a pump you switched off to work on doesn't start by itself. One to *on* doesn't.
+An override or a hold to *off* survives a restart of Mycodo, because a pump you've turned off to work on must not start by itself. One to *on* doesn't.
 
 ## Several outputs as one
 
-Four lights that always go on and off together don't need four Actions. The Output **Linked outputs** has one channel that switches all of its list. By hand, in a schedule or from a button, you use that one.
+If four lights always turn on and off together, they don't need four Actions. The Output **Linked outputs** has a single channel that switches all the outputs in its list, and can be used by hand, in a schedule, or with a button, like any other output.
 
-- **Invert** is for the one that does the opposite: three lights go on, and the fourth goes off. Two that are **Never on together with** each other can be in one list that way, like a motor's two directions. If you set a wait between them, press again once it's over.
-- An output of the list can still be switched by itself. The linked one then shows what follows from it: under **It's on when** you choose whether that takes any of them, all of them, or the first.
-- One that you switched off by itself stays off. The next request for the linked one, like a schedule's at sunset or an **On** by hand, switches on all that aren't.
-- One that doesn't answer, is held, or is controlled by a Function doesn't keep the others from it. The linked output's page names it and says why. While a Function or an override still asks for it, that one is tried again: every 30 seconds, or as soon as its shortest time off is over.
-- One whose own Output starts later, such as a plug you activate in the evening, gets what a Function or an override still asks of the linked one. If you had switched the linked one by hand, it starts at its own default state.
-- With **On for that long**, a timer or a longest time on, all of them go off at the end, also one that was switched on by itself meanwhile.
+- **Invert** is for an output that should do the opposite, such as a fourth light that turns off when the other three turn on. Two outputs that are **Never on together with** each other, like the two directions of a motor, can be linked this way too. If a wait is set between them, press again after it has passed.
+- Each output in the list can still be switched individually. What state the linked output is in then depends on **It's on when**: any of them are on, all of them are, or the first one is.
+- An output that you've turned off individually stays off until the next request for the linked output, such as a schedule at sunset or **On** by hand, which turns on all that aren't on yet.
+- An output that doesn't respond, is on hold, or is controlled by a Function doesn't prevent the others from being switched. The page of the linked output names it and gives the reason. If the request comes from a Function or an override, Mycodo tries that output again every 30 seconds, or as soon as its shortest time off has passed.
+- An output whose device is activated later, such as a plug you only activate in the evening, is set to whatever a Function or an override still requests. If you switched the linked output by hand, it starts in its own default state.
+- **On for that long**, a timer, and a longest time on turn all of them off when the time is up, including any that were turned on individually in the meantime.
 
-**Hold off** and the limits of a linked output only count for what goes through it. Holding "All pumps" off doesn't keep a schedule from switching one of those pumps. If you work on a pump, hold that pump off. While "All pumps" is held off, or overridden to off, its pumps also stay off when Mycodo starts, whatever their **Default state** is. One with **Invert** starts at its own when it's a hold. An override switches it on.
+A hold and the limits of a linked output only apply to what goes through it. If "All pumps" is on hold, a schedule that uses one of those pumps directly will still turn it on, so if you're working on a pump, put that pump on hold and not the group. While "All pumps" is held off, or overridden to off, its pumps do remain off when Mycodo starts, whatever their **Default state** is. The exception is a pump with **Invert**: with a hold it starts in its own default state, and with an override it's turned on.
 
-When a Function controls the linked output and you switch its lights one by one until it counts as the opposite of what the Function wants, all of them are switched back after 30 seconds. To have it your way for longer, override the linked output, or hold the light you mean.
+If a Function controls the linked output and you switch its lights individually, until the group as a whole counts as the opposite of what the Function requests, all of them are switched back after 30 seconds. To keep them your way for longer, override the linked output, or hold the individual light.
 
-One that you take out of the list stays as it is, also when it was switched on for a time. Starting a linked output switches nothing, and neither does Mycodo's start: each output has its own **Default state**. When you deactivate it, its outputs go to what's set under **When it's deactivated**. A linked output can be in the list of another one, but not in a circle.
+Removing an output from the list leaves it as it is, even if it was turned on for a limited time. Neither activating a linked output nor starting Mycodo switches anything, because each output has its own **Default state**. When you deactivate a linked output, its outputs go to the state selected under **When it's deactivated**. A linked output can contain other linked outputs, as long as they don't form a circle.
 
-For a button that switches between on and off, an Action **Output** has **Toggle: on if it's off, off if it's on**.
+To toggle a light with a single button, use the Action **Output** with **Toggle: on if it's off, off if it's on**.
 
-## What no one gets around
+## Limits that always apply
 
-These settings of a channel count for everyone who switches that channel, by hand or not:
+These settings of a channel apply to everything that switches it, including you:
 
-| Setting | What it does | Good for |
+| Setting | What it does | Useful for |
 | --- | --- | --- |
-| **Shortest time on**, **Shortest time off** | A change that comes too soon isn't made yet. | compressors, gas valves, relays |
-| **Longest time on** | It goes off after that, whoever switched it on. You choose whether it rests for a while or stays off until you say so. | pumps, heaters, anything that floods or burns |
-| **Never on together with** | The second one isn't switched on until the first is off, and longer if you say so. | heating and cooling, a motor's two directions |
+| **Shortest time on**, **Shortest time off** | A change that comes too soon is delayed. | compressors, gas valves, relays |
+| **Longest time on** | It's turned off after this time, no matter what turned it on. You choose whether it then rests for a while or remains off until you allow it again. | pumps, heaters, anything that can flood or burn |
+| **Never on together with** | It isn't turned on until the other output is off, plus a wait if you've set one. | heating and cooling, the two directions of a motor |
 
-What a Function or an override asks for isn't lost then: it's done as soon as it can be, and the output's page says what it waits for. When you switch *on* by hand what nothing controls, the page tells you why not yet, and you press again later. An *off* by hand is done by itself once the shortest time on is over.
+A request that's delayed by a limit isn't lost. It's carried out as soon as the limit allows it, and the page of the output shows what it's waiting for. Switching by hand is a little different: if you turn an output *on* that no Function controls, and a limit prevents it, the page tells you why, and you'll have to press again later. Turning it *off* is carried out automatically once the shortest time on has passed.
 
-## An output that doesn't obey
+## Outputs that don't respond
 
-A plug that's out of reach, or a relay board that has come loose, can't be switched. The output then shows an error. An *off* that failed is tried again until it works, after a second at first and later every 30 seconds, and the page says that it should be off. What Mycodo asked for and what the device says it's at are kept apart, so you can see a difference.
+A plug that's out of range or a relay board that's come loose can't be switched, and the output shows an error. If it was supposed to turn *off*, Mycodo keeps trying, first after a second and later every 30 seconds, and the page says that it should be off. What Mycodo requested and what the device reports are stored separately, so you can always see if they differ.

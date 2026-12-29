@@ -1,41 +1,41 @@
 # The pages
 
-The menu is at the side. On a phone it opens from the button at the top left.
+The web interface has a menu at the side, which on a phone is opened with the button at the top left.
 
-| Page | What it's for |
+| Page | What's on it |
 | --- | --- |
-| **Overview** | Everything you've set up, in your groups: what each is doing now, and its newest values. |
-| **Inputs**, **Outputs**, **Functions** | The same, one kind at a time. |
-| **Methods** | Values that change over time, for a Function to follow: schedules and programs. |
-| **System** | How Mycodo and the computer are doing. |
+| **Overview** | All your devices in their groups, with the state of each and its latest measurements. |
+| **Inputs**, **Outputs**, **Functions** | The same, for one kind of device at a time. |
+| **Methods** | Schedules and programs, which change a value over time for a Function to follow. |
+| **System** | The state of Mycodo and of the computer it runs on. |
 
-At the top right you see whether the daemon runs, and your name. Under your name are the theme, how close together things stand, where the menu is, and **Your account**.
+The top right shows whether the daemon is running, which is the part of Mycodo that measures and regulates, and your username. Open the menu under your username to change the theme, the spacing, and the position of the menu, or to go to **Your account**.
 
-## A device's page
+## The page of a device
 
-Mycodo calls each Input, Output and Function you add a *device*, though it may be a sensor, a pin or only a rule. Every device has a page of its own, built the same way:
+Every Input, Output, and Function you add is called a *device*, even though it may stand for a sensor, a pin, or nothing more than a rule. All of them have a page that's arranged in the same way, so once you've configured one you'll find your way around the others:
 
-1. **What it does** explains it. It's open until the device is active.
-2. **Settings** are what it needs to know. A `*` marks what it can't do without.
-3. **Measurements** are what it records. For each you can choose whether it's **Recorded**, a **Name**, and the unit it's **Shown in**.
-4. **Used by** lists what else depends on it. Look here before you delete it.
-5. **Log** says what it did last, and what went wrong.
+1. **What it does** describes the device and how to configure it. It's shown open until the device is active.
+2. **Settings** are specific to the kind of device. The ones marked with a `*` are required.
+3. **Measurements** lists everything the device can record. Each can be turned on or off under **Recorded**, given a **Name**, and displayed in the unit you select under **Shown in**.
+4. **Used by** lists the other devices that depend on this one, which is worth checking before you delete it.
+5. **Log** contains the most recent messages, including any errors.
 
-An Output's page has its **Channels** at the top, with the buttons that switch them. A Function's page can have **Commands** and **Actions**.
+An Output has its **Channels** at the top of the page, with the buttons to switch them. A Function may also have **Commands**, which can be used while it's running, and **Actions**, which it executes.
 
 ## Active and inactive
 
-A device you add is inactive: it does nothing until you've set it up and activated it. **Save and activate** does both at once. **Deactivate** stops it and keeps its settings.
+A device is inactive when it's added, and does nothing until it's activated. This is deliberate: a misconfigured output that starts working the moment it's added can do real damage. **Save and activate** does both in one step once the settings are right, and **Deactivate** stops a device without losing its settings.
 
-| State | What it means |
+| State | Meaning |
 | --- | --- |
-| **Inactive** | It does nothing. |
-| **Starting** | It's getting ready, such as connecting to a plug. |
-| **Running** | All is well. |
-| **Error** | Something went wrong. The line below says what, and Mycodo keeps trying. |
+| **Inactive** | It isn't doing anything. |
+| **Starting** | It's being set up, for example by connecting to a plug on the network. |
+| **Running** | It's working. |
+| **Error** | Something went wrong. The line below the state says what, and Mycodo keeps trying. |
 
 ## Groups and order
 
-**Arrange**, on any of the lists, lets you put devices in groups and in order, such as one group for each tent. It's one arrangement for every page, and changes nothing in what the devices do.
+**Arrange**, which is on every list of devices, sorts them into groups, such as one for each tent, and changes their order. The arrangement is shared by all the pages and has no effect on what the devices do.
 
 Next: [your first sensor](first-sensor.md).

@@ -1,74 +1,76 @@
 # Measurements and units
 
-A device records *measurements*: an HTU21D has four, a PID has its setpoint and how much it asks of its outputs. Another device chooses one of them by name, such as "Tent sensor: Temperature".
+A device records one or more *measurements*. An HTU21D has four, while a PID records its setpoint and how much it requests of its outputs. Every measurement can be used by other devices, which refer to it by name, such as "Tent sensor: Temperature".
 
-## The unit you see and the unit that's stored
+## Stored units and displayed units
 
-Nearly every kind of measurement is stored in one unit, and shown in the one you like. A temperature is stored in °C. When you choose °F under **Shown in**, every page shows °F, and what you type for a setpoint is taken as °F too. Nothing that's stored changes, so you can go back at any time.
+Almost every kind of measurement is stored in one particular unit, and displayed in the unit you prefer. Temperatures, for example, are always stored in °C. If you select °F under **Shown in**, every page displays that temperature in °F, and the setpoints you enter for it are in °F as well. Since the stored values aren't affected, you can change it as often as you like without disturbing your history.
 
-[All kinds and units](../reference/units.md).
+All of the [kinds of measurement and their units](../reference/units.md) are listed in the reference.
 
 ## Rescaling
 
-An analog sensor doesn't report a pH or a water level. It reports volts, and only you know what they mean. Press **Rescale** beside a measurement on its Input's page, and choose a **Rescale Method**:
+An analog sensor doesn't report a pH or a water level. It reports a voltage, and it's up to you to know what that voltage means. The **Rescale** link beside each measurement of an Input converts what the device reports before it's stored, with one of two choices for the **Rescale Method**:
 
-- **Linear** takes two points. A pressure sensor with 0.5 V at 0 psi and 4.5 V at 100 psi has **Unscaled Unit Min** 0.5, **Unscaled Unit Max** 4.5, **Rescaled Unit Min** 0 and **Rescaled Unit Max** 100. At 2.5 V, 50 psi are recorded. The line goes on beyond the two points, so 0.4 V are -2.5 psi. **Invert Scale** swaps the two rescaled values, for a sensor that reports less the more there is.
-- **Equation** takes a formula, in which x is what the sensor reports: `(x - 2.5) * -5.7 + 7`. Use it for a sensor whose curve isn't a line, or to correct one that's always 0.3 °C too high: `x - 0.3`.
+- **Linear** converts using two known points, which is how the output of most industrial sensors is specified. For a pressure transducer that outputs 0.5 V at 0 psi and 4.5 V at 100 psi, set **Unscaled Unit Min** to 0.5, **Unscaled Unit Max** to 4.5, **Rescaled Unit Min** to 0, and **Rescaled Unit Max** to 100. A reading of 2.5 V is then recorded as 50 psi. Readings outside of the two points are converted along the same line, so 0.4 V becomes -2.5 psi. **Invert Scale** swaps the two rescaled values, for a sensor whose voltage falls as the level rises.
+- **Equation** converts with a formula of your own, in which x is the value the device reports. For a pH probe that might be `(x - 2.5) * -5.7 + 7`. It's also the simplest way to correct a sensor that consistently reads 0.3 °C too high: `x - 0.3`.
 
-Then choose what the result is and its unit, under **Rescaled Measurement** and **Rescaled Unit**. From then on everything goes by the rescaled value: graphs, setpoints, and Functions. What was recorded before stays as it was. If a Function already uses the measurement, Mycodo doesn't turn it into another kind, because a setpoint of 2.5 V would become a setpoint of 2.5 psi. Choose another measurement there first.
+Then select what the result represents, under **Rescaled Measurement** and **Rescaled Unit**. From that point on, everything in Mycodo uses the rescaled value, including graphs, setpoints, and Functions. Values that were recorded earlier aren't converted.
 
-The duty cycle of an output can be recorded inverted, for a dimmer that's fully on at 0 %. That's in the channel's settings, under **Record the duty cycle inverted**.
+A measurement that's already used by a Function can't be turned into a different kind of measurement, because the setpoint in that Function would silently change its meaning, from 2.5 V to 2.5 psi for instance. Select a different measurement in the Function first.
 
-## Values out of a message
+Related to this, the duty cycle of an output can be recorded inverted, for a dimmer that's at full brightness at 0 %. This is the setting **Record the duty cycle inverted** of the channel.
 
-Devices on MQTT, and LoRaWAN nodes on The Things Network, often send several values in one message, as JSON:
+## Selecting a value from a message
+
+Devices that publish to MQTT, and LoRaWAN nodes on The Things Network, commonly send several values in one message, formatted as JSON:
 
 ```json
 {"battery": 3.1, "sensors": [{"id": "roof", "t": 21.4}, {"id": "cellar", "t": 14.9}]}
 ```
 
-A **JMESPATH Expression** says which one you mean. For most messages that's only a name, and it can do a good deal more:
+A **JMESPATH Expression** specifies which of them to record. For most messages this is nothing more than the name of the value, but [JMESPath](https://jmespath.org) is a complete query language, so there's little it can't reach:
 
-| Expression | Finds |
+| Expression | Result |
 | --- | --- |
 | `battery` | 3.1 |
-| `sensors[0].t` | 21.4, of the first in the list |
-| `sensors[?id=='cellar'].t | [0]` | 14.9, of the one with that name, wherever it is in the list |
-| `max(sensors[].t)` | 21.4, the highest of all |
+| `sensors[0].t` | 21.4, from the first entry of the list |
+| `sensors[?id=='cellar'].t | [0]` | 14.9, from the entry with this name, regardless of its position |
+| `max(sensors[].t)` | 21.4, the highest value in the list |
 
-A name inside another one with characters other than letters, digits and `_` is put in double quotes: `air."pm2.5"`. You can try an expression with a message of your own at [jmespath.org](https://jmespath.org), where all of it is explained.
+If a name after a point contains characters other than letters, digits, and underscores, enclose it in double quotes: `air."pm2.5"`. The JMESPath website has a tutorial, and lets you try an expression on a message of your own.
 
-## Something that has to run first
+## Preparing a measurement
 
-Some sensors need a hand before they measure: a pump that brings fresh water to the probe, a fan that draws air past it, or power that's only switched on when it's needed. Under **Pre Output**, choose that output on the Input's page. **Pre Out Duration** is how long it's on before each measurement. With **Pre During Measure** ticked it stays on until the measurement is done, which is what you want for a sensor's own power. Otherwise it goes off first, and the water has settled.
+Some sensors need something to happen before they can measure: a pump has to bring fresh water to the probe, a fan has to draw air past it, or the sensor itself is only powered when it's needed. Select that output under **Pre Output** on the page of the Input, and it's turned on before every measurement for as long as you set under **Pre Out Duration**. **Pre During Measure** determines whether it stays on until the measurement has been taken, as it must for the sensor's own power, or is turned off first, which gives the water a moment to become still.
 
-If two Inputs share a pump, they take turns. If the output can't be switched on, because someone holds it off for example, nothing is measured and the Input says why: a pH of the water that has been standing in the pipe since last night isn't the pH of your reservoir. An output that something else has on stays on afterwards.
+Inputs that share the same pump take turns using it. If the output can't be turned on, because it's on hold for example, the Input doesn't measure and gives the reason, since the pH of water that's been sitting in a pipe since yesterday says nothing about your reservoir. If something else had already turned the output on, it remains on afterwards.
 
-## A value has an age
+## The age of a measurement
 
-A sensor that breaks leaves its last value behind. If a Function went on using it, a heater could stay on for days by a temperature from last week. So Mycodo always asks how old a value is:
+A sensor that fails leaves its last measurement behind in the database. If a Function continued to act on it, a heater could run for days based on a temperature from last week. For this reason, Mycodo always considers how old a measurement is:
 
-- __On the pages__, a value that should have been followed by a newer one is marked as old. For an Input that measures every 15 seconds that's after a bit more than 30.
-- __In a Function__, you say how old a value may be. **A measurement counts for** is 120 seconds at first. After that the Function does what you chose for having none, such as putting its outputs to their default state.
+- __In the web interface__, a measurement is marked as old once the next one is overdue. For an Input that measures every 15 seconds, that's after a little more than 30.
+- __In a Function__, you determine how old a measurement may be, with **A measurement counts for**. It's 120 seconds by default. Once the measurement is older than that, the Function does whatever you've selected for having none, such as setting its outputs to their default state.
 
-Make that time longer than the Input's period. With an Input that measures every 5 minutes and these 120 seconds, its Function would have nothing to go by for 3 of every 5 minutes. 600 seconds are right for it: that also gets over one measurement that failed.
+Make sure that this time is longer than the period of the Input. If an Input measures every 5 minutes, and the Function only accepts measurements of the last 120 seconds, it'll have nothing to work with for 3 out of every 5 minutes. 600 seconds would be a better choice in this case, since it also bridges a single failed measurement.
 
-A switch or a door contact is different. It's stored when it changes, and "closed since yesterday" isn't old: it holds for as long as its Input runs.
+Switches and door contacts are treated differently, because their state is only stored when it changes. A door that's been closed since yesterday isn't an old measurement, and remains valid for as long as its Input is running.
 
-## Values that arrive after they were measured
+## Measurements that arrive late
 
-Not every value reaches Mycodo at the moment it's measured. A LoRaWAN sensor sends its readings by radio to The Things Network, which keeps them until they're collected, and a Tasmota plug puts the time of a reading into its message. Mycodo stores such a value at the time that came with it, not the time it was collected. If your internet connection drops for an evening, **The Things Network: values of a device** asks for everything since the last message it has, and the graph is filled in as if nothing had happened, provided that the network still has the messages: the free one keeps them for a day or two.
+Not every value reaches Mycodo the moment it's measured. A LoRaWAN sensor sends its readings by radio to The Things Network, which keeps them until they're collected, and a Tasmota plug includes the time of each reading in its message. Mycodo stores these values with the time they were measured, not the time they arrived. If your internet connection fails for an evening, **The Things Network: values of a device** requests everything since the last message it received, and the gap in your graph is filled in as if nothing had happened, provided that the network still has the messages. The free tier keeps them for a day or two.
 
-Values that turn up late are only recorded. The Input's Actions, and Functions that run when a measurement changes, get the newest one and none of those before it, so a pump isn't switched because of what the soil was like last night.
+Late values are only recorded. The Actions of the Input, and any Functions that run when a measurement changes, receive the newest one and none of those before it, so that a pump isn't switched because of how dry the soil was last night.
 
-Bear this in mind before you control something with such a sensor. A node that reports every 20 minutes gives a heater nothing to react to in between, and nothing at all while the connection is down. **A measurement counts for** has to be longer than the time between two messages plus the time between two requests, and what's right for your setup when it runs out is worth deciding deliberately.
+Keep this in mind before you use such a sensor for control. A node that reports every 20 minutes gives a heater nothing to respond to in between, and nothing at all while the connection is down. **A measurement counts for** has to be longer than the time between two messages plus the time between two requests, and it's worth deciding deliberately what should happen in your setup when it runs out.
 
-## What isn't stored
+## What isn't recorded
 
-- __A value that a sensor can't have measured.__ A sensor that's made for -40 to 125 °C and says 4095 has failed to measure. That's an error and not a value.
-- __A value whose time isn't known__, such as an old message that an MQTT broker kept.
-- __A measurement you've turned off__ under **Recorded**. Nothing can use it then, so look at **Used by** first.
+- __Values that are physically impossible.__ If a sensor with a range of -40 to 125 °C reports 4095, it has failed to measure, and Mycodo treats this as an error rather than a value.
+- __Values without a known time__, such as an old message that was retained by an MQTT broker.
+- __Measurements you've turned off__ under **Recorded**. No other device can use them then, so check **Used by** first.
 
-## Where they are
+## Where measurements are stored
 
-Measurements are in InfluxDB, a database made for values over time. If it can't be reached, Mycodo keeps them and writes them later, also over a restart of Mycodo. What you set up, such as devices and methods, is in a file of Mycodo's own.
+Measurements are stored in InfluxDB, a database designed for time-series data. If InfluxDB can't be reached, Mycodo holds on to them, even through a restart, and writes them once it's available again. Your configuration, including devices and methods, is stored separately in a file of Mycodo's own.

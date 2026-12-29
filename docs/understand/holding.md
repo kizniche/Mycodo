@@ -1,77 +1,77 @@
-# Holding something at a value
+# Holding a setpoint
 
-You have something that measures and something that changes it, and want to stay at a *setpoint*: 24 °C, 60 % humidity, pH 5.8. Two Functions do that.
+Most of what Mycodo is used for comes down to regulation: something is measured, something else can change it, and the measurement should stay at a *setpoint*, whether that's 24 °C, 60 % humidity, or a pH of 5.8. There are two Functions for this, and they go about it very differently.
 
-## Bang-Bang Control, or a PID?
+## Bang-bang control or PID?
 
-A **Bang-Bang Control** is a thermostat. It switches the heater on when it's too cold and off when it's warm enough. The temperature goes up and down between two limits, which you set as the *hysteresis* below and above the setpoint. It's simple, it works at once, and it switches seldom.
+A **Bang-Bang Control** works like a thermostat. It turns the heater fully on when the temperature falls below the lower limit, and fully off when it rises above the upper one. The distance from the setpoint to each limit is the *hysteresis*. The temperature is always on its way from one limit to the other, never at rest, but the controller is simple to configure, works right away, and doesn't switch more often than it needs to.
 
-A **PID** gives a part. The closer it gets to the setpoint, the less it gives, until it gives just what's lost. The temperature settles, instead of going up and down. But it has to be set up for its place, and a relay is switched in every period.
+A [PID controller](https://en.wikipedia.org/wiki/PID_controller) varies how much it heats. The closer the temperature gets to the setpoint, the less heat it applies, until it's applying exactly as much as is being lost. A well-tuned PID raises the temperature to the setpoint quickly, with little overshoot, and then holds it there with little oscillation. This precision comes at a price: it has to be tuned for the system it's controlling, and if it controls a relay, that relay switches in every period.
 
-| Take a Bang-Bang Control for | Take a PID for |
+| Use a Bang-Bang Control for | Use a PID for |
 | --- | --- |
-| a fridge, a freezer, anything with a compressor | a tent, an incubator, a mash |
-| a room where a degree doesn't matter | anything that has to stay within a few tenths |
-| the first try at anything | a heater or fan with a duty cycle |
+| a fridge, a freezer, or anything else with a compressor | a grow tent, an incubator, a sous-vide bath, a mash |
+| a room in which a degree more or less doesn't matter | anything that has to stay within a few tenths of a degree |
+| a first attempt at regulating something new | a heater or a fan that's controlled by a duty cycle |
 
-Begin with a Bang-Bang Control. If it's good enough, you're done.
+If you're undecided, start with bang-bang control. It takes a few minutes to set up, and it may turn out to be all you need.
 
-### One output that heats and cools
+### One output that works in both directions
 
-Some outputs do both, and all that counts is how far they're open: a valve that mixes warm and cold water, for instance. Under **It can**, choose **Do both, with one output**. It takes an output with a duty cycle, and has three of them:
+Some outputs can both raise and lower a condition, depending on how far they're open. A valve that mixes warm and cold water is one. For these, select **Do both, with one output** under **It can**. The output has to be one with a duty cycle, and there are three of them to configure:
 
-| Setting | When | At first |
+| Setting | Used when the measurement is | Initially |
 | --- | --- | --- |
 | **Duty cycle to increase it** | below the setpoint by more than the hysteresis | 90 % |
-| **Duty cycle to maintain it** | in between | 55 % |
+| **Duty cycle to maintain it** | between the two limits | 55 % |
 | **Duty cycle to decrease it** | above the setpoint by more than the hysteresis | 20 % |
 
-If more of it means colder, as with a fan that brings in outside air, enter them the other way around.
+If a higher duty cycle makes it colder, as with a fan that brings in air from outside, enter them the other way around.
 
-## How a PID works it out
+## How a PID controller works
 
-Every period it asks three questions, and adds up the answers. What comes out is a percentage, 0 to 100 %.
+At every period, the controller calculates the *error*, which is the difference between the setpoint and the measurement, and derives an output from it in three ways. The sum of the three is a percentage between 0 and 100 %. How much each one contributes is set by its gain.
 
-- __P: how far away is it?__ With **Kp** at 10 and 3 °C too cold, that's 30 %.
-- __I: how long has it been away?__ With **Ki** at 0.5 and 1 °C too cold, it adds 5 % more in 10 minutes. That's what makes up for the heat a tent always loses: without it, the temperature would settle a little below the setpoint and stay there.
-- __D: how fast is it coming?__ With **Kd** above 0 it gives less when the temperature is already rising quickly. Most setups do well without.
+- The __proportional__ part, **Kp**, responds to the present error. With a Kp of 10, a temperature that's 3 °C too low yields 30 %.
+- The __integral__ part, **Ki**, responds to errors of the past by accumulating them. With a Ki of 0.5, a temperature that stays 1 °C too low adds another 5 % over 10 minutes. This is the part that compensates for the heat a system constantly loses. With the proportional part alone, the temperature would settle somewhat below the setpoint and stay there.
+- The __derivative__ part, **Kd**, responds to how fast the error is changing. If the temperature is already rising quickly, it reduces the output, which dampens overshoot. It also amplifies any noise from the sensor, and most systems regulate well without it.
 
-What the percentage means depends on the output. A relay is on for that part of each period: 30 % of 30 seconds is 9 seconds. A dimmer is set to 30 %. A pump gives 30 % of the most you let it give in one run.
+What the percentage does depends on the output. A relay is on for that portion of each period, so 30 % of a 30-second period is 9 seconds. A dimmer is set to a duty cycle of 30 %. A pump dispenses 30 % of the largest amount you allow in one run.
 
-## Finding the right gains
+## Tuning the gains
 
-There's no table for this, since it depends on the heater, the size, the insulation and the place. But there's a way:
+There are no values that work for every system, because they depend on the power of the heater, the volume it heats, the insulation, and the surroundings. That's why tuning has a reputation for being difficult, and it does take patience, but it doesn't require any mathematics:
 
-1. __See what it does__: tick **P** and **I** under **Measurements**, so they're recorded. **Raising**, the sum of them, is from the beginning.
-2. __Begin with the values that are there__, for a temperature. For anything else: how far off is the most you'd ever accept? **Kp** is 25 divided by that, and **Ki** a twentieth of **Kp**. For a humidity that may be 10 % off that's 2.5 and 0.125.
-3. __Watch it for some hours__, and longer for a tank or a room.
-4. __Change one thing at a time__, and wait again.
+1. __Record the parts of the output.__ Turn on **P** and **I** under **Measurements** so you can see what each contributes. Their sum, **Raising**, is recorded from the start.
+2. __Start with reasonable values.__ For a temperature, use the ones that are already entered. For anything else, consider the largest error you'd ever tolerate: **Kp** is 25 divided by that, and **Ki** is a twentieth of **Kp**. For a humidity that may be off by 10 %, this gives 2.5 and 0.125.
+3. __Observe it for several hours__, or longer if it's an aquarium or a room, which respond slowly.
+4. __Change one gain at a time__, and observe it again before you change another.
 
 | What you see | What to do |
 | --- | --- |
-| It goes above and below again and again | Halve **Ki**. If that isn't enough, halve **Kp**. |
-| It shoots past the setpoint once and then settles | That may be fine. Otherwise lower **Ki** a little. |
-| It stays below the setpoint, and what it gives hardly grows | Raise **Ki**. |
-| It takes very long to get there | Raise **Kp**. |
-| It's at 100 % and still doesn't get there | The heater is too weak. No gain helps. |
-| The output jumps about with every measurement | The sensor's value jumps. Set **Kd** to 0. If it is already, lower **Kp**. |
+| It oscillates above and below the setpoint without settling | Halve **Ki**. If that isn't enough, halve **Kp**. |
+| It overshoots once and then settles | This may be perfectly acceptable. If not, lower **Ki** a little. |
+| It remains below the setpoint, and the output hardly increases | Raise **Ki**. |
+| It takes a very long time to reach the setpoint | Raise **Kp**. |
+| The output is at 100 %, and it still doesn't reach the setpoint | The heater isn't powerful enough, and no gain will change that. |
+| The output jumps with every measurement | The sensor is noisy. Set **Kd** to 0, and if it already is, lower **Kp**. |
 
-You can change the gains while it runs. It doesn't begin anew.
+The gains can be changed while the PID is running, without starting it over.
 
-Where you have gains from Mycodo 8, the command **Convert gains of Mycodo 8** works out what they are here.
+If you have a tuned PID in Mycodo 8, its gains can't be copied as they are. There they yielded the number of seconds an output was on in each period, and here they yield a percentage. The command **Convert gains of Mycodo 8** converts them for you.
 
-## With two outputs
+## Heating and cooling
 
-Choose **Do both, with an output for each** when something heats and something else cools. Then set a **Band**: within that distance of the setpoint neither does anything. Without it they'd take turns, and you'd pay for both.
+When there's one output that raises and another that lowers, select **Do both, with an output for each**, and set a **Band**. As long as the measurement is within that distance of the setpoint, neither output is used. Without a band, a small overshoot from the heater would turn on the air conditioner, whose own overshoot would turn on the heater, and you'd be paying for both of them to fight each other.
 
-## A pump that doses
+## Dosing pumps
 
-A tank isn't a tent. When you've added acid, the pH stays down: it doesn't drift back in minutes. So:
+Regulating the pH or the nutrients of a reservoir differs from regulating a temperature in one important respect: a tent cools down again on its own, but acid that's been added to a reservoir stays there. A PID that isn't configured for this will overdose. Therefore:
 
-- Set **Ki** to 0. It would go on adding for what was already dosed.
-- Make the **Period** long enough for a dose to mix, such as 10 minutes.
-- Set **Most per run** low. Several small doses are safer than one large one.
+- Set **Ki** to 0. The integral part would keep adding acid to make up for errors that have already been corrected.
+- Set a **Period** long enough for each dose to mix before the next measurement is taken, such as 10 minutes.
+- Set **Most per run** to a small amount. Several small doses that approach the setpoint are far safer than one that passes it.
 
-## When there's nothing to go by
+## When there's no measurement
 
-If the sensor stops, the Function can't know what's needed. Under **Without a measurement** you choose what happens then. The default state, which is mostly off, is right for a heater. For a fan that keeps a tent from overheating, a fixed percentage can be the safer choice.
+A controller can't regulate without a measurement, and at some point a sensor will fail. **Without a measurement** determines what the output does then. The default state, which is usually off, is the right choice for a heater. For a fan that prevents a tent from overheating, running it at a fixed percentage may be much safer than turning it off.
