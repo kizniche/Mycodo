@@ -28,7 +28,8 @@ OPTIONS: list[Any] = [
         "max": 86400,
         "required": True,
         "show_if": _WITH_ONE,
-        "help": "How long it's on before the measurement. It's shorter than the period, or measurements are left out.",
+        "help": "How long it's on before the measurement. Keep it shorter than the period: otherwise "
+        "measurements are left out.",
     },
     {
         "id": DURING,

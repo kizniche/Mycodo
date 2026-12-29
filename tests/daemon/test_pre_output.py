@@ -95,6 +95,35 @@ async def test_it_stays_on_for_who_wants_it_on(daemon, devices, valves, probe):
     assert switches(valves) == [] and state_of(daemon, tank).state == "on"
 
 
+async def test_an_action_of_the_input_keeps_what_it_asked_for(daemon, devices, valves, probe):
+    tank = add(devices)
+    pump = tank.channels[0].id
+    device = sensor(devices, tank.channels[0])
+    await begin(daemon, tank)
+    valves.calls.clear()
+    # As the Action "Output" asks, until something switches it
+    asked = daemon.sharing.ask(pump, device.id, device.name, True, action=True)
+    await eventually(lambda: switches(valves) == ["on"])
+    await daemon.measure(device.id)
+    await asyncio.sleep(0.1)
+    assert switches(valves) == ["on"] and state_of(daemon, tank).state == "on"
+    assert daemon.sharing.taken_over(pump, device.id, device.name, asked) == ""
+
+
+async def test_its_not_measured_once_someone_switched_it_off(daemon, devices, valves, probe):
+    tank = add(devices, settings={0: {"default": "keep"}})
+    device = sensor(devices, tank.channels[0], seconds=0.5, during=True)
+    await begin(daemon, tank)
+    asked = asyncio.create_task(daemon.measure(device.id))
+    await eventually(lambda: state_of(daemon, tank).state == "on")
+    await daemon.switch(tank.channels[0].id, "off", by="the user kyle")
+    with pytest.raises(ModuleError, match="switched off before it was done"):
+        await asked
+    # The next time it's switched on again, and off afterwards, also one that's left as it is
+    assert await daemon.measure(device.id) == {0: 1.0}
+    await eventually(lambda: state_of(daemon, tank).state == "off")
+
+
 async def test_two_inputs_take_turns(daemon, devices, valves, probe):
     tank = add(devices)
     some = [sensor(devices, tank.channels[0], during=True, name=name) for name in ("One", "Two", "Three")]

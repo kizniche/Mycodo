@@ -21,6 +21,8 @@ class PreOutput:
     def __init__(self, device: DeviceInfo, sharing: Sharing, turns: MutableMapping[str, asyncio.Lock]) -> None:
         """:param turns: a lock for each channel, the same for all Inputs: two with one channel take turns"""
         self._device, self._sharing, self._turns = device, sharing, turns
+        # A request of its own: one of the Input's Actions can have asked for the same channel
+        self._asker = f"{device.id} {pre_output.OUTPUT}"
         # Seconds a measurement can take
         self._longest = SETUP_TIMEOUT + max(MEASURE_TIMEOUT, device.period or 0.0)
 
@@ -45,18 +47,20 @@ class PreOutput:
             try:
                 await self._switch_on(channel, seconds + (self._longest if during else 0.0) + SPARE)
                 await asyncio.sleep(seconds)
+                if self._sharing.is_on(channel) is False:
+                    raise ModuleError("Not measured: its Pre Output was switched off before it was done")
                 if not during:
                     await self._switch_off(channel)
                 yield
             finally:
                 # At once, also when this is ended in the middle
                 with contextlib.suppress(LookupError):
-                    self._sharing.withdraw(channel, self._device.id)
+                    self._sharing.withdraw(channel, self._asker)
 
     async def _switch_on(self, channel: str, lasts: float) -> None:
         try:
-            self._sharing.ask(channel, self._device.id, self._device.name, True, lasts=lasts)
-            answer = await self._sharing.answer(channel, self._device.id)
+            self._sharing.ask(channel, self._asker, self._device.name, True, lasts=lasts)
+            answer = await self._sharing.answer(channel, self._asker)
         except LookupError:
             raise ModuleError("Not measured: its Pre Output isn't there any more, or isn't activated") from None
         if not answer.done:
@@ -64,5 +68,5 @@ class PreOutput:
 
     async def _switch_off(self, channel: str) -> None:
         with contextlib.suppress(LookupError):
-            self._sharing.withdraw(channel, self._device.id)
-            await self._sharing.answer(channel, self._device.id)
+            self._sharing.withdraw(channel, self._asker)
+            await self._sharing.answer(channel, self._asker)

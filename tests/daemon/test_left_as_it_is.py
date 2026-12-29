@@ -6,14 +6,14 @@ import asyncio
 
 import pytest
 
-from mycodo.daemon import demand
+from mycodo.daemon import demand, outputs
 from mycodo.daemon.demand import DEFAULT, Demand, Want
 from mycodo.registry import Registry
 from mycodo.services import DeviceService, ServiceError
 
 from ..helpers import eventually
 from .test_linked import link, linked  # noqa: F401
-from .test_outputs import add, daemon, never_together, recorded, running, sets, state_of, valves  # noqa: F401
+from .test_outputs import VALVES, add, daemon, never_together, recorded, running, sets, state_of, valves  # noqa: F401
 from .test_sharing import at, wanted
 
 pytestmark = pytest.mark.anyio
@@ -234,3 +234,28 @@ def test_what_can_be_set(database):
         devices.update_channel(pin.channels[0].id, settings={"record_inverted": True})
     with pytest.raises(ServiceError, match="true or false"):
         devices.update_channel(pin.channels[0].id, settings={"force": "yes"})
+
+
+async def test_how_often_its_looked_at_is_an_option_of_the_module(daemon, devices, registry, write_module, monkeypatch):
+    monkeypatch.setattr(outputs, "LOOK_LEAST", 0.02)
+    text = VALVES.replace('"id": "valves"', '"id": "plug"').replace(
+        '"name": "Valves",', '"name": "Plug", "look_every": "every",'
+    )
+    text = text.replace('"options": [', '"options": [{"id": "every", "type": "duration", "label": "Every", "min": 0}, ')
+    plug = registry.add_file(write_module(text, "plug.py"), "builtin").cls
+    device = devices.add("output", "plug", options={"every": 0.01})
+    devices.update(device.id, enabled=True)
+    await daemon.start()
+    await running(daemon, device)
+    # Switched by something else: found without anyone asking
+    plug.hardware[0] = True
+    await eventually(lambda: state_of(daemon, device).state == "on")
+    assert daemon._runners[device.id]._looks_every() == 0.02
+    # 0: only once it's switched
+    devices.update(device.id, options={"every": 0})
+    await daemon.reload(device.id)
+    await running(daemon, device)
+    plug.hardware[0] = not plug.hardware[0]
+    before = state_of(daemon, device).state
+    await asyncio.sleep(0.2)
+    assert state_of(daemon, device).state == before

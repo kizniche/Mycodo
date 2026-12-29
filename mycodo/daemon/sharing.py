@@ -541,6 +541,11 @@ class Sharing:
                 return Answer("failed", channel.problem or f"It isn't known whether {share.label} is off")
         return Answer("waiting" if share.waiting else "done", share.waiting)
 
+    def is_on(self, channel_id: str) -> bool | None:
+        """Whether a channel is on, as its Output says. None when it can't say, or isn't activated."""
+        found = self._find(channel_id)
+        return found[0].channels[found[1]].on if found is not None else None
+
     def goes_off(self, channel_id: str) -> bool:
         """Whether a channel is to be off, with all that's asked of it, and its Output is at it for the first
         time. One that failed before can fail for hours."""
