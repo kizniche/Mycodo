@@ -22,7 +22,7 @@ A sensor doesn't know about the heater, and the heater doesn't know about the se
 
 | You want to | Use |
 | --- | --- |
-| Hold something roughly, with something that shouldn't switch often: a fridge, a room | [On/Off Control](../reference/functions/on_off_control.md) |
+| Hold something roughly, with something that shouldn't switch often: a fridge, a room | [Bang-Bang Control](../reference/functions/bang_bang.md) |
 | Hold something closely: a tent, a tank | [PID](../reference/functions/pid.md) |
 | Have a light, a fan or a pump follow the clock | [Follow](../reference/functions/follow.md), with a schedule |
 | Have a fan turn faster the warmer it gets | [Follow](../reference/functions/follow.md), with a measurement |
@@ -31,7 +31,7 @@ A sensor doesn't know about the heater, and the heater doesn't know about the se
 | Do several things in turn when you press a button | [Run Actions](../reference/functions/run_actions.md) |
 | Go through phases, day by day | [Run a Program](../reference/functions/run_program.md) |
 
-On/Off Control, PID and Follow *keep* something as it should be. They look again and again, and put right what changed. At Set Times, Timer, Run Actions and Run a Program *do* something at a moment, and then they're done with it until the next time. When you can choose, take one that keeps: after a power cut, or when someone has switched the light by hand, it puts itself right.
+Bang-Bang Control, PID and Follow *keep* something as it should be. They look again and again, and put right what changed. At Set Times, Timer, Run Actions and Run a Program *do* something at a moment, and then they're done with it until the next time. When you can choose, take one that keeps: after a power cut, or when someone has switched the light by hand, it puts itself right.
 
 ## Actions
 

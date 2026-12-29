@@ -1,18 +1,20 @@
-"""What the PID and the on/off control have in common: a measurement, a setpoint, and an output to raise and
+"""What the PID and the bang-bang control have in common: a measurement, a setpoint, and an output to raise and
 one to lower it."""
 
 import time
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from mycodo.control.driving import DEFAULT, HOLD, LOOKS_EVERY, PAUSE, PERCENT, RESUME, Driven, Driving, limits
+from mycodo.control.driving import DEFAULT, HOLD, LOOKS_EVERY, PAUSE, PERCENT, PWM, RESUME, Driven, Driving, limits
 from mycodo.methods.words import says
 from mycodo.module import Is, MethodAnswer, ModuleError, Reading, tracking
 from mycodo.module.tracking import MEASUREMENT, METHOD, NUMBER
 
-RAISE, LOWER, BOTH = "raise", "lower", "both"
-# The channels of what's recorded
-SETPOINT, RAISING, LOWERING = 0, 1, 2
+# What it can: with one output, with one for each, or with one that does both
+RAISE, LOWER, BOTH, ONE = "raise", "lower", "both", "one"
+# The channels of what's recorded. The last is of the one that does both: only the bang-bang control has it
+SETPOINT, RAISING, LOWERING, TOGETHER = 0, 1, 2, 3
+RECORDED = {RAISE: RAISING, LOWER: LOWERING, ONE: TOGETHER}
 OUTPUTS, WITHOUT = "Outputs", "Without a measurement"
 
 MEASUREMENTS: list[Any] = [
@@ -82,12 +84,17 @@ COMMANDS: list[Any] = [
 
 
 def options(
-    types: list[str], raised_by: str, lowered_by: str, driven_by: Callable[[str, str, str], list[Any]] = limits
+    types: list[str],
+    raised_by: str,
+    lowered_by: str,
+    driven_by: Callable[[str, str, str], list[Any]] = limits,
+    one_by: Callable[[str, str, str], list[Any]] | None = None,
 ) -> tuple[list[Any], list[Any]]:
     """The options before and after those of the module itself.
 
     :param types: the types of output it can drive
     :param driven_by: gives the options that say how an output is driven, as ``limits()`` does
+    :param one_by: the same for one output with a duty cycle that does both, for a module that can do that
     """
     outputs: list[dict[str, Any]] = []
     for side, label, example in ((RAISE, "raises", raised_by), (LOWER, "lowers", lowered_by)):
@@ -105,6 +112,22 @@ def options(
             }
         )
         outputs += driven_by(f"{side}_", f"{side}_output", OUTPUTS)
+    if one_by is not None:
+        outputs.append(
+            {
+                "id": f"{ONE}_output",
+                "type": "channel",
+                "types": [PWM],
+                "controls": True,
+                "label": "Output",
+                "required": True,
+                "section": OUTPUTS,
+                "show_if": {"option": "direction", "equals": ONE},
+                "help": "One with a duty cycle that raises the measurement with a high one and lowers it with a low "
+                "one, or the other way around.",
+            }
+        )
+        outputs += one_by(f"{ONE}_", f"{ONE}_output", OUTPUTS)
     before = [
         {
             "id": "measurement",
@@ -122,6 +145,7 @@ def options(
                 {"value": RAISE, "label": "Raise it: heat, humidify, add"},
                 {"value": LOWER, "label": "Lower it: cool, dry, take away"},
                 {"value": BOTH, "label": "Do both, with an output for each"},
+                *([{"value": ONE, "label": "Do both, with one output"}] if one_by is not None else []),
             ],
             "default": RAISE,
             "section": OUTPUTS,
@@ -166,6 +190,19 @@ def options(
                 else "Only counts if there is one.",
             }
             for side, label in ((RAISE, "raises"), (LOWER, "lowers"))
+        ),
+        *(
+            [
+                percent
+                | {
+                    "id": f"{ONE}_without",
+                    "label": "The one that does both",
+                    "show_if": {"option": "without", "equals": PERCENT},
+                    "help": "Only counts if there is one.",
+                }
+            ]
+            if one_by is not None
+            else []
         ),
     ]
     return before, after
@@ -244,6 +281,8 @@ class Regulating(Driving):
 
     def _in_words(self, wanted: Mapping[str, float]) -> str:
         """How much is asked of each: "raising at 37 %"."""
+        if ONE in wanted:
+            return f"the output at {wanted[ONE]:.3g} %"
         parts = []
         for side, word in ((RAISE, "raising"), (LOWER, "lowering")):
             percent = wanted.get(side, 0.0)
@@ -289,14 +328,10 @@ class Regulating(Driving):
         self.show(f"Without a measurement: {self._in_words(wanted)}")
 
     def _record(self, setpoint: float | None, wanted: Mapping[str, float], more: Mapping[int, float]) -> None:
-        values = {channel: wanted.get(side, 0.0) for side, channel in ((RAISE, RAISING), (LOWER, LOWERING))}
-        found = {channel: value for channel, value in values.items() if self._has(channel)}
+        found = {RECORDED[side]: wanted.get(side, 0.0) for side in self._driven}
         if setpoint is not None:
             found[SETPOINT] = setpoint
         self.store(found | dict(more))
-
-    def _has(self, channel: int) -> bool:
-        return (RAISE if channel == RAISING else LOWER) in self._driven
 
     # Its commands
 

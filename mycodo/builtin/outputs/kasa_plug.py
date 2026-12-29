@@ -15,6 +15,7 @@ MODULE: OutputModule = {
     "dependencies": DEPENDENCIES,
     "channels": [{"channel": 0, "type": "on_off"}],
     "options": OPTIONS,
+    "look_every": "status_update",
 }
 
 

@@ -12,6 +12,7 @@ from mycodo.registry import Registry
 from mycodo.services import DeviceService, ServiceError
 
 from ..helpers import eventually
+from .test_linked import link, linked  # noqa: F401
 from .test_outputs import add, daemon, never_together, recorded, running, sets, state_of, valves  # noqa: F401
 from .test_sharing import at, wanted
 
@@ -190,6 +191,22 @@ async def test_force_command_sends_it_again(daemon, devices, valves):
         share.look_again(channel)
         await asyncio.sleep(0.05)
         assert len(sets(valves, number)) - before == times - 1
+
+
+async def test_force_command_of_linked_outputs(daemon, devices, valves, linked):
+    tank = add(devices, "Tank")
+    both = link(devices, *tank.channels[:2])
+    await daemon.start()
+    await at(daemon, both, "off")
+    channel, share = both.channels[0].id, daemon.sharing
+    for on in (True, False):
+        share.ask(channel, "b", "Button", on, action=True)
+        await at(daemon, both, "on" if on else "off", "Button")
+        before = len(sets(valves))
+        # A lamp that missed it gets it once more
+        share.ask(channel, "b", "Button", on, action=True)
+        await eventually(lambda before=before: len(sets(valves)) == before + 2)
+        assert sets(valves)[-1][1] == ("on" if on else "off")
 
 
 async def test_a_duty_cycle_recorded_inverted(daemon, devices, valves):

@@ -1,4 +1,4 @@
-"""Bring a duty cycle from what it is to another, in steps over a time."""
+"""Bring a duty cycle from what it is, or from a given one, to another, in steps over a time."""
 
 import time
 from collections.abc import Mapping
@@ -17,12 +17,22 @@ MODULE: ActionModule = {
     "id": "ramp",
     "name": "Ramp",
     "manufacturer": "Mycodo",
-    "description": "Brings a channel's duty cycle from what it is to another value, little by little over a time: "
+    "description": "Brings a channel's duty cycle from what it is, or from a value you set, to another one, "
+    "little by little over a time: "
     "a light that comes up like a sunrise, a fan that speeds up slowly.",
     "applies_to": ["function"],
     "takes": "over",
     "options": [
         {"id": "channel", "type": "channel", "label": "Channel", "types": ["pwm"], "required": True},
+        {
+            "id": "start",
+            "type": "number",
+            "label": "From",
+            "unit": "%",
+            "min": 0,
+            "max": 100,
+            "help": "It's set to this at once when the ramp begins. Empty: from what it's at by then.",
+        },
         {"id": "to", "type": "number", "label": "To", "unit": "%", "min": 0, "max": 100, "required": True},
         {"id": "over", "type": "duration", "label": "Over", "min": 1, "max": 86400, "required": True},
         {
@@ -56,14 +66,14 @@ class Ramp(Action):
         if who := self.outputs.about(options.channel).override:
             # Asking would only take the place of what others asked for, which counts again after the override
             return f"Not begun: {who} set a manual override"
-        at = self.outputs.state(options.channel)
+        at = self.outputs.state(options.channel) if options.start is None else options.start
         begin = float(at) if isinstance(at, int | float) and not isinstance(at, bool) else 0.0
         steps = max(1, min(STEPS_MOST, round(options.over / STEP)))
         every = options.over / steps
         began, value = time.monotonic(), begin
         until_next, for_a_time = 2 * every + STEP_LASTS, options.lasts == "time"
-        # It asks for what the channel is at right away, so whoever switches it before the first step is
-        # noticed. What isn't known can't be asked for
+        # It asks for its beginning right away, which can be what the channel is at, so whoever switches it before
+        # the first step is noticed. What isn't known can't be asked for
         first = 1 if at is None else 0
         for step in range(first, steps + 1):
             self.sleep(max(0.0, began + step * every - time.monotonic()))

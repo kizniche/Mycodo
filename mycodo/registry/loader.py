@@ -22,6 +22,7 @@ from mycodo.module.loading import (
     run_text,
 )
 from mycodo.registry import options as option_tools
+from mycodo.registry import pre_output
 from mycodo.registry.check import check_declaration
 from mycodo.registry.options import build_model, validate
 from mycodo.units import Units
@@ -178,6 +179,7 @@ def _module(
     source: str,
     path: Path | None,
 ) -> LoadedModule:
+    declaration = MappingProxyType(dict(pre_output.with_it(declaration)))
     return LoadedModule(
         kind=declaration["kind"],
         id=declaration["id"],

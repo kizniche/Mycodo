@@ -185,6 +185,9 @@ class InputModule(_Module, total=False):
 class OutputModule(_Module, total=False):
     channels: Required[list[Channel]]
     measurements: list[Measurement]
+    # For a module with get(): the id of a duration option that says how often it's asked what the hardware is at. 0
+    # is only after each switch. Without one it's every 30 seconds.
+    look_every: str
 
 
 class ActionList(TypedDict, total=False):

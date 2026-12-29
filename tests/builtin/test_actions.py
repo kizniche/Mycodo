@@ -32,8 +32,8 @@ def test_they_load_with_the_other_modules_that_come_with_mycodo():
     ]
     assert sorted(module.id for module in registry.all("function")) == [
         "at_time",
+        "bang_bang",
         "follow",
-        "on_off_control",
         "pid",
         "run_actions",
         "run_program",
@@ -144,6 +144,15 @@ def test_a_ramp_ends_at_its_value_for_the_chosen_time_and_starts_at_zero_from_of
     assert sets == [(0.0, 17.0), (50.0, 17.0), (100.0, 3600.0)]
     assert None not in {call[4] for call in context.outputs.calls}
     assert said == "From 0 to 100 % in 2 s, for 3600 s"
+
+
+def test_a_ramp_can_have_its_own_beginning(monkeypatch):
+    monkeypatch.setattr(ramp.time, "monotonic", lambda: 50.0)
+    context = FakeContext()
+    context.outputs.states[ID] = 80.0
+    said, sets, _ = ramped({"start": 0, "to": 50, "over": 2}, context)
+    assert sets == [(0.0, 17.0), (25.0, 17.0), (50.0, None)]
+    assert said == "From 0 to 50 % in 2 s, until something switches it"
 
 
 def test_a_ramp_isnt_begun_under_a_manual_override():

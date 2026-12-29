@@ -50,6 +50,7 @@ from mycodo.daemon.outputs import (
     Resume,
     check_duration,
 )
+from mycodo.daemon.pre_output import PreOutput
 from mycodo.daemon.runner import ERROR, RUNNING, STOP_TIMEOUT, STOPPED, InputRunner, Runner, Status, in_words, reason
 from mycodo.daemon.sharing import Sharing
 from mycodo.db import Database, DeviceKind, current_revision, head_revision, upgrade
@@ -235,6 +236,8 @@ class Daemon:
         # The methods as they were at the last check for changes that the daemon wasn't told of
         self._methods_stamp = ""
         self.sharing = Sharing(self._running_channel, self._publish_channel, lambda: self.clock.right)
+        # Of each channel that's an Input's Pre Output: whose turn it is
+        self._pre_output_turns: dict[str, asyncio.Lock] = {}
         self._others = Others(
             self._switch_linked,
             self._state_of_channel,
@@ -1841,7 +1844,12 @@ class Daemon:
             )
         else:
             runner = InputRunner(
-                module, context, on_change=self._publish_status, stop_timeout=self._stop_timeout, calls=apart
+                module,
+                context,
+                on_change=self._publish_status,
+                stop_timeout=self._stop_timeout,
+                calls=apart,
+                before=PreOutput(device, self.sharing, self._pre_output_turns).on,
             )
         if apart is not None:
             apart.on_ended = runner.ended

@@ -52,6 +52,8 @@ from mycodo.services.devices import LIMIT_MAX, STATE_MEASUREMENTS, channel_label
 SWITCH_TIMEOUT = 15.0
 # Seconds between looks at what the hardware reports, for a module that can read it back
 CHECK_INTERVAL = 30.0
+# The least of them, where an option of the module says how many
+LOOK_LEAST = 1.0
 # What's recorded for a channel whose state isn't known: after Mycodo ended without switching it
 UNKNOWN = -1.0
 ON, OFF = "on", "off"
@@ -488,7 +490,8 @@ class OutputRunner(Runner):
         """See to it that it goes on as it should. Returns whether its module's process ended: False when
         there's nothing to watch."""
         loop = asyncio.get_running_loop()
-        look_at = loop.time() + self._check_interval if self._reads else math.inf
+        every = self._looks_every()
+        look_at = loop.time() + every
         while not self._stopped and (self._reads or self._calls.can_end):
             wait = min(look_at, self._ons_at or math.inf) - loop.time()
             with contextlib.suppress(TimeoutError):
@@ -501,8 +504,16 @@ class OutputRunner(Runner):
                 await self._switch_the_others_on()
             if loop.time() >= look_at:
                 await self._look_at_each()
-                look_at = loop.time() + self._check_interval
+                look_at = loop.time() + every
         return False
+
+    def _looks_every(self) -> float:
+        """Seconds between looks at what the hardware is at. Endless for a module that can't say, or isn't to."""
+        option = self._module.declaration.get("look_every")
+        if not self._reads or option is None:
+            return self._check_interval if self._reads else math.inf
+        every = float(getattr(self._context.options, option, None) or 0.0)
+        return max(every, LOOK_LEAST) if every > 0 else math.inf
 
     async def _look_at_each(self) -> None:
         for channel in self.channels.values():

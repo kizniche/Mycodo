@@ -20,7 +20,7 @@ from typing import Any
 from mycodo.admin.cli import build_parser
 from mycodo.boards import boards
 from mycodo.config import DEFAULT_FILE, SETTINGS, Config
-from mycodo.registry import Registry
+from mycodo.registry import Registry, pre_output
 from mycodo.registry.commands import commands
 from mycodo.registry.loader import LoadedModule
 from mycodo.units import Units
@@ -234,8 +234,10 @@ def device_page(module: LoadedModule, units: Units) -> str:
             "Each channel also has the settings every Output has, such as its default state and its shortest times: "
             "see [Who decides about an output](../../understand/outputs.md).",
         ]
-    if module.options:
-        parts += ["## Settings", options_table(module.options)]
+    # Those that every Input has are on the page before
+    own = [option for option in module.options if option not in pre_output.OPTIONS]
+    if own:
+        parts += ["## Settings", options_table(own)]
     if said.get("channel_options"):
         parts += ["## Settings of each channel", options_table(said["channel_options"])]
     lists = said.get("actions")
@@ -271,7 +273,14 @@ def device_index(kind: str, modules: Sequence[LoadedModule], units: Units) -> st
             row.append(text(", ".join(sorted(found)) or "What you choose"))
         rows.append(row)
     head = [title[:-1], "What it does", *(["Measures"] if kind == "input" else [])]
-    return f"# {title}\n\n{about} These come with Mycodo.\n\n{table(head, rows)}\n"
+    parts = [f"# {title}", f"{about} These come with Mycodo.", table(head, rows)]
+    if kind == "input":
+        parts += [
+            "## Settings that every Input has",
+            "An Input that measures by itself, every so often, has these beside its own. One that listens hasn't.",
+            options_table(pre_output.OPTIONS),
+        ]
+    return "\n\n".join(parts) + "\n"
 
 
 def units_page(units: Units) -> str:

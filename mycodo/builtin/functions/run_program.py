@@ -27,7 +27,7 @@ MODULE: FunctionModule = {
         "By itself this switches nothing. What the program does is up to you: add Actions that run when a step "
         "begins or ends, to switch the lights or write in the log.",
         "Other Functions can go by it, so all of them are at the same day of the grow: choose this Function under "
-        '"Goes by the run" of a PID, an On/Off Control or a Follow Function. Freeze it, or put it on another day, '
+        '"Goes by the run" of a PID, a Bang-Bang Control or a Follow Function. Freeze it, or put it on another day, '
         "and they follow.",
         "To set it up: make a program under Methods, pick it on this Function's page under Program, and save. Add the "
         "Actions you want and activate each of them. Activate this Function last: it begins at once, or on the date "

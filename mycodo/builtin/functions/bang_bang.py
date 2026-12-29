@@ -5,7 +5,7 @@ from typing import Any
 
 from mycodo.control import pid, regulating
 from mycodo.control.driving import ON_OFF, PWM
-from mycodo.control.regulating import BOTH, COMMANDS, LOWER, MEASUREMENTS, RAISE, Regulating
+from mycodo.control.regulating import BOTH, COMMANDS, LOWER, MEASUREMENTS, ONE, RAISE, TOGETHER, Regulating
 from mycodo.module import FunctionModule, ModuleError, Reading, uptime
 
 DISTANCES = "When it switches"
@@ -33,11 +33,36 @@ def _duty_cycles(prefix: str, output: str, section: str) -> list[Any]:
     ]
 
 
+def _three_duty_cycles(prefix: str, output: str, section: str) -> list[Any]:
+    """Of the one output that raises it and lowers it."""
+    return [
+        {
+            "id": f"{prefix}{name}",
+            "type": "number",
+            "label": label,
+            "unit": "%",
+            "min": 0,
+            "max": 100,
+            "default": default,
+            "live": True,
+            "section": section,
+            "show_if": {"option": output, "types": [PWM]},
+            "help": help_,
+        }
+        for name, label, default, help_ in (
+            ("increase", "Duty cycle to increase it", 90, "While it's below the setpoint by more than the hysteresis."),
+            ("maintain", "Duty cycle to maintain it", 55, "While it's between the two."),
+            ("decrease", "Duty cycle to decrease it", 20, "While it's above the setpoint by more than the hysteresis."),
+        )
+    ]
+
+
 BEFORE, AFTER = regulating.options(
     [ON_OFF, PWM],
     raised_by="A heater, a humidifier, a valve that fills a tank.",
     lowered_by="A fan, a cooler, a dehumidifier.",
     driven_by=_duty_cycles,
+    one_by=_three_duty_cycles,
 )
 DISTANCE: Any = {
     "type": "measurement_value",
@@ -51,22 +76,25 @@ DISTANCE: Any = {
 
 MODULE: FunctionModule = {
     "kind": "function",
-    "id": "on_off_control",
-    "name": "On/Off Control",
+    "id": "bang_bang",
+    "name": "Bang-Bang Control",
     "manufacturer": "Mycodo",
-    "description": "Works like a thermostat: heats when it's too cold and stops when it's warm enough. For anything "
-    "that can be measured, and for lowering it too.",
+    "description": "On/off control with hysteresis, as a thermostat does it: heats when it's too cold and stops when "
+    "it's warm enough. For anything that can be measured, and for lowering it too.",
     "guide": [
         "It switches an output on when the measurement is further from the setpoint than you allow, and off again when "
         "it's far enough on the other side. With 24 °C as the setpoint and 0.5 °C below and above, a heater goes on "
         "below 23.5 °C and off above 24.5 °C.",
         "Use this for something that doesn't need to be exact, or that shouldn't be switched often, such as a fridge "
         "or a compressor. For something that's to be held closer, use a PID.",
-        "To set it up: choose the measurement, the setpoint, the output and the two distances, save, and activate it. "
-        "The setpoint can be a number, or follow a schedule or a program that you make under Methods, or another "
-        "measurement.",
+        "To set it up: choose the measurement, the setpoint, the output and the hysteresis below and above, "
+        "save, and activate it. The setpoint can be a number, or follow a schedule or a program that you make under "
+        "Methods, or another measurement.",
         "With an output for each direction, heating goes on until the setpoint and not further, since cooling would "
         "begin above it. Cooling likewise.",
+        "One output with a duty cycle can do both, such as a valve that mixes warm and cold water, or a fan that's to "
+        "speed up when it's too warm and slow down when it's too cold. It then has three duty cycles: one that "
+        "increases the measurement, one that maintains it, and one that decreases it.",
     ],
     # At each new measurement besides, and for one that stops coming
     "period": 60,
@@ -74,21 +102,32 @@ MODULE: FunctionModule = {
     "period_help": "It looks at every new measurement at once, whatever this is. This is how often it looks besides, "
     "for a sensor that has stopped.",
     "clock": "setpoint_wait_for_clock",
-    "measurements": MEASUREMENTS,
+    "measurements": [
+        *MEASUREMENTS,
+        {
+            "channel": TOGETHER,
+            "kind": "duty_cycle",
+            "unit": "percent",
+            "name": "Output",
+            "help": "The duty cycle it asks of the one output that does both. Nothing with an output for each.",
+        },
+    ],
     "options": [
         *BEFORE,
         DISTANCE
         | {
             "id": "below",
-            "label": "Below the setpoint by",
-            "help": "What raises it goes on when the measurement is lower than that, and what lowers it goes off. "
-            "Too small, and the output is switched often: more than the sensor's value jumps by itself.",
+            "label": "Hysteresis below",
+            "help": "How far below the setpoint it may be. What raises it goes on when the measurement is lower than "
+            "that, and what lowers it goes off. Too small, and the output is switched often: more than the "
+            "sensor's value jumps by itself.",
         },
         DISTANCE
         | {
             "id": "above",
-            "label": "Above the setpoint by",
-            "help": "What raises it goes off when the measurement is higher than that, and what lowers it goes on.",
+            "label": "Hysteresis above",
+            "help": "How far above the setpoint it may be. What raises it goes off when the measurement is higher than "
+            "that, and what lowers it goes on.",
         },
         *AFTER,
     ],
@@ -99,7 +138,7 @@ MODULE: FunctionModule = {
 WAS_ON = "on"
 
 
-class OnOffControl(Regulating):
+class BangBang(Regulating):
     steady = True
 
     def setup(self) -> None:
@@ -119,14 +158,19 @@ class OnOffControl(Regulating):
             return
         if not any(distances):
             raise ModuleError(
-                "One of the two distances has to be above 0: the output would be switched at every change otherwise"
+                "The hysteresis has to be above 0 on one side: the output would be switched at every change otherwise"
             )
         if options.direction == BOTH and not all(distances):
-            raise ModuleError("Both distances have to be above 0, or raising and lowering would take turns")
+            raise ModuleError(
+                "The hysteresis has to be above 0 on both sides, or raising and lowering would take turns"
+            )
 
     def work_out(self, now: float, setpoint: float, reading: Reading) -> dict[str, float]:
         o, value, both, was = self.options, reading.value, self.options.direction == BOTH, self._on
         low, high = setpoint - (o.below or 0.0), setpoint + (o.above or 0.0)
+        if o.direction == ONE:
+            now_ = "increase" if value < low else "decrease" if value > high else "maintain"
+            return {ONE: float(getattr(o, f"{ONE}_{now_}") or 0.0)}
         # Each goes on past the setpoint, except where the other would begin there
         if self._on == RAISE:
             enough = value >= setpoint if both else value > high

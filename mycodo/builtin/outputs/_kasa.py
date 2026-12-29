@@ -24,6 +24,16 @@ OPTIONS: list[Option] = [
         "help": "The device's IP address or host name. A fixed address for it in the router keeps it the same.",
     },
     {
+        "id": "status_update",
+        "type": "duration",
+        "label": "Status Update",
+        "default": 30,
+        "min": 0,
+        "max": 86400,
+        "help": "How often it's asked what it's at. That's how a switch at the device itself or in the Kasa app is "
+        "noticed, and that it's gone from the network. 0: only after Mycodo switched it.",
+    },
+    {
         "id": "username",
         "type": "text",
         "label": "TP-Link account",

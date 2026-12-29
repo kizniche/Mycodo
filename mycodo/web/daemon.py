@@ -186,9 +186,12 @@ class DaemonClient:
             raise
         return {}
 
-    async def measure(self, device_id: str) -> dict[str, float]:
-        """Have a device measure now. Raises DaemonDown, or DaemonRefused with the device's reason."""
-        answer = await self._send("POST", f"/devices/{device_id}/measure", timeout=60.0)
+    async def measure(self, device_id: str, takes: float = 0.0) -> dict[str, float]:
+        """Have a device measure now. Raises DaemonDown, or DaemonRefused with the device's reason.
+
+        :param takes: seconds it waits before it measures: for its Pre Output
+        """
+        answer = await self._send("POST", f"/devices/{device_id}/measure", timeout=60.0 + takes)
         values: dict[str, float] = answer["values"]
         return values
 

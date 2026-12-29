@@ -16,11 +16,26 @@ A Function doesn't switch an output. It *asks* for it: "on", "at 40 %", "on for 
 
 An example: a fan is used by a Function against heat and by one against humidity. It's warm enough, but too humid: the fan runs. Neither has to know about the other.
 
-"In charge" are a PID, an On/Off Control and a Follow Function, for as long as they work. A Timer is only in charge while it asks for something.
+"In charge" are a PID, a Bang-Bang Control and a Follow Function, for as long as they work. A Timer is only in charge while it asks for something.
+
+## Left as it is
+
+**Default state** can also be **Left as it is**. Starting Mycodo then switches nothing: a light that was on before an update is still on after it, provided that **When Mycodo stops** leaves it alone as well. Mycodo asks the device what it's at. One that can't say has an unknown state until something switches it.
+
+From then on it stays as you or an Action switched it. There's one exception, on purpose. It goes *off* after something that was meant to end:
+
+- a time it was on for, or a manual override
+- a Function that was in charge, once it's deactivated or fails, or has had nothing to go by for a minute after Mycodo started
+
+So a heater doesn't stay on because the thermostat that switched it on is gone. A GPIO pin has the choice only if it can be read back, since a pin is reset when the computer starts.
+
+## A device that misses a command
+
+A relay on a pin does what it's told. A plug on Wi-Fi can miss a command, and Mycodo then believes something that isn't so. With **Force Command** ticked in a channel's settings, what a Function or an Action asks for is sent each time, although the output should be at it already. It's ticked from the beginning for outputs on the network, over Bluetooth and for linked outputs. What you switch by hand is always sent.
 
 ## When one is to decide alone
 
-Sometimes "on while any asks" is wrong. Say a tent has a good sensor and a cheap one as a backup, each with an On/Off Control for the same heater. The backup should only heat when the good one has failed. Then give them an order.
+Sometimes "on while any asks" is wrong. Say a tent has a good sensor and a cheap one as a backup, each with a Bang-Bang Control for the same heater. The backup should only heat when the good one has failed. Then give them an order.
 
 On the output's page, under **Which Function decides**, give a number to the ones that decide alone. Number 1 decides, on *and* off, while it works. When it fails, has no measurement, is paused or deactivated, the next one takes over. The ones without a number come after those that have one.
 

@@ -28,7 +28,7 @@ _COMMON = {
 }  # fmt: skip
 _BY_KIND = {
     "input": {"measurements", "listens", "measurements_from"},
-    "output": {"channels", "measurements"},
+    "output": {"channels", "measurements", "look_every"},
     "function": {"measurements", "actions", "on_change", "clock"},
     "action": {"applies_to", "time_limit", "takes"},
 }
@@ -174,16 +174,14 @@ def check_declaration(declaration: Any, units: Units) -> list[Problem]:
     elif kind == "output":
         channels = _check_channels(declaration.get("channels"), problems, _booleans(declaration))
         problems += _check_measurements(declaration.get("measurements", []), units, channels=channels)
+        if "look_every" in declaration and not _is_option(declaration, declaration["look_every"], "duration"):
+            problem("look_every", "look_every names a duration option of the module: how often its get() is asked")
     elif kind == "function":
         problems += _check_lists(declaration.get("actions", False))
         if not isinstance(declaration.get("on_change", False), bool):
             problem("on_change", "on_change is True or False")
-        if "clock" in declaration:
-            options = declaration.get("options", [])
-            listed = options if isinstance(options, list) else []
-            named = [one for one in listed if isinstance(one, Mapping) and one.get("id") == declaration["clock"]]
-            if not named or named[0].get("type") != "boolean":
-                problem("clock", "clock names a boolean option of the module: whether to wait until the clock is right")
+        if "clock" in declaration and not _is_option(declaration, declaration["clock"], "boolean"):
+            problem("clock", "clock names a boolean option of the module: whether to wait until the clock is right")
         listed = declaration.get("options", [])
         methods = [
             one.get("id")
@@ -201,14 +199,19 @@ def check_declaration(declaration: Any, units: Units) -> list[Problem]:
         ):
             problem("time_limit", "time_limit is a number of seconds above 0, and a day at most")
         if "takes" in declaration:
-            options = declaration.get("options", [])
-            listed = options if isinstance(options, list) else []
-            named = [one for one in listed if isinstance(one, Mapping) and one.get("id") == declaration["takes"]]
-            if not named or named[0].get("type") != "duration":
+            if not _is_option(declaration, declaration["takes"], "duration"):
                 problem("takes", "takes names a duration option of the module: how long one run takes")
             elif limit is not None:
                 problem("takes", "An Action has a time_limit, or takes as long as an option says, not both")
     return problems
+
+
+def _is_option(declaration: Mapping[str, Any], name: Any, type_: str) -> bool:
+    """Whether one of a module's options has this id, and this type."""
+    options = declaration.get("options", [])
+    listed = options if isinstance(options, list) else []
+    named = [one for one in listed if isinstance(one, Mapping) and one.get("id") == name]
+    return bool(named) and named[0].get("type") == type_
 
 
 def _check_lists(actions: Any) -> list[Problem]:

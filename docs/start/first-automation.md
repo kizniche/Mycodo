@@ -5,7 +5,7 @@ Now the sensor decides about the relay. You'll build a thermostat: a heater goes
 ## 1. Add it
 
 1. Open **Functions** and press **Add**.
-2. Find **On/Off Control** and press its **Add** button.
+2. Find **Bang-Bang Control** and press its **Add** button.
 
 **What it does** explains it, and how to set it up. Every Function has that.
 
@@ -20,8 +20,8 @@ Look at the temperature your sensor shows now. The example assumes 22 °C.
 | **Setpoint** | 24: two degrees above what it's now |
 | **It can** | **Raise it: heat, humidify, add** |
 | **Output that raises it** | the relay |
-| **Below the setpoint by** | 0.5 |
-| **Above the setpoint by** | 0.5 |
+| **Hysteresis below** | 0.5 |
+| **Hysteresis above** | 0.5 |
 
 Press **Save and activate**.
 
@@ -29,7 +29,7 @@ Press **Save and activate**.
 
 It's 22 °C, which is below 23.5, so the relay clicks on. The Function's page says so in one line: the temperature, the setpoint, and that it's raising.
 
-Now warm the sensor between your fingers. Above 24.5 °C the relay clicks off. Let it cool: it stays off at 24, and at 23.9, and only goes on again below 23.5. That gap is on purpose. Without it the relay would click at every small change.
+Now warm the sensor between your fingers. Above 24.5 °C the relay clicks off. Let it cool: it stays off at 24, and at 23.9, and only goes on again below 23.5. That gap is the *hysteresis*, and it's there on purpose. Without it the relay would click at every small change.
 
 ## 4. Try to get in its way
 

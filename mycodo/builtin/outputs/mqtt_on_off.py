@@ -1,6 +1,6 @@
 """On and off, published to an MQTT topic."""
 
-from mycodo.builtin.outputs._mqtt import BROKER, DELIVERY, DEPENDENCIES, MqttPublisher, filled
+from mycodo.builtin.outputs._mqtt import BROKER, CONNECTION, DELIVERY, DEPENDENCIES, MqttPublisher, filled
 from mycodo.module import ModuleError, OutputModule
 
 MODULE: OutputModule = {
@@ -32,6 +32,7 @@ MODULE: OutputModule = {
             "time. A device that can time itself then goes off even if the off is lost.",
         },
         *DELIVERY,
+        *CONNECTION,
     ],
 }
 

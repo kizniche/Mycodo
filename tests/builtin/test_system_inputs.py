@@ -78,6 +78,19 @@ def test_memory(tmp_path, monkeypatch):
     (tmp_path / "self" / "status").write_text("Name:\tpython\nUid:\t1 1 1 1\nVmRSS:\t  100000 kB\n")
     module = create(system_memory.SystemMemory, {}, FakeContext())
     assert module.measure() == {0: 6144.0, 1: 2048.0, 2: 102.4}
+    # The web server is a program of its own, among others
+    for number, command in (
+        ("10", b"/opt/mycodo/current/venv/bin/python\0/opt/mycodo/current/venv/bin/mycodo-web\0"),
+        ("11", b"/usr/bin/less\0-N\0/var/log/mycodo-web\0"),
+        ("12", b"/opt/mycodo/current/venv/bin/python\0/opt/mycodo/current/venv/bin/mycodo-daemon\0"),
+        ("13", b""),
+    ):
+        (tmp_path / number).mkdir()
+        (tmp_path / number / "cmdline").write_bytes(command)
+        (tmp_path / number / "status").write_text("VmRSS:\t   50000 kB\n")
+    # It ended while it was looked for
+    (tmp_path / "14").mkdir()
+    assert module.measure() == {0: 6144.0, 1: 2048.0, 2: 102.4, 3: 51.2}
     (tmp_path / "meminfo").write_text("MemTotal:        8000000 kB\n")
     with pytest.raises(ModuleError, match="no MemAvailable"):
         module.measure()

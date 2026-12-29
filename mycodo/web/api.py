@@ -25,7 +25,7 @@ from starlette.exceptions import HTTPException
 from mycodo.db import Permission
 from mycodo.measurements import MeasurementStore, read_values
 from mycodo.measurements.types import Function, StoreError
-from mycodo.registry import InvalidOptions, Registry
+from mycodo.registry import InvalidOptions, Registry, pre_output
 from mycodo.registry.commands import commands as declared_commands
 from mycodo.services import (
     DeviceInfo,
@@ -41,6 +41,7 @@ from mycodo.services import (
     UserInfo,
     UserService,
 )
+from mycodo.services import rescale as rescaling
 from mycodo.services.devices import UNSET, commands_of
 from mycodo.text import all_sound, json_bytes
 from mycodo.web.ages import age_of, is_old
@@ -106,6 +107,11 @@ class MeasurementOut(BaseModel):
     on_change: bool = Field(
         default=False,
         description="Stored only when it changes (a switch, an Output's state): each value holds until the next",
+    )
+    rescale: dict[str, Any] | None = Field(
+        default=None,
+        description="How each value is changed before it's recorded, with a method: none, linear or equation. "
+        "kind, storage_unit and display_unit are of the rescaled values. null: it can't be rescaled",
     )
 
 
@@ -368,6 +374,11 @@ class MeasurementChange(Taken):
     name: str | None = None
     enabled: bool | None = None
     display_unit: str | None = Field(default=None, description="null shows it in its storage unit")
+    rescale: dict[str, Any] | None = Field(
+        default=None,
+        description="method: none, linear (with from_min, from_max, to_min, to_max and invert) or equation (with "
+        "equation, in which x is the value). For the last two also the kind and unit of the rescaled values",
+    )
 
 
 class GroupOut(BaseModel):
@@ -614,10 +625,13 @@ def create_api(
                     kind=one.kind,
                     name=one.name,
                     enabled=one.enabled,
-                    source_unit=one.source_unit,
+                    source_unit=one.reported_unit,
                     storage_unit=one.storage_unit,
                     display_unit=one.display_unit,
                     on_change=one.on_change,
+                    rescale=rescaling.as_options(one.kind, one.source_unit, one.transform)
+                    if one.can_be_rescaled
+                    else None,
                 )
                 for one in device.measurements
             ],
@@ -982,8 +996,8 @@ def create_api(
     )
     async def measure(request: Request, device_id: str) -> MeasuredOut:
         await user_of(request, Permission.EDIT_CONTROLLERS)
-        await run_in_threadpool(devices.get, device_id)
-        return MeasuredOut(values=await daemon.measure(device_id))
+        device = await run_in_threadpool(devices.get, device_id)
+        return MeasuredOut(values=await daemon.measure(device_id, pre_output.seconds(device.options)))
 
     @api.get("/devices/{device_id}/log", summary="A device's newest log lines, the oldest first", tags=["Devices"])
     async def device_log(request: Request, device_id: str) -> list[LogLine]:
@@ -995,13 +1009,13 @@ def create_api(
 
     @api.patch(
         "/measurements/{measurement_id}",
-        summary="Change a measurement's name, unit shown, or whether it's recorded",
+        summary="Change a measurement's name, unit shown, rescaling, or whether it's recorded",
         tags=["Measurements"],
     )
     async def change_measurement(request: Request, measurement_id: str, change: MeasurementChange) -> DeviceOut:
         await user_of(request, Permission.EDIT_SETTINGS, Permission.VIEW_SETTINGS)
         sent = {name: getattr(change, name) for name in change.model_fields_set}
-        for name in ("name", "enabled"):
+        for name in ("name", "enabled", "rescale"):
             if name in sent and sent[name] is None:
                 raise ApiError(400, f"{name} can't be null", errors={name: "A value is needed"})
         before = await run_in_threadpool(devices.device_of_measurement, measurement_id)

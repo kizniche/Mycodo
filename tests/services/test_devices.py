@@ -53,6 +53,9 @@ def test_a_new_device_has_what_its_module_declares(devices):
         "api_key": None,
         "offset": 0.0,
         "city": None,
+        "pre_output": None,
+        "pre_output_duration": None,
+        "pre_output_during_measure": False,
     }
     assert [(channel.number, channel.name) for channel in sensor.channels] == [(0, ""), (1, ""), (2, "")]
     assert [(m.channel, m.kind, m.source_unit, m.storage_unit, m.name, m.enabled) for m in sensor.measurements] == [
@@ -731,6 +734,8 @@ def test_a_channels_name_its_modules_options_and_mycodos_own_settings(devices):
         "max_on": 3600.0,
         "after_max_on": 600.0,
         "order": [],
+        "force": False,
+        "record_inverted": False,
         "interlocks": [],
     }
     # The daemon takes these up without starting the device again, which would switch it
@@ -756,7 +761,6 @@ def test_a_channels_name_its_modules_options_and_mycodos_own_settings(devices):
 @pytest.mark.parametrize(
     "settings, problem",
     [
-        ({"default": "keep"}, "default is one of off, on"),
         # Not as it was before: how long the system was off isn't known
         ({"default": "last"}, "default is one of off, on"),
         ({"shutdown": "last"}, "shutdown is one of off, on, keep"),
@@ -791,7 +795,7 @@ def test_what_else_a_channel_cant_be(devices):
         devices.update_channel(relay.id, settings={"interlocks": [{"channel": sensor.channels[0].id}]})
     with pytest.raises(ServiceError, match="The wait after the other went off is from 0 to 604800 seconds"):
         devices.update_channel(relay.id, settings={"interlocks": [{"channel": dimmer.id, "wait": -1}]})
-    with pytest.raises(ServiceError, match="default is one of off, on, or a duty cycle from 0 to 100"):
+    with pytest.raises(ServiceError, match="default is one of off, on, keep, or a duty cycle from 0 to 100"):
         devices.update_channel(dimmer.id, settings={"default": 140})
     with pytest.raises(NotAllowed, match="Only an Output's channel has these settings"):
         devices.update_channel(sensor.channels[0].id, settings={"min_on": 5})

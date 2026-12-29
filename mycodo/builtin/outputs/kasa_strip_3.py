@@ -19,6 +19,7 @@ MODULE: OutputModule = {
         {"channel": 2, "type": "on_off", "name": "Outlet 3"},
     ],
     "options": OPTIONS,
+    "look_every": "status_update",
 }
 
 

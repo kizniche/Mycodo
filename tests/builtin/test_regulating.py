@@ -1,4 +1,4 @@
-"""The PID, the on/off control and Follow: what they ask of their outputs, run by run."""
+"""The PID, the bang-bang control and Follow: what they ask of their outputs, run by run."""
 
 import json
 import uuid
@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from mycodo.builtin.functions import follow, on_off_control, pid
+from mycodo.builtin.functions import bang_bang, follow, pid
 from mycodo.control import driving, regulating
 from mycodo.methods import Answer as MethodAnswer
 from mycodo.methods import Is
@@ -38,7 +38,7 @@ class Run:
         self.context = FakeContext(latest={_id("air"): 20.0})
 
     def make(self, module, context=None, period=30.0, types=None, **options):
-        cls = {"pid": pid.PID, "on_off": on_off_control.OnOffControl, "follow": follow.Follow}[module]
+        cls = {"pid": pid.PID, "on_off": bang_bang.BangBang, "follow": follow.Follow}[module]
         first = {"measurement": AIR, "setpoint": 24, "raise_output": HEATER, "lower_output": FAN}
         self.context = context or self.context
         self.context.period = period
@@ -337,7 +337,7 @@ def test_at_least_is_no_more_than_at_most(play):
 @pytest.mark.parametrize("module", ["pid", "on_off"])
 def test_the_same_output_cant_do_both(play, module):
     registry = Registry.with_builtin()
-    found = registry.get("function", {"pid": "pid", "on_off": "on_off_control"}[module])
+    found = registry.get("function", {"pid": "pid", "on_off": "bang_bang"}[module])
     options = found.validate({"direction": "both", "raise_output": FAN, "lower_output": FAN})
     with pytest.raises(ModuleError, match="can't both raise and lower"):
         found.cls.validate(options)
@@ -345,7 +345,7 @@ def test_the_same_output_cant_do_both(play, module):
     found.cls.validate(found.validate({"direction": "raise", "raise_output": FAN, "lower_output": FAN}))
 
 
-# The on/off control
+# The bang-bang control
 
 
 def test_it_goes_on_below_and_off_above(play):
@@ -407,6 +407,34 @@ def test_a_duty_cycle_for_on_and_for_the_rest(play):
     assert play.run(24) == [("set", "fan", None, 20, 35)] and play.run(26) == [("set", "fan", None, 80, 35)]
 
 
+def test_one_output_that_does_both(play):
+    one = {"direction": "one", "one_output": FAN, "raise_output": None, "lower_output": None}
+    play.make("on_off", period=60, setpoint=24, below=0.5, above=1, types={"fan": "pwm"}, **one)
+
+    def at(air):
+        ((_, _, _, percent, _),) = play.run(air)
+        assert play.stored() == {0: 24, 3: percent}
+        return percent
+
+    # As far as the hysteresis goes on each side it's maintained, also on the way back
+    assert [at(air) for air in (23.4, 23.5, 24, 25, 25.1, 24.9, 23.4)] == [90, 55, 55, 55, 20, 55, 90]
+    assert play.shown.endswith("the output at 90 %")
+    play.function.hold()
+    assert at(30) == 90
+    play.make("on_off", FakeContext(), below=1, above=1, one_maintain=0, one_decrease=100, types={"fan": "pwm"}, **one)
+    assert play.run(24) == [("off", "fan")] and play.run(26) == [("set", "fan", None, 100, 35)]
+
+
+def test_one_output_without_a_measurement(play):
+    one = {"direction": "one", "one_output": FAN, "raise_output": None, "lower_output": None}
+    options = {"below": 1, "above": 1, "without": "percent", "one_without": 40} | one
+    play.make("on_off", types={"fan": "pwm"}, max_age=1, **options)
+    play.run(20)
+    play.context.latest_values.clear()
+    assert play.run() == [("set", "fan", None, 40, 35)]
+    assert play.shown == "Without a measurement: the output at 40 %"
+
+
 def test_what_was_on_goes_on_after_a_short_stop(play):
     def after(seconds):
         play.make("on_off", FakeContext(), below=1, above=1)
@@ -421,8 +449,8 @@ def test_what_was_on_goes_on_after_a_short_stop(play):
     assert after(60) == ("set", "heater", "on") and after(700) == ("off", "heater")
 
 
-def test_its_two_distances(play):
-    found = Registry.with_builtin().get("function", "on_off_control")
+def test_its_hysteresis(play):
+    found = Registry.with_builtin().get("function", "bang_bang")
 
     def check(**options):
         found.cls.validate(found.validate(options))
@@ -431,7 +459,7 @@ def test_its_two_distances(play):
     check(below=0, above=1)
     with pytest.raises(ModuleError, match="has to be above 0"):
         check(below=0, above=0)
-    with pytest.raises(ModuleError, match="Both distances"):
+    with pytest.raises(ModuleError, match="on both sides"):
         check(below=0, above=1, direction="both")
     with pytest.raises(InvalidOptions):
         check(below=-1, above=1)

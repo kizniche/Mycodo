@@ -155,6 +155,8 @@ def test_a_complete_declaration_has_no_problems(declaration):
         (ACTION, {"time_limit": 86401}, "time_limit", "above 0, and a day at most"),
         (ACTION, {"time_limit": True}, "time_limit", "above 0, and a day at most"),
         (ACTION, {"takes": "seconds"}, "takes", "names a duration option"),
+        (OUTPUT, {"look_every": "seconds"}, "look_every", "names a duration option"),
+        (OUTPUT, {"look_every": "seconds", "options": [{"id": "seconds", "type": "integer", "label": "S"}]}, "look_every", "names a duration option"),
         (ACTION, {"takes": "seconds", "options": [{"id": "seconds", "type": "number", "label": "S"}]}, "takes", "names a duration option"),
         (ACTION, {"takes": "seconds", "time_limit": 5, "options": [{"id": "seconds", "type": "duration", "label": "S"}]}, "takes", "not both"),
         (FUNCTION, {"time_limit": 5}, "time_limit", "has no field with this name"),
@@ -175,6 +177,7 @@ def test_each_problem_names_its_field_and_what_to_change(base, change, field, me
         (ACTION, {"time_limit": 0.5}),
         (ACTION, {"time_limit": 86400}),
         (ACTION, {"takes": "seconds", "options": [{"id": "seconds", "type": "duration", "label": "S"}]}),
+        (OUTPUT, {"look_every": "seconds", "options": [{"id": "seconds", "type": "duration", "label": "S"}]}),
     ],
 )
 def test_how_actions_run_is_declared(base, change):
@@ -197,7 +200,10 @@ def test_a_module_file_is_loaded_with_its_declaration_class_and_options(write_mo
     assert module.validate({"offset": 2}).offset == 2
     assert module.validate({}).i2c.address == "0x76"
     assert module.options_version == 1
-    assert [option["id"] for option in module.options] == ["i2c", "api_key", "offset", "city"]
+    own = ["i2c", "api_key", "offset", "city"]
+    # After its own, those every Input has that measures by itself
+    pre_output = ["pre_output", "pre_output_duration", "pre_output_during_measure"]
+    assert [option["id"] for option in module.options] == [*own, *pre_output]
 
 
 def problems_of(path):

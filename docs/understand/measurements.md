@@ -8,6 +8,42 @@ Nearly every kind of measurement is stored in one unit, and shown in the one you
 
 [All kinds and units](../reference/units.md).
 
+## Rescaling
+
+An analog sensor doesn't report a pH or a water level. It reports volts, and only you know what they mean. Press **Rescale** beside a measurement on its Input's page, and choose a **Rescale Method**:
+
+- **Linear** takes two points. A pressure sensor with 0.5 V at 0 psi and 4.5 V at 100 psi has **Unscaled Unit Min** 0.5, **Unscaled Unit Max** 4.5, **Rescaled Unit Min** 0 and **Rescaled Unit Max** 100. At 2.5 V, 50 psi are recorded. The line goes on beyond the two points, so 0.4 V are -2.5 psi. **Invert Scale** swaps the two rescaled values, for a sensor that reports less the more there is.
+- **Equation** takes a formula, in which x is what the sensor reports: `(x - 2.5) * -5.7 + 7`. Use it for a sensor whose curve isn't a line, or to correct one that's always 0.3 °C too high: `x - 0.3`.
+
+Then choose what the result is and its unit, under **Rescaled Measurement** and **Rescaled Unit**. From then on everything goes by the rescaled value: graphs, setpoints, and Functions. What was recorded before stays as it was. If a Function already uses the measurement, Mycodo doesn't turn it into another kind, because a setpoint of 2.5 V would become a setpoint of 2.5 psi. Choose another measurement there first.
+
+The duty cycle of an output can be recorded inverted, for a dimmer that's fully on at 0 %. That's in the channel's settings, under **Record the duty cycle inverted**.
+
+## Values out of a message
+
+Devices on MQTT, and LoRaWAN nodes on The Things Network, often send several values in one message, as JSON:
+
+```json
+{"battery": 3.1, "sensors": [{"id": "roof", "t": 21.4}, {"id": "cellar", "t": 14.9}]}
+```
+
+A **JMESPATH Expression** says which one you mean. For most messages that's only a name, and it can do a good deal more:
+
+| Expression | Finds |
+| --- | --- |
+| `battery` | 3.1 |
+| `sensors[0].t` | 21.4, of the first in the list |
+| `sensors[?id=='cellar'].t | [0]` | 14.9, of the one with that name, wherever it is in the list |
+| `max(sensors[].t)` | 21.4, the highest of all |
+
+A name inside another one with characters other than letters, digits and `_` is put in double quotes: `air."pm2.5"`. You can try an expression with a message of your own at [jmespath.org](https://jmespath.org), where all of it is explained.
+
+## Something that has to run first
+
+Some sensors need a hand before they measure: a pump that brings fresh water to the probe, a fan that draws air past it, or power that's only switched on when it's needed. Under **Pre Output**, choose that output on the Input's page. **Pre Out Duration** is how long it's on before each measurement. With **Pre During Measure** ticked it stays on until the measurement is done, which is what you want for a sensor's own power. Otherwise it goes off first, and the water has settled.
+
+If two Inputs share a pump, they take turns. If the output can't be switched on, because someone holds it off for example, nothing is measured and the Input says why: a pH of the water that has been standing in the pipe since last night isn't the pH of your reservoir. An output that something else has on stays on afterwards.
+
 ## A value has an age
 
 A sensor that breaks leaves its last value behind. If a Function went on using it, a heater could stay on for days by a temperature from last week. So Mycodo always asks how old a value is:

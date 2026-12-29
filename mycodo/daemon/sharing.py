@@ -119,8 +119,9 @@ class _Share:
     runner: OutputRunner | None = None
     # How many times that had started: more once its module's process ended and it was set again
     starts: int = 0
-    # When something outside Mycodo last switched it, as far as that was taken up
-    outside: datetime | None = None
+    # When something outside Mycodo last switched it and to what, as far as that was taken up: two switches can
+    # come in one tick of the clock
+    outside: tuple[datetime | None, bool | None] | None = None
     # When its Output last set it to its default state as it started, as far as that was taken up
     startup: datetime | None = None
     # What was last published of it
@@ -356,8 +357,8 @@ class Sharing:
                 # it's told again with that for as long as nothing has switched it.
                 share.startup = channel.since
                 demand.by_hand_is_over()
-            elif channel.by in (OUTSIDE, MEMBERS) and channel.since != share.outside:
-                share.outside = channel.since
+            elif channel.by in (OUTSIDE, MEMBERS) and (channel.since, channel.on) != share.outside:
+                share.outside = (channel.since, channel.on)
                 if channel.follows and share.carried is None and demand.decide(now).source == ASKED:
                     # The first of its outputs runs now. Nobody switched it, so what an Action asked for before
                     # that still counts
@@ -615,7 +616,7 @@ class Sharing:
         share.demand.switch(want, by, now, lasts)
         decision = share.demand.decide(now)
         share.told = (decision.until, channel.timer_number, want.amount) if want.on else None
-        share.carried, share.sent = decision, decision.last
+        _has_carried(share, decision, channel)
         self._forget_ended(share)
 
     async def take_over(
@@ -820,7 +821,7 @@ class Sharing:
         # a user can have switched one of them
         anew = channel.partly and _is_new(decision, share.carried)
         # One that's sent it each time it's asked for
-        anew = anew or (share.force and decision.last > share.sent)
+        anew = anew or (share.force and _request(decision, channel) > share.sent)
         rest = share.tried is not None and not _is_new(decision, share.tried)
         if channel.follows and share.carried is not None and share.carried.want.on and not want.on:
             # The end of the time it was on for, which its Output's timer has tried already
@@ -839,11 +840,11 @@ class Sharing:
                 # Its Output is at it
                 return None
             if channel.on is False and not channel.unsure and not anew:
-                share.carried, share.sent = decision, decision.last
+                _has_carried(share, decision, channel)
                 return None
 
             def is_off(channel: ChannelState) -> None:
-                share.carried, share.sent = decision, decision.last
+                _has_carried(share, decision, channel)
 
             return Step(False, by=_by(decision), again=rest, done=is_off)
         if channel.overdue and (share.failed or channel.timer_by == LONGEST):
@@ -859,12 +860,12 @@ class Sharing:
             and not anew
         ):
             # It's what's asked already. What's switched by hand from here on is later than this request
-            share.carried, share.sent = decision, decision.last
+            _has_carried(share, decision, channel)
             return None
 
         def done(channel: ChannelState) -> None:
             share.told = (decision.until, channel.timer_number, want.amount) if channel.on else None
-            share.carried, share.sent = decision, decision.last
+            _has_carried(share, decision, channel)
 
         lasts = None if decision.until is None else decision.until - now
         if lasts is not None and lasts < TOO_SHORT:
@@ -922,6 +923,18 @@ def _is_new(decision: Decision, before: Decision | None) -> bool:
     if before is None or decision.number > before.number or decision.want.on != before.want.on:
         return True
     return decision.source in (KEEP_OFF, LIMIT) and decision.source != before.source
+
+
+def _request(decision: Decision, channel: ChannelState) -> int:
+    """Which request it's for, for a channel that's sent what's asked for each time. One that switches others isn't
+    switched again by a Function that asks for the same in each run: a user can have switched one of them."""
+    return decision.number if channel.follows else decision.last
+
+
+def _has_carried(share: _Share, decision: Decision, channel: ChannelState) -> None:
+    share.carried = decision
+    # Its Output can have told of a later one while it was at this one
+    share.sent = max(share.sent, _request(decision, channel))
 
 
 def _in_the_way(share: _Share, decision: Decision) -> str:

@@ -1,6 +1,6 @@
 # The fixtures of other files are used by name
 # ruff: noqa: F811
-"""The PID, the on/off control and Follow in the daemon, with Outputs, methods and other Functions beside them."""
+"""The PID, the bang-bang control and Follow in the daemon, with Outputs, methods and other Functions beside them."""
 
 import asyncio
 import contextlib
@@ -101,7 +101,7 @@ async def test_a_sensor_that_stops(daemon, devices, valves, builtin, probe, air)
     pid = made(devices, "pid", probe, name="PID", setpoint=24, raise_output=on(dimmer), ki=0, max_age=1)
     control = made(
         devices,
-        "on_off_control",
+        "bang_bang",
         probe,
         name="Control",
         setpoint=24,
@@ -212,7 +212,7 @@ async def test_a_fan_that_something_else_wants_on_doesnt_keep_the_heater_off(
     tent = add(devices, "Tent")
     fan, heater = tent.channels[0], tent.channels[1]
     both = {"direction": "both", "setpoint": 24, "below": 1, "above": 1}
-    control = made(devices, "on_off_control", probe, name="Heat", raise_output=on(heater), lower_output=on(fan), **both)
+    control = made(devices, "bang_bang", probe, name="Heat", raise_output=on(heater), lower_output=on(fan), **both)
     await daemon.start()
     await goes_to(daemon, heater, "on")
     await goes_to(daemon, fan, "off")
@@ -230,7 +230,7 @@ async def test_a_fan_that_something_else_wants_on_doesnt_keep_the_heater_off(
     # Another Function does
     damp = made(
         devices,
-        "on_off_control",
+        "bang_bang",
         probe,
         name="Damp",
         direction="lower",
@@ -251,7 +251,7 @@ async def test_the_heater_waits_for_a_fan_that_cant_be_off_yet(daemon, devices, 
     fan, heater = tent.channels[0], tent.channels[1]
     air(28)
     both = {"direction": "both", "setpoint": 24, "below": 1, "above": 1}
-    made(devices, "on_off_control", probe, raise_output=on(heater), lower_output=on(fan), **both)
+    made(devices, "bang_bang", probe, raise_output=on(heater), lower_output=on(fan), **both)
     await daemon.start()
     await goes_to(daemon, fan, "on")
     air(20)
@@ -267,7 +267,7 @@ async def test_the_heater_waits_for_a_fan_that_cant_be_off_yet(daemon, devices, 
 
 async def test_an_output_isnt_switched_on_again_at_each_value(daemon, devices, valves, builtin, probe, air):
     inlet = add(devices, "Heater").channels[0]
-    made(devices, "on_off_control", probe, period=60, setpoint=24, raise_output=on(inlet), below=1, above=1)
+    made(devices, "bang_bang", probe, period=60, setpoint=24, raise_output=on(inlet), below=1, above=1)
     await daemon.start()
     await goes_to(daemon, inlet, "on")
     before = len(sets(valves, 0))
@@ -322,9 +322,9 @@ async def test_it_goes_by_a_run(daemon, devices, valves, builtin, probe, air, no
     await goes_to(daemon, dimmer, 10.0)
 
 
-async def test_an_on_off_control_acts_on_each_value(daemon, devices, valves, builtin, probe, air):
+async def test_a_bang_bang_control_acts_on_each_value(daemon, devices, valves, builtin, probe, air):
     inlet = add(devices, "Heater").channels[0]
-    control = made(devices, "on_off_control", probe, period=60, setpoint=24, raise_output=on(inlet), below=1, above=0.5)
+    control = made(devices, "bang_bang", probe, period=60, setpoint=24, raise_output=on(inlet), below=1, above=0.5)
     await daemon.start()
     await goes_to(daemon, inlet, "on")
     air(24.2)

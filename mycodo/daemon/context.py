@@ -886,9 +886,10 @@ class DeviceContext:
         low, high = measurement.range or (None, None)
         if not ((low is not None and value < low) or (high is not None and value > high)):
             return ""
-        name, symbol = measurement.name or self.units.kind(measurement.kind).name, measurement.source_unit
+        name = measurement.name or self.units.kind(measurement.reported_kind).name
+        symbol = measurement.reported_unit
         with contextlib.suppress(UnitError):
-            symbol = self.units.unit(measurement.source_unit).symbol
+            symbol = self.units.unit(symbol).symbol
         if low is None or high is None:
             can = f"{high:g} {symbol} at most" if low is None else f"{low:g} {symbol} at least"
         else:

@@ -83,6 +83,7 @@ def test_they_load_with_the_other_modules_that_come_with_mycodo():
     plug = registry.find("output", "kasa_plug")
     assert [(option["id"], option["type"]) for option in plug.options] == [
         ("host", "text"),
+        ("status_update", "duration"),
         ("username", "text"),
         ("password", "secret"),
     ]

@@ -1,4 +1,4 @@
-"""What the built-in Functions have in common that drive outputs by a percentage: PID, on/off control, follow.
+"""What the built-in Functions have in common that drive outputs by a percentage: PID, bang-bang control, follow.
 
 Not part of the module API: a module of one's own uses the API as these do.
 """

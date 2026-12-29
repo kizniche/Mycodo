@@ -1,5 +1,5 @@
-"""Values from MQTT topics: each one the user lists is a measurement, from the payload or from a place in
-the JSON it holds."""
+"""Values from MQTT topics: each one the user lists is a measurement, from the payload or from the JSON it
+holds, where a JMESPATH expression finds it."""
 
 import asyncio
 import contextlib
@@ -8,8 +8,9 @@ import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from mycodo.builtin.inputs._json import at, number, path_of
-from mycodo.builtin.outputs._mqtt import DEPENDENCIES, TIMEOUT, client_class
+from mycodo.builtin.inputs import _json
+from mycodo.builtin.inputs._json import at, number
+from mycodo.builtin.outputs._mqtt import CONNECTION, DEPENDENCIES, client_for
 from mycodo.module import Input, InputModule, ModuleError
 
 MODULE: InputModule = {
@@ -19,9 +20,9 @@ MODULE: InputModule = {
     "manufacturer": "Mycodo",
     "description": "Records values published to MQTT topics, by a sensor that publishes them (Tasmota, ESPHome, "
     "Zigbee2MQTT, Shelly) or anything else. Each value is a measurement of its own: the whole payload, or "
-    "a place in the JSON it holds.",
+    "what a JMESPATH expression finds in the JSON it holds.",
     "interfaces": ["network"],
-    "dependencies": DEPENDENCIES,
+    "dependencies": [*DEPENDENCIES, *_json.DEPENDENCIES],
     "listens": True,
     "measurements": [],
     "measurements_from": "values",
@@ -43,7 +44,7 @@ MODULE: InputModule = {
             "min": 1,
             "max": 65535,
             "required": True,
-            "help": "1883 unless the broker was set up with another.",
+            "help": "1883 unless the broker was set up with another. With TLS it's mostly 8883.",
         },
         {
             "id": "values",
@@ -63,20 +64,20 @@ MODULE: InputModule = {
                 {
                     "id": "path",
                     "type": "text",
-                    "label": "Place in the JSON",
-                    "max_length": 200,
-                    "help": "For a payload in JSON: the keys to the value, with dots, and a list's place as a "
-                    "number, such as sensors.0.temperature. Empty for a payload that's the value itself.",
+                    "label": "JMESPATH Expression",
+                    "max_length": 1000,
+                    "help": f"For a payload in JSON, what finds the value in it: {_json.EXAMPLES}. Empty for a payload "
+                    "that's the value itself.",
                 },
                 {
                     "id": "time_path",
                     "type": "text",
-                    "label": "Time in the JSON",
-                    "max_length": 200,
-                    "help": "Where the payload says when it was measured, if it does (Time for Tasmota): "
-                    "the value is stored at that time. An ISO time, or seconds since 1970; without a time "
-                    "zone, this computer's. Without it, a value is stored when it comes, and one the broker "
-                    "kept from before (retained) isn't stored: when it was measured isn't known.",
+                    "label": "JMESPATH Expression for the time",
+                    "max_length": 1000,
+                    "help": "Finds when it was measured, if the payload says so (Time for Tasmota): the value is "
+                    "stored at that time. An ISO time, or seconds since 1970; without a time zone, this computer's. "
+                    "Empty: a value is stored when it comes, and one the broker kept from before (retained) isn't "
+                    "stored, since it isn't known when it was measured.",
                 },
                 {"id": "kind", "type": "kind", "label": "Measures", "required": True},
                 {"id": "unit", "type": "unit", "label": "In", "required": True},
@@ -102,6 +103,7 @@ MODULE: InputModule = {
             "help": "Only for a broker that asks for one.",
         },
         {"id": "password", "type": "secret", "label": "Password", "section": "Login"},
+        *CONNECTION,
     ],
 }
 
@@ -127,15 +129,18 @@ class MqttSubscribe(Input):
                     f"Value {place}: {topic!r} isn't a topic to subscribe to. + stands for one part of a topic, "
                     "# for the rest of it, as its last part"
                 ) from None
+            _json.check(item.path, f"Value {place}")
+            _json.check(item.time_path, f"The time of value {place}")
 
     async def setup(self) -> None:
         # Imported in a thread: it takes a moment, and the loop is everyone's
         await asyncio.to_thread(importlib.import_module, "aiomqtt")
         self.where = f"{self.options.host.strip()}:{self.options.port}"
-        # Each value that's recorded: its topic, its place in the JSON, and its channel
+        await asyncio.to_thread(importlib.import_module, "jmespath")
+        # Each value that's recorded: its topic, what finds it and its time in the JSON, and its channel
         channels = {measurement.id: number for number, measurement in self.measurements.items()}
         self.readers = [
-            (item.topic.strip(), path_of(item.path), path_of(item.time_path), channels[item.id])
+            (item.topic.strip(), (item.path or "").strip(), (item.time_path or "").strip(), channels[item.id])
             for item in self.options.values
             if item.id in channels
         ]
@@ -143,13 +148,7 @@ class MqttSubscribe(Input):
     async def listen(self) -> None:
         import aiomqtt
 
-        client = client_class()(
-            self.options.host.strip(),
-            self.options.port,
-            username=self.options.username or None,
-            password=self.options.password or None,
-            timeout=TIMEOUT,
-        )
+        client = await client_for(self.options)
         try:
             await client.__aenter__()
         except aiomqtt.MqttError as problem:
@@ -223,16 +222,16 @@ class MqttSubscribe(Input):
             self.store(values, when)
 
 
-def value_at(text: str, path: list[str]) -> float:
-    """The number a payload holds, or the one at a place in its JSON. Raises ValueError saying why not."""
+def value_at(text: str, path: str) -> float:
+    """The number a payload holds, or the one an expression finds in its JSON. Raises ValueError saying why not."""
     if not path:
         return number(text.strip())
     return number(_at(text, path))
 
 
-def time_at(text: str, path: list[str]) -> datetime:
-    """The time at a place in a payload's JSON, if it can be when the value was measured. Raises ValueError
-    saying why not: a device whose clock isn't set yet says 1970, and a time ahead of now isn't one yet."""
+def time_at(text: str, path: str) -> datetime:
+    """The time that an expression finds in a payload's JSON, if it can be when the value was measured. Raises
+    ValueError saying why not: a device whose clock isn't set yet says 1970, and a time ahead of now isn't one yet."""
     when = _time_at(text, path)
     now = datetime.now(UTC)
     if when < EARLIEST:
@@ -242,8 +241,8 @@ def time_at(text: str, path: list[str]) -> datetime:
     return when
 
 
-def _time_at(text: str, path: list[str]) -> datetime:
-    """The time at a place in a payload's JSON: an ISO time (in this computer's time zone when it
+def _time_at(text: str, path: str) -> datetime:
+    """The time that an expression finds in a payload's JSON: an ISO time (in this computer's time zone when it
     has none), or seconds since 1970 (milliseconds when it's that big). Raises ValueError saying why not."""
     found = _at(text, path)
     if isinstance(found, int | float) and not isinstance(found, bool):
@@ -268,7 +267,7 @@ def _time_at(text: str, path: list[str]) -> datetime:
     raise ValueError(f"Not a time: {str(found)[:80]!r}")
 
 
-def _at(text: str, path: list[str]) -> Any:
+def _at(text: str, path: str) -> Any:
     try:
         found: Any = json.loads(text)
     except ValueError:

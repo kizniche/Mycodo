@@ -83,6 +83,31 @@ def test_it_can_run_as_soon_as_its_activated(played):
     assert context.lists_run == [""] and context.again == 600
 
 
+def test_its_first_run_can_be_after_another_time(played):
+    # Half an interval behind another one, and longer than one
+    for first_after in (300, 5000):
+        function, context = made(first="other", first_after=first_after)
+        function.run()
+        assert context.lists_run == [] and context.again == first_after
+        # Also over a restart before it
+        played.later(100)
+        function, context = made(again(context), first="other", first_after=first_after)
+        function.run()
+        assert context.lists_run == [] and context.again == first_after - 100
+        played.later(first_after - 100)
+        function.run()
+        assert context.lists_run == [""] and context.again == 600
+        # And after it, it's the interval that counts
+        played.later(200)
+        function, context = made(again(context), first="other", first_after=first_after)
+        function.run()
+        assert context.lists_run == [] and context.again == 400
+        context.run_state["next_at"] = "nothing"
+        function, context = made(again(context), first="other", first_after=first_after)
+        function.run()
+        assert context.again == 600
+
+
 def test_a_run_thats_late_doesnt_move_the_ones_after_it_and_missed_ones_are_left_out(played):
     function, context = made()
     function.run()
