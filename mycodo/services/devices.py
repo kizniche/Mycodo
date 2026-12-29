@@ -2143,9 +2143,10 @@ def _owner(row: Reference) -> tuple[str, Device | Widget | Method]:
 
 def commands_of(kind: str, module: LoadedModule | None) -> list[tuple[str, str]]:
     """The commands a device has, each as its ID and what it's called: its module's, "Start over" for one that
-    can follow a method, and for an Input "Measure now", which Mycodo gives every one."""
+    can follow a method, and "Measure now" for an Input that's asked to measure: one that listens can't be."""
     found = [(str(command["id"]), str(command["label"])) for command in declared_commands(module)]
-    if kind == DeviceKind.INPUT and all(command != MEASURE for command, _ in found):
+    listens = module is not None and module.declaration.get("listens", False)
+    if kind == DeviceKind.INPUT and not listens and all(command != MEASURE for command, _ in found):
         found.insert(0, (MEASURE, "Measure now"))
     return found
 

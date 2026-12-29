@@ -683,6 +683,15 @@ def test_limits_on_what_a_device_is_set_to(client):
     assert (plain(20.0), plain(2.5), plain(1234567.0), plain(100000.5)) == ("20", "2.5", "1234567", "100000.5")
 
 
+def test_an_input_that_listens_isnt_offered_to_measure_now(client):
+    shown = {}
+    for module in ("system_cpu_load", "gpio_switch"):
+        device = client.devices.add("input", module)
+        client.devices.update(device.id, options={"pin": "17"} if module == "gpio_switch" else {}, enabled=True)
+        shown[module] = ">Measure now<" in client.get(f"/inputs/{device.id}").text
+    assert shown == {"system_cpu_load": True, "gpio_switch": False}
+
+
 def test_measurements_are_changed_all_or_none_and_the_daemon_hears_what_matters_to_it(client, daemon):
     device = add(client)
     temperature, humidity = (one.id for one in device.measurements)

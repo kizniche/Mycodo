@@ -1215,7 +1215,7 @@ class Daemon:
         module = self.registry.find(runner.device.kind, runner.device.module)
         declared = module.declaration.get("commands", []) if module is not None else []
         if command == "measure" and isinstance(runner, InputRunner) and all(one["id"] != command for one in declared):
-            # Every Input has this one
+            # Every Input has this one: one that listens says that it can't
             runner.log.info("Measure now%s", f", by {by}" if by else "")
             # What it measured is on its page, in the units it's stored in
             return "Measured" if await runner.measure_now() else "Nothing was measured"

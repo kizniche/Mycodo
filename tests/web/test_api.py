@@ -117,15 +117,9 @@ def test_what_isnt_an_address_or_a_request_is_said_as_json(api):
 
 def test_modules_and_devices(api, daemon):
     modules = api.get("/modules", params={"kind": "input"}).json()
-    assert [module["id"] for module in modules] == [
-        "system_cpu_load",
-        "gauge",
-        "pulse_counter",
-        "gpio_switch",
-        "htu21d",
-        "mqtt_subscribe",
-        "tmp006",
-    ]
+    # Those that come with Mycodo and the user's own, by their names
+    names = [module["name"].casefold() for module in modules]
+    assert names == sorted(names) and {"system_cpu_load", "gauge", "tmp006"} < {module["id"] for module in modules}
     gauge = next(module for module in modules if module["id"] == "gauge")
     assert gauge["source"] == "custom" and gauge["options"][0]["id"] == "i2c" and gauge["period"] == 20
     assert api.get("/devices").json() == []

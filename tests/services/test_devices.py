@@ -1131,10 +1131,13 @@ def test_a_command_thats_named_is_one_the_chosen_device_has(devices, chamber, re
     registry.add_file(write_module(PUMP, "pump.py"), "builtin")
     assert registry.problems == {}
     pump = devices.add("output", "pump", name="Dosing pump")
-    # What its module declares. Every Input has Measure now, and a module's own of that name is its own.
+    # What its module declares. An Input has Measure now, and a module's own of that name is its own.
     assert commands_of("output", registry.find("output", "pump")) == [("prime", "Prime"), ("flush", "Flush it")]
     assert commands_of("input", registry.find("input", "test_sensor")) == [("measure", "Measure now")]
     assert commands_of("output", None) == [] and commands_of("input", None) == [("measure", "Measure now")]
+    # One that listens can't be asked to
+    registry.add_file(write_module(LISTENER, "listener.py"))
+    assert commands_of("input", registry.find("input", "test_listener")) == []
 
     order = devices.add("action", "order", parent_id=regulator.id)
     saved = devices.update(order.id, options={"device": {"device": pump.id}, "command": "flush"})
