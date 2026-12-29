@@ -100,10 +100,15 @@ SENSORS = Path("/sys/class/hwmon")
 STARTS_FROM = 25.0
 # Seconds a fan gets to begin turning, before it's said to stand still
 STARTS_WITHIN = 5
-# Seconds at one power before a speed counts: it takes a moment to get there
+# Seconds at one power before a speed counts: it takes a moment to get there. One that moved by less than this many
+# points is the same power still: a fan that follows the temperature is told something new all the time
 SETTLED = 20.0
+MOVES = 3.0
 # This many of them in a row are looked at together, so one odd reading does nothing
 READINGS = 5
+# Learned only when the fastest of them is at most this much above the slowest. The power is looked at when the speed
+# is: a fan that slows down from a higher power, set back a moment ago, would be learned at a speed it can't hold
+ALIKE = 1.15
 # A speed this much above the one that was learned takes its place
 FASTER = 1.03
 
@@ -154,18 +159,22 @@ class FanSpeed(Input):
         if self.options.power and self.control is not None and _number(self.control) is None:
             there = ", ".join(sorted(file.name for file in found.folder.glob("pwm*") if file.name[3:].isdigit()))
             raise SetupError(f"There's no {control} beside this fan. There are: {there or 'none'}")
-        # By power, in steps of 5 %. What was learned of another fan, or by another control, says nothing of this one
+        # By power, in steps of 2 %. What was learned of another fan, or by another control, says nothing of this one
         self.learned_of = f"{found.name} {control}"
         kept = self.state.get("learned") or {}
         self.learned: dict[str, float] = dict(kept.get("speeds", {})) if kept.get("of") == self.learned_of else {}
+        # What was said of a fan that's too slow holds over a restart, until it's seen to be right again
+        self.slow = str(kept.get("slow", "")) if self.learned and self.options.slow else ""
         self.recent: dict[str, deque[float]] = {}
-        self.step, self.since = "", 0.0
-        self.slow = ""
+        self.at: float | None = None
+        self.since = 0.0
 
     def measure(self) -> dict[int, float]:
         power, speed = self._power(), self._speed()
-        if speed == 0 and self._should_turn(power):
+        stood = speed == 0
+        if stood and self._should_turn(power):
             speed, power = self._is_it_starting(power)
+        settled = self._settled(power, stood)
         values = {0: speed}
         if power is not None:
             values[2] = power
@@ -177,9 +186,8 @@ class FanSpeed(Input):
             # Whether its speed is right for how hard it's told to run can't be known
             self.problem("")
         elif speed > 0:
-            step = _step(power)
-            if self._settled(step):
-                self._compare(step, speed)
+            if settled:
+                self._compare(power, speed)
             self.problem(self.slow)
         else:
             # Off, as it should be: a fan that was too slow still is one
@@ -194,12 +202,13 @@ class FanSpeed(Input):
         """The command: what was learned is forgotten."""
         self.learned, self.slow = {}, ""
         self.recent.clear()
-        self.state["learned"] = {"of": self.learned_of, "speeds": {}}
+        self._keep()
         self.problem("")
         return "Mycodo learns how fast the fan should turn again. That takes a few minutes at each power"
 
     def _should_turn(self, power: float | None) -> bool:
-        return not self.options.may_stop and (power is None or power >= STARTS_FROM)
+        # One that's known to turn at less has to as well
+        return not self.options.may_stop and (power is None or power >= STARTS_FROM or _step(power) in self.learned)
 
     def _is_it_starting(self, power: float | None) -> tuple[float, float | None]:
         """The speed and the power, once it turns, isn't told to any more, or had the time to begin."""
@@ -214,32 +223,45 @@ class FanSpeed(Input):
     def _wrong(self, what: str) -> None:
         # Its speeds before this say nothing of how it runs once it's right again
         self.recent.clear()
-        self.slow = ""
         self.problem(what)
 
-    def _settled(self, step: str) -> bool:
-        """Whether it has been told the same for long enough to have reached its speed."""
+    def _settled(self, power: float | None, stood: bool) -> bool:
+        """Whether it has turned, and been told the same, for long enough to have reached its speed."""
         now = time.monotonic()
-        if step != self.step:
-            self.step, self.since = step, now
+        if stood or power is None or self.at is None or abs(power - self.at) > MOVES:
+            self.at, self.since = power, now
         return now - self.since >= SETTLED
 
-    def _compare(self, step: str, speed: float) -> None:
+    def _compare(self, power: float, speed: float) -> None:
         """Learn the speed for this power, or see whether it's too slow for it."""
+        step, slow = _step(power), self.slow
+        known = self.learned.get(step)
+        if step == NOTHING or (known is None and slow):
+            # One that's too slow would be learned as it is now. It's right again once it is at a power that's known
+            return
         readings = self.recent.setdefault(step, deque(maxlen=READINGS))
         readings.append(speed)
         if len(readings) < READINGS:
             # Nothing to say yet: what was said before stands
             return
-        usual, known = statistics.median(readings), self.learned.get(step)
-        if known is None or usual > known * FASTER:
+        usual = statistics.median(readings)
+        learned = (known is None or usual > known * FASTER) and max(readings) <= min(readings) * ALIKE
+        if learned:
             self.learned[step] = usual
-            self.state["learned"] = {"of": self.learned_of, "speeds": dict(self.learned)}
-            self.slow = ""
-        elif usual < known * (self.options.slow or 0) / 100:
-            self.slow = f"The fan is too slow: {usual:.0f} rpm, and it should be about {known:.0f}"
-        else:
-            self.slow = ""
+        if known is not None and power >= STARTS_FROM:
+            # Four of the five: one that was just told to run faster is slow for a moment. Under that power a little
+            # less of it is a lot less speed, and no fault
+            if sorted(readings)[-2] >= known * (self.options.slow or 0) / 100:
+                self.slow = ""
+            elif not slow:
+                self.slow = f"The fan is too slow: {usual:.0f} rpm, and it should be about {known:.0f}"
+                # What was read at other powers may be of a fan that was slow already
+                self.recent = {step: readings}
+        if learned or self.slow != slow:
+            self._keep()
+
+    def _keep(self) -> None:
+        self.state["learned"] = {"of": self.learned_of, "speeds": dict(self.learned), "slow": self.slow}
 
     def _speed(self) -> float:
         try:
@@ -258,25 +280,33 @@ class FanSpeed(Input):
 
 def _fans() -> list[Fan]:
     """The fans whose speed the computer reads, by the name of what reads it: "pwmfan fan1"."""
-    found: list[Fan] = []
+    chips: list[tuple[str, Path, list[str]]] = []
     for sensor in sorted(SENSORS.glob("hwmon*"), key=lambda path: (len(path.name), path.name)):
         try:
             chip = (sensor / "name").read_text().strip()
         except OSError:
             continue
-        for speed in sorted(sensor.glob("fan*_input"), key=lambda path: (len(path.name), path.name)):
-            number = speed.name.removeprefix("fan").removesuffix("_input")
-            name = f"{chip} fan{number}"
-            if any(fan.name == name for fan in found):
-                # Two of the same kind of chip
-                name = f"{chip} {(sensor / 'device').resolve().name} fan{number}"
-            found.append(Fan(name, chip, sensor, number))
+        speeds = sorted(sensor.glob("fan*_input"), key=lambda path: (len(path.name), path.name))
+        if speeds:
+            chips.append((chip, sensor, [speed.name.removeprefix("fan").removesuffix("_input") for speed in speeds]))
+    found: list[Fan] = []
+    for chip, sensor, numbers in chips:
+        named = chip
+        if [one[0] for one in chips].count(chip) > 1:
+            # Two of the same kind of chip: which is found first can change at a restart, and where each is doesn't
+            place = sensor / "device"
+            named = f"{chip} {place.resolve().name if place.exists() else sensor.name}"
+        found += [Fan(f"{named} fan{number}", chip, sensor, number) for number in numbers]
     return found
 
 
 def _step(power: float) -> str:
     """What a power counts as where a speed is learned for it."""
-    return str(round(power / 5) * 5)
+    return str(round(power / 2) * 2)
+
+
+# At no power a fan is still running out, or a mainboard has it turn at its lowest
+NOTHING = _step(0)
 
 
 def _number(file: Path) -> int | None:

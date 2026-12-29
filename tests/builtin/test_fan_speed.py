@@ -108,6 +108,72 @@ def test_a_faster_speed_takes_the_place_of_the_one_that_was_learned(sensors):
     assert fan.at(2000, times=5) == ({0: 2000, 1: 2000, 2: 49.0}, "")
 
 
+def test_a_slow_fan_isnt_learned_as_right_at_a_power_it_hasnt_had(sensors):
+    fan = Fan(pis_fan(sensors))
+    fan.at(3560, 125, times=5)
+    assert "too slow" in fan.at(2000, times=5)[1]
+    values, said = fan.at(3000, 175, times=9)
+    assert "too slow" in said and 1 not in values
+    # Nor after it stood still, or after a restart, where what was said holds until it's seen to be right
+    assert "stands still" in fan.at(0)[1]
+    again = Fan(fan.folder, state=fan.context.state)
+    values, said = again.at(3000, times=9)
+    assert "too slow" in said and 1 not in values
+    assert again.at(3560, 125, times=5)[1] == ""
+    assert again.at(5300, 175, times=5) == ({0: 5300, 1: 5300, 2: 68.6}, "")
+    assert Fan(fan.folder, state=again.context.state).at(5300)[1] == ""
+
+
+def test_a_speed_that_belongs_to_another_power_isnt_learned(sensors):
+    fan = Fan(pis_fan(sensors))
+    # Every second reading comes right after it ran at a higher power
+    for rpm in (5300, 3560) * 6:
+        assert 1 not in fan.at(rpm, 125)[0]
+    assert fan.at(3560, times=4)[0][1] == 3560
+    for rpm in (5300, 3560) * 6:
+        assert fan.at(rpm)[0][1] == 3560
+    # And one that was just told to run faster isn't a fan that's too slow
+    for rpm in (2000, 3560) * 6:
+        assert fan.at(rpm)[1] == ""
+
+
+def test_a_speed_counts_once_the_fan_had_the_time_to_reach_it(sensors, monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(fan_speed, "SETTLED", 20)
+    monkeypatch.setattr(fan_speed.time, "monotonic", lambda: now[0])
+    fan = Fan(pis_fan(sensors))
+
+    def read(rpm, pwm, times=1, every=30):
+        for _ in range(times):
+            now[0] += every
+            values = fan.at(rpm, pwm)[0]
+        return 1 in values
+
+    # The first tells when it began
+    assert not read(3560, 125, times=5)
+    assert read(3560, 125)
+    assert not read(5300, 175, times=5) and read(5300, 175)
+    # Off, and on at the same power again: from the beginning
+    assert not read(1900, 75, times=5)
+    fan.at(0, 0)
+    assert not read(1900, 75) and read(1900, 75)
+    # A power that moves a little each time is the same for that: 40.8 and 41.6 %, on two sides of an edge
+    for pwm in (104, 106) * 6:
+        read(3000, pwm)
+    assert "40" in fan.module.learned and "42" in fan.module.learned
+
+
+def test_a_little_less_of_a_low_power_is_no_fault(sensors):
+    fan = Fan(chip(sensors, 0, "nct6775", fan1_input=300, pwm1=28))
+    fan.at(330, 28, times=5)
+    assert fan.at(240, 23, times=9)[1] == ""
+    # One that turns at a low power has to, once that's known
+    assert fan.at(0, 28)[1] == "The fan stands still, although it's told to run at 11 %"
+    # At none, a mainboard can have it turn at its lowest: nothing is learned of that
+    assert fan.at(200, 0, times=9) == ({0: 200, 1: 0, 2: 0}, "")
+    assert fan.at(0, 0)[1] == ""
+
+
 def test_only_a_fan_that_stands_still_when_its_set_so(sensors):
     fan = Fan(pis_fan(sensors), slow=0)
     fan.at(3560, 125, times=5)
@@ -135,9 +201,25 @@ def test_a_computer_with_several_fans(sensors):
     assert Fan(board, fan="nct6775 fan1", power="pwm2").module.measure() == {0: 1180, 2: 50.2}
     with pytest.raises(SetupError, match="There's no pwm7 beside this fan. There are: pwm1, pwm2"):
         Fan(board, fan="nct6775 fan1", power="pwm7")
-    # Two chips of a kind are told apart
-    chip(sensors, 2, "nct6775", fan1_input=700)
-    assert len({fan.name for fan in fan_speed._fans()}) == 4
+
+
+def test_two_chips_of_one_kind_are_told_apart_by_where_they_are(sensors, monkeypatch):
+    chip(sensors, 0, "amdgpu", fan1_input=700)
+    assert [fan.name for fan in fan_speed._fans()] == ["amdgpu fan1"]
+    chip(sensors, 1, "amdgpu", fan1_input=900)
+    # Both, since which of them is found first can be another at the next start
+    assert [fan.name for fan in fan_speed._fans()] == ["amdgpu hwmon0 fan1", "amdgpu hwmon1 fan1"]
+    where = type(sensors)
+    resolves = where.resolve
+    for place, card in ((0, "0000:03:00.0"), (1, "0000:0a:00.0")):
+        (sensors / f"hwmon{place}" / "device").mkdir()
+        (sensors / f"hwmon{place}" / "device" / "card").write_text(card)
+    monkeypatch.setattr(
+        where,
+        "resolve",
+        lambda path, *given: where((path / "card").read_text()) if (path / "card").exists() else resolves(path, *given),
+    )
+    assert {fan.name for fan in fan_speed._fans()} == {"amdgpu 0000:03:00.0 fan1", "amdgpu 0000:0a:00.0 fan1"}
 
 
 def test_a_fan_whose_power_isnt_known_is_only_seen_to_stand_still(sensors):

@@ -5,10 +5,10 @@ from datetime import UTC
 import pytest
 from sqlalchemy import select
 
-from mycodo.db import Dashboard, Device, Method, MethodType, Reference, Widget
+from mycodo.db import Dashboard, Device, DeviceState, Method, MethodType, Reference, Widget
 from mycodo.registry import InvalidOptions, Registry
 from mycodo.services import DeviceService, Incomplete, InUse, NotAllowed, NotFound, ServiceError
-from mycodo.services.devices import action_lists, commands_of
+from mycodo.services.devices import RECORDED_KEY, action_lists, commands_of
 
 
 @pytest.fixture
@@ -1260,3 +1260,88 @@ def test_an_output_gains_the_channels_a_newer_version_of_its_module_has(database
     assert [(one.channel, one.kind) for one in now.measurements] == [
         (one, now.measurements[0].kind) for one in (0, 1, 2)
     ]
+
+
+def test_an_output_gains_a_measurement_on_a_channel_it_has(database, write_module, tmp_path):
+    def version(more=""):
+        registry = Registry()
+        text = RELAYS.replace("HOW_MANY", "2").replace('"id": "grows",', f'"id": "grows", {more}')
+        registry.add_file(write_module(text, "grows.py"))
+        return DeviceService(database, registry, sys=tmp_path / "sys")
+
+    device = version().add("output", "grows")
+    states = [one.id for one in device.measurements]
+    newer = version('"measurements": [{"channel": 1, "kind": "power", "unit": "watt", "name": "Power"}],')
+    assert newer.add_what_is_new() == {device.id: ["Power"]}
+    now = newer.get(device.id).measurements
+    # The module's own first, as for one that's added now
+    assert [(one.channel, one.kind) for one in now] == [(1, "power"), (0, "boolean"), (1, "boolean")]
+    assert [one.id for one in now][1:] == states
+    assert [(one.channel, one.kind) for one in newer.add("output", "grows").measurements] == [
+        (one.channel, one.kind) for one in now
+    ]
+    assert newer.add_what_is_new() == {}
+
+
+def test_what_a_device_gains_is_listed_where_its_module_has_it(database, write_module, tmp_path, caplog):
+    def version(*measurements):
+        registry = Registry()
+        registry.add_file(write_module(GROWS.replace("MEASUREMENTS", str(list(measurements))), "grows.py"))
+        return DeviceService(database, registry, sys=tmp_path / "sys")
+
+    air, water, soil = (
+        {"channel": number, "kind": "temperature", "unit": "fahrenheit", "name": name}
+        for number, name in enumerate(("Air", "Water", "Soil"))
+    )
+    device = version(air, water).add("input", "grows")
+    newer = version(soil, air, water)
+    assert newer.add_what_is_new() == {device.id: ["Soil"]}
+    assert [one.name for one in newer.get(device.id).measurements] == ["Soil", "Air", "Water"]
+    assert "new channel number" not in caplog.text
+    # Another unit on a channel that's there would mix with what's recorded: it stays, and that's said
+    other = version(soil, air | {"unit": "celsius"}, water)
+    assert other.add_what_is_new() == {}
+    assert [one.source_unit for one in other.get(device.id).measurements] == ["fahrenheit"] * 3
+    assert "Air of Grows was temperature in fahrenheit, and Grows has it as temperature in celsius now" in caplog.text
+
+
+FOLLOWS = """
+from mycodo.module import Function
+
+MODULE = {
+    "kind": "function", "id": "follows", "name": "Follows", "measurements": MEASUREMENTS,
+    "options": [{"id": "of", "type": "measurement", "label": "Of", "required": True}],
+}
+
+
+class Follows(Function):
+    def run(self):
+        pass
+"""
+
+
+def test_a_gained_measurement_that_follows_whats_picked_is_of_its_kind(database, write_module, tmp_path):
+    def version(*measurements):
+        registry = Registry()
+        air = {"channel": 0, "kind": "temperature", "unit": "fahrenheit"}
+        registry.add_file(write_module(GROWS.replace("MEASUREMENTS", str([air])), "grows.py"))
+        registry.add_file(write_module(FOLLOWS.replace("MEASUREMENTS", str(list(measurements))), "follows.py"))
+        return DeviceService(database, registry, sys=tmp_path / "sys")
+
+    share = {"channel": 0, "kind": "duty_cycle", "unit": "percent"}
+    first = version(share)
+    of = {"measurement": first.add("input", "grows").measurements[0].id}
+    device = first.add("function", "follows", options={"of": of})
+    with database.write() as session:
+        # It was active, so it has recorded values
+        session.add(DeviceState(device_id=device.id, key=RECORDED_KEY, value=True))
+    newer = version(share, {"channel": 1, "kind": "setpoint", "unit": "none", "values_of": "of"})
+    assert newer.add_what_is_new() == {device.id: ["setpoint"]}
+    now = newer.get(device.id)
+    assert [(one.kind, one.storage_unit) for one in now.measurements] == [
+        ("duty_cycle", "percent"),
+        ("temperature", "celsius"),
+    ]
+    # Its options can be saved, and nothing is added again
+    assert newer.update(device.id, options=now.options).measurements == now.measurements
+    assert newer.add_what_is_new() == {}

@@ -84,6 +84,46 @@ async def test_values_are_stored_in_the_storage_unit_and_only_what_is_recorded(m
     assert writer.latest(runner.device.measurements[0].id).value == 100.0
 
 
+METERED = """
+from mycodo.module import Output
+
+MODULE = {
+    "kind": "output", "id": "metered", "name": "Metered",
+    "channels": [{"channel": 0, "type": "on_off", "name": "A"}, {"channel": 1, "type": "on_off", "name": "B"}],
+    "measurements": [{"channel": 0, "kind": "power", "unit": "watt"}],
+}
+
+
+class Metered(Output):
+    def set(self, channel, state=None, amount=None, duration=None):
+        pass
+"""
+
+
+async def test_what_an_output_measures_isnt_taken_for_what_its_set_to(
+    database, registry, devices, store, writer, write_module
+):
+    registry.add_file(write_module(METERED, "metered.py"))
+    added = devices.add("output", "metered")
+    context = DeviceContext(
+        devices.get(added.id, secrets=True),
+        registry.get("output", "metered"),
+        database,
+        writer,
+        store,
+        registry.units,
+        asyncio.get_running_loop(),
+    )
+    # The module has a measurement of its own on channel 0 only: on 1 there's nothing for it to store to
+    context.store({0: 60.0, 1: 5.0})
+    await writer.flush()
+    recorded = {
+        (one.channel, one.kind): [point.value for point in await store.range(one.id, LONG_AGO, FAR_AHEAD)]
+        for one in added.measurements
+    }
+    assert recorded == {(0, "power"): [60.0], (0, "boolean"): [], (1, "boolean"): []}
+
+
 async def test_a_value_that_isnt_a_number_is_left_out_and_the_rest_is_stored(make, store, writer, caplog):
     runner = make()
     time = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)

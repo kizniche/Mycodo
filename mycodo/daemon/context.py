@@ -36,7 +36,7 @@ from mycodo.module.values import Values
 from mycodo.registry import InvalidOptions, LoadedModule
 from mycodo.registry import options as option_tools
 from mycodo.services import DeviceInfo, MeasurementInfo
-from mycodo.services.devices import METHOD_KEY, RUN_KEY
+from mycodo.services.devices import METHOD_KEY, RUN_KEY, STATE_MEASUREMENTS
 from mycodo.units import UnitError, Units
 from mycodo.units.shown import in_unit
 
@@ -595,7 +595,7 @@ class DeviceContext:
         }
         self.measurements: Mapping[int, MeasurementInfo] = {
             measurement.channel: measurement
-            for measurement in device.measurements
+            for measurement in _stored_by(module, device)
             if measurement.enabled and measurement.channel is not None
         }
         logger = logging.getLogger(f"mycodo.device.{device.id}")
@@ -980,6 +980,22 @@ def _as_given(value: Any) -> Any:
     if isinstance(value, Values):
         return dict(vars(value))
     return value.isoformat() if isinstance(value, date | clock_time) else value
+
+
+def _stored_by(module: LoadedModule, device: DeviceInfo) -> list[MeasurementInfo]:
+    """The measurements a module's values go to: the last one of a channel is the one it stores to. What an Output's
+    channel is set to isn't among them, unless the module declares it: Mycodo records that itself."""
+    own = {(one["channel"], one["kind"]) for one in module.declaration.get("measurements", [])}
+    states = {
+        (channel.number, STATE_MEASUREMENTS[channel.type][0])
+        for channel in device.channels
+        if channel.type in STATE_MEASUREMENTS
+    }
+    there = [
+        one for one in device.measurements if (one.channel, one.kind) in own or (one.channel, one.kind) not in states
+    ]
+    # One the module had on that channel before, and doesn't any more, comes before what it has now
+    return sorted(there, key=lambda one: (one.channel, one.kind) in own)
 
 
 def _channel_options(module: LoadedModule, channel: Any) -> Any:

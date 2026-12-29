@@ -30,6 +30,8 @@ A file whose name begins with `_` isn't taken for a module. Give such a name to 
 
 An update of Mycodo can teach a module to measure something more, and so can you with one of your own. The devices you already have get the new measurement by themselves the next time Mycodo starts. Their other measurements keep their names, their settings and their past values, and nothing has to be added again.
 
+In a module of your own, give something new a channel number that wasn't used before. A channel that's there keeps the kind and unit it began with, so that its past values stay right: if it measured °F and your module reports °C on it from now on, those would be taken for °F. Mycodo writes a warning in the log when it sees that.
+
 If a module stops measuring something, that measurement stays on the device with the values it has, and gets no new ones.
 
 ## Why your modules run apart
