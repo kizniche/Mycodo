@@ -63,23 +63,23 @@ async def test_values_from_payloads_and_from_their_json(caplog):
         module, context = subscriber(
             broker.port,
             {"topic": "tank/temp"},
-            {"topic": "zigbee/+/air", "path": "humidity", "kind": "humidity", "unit": "percent"},
-            {"topic": "zigbee/+/air", "path": "sensors[1].co2", "kind": "co2", "unit": "ppm"},
+            {"topic": "house/+/air", "path": "humidity", "kind": "humidity", "unit": "percent"},
+            {"topic": "house/+/air", "path": "sensors[1].co2", "kind": "co2", "unit": "ppm"},
         )
         task = await listening(module, context, broker)
         # The two topics are subscribed to once each
-        await eventually(lambda: sorted(broker._clients[0].topics) == ["tank/temp", "zigbee/+/air"])
+        await eventually(lambda: sorted(broker._clients[0].topics) == ["house/+/air", "tank/temp"])
         broker.say("tank/temp", "21.5")
         await eventually(lambda: values(context) == [{0: 21.5}])
         # Two values from one payload, by a topic with a wildcard
-        broker.say("zigbee/bedroom/air", '{"humidity": 55, "sensors": [{"co2": 1}, {"co2": 812}]}')
+        broker.say("house/bedroom/air", '{"humidity": 55, "sensors": [{"co2": 1}, {"co2": 812}]}')
         await eventually(lambda: len(values(context)) == 2)
         assert values(context)[1] == {1: 55.0, 2: 812.0}
         # What isn't a number, or isn't there, is said and not stored
         caplog.set_level(logging.WARNING)
         broker.say("tank/temp", "warm")
-        broker.say("zigbee/bedroom/air", '{"humidity": 60}')
-        broker.say("zigbee/bedroom/air", "not json")
+        broker.say("house/bedroom/air", '{"humidity": 60}')
+        broker.say("house/bedroom/air", "not json")
         await eventually(lambda: "not json" in caplog.text)
         assert values(context)[2:] == [{1: 60.0}]
         assert "Not a number: 'warm'" in caplog.text and "nothing at sensors" in caplog.text
