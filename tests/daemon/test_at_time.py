@@ -58,6 +58,11 @@ async def test_it_follows_the_location(daemon, devices, valves, builtin, databas
     # The log says that it was changed, and not where to
     assert "The location was changed" in caplog.text and "33.87" not in caplog.text and "51.48" not in caplog.text
     sydney = daemon.status_of(lights.id).doing
+    # A message that was lost is made up for
+    daemon.settings.set_location(51.48, 0.0)
+    await daemon.check_for_changes()
+    await eventually(lambda: daemon.status_of(lights.id).doing == greenwich)
+    daemon.settings.set_location(-33.87, 151.21)
     await daemon.stop()
     # It's known from the start
     after = Daemon(database, registry, store, write_interval=0.02)

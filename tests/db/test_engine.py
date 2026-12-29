@@ -43,6 +43,12 @@ def test_a_read_cant_change_anything(database, add_input):
         assert [device.name for device in session.scalars(select(Device))] == ["Chamber climate"]
 
 
+def test_what_was_to_be_written_isnt_in_an_error(database):
+    with pytest.raises(OperationalError) as error, database.write() as session:
+        session.execute(text("INSERT INTO nothing VALUES (:place)"), {"place": "51.4779"})
+    assert "nothing" in str(error.value) and "51.4779" not in str(error.value)
+
+
 def test_a_write_works_on_a_connection_a_read_used(database, add_input):
     # Connections are shared: the one a read just gave back is the one the next write gets
     for name in ("first", "second"):

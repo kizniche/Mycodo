@@ -24,7 +24,7 @@ If Mycodo was off at one of the times of an **At Set Times** Function, its Actio
 
 ## Sunrise and sunset
 
-Mycodo works them out itself, without the internet. It has to know where it is: enter the latitude and the longitude on the **System** page, which then shows today's sunrise and sunset, so you see whether they're right. Two digits after the point are enough: that's within a kilometer or so, and the sun's times change by seconds over that. The location stays on this computer, and only users who may change settings see it.
+Mycodo works them out itself, without the internet. It has to know where it is: enter the latitude and the longitude on the **System** page, which then shows today's sunrise and sunset, so you see whether they're right. Two digits after the point are enough: that's within a kilometer or so, and the sun's times change by seconds over that. The location stays on this computer, and only users who may change settings see it. From the times a Function shows, others can work out roughly where it is.
 
 The times are right to about a minute, for a flat horizon. Behind a hill the sun is gone earlier. In the far north and south there are days on which the sun doesn't rise or doesn't set. A time that goes by it is left out on those days, and the Function's page says when the next one is.
 

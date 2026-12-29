@@ -2006,6 +2006,7 @@ class Daemon:
                 self.methods.changes += 1
                 await self._take_up_methods()
                 self._methods_stamp = stamp
+        await self.location_changed()
 
     async def _check_every_interval(self) -> None:
         while True:

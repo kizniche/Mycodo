@@ -43,7 +43,8 @@ def add_pages(app: FastAPI, site: Site, settings: SettingsService, data_dir: Pat
             "data_dir": data_dir,
             "may_edit": may_edit,
             "is_placed": place is not None,
-            # Where it is, and what follows from that, is only for who may change it
+            # Where it is, and today's sunrise and sunset, are only for who may change it. Others can tell roughly
+            # from the times a Function shows
             "typed": in_words(place) if place is not None and may_edit else "",
             "sun_today": sun_today(place) if place is not None and may_edit else None,
             "zone": str(system_zone()),

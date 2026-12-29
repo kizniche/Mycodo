@@ -30,7 +30,8 @@ class Database:
 
     def __init__(self, path: Path, busy_timeout: float = BUSY_TIMEOUT) -> None:
         self.path = path
-        self.engine = create_engine(URL.create("sqlite", database=str(path)))
+        # What was to be written isn't in the text of an error: that's logged, and it can be a secret or a place
+        self.engine = create_engine(URL.create("sqlite", database=str(path)), hide_parameters=True)
         # The same connections, with transactions that take the write lock when they begin
         self.write_engine = self.engine.execution_options(**{_WRITE: True})
         busy_timeout_ms = int(busy_timeout * 1000)

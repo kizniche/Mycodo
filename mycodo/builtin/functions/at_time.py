@@ -100,8 +100,8 @@ MODULE: FunctionModule = {
 }
 
 # What's kept: the last of its times that it was there for, or when it was activated; whether it's one of its
-# times; and what its settings were
-AFTER, WAS_ONE, SETTINGS = "after", "was_one", "settings"
+# times; whether the clock was known to be right then; and what its times came from
+AFTER, WAS_ONE, RIGHT, SETTINGS = "after", "was_one", "clock_right", "settings"
 # A run is never on the second itself: this late is on time
 ON_TIME = timedelta(seconds=10)
 # What's kept is further ahead than this only when the clock was wrong
@@ -110,6 +110,8 @@ AHEAD = timedelta(hours=1)
 LOOKS = 3600.0
 # How far it looks for its next time: near the poles there's no sunrise for months
 FURTHEST = 400
+# A place is told from another by the sun of this day, on which it's up for a while nearly everywhere
+A_DAY = date(2026, 4, 10)
 
 
 class AtTime(Function):
@@ -123,6 +125,8 @@ class AtTime(Function):
 
     def setup(self) -> None:
         self._last = ""
+        # With a clock that isn't right yet: since when its times count, while what was kept before waits
+        self._since: datetime | None = None
         self._days = {DAYS.index(day.capitalize()) for day in self.options.days}
 
     def run(self) -> None:
@@ -150,32 +154,73 @@ class AtTime(Function):
 
     def _after(self, now: datetime) -> datetime:
         """The moment after which its times count."""
-        settings = [_same(one) for one in self.options.times] + [sorted(self._days)]
+        settings = self._settings()
         try:
             after = datetime.fromisoformat(str(self.run_state.get(AFTER))).astimezone(UTC)
         except ValueError:
             after = None
-        ahead = AHEAD if self.run_state.get(WAS_ONE) else timedelta()
-        if after is None or self.run_state.get(SETTINGS) != _plain(settings) or after > now + ahead:
-            # Just activated, or its times are others now, or the clock was wrong: nothing before now counts
-            self.run_state[SETTINGS] = _plain(settings)
+        if after is None or self.run_state.get(SETTINGS) != settings:
+            # Just activated, or its times are others now: nothing before now counts
+            self.run_state[SETTINGS] = settings
+            self._since = None
             self._keep(now, False)
             return now
+        if self._since is not None:
+            if self._waits():
+                self._since = min(self._since, now)
+                return self._since
+            self._since = None
+        if after > now + (AHEAD if self.run_state.get(WAS_ONE) else timedelta()):
+            return self._from(now)
+        if self.clock_right and not self.run_state.get(RIGHT):
+            # Kept by a clock that wasn't known to be right, and may have jumped since: what lies between
+            # wasn't missed. One that has just come was on time
+            just = now - ON_TIME
+            self._keep(max(after, just), bool(self.run_state.get(WAS_ONE)) and after >= just)
+            return max(after, just)
         return after
+
+    def _settings(self) -> str:
+        """What its times come from: others mean that none was missed before now."""
+        found = [_same(one) for one in self.options.times] + [str(sorted(self._days))]
+        if any(one.at != TIME for one in self.options.times):
+            try:
+                sun = self.sun(A_DAY)
+                found.append(f"{sun.noon} {sun.rise} {sun.set}")
+            except ModuleError:
+                found.append("no location")
+        return "; ".join(found)
+
+    def _waits(self) -> bool:
+        """Whether what was kept by a right clock can't be gone by yet. It stays until the clock is right again,
+        or until one of its times has come."""
+        return bool(self.run_state.get(RIGHT)) and not self.clock_right
+
+    def _from(self, now: datetime) -> datetime:
+        """Count from now on, without one of its times having come."""
+        if self._waits():
+            self._since = now
+        else:
+            self._keep(now, False)
+        return now
 
     def _keep(self, when: datetime, was_one: bool) -> None:
         self.run_state[AFTER] = when.isoformat()
         self.run_state[WAS_ONE] = was_one
+        self.run_state[RIGHT] = self.clock_right
 
     def _came(self, when: datetime, what: str, now: datetime) -> None:
         """One of its times has come. Of several, the last: they all run the same Actions."""
-        # Before the Actions, so it's never run twice
-        self._keep(when, True)
         said = f"{when.astimezone(system_zone()):%H:%M}" + (f" ({what})" if what else "")
-        if now - when > max(timedelta(seconds=float(self.options.missed)), ON_TIME):
+        if now - when > max(timedelta(seconds=float(self.options.missed or 0)), ON_TIME):
+            # It didn't come: if the clock jumped by mistake and is set back, it still can
+            self._from(now)
             self._last = f"Left out {said}: that was too long ago. "
             self.log.warning("Left out %s: that was too long ago", said)
-        elif self.run_actions(message=what[:1].upper() + what[1:] if what else said):
+            return
+        # Before the Actions, so it's never run twice
+        self._keep(when, True)
+        if self.run_actions(message=what[:1].upper() + what[1:] if what else said):
             self._last = f"Ran its Actions for {said}. "
         else:
             self._last = f"Its Actions still ran at {said}: left out. "
@@ -211,20 +256,16 @@ class AtTime(Function):
                 continue
             when = sun.rise if one.at == SUNRISE else sun.set
             if when is not None:
-                found.append((when + timedelta(minutes=one.minutes), _what(one)))
+                found.append((when + timedelta(minutes=one.minutes or 0), _what(one)))
         return found
 
 
 def _same(one: Any) -> str:
-    return f"{one.time}" if one.at == TIME else f"{one.at} {one.minutes}"
-
-
-def _plain(settings: list[Any]) -> str:
-    return "; ".join(str(one) for one in settings)
+    return f"{one.time}" if one.at == TIME else f"{one.at} {one.minutes or 0}"
 
 
 def _what(one: Any) -> str:
-    minutes = one.minutes
+    minutes = one.minutes or 0
     return one.at if not minutes else f"{abs(minutes)} min {'before' if minutes < 0 else 'after'} {one.at}"
 
 

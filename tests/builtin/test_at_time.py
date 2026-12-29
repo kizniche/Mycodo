@@ -237,6 +237,126 @@ def test_a_clock_thats_set_ahead_over_a_time_leaves_it_out(played):
     assert not context.actions_run and "Left out 18:00" in context.shown
 
 
+def test_a_clock_thats_set_ahead_by_mistake_and_back_doesnt_cost_a_time(played):
+    function, context = made(SIX)
+    played.now = NOON.replace(hour=17, minute=50)
+    function.run()
+    played.now = NOON.replace(hour=19, minute=5)
+    function.run()
+    assert "Left out 18:00" in context.shown
+    played.now = NOON.replace(hour=17, minute=55)
+    function.run()
+    assert context.shown.endswith("Next: today at 18:00")
+    played.now = NOON.replace(hour=18)
+    function.run()
+    assert len(context.actions_run) == 1
+
+
+def test_a_wrong_clock_at_the_start_doesnt_run_a_time_again(played):
+    played.now = NOON.replace(hour=7)
+    function, context = made(EIGHT, missed=43200, wait_for_clock=False)
+    function.run()
+    played.now = NOON.replace(hour=8)
+    function.run()
+    assert len(context.actions_run) == 1
+    # Started at noon with a clock that says 3:00, and set right a minute later
+    context = started_again(context)
+    context.clock_right = False
+    function, context = made(EIGHT, context=context, missed=43200, wait_for_clock=False)
+    played.now = NOON.replace(hour=3)
+    function.run()
+    assert context.shown == "Next: today at 08:00"
+    played.now, context.clock_right = NOON.replace(minute=1), True
+    function.run()
+    assert not context.actions_run and context.shown == "Next: tomorrow at 08:00"
+
+
+def test_with_a_clock_that_never_is_right_its_times_come_by_it(played):
+    function, context = made(EIGHT, wait_for_clock=False)
+    function.run()
+    context = started_again(context)
+    context.clock_right = False
+    function, context = made(EIGHT, context=context, wait_for_clock=False)
+    played.now = NOON.replace(day=20, hour=3)
+    assert run_until(function, context, played, NOON.replace(day=21)) == [
+        NOON.replace(day=20, hour=8),
+        NOON.replace(day=21, hour=8),
+    ]
+
+
+def test_one_that_was_missed_still_runs_once_the_clock_is_right(played):
+    function, context = made(SIX, wait_for_clock=False)
+    function.run()
+    # Off from noon to 18:02, and it starts with the time from before, or one far ahead
+    for wrong in (NOON.replace(minute=1), NOON.replace(hour=9), NOON + timedelta(days=30)):
+        after = started_again(context)
+        after.clock_right = False
+        function, after = made(SIX, context=after, wait_for_clock=False)
+        played.now = wrong
+        function.run()
+        assert not after.actions_run
+        played.now, after.clock_right = NOON.replace(hour=18, minute=2), True
+        function.run()
+        assert len(after.actions_run) == 1
+
+
+def test_activated_with_a_clock_thats_behind_makes_up_for_nothing(played):
+    context = FakeContext()
+    context.clock_right = False
+    function, context = made(EIGHT, SIX, context=context, missed=43200, wait_for_clock=False)
+    played.now = NOON.replace(hour=3)
+    function.run()
+    played.now, context.clock_right = NOON, True
+    function.run()
+    assert not context.actions_run
+    # Right just as a time comes: that one isn't lost, and doesn't come twice
+    context.clock_right = False
+    function, context = made(EIGHT, SIX, context=FakeContext(), wait_for_clock=False)
+    context.clock_right = False
+    function.run()
+    played.now, context.clock_right = NOON.replace(hour=18, microsecond=200_000), True
+    function.run()
+    function.run()
+    assert len(context.actions_run) == 1
+
+
+def test_a_location_thats_entered_or_changed_makes_up_for_nothing(played):
+    context = FakeContext()
+    context.place = None
+    function, context = made({"at": "sunset"}, SIX, context=context, missed=43200)
+    function.run()
+    played.now = NOON.replace(hour=17)
+    context.place = Place(51.48, 0.0)
+    function.run()
+    # That day's sunset was at 15:59
+    assert not context.actions_run and context.shown == "Next: today at 18:00"
+    # And while Mycodo was off: in Stockholm it was at 13:55
+    played.now = NOON.replace(day=30)
+    function.run()
+    context = started_again(context)
+    context.place = Place(59.33, 18.07)
+    function, context = made({"at": "sunset"}, SIX, context=context, missed=43200)
+    played.now = NOON.replace(day=30, hour=15)
+    function.run()
+    assert not context.actions_run
+    # Where only times of day are in its list, the location changes nothing
+    function, context = made(SIX, context=FakeContext(), missed=43200)
+    function.run()
+    played.now = NOON.replace(day=30, hour=19)
+    context.place = None
+    function.run()
+    assert len(context.actions_run) == 1
+
+
+def test_numbers_that_were_emptied_are_0(played):
+    function, context = made(SIX, {"at": "sunset", "minutes": None}, missed=None)
+    ran = run_until(function, context, played, NOON.replace(hour=18))
+    assert ran == [sun(Place(51.48, 0.0), NOON.date(), UTC).set, NOON.replace(hour=18)]
+    assert context.actions_run[0]["message"] == "Sunset"
+    with pytest.raises(ModuleError, match="twice"):
+        made({"at": "sunset", "minutes": None}, {"at": "sunset", "minutes": 0})
+
+
 def test_where_the_clocks_change(played):
     played.zone = BERLIN
     half_past_two = {"at": "time", "time": "02:30"}

@@ -38,7 +38,8 @@ class Place:
 class SunDay:
     """The sun on one day. ``rise`` and ``set`` are None on a day without them: ``up`` then says whether the
     sun is up all day or down all day. The sunset is the one after this day's noon: near the poles in summer
-    it can be after midnight."""
+    it can be after midnight. On a day with only one of the two, as a polar day or night begins or ends, both
+    are None."""
 
     noon: datetime.datetime
     rise: datetime.datetime | None = None
