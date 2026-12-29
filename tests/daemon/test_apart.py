@@ -413,6 +413,32 @@ async def test_a_service_that_keeps_ending_is_waited_for_longer_each_time(servic
         await Modules(service.path.with_name("none"), none).start("a")
 
 
+@pytest.mark.parametrize("meanwhile", ["connecting", "looking up"])
+async def test_nothing_is_looked_up_once_the_daemon_has_stopped(service, monkeypatch, meanwhile):
+    looked_up, loop = [], asyncio.get_running_loop()
+    connect = loop.sock_connect
+
+    async def connected(*given):
+        await connect(*given)
+        if meanwhile == "connecting":
+            modules.close()
+
+    async def environments():
+        modules.close()
+        return []
+
+    async def devices():
+        looked_up.append("devices")
+        return []
+
+    monkeypatch.setattr(loop, "sock_connect", connected)
+    modules = Modules(service.path, devices, environments)
+    with pytest.raises(ServiceError, match="stopping"):
+        await modules.start("a")
+    # The daemon's database is closed by then
+    assert not looked_up
+
+
 async def test_a_file_that_changed_is_not_run_as_another(daemon, add):
     device = await add()
     path = daemon.registry.get("input", "tried").path

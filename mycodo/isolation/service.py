@@ -30,6 +30,7 @@ SEAL_TIMEOUT = 660.0
 # A service that ends sooner than this after it was connected to is waited for, longer each time
 SHORT_LIFE, WAIT_MOST = 60.0, 60.0
 ENDED = "The service that runs users' modules ended"
+STOPPING = "Mycodo is stopping"
 
 
 class ServiceError(ModuleError):
@@ -164,7 +165,7 @@ class Modules:
     async def _connected(self) -> "_Connection":
         async with self._connecting:
             if self._closed:
-                raise ServiceError("Mycodo is stopping")
+                raise ServiceError(STOPPING)
             if self._connection is not None and not self._connection.lost:
                 return self._connection
             loop = asyncio.get_running_loop()
@@ -190,6 +191,10 @@ class Modules:
             except BaseException:
                 connection.close()
                 raise
+            if self._closed:
+                # It stopped while this was connecting
+                connection.close()
+                raise ServiceError(STOPPING)
             self._connection = service = _Connection(connection)
             await self._say_which_there_are(service)
             return service
@@ -207,6 +212,9 @@ class Modules:
     async def _say_which_there_are(self, service: "_Connection") -> None:
         try:
             known = {} if self._environments is None else {"environments": list(await self._environments())}
+            if service.lost:
+                # Also when the daemon stopped meanwhile: it has nothing any more to look the devices up in
+                raise ServiceError(STOPPING if self._closed else ENDED)
             await service.order("only", keys=list(await self._devices()), **known)
         except ServiceError as error:
             if service.lost:
