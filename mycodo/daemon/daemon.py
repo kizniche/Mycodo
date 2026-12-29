@@ -35,6 +35,7 @@ from mycodo.daemon.devicelog import DEVICE_LOGGER, DeviceLog, Line
 from mycodo.daemon.files import NotDone, UserFiles
 from mycodo.daemon.functions import CARRY_ON_FOR, ActionOutputs, FunctionOutputs, FunctionRunner
 from mycodo.daemon.libraries import TYPED, Libraries, NoLibraries
+from mycodo.daemon.linked import LinkedRunner, Others
 from mycodo.daemon.methods import CLOCK_JUMP, Methods, Picked, RunAsKept, Seen
 from mycodo.daemon.outputs import (
     OFF,
@@ -69,6 +70,7 @@ from mycodo.services.devices import (
     lists_undone,
 )
 from mycodo.services.devices import ServiceError as NotChanged
+from mycodo.services.linked import switches_others
 from mycodo.units import UnitError
 from mycodo.units.database import load_units
 
@@ -231,6 +233,7 @@ class Daemon:
         # The methods as they were at the last check for changes that the daemon wasn't told of
         self._methods_stamp = ""
         self.sharing = Sharing(self._running_channel, self._publish_channel, lambda: self.clock.right)
+        self._others = Others(self._switch_linked, self._state_of_channel, self._name_of_channel, lambda: self._stopped)
         # Why options that an older version of a module saved couldn't be converted
         self._not_converted: dict[str, str] = {}
         self._stopped = False
@@ -378,6 +381,9 @@ class Daemon:
     async def _only_stop(self, device: DeviceInfo) -> bool:
         """One Output to what it stops as, for stop_outputs()."""
         module = self.registry.find(device.kind, device.module)
+        if switches_others(module):
+            # Each of the Outputs it switches has its own
+            return True
         if module is None and self._reading is not None:
             # For its own file, not for all of them: another's can hang
             loop = asyncio.get_running_loop()
@@ -575,6 +581,10 @@ class Daemon:
         finally:
             if device_id in self.methods.runs:
                 await self._look_at_runs((device_id,))
+            for runner in list(self._runners.values()):
+                if isinstance(runner, LinkedRunner) and runner.device.id != device_id:
+                    # It can be one of its outputs that runs now, or doesn't any more
+                    runner.outputs_changed()
             # Also when that failed: for a parent that's deactivated nothing else stops its Actions
             if self._may_have_actions(device_id):
                 await self._take_up_actions(device_id)
@@ -1374,6 +1384,19 @@ class Daemon:
                         return runner, channel.number
         return None
 
+    def _state_of_channel(self, channel_id: str) -> ChannelState | None:
+        found = self._running_channel(channel_id)
+        return found[0].channels[found[1]] if found is not None else None
+
+    async def _switch_linked(self, channel_id: str, state: str, by: str) -> ChannelState:
+        return await self.switch(channel_id, state, by=by)
+
+    def _name_of_channel(self, channel_id: str) -> str:
+        try:
+            return self.sharing.type_of(channel_id)[1]
+        except LookupError:
+            return "An output that was deleted"
+
     def _channel_state(self, channel_id: str) -> str | float | None:
         """What a channel is at, as a module asks: "on", "off", a duty cycle, or None."""
         found = next((one for one in self.channel_states() if one.id == channel_id), None)
@@ -1704,7 +1727,8 @@ class Daemon:
         apart = self._apart(module, context)
         if device.kind == DeviceKind.OUTPUT:
             self.sharing.restore(device.id, context.state)
-            runner = OutputRunner(
+            made = functools.partial(LinkedRunner, others=self._others) if switches_others(module) else OutputRunner
+            runner = made(
                 module,
                 context,
                 on_change=self._publish_status,
@@ -1903,6 +1927,9 @@ class Daemon:
 
     def _channel_changed(self, channel: ChannelState) -> None:
         self.sharing.changed(channel)
+        for one in self._runners.values():
+            if isinstance(one, LinkedRunner) and one.switches(channel.id):
+                one.outputs_changed()
         self._publish_channel(channel)
         value = self._value_of(channel)
         for runner in self._functions():

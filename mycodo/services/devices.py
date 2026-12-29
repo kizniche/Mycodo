@@ -45,6 +45,7 @@ from mycodo.registry import InvalidOptions, LoadedModule, Registry, UnknownModul
 from mycodo.registry import options as option_tools
 from mycodo.registry.check import PERIOD_MAX
 from mycodo.registry.commands import commands as declared_commands
+from mycodo.services.linked import links, switches_others
 from mycodo.units import UnitError, Units
 from mycodo.zone import system_zone
 
@@ -1660,6 +1661,8 @@ class DeviceService:
         for path, chosen, unit in option_tools.given_in(module.options, stored):
             if path not in errors and (problem := self._not_in(session, chosen, unit)):
                 errors[path] = problem
+        if switches_others(module):
+            errors |= self._circles(session, device, found)
         if errors:
             raise InvalidOptions(errors)
         if module.cls is None and "validate" in module.methods and key != checked:
@@ -1939,6 +1942,28 @@ class DeviceService:
             if "kinds" in option and method.type not in option["kinds"]:
                 return f"This option takes a {' or a '.join(option['kinds'])}"
         return None
+
+    def _circles(self, session: Session, device: Device, found: Iterable[option_tools.Reference]) -> dict[str, str]:
+        """What's wrong with the channels an Output that switches others was given: its own, or one of another
+        such Output that switches this one, also by way of more of them."""
+        errors = {}
+        for reference in found:
+            waiting, seen = [reference.id], set[str]()
+            while waiting:
+                channel = session.get(Channel, waiting.pop())
+                if channel is None or channel.device_id in seen:
+                    continue
+                seen.add(channel.device_id)
+                if channel.device_id == device.id:
+                    errors[reference.option] = (
+                        "An output can't switch itself"
+                        if len(seen) == 1
+                        else f"{session.get_one(Channel, reference.id).device.name} switches this output too"
+                    )
+                    break
+                if switches_others(self._registry.find(channel.device.kind, channel.device.module)):
+                    waiting += [link.channel_id for link in links(channel.device.options or {})]
+        return errors
 
     def _misfit(self, session: Session, chosen: str, chosen_id: str, measurement_id: str) -> str | None:
         """Why the values of a chosen method or measurement can't be ones of another measurement, or None."""

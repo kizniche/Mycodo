@@ -176,6 +176,10 @@ class ChannelStateOut(BaseModel):
     hold: str | None = Field(description="on or off while a user holds it so, which nothing else changes")
     hold_by: str
     overdue: bool = Field(default=False, description="It should be off by now, and is tried again until it is")
+    partly: bool = Field(
+        default=False,
+        description="For an Output that switches others: some of them are at something else, or it isn't known at what",
+    )
     reported: bool | float | None = Field(description="What the hardware says, where it can be asked")
     problem: str = Field(description="A switch that failed, or hardware that reports something else")
     wanted: ChannelWantedOut | None = Field(default=None, description="null for a channel of type amount")

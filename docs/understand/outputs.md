@@ -34,6 +34,20 @@ For the next one to take over when the sensor fails, number 1 has to let go: und
 
 An override or hold to *off* lasts over a restart of Mycodo: a pump you switched off to work on doesn't start by itself. One to *on* doesn't.
 
+## Several outputs as one
+
+Four lights that always go on and off together don't need four Actions. The Output **Linked outputs** has one channel that switches all of its list. By hand, in a schedule or from a button, you use that one.
+
+- **Invert** is for the one that does the opposite: three lights go on, and the fourth goes off.
+- An output of the list can still be switched by itself. The linked one then shows what follows from it: under **It's on when** you choose whether that takes any of them, all of them, or the first.
+- One that you switched off by itself stays off. The next request for the linked one, like a schedule's at sunset or an **On** by hand, switches on all that aren't.
+- One that doesn't answer, is held, or is controlled by a Function doesn't keep the others from it. The linked output's page names it and says why.
+- With **On for that long**, a timer or a longest time on, all of them go off at the end, also one that was switched on by itself meanwhile.
+
+Starting a linked output switches nothing, and neither does Mycodo's start: each output has its own **Default state**. When you deactivate it, its outputs go to what's set under **When it's deactivated**. A linked output can be in the list of another one, but not in a circle.
+
+For a button that switches between on and off, an Action **Output** has **Over**: on if the output is off, off if it's on.
+
 ## What no one gets around
 
 These settings of a channel count for everyone, by hand or not:

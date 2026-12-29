@@ -18,6 +18,7 @@ def test_they_load_with_the_other_modules_that_come_with_mycodo():
         "kasa_strip_2",
         "kasa_strip_3",
         "kasa_strip_6",
+        "linked_outputs",
         "mqtt_duty_cycle",
         "mqtt_on_off",
         "mqtt_value",

@@ -139,6 +139,25 @@ def test_a_channel_is_switched_from_its_page(client, daemon):
     assert part.status_code == 200 and f'id="channel-{other_channel.id}"' in part.text
 
 
+def test_an_output_that_switches_others(client, daemon):
+    lamp, fan = (add_output(client, "gpio_on_off", pin=pin) for pin in ("GPIO17", "GPIO27"))
+    chosen = [
+        {"channel": {"channel": lamp.channels[0].id}},
+        {"channel": {"channel": fan.channels[0].id}, "invert": True},
+    ]
+    both, channel = running(client, daemon, "linked_outputs", outputs=chosen)
+    page = client.get(f"/outputs/{both.id}").text
+    assert "Not all of its outputs" not in page
+    # Its outputs have states of their own to start and stop as
+    assert "Starting this one switches nothing" in page and "When it's deactivated" in page
+    assert "each time Mycodo starts" not in page
+    daemon.channel_states[channel.id] |= {"partly": True, "state": "on"}
+    assert '<span class="tag inactive">Not all of its outputs</span>' in client.get(f"/outputs/{both.id}").text
+    assert "Activate the Output" in client.get(f"/outputs/{lamp.id}").text
+    # One of its list isn't deleted without a word
+    assert both.name in client.get(f"/outputs/{lamp.id}/delete").text
+
+
 def test_a_pwm_channel_takes_a_duty_cycle_and_the_list_shows_it(client, daemon):
     fan, channel = running(client, daemon, "gpio_pwm", pin="GPIO18")
     where = f"/outputs/{fan.id}/channels/{channel.id}"

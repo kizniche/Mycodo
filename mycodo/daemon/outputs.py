@@ -57,6 +57,8 @@ UNKNOWN = -1.0
 ON, OFF = "on", "off"
 # What switches a channel when nobody asks
 STARTUP, SHUTDOWN, TIMER, LONGEST, OUTSIDE = "startup", "shutdown", "its timer", "its longest time on", "outside Mycodo"
+# What switched one that switches others, when one of those was switched by itself
+MEMBERS = "its outputs"
 # What switches a channel off whose switching on failed: it can be on all the same
 NOT_KNOWN = "Mycodo, since it wasn't known to be off"
 # What asked, for a request that doesn't say
@@ -91,6 +93,10 @@ class Refused(ModuleError):
     def __init__(self, message: str, passes: bool = False, wait: float | None = None, about: str = "") -> None:
         super().__init__(message)
         self.passes, self.wait, self.about = passes, wait, about or message
+
+
+class NotSwitched(Refused):
+    """An Output that switches others isn't what was asked, since some of them couldn't be switched."""
 
 
 class NotRunning(ModuleError):
@@ -154,6 +160,10 @@ class ChannelState:
     # Changed by every new timer and every timer that's ended: a timer that ran out while the channel
     # was switched meanwhile sees it isn't the channel's any more, and does nothing
     timer_number: int = 0
+    # Of an Output that switches others: what it's at follows from them, and whether some of them are at
+    # something else, or it isn't known what at
+    follows: bool = False
+    partly: bool = False
     # What the timer is for: its own time, the longest time on, a deferred off
     timer_by: str = ""
     # True from the moment it's asked to go on until its module has done it or failed: for channels
@@ -175,7 +185,7 @@ class ChannelState:
         isn't known. What the hardware reports counts too: a relay that didn't go off is on."""
         if self.on or self.going_on or (self.reported is not None and float(self.reported) > 0.5):
             return True
-        return None if self.on is None or self.unsure else False
+        return None if self.on is None or self.unsure or self.partly else False
 
     @property
     def off_waits(self) -> bool:
@@ -206,6 +216,7 @@ class ChannelState:
             "hold": self.hold,
             "hold_by": self.hold_by,
             "overdue": self.overdue > 0,
+            "partly": self.partly,
             "reported": self.reported,
             "problem": self.problem,
         }
@@ -1366,6 +1377,12 @@ class OutputRunner(Runner):
                 limit, by_timer = left, LONGEST
         try:
             await self._set_module(channel, on, amount, limit)
+        except NotSwitched:
+            if on and limit is not None and channel.partly:
+                # Those that did go on are on for no longer than that
+                self._off_later(channel, limit, by_timer)
+            self._tell(channel)
+            raise
         except Exception as error:
             if self._calls.can_end and not self._closing and not self._calls.is_there:
                 self.ended(reason(error), True)
@@ -1576,7 +1593,7 @@ class OutputRunner(Runner):
             if self._stopped or self._closing:
                 # Its time stays noted: the Output that's started in its place sees that it's over
                 return
-            if not (channel.on or channel.overdue):
+            if not (channel.on or channel.overdue or channel.partly):
                 channel.until = None
                 return
             if self._started and self._is_gone:
