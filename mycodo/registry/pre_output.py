@@ -43,15 +43,15 @@ OPTIONS: list[Any] = [
 ]
 
 
-def with_it(declaration: Mapping[str, Any]) -> Mapping[str, Any]:
-    """A module's declaration with these options after its own. As it is for one that isn't an Input, that listens,
-    or that has an option of the same name."""
-    if declaration.get("kind") != "input" or declaration.get("listens"):
-        return declaration
-    own = declaration.get("options", [])
-    if {option["id"] for option in own} & {option["id"] for option in OPTIONS}:
-        return declaration
-    return {**declaration, "options": [*own, *OPTIONS]}
+def has_it(declaration: Mapping[str, Any]) -> bool:
+    """Whether a module is one that gets these options: an Input that measures by itself."""
+    return declaration.get("kind") == "input" and not declaration.get("listens")
+
+
+def options_of(declaration: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """A module's options: its own, as it declares them, and these after them. The declaration stays as the
+    module wrote it: a user's module is asked for it again in a process of its own, and it has to be the same."""
+    return [*declaration.get("options", []), *(OPTIONS if has_it(declaration) else [])]
 
 
 def seconds(options: Mapping[str, Any]) -> float:
