@@ -178,6 +178,7 @@ _KINDS: tuple[Kind, ...] = (
     _kind("light", "Light", None, "lux", "full_spectrum", "infrared", "ultraviolet", "visible"),
     _kind("magnetic_flux_density", "Magnetic flux density", None, "microtesla"),
     _kind("mass", "Mass", "mass"),
+    _kind("memory", "Memory", "data"),
     _kind("methane", "Methane", "concentration"),
     _kind("moisture", "Moisture", None, "none"),
     _kind("o2", "Oxygen", "concentration", "percent", "ppt", "ppm", "ppb"),
