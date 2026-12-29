@@ -271,6 +271,12 @@ class Sharing:
             return None
         return _by(decision)
 
+    def overridden_off(self, channel_id: str) -> bool:
+        """Whether a user's override keeps a channel off now, also one that was brought back."""
+        share = self._shares.get(channel_id)
+        decision = share.demand.decide(_now()) if share is not None else None
+        return decision is not None and decision.source == OVERRIDE and not decision.want.on
+
     def kept_off(self, channel_id: str, by: str) -> None:
         """An Output starts a channel as off for what isn't one of those that ask: it stays so as after a switch
         by hand, unless something does ask."""

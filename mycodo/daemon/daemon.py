@@ -469,7 +469,10 @@ class Daemon:
                 self._parent_of[device.id] = device.parent_id
         # An Action is run by its Function or Input, not on its own
         active = [device for device in listed if device.enabled and device.kind != DeviceKind.ACTION]
-        self._linked_yet = await self._in_database(self._linked_of, active)
+        self._linked_yet, saved = await self._in_database(self._linked_of, active)
+        for device_id, state in saved.items():
+            # Before the first Output starts, which can be one of theirs
+            self.sharing.restore(device_id, state)
         for device in sorted(active, key=lambda one: _ORDER.index(DeviceKind(one.kind))):
             await self._start(device)
         self._linked_yet = {}
@@ -1423,19 +1426,23 @@ class Daemon:
                         return of_it[0] != link.invert
         return None
 
-    def _linked_of(self, listed: Iterable[DeviceInfo]) -> dict[str, tuple[str, list[Link], bool]]:
-        found = {}
+    def _linked_of(
+        self, listed: Iterable[DeviceInfo]
+    ) -> tuple[dict[str, tuple[str, list[Link], bool]], dict[str, SavedState]]:
+        """The Outputs that switch others, and what's saved of each."""
+        found, saved = {}, {}
         for device in listed:
             if switches_others(self.registry.find(device.kind, device.module)):
-                state = SavedState(self.database, device.id, self._database_thread)
+                saved[device.id] = state = SavedState(self.database, device.id, self._database_thread)
                 for channel in device.channels:
                     held = is_held_off(state.get(HOLD_KEY + channel.id))
                     found[device.id] = (channel.id, links(device.options), held)
-        return found
+        return found, saved
 
     def _kept_off(self, channel_id: str) -> str | None:
         """For an Output that starts: what keeps a channel from starting as on. That's an Output that switches it,
-        also by way of another, and is held off. One that's inverted there isn't kept from anything."""
+        also by way of another, and is held off or overridden to off. One that's inverted there isn't kept from
+        anything."""
         linked = dict(self._linked_yet)
         for runner in self._runners.values():
             if isinstance(runner, LinkedRunner):
@@ -1443,11 +1450,12 @@ class Daemon:
                     linked[runner.device.id] = (channel.id, runner.links, runner.held_off)
         switched = {channel: which for channel, which, _ in linked.values()}
         for holds, which, held in linked.values():
-            waiting = [(link.channel_id, link.invert) for link in which] if held else []
+            off = held or self.sharing.overridden_off(holds)
+            waiting = [(link.channel_id, link.invert) for link in which] if off else []
             while waiting:
                 one, goes_on = waiting.pop()
                 if one == channel_id and not goes_on:
-                    by = f"{STARTUP} ({self._name_of_channel(holds)} is held off)"
+                    by = f"{STARTUP} ({self._name_of_channel(holds)} is kept off)"
                     self.sharing.kept_off(channel_id, by)
                     return by
                 waiting += [(link.channel_id, link.invert != goes_on) for link in switched.get(one, ())]

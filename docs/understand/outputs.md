@@ -38,14 +38,14 @@ An override or hold to *off* lasts over a restart of Mycodo: a pump you switched
 
 Four lights that always go on and off together don't need four Actions. The Output **Linked outputs** has one channel that switches all of its list. By hand, in a schedule or from a button, you use that one.
 
-- **Invert** is for the one that does the opposite: three lights go on, and the fourth goes off.
+- **Invert** is for the one that does the opposite: three lights go on, and the fourth goes off. Two that are **Never on together with** each other can be in one list that way, like a motor's two directions. If you set a wait between them, press again once it's over.
 - An output of the list can still be switched by itself. The linked one then shows what follows from it: under **It's on when** you choose whether that takes any of them, all of them, or the first.
 - One that you switched off by itself stays off. The next request for the linked one, like a schedule's at sunset or an **On** by hand, switches on all that aren't.
 - One that doesn't answer, is held, or is controlled by a Function doesn't keep the others from it. The linked output's page names it and says why. While a Function or an override still asks for it, that one is tried again: every 30 seconds, or as soon as its shortest time off is over.
 - One whose own Output starts later, such as a plug you activate in the evening, gets what a Function or an override still asks of the linked one. If you had switched the linked one by hand, it starts at its own default state.
 - With **On for that long**, a timer or a longest time on, all of them go off at the end, also one that was switched on by itself meanwhile.
 
-**Hold off** and the limits of a linked output only count for what goes through it. Holding "All pumps" off doesn't keep a schedule from switching one of those pumps. If you work on a pump, hold that pump off. While "All pumps" is held off, its pumps also stay off when Mycodo starts, whatever their **Default state** is. Only one with **Invert** starts at its own.
+**Hold off** and the limits of a linked output only count for what goes through it. Holding "All pumps" off doesn't keep a schedule from switching one of those pumps. If you work on a pump, hold that pump off. While "All pumps" is held off, or overridden to off, its pumps also stay off when Mycodo starts, whatever their **Default state** is. One with **Invert** starts at its own when it's a hold. An override switches it on.
 
 When a Function controls the linked output and you switch its lights one by one until it counts as the opposite of what the Function wants, all of them are switched back after 30 seconds. To have it your way for longer, override the linked output, or hold the light you mean.
 

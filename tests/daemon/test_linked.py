@@ -720,12 +720,18 @@ async def test_the_end_of_a_time_leaves_what_was_switched_since(daemon, tank_and
     assert wanted(daemon, both)["state"] == "on"
 
 
-async def test_held_off_also_for_those_that_start_as_on(daemon, devices, valves, database, registry, store):
+@pytest.mark.parametrize("how", ["hold", "override"])
+async def test_held_off_also_for_those_that_start_as_on(daemon, devices, valves, database, registry, store, how):
     tank = add(devices, "Tank", settings={0: {"default": "on"}, 1: {"default": "on"}})
     both = link(devices, *tank.channels[:2])
     await daemon.start()
     await at(daemon, both, "on")
-    await daemon.hold(both.channels[0].id, "off", by=KYLE)
+    channel = both.channels[0].id
+    if how == "hold":
+        await daemon.hold(channel, "off", by=KYLE)
+    else:
+        daemon.sharing.control(channel, "t", "Timer")
+        await daemon.override(channel, "off", by=KYLE)
     await eventually(lambda: states(daemon, tank) == ["off", "off"])
     await daemon.stop()
     before = len(sets(valves))
@@ -736,9 +742,13 @@ async def test_held_off_also_for_those_that_start_as_on(daemon, devices, valves,
         await at(after, both, "off")
         await asyncio.sleep(0.1)
         # Not for a moment either, and they stay so
-        assert states(after, tank) == ["off", "off"] and state_of(after, both).hold == "off"
+        assert states(after, tank) == ["off", "off"]
+        assert state_of(after, both).hold == ("off" if how == "hold" else None)
         assert not [call for call in sets(valves)[before:] if call[1] == "on"]
-        await after.hold(both.channels[0].id, None)
+        if how == "hold":
+            await after.hold(channel, None)
+        else:
+            await after.give_back(channel)
         await asyncio.sleep(0.1)
         assert states(after, tank) == ["off", "off"]
     finally:
