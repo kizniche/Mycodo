@@ -37,6 +37,8 @@ from mycodo.daemon.demand import (
 from mycodo.daemon.demand import OFF as WANT_OFF
 from mycodo.daemon.linked import LinkedRunner
 from mycodo.daemon.outputs import (
+    KEEP,
+    LEFT,
     LONGEST,
     MEMBERS,
     OFF,
@@ -86,6 +88,10 @@ class _Share:
     # Its shortest times on and off, in seconds
     min_on: float = 0.0
     min_off: float = 0.0
+    # Whether it's sent what's asked for each time, though it's at that already: it can have missed it
+    force: bool = False
+    # The last request that was sent, or that needed nothing to be sent
+    sent: int = 0
     # Why it isn't at what it should be yet
     waiting: str = ""
     # The same as it was found in the channel's turn: it's said once it's known what came of that
@@ -156,17 +162,18 @@ class Sharing:
             order = tuple(str(one) for one in settings.get("order") or ())
             if share is None:
                 share = self._shares[channel.id] = _Share(channel.id, device.id, label, channel.type)
-                share.demand.default = _want(settings.get("default", OFF))
+                share.demand.default = _default(settings)
                 share.demand.order = order
             else:
                 share.label = label
                 # Saving a setting switches nothing
-                share.demand.set_default(_want(settings.get("default", OFF)), _now())
+                share.demand.set_default(_default(settings), _now())
                 if order != share.demand.order:
                     # Except which Function decides: that's what the order is for, so the channel follows
                     share.demand.order = order
                     self._look_at(share)
             share.min_on, share.min_off = (float(settings.get(name) or 0.0) for name in ("min_on", "min_off"))
+            share.force = bool(settings.get("force"))
             after = settings.get("after_max_on")
             share.demand.rest = float(after) if isinstance(after, int | float) else None
         for share in [one for one in self._shares.values() if one.device_id == device.id]:
@@ -297,7 +304,7 @@ class Sharing:
     def left(self, device_id: str) -> None:
         """An Output was stopped and doesn't carry on as it was. What a user switched on is over."""
         for share in self._of(device_id):
-            share.demand.restarted()
+            share.demand.restarted(_now())
             share.told = None
 
     def ran_out(self, channel_id: str, late: bool = False) -> None:
@@ -340,9 +347,11 @@ class Sharing:
         if share is not None:
             now = _now()
             demand = share.demand
+            if channel.on is not None:
+                demand.is_at = Want(bool(channel.on), channel.amount if channel.on else None)
             self._forget_ended(share)
             free = not demand.controlled(now) and demand.override is None
-            if channel.by == STARTUP and channel.since != share.startup:
+            if channel.by in (STARTUP, LEFT) and channel.since != share.startup:
                 # It started as it's set to, not as it was: what a user switched before is over. Only then:
                 # it's told again with that for as long as nothing has switched it.
                 share.startup = channel.since
@@ -537,7 +546,8 @@ class Sharing:
         share, found = self._share(channel_id), self._find(channel_id)
         if share.failed or found is None or found[0].channels[found[1]].overdue:
             return False
-        return not share.demand.decide(_now()).want.on
+        decision = share.demand.decide(_now())
+        return not (decision.want.on or decision.stays)
 
     def withdraw(self, channel_id: str, function: str) -> None:
         share = self._share(channel_id)
@@ -605,7 +615,7 @@ class Sharing:
         share.demand.switch(want, by, now, lasts)
         decision = share.demand.decide(now)
         share.told = (decision.until, channel.timer_number, want.amount) if want.on else None
-        share.carried = decision
+        share.carried, share.sent = decision, decision.last
         self._forget_ended(share)
 
     async def take_over(
@@ -803,9 +813,14 @@ class Sharing:
         if channel.follows and channel.on is None and decision.source in (DEFAULT, WAITING):
             # Nothing is known yet of the outputs it switches: they have default states of their own
             return None
+        if decision.stays:
+            # It's left as it is
+            return None
         # Some of the outputs it switches aren't what it is. That's put right by a new request, not by itself:
         # a user can have switched one of them
         anew = channel.partly and _is_new(decision, share.carried)
+        # One that's sent it each time it's asked for
+        anew = anew or (share.force and decision.last > share.sent)
         rest = share.tried is not None and not _is_new(decision, share.tried)
         if channel.follows and share.carried is not None and share.carried.want.on and not want.on:
             # The end of the time it was on for, which its Output's timer has tried already
@@ -824,11 +839,11 @@ class Sharing:
                 # Its Output is at it
                 return None
             if channel.on is False and not channel.unsure and not anew:
-                share.carried = decision
+                share.carried, share.sent = decision, decision.last
                 return None
 
             def is_off(channel: ChannelState) -> None:
-                share.carried = decision
+                share.carried, share.sent = decision, decision.last
 
             return Step(False, by=_by(decision), again=rest, done=is_off)
         if channel.overdue and (share.failed or channel.timer_by == LONGEST):
@@ -844,12 +859,12 @@ class Sharing:
             and not anew
         ):
             # It's what's asked already. What's switched by hand from here on is later than this request
-            share.carried = decision
+            share.carried, share.sent = decision, decision.last
             return None
 
         def done(channel: ChannelState) -> None:
             share.told = (decision.until, channel.timer_number, want.amount) if channel.on else None
-            share.carried = decision
+            share.carried, share.sent = decision, decision.last
 
         lasts = None if decision.until is None else decision.until - now
         if lasts is not None and lasts < TOO_SHORT:
@@ -942,8 +957,11 @@ def _shown_time(at: float | None, now: float) -> str | None:
     return None if at is None else (datetime.now(UTC) + timedelta(seconds=at - now)).isoformat()
 
 
-def _want(setting: Any) -> Want:
-    """What a channel's default state asks for: "on", "off" or a duty cycle."""
+def _default(settings: dict[str, Any]) -> Want | None:
+    """What a channel's default state asks for: "on", "off" or a duty cycle. None for one that's left as it is."""
+    setting = settings.get("default", OFF)
+    if setting == KEEP:
+        return None
     if isinstance(setting, int | float) and not isinstance(setting, bool):
         return Want(True, float(setting)) if setting > 0 else WANT_OFF
     return Want(True) if setting == ON else WANT_OFF

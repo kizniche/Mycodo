@@ -118,7 +118,9 @@ class ChannelOut(BaseModel):
     settings: dict[str, Any] | None = Field(
         default=None,
         description="Mycodo's own settings of an Output's channel: default (its state when Mycodo starts, and "
-        "whenever no Function controls it), shutdown, min_on, min_off, max_on (seconds, 0 for no limit), "
+        "whenever no Function controls it: on, off, a duty cycle, or keep to leave it as it is), shutdown, force "
+        "(what's asked for is sent though it's at that already), record_inverted (of a duty cycle), min_on, "
+        "min_off, max_on (seconds, 0 for no limit), "
         'after_max_on (what follows max_on: seconds of rest, or "stay_off" until someone says so), and interlocks:'
         "  the channels it's never on together with, each as "
         '{"channel": its ID, "wait": seconds one of the two is off before the other goes on}. It holds for both '

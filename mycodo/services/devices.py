@@ -339,9 +339,9 @@ START_OVER: Final = "start_over"
 ACTIONS_MOST: Final = 50
 # A channel's default state is what it's at when Mycodo starts, and whenever no Function controls it.
 # The other is what it's set to when its device stops. A PWM channel can have a duty cycle for either.
-# "keep" leaves it as it is when it stops. There's no "as it was" at the start: how long the system
-# was off isn't known, so switching something on because it was on then can be dangerous.
-DEFAULT_STATES: Final = ("off", "on")
+# "keep" leaves it as it is, for either: nothing is switched. That isn't "as it was" at the start: how long the
+# system was off isn't known, so switching something on because it was on then can be dangerous.
+DEFAULT_STATES: Final = ("off", "on", "keep")
 SHUTDOWN_STATES: Final = ("off", "on", "keep")
 # Seconds the limits can be at most: a week
 LIMIT_MAX: Final = 7 * 86400.0
@@ -351,6 +351,11 @@ STAY_OFF: Final = "stay_off"
 CHANNEL_DEFAULTS: Final[Mapping[str, Any]] = {
     "default": "off",
     "shutdown": "off",
+    # Whether what's asked for is sent each time, though the output is at that already. None: as its module's
+    # kind of connection has it (sends_again())
+    "force": None,
+    # Whether a duty cycle is recorded as 100 minus what it is
+    "record_inverted": False,
     # Seconds it stays on at least, stays off at least, and stays on at most. 0 is no limit.
     "min_on": 0.0,
     "min_off": 0.0,
@@ -380,6 +385,18 @@ def channel_settings(stored: Mapping[str, Any]) -> dict[str, Any]:
     settings = {key: saved.get(key, default) for key, default in CHANNEL_DEFAULTS.items()}
     settings["order"] = list(settings["order"])
     return settings
+
+
+def can_be_left(module: LoadedModule) -> bool:
+    """Whether an Output's channel can be left as it is when Mycodo starts. A pin of the board is taken then, and
+    what's at it afterwards is only known where the module can read it."""
+    return "get" in module.methods or "gpio" not in module.declaration.get("interfaces", ())
+
+
+def sends_again(module: LoadedModule) -> bool:
+    """Whether an Output's channel is sent a command again, if the user didn't say: one that can have missed it,
+    over the network or a radio, and one that switches such others."""
+    return switches_others(module) or bool({"network", "bluetooth"} & set(module.declaration.get("interfaces", ())))
 
 
 GROUPED_KINDS = (DeviceKind.INPUT, DeviceKind.OUTPUT, DeviceKind.FUNCTION)
@@ -960,6 +977,11 @@ class DeviceService:
                     raise ServiceError("The settings are given by name")
                 merged = channel_settings(stored) | {k: v for k, v in settings.items() if k != INTERLOCKS}
                 checked = self._checked_settings(kind, merged)
+                if checked["default"] == "keep" and module is not None and not can_be_left(module):
+                    raise ServiceError(
+                        "This output can't be left as it is when Mycodo starts: a pin is set up then, and it can't be "
+                        "read what it's at"
+                    )
                 are_functions = select(Device.id).where(Device.kind == DeviceKind.FUNCTION, Device.parent_id.is_(None))
                 functions = set(session.scalars(are_functions))
                 if "order" in settings and (unknown := [one for one in checked["order"] if one not in functions]):
@@ -994,6 +1016,11 @@ class DeviceService:
             else:
                 value = float(value)
             settings[key] = value
+        if not isinstance(given["force"], bool | None) or not isinstance(given["record_inverted"], bool):
+            raise ServiceError("force and record_inverted are true or false")
+        settings["force"], settings["record_inverted"] = given["force"], given["record_inverted"]
+        if settings["record_inverted"] and kind != "pwm":
+            raise ServiceError("Only a duty cycle can be recorded inverted")
         for key, label in (
             ("min_on", "The shortest time on"),
             ("min_off", "The shortest time off"),
@@ -2230,7 +2257,7 @@ class DeviceService:
                     channel.name,
                     {key: copy.deepcopy(value) for key, value in channel.options.items() if key != CHANNEL_SETTINGS},
                     types.get(channel.number, ""),
-                    channel_settings(channel.options) | {INTERLOCKS: interlocks.get(channel.id, [])}
+                    self._shown_settings(module, channel) | {INTERLOCKS: interlocks.get(channel.id, [])}
                     if device.kind == DeviceKind.OUTPUT
                     else None,
                 )
@@ -2260,6 +2287,13 @@ class DeviceService:
             no_wait=device.action_no_wait,
             actions_again=device.actions_again,
         )
+
+    @staticmethod
+    def _shown_settings(module: LoadedModule | None, channel: Channel) -> dict[str, Any]:
+        settings = channel_settings(channel.options)
+        if settings["force"] is None:
+            settings["force"] = module is not None and sends_again(module)
+        return settings
 
     def _storage_unit(self, kind: str, unit: str) -> str:
         try:

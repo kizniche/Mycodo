@@ -55,6 +55,7 @@ from mycodo.services.devices import (
     UsedBy,
     _Unset,
     action_lists,
+    can_be_left,
     channel_label,
     commands_of,
     lists_undone,
@@ -1143,6 +1144,7 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
                 used=used,
                 run=run,
                 orders=_orders(device, used),
+                may_be_left=module is not None and can_be_left(module),
                 pages={one.key: one.path for one in KINDS},
                 lines=await daemon.log(device.id) if login.user.may(Permission.VIEW_LOGS) else [],
                 # Saving options that choose a device to run needs the permission to run one
@@ -1667,6 +1669,10 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
                         problem = "A duty cycle is a number from 0 to 100"
                 elif typed:
                     settings[name] = typed
+            for name in form.getlist("flag"):
+                # Named by the page: a box that isn't ticked isn't sent
+                if name in ("force", "record_inverted"):
+                    settings[str(name)] = _text(form, str(name)) == "true"
             for name in ("min_on", "min_off", "max_on"):
                 typed = _text(form, name)
                 try:
