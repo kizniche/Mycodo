@@ -707,6 +707,21 @@ async def test_it_follows_methods_and_its_place_is_kept_by_mycodo(daemon, regist
     assert await do(daemon, device, says) == "value 70.0 2"
 
 
+async def test_it_asks_for_the_sun_from_a_process_of_its_own(daemon, add, steps):
+    device = await add()
+    says = "from datetime import date; day = self.sun(date(2026, 6, 21)); said = f'{day.rise:%H:%M %Z} {day.up}'"
+    with pytest.raises(ModuleError, match="doesn't know where it is"):
+        await do(daemon, device, says)
+    daemon.settings.set_location(51.48, 0.0)
+    await daemon.location_changed()
+    assert await do(daemon, device, says) == "03:42 UTC False"
+    assert (
+        await do(daemon, device, "from datetime import date; said = self.sun(date(2026, 6, 21)).set.tzname()") == "UTC"
+    )
+    with pytest.raises(ModuleError, match="takes a day"):
+        await do(daemon, device, "self.sun('tomorrow')")
+
+
 async def test_what_a_regulating_one_asks_from_a_process_of_its_own(daemon, add, fan, steps):
     channel = fan.channels[0]
     device = await add("outputs.set(fan, 'on')", fan=channel)

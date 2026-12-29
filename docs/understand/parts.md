@@ -26,15 +26,16 @@ A sensor doesn't know about the heater, and the heater doesn't know about the se
 | Hold something closely: a tent, a tank | [PID](../reference/functions/pid.md) |
 | Have a light, a fan or a pump follow the clock | [Follow](../reference/functions/follow.md), with a schedule |
 | Have a fan turn faster the warmer it gets | [Follow](../reference/functions/follow.md), with a measurement |
+| Do something at 8:00, or half an hour before sunset | [At Set Times](../reference/functions/at_time.md), with Actions |
 | Do something every so often | [Timer](../reference/functions/timer.md), with Actions |
 | Do several things in turn when you press a button | [Run Actions](../reference/functions/run_actions.md) |
 | Go through phases, day by day | [Run a Program](../reference/functions/run_program.md) |
 
-On/Off Control, PID and Follow *keep* something as it should be. They look again and again, and put right what changed. Timer, Run Actions and Run a Program *do* something at a moment, and then they're done with it until the next time. When you can choose, take one that keeps: after a power cut, or when someone has switched the light by hand, it puts itself right.
+On/Off Control, PID and Follow *keep* something as it should be. They look again and again, and put right what changed. At Set Times, Timer, Run Actions and Run a Program *do* something at a moment, and then they're done with it until the next time. When you can choose, take one that keeps: after a power cut, or when someone has switched the light by hand, it puts itself right.
 
 ## Actions
 
-A Timer, Run Actions and Run a Program do nothing by themselves: you add Actions to them, and they run one after the other. Each waits for the one before it, so "pump on for 60 seconds", "wait 300 seconds", "second pump on for 60 seconds" is a list of three.
+At Set Times, a Timer, Run Actions and Run a Program do nothing by themselves: you add Actions to them, and they run one after the other. Each waits for the one before it, so "pump on for 60 seconds", "wait 300 seconds", "second pump on for 60 seconds" is a list of three.
 
 An Action is inactive when you add it, like a device, so that it can't run before it's set up. Activate each one, and then its Function.
 

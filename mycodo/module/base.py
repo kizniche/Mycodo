@@ -12,12 +12,13 @@ import logging
 import re
 from collections.abc import Awaitable, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any, ClassVar, Protocol
 
 from mycodo.methods import Answer as MethodAnswer
 from mycodo.module import calc as calculations
 from mycodo.module.program import Run
+from mycodo.sun import SunDay
 
 API_VERSION = 1
 # A value's name in braces, in a text an Action fills in
@@ -233,6 +234,8 @@ class Context(Protocol):
 
     def program(self, option: Any) -> Run: ...
 
+    def sun(self, day: date) -> SunDay: ...
+
     def history(
         self, measurement: Any, since: datetime, until: datetime | None = None, every: timedelta | None = None
     ) -> list[tuple[datetime, float]]: ...
@@ -371,6 +374,15 @@ class Module:
         """The program that's picked in an option of type ``method``, at the place it's at: where it stands,
         which steps it passed, and to freeze it, go to another step or day, or begin again."""
         return self._context.program(option)
+
+    def sun(self, day: date) -> SunDay:
+        """The sun where Mycodo is, on a day of the calendar: ``rise``, ``noon`` and ``set``, each a time in UTC.
+        Near the poles there are days without a sunrise and a sunset: they're None then, and ``up`` says whether
+        the sun is up all day.
+
+        Raises ModuleError while nobody has said where Mycodo is. A Function that has asked is run again when
+        the location is changed."""
+        return self._context.sun(day)
 
     def stored_in(self, measurement: Any) -> str | None:
         """The unit a measurement's values are in, by its key: ``"celsius"``. For ``self.units.convert()``. None

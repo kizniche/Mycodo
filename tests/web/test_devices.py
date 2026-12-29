@@ -76,7 +76,8 @@ class Daemon:
         self.measured = {"0": 21.0, "1": 40.0}
 
     async def status(self):
-        return {"devices": {}, "measurements": {"store_reachable": True, "waiting": 0}} if self.up else None
+        measurements = {"store_reachable": True, "waiting": 0}
+        return {"devices": {}, "measurements": measurements, "loop_delay": 0.001} if self.up else None
 
     async def devices(self):
         return dict(self.states) if self.up else {}
@@ -188,6 +189,9 @@ class Daemon:
 
     async def run_action(self, action_id, by=""):
         self._asked_for("action", action_id, by)
+
+    async def location_changed(self):
+        self._asked_for("location")
 
     async def clock_is_right(self, by=""):
         self._asked_for("clock", by)

@@ -710,6 +710,10 @@ class FunctionRunner(Runner):
         """Whether it goes by the time of day, or follows a method."""
         return self._clock_option is not None or bool(self.picked)
 
+    @property
+    def goes_by_the_sun(self) -> bool:
+        return self._context.asked_the_sun
+
     def clock_was_set(self) -> None:
         """The clock is right now, or jumped: what goes by the time of day is worked out again."""
         if self.by_the_clock:

@@ -60,6 +60,7 @@ from mycodo.module.hardware import (
     PwmNotSetUp,
 )
 from mycodo.module.program import Run
+from mycodo.sun import SunDay
 
 __all__ = [
     "API_VERSION",
@@ -100,6 +101,7 @@ __all__ = [
     "Reading",
     "Run",
     "SetupError",
+    "SunDay",
     "tracking",
     "uptime",
 ]

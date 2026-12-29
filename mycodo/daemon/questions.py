@@ -13,7 +13,7 @@ import math
 import re
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import astuple, dataclass
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -107,6 +107,7 @@ class Questions:
         self._slow: dict[str, Callable[..., Any]] = {
             "reading": lambda measurement, max_age: context.reading(str(measurement), max_age),
             "method": lambda option: context.method(option if option is None else str(option)).plain(),
+            "sun": lambda day: list(astuple(context.sun(day))),
             "tracked": lambda name: context.tracked(str(name)).plain(),
             "program": lambda option, do, given: context.methods.program(str(option), str(do), _named(given)),
             "store": lambda values, time, late: context.store(values, time, bool(late)),

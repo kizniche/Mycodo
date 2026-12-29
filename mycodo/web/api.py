@@ -38,6 +38,7 @@ from mycodo.services import (
     MethodService,
     NotFound,
     ServiceError,
+    SettingsService,
     UserInfo,
     UserService,
 )
@@ -360,6 +361,13 @@ class ClockOut(BaseModel):
     right: bool
 
 
+class Location(Taken):
+    """Where Mycodo is, for sunrise and sunset. Both are null when that isn't known."""
+
+    latitude: float | None = Field(description="Degrees, from -90 to 90. North is above 0")
+    longitude: float | None = Field(description="Degrees, from -180 to 180. East is above 0")
+
+
 class MeasurementChange(Taken):
     """What to change. Anything left out stays as it is."""
 
@@ -479,6 +487,7 @@ def create_api(
     users: UserService,
     devices: DeviceService,
     methods: MethodService,
+    settings: SettingsService,
     registry: Registry,
     daemon: DaemonClient,
     store: Callable[[], MeasurementStore | None],
@@ -667,6 +676,31 @@ def create_api(
     async def clock_right(request: Request) -> ClockOut:
         user = await user_of(request, Permission.EDIT_CONTROLLERS)
         return ClockOut(right=await daemon.clock_is_right(by=f"the user {user.name}, through the API"))
+
+    @api.get(
+        "/location",
+        summary="Where Mycodo is",
+        description="Needs edit_settings: not everyone who sees the devices has to know where they are.",
+        tags=["Mycodo"],
+    )
+    async def location(request: Request) -> Location:
+        await user_of(request, Permission.EDIT_SETTINGS)
+        place = await run_in_threadpool(settings.location)
+        if place is None:
+            return Location(latitude=None, longitude=None)
+        return Location(latitude=place.latitude, longitude=place.longitude)
+
+    @api.put(
+        "/location",
+        summary="Say where Mycodo is",
+        description="For sunrise and sunset. Needs edit_settings. Null for both takes it out.",
+        tags=["Mycodo"],
+    )
+    async def set_location(request: Request, given: Location) -> Location:
+        await user_of(request, Permission.EDIT_SETTINGS)
+        await run_in_threadpool(settings.set_location, given.latitude, given.longitude)
+        await daemon.location_changed()
+        return given
 
     @api.get("/status", summary="How Mycodo is doing", tags=["Mycodo"])
     async def status(request: Request) -> StatusOut:

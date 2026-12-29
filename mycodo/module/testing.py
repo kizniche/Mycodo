@@ -19,7 +19,7 @@ import logging
 import sys
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from mycodo.hardware.gpio import Edge
@@ -30,6 +30,8 @@ from mycodo.module.base import About, Answer, Module, ModuleError, Reading
 from mycodo.module.hardware import Bytes, PinError, PinInUse, PwmNotSetUp
 from mycodo.module.program import Run
 from mycodo.module.values import Values
+from mycodo.sun import Place, SunDay
+from mycodo.sun import sun as sun_at
 from mycodo.units import Units
 
 
@@ -367,6 +369,8 @@ class FakeContext:
         # were started
         self.clock_right = True
         self.actions_start = True
+        # Where Mycodo is, for sun(): None is a Mycodo that nobody has told
+        self.place: Place | None = Place(51.48, 0.0)
         self.units = Units()
         self.bus = FakeBus(self)
         self.stopping = False
@@ -408,6 +412,12 @@ class FakeContext:
         if isinstance(given, MethodAnswer):
             return given
         return MethodAnswer(Is.NOTHING if given is None else Is.VALUE, given)
+
+    def sun(self, day: date) -> SunDay:
+        """The sun at ``place``, on a day of the calendar in UTC."""
+        if self.place is None:
+            raise ModuleError("Mycodo doesn't know where it is")
+        return sun_at(self.place, day, UTC)
 
     def tracked(self, name: str) -> MethodAnswer:
         """As in Mycodo, from the options, ``method_values`` and ``latest_values``. Nothing is converted: the

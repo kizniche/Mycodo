@@ -18,6 +18,16 @@ What goes by the time of day waits for that, with its outputs at their default s
 
 Everything else begins at once. A thermostat doesn't need to know the date.
 
+When the clocks change, a time in the hour that's skipped comes as they jump, and one in the hour that's repeated comes once, the first time.
+
+If Mycodo was off at one of the times of an **At Set Times** Function, its Actions still run when that's less than five minutes ago. You can make that longer, up to 12 hours, or leave out all that were missed.
+
+## Sunrise and sunset
+
+Mycodo works them out itself, without the internet. It has to know where it is: enter the latitude and the longitude on the **System** page, which then shows today's sunrise and sunset, so you see whether they're right. Two digits after the point are enough: that's within a kilometer or so, and the sun's times change by seconds over that. The location stays on this computer, and only users who may change settings see it. From the times a Function shows, others can work out roughly where it is.
+
+The times are right to about a minute, for a flat horizon. Behind a hill the sun is gone earlier. In the far north and south there are days on which the sun doesn't rise or doesn't set. A time that goes by it is left out on those days, and the Function's page says when the next one is.
+
 ## When a sensor stops
 
 Its Input shows an error and tries again at each period. The Functions that use it go on with the last value for as long as it counts, two minutes at first, and then do what you chose under **Without a measurement**: their outputs go to their default state, or to a percentage you set. When the sensor is back, they go on by themselves. [More about a value's age](measurements.md).
