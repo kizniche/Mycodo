@@ -639,6 +639,39 @@ def test_a_device_is_saved_and_activated_with_one_button(client, daemon, databas
     assert kept.options["every"] == 600 and not kept.enabled
 
 
+def test_times_are_added_and_set_up_on_the_page_of_at_set_times(client, daemon):
+    lights = add_function(client, "at_time")
+    here = f"/functions/{lights.id}"
+
+    def sent(**typed):
+        """The form with these in the empty item at the end of the list."""
+        form = action_form(client, name="Lights", missed="300", times="") | {"option.days": ["monday"]}
+        form |= {"shown.days": "1", "option.times.0.id": ""}
+        for name, value in typed.items():
+            form |= {f"shown.times.0.{name}": "1", f"option.times.0.{name}": value}
+        return form
+
+    # A time of day is chosen: the field for it comes up
+    assert 'name="option.times.0.time"' not in client.get(here).text
+    drawn = client.post(f"{here}/form", data=sent(at="time")).text
+    assert 'name="option.times.0.time"' in drawn and 'name="option.times.1.at"' in drawn
+    # Without it, what's missing is said, and what was chosen is kept
+    short = client.post(here, data=sent(at="time", time="", activate="1") | {"activate": "1"})
+    assert short.status_code == 400 and "Needed before the device can be activated" in short.text
+    assert [one["at"] for one in client.devices.get(lights.id).options["times"]] == ["time"]
+    client.devices.update(lights.id, options={"times": []})
+    done = client.post(here, data=sent(at="time", time="18:00") | {"activate": "1"})
+    assert done.status_code == 303, words(done.text)[:300]
+    (kept,) = client.devices.get(lights.id).options["times"]
+    assert (kept["at"], kept["time"]) == ("time", "18:00:00")
+    # A sunset comes up with its usual settings. Emptied again it's no item, though those are filled in
+    drawn = client.post(f"{here}/form", data=sent(at="sunset")).text
+    assert re.search(r'name="option.times.0.minutes"[^>]*value="0"', drawn)
+    usual = {"latitude": "", "longitude": "", "minutes": "0", "days": "0", "zenith": "normal"}
+    drawn = client.post(f"{here}/form", data=sent(at="", **usual)).text
+    assert 'name="option.times.0.at"' in drawn and 'name="option.times.1.at"' not in drawn
+
+
 def test_a_pids_page_offers_what_goes_with_its_output(client):
     pid = add_function(client, "pid", "Heat")
     page = client.get(f"/functions/{pid.id}").text

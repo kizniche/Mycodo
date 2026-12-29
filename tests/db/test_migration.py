@@ -427,7 +427,10 @@ def test_users_keep_what_they_have_when_the_place_of_the_menu_is_added(new_datab
         assert session.execute(text("PRAGMA foreign_key_check")).all() == []
 
 
-@pytest.mark.parametrize("location", [{"latitude": 51.48, "longitude": -0.25}, None])
+@pytest.mark.parametrize(
+    "location",
+    [{"latitude": 51.48, "longitude": -0.25}, None, {"latitude": "north", "longitude": 0}, {"latitude": 1}, [1, 2]],
+)
 def test_the_one_location_goes_into_each_time_that_uses_the_sun(new_database, location):
     upgrade(new_database, "0008")
     own = {"latitude": 1.5, "longitude": 2.5}
@@ -459,7 +462,9 @@ def test_the_one_location_goes_into_each_time_that_uses_the_sun(new_database, lo
         left = {row.id: json.loads(row.options) for row in session.execute(text("SELECT id, options FROM device"))}
         keys = list(session.execute(text("SELECT key FROM setting")).scalars())
     expected = {device_id: options for device_id, (_, options) in saved.items()}
-    expected["lights"]["times"][0] = sunset | (location or {})
+    # Something that isn't a place, which only a change by hand can bring, isn't taken
+    is_one = location == {"latitude": 51.48, "longitude": -0.25}
+    expected["lights"]["times"][0] = sunset | (location if is_one else {})
     assert left == expected
     # It's kept nowhere else
     assert keys == ["stats.opt_out"]

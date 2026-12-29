@@ -718,6 +718,7 @@ async def test_the_sun_of_any_place_from_a_process_of_its_own(daemon, add, steps
     assert await do(daemon, device, zone) == system_zone().key
     for asked, wrong in (
         ("'tomorrow', 0, 0", "takes a day"),
+        ("date(2026, 6, 21), None, 0", "takes a latitude"),
         ("date(2026, 6, 21), 91, 0", "latitude is between"),
         ("date(2026, 6, 21), 0, 0, 200", "zenith is between"),
         ("date(9999, 12, 31), 0, -180", "that far away"),

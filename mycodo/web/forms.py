@@ -533,6 +533,9 @@ def _items(
     defaults = option_tools.to_stored(
         option_tools.validate(option_tools.build_model("item", option.get("options", []), item=True), {})
     )
+    # What the empty item at the end can have without anything having been typed or chosen: a box that isn't
+    # ticked, and the default of what came up with something that's emptied again. The rest begins empty.
+    by_itself = {one["id"] for one in option.get("options", []) if one["type"] == "boolean" or one.get("show_if")}
     found = []
     for place in places:
         here = f"{name}.{place}."
@@ -548,7 +551,9 @@ def _items(
             f"{path}{option['id']}.{place}.",
             **more,
         )
-        if item_id is None and all(item.get(key) in (None, "", [], defaults.get(key)) for key in item):
+        if item_id is None and all(
+            value in (None, "", []) or (key in by_itself and value == defaults.get(key)) for key, value in item.items()
+        ):
             # The empty one at the end, left empty
             continue
         item[ITEM_ID] = item_id

@@ -29,7 +29,7 @@ Mycodo works them out itself, without the internet. In an **At Set Times** Funct
 Three more settings change the moment:
 
 - **Time offset**: minutes after it, or with a minus before it. -30 is half an hour before sunset.
-- **Date offset**: the sun of another day of the year. With 30, today's sunset comes at the time it has 30 days from now. With 182, a light in June follows the days of December.
+- **Date offset**: the sun of another day of the year. With 30, today's sunset comes as it is 30 days from now. With 182, a light in June follows the days of December. It goes by the sun and not by the clock: when the clocks change between the two days, the time on the clock is an hour off the one that day has.
 - **Zenith**: how low the sun is when it counts as risen or set. It's the angle between straight up and the sun: 0° is overhead and 90° is the horizon. A larger one is later in the evening and earlier in the morning. Leave it at 90.8° for the sunrise and sunset you know.
 
 | Zenith | In the morning and in the evening | What it's like |

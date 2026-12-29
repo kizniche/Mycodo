@@ -86,6 +86,18 @@ def run_until(function, context, played, end):
         played.passes(ahead)
 
 
+def test_what_it_shows_is_of_today_from_midnight_on(played):
+    played.zone = BERLIN
+    # Berlin's midnight is at 23:00 UTC
+    played.now = NOON.replace(hour=22, minute=40)
+    function, context = made(EIGHT, at_the_sun("sunrise", 69.65, 18.96))
+    function.run()
+    assert next_of(context) == "Next: tomorrow at 08:00" and context.again == 20 * 60
+    played.passes(timedelta(minutes=20))
+    function.run()
+    assert next_of(context) == "Next: today at 08:00" and context.again == 3600
+
+
 def test_it_runs_its_actions_at_each_time_every_day(played):
     function, context = made(EIGHT, SIX)
     ran = run_until(function, context, played, NOON + timedelta(days=2))

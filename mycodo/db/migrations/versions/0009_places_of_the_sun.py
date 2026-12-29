@@ -15,11 +15,15 @@ branch_labels = None
 depends_on = None
 
 
+def _is_one(value: object, most: int) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool) and -most <= value <= most
+
+
 def upgrade() -> None:
     connection = op.get_bind()
     kept = connection.execute(sa.text("SELECT value FROM setting WHERE key = 'location'")).scalar()
     place = json.loads(kept) if kept else None
-    if isinstance(place, dict) and {"latitude", "longitude"} <= set(place):
+    if isinstance(place, dict) and _is_one(place.get("latitude"), 90) and _is_one(place.get("longitude"), 180):
         found = connection.execute(sa.text("SELECT id, options FROM device WHERE module = 'at_time'")).all()
         for device_id, saved in found:
             options = json.loads(saved) if saved else {}

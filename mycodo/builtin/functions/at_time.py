@@ -6,6 +6,7 @@ twice when the clock is set back a little or Mycodo starts again, and one that j
 """
 
 from datetime import UTC, date, datetime, timedelta
+from datetime import time as time_of_day
 from time import monotonic
 from typing import Any
 
@@ -14,6 +15,7 @@ from mycodo.module import Function, FunctionModule, ModuleError, SetupError
 from mycodo.sun import HORIZON
 from mycodo.zone import system_zone
 
+START_OF_DAY = time_of_day()
 DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 TIME, SUNRISE, SUNSET = "time", "sunrise", "sunset"
 # Which moment counts as sunrise and sunset: how far from straight above the sun is then, in degrees, and what
@@ -227,13 +229,16 @@ class AtTime(Function):
         if near:
             self._came(*near[-1], now)
         when, what = self._next(now, today)
+        # At midnight too: what it shows says "tomorrow", and is about the sun of that day
+        midnight = moment(system_zone(), today + timedelta(days=1), START_OF_DAY)
+        looks = min(LOOKS, max(1.0, (midnight - now).total_seconds()))
         sun_today = self._sun_today(today)
         if when is None:
             self.show(f"{self._last}No time to come{sun_today}")
-            self.run_again(LOOKS)
+            self.run_again(looks)
             return
         self.show(f"{self._last}Next: {_in_words(when, today)}{f' ({what})' if what else ''}{sun_today}")
-        self.run_again(min((when - now).total_seconds(), LOOKS))
+        self.run_again(min((when - now).total_seconds(), looks))
 
     def _after(self, now: datetime) -> datetime:
         """The moment after which its times count."""

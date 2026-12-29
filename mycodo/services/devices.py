@@ -841,10 +841,9 @@ class DeviceService:
                     raise ServiceError(f"The module {device.module} isn't installed, so the device can't be activated")
                 try:
                     # As they're given out: an option the module no longer has doesn't count
-                    module.validate(_declared(module, device.options))
+                    missing = _missing(module, device.options)
                 except InvalidOptions as error:
                     raise InvalidOptions({"options": f"Save the device's options first: {error}"}) from None
-                missing = option_tools.missing_required(module.options, device.options)
                 if missing:
                     raise Incomplete(missing)
             records = device.enabled and module is not None and _measures_methods(module)
@@ -2150,8 +2149,12 @@ class DeviceService:
             owner.options = options
             if isinstance(owner, Device) and owner.enabled:
                 module = self._registry.find(owner.kind, owner.module)
-                if module is None or option_tools.missing_required(module.options, options):
-                    owner.enabled = False
+                try:
+                    ready = module is not None and not _missing(module, options)
+                except InvalidOptions:
+                    # They didn't fit before either: the daemon says so. Only what's taken out here counts
+                    ready = module is not None and not option_tools.missing_required(module.options, options)
+                owner.enabled = ready
         session.flush()
 
     def _info(self, device: Device, secrets: bool) -> DeviceInfo:
@@ -2286,6 +2289,13 @@ def _declared(module: LoadedModule, saved: Mapping[str, Any]) -> dict[str, Any]:
     """The saved options the module still declares."""
     declared = {option["id"] for option in module.options}
     return {key: value for key, value in saved.items() if key in declared}
+
+
+def _missing(module: LoadedModule, saved: Mapping[str, Any]) -> list[str]:
+    """The required options that have no value, of those that are saved. One the module has only since they were
+    saved has its default, as the device gets it. Raises InvalidOptions when they don't fit the module any more."""
+    given = option_tools.to_stored(module.validate(_declared(module, saved)))
+    return option_tools.missing_required(module.options, given)
 
 
 def _seconds(value: Any, label: str) -> float:

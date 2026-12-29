@@ -388,6 +388,8 @@ class Module:
         """
         if not isinstance(day, date):
             raise ModuleError("sun() takes a day: a date")
+        if any(isinstance(one, bool) or not isinstance(one, int | float) for one in (latitude, longitude, zenith)):
+            raise ModuleError("sun() takes a latitude, a longitude and a zenith: numbers, in degrees")
         # Only here: each process of a user's module begins with what this file loads, and few ask for the sun
         from mycodo.zone import system_zone
 
