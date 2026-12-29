@@ -1,6 +1,6 @@
 """At Set Times: when it runs its Actions, by the clock and by the sun, and what a restart or a set clock does."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from datetime import time as time_of_day
 from zoneinfo import ZoneInfo
 
@@ -84,6 +84,14 @@ def run_until(function, context, played, end):
         if played.now + ahead > end:
             return ran
         played.passes(ahead)
+
+
+def test_a_day_too_far_away_for_the_sun_is_said(played):
+    function, _ = made(EIGHT)
+    # Which day that is depends on the zone
+    played.zone = ZoneInfo("America/New_York")
+    with pytest.raises(ModuleError, match="that far away"):
+        function.sun(date.max, 0, -180)
 
 
 def test_what_it_shows_is_of_today_from_midnight_on(played):
