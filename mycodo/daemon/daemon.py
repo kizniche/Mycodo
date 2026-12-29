@@ -426,6 +426,7 @@ class Daemon:
             self.libraries.begin()
         self._look_after_libraries(self.registry.all())
         self._say_converted(await self._in_database(self.devices.upgrade_options))
+        await self._add_what_is_new()
         self.started_at = datetime.now(UTC)
         logging.getLogger(DEVICE_LOGGER).addHandler(self.device_log)
         self.writer.start()
@@ -1530,9 +1531,16 @@ class Daemon:
         """A user's module was read: what an older version of it saved is converted, and its devices start."""
         self._look_after_libraries([module])
         its = [one for one in await self._in_database(self.devices.all, module.kind) if one.module == module.id]
+        await self._add_what_is_new([device.id for device in its])
         # Those that are active are converted as they're started
         await asyncio.gather(*(self.reload(device.id) for device in its if device.enabled))
         await self._convert([device.id for device in its if not device.enabled and self._is_older(device)])
+
+    async def _add_what_is_new(self, device_ids: list[str] | None = None) -> None:
+        """The measurements and channels that a newer version of a module has, for the devices that are there."""
+        added = await self._in_database(self.devices.add_what_is_new, device_ids)
+        for device_id, names in added.items():
+            logger.info("Device %s has something new from its module: %s", device_id, ", ".join(names))
 
     def _is_older(self, device: DeviceInfo) -> bool:
         module = self.registry.find(device.kind, device.module)

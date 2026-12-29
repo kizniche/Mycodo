@@ -2,7 +2,7 @@
 
 import pytest
 
-from mycodo.db import Device
+from mycodo.db import Device, Measurement
 from mycodo.registry import InvalidOptions, Registry
 from mycodo.services import DeviceService, InUse
 
@@ -133,6 +133,50 @@ def test_an_item_that_something_uses_isnt_taken_out_unseen(database, write_modul
     assert [one.id for one in kept.measurements] == [items[0]["id"]]
     devices.delete(regulator.id)
     assert devices.update(broker.id, options=listed()).measurements == ()
+
+
+LISTS = """
+from mycodo.module import Input
+
+MODULE = {
+    "kind": "input", "id": "lists", "name": "Lists", "listens": True,
+    "measurements": MEASUREMENTS, "measurements_from": "values",
+    "options": [{"id": "values", "type": "group_list", "label": "Values", "options": [
+        {"id": "kind", "type": "kind", "label": "Measures"}, {"id": "unit", "type": "unit", "label": "In"},
+        {"id": "name", "type": "text", "label": "Name"}]}],
+}
+
+class Lists(Input):
+    async def listen(self):
+        pass
+"""
+
+
+def test_a_module_that_gains_measurements_of_its_own_leaves_the_listed_ones(database, write_module, tmp_path):
+    def with_own(*own):
+        registry = Registry.with_builtin()
+        registry.add_file(write_module(LISTS.replace("MEASUREMENTS", str(list(own))), "lists.py"))
+        return DeviceService(database, registry, sys=tmp_path / "sys")
+
+    signal = {"channel": 0, "kind": "signal_strength", "unit": "decibel_milliwatt"}
+    noise = {"channel": 1, "kind": "signal_to_noise", "unit": "decibel"}
+    before = with_own(signal)
+    values = [{"kind": "temperature", "unit": "celsius", "name": "Tank"}, {"kind": "humidity", "unit": "percent"}]
+    device = before.add("input", "lists", options={"values": values})
+    tank, air = (item["id"] for item in device.options["values"])
+    with database.write() as session:
+        # As it was saved before the listed ones had numbers of their own
+        session.get(Measurement, tank).channel.number = 1
+    after = with_own(signal, noise)
+    assert after.add_what_is_new() == {device.id: ["signal_to_noise"]}
+    now = after.get(device.id)
+    assert [one.kind for one in now.measurements] == ["signal_strength", "signal_to_noise", "temperature", "humidity"]
+    assert [one.id for one in now.measurements][2:] == [tank, air]
+    assert [one.channel for one in now.measurements][:2] == [0, 1]
+    assert sorted(one.channel for one in now.measurements)[2:] == [101, 102]
+    # Saved again, all is as it was
+    assert after.update(device.id, options=now.options).measurements == now.measurements
+    assert after.add_what_is_new() == {}
 
 
 def test_measurements_the_module_declares_itself_stay_beside_the_listed_ones(devices):

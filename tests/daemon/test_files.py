@@ -19,7 +19,7 @@ from mycodo.daemon import files
 from mycodo.daemon.api import create_app as create_api
 from mycodo.daemon.daemon import Daemon
 from mycodo.daemon.runner import ERROR, RUNNING
-from mycodo.db import Device
+from mycodo.db import Channel, Device, Measurement
 from mycodo.registry import InvalidOptions, Registry, kept
 from mycodo.registry.kept import KeptRegistry
 from mycodo.services.devices import CantCheck, ServiceError
@@ -511,6 +511,36 @@ async def test_options_of_an_older_version_are_converted_before_the_device_start
     await daemon.reload(slow.id)
     await measures(daemon, slow)
     assert daemon.devices.get(slow.id).options_version == 2
+
+
+async def test_a_device_gains_the_measurement_its_module_has_now_and_records_it(begin, write):
+    write()
+    daemon = await begin()
+    await were_read(daemon)
+    running, resting = await activated(daemon), await asyncio.to_thread(daemon.devices.add, "input", "mine")
+    more = """
+    def measure(self): return {0: 21.5, 1: 40.0}
+
+MODULE["measurements"].append({"channel": 1, "kind": "humidity", "unit": "percent"})
+"""
+    write(methods=more)
+    daemon = await begin()
+    await were_read(daemon)
+    await measures(daemon, running)
+    gained = daemon.devices.get(running.id).measurements[1]
+    assert (gained.channel, gained.kind) == (1, "humidity")
+    await eventually(lambda: gained.id in daemon.latest([gained.id]))
+    assert daemon.latest([gained.id])[gained.id].value == 40.0
+    assert len(daemon.devices.get(resting.id).measurements) == 2
+    # And one of Mycodo's own, which is there as the daemon starts
+    load = await asyncio.to_thread(daemon.devices.add, "input", "probe")
+    with daemon.database.write() as session:
+        session.delete(session.get(Measurement, load.measurements[-1].id))
+        session.flush()
+        session.delete(session.get(Channel, load.channels[-1].id))
+    assert len(daemon.devices.get(load.id).measurements) == len(load.measurements) - 1
+    daemon = await begin()
+    assert [one.kind for one in daemon.devices.get(load.id).measurements] == [one.kind for one in load.measurements]
 
 
 async def test_a_module_whose_options_take_long_to_convert_holds_up_no_other(begin, write):

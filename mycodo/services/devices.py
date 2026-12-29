@@ -7,6 +7,7 @@ Every rule about devices is here once. Sessions stay inside: callers get plain o
 import copy
 import functools
 import json
+import logging
 import math
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -85,6 +86,7 @@ class _ToCheck(Exception):
         self.module, self.options, self.key = module, options, key
 
 
+logger = logging.getLogger(__name__)
 T = TypeVar("T")
 # How often options are checked anew when others save the same device meanwhile
 CHECKS_MOST = 3
@@ -498,49 +500,112 @@ class DeviceService:
                 action_list=action_list,
             )
             session.add(device)
-            channel_options = option_tools.to_stored(option_tools.validate(module.channel_options_model, {}))
-            channels = {
-                channel["channel"]: Channel(
-                    number=channel["channel"], name=channel.get("name", ""), options=dict(channel_options)
-                )
-                for channel in declaration.get("channels", [])
-            }
-            for index, declared in enumerate(declaration.get("measurements", [])):
-                channel = channels.setdefault(
-                    declared["channel"], Channel(number=declared["channel"], options=dict(channel_options))
-                )
-                channel.measurements.append(
-                    Measurement(
-                        device=device,
-                        kind=declared["kind"],
-                        source_unit=declared["unit"],
-                        name=declared.get("name", ""),
-                        enabled=declared.get("enabled", True),
-                        position=index,
-                    )
-                )
-            if kind == DeviceKind.OUTPUT:
-                # What a channel is set to is recorded, whatever the module: Mycodo adds the measurement
-                # for the channel's type where the module doesn't declare one of that kind for the channel
-                for declared in declaration.get("channels", []):
-                    channel = channels[declared["channel"]]
-                    state = STATE_MEASUREMENTS.get(declared["type"])
-                    if state is not None and not any(one.kind == state[0] for one in channel.measurements):
-                        channel.measurements.append(
-                            Measurement(
-                                device=device,
-                                kind=state[0],
-                                source_unit=state[1],
-                                position=len(device.measurements),
-                            )
-                        )
-            device.channels = [channels[number] for number in sorted(channels)]
+            self._declared_channels(session, device, module)
             session.flush()
             self._set_options(session, device, module, options or {}, edit_code, checked)
             self._not_its_functions_own(session, device, module)
             self._commands_there_are(session, device, module)
             session.flush()
             return self._info(device, secrets=False)
+
+    def _declared_channels(self, session: Session, device: Device, module: LoadedModule) -> list[str]:
+        """Give a device the channels and measurements its module declares and it doesn't have: all of them when it's
+        new, and those of a newer version of its module later. What it has stays as it is, with its history and what
+        the user set. Returns what was added, in words."""
+        declaration, added = module.declaration, []
+        channel_options = option_tools.to_stored(option_tools.validate(module.channel_options_model, {}))
+        always = {declared["channel"] for declared in declaration.get("measurements", [])}
+        items = (device.options or {}).get(declaration.get("measurements_from") or "") or []
+        listed = {str(item.get(option_tools.ITEM_ID)) for item in items if isinstance(item, Mapping)}
+        for channel in device.channels:
+            if channel.number in always and any(one.id in listed for one in channel.measurements):
+                # One the user listed has a number the module uses itself by now: it gets another, and keeps the rest
+                channel.number = max(LISTED_FROM - 1, *(other.number for other in device.channels)) + 1
+                session.flush()
+        channels = {channel.number: channel for channel in device.channels}
+
+        def channel_of(number: int, name: str = "") -> Channel:
+            if number not in channels:
+                channels[number] = Channel(number=number, name=name, options=dict(channel_options))
+                device.channels.append(channels[number])
+            return channels[number]
+
+        for declared in declaration.get("channels", []):
+            if declared["channel"] not in channels:
+                channel_of(declared["channel"], declared.get("name", ""))
+                added.append(declared.get("name") or f"channel {declared['channel']}")
+        for index, declared in enumerate(declaration.get("measurements", [])):
+            channel = channel_of(declared["channel"])
+            # An Output's channel can have one of the module's beside what it's set to. For the others a value is
+            # recorded by its channel, and its measurement can be of another kind by now: the method's it follows
+            if any(device.kind != DeviceKind.OUTPUT or one.kind == declared["kind"] for one in channel.measurements):
+                continue
+            channel.measurements.append(
+                Measurement(
+                    device=device,
+                    kind=declared["kind"],
+                    source_unit=declared["unit"],
+                    name=declared.get("name", ""),
+                    enabled=declared.get("enabled", True),
+                    position=index,
+                )
+            )
+            added.append(declared.get("name") or declared["kind"])
+        if listed and added:
+            # The listed ones come after the module's own
+            for one in device.measurements:
+                if one.id in listed:
+                    one.position += len(added)
+        if device.kind == DeviceKind.OUTPUT:
+            # What a channel is set to is recorded, whatever the module: Mycodo adds the measurement
+            # for the channel's type where the module doesn't declare one of that kind for the channel
+            for declared in declaration.get("channels", []):
+                channel = channels[declared["channel"]]
+                state = STATE_MEASUREMENTS.get(declared["type"])
+                if state is not None and not any(one.kind == state[0] for one in channel.measurements):
+                    channel.measurements.append(
+                        Measurement(
+                            device=device, kind=state[0], source_unit=state[1], position=len(device.measurements)
+                        )
+                    )
+        device.channels.sort(key=lambda channel: channel.number)
+        return added
+
+    def add_what_is_new(self, device_ids: Iterable[str] | None = None) -> dict[str, list[str]]:
+        """Give the devices that are there the channels and measurements a newer version of their module has.
+
+        Run when Mycodo starts, and for a user's module once its file was read. Returns what was added, by device ID.
+
+        :param device_ids: only these. None: all whose module is there
+        """
+        only = set(device_ids) if device_ids is not None else None
+        with self._database.read() as session:
+            has = dict[str, tuple[str, str, set[int]]]()
+            for device_id, kind, module_id, number in session.execute(
+                select(Device.id, Device.kind, Device.module, Channel.number).outerjoin(
+                    Channel, Channel.device_id == Device.id
+                )
+            ):
+                has.setdefault(device_id, (kind, module_id, set()))[2].add(number)
+        found = {}
+        for device_id, (kind, module_id, numbers) in has.items():
+            module = self._registry.find(kind, module_id)
+            if module is None or (only is not None and device_id not in only):
+                continue
+            declared = [*module.declaration.get("channels", []), *module.declaration.get("measurements", [])]
+            if {one["channel"] for one in declared} <= numbers and not module.declaration.get("measurements_from"):
+                continue
+            try:
+                with self._database.write() as session:
+                    device = session.get(Device, device_id)
+                    added = self._declared_channels(session, device, module) if device is not None else []
+            except Exception:
+                # The device goes on with what it has, and the others get theirs
+                logger.exception("Device %s couldn't be given what's new in %s", device_id, module.name)
+                continue
+            if added:
+                found[device_id] = added
+        return found
 
     def _check_list(self, session: Session, parent: Device, action_list: str, but: str = "") -> None:
         """Raises NotAllowed when a parent has no such list of Actions, or the list is full.

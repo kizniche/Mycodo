@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy import select
 
 from mycodo.db import Dashboard, Device, Method, MethodType, Reference, Widget
-from mycodo.registry import InvalidOptions
+from mycodo.registry import InvalidOptions, Registry
 from mycodo.services import DeviceService, Incomplete, InUse, NotAllowed, NotFound, ServiceError
 from mycodo.services.devices import action_lists, commands_of
 
@@ -1170,3 +1170,93 @@ def test_command_of_names_a_device_option(registry, write_module):
     other = COMMANDER.replace('"type": "text", "label": "Command"', '"type": "integer", "label": "Command"')
     registry.add_file(write_module(other.replace('"order"', '"order_three"'), "order_three.py"), "builtin")
     assert "integer option has no command_of" in str(registry.problems)
+
+
+GROWS = """
+from mycodo.module import Input
+
+MODULE = {"kind": "input", "id": "grows", "name": "Grows", "measurements": MEASUREMENTS}
+
+
+class Grows(Input):
+    def measure(self):
+        return {0: 1.0}
+"""
+RELAYS = """
+from mycodo.module import Output
+
+MODULE = {
+    "kind": "output", "id": "grows", "name": "Grows",
+    "channels": [{"channel": n, "type": "on_off", "name": f"Relay {n}"} for n in range(HOW_MANY)],
+    "channel_options": [{"id": "low", "type": "boolean", "label": "On is low", "default": True}],
+}
+
+
+class Grows(Output):
+    def set(self, channel, state=None, amount=None, duration=None):
+        pass
+"""
+
+
+def test_a_device_gains_the_measurements_a_newer_version_of_its_module_has(
+    database, write_module, tmp_path, monkeypatch, caplog
+):
+    def version(*measurements):
+        registry = Registry()
+        registry.add_file(write_module(GROWS.replace("MEASUREMENTS", str(list(measurements))), "grows.py"))
+        return DeviceService(database, registry, sys=tmp_path / "sys")
+
+    load = {"channel": 0, "kind": "cpu_load_1m", "unit": "cpu_load", "name": "Load"}
+    use = {"channel": 1, "kind": "cpu_use", "unit": "percent", "name": "Use"}
+    first = version(load)
+    device, other = first.add("input", "grows"), first.add("input", "grows")
+    (had,) = first.get(device.id).measurements
+    first.update_measurement(had.id, name="Mine", enabled=False)
+    newer = version(load, use | {"enabled": False})
+    # Only those that are asked for, as when one module's file was read
+    assert newer.add_what_is_new([other.id]) == {other.id: ["Use"]}
+    assert len(newer.get(device.id).measurements) == 1
+    # What goes wrong with one holds up nothing: the daemon starts with all the others
+    third = first.add("input", "grows")
+    declared = newer._declared_channels
+
+    def fails_for_one(session, one, module):
+        if one.id == third.id:
+            raise OSError("no")
+        return declared(session, one, module)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(newer, "_declared_channels", fails_for_one)
+        assert newer.add_what_is_new() == {device.id: ["Use"]}
+    assert "couldn't be given what's new in Grows" in caplog.text
+    assert newer.add_what_is_new() == {third.id: ["Use"]}
+    kept, gained = newer.get(device.id).measurements
+    # What was there is the same series, as the user set it
+    assert (kept.id, kept.name, kept.enabled) == (had.id, "Mine", False)
+    assert (gained.channel, gained.name, gained.kind, gained.enabled) == (1, "Use", "cpu_use", False)
+    assert newer.add_what_is_new() == {}
+    # One that the module hasn't any more stays, with its history
+    assert version(use).add_what_is_new() == {}
+    assert len(version(use).get(device.id).measurements) == 2
+
+
+def test_an_output_gains_the_channels_a_newer_version_of_its_module_has(database, write_module, tmp_path):
+    def version(how_many):
+        registry = Registry()
+        registry.add_file(write_module(RELAYS.replace("HOW_MANY", str(how_many)), "grows.py"))
+        return DeviceService(database, registry, sys=tmp_path / "sys")
+
+    device = version(2).add("output", "grows")
+    version(2).update_channel(device.channels[0].id, name="Pump", options={"low": False})
+    newer = version(3)
+    assert newer.add_what_is_new() == {device.id: ["Relay 2"]}
+    now = newer.get(device.id)
+    assert [(one.number, one.name, one.options) for one in now.channels] == [
+        (0, "Pump", {"low": False}),
+        (1, "Relay 1", {"low": True}),
+        (2, "Relay 2", {"low": True}),
+    ]
+    # What it's set to is recorded too
+    assert [(one.channel, one.kind) for one in now.measurements] == [
+        (one, now.measurements[0].kind) for one in (0, 1, 2)
+    ]
