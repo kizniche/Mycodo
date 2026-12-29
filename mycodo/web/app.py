@@ -32,16 +32,7 @@ from mycodo.db import Database, Permission, current_revision, upgrade
 from mycodo.measurements import InfluxDBStore, MeasurementStore
 from mycodo.registry import Registry
 from mycodo.registry.kept import KeptRegistry
-from mycodo.services import (
-    DeviceService,
-    LoginInfo,
-    MethodService,
-    Places,
-    ServiceError,
-    SettingsService,
-    UserInfo,
-    UserService,
-)
+from mycodo.services import DeviceService, LoginInfo, MethodService, Places, ServiceError, UserInfo, UserService
 from mycodo.services.users import DENSITIES, MENU_PLACES, NAME_MAX, THEMES
 from mycodo.text import is_sound, sound
 from mycodo.units.database import load_units
@@ -441,7 +432,6 @@ def create_app(
 
     devices = DeviceService(database, registry, checks=DaemonChecks(daemon))
     methods = MethodService(database, registry)
-    settings = SettingsService(database)
     site = device_pages.Site(
         page=_page,
         logged_in=_logged_in,
@@ -456,9 +446,9 @@ def create_app(
     app.state.told = site.told
     device_pages.add_pages(app, site)
     method_pages.add_pages(app, site)
-    system_pages.add_pages(app, site, settings, config.data_dir)
+    system_pages.add_pages(app, site, config.data_dir)
     # The API is an application of its own: its description lists its addresses and none of the pages'
-    api = create_api(users, devices, methods, settings, registry, daemon, past_values, __version__, site.told.tell)
+    api = create_api(users, devices, methods, registry, daemon, past_values, __version__, site.told.tell)
     account_pages.add_pages(
         app, site, users, lambda request: request.cookies.get(LOGIN_COOKIE), _browser_cookie, api.openapi
     )

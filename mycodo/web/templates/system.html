@@ -19,27 +19,6 @@
   </dl>
   {% endif %}
 </section>
-<section class="card" id="location">
-  <h2>{{ _("Location") }}</h2>
-  <p class="muted small">{{ _("For Functions that go by sunrise and sunset. It stays on this computer.") }}</p>
-  {% if saved %}<p class="note" role="status">{{ _("Saved.") }}</p>{% endif %}
-  {% if problem %}<p class="error" role="alert">{{ problem }}</p>{% endif %}
-  {% if may_edit %}
-  <form class="form" method="post" action="/system/location#location">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <div class="field">
-      <label>{{ _("Latitude and longitude") }}<input name="location" value="{{ typed }}" maxlength="100" autocomplete="off"></label>
-      <span class="help">{{ _("In degrees, as a map shows them: 51.4779, -0.0015. South and west have a minus. Two digits after the point are enough. Empty: no location.") }}</span>
-    </div>
-    {% if sun_today %}
-    <p>{% if sun_today.rise %}{{ _("Today the sun rises at %(rise)s and sets at %(set)s (%(zone)s).", rise=sun_today.rise, set=sun_today.set, zone=zone) }}{% elif sun_today.up %}{{ _("Today the sun is up all day.") }}{% else %}{{ _("Today the sun doesn't rise.") }}{% endif %}</p>
-    {% endif %}
-    <div class="bar"><button type="submit" class="primary">{{ _("Save") }}</button></div>
-  </form>
-  {% else %}
-  <p>{{ _("It's set.") if is_placed else _("It isn't set.") }}</p>
-  {% endif %}
-</section>
 <section class="card">
   <h2>{{ _("This installation") }}</h2>
   <dl class="facts">

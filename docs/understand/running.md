@@ -24,9 +24,26 @@ If Mycodo was off at one of the times of an **At Set Times** Function, its Actio
 
 ## Sunrise and sunset
 
-Mycodo works them out itself, without the internet. It has to know where it is: enter the latitude and the longitude on the **System** page, which then shows today's sunrise and sunset, so you see whether they're right. Two digits after the point are enough: that's within a kilometer or so, and the sun's times change by seconds over that. The location stays on this computer, and only users who may change settings see it. From the times a Function shows, others can work out roughly where it is.
+Mycodo works them out itself, without the internet. In an **At Set Times** Function, choose **Sunrise** or **Sunset** and enter the latitude and the longitude of the place whose sun it goes by. That's usually where you are, and it doesn't have to be: two lights can follow the sun of two different places at the same time, each with a Function of its own. The Function's page shows when the sun rises and sets there today, by the clock of the computer Mycodo runs on, so you see whether the coordinates are right. Two digits after the point are enough: that's within a kilometer or so, and the sun's times change by seconds over that.
 
-The times are right to about a minute, for a flat horizon. Behind a hill the sun is gone earlier. In the far north and south there are days on which the sun doesn't rise or doesn't set. A time that goes by it is left out on those days, and the Function's page says when the next one is.
+Three more settings change the moment:
+
+- **Time offset**: minutes after it, or with a minus before it. -30 is half an hour before sunset.
+- **Date offset**: the sun of another day of the year. With 30, today's sunset comes at the time it has 30 days from now. With 182, a light in June follows the days of December.
+- **Zenith**: how far from straight above the sun is at the moment that counts.
+
+| Zenith | In the morning and in the evening | What it's like |
+|---|---|---|
+| 90.8° | sunrise and sunset | the sun's upper edge is on the horizon |
+| 96° | civil dawn and dusk | light enough outside to see what you do |
+| 102° | nautical dawn and dusk | the horizon at sea can just be seen |
+| 108° | astronomical dawn and dusk | the sky is dark |
+
+Between sunset and dusk lie some twenty minutes at the equator, and in summer far from it more than an hour. So for a light that's to go on when it gets dark, civil dusk follows the seasons better than a number of minutes after sunset. With **Another** you enter an angle of your own: 84° is when the sun is still 6° above the horizon.
+
+A place in another time zone has its sunset while it's another time where you are. The Actions run at that very moment: at the sunset of Tokyo it's morning in London.
+
+The times are right to about a minute, for a flat horizon. Behind a hill the sun is gone earlier. In the far north and south there are days on which the sun doesn't rise or doesn't set, and in summer it doesn't get as dark as 108° in much of Europe and Canada. A time that goes by it is left out on those days, and the Function's page says when the next one is.
 
 ## When a sensor stops
 

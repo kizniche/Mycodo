@@ -425,3 +425,41 @@ def test_users_keep_what_they_have_when_the_place_of_the_menu_is_added(new_datab
         assert user.menu_place is None
         assert session.execute(text("SELECT user_id FROM login")).scalar_one() == "u"
         assert session.execute(text("PRAGMA foreign_key_check")).all() == []
+
+
+@pytest.mark.parametrize("location", [{"latitude": 51.48, "longitude": -0.25}, None])
+def test_the_one_location_goes_into_each_time_that_uses_the_sun(new_database, location):
+    upgrade(new_database, "0008")
+    own = {"latitude": 1.5, "longitude": 2.5}
+    sunset, six = {"id": "a", "at": "sunset", "minutes": -30}, {"id": "b", "at": "time", "time": "18:00"}
+    saved = {
+        "lights": ("at_time", {"times": [sunset, six, {"at": "sunrise"} | own], "days": ["monday"]}),
+        "feed": ("at_time", {"times": [six]}),
+        "new": ("at_time", {}),
+        "other": ("mine", {"times": [sunset]}),
+    }
+    with new_database.write() as session:
+        for number, (device_id, (module, options)) in enumerate(saved.items()):
+            session.execute(
+                text(
+                    "INSERT INTO device (id, kind, module, module_options_version, name, enabled, position, log_level, "
+                    "options, created_at, updated_at, action_list, action_no_wait, actions_again) VALUES (:id, "
+                    "'function', :module, 1, :id, 1, :number, 'info', :options, '2026-12-01 00:00:00', "
+                    "'2026-12-01 00:00:00', '', 0, 'skip')"
+                ),
+                {"id": device_id, "module": module, "number": number, "options": json.dumps(options)},
+            )
+        session.execute(text("INSERT INTO setting (key, value) VALUES ('stats.opt_out', 'true')"))
+        if location is not None:
+            session.execute(
+                text("INSERT INTO setting (key, value) VALUES ('location', :value)"), {"value": json.dumps(location)}
+            )
+    upgrade(new_database)
+    with new_database.read() as session:
+        left = {row.id: json.loads(row.options) for row in session.execute(text("SELECT id, options FROM device"))}
+        keys = list(session.execute(text("SELECT key FROM setting")).scalars())
+    expected = {device_id: options for device_id, (_, options) in saved.items()}
+    expected["lights"]["times"][0] = sunset | (location or {})
+    assert left == expected
+    # It's kept nowhere else
+    assert keys == ["stats.opt_out"]

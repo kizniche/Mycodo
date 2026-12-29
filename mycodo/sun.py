@@ -2,7 +2,8 @@
 
 By the formulas NOAA publishes for its solar calculator, which follow Jean Meeus, Astronomical Algorithms.
 They're right to about a minute between 72 degrees north and south, and to some minutes nearer the poles,
-where the sun moves along the horizon. Hills, buildings and the weather aren't in it.
+where the sun moves along the horizon. Dawn and dusk are the same with the sun lower: that's the zenith.
+Hills, buildings and the weather aren't in it.
 
 Nothing here reads a clock or a setting. Every moment is in UTC.
 """
@@ -12,8 +13,8 @@ import datetime
 import math
 
 UTC = datetime.UTC
-# From straight above to the sun's middle as its upper edge is on the horizon: half its width, and how much
-# the air bends the light there
+# The zenith is the angle from straight above to the sun's middle. This is as its upper edge is on the horizon:
+# half its width, and how much the air bends the light there
 HORIZON = 90.833
 _J2000 = datetime.datetime(2000, 1, 1, 12, tzinfo=UTC)
 _MINUTE = datetime.timedelta(minutes=1)
@@ -37,7 +38,8 @@ class Place:
 @dataclasses.dataclass(frozen=True)
 class SunDay:
     """The sun on one day. ``rise`` and ``set`` are None on a day without them: ``up`` then says whether the
-    sun is up all day or down all day. The sunset is the one after this day's noon: near the poles in summer
+    sun is up all day or down all day. With another zenith they're when the sun passes that, and ``up`` says
+    whether it's higher all day. The sunset is the one after this day's noon: near the poles in summer
     it can be after midnight. On a day with only one of the two, as a polar day or night begins or ends, both
     are None."""
 
@@ -47,27 +49,32 @@ class SunDay:
     up: bool = False
 
 
-def sun(place: Place, day: datetime.date, zone: datetime.tzinfo) -> SunDay:
-    """The sun at a place on a day of the calendar in a zone."""
+def sun(place: Place, day: datetime.date, zone: datetime.tzinfo, zenith: float = HORIZON) -> SunDay:
+    """The sun at a place on a day of the calendar in a zone.
+
+    :param zenith: which moment counts as sunrise and sunset, in degrees: 96 is civil dawn and dusk
+    """
+    if not 0 <= zenith <= 180:
+        raise ValueError("The zenith is between 0 and 180 degrees")
     midday = datetime.datetime.combine(day, datetime.time(12), tzinfo=zone).astimezone(UTC)
     # By the mean sun, which is at the same time every day: where the zone is half a day off the sun, a day
     # would be left out or come twice when the real one passes from one side to the other
     minutes = midday.hour * 60 + midday.minute + midday.second / 60 + 4 * place.longitude
     mean = midday + _MINUTE * ((720 - minutes + 720) % 1440 - 720)
     noon = _passes(mean, mean)
-    turned = [_turned(place, noon), _turned(place, noon)]
+    turned = [_turned(place, noon, zenith), _turned(place, noon, zenith)]
     found = [noon, noon]
     for which, side in enumerate((-1, 1)):
         # The sun's height changes in the hours between: a few rounds bring it to the second
         for _ in range(6):
-            angle = _turned(place, found[which])
+            angle = _turned(place, found[which], zenith)
             turned[which] = angle
             if angle is None:
                 break
             found[which] = _passes(mean, found[which]) + _MINUTE * 4 * angle * side
     if None in turned:
-        # Up when it's over the horizon even at its lowest, half a turn from noon
-        return SunDay(noon, up=_height(place, noon + _MINUTE * 720) > 90 - HORIZON)
+        # Up when it's higher than that even at its lowest, half a turn from noon
+        return SunDay(noon, up=_height(place, noon + _MINUTE * 720) > 90 - zenith)
     return SunDay(noon, rise=found[0], set=found[1])
 
 
@@ -76,15 +83,15 @@ def _passes(mean: datetime.datetime, at: datetime.datetime) -> datetime.datetime
     return mean - _MINUTE * _seen(at)[1]
 
 
-def _turned(place: Place, at: datetime.datetime) -> float | None:
-    """By how many degrees the sky turns between the sun's highest place and the horizon. None when it doesn't
-    reach the horizon that day."""
+def _turned(place: Place, at: datetime.datetime, zenith: float) -> float | None:
+    """By how many degrees the sky turns between the sun's highest place and a zenith. None when it doesn't
+    reach that on this day."""
     latitude, declination = math.radians(place.latitude), math.radians(_seen(at)[0])
     across = math.cos(latitude) * math.cos(declination)
     if across < 1e-9:
         # At a pole it goes round at one height
         return None
-    cosine = (math.cos(math.radians(HORIZON)) - math.sin(latitude) * math.sin(declination)) / across
+    cosine = (math.cos(math.radians(zenith)) - math.sin(latitude) * math.sin(declination)) / across
     return math.degrees(math.acos(cosine)) if -1 <= cosine <= 1 else None
 
 

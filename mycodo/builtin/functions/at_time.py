@@ -10,11 +10,22 @@ from time import monotonic
 from typing import Any
 
 from mycodo.methods.schedule import moment
-from mycodo.module import Function, FunctionModule, ModuleError
+from mycodo.module import Function, FunctionModule, ModuleError, SetupError
+from mycodo.sun import HORIZON
 from mycodo.zone import system_zone
 
 DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 TIME, SUNRISE, SUNSET = "time", "sunrise", "sunset"
+# Which moment counts as sunrise and sunset: how far from straight above the sun is then, in degrees, and what
+# that's called in the morning and in the evening
+NORMAL, OWN = "normal", "own"
+ZENITHS: dict[str, tuple[float, str, str]] = {
+    NORMAL: (HORIZON, "sunrise", "sunset"),
+    "civil": (96.0, "civil dawn", "civil dusk"),
+    "nautical": (102.0, "nautical dawn", "nautical dusk"),
+    "astronomical": (108.0, "astronomical dawn", "astronomical dusk"),
+}
+BY_THE_SUN: dict[str, Any] = {"option": "at", "in": [SUNRISE, SUNSET]}
 
 MODULE: FunctionModule = {
     "kind": "function",
@@ -26,7 +37,8 @@ MODULE: FunctionModule = {
     "guide": [
         "Add a time, then the Actions it's to run, activate each of them, and activate this Function. All its times "
         "run the same Actions: lights that go on at sunset and off at 2:00 are two of these Functions.",
-        "For sunrise and sunset, Mycodo has to know where it is: enter that under System.",
+        "Sunrise and sunset are worked out for the latitude and longitude you enter with each of them, without the "
+        "internet. Two of these Functions can go by the sun of two different places.",
         "What an Action switched without a time stays so until something else switches it. When Mycodo starts again, "
         "the output goes to its default state, and this Function does nothing until its next time.",
     ],
@@ -60,15 +72,79 @@ MODULE: FunctionModule = {
                     "show_if": {"option": "at", "equals": TIME},
                 },
                 {
+                    "id": "latitude",
+                    "type": "number",
+                    "label": "Latitude",
+                    "min": -90,
+                    "max": 90,
+                    "unit": "°",
+                    "required": True,
+                    "show_if": BY_THE_SUN,
+                    "help": "Of the place whose sun it goes by, in degrees as a map shows it, such as 51.48. South of "
+                    "the equator it has a minus. Two digits after the point are enough.",
+                },
+                {
+                    "id": "longitude",
+                    "type": "number",
+                    "label": "Longitude",
+                    "min": -180,
+                    "max": 180,
+                    "unit": "°",
+                    "required": True,
+                    "show_if": BY_THE_SUN,
+                    "help": "In degrees, such as -0.01. West of Greenwich it has a minus: all of the Americas do.",
+                },
+                {
                     "id": "minutes",
                     "type": "integer",
-                    "label": "Minutes before or after",
+                    "label": "Time offset",
                     "min": -720,
                     "max": 720,
                     "default": 0,
                     "unit": "min",
-                    "show_if": {"option": "at", "in": [SUNRISE, SUNSET]},
+                    "show_if": BY_THE_SUN,
                     "help": "-30 is half an hour before it, 30 half an hour after it.",
+                },
+                {
+                    "id": "days",
+                    "type": "integer",
+                    "label": "Date offset",
+                    "min": -366,
+                    "max": 366,
+                    "default": 0,
+                    "unit": "days",
+                    "show_if": BY_THE_SUN,
+                    "help": "Goes by the sun of another day of the year: 30 is the sunset as it is 30 days later, 182 "
+                    "the one of the opposite season.",
+                },
+                {
+                    "id": "zenith",
+                    "type": "select",
+                    "label": "Zenith",
+                    "choices": [
+                        {"value": NORMAL, "label": "90.8°: sunrise and sunset"},
+                        {"value": "civil", "label": "96°: civil dawn and dusk"},
+                        {"value": "nautical", "label": "102°: nautical dawn and dusk"},
+                        {"value": "astronomical", "label": "108°: astronomical dawn and dusk"},
+                        {"value": OWN, "label": "Another"},
+                    ],
+                    "default": NORMAL,
+                    "required": True,
+                    "show_if": BY_THE_SUN,
+                    "help": "How far from straight above the sun is at the moment that counts. At civil dusk it's "
+                    "still light enough outside to see what you do, and at astronomical dusk the sky is dark.",
+                },
+                {
+                    "id": "zenith_angle",
+                    "type": "number",
+                    "label": "Zenith angle",
+                    "min": 0,
+                    "max": 180,
+                    "default": 94,
+                    "unit": "°",
+                    "required": True,
+                    "show_if": {"option": "zenith", "equals": OWN},
+                    "help": "90 is level with the horizon. Less is before the sun has set, more is after it.",
                 },
             ],
         },
@@ -111,8 +187,8 @@ AHEAD = timedelta(hours=1)
 LOOKS = 3600.0
 # How far it looks for its next time: near the poles there's no sunrise for months
 FURTHEST = 400
-# A place is told from another by the sun of this day, on which it's up for a while nearly everywhere
-A_DAY = date(2026, 4, 10)
+# Of how many places the sun of today is shown, to see whether the coordinates are right
+PLACES = 3
 
 
 class AtTime(Function):
@@ -120,11 +196,14 @@ class AtTime(Function):
     def validate(cls, options: Any) -> None:
         if not options.days:
             raise ModuleError("Choose at least one day")
-        found = [_same(one) for one in options.times if one.at != TIME or one.time is not None]
+        found = [_same(one) for one in options.times if _is_whole(one)]
         if len(set(found)) < len(found):
             raise ModuleError("A time is in the list twice")
 
     def setup(self) -> None:
+        if any(one.at != TIME and None in (one.latitude, one.longitude) for one in self.options.times):
+            # Saved before each of them had its own
+            raise SetupError("Enter the latitude and the longitude of each sunrise and sunset")
         self._last = ""
         # With a clock that isn't right yet: since when its times count, while what was kept before waits
         self._since: datetime | None = None
@@ -135,7 +214,6 @@ class AtTime(Function):
 
     def run(self) -> None:
         now, today = datetime.now(UTC), datetime.now(system_zone()).date()
-        self._wrong = ""
         passed = monotonic()
         if self._seen is not None:
             self._ahead = now - self._seen[0] - timedelta(seconds=passed - self._seen[1]) > ON_TIME
@@ -148,16 +226,12 @@ class AtTime(Function):
         if near:
             self._came(*near[-1], now)
         when, what = self._next(now, today)
-        self.problem(self._wrong)
+        sun_today = self._sun_today(today)
         if when is None:
-            self.show(f"{self._last}No time to come")
+            self.show(f"{self._last}No time to come{sun_today}")
             self.run_again(LOOKS)
             return
-        self.show(
-            f"{self._last}Next: {_in_words(when, today)} ({what})"
-            if what
-            else f"{self._last}Next: {_in_words(when, today)}"
-        )
+        self.show(f"{self._last}Next: {_in_words(when, today)}{f' ({what})' if what else ''}{sun_today}")
         self.run_again(min((when - now).total_seconds(), LOOKS))
 
     def _after(self, now: datetime) -> datetime:
@@ -193,14 +267,7 @@ class AtTime(Function):
 
     def _settings(self) -> str:
         """What its times come from: others mean that none was missed before now."""
-        found = [_same(one) for one in self.options.times] + [str(sorted(self._days))]
-        if any(one.at != TIME for one in self.options.times):
-            try:
-                sun = self.sun(A_DAY)
-                found.append(f"{sun.noon} {sun.rise} {sun.set}")
-            except ModuleError:
-                found.append("no location")
-        return "; ".join(found)
+        return "; ".join([*(_same(one) for one in self.options.times), str(sorted(self._days))])
 
     def _waits(self) -> bool:
         """Whether what was kept by a right clock can't be gone by yet. It stays until the clock is right again,
@@ -259,25 +326,68 @@ class AtTime(Function):
             if one.at == TIME:
                 found.append((moment(system_zone(), day, one.time), ""))
                 continue
-            try:
-                sun = self.sun(day)
-            except ModuleError as error:
-                # Its other times still count
-                self._wrong = str(error)
-                continue
-            when = sun.rise if one.at == SUNRISE else sun.set
+            when = self._by_the_sun(one, day)
             if when is not None:
-                found.append((when + timedelta(minutes=one.minutes or 0), _what(one)))
+                found.append((when, _what(one)))
         return found
+
+    def _by_the_sun(self, one: Any, day: date) -> datetime | None:
+        """The moment one of its times is at on a day. None on a day without it."""
+        place, days = (one.latitude, one.longitude, _zenith(one)), one.days or 0
+        found = self.sun(day + timedelta(days=days), *place)
+        when = found.rise if one.at == SUNRISE else found.set
+        if when is None:
+            return None
+        if days:
+            # As many whole days back as lie between the two noons, so that it's on this day
+            when -= timedelta(days=round((found.noon - self.sun(day, *place).noon) / timedelta(days=1)))
+        return when + timedelta(minutes=one.minutes or 0)
+
+    def _sun_today(self, today: date) -> str:
+        """Today's sunrise and sunset at its places, by the clock here."""
+        said = []
+        for latitude, longitude in dict.fromkeys(
+            (one.latitude, one.longitude) for one in self.options.times if one.at != TIME
+        ):
+            found = self.sun(today, latitude, longitude)
+            if found.rise is not None and found.set is not None:
+                rise, set_ = (when.astimezone(system_zone()) for when in (found.rise, found.set))
+                said.append(f"up {rise:%H:%M}, down {set_:%H:%M}")
+            else:
+                said.append("up all day" if found.up else "not up")
+        more = "; ..." if len(said) > PLACES else ""
+        return f". The sun today: {'; '.join(said[:PLACES])}{more}" if said else ""
+
+
+def _is_whole(one: Any) -> bool:
+    """Whether everything of one of its times is chosen: until it's activated something can be left open."""
+    if one.at == TIME:
+        return one.time is not None
+    needed = (one.latitude, one.longitude, one.zenith, one.zenith_angle if one.zenith == OWN else 0)
+    return one.at is not None and None not in needed
+
+
+def _zenith(one: Any) -> float:
+    return float(one.zenith_angle) if one.zenith == OWN else ZENITHS[one.zenith][0]
 
 
 def _same(one: Any) -> str:
-    return f"{one.time}" if one.at == TIME else f"{one.at} {one.minutes or 0}"
+    if one.at == TIME:
+        return f"{one.time}"
+    return f"{one.at} {one.latitude} {one.longitude} {one.minutes or 0} {one.days or 0} {_zenith(one)}"
 
 
 def _what(one: Any) -> str:
-    minutes = one.minutes or 0
-    return one.at if not minutes else f"{abs(minutes)} min {'before' if minutes < 0 else 'after'} {one.at}"
+    _, rise, set_ = ZENITHS.get(one.zenith, ZENITHS[NORMAL])
+    what = rise if one.at == SUNRISE else set_
+    if one.zenith == OWN:
+        what += f" at a zenith of {one.zenith_angle:g}°"
+    minutes, days = one.minutes or 0, one.days or 0
+    if minutes:
+        what = f"{abs(minutes)} min {'before' if minutes < 0 else 'after'} {what}"
+    if days:
+        what += f", as {abs(days)} day{'s' * (abs(days) != 1)} {'earlier' if days < 0 else 'later'}"
+    return what
 
 
 def _in_words(when: datetime, today: date) -> str:

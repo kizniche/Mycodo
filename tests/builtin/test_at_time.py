@@ -7,9 +7,10 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from mycodo.builtin.functions import at_time
-from mycodo.module import ModuleError
+from mycodo.module import ModuleError, base
 from mycodo.module.testing import FakeContext, create
 from mycodo.registry import InvalidOptions
+from mycodo.registry.options import missing_required
 from mycodo.sun import Place, sun
 
 BERLIN = ZoneInfo("Europe/Berlin")
@@ -17,7 +18,16 @@ BERLIN = ZoneInfo("Europe/Berlin")
 NOON = datetime(2026, 12, 29, 12, 0, tzinfo=UTC)
 EIGHT = {"at": "time", "time": "08:00"}
 SIX = {"at": "time", "time": "18:00"}
-SUNSET = {"at": "sunset", "minutes": -30}
+GREENWICH = {"latitude": 51.48, "longitude": 0.0}
+SUNSET = {"at": "sunset", "minutes": -30} | GREENWICH
+
+
+def at_the_sun(at="sunset", latitude=51.48, longitude=0.0, **more):
+    return {"at": at, "latitude": latitude, "longitude": longitude} | more
+
+
+def next_of(context):
+    return context.shown.partition(". The sun today")[0]
 
 
 class Played:
@@ -33,7 +43,8 @@ class Played:
                 return played.now.astimezone(tz)
 
         monkeypatch.setattr(at_time, "datetime", Now)
-        monkeypatch.setattr(at_time, "system_zone", lambda: played.zone)
+        for module in (at_time, base):
+            monkeypatch.setattr(module, "system_zone", lambda: played.zone)
         monkeypatch.setattr(at_time, "monotonic", lambda: played.seconds)
 
     def passes(self, time):
@@ -56,7 +67,7 @@ def made(*times, context=None, **options):
 
 def started_again(context):
     after = FakeContext()
-    after.run_state, after.place = dict(context.run_state), context.place
+    after.run_state = dict(context.run_state)
     return after
 
 
@@ -103,58 +114,110 @@ def test_on_the_chosen_days_only(played):
 
 def test_before_and_after_the_sun(played):
     greenwich = Place(51.48, 0.0)
-    function, context = made(SUNSET, {"at": "sunrise", "minutes": 45})
+    function, context = made(SUNSET, at_the_sun("sunrise", minutes=45))
     ran = run_until(function, context, played, NOON + timedelta(days=1))
     assert ran == [
         sun(greenwich, NOON.date(), UTC).set - timedelta(minutes=30),
         sun(greenwich, NOON.date() + timedelta(days=1), UTC).rise + timedelta(minutes=45),
     ]
     assert [one["message"] for one in context.actions_run] == ["30 min before sunset", "45 min after sunrise"]
-    assert context.shown.endswith("Next: today at 15:29 (30 min before sunset)")
+    assert context.shown.endswith("Next: today at 15:29 (30 min before sunset). The sun today: up 08:05, down 15:59")
 
 
 def test_a_sunset_belongs_to_its_day_also_past_midnight(played):
     # In Reykjavik in June the sun sets after midnight. Sunday's, on Monday at 0:03
     played.now = datetime(2026, 6, 21, 12, tzinfo=UTC)
-    context = FakeContext()
-    context.place = Place(64.15, -21.94)
-    function, context = made({"at": "sunset"}, context=context, days=["sunday"])
+    function, context = made(at_the_sun("sunset", 64.15, -21.94), days=["sunday"])
     (ran,) = run_until(function, context, played, played.now + timedelta(days=3))
     assert (ran.date().isoformat(), ran.hour) == ("2026-06-22", 0)
 
 
 def test_an_earlier_time_of_the_next_day_comes_first(played):
     # 12 hours before Wednesday's sunrise is Tuesday evening, before 23:59
-    function, context = made({"at": "sunrise", "minutes": -720}, {"at": "time", "time": "23:59"})
+    function, context = made(at_the_sun("sunrise", minutes=-720), {"at": "time", "time": "23:59"})
     function.run()
-    assert context.shown == "Next: today at 20:05 (720 min before sunrise)"
+    assert next_of(context) == "Next: today at 20:05 (720 min before sunrise)"
 
 
 def test_where_the_sun_doesnt_rise_for_weeks(played):
-    context = FakeContext()
-    context.place = Place(69.65, 18.96)
-    function, context = made({"at": "sunrise"}, context=context)
+    tromso = at_the_sun("sunrise", 69.65, 18.96)
+    function, context = made(tromso)
     function.run()
-    assert "2027-01-" in context.shown and context.problems[-1] == ""
+    assert "2027-01-" in context.shown and context.shown.endswith("The sun today: not up")
     # The other times go on
-    function, context = made({"at": "sunrise"}, SIX, context=context)
+    function, context = made(tromso, SIX)
     function.run()
-    assert context.shown == "Next: today at 18:00"
+    assert next_of(context) == "Next: today at 18:00"
+    # Where the sun is up all summer it doesn't set, and never at the pole
+    played.now = datetime(2026, 6, 21, 12, tzinfo=UTC)
+    function, context = made(at_the_sun("sunset", 90, 0, zenith="own", zenith_angle=10))
+    function.run()
+    assert context.shown == "No time to come. The sun today: up all day" and context.again == 3600
 
 
-def test_without_a_location_the_times_of_day_still_run(played):
-    context = FakeContext()
-    context.place = None
-    function, context = made(SUNSET, SIX, context=context)
-    ran = run_until(function, context, played, NOON + timedelta(hours=8))
-    assert ran == [NOON.replace(hour=18)] and "where it is" in context.problems[-1]
-    context.place = Place(51.48, 0.0)
-    function.run()
-    assert context.problems[-1] == "" and "before sunset" in context.shown
-    context.place = None
-    function, context = made(SUNSET, context=context)
-    function.run()
-    assert context.shown == "No time to come" and context.again == 3600
+def test_the_suns_of_two_places_at_the_same_time(played):
+    """Two light schedules, each by the sun of its own place."""
+    tokyo = at_the_sun("sunset", 35.68, 139.77)
+    here, there = made(at_the_sun()), made(tokyo)
+    for (function, context), place in ((here, Place(51.48, 0.0)), (there, Place(35.68, 139.77))):
+        played.now = NOON
+        (ran,) = run_until(function, context, played, NOON + timedelta(hours=23))
+        assert ran in [sun(place, NOON.date() + timedelta(days=days), UTC).set for days in (0, 1)]
+    # At one moment each, on the clock here: 15:59 and, the next morning, 7:36
+    assert here[1].run_state["after"][:16] == "2026-12-29T15:58"
+    assert there[1].run_state["after"][:16] == "2026-12-30T07:36"
+    # And both in one Function
+    played.now = NOON
+    function, context = made(at_the_sun(), tokyo)
+    ran = run_until(function, context, played, NOON + timedelta(hours=23))
+    assert [f"{one:%H:%M}" for one in ran] == ["15:58", "07:36"]
+    assert context.shown.count("up ") == 2 and context.shown.count("; ") == 1
+
+
+@pytest.mark.parametrize(
+    ("day", "days", "as_on"),
+    [("2026-12-29", 182, "2027-06-29"), ("2026-06-10", -10, "2026-05-31"), ("2026-03-28", 2, "2026-03-30")],
+)
+@pytest.mark.parametrize(
+    "place", [(51.48, 0.0), (-33.87, 151.21), (40.71, -74.01), (64.15, -21.94), (0, 180), (0, -180)]
+)
+def test_the_sun_of_another_day_of_the_year(played, day, days, as_on, place):
+    # A clock that changes between the two days changes nothing: the sun doesn't go by it
+    played.zone = BERLIN
+    played.now = datetime.fromisoformat(f"{day}T00:00:00+00:00")
+    function, context = made(at_the_sun("sunset", *place, days=days))
+    today, there = played.now.date(), datetime.fromisoformat(as_on).date()
+    ((when, what),) = function._on(today)
+    other = sun(Place(*place), there, BERLIN)
+    # As long after noon as on that day, and at the same time of day in UTC
+    assert abs(when - (other.set - timedelta(days=days))) <= timedelta(days=1)
+    assert when.time() == other.set.time()
+    assert timedelta() < when - sun(Place(*place), today, BERLIN).noon < timedelta(hours=13)
+    assert what == f"sunset, as {abs(days)} days {'earlier' if days < 0 else 'later'}"
+    # Each day has one, a day after the last
+    many = [function._on(today + timedelta(days=n))[0][0] for n in range(4)]
+    assert all(
+        timedelta(hours=23, minutes=50) < b - a < timedelta(hours=24, minutes=10)
+        for a, b in zip(many, many[1:], strict=False)
+    )
+
+
+@pytest.mark.parametrize(
+    ("chosen", "at", "zenith", "called"),
+    [
+        ({}, "sunset", 90.833, "sunset"),
+        ({"zenith": "civil"}, "sunset", 96, "civil dusk"),
+        ({"zenith": "nautical"}, "sunrise", 102, "nautical dawn"),
+        ({"zenith": "astronomical", "minutes": 5}, "sunset", 108, "5 min after astronomical dusk"),
+        ({"zenith": "own", "zenith_angle": 84, "days": 1}, "sunrise", 84, "sunrise at a zenith of 84°, as 1 day later"),
+    ],
+)
+def test_the_zenith_that_counts(played, chosen, at, zenith, called):
+    function, context = made(at_the_sun(at, **chosen))
+    ((when, what),) = function._on(NOON.date())
+    found = sun(Place(51.48, 0.0), NOON.date() + timedelta(days=chosen.get("days", 0)), UTC, zenith)
+    expected = (found.rise if at == "sunrise" else found.set) + timedelta(minutes=chosen.get("minutes", 0))
+    assert what == called and when == expected - timedelta(days=chosen.get("days", 0))
 
 
 @pytest.mark.parametrize(("off", "runs"), [(1, True), (299, True), (301, False), (3 * 86400 - 60, False)])
@@ -354,41 +417,40 @@ def test_activated_with_a_clock_thats_behind_makes_up_for_nothing(played):
     assert len(context.actions_run) == 1
 
 
-def test_a_location_thats_entered_or_changed_makes_up_for_nothing(played):
-    context = FakeContext()
-    context.place = None
-    function, context = made({"at": "sunset"}, SIX, context=context, missed=43200)
+@pytest.mark.parametrize(
+    "other",
+    [
+        {"latitude": 59.33, "longitude": 18.07},
+        {"longitude": 0.5},
+        {"days": 20},
+        {"minutes": -30},
+        {"zenith": "own", "zenith_angle": 80},
+    ],
+)
+def test_another_place_or_moment_makes_up_for_nothing(played, other):
+    function, context = made(at_the_sun(), SIX, missed=43200)
     function.run()
+    # Saved in the evening, before that day's 18:00: the sunset was at 15:59 at the latest
     played.now = NOON.replace(hour=17)
-    context.place = Place(51.48, 0.0)
-    function.run()
-    # That day's sunset was at 15:59
-    assert not context.actions_run and context.shown == "Next: today at 18:00"
-    # And while Mycodo was off: in Stockholm it was at 13:55
-    played.now = NOON.replace(day=30)
-    function.run()
     context = started_again(context)
-    context.place = Place(59.33, 18.07)
-    function, context = made({"at": "sunset"}, SIX, context=context, missed=43200)
-    played.now = NOON.replace(day=30, hour=15)
+    function, context = made(at_the_sun() | other, SIX, context=context, missed=43200)
     function.run()
-    assert not context.actions_run
-    # Where only times of day are in its list, the location changes nothing
-    function, context = made(SIX, context=FakeContext(), missed=43200)
-    function.run()
-    played.now = NOON.replace(day=30, hour=19)
-    context.place = None
+    assert not context.actions_run and next_of(context) == "Next: today at 18:00"
+    # The same ones again, and it's made up for
+    played.now = NOON.replace(hour=19)
+    context = started_again(context)
+    function, context = made(at_the_sun() | other, SIX, context=context, missed=43200)
     function.run()
     assert len(context.actions_run) == 1
 
 
 def test_numbers_that_were_emptied_are_0(played):
-    function, context = made(SIX, {"at": "sunset", "minutes": None}, missed=None)
+    function, context = made(SIX, at_the_sun(minutes=None, days=None), missed=None)
     ran = run_until(function, context, played, NOON.replace(hour=18))
     assert ran == [sun(Place(51.48, 0.0), NOON.date(), UTC).set, NOON.replace(hour=18)]
     assert context.actions_run[0]["message"] == "Sunset"
     with pytest.raises(ModuleError, match="twice"):
-        made({"at": "sunset", "minutes": None}, {"at": "sunset", "minutes": 0})
+        made(at_the_sun(minutes=None), at_the_sun(minutes=0, days=0))
 
 
 def test_where_the_clocks_change(played):
@@ -423,8 +485,31 @@ def test_its_options():
         made(EIGHT, SIX, EIGHT)
     with pytest.raises(ModuleError, match="twice"):
         made(SUNSET, SUNSET)
-    made(SUNSET, {"at": "sunset", "minutes": 30}, {"at": "sunrise", "minutes": 30})
-    with pytest.raises(InvalidOptions):
-        made({"at": "sunset", "minutes": 721})
+    made(SUNSET, at_the_sun(minutes=30), at_the_sun("sunrise", minutes=30), at_the_sun(minutes=-30, zenith="civil"))
+    made(SUNSET, SUNSET | {"longitude": 0.1}, SUNSET | {"days": 1})
+    with pytest.raises(ModuleError, match="twice"):
+        # Another name for the same moment
+        made(at_the_sun(zenith="civil"), at_the_sun(zenith="own", zenith_angle=96))
+    for wrong in (
+        at_the_sun(minutes=721),
+        at_the_sun(days=367),
+        at_the_sun(latitude=90.1),
+        at_the_sun(longitude=-181),
+        at_the_sun(zenith="own", zenith_angle=181),
+    ):
+        with pytest.raises(InvalidOptions):
+            made(wrong)
+    # What isn't filled in yet can be saved, and is asked for when it's activated
+    for unfinished, asked in (
+        ({"at": "sunset", "zenith": "normal"}, ["times.0.latitude", "times.0.longitude"]),
+        (at_the_sun(longitude=None, zenith="civil"), ["times.0.longitude"]),
+        (at_the_sun(zenith=None), ["times.0.zenith"]),
+        (at_the_sun(zenith="own", zenith_angle=None), ["times.0.zenith_angle"]),
+        (EIGHT, []),
+    ):
+        context = FakeContext()
+        function = create(at_time.AtTime, {"times": [unfinished, SIX]}, context)
+        at_time.AtTime.validate(function.options)
+        assert missing_required(at_time.MODULE["options"], {"times": [unfinished, SIX], "days": ["monday"]}) == asked
     function, _ = made(EIGHT)
     assert function.options.times[0].time == time_of_day(8) and len(function.options.days) == 7
