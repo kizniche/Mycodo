@@ -29,6 +29,7 @@
     {% endfor %}
     <details class="advanced"{% if settings.get("min_on") or settings.get("min_off") or settings.get("max_on") or settings.get("interlocks") %} open{% endif %}>
       <summary>{{ _("Limits") }}</summary>
+      {% if linked %}<p class="help">{{ _("What's set here, and a hold, only count for what goes through this one. An output of the list that's switched by itself goes by its own limits.") }}</p>{% endif %}
       {% for name, label, help in (
         ("min_on", _("Shortest time on"), _("Once on, it goes off no sooner, whoever asks.")),
         ("min_off", _("Shortest time off"), _("Once off, it goes on no sooner, whoever asks.")),

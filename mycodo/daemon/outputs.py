@@ -164,6 +164,8 @@ class ChannelState:
     # something else, or it isn't known what at
     follows: bool = False
     partly: bool = False
+    # Of the same: at least one of them is on, though this one may count as off
+    lingers: bool = False
     # What the timer is for: its own time, the longest time on, a deferred off
     timer_by: str = ""
     # True from the moment it's asked to go on until its module has done it or failed: for channels
@@ -183,7 +185,7 @@ class ChannelState:
     def may_be_on(self) -> bool | None:
         """For what it's never on together with: whether it's on, or about to be, or None when that
         isn't known. What the hardware reports counts too: a relay that didn't go off is on."""
-        if self.on or self.going_on or (self.reported is not None and float(self.reported) > 0.5):
+        if self.on or self.going_on or self.lingers or (self.reported is not None and float(self.reported) > 0.5):
             return True
         return None if self.on is None or self.unsure or self.partly else False
 
@@ -1378,7 +1380,7 @@ class OutputRunner(Runner):
         try:
             await self._set_module(channel, on, amount, limit)
         except NotSwitched:
-            if on and limit is not None and channel.partly:
+            if on and limit is not None and channel.lingers:
                 # Those that did go on are on for no longer than that
                 self._off_later(channel, limit, by_timer)
             self._tell(channel)
@@ -1593,7 +1595,7 @@ class OutputRunner(Runner):
             if self._stopped or self._closing:
                 # Its time stays noted: the Output that's started in its place sees that it's over
                 return
-            if not (channel.on or channel.overdue or channel.partly):
+            if not (channel.on or channel.overdue or channel.lingers):
                 channel.until = None
                 return
             if self._started and self._is_gone:

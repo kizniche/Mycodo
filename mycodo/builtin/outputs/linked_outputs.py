@@ -19,6 +19,8 @@ MODULE: OutputModule = {
         "Each output can still be switched by itself. This one then shows what follows from that at once.",
         "One that can't be switched, because it doesn't answer or a PID controls it, doesn't keep the others from "
         "it. The channel says which one it was, and why.",
+        "Hold, the limits and Never on together with count for what goes through this one. To keep one pump off, "
+        "whoever asks, hold that pump off.",
         "Starting it switches nothing: it takes over what its outputs are at. Each of them has its own default state.",
     ],
     "channels": [{"channel": 0, "type": "on_off"}],
@@ -28,6 +30,7 @@ MODULE: OutputModule = {
             "type": "group_list",
             "label": "Outputs",
             "min_items": 1,
+            "help": "One that you take out stays as it is, also when this one was switched on for a time.",
             "options": [
                 {
                     "id": "channel",
@@ -67,7 +70,8 @@ MODULE: OutputModule = {
 class LinkedOutputs(Output):
     @classmethod
     def validate(cls, options: Any) -> None:
-        chosen = [str(one.channel.channel) for one in options.outputs]
+        # A row where none is chosen yet is said when it's activated
+        chosen = [str(one.channel.channel) for one in options.outputs if one.channel is not None]
         if len(set(chosen)) < len(chosen):
             raise ModuleError("An output is in the list twice")
 

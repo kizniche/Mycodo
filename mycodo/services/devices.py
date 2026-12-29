@@ -1023,8 +1023,7 @@ class DeviceService:
         settings["order"] = list(order)
         return settings
 
-    @staticmethod
-    def _set_interlocks(session: Session, channel: Channel, given: Any) -> None:
+    def _set_interlocks(self, session: Session, channel: Channel, given: Any) -> None:
         """Make these the channels it's never on together with, on either side."""
         if isinstance(given, str) or not isinstance(given, list | tuple):
             raise ServiceError("interlocks is a list of channels, each with its wait")
@@ -1037,6 +1036,9 @@ class DeviceService:
                 raise ServiceError("A channel can only be kept from being on together with channels of Outputs")
             if other.id == channel.id:
                 raise ServiceError("A channel can't be kept from being on together with itself")
+            for by, of in ((channel, other), (other, channel)):
+                if of.id in self._goes_on_with(session, by.id):
+                    raise ServiceError(NOT_TOGETHER.format(by=by.device.name, of=_channel_label(of)))
             wait = _seconds(one.get("wait") or 0.0, "The wait after the other went off")
             wanted[(min(channel.id, other.id), max(channel.id, other.id))] = wait
         for row in session.scalars(_interlocks_of([channel.id])).all():
@@ -1662,7 +1664,7 @@ class DeviceService:
             if path not in errors and (problem := self._not_in(session, chosen, unit)):
                 errors[path] = problem
         if switches_others(module):
-            errors |= self._circles(session, device, found)
+            errors |= self._circles(session, device, found) or self._kept_apart(session, device, stored)
         if errors:
             raise InvalidOptions(errors)
         if module.cls is None and "validate" in module.methods and key != checked:
@@ -1942,6 +1944,36 @@ class DeviceService:
             if "kinds" in option and method.type not in option["kinds"]:
                 return f"This option takes a {' or a '.join(option['kinds'])}"
         return None
+
+    def _goes_on_with(self, session: Session, channel_id: str, given: Mapping[str, Any] | None = None) -> set[str]:
+        """The channels that are switched on when this one is, also by way of others. An inverted one goes off.
+
+        :param given: the options of its Output that are about to be saved
+        """
+        found, waiting, seen = set[str](), [(channel_id, False)], set[tuple[str, bool]]()
+        while waiting:
+            one = waiting.pop()
+            channel = session.get(Channel, one[0])
+            if channel is None or one in seen:
+                continue
+            seen.add(one)
+            if one[0] != channel_id and not one[1]:
+                found.add(one[0])
+            if switches_others(self._registry.find(channel.device.kind, channel.device.module)):
+                options = given if given is not None and one[0] == channel_id else channel.device.options or {}
+                waiting += [(link.channel_id, link.invert != one[1]) for link in links(options)]
+        return found
+
+    def _kept_apart(self, session: Session, device: Device, stored: Mapping[str, Any]) -> dict[str, str]:
+        """What's wrong with an Output that would switch on what it's never on together with."""
+        for channel in device.channels:
+            on = self._goes_on_with(session, channel.id, stored)
+            for row in session.scalars(_interlocks_of([channel.id])):
+                other = row.other_id if row.channel_id == channel.id else row.channel_id
+                if other in on:
+                    label = _channel_label(session.get_one(Channel, other))
+                    return {"outputs": NOT_TOGETHER.format(by=device.name, of=label)}
+        return {}
 
     def _circles(self, session: Session, device: Device, found: Iterable[option_tools.Reference]) -> dict[str, str]:
         """What's wrong with the channels an Output that switches others was given: its own, or one of another
@@ -2231,6 +2263,9 @@ def _seconds(value: Any, label: str) -> float:
     if not 0 <= value <= LIMIT_MAX:
         raise ServiceError(f"{label} is from 0 to {LIMIT_MAX:g} seconds (a week)")
     return float(value)
+
+
+NOT_TOGETHER = "{by} switches {of} on, so they can't be kept from being on together"
 
 
 def _interlocks_of(channel_ids: Iterable[str]) -> Select[Interlock]:

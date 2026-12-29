@@ -4,9 +4,9 @@ It has no hardware. Each of its outputs is switched as a user would do it, by it
 limits, and refused where a Function controls it. What this one is at follows from what they are at:
 any of them can be switched by itself, and this one then says so at once.
 
-One that couldn't be switched doesn't keep the others from it, and isn't tried again from here: an off that
-failed is tried again by its own Output. This one is ``partly`` what it says it is then, and what's asked
-of it anew is done though it's in that state already.
+One that couldn't be switched doesn't keep the others from it. This one is ``partly`` what it says it is then,
+and what's asked of it anew is done though it's in that state already. While something still asks for the same,
+only those that weren't switched are tried again: the others may have been switched by a user since.
 """
 
 import asyncio
@@ -22,6 +22,7 @@ from mycodo.daemon.outputs import (
     MEMBERS,
     OFF,
     ON,
+    STARTUP,
     TIMER,
     ChannelState,
     NotSwitched,
@@ -45,6 +46,8 @@ class Others:
     name: Callable[[str], str]
     # Whether Mycodo is stopping: each Output sets its own channels then
     stopping: Callable[[], bool]
+    # What Functions, an override or a limit want of a channel now. None when it's nobody's but the user's
+    wanted: Callable[[str], bool | None]
 
 
 class LinkedRunner(OutputRunner):
@@ -53,10 +56,14 @@ class LinkedRunner(OutputRunner):
         self._others = others
         self.links: list[Link] = links(self.device.options)
         self._counts = str(self.device.options.get("counts") or ANY)
-        # Why one of them isn't what this one was switched to, by its channel's ID, until it is
+        # What this one was last switched to, also when that couldn't be done, and why one of them isn't that, by
+        # its channel's ID, until it is
+        self._last: bool | None = None
         self._not_done: dict[str, str] = {}
-        # Those that nothing was known of when this one was last switched: their Outputs didn't run
-        self._missed: set[str] = set()
+        # Whether it's the same request once more, of which only the rest is done
+        self._rest = False
+        # Those that nothing was known of when it was last looked: their Outputs didn't run
+        self._unknown: set[str] = set()
         self._to_look = False
         for channel in self.channels.values():
             channel.follows = True
@@ -86,12 +93,25 @@ class LinkedRunner(OutputRunner):
             return None
         return all(known) if self._counts == ALL else any(known)
 
+    def _any_on(self) -> bool:
+        """Whether any of them is still on, or off for an inverted one, as when this one is on. One that's off as
+        soon as its shortest time on is over is on until then."""
+        for link in self.links:
+            channel = self._others.state(link.channel_id)
+            if channel is not None and channel.state != "unknown" and bool(channel.on) != link.invert:
+                return True
+        return False
+
     def _take_note(self, channel: ChannelState, on: bool | None) -> None:
-        """Whether they're all as this one is, and which one isn't since it couldn't be switched."""
+        """Whether they're all as this one is, and which one isn't what it was switched to."""
         at = {link.channel_id: self._at(link) for link in self.links}
         channel.partly = on is not None and any(one != on for one in at.values())
-        self._not_done = {one: why for one, why in self._not_done.items() if at.get(one) != on}
+        self._not_done = {one: why for one, why in self._not_done.items() if at.get(one) != self._last}
         channel.problem = ". ".join(self._not_done.values())
+        before, channel.lingers = channel.lingers, self._any_on()
+        if before and not channel.lingers:
+            # What it's never on together with waits from when the last one went off
+            channel.last_on_at = asyncio.get_running_loop().time()
 
     def outputs_changed(self) -> None:
         """Something of one of them changed, or its Output runs or doesn't any more."""
@@ -112,11 +132,20 @@ class LinkedRunner(OutputRunner):
                     self._follow(channel)
 
     async def _switch_late(self, channel: ChannelState) -> None:
-        """One whose Output runs only now, as when Mycodo starts, gets what was asked of this one before."""
-        late = [link for link in self.links if link.channel_id in self._missed and self._at(link) is not None]
-        self._missed -= {link.channel_id for link in late}
-        if channel.on is not None and late:
-            await self._switch_these(late, channel.on)
+        """One whose Output starts only now gets what's still asked of this one, by a Function or an override. Not
+        what a user switched it to some time ago, and not one that carries on as it was."""
+        before, self._unknown = self._unknown, {link.channel_id for link in self.links if self._at(link) is None}
+        wanted = self._others.wanted(channel.id)
+        if wanted is None or channel.hold is not None:
+            return
+        late = []
+        for link in self.links:
+            state = self._others.state(link.channel_id)
+            if link.channel_id in before - self._unknown and state is not None and state.by.startswith(STARTUP):
+                late.append(link)
+        if late:
+            self._last = wanted
+            await self._switch_these(late, wanted)
 
     async def _switch_these(self, these: list[Link], on: bool) -> None:
         """At the same time: one that takes long, or doesn't answer, doesn't hold up the others."""
@@ -127,20 +156,26 @@ class LinkedRunner(OutputRunner):
 
     def _follow(self, channel: ChannelState) -> None:
         """Take over what follows from what they're at."""
-        on, before = self._is_on(), (channel.state, channel.partly, channel.problem)
+        on, before = self._is_on(), self._shown(channel)
         self._take_note(channel, on)
         if on is None:
             channel.lost = channel.on is not None
         elif on != channel.on:
-            self._missed.clear()
             self._has_changed(channel, on)
         else:
             channel.lost = False
+        if channel.on is False and not channel.lingers and channel.timer is not None:
+            # None of them is on any more: one that's switched on later isn't for the time that was left
+            self._no_timer(channel)
         if channel.state != before[0]:
             self._record(channel)
             self._say(channel, None, MEMBERS)
-        if (channel.state, channel.partly, channel.problem) != before:
+        if self._shown(channel) != before:
             self._tell(channel)
+
+    @staticmethod
+    def _shown(channel: ChannelState) -> tuple[Any, ...]:
+        return channel.state, channel.partly, channel.lingers, channel.problem, channel.until
 
     def _has_changed(self, channel: ChannelState, on: bool) -> None:
         now = asyncio.get_running_loop().time()
@@ -151,10 +186,8 @@ class LinkedRunner(OutputRunner):
             if longest and channel.timer is None:
                 self._off_later(channel, longest, LONGEST)
         else:
+            # A timer stays while some are still on: that's for how long they were to be
             channel.off_at = channel.last_on_at = now
-            if not channel.partly:
-                self._no_timer(channel)
-            # Otherwise some are still on, for as long as they were to be
 
     # Starting and stopping it switches nothing by itself
 
@@ -175,6 +208,7 @@ class LinkedRunner(OutputRunner):
                     channel.hold, channel.hold_by = OFF, str(held.get("by", ""))
                 else:
                     self._context.state.pop(HOLD_KEY + channel.id, None)
+            self._unknown = {link.channel_id for link in self.links if self._at(link) is None}
             self._follow(channel)
             self._tell(channel)
 
@@ -189,23 +223,40 @@ class LinkedRunner(OutputRunner):
 
     # Switching it
 
+    async def _switched(
+        self,
+        channel: ChannelState,
+        on: bool,
+        amount: float | None,
+        duration: float | None,
+        by: str,
+        force: bool,
+        again: bool = False,
+    ) -> ChannelState:
+        self._rest = again and on == self._last
+        return await super()._switched(channel, on, amount, duration, by, force, again)
+
     async def _set_module(self, channel: ChannelState, on: bool, amount: float | None, duration: float | None) -> None:
-        await self._switch_these(self.links, on)
-        is_on = self._is_on()
-        self._missed = {link.channel_id for link in self.links if self._at(link) is None}
-        self._take_note(channel, on)
-        if is_on != on:
+        rest = [link for link in self.links if link.channel_id in self._not_done] if self._rest else []
+        self._last = on
+        await self._switch_these(rest or self.links, on)
+        done = self._is_on() == on
+        self._take_note(channel, on if done else channel.on)
+        if not done:
             what = f"{channel.label} isn't {ON if on else OFF}"
             raise NotSwitched(f"{what}. {channel.problem}" if channel.problem else what)
 
     async def _switch_one(self, link: Link, on: bool) -> str:
         """Returns what's wrong when it isn't what it should be afterwards, or nothing."""
         wanted, name = ON if on != link.invert else OFF, self._others.name(link.channel_id)
+        channel = self._others.state(link.channel_id)
+        # One that switches others itself has its answer when the last of those has
+        most = OUTPUT_TIMEOUT * 2 if channel is not None and channel.follows else OUTPUT_TIMEOUT
         try:
-            async with asyncio.timeout(OUTPUT_TIMEOUT):
+            async with asyncio.timeout(most):
                 await self._others.switch(link.channel_id, wanted, f"the output {self.device.name}")
         except TimeoutError:
-            why = f"it wasn't switched in {OUTPUT_TIMEOUT:g} seconds"
+            why = f"it wasn't switched in {most:g} seconds"
         except Exception as error:
             why = reason(error)
         else:

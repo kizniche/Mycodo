@@ -151,6 +151,9 @@ def test_an_output_that_switches_others(client, daemon):
     # Its outputs have states of their own to start and stop as
     assert "Starting this one switches nothing" in page and "When it's deactivated" in page
     assert "each time Mycodo starts" not in page
+    # What's set here doesn't keep anyone from one of them
+    note = "only count for what goes through this one"
+    assert note in page and note not in client.get(f"/outputs/{lamp.id}").text
     daemon.channel_states[channel.id] |= {"partly": True, "state": "on"}
     assert '<span class="tag inactive">Not all of its outputs</span>' in client.get(f"/outputs/{both.id}").text
     assert "Activate the Output" in client.get(f"/outputs/{lamp.id}").text

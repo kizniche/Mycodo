@@ -13,7 +13,7 @@ from mycodo.daemon import outputs
 from mycodo.daemon.daemon import Daemon
 from mycodo.daemon.outputs import MEMBERS, Refused
 from mycodo.registry import InvalidOptions
-from mycodo.services.devices import InUse
+from mycodo.services.devices import InUse, ServiceError
 
 from ..helpers import eventually
 from .test_outputs import add, daemon, recorded, running, sets, state_of, valves  # noqa: F401
@@ -444,6 +444,213 @@ async def test_what_two_want_of_one_doesnt_go_to_and_fro(daemon, devices, valves
         daemon.sharing.ask(device.channels[0].id, device.id, "Function", True)
     await asyncio.sleep(0.5)
     assert len(sets(valves, 0)) < 6
+
+
+@pytest.fixture
+async def tank_and_both(daemon, devices, valves):
+    """An Output of three channels, and one that switches the first two, running and off."""
+
+    async def made(counts="any", settings=None, tank_settings=None):
+        tank = add(devices, "Tank", settings=tank_settings)
+        both = link(devices, *tank.channels[:2], counts=counts, settings=settings)
+        await daemon.start()
+        await at(daemon, both, "off")
+        return tank, both, both.channels[0].id
+
+    return made
+
+
+async def test_what_cant_be_done_for_all_isnt_tried_without_a_pause(daemon, tank_and_both, valves):
+    tank, both, channel = await tank_and_both()
+    await daemon.hold(tank.channels[0].id, "on", by=KYLE)
+    await at(daemon, both, "on")
+    daemon.sharing.control(channel, "t", "Timer")
+    daemon.sharing.ask(channel, "t", "Timer", True)
+    await eventually(lambda: states(daemon, tank) == ["on", "on"])
+    valves.calls.clear()
+    daemon.sharing.ask(channel, "t", "Timer", False)
+    await eventually(lambda: states(daemon, tank) == ["on", "off"])
+    await asyncio.sleep(0.4)
+    assert len(sets(valves)) == 1
+    assert "Tank: Inlet is held on" in state_of(daemon, both).problem
+    assert (state_of(daemon, both).state, state_of(daemon, both).partly) == ("on", True)
+
+
+async def test_what_cant_be_on_for_all_isnt_tried_without_a_pause(daemon, tank_and_both, valves):
+    tank, both, channel = await tank_and_both("all")
+    await daemon.hold(tank.channels[0].id, "off", by=KYLE)
+    valves.calls.clear()
+    daemon.sharing.control(channel, "t", "Timer")
+    daemon.sharing.ask(channel, "t", "Timer", True)
+    await eventually(lambda: states(daemon, tank) == ["off", "on"])
+    await asyncio.sleep(0.4)
+    assert len(sets(valves)) == 1
+
+
+async def test_the_end_of_a_time_that_not_all_go_off_at(daemon, tank_and_both, valves):
+    tank, both, channel = await tank_and_both()
+    await daemon.switch(channel, "on", duration=0.3, by=KYLE)
+    await daemon.hold(tank.channels[0].id, "on", by=KYLE)
+    valves.calls.clear()
+    await eventually(lambda: states(daemon, tank) == ["on", "off"])
+    await asyncio.sleep(0.4)
+    # By its timer, and once more since what was asked for by hand is over: not again and again
+    assert len(sets(valves)) <= 2
+
+
+async def test_only_the_rest_is_tried_again(daemon, tank_and_both, monkeypatch):
+    monkeypatch.setattr(outputs, "OFF_AGAIN_MOST", 0.2)
+    tank, both, channel = await tank_and_both()
+    # A PID has one on for hours, and a Timer wants all of them off
+    daemon.sharing.control(tank.channels[0].id, "p", "PID")
+    daemon.sharing.ask(tank.channels[0].id, "p", "PID", True)
+    await at(daemon, both, "on")
+    daemon.sharing.control(channel, "t", "Timer")
+    daemon.sharing.ask(channel, "t", "Timer", False)
+    await eventually(lambda: "is controlled by PID" in state_of(daemon, both).problem)
+    # The other can be switched on by itself, and stays on over the next tries
+    await daemon.switch(tank.channels[1].id, "on", by=KYLE)
+    await asyncio.sleep(0.7)
+    assert states(daemon, tank) == ["on", "on"]
+    # Once it can be, it's done. The user's is on still, so the whole isn't off, and that's put right then
+    daemon.sharing.leave("p")
+    await eventually(lambda: states(daemon, tank) == ["off", "off"])
+    await at(daemon, both, "off")
+
+
+async def test_what_its_never_on_together_with_waits_for_the_last_one(daemon, devices, tank_and_both):
+    tank, both, channel = await tank_and_both(tank_settings={0: {"min_on": 0.5}})
+    other = tank.channels[2].id
+    devices.update_channel(other, settings={"interlocks": [{"channel": channel, "wait": 0.3}]})
+    await daemon.reload(tank.id)
+    await running(daemon, tank)
+    await asyncio.sleep(0.35)
+    await daemon.switch(channel, "on")
+    # It counts as off, and one of them runs for a moment longer
+    assert (await daemon.switch(channel, "off")).state == "off"
+    assert states(daemon, tank) == ["on", "off"]
+    with pytest.raises(Refused, match="while .* is on: they're never on together"):
+        await daemon.switch(other, "on")
+    await eventually(lambda: states(daemon, tank) == ["off", "off"])
+    await asyncio.sleep(0.05)
+    # Its time off before that counts from there
+    with pytest.raises(Refused, match="went off only just"):
+        await daemon.switch(other, "on")
+    await asyncio.sleep(0.35)
+    assert (await daemon.switch(other, "on")).state == "on"
+
+
+async def test_a_refused_request_isnt_partly_what_was_asked(daemon, devices, tank_and_both):
+    tank, both, channel = await tank_and_both()
+    for number in (0, 1):
+        await daemon.hold(tank.channels[number].id, "off", by=KYLE)
+    with pytest.raises(Refused, match="isn't on"):
+        await daemon.switch(channel, "on", duration=60)
+    now = state_of(daemon, both)
+    # They're off and so is it, for as long as anyone likes. Why it isn't on is said all the same
+    assert (now.state, now.partly, now.until, now.may_be_on) == ("off", False, None, False)
+    assert "Tank: Inlet is held off" in now.problem
+
+
+async def test_a_time_ends_with_the_last_of_them(daemon, tank_and_both):
+    tank, both, channel = await tank_and_both("all")
+    await daemon.switch(channel, "on", duration=0.6, by=KYLE)
+    await daemon.switch(tank.channels[0].id, "off", by=KYLE)
+    await at(daemon, both, "off")
+    assert state_of(daemon, both).until is not None
+    await daemon.switch(tank.channels[1].id, "off", by=KYLE)
+    await eventually(lambda: state_of(daemon, both).until is None)
+    # Another time: nothing of the one before is left
+    await daemon.switch(tank.channels[0].id, "on", by=KYLE)
+    await asyncio.sleep(0.8)
+    assert states(daemon, tank) == ["on", "off"]
+
+
+@pytest.mark.parametrize(("asked", "then"), [("hand", "off"), ("function", "on"), ("override", "on")])
+async def test_which_requests_count_for_one_that_starts_later(daemon, devices, valves, asked, then):
+    here, there = add(devices, "Here"), add(devices, "There", enabled=False)
+    both = link(devices, here.channels[0], there.channels[0])
+    channel = both.channels[0].id
+    await daemon.start()
+    await at(daemon, both, "off")
+    if asked == "hand":
+        await daemon.switch(channel, "on", by=KYLE)
+    elif asked == "override":
+        await daemon.override(channel, "on", by=KYLE)
+    else:
+        daemon.sharing.ask(channel, "f", "Sunset", True, action=True)
+    await at(daemon, both, "on")
+    for _ in range(2):
+        # Also when it's started another time
+        devices.update(there.id, enabled=True)
+        await daemon.reload(there.id)
+        await at(daemon, there, then)
+        await asyncio.sleep(0.1)
+        assert state_of(daemon, there).state == then
+        devices.update(there.id, enabled=False)
+        await daemon.reload(there.id)
+
+
+async def test_what_was_refused_isnt_made_up_for_the_wrong_way(daemon, devices, valves):
+    here, there = add(devices, "Here"), add(devices, "There", enabled=False)
+    both = link(devices, here.channels[0], there.channels[0])
+    await daemon.start()
+    await at(daemon, both, "off")
+    await daemon.hold(here.channels[0].id, "on", by=KYLE)
+    await at(daemon, both, "on")
+    with pytest.raises(Refused, match="isn't off"):
+        await daemon.switch(both.channels[0].id, "off", by=KYLE)
+    devices.update(there.id, enabled=True)
+    await daemon.reload(there.id)
+    await at(daemon, there, "off")
+    await asyncio.sleep(0.1)
+    assert state_of(daemon, there).state == "off"
+
+
+async def test_one_that_carries_on_isnt_switched_for_starting(daemon, devices, lights):
+    here, there, everything = lights
+    channel = everything.channels[0].id
+    daemon.sharing.control(channel, "t", "Timer")
+    daemon.sharing.ask(channel, "t", "Timer", True)
+    await eventually(lambda: states(daemon, here, there) == ["on"] * 4)
+    # Switched off by itself, and then its Output is set up otherwise
+    await daemon.switch(here.channels[0].id, "off", by=KYLE)
+    devices.update(here.id, name="Here too")
+    await daemon.reload(here.id)
+    await running(daemon, here)
+    await asyncio.sleep(0.1)
+    assert states(daemon, here, there) == ["off", "on", "on", "on"]
+
+
+def test_it_isnt_kept_from_being_on_with_its_own(devices, valves):
+    tank = add(devices, "Tank", enabled=False)
+    both = link(devices, *tank.channels[:2], invert=(1,), enabled=False)
+    outer = link(devices, both.channels[0], name="House", enabled=False)
+    inlet, drain, dimmer = (channel.id for channel in tank.channels)
+
+    def apart(channel, *others):
+        devices.update_channel(channel, settings={"interlocks": [{"channel": one, "wait": 0} for one in others]})
+
+    # From either side, and by way of another
+    for one, other in ((both.channels[0].id, inlet), (inlet, both.channels[0].id), (outer.channels[0].id, inlet)):
+        with pytest.raises(ServiceError, match="switches Tank: Inlet on, so they can't be kept"):
+            apart(one, other)
+    # The inverted one goes off when it goes on
+    apart(both.channels[0].id, drain, dimmer)
+    more = [{"channel": {"channel": one}, "invert": False} for one in (inlet, dimmer)]
+    with pytest.raises(InvalidOptions, match="All lights switches Tank: Dimmer on"):
+        devices.update(both.id, options={"outputs": more, "counts": "any"})
+
+
+def test_a_row_without_an_output(devices, valves):
+    tank = add(devices, "Tank", enabled=False)
+    both = link(devices, tank.channels[0], enabled=False)
+    rows = [{"channel": {"channel": tank.channels[0].id}}, {"channel": None}, {"channel": None, "invert": True}]
+    devices.update(both.id, options={"outputs": rows, "counts": "any"})
+    # It's said when it's activated
+    with pytest.raises(ServiceError) as why:
+        devices.update(both.id, enabled=True)
+    assert "AttributeError" not in str(why.value)
 
 
 def test_what_it_cant_be_given(devices, valves):

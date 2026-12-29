@@ -74,16 +74,16 @@ def test_an_output_is_switched_on_for_a_time_or_until_something_else_switches_it
     assert switch({"do": "amount", "amount": 12.5}) == ("12.5 given", [("set", ID, None, 12.5, None)])
 
 
-def test_an_output_is_switched_over():
+def test_an_output_is_toggled():
     context = FakeContext()
-    over = {"do": "over", "lasts": "time", "duration": 90}
+    toggle = {"do": "toggle", "lasts": "time", "duration": 90}
     # Not known: off
-    assert switch(over, context)[0] == "Off"
-    assert switch(over, context) == ("On for 90 s", [("off", ID), ("set", ID, "on", None, 90.0)])
-    assert switch(over, context)[0] == "Off"
+    assert switch(toggle, context)[0] == "Off"
+    assert switch(toggle, context) == ("On for 90 s", [("off", ID), ("set", ID, "on", None, 90.0)])
+    assert switch(toggle, context)[0] == "Off"
     # A dimmer that's at something
     context.outputs.states[ID] = 40.0
-    assert switch(over, context)[0] == "Off"
+    assert switch(toggle, context)[0] == "Off"
 
 
 def test_how_long_an_output_stays_on_is_always_said():
@@ -92,7 +92,7 @@ def test_how_long_an_output_stays_on_is_always_said():
     options = output.MODULE["options"]
     assert missing_required(options, {}) == ["channel", "do"]
     assert missing_required(options, {"channel": FAN, "do": "on"}) == ["lasts"]
-    assert missing_required(options, {"channel": FAN, "do": "over"}) == ["lasts"]
+    assert missing_required(options, {"channel": FAN, "do": "toggle"}) == ["lasts"]
     assert missing_required(options, {"channel": FAN, "do": "duty", "lasts": "time"}) == ["duty", "duration"]
     assert missing_required(options, {"channel": FAN, "do": "on", "lasts": "until"}) == []
     assert missing_required(options, {"channel": FAN, "do": "off"}) == []

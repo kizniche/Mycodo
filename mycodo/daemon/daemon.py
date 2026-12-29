@@ -233,7 +233,13 @@ class Daemon:
         # The methods as they were at the last check for changes that the daemon wasn't told of
         self._methods_stamp = ""
         self.sharing = Sharing(self._running_channel, self._publish_channel, lambda: self.clock.right)
-        self._others = Others(self._switch_linked, self._state_of_channel, self._name_of_channel, lambda: self._stopped)
+        self._others = Others(
+            self._switch_linked,
+            self._state_of_channel,
+            self._name_of_channel,
+            lambda: self._stopped,
+            self.sharing.wants,
+        )
         # Why options that an older version of a module saved couldn't be converted
         self._not_converted: dict[str, str] = {}
         self._stopped = False
