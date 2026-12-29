@@ -20,7 +20,6 @@ from mycodo.module import calc as calculations
 from mycodo.module.program import Run
 from mycodo.sun import HORIZON, Place, SunDay
 from mycodo.sun import sun as sun_at
-from mycodo.zone import system_zone
 
 API_VERSION = 1
 # A value's name in braces, in a text an Action fills in
@@ -389,6 +388,9 @@ class Module:
         """
         if not isinstance(day, date):
             raise ModuleError("sun() takes a day: a date")
+        # Only here: each process of a user's module begins with what this file loads, and few ask for the sun
+        from mycodo.zone import system_zone
+
         try:
             return sun_at(Place(latitude, longitude), day, system_zone(), zenith)
         except OverflowError:

@@ -6,8 +6,9 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from mycodo import zone
 from mycodo.builtin.functions import at_time
-from mycodo.module import ModuleError, base
+from mycodo.module import ModuleError
 from mycodo.module.testing import FakeContext, create
 from mycodo.registry import InvalidOptions
 from mycodo.registry.options import missing_required
@@ -43,7 +44,7 @@ class Played:
                 return played.now.astimezone(tz)
 
         monkeypatch.setattr(at_time, "datetime", Now)
-        for module in (at_time, base):
+        for module in (at_time, zone):
             monkeypatch.setattr(module, "system_zone", lambda: played.zone)
         monkeypatch.setattr(at_time, "monotonic", lambda: played.seconds)
 

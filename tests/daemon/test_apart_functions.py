@@ -24,6 +24,7 @@ from mycodo.isolation.wire import ModuleFault
 from mycodo.measurements import Point
 from mycodo.module import About, Answer, ModuleError
 from mycodo.services import MethodService
+from mycodo.zone import system_zone
 
 from ..helpers import eventually
 from .test_apart import is_there, service  # noqa: F401
@@ -712,6 +713,9 @@ async def test_the_sun_of_any_place_from_a_process_of_its_own(daemon, add, steps
     says = "from datetime import date; day = self.sun(date(2026, 6, 21), 51.48, 0.0{}); said = f'{{{}}}'"
     assert await do(daemon, device, says.format("", "day.rise:%H:%M %Z} {day.up")) == "03:42 UTC False"
     assert await do(daemon, device, says.format(", zenith=108", "day.rise} {day.up")) == "None True"
+    # Its day is a day of the calendar here
+    zone = "from mycodo.zone import system_zone; said = system_zone().key"
+    assert await do(daemon, device, zone) == system_zone().key
     for asked, wrong in (
         ("'tomorrow', 0, 0", "takes a day"),
         ("date(2026, 6, 21), 91, 0", "latitude is between"),
