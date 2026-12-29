@@ -640,6 +640,10 @@ def add_pages(app: FastAPI, site: Site) -> None:
         return StreamingResponse(stream, media_type="text/event-stream", headers=headers)
 
 
+# The readers of the pages' streams, kept until they've closed their connections: nothing else holds on to them
+_READERS: set[asyncio.Task[None]] = set()
+
+
 async def _relay(
     daemon: DaemonClient, request: Request, still_allowed: Callable[[], bool], told: Told
 ) -> AsyncIterator[str]:
@@ -657,6 +661,8 @@ async def _relay(
         await queue.put(None)
 
     reader = asyncio.create_task(read())
+    _READERS.add(reader)
+    reader.add_done_callback(_READERS.discard)
     try:
         # A browser that lost the stream tries again after this long
         yield "retry: 5000\n\n"
@@ -687,9 +693,10 @@ async def _relay(
                 yield f"event: arranged\ndata: {json.dumps({'from': event.get('from', '')})}\n\n"
     finally:
         told.remove(queue)
+        # Not awaited: when the browser leaves, this is stopped more than once, and awaiting the reader would pass
+        # each of those on to it. The second would break off the closing of its connection to the daemon, which
+        # then stays open for good.
         reader.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await reader
 
 
 def _arrangement_pages(app: FastAPI, site: Site, rows: Callable[[list[DeviceInfo]], Any]) -> None:

@@ -60,8 +60,17 @@ class DaemonClient:
         self._client = httpx.AsyncClient(
             transport=httpx.AsyncHTTPTransport(uds=str(socket)), base_url="http://daemon", timeout=timeout
         )
+        # Every open page has a connection of its own for as long as it's open. They have a client of their own,
+        # without a limit, so that however many there are, there's always one to ask the daemon something with.
+        unlimited = httpx.Limits(max_connections=None, max_keepalive_connections=0)
+        self._streams = httpx.AsyncClient(
+            transport=httpx.AsyncHTTPTransport(uds=str(socket), limits=unlimited),
+            base_url="http://daemon",
+            timeout=None,
+        )
 
     async def close(self) -> None:
+        await self._streams.aclose()
         await self._client.aclose()
 
     async def status(self) -> dict[str, Any] | None:
@@ -268,7 +277,7 @@ class DaemonClient:
         Ends when the daemon stops. Raises DaemonDown when it isn't running.
         """
         try:
-            async with self._client.stream("GET", "/events", timeout=None) as response:
+            async with self._streams.stream("GET", "/events") as response:
                 async for line in response.aiter_lines():
                     if line.startswith("data: "):
                         yield json.loads(line[6:])
