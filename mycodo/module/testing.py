@@ -383,6 +383,8 @@ class FakeContext:
         self.program_carried: dict[str, str] = {}
         # What the module recorded with store(), slept for, and passed to its Actions
         self.stored: list[tuple[dict[int, float], datetime | None]] = []
+        # Those of them that the module said are late
+        self.stored_late: list[tuple[dict[int, float], datetime | None]] = []
         self.slept: list[float] = []
         self.actions_run: list[dict[str, Any]] = []
         # Which list each of them was for: "" where a Function has one
@@ -465,11 +467,13 @@ class FakeContext:
             if time >= since and (until is None or time < until)
         ]
 
-    def store(self, values: Mapping[int, float], time: datetime | None = None) -> None:
+    def store(self, values: Mapping[int, float], time: datetime | None = None, late: bool = False) -> None:
         if time is not None and (not isinstance(time, datetime) or time.utcoffset() is None):
             # As the daemon does
             raise ModuleError("The time given to store() needs a time zone: datetime.now(UTC), not datetime.now()")
         self.stored.append((dict(values), time))
+        if late:
+            self.stored_late.append((dict(values), time))
 
     def sleep(self, seconds: float) -> None:
         """Doesn't wait: a test runs at once."""

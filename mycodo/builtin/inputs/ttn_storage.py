@@ -8,8 +8,8 @@ import asyncio
 import importlib
 import json
 import re
-from datetime import UTC, datetime
-from typing import Any
+from datetime import UTC, datetime, timedelta
+from typing import Any, NamedTuple
 from urllib.parse import quote
 
 from mycodo.builtin.inputs._json import at, number, path_of
@@ -128,7 +128,7 @@ MODULE: InputModule = {
             "min": 60,
             "max": 43200,
             "help": "How often it's asked for new messages. No message is lost by asking seldom, as long as it's "
-            "more often than they're kept.",
+            "more often than they're kept. When several came since, Actions are run once, with the newest.",
         },
         {
             "id": "silence",
@@ -147,7 +147,7 @@ MODULE: InputModule = {
             "id": "read_again",
             "label": "Read all again",
             "help": "Records everything that's still kept once more, for a value that was added to the list "
-            "since. What's there already stays as it is.",
+            "since. What's there already stays as it is, and no Action is run for it.",
         },
     ],
 }
@@ -158,7 +158,27 @@ TIMEOUT = 30.0
 PAGE = 200
 # The server says when a message came to the nanosecond
 _TIME = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?Z")
+# Seconds before the last message from which it asks: the server writes messages in batches, so one can turn up
+# after a later one
+OVERLAP = 300
+# The same for the first time after a start, when nothing is known: the device's last value counts again then, and
+# what wasn't written yet when the power went is recorded
+OVERLAP_AT_START = 3600
 _HOST = re.compile(r"[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:\d{1,5})?")
+
+
+class Message(NamedTuple):
+    received: str
+    # Its named values, and how it was heard, by channel
+    payload: dict[str, Any]
+    signal: dict[int, float]
+
+
+class Page(NamedTuple):
+    messages: list[Message]
+    # The first line that isn't a message, and why the server didn't send all of them
+    unreadable: str
+    broke_off: str
 
 
 def client_for(key: str) -> Any:
@@ -193,8 +213,14 @@ class TtnStorage(Input):
         kept = self.state.get("at")
         self.at: dict[str, Any] = dict(kept) if isinstance(kept, dict) and kept.get("of") == of else {"of": of}
         self.asking = asyncio.Lock()
-        # What to say of values that no message had so far
+        # The messages it has recorded since the start, as far back as it asks
+        self.known: set[str] = set()
+        # What to say of values that no message had so far, and what those are that aren't a number
         self.missing = ""
+        self.odd: dict[str, str] = {}
+        self.unreadable = ""
+        # Whether all is to be read once more, and whether that's to begin now
+        self.again = self.soon = False
         self.client = await asyncio.to_thread(client_for, options.key.strip())
 
     async def teardown(self) -> None:
@@ -203,82 +229,133 @@ class TtnStorage(Input):
 
     async def listen(self) -> None:
         while not self.stopping:
+            again, self.again = self.again, False
             try:
-                await self._ask()
+                await self._ask(again)
             except ModuleError as error:
                 # Asked again at the next time: trying sooner is no help with a wrong key, and a network
                 # that was away loses nothing
+                self.again = self.again or again
                 self.problem(str(error))
             await self._until_the_next_time()
 
     async def _until_the_next_time(self) -> None:
         loop = asyncio.get_running_loop()
         until = loop.time() + self.options.every
-        while not self.stopping and (left := until - loop.time()) > 0:
+        while not self.stopping and not self.soon and (left := until - loop.time()) > 0:
             await asyncio.sleep(min(1.0, left))
+        self.soon = False
 
     async def ask_now(self) -> str:
         """The command: what's new."""
         return _messages(await self._ask())
 
     async def read_again(self) -> str:
-        """The command: everything that's kept."""
-        return _messages(await self._ask(again=True))
+        """The command: everything that's kept. By listen(), as it can take longer than a command may."""
+        self.again = self.soon = True
+        return "All messages that are still kept are read once more now"
 
     async def _ask(self, again: bool = False) -> int:
-        """Record what came since the last message, and say how things are. Returns how many messages came."""
+        """Record what came since the last message, and say how things are. Returns how many new messages came.
+
+        Only the newest one is a new value for Actions and Functions. Those before it are late, and so is what's
+        read once more.
+        """
         async with self.asking:
-            after = None if again else self.at.get("received_at")
-            count, names = 0, set[str]()
-            while True:
-                page = await self._page(after)
-                new = [one for one in page if after is None or _order(one[0]) > _order(after)]
-                if not new:
-                    break
-                for received, payload, signal in new:
-                    names.update(payload)
-                    self._record(received, payload, signal)
-                count += len(new)
-                after = new[-1][0]
-                if _order(after) > _order(self.at.get("received_at") or after) or "received_at" not in self.at:
-                    self.at["received_at"] = after
-                # After its values: what's asked for again after a crash is only recorded twice at the same time
-                self.state["at"] = dict(self.at)
-                if len(page) < PAGE or self.stopping:
-                    break
-            self.problem(self._wrong(count, names))
+            last = self.at.get("received_at")
+            after = None
+            if last is not None and not again:
+                after = _before(last, OVERLAP if self.known else OVERLAP_AT_START)
+            begins, count, names = after, 0, set[str]()
+            # The newest new message, until it's known whether there's one after it
+            newest: Message | None = None
+            try:
+                while not self.stopping:
+                    page = await self._page(after)
+                    if page.unreadable and not page.messages and after == begins:
+                        raise ModuleError(f"{self.host} answered something that isn't a message: {page.unreadable}")
+                    if page.unreadable and page.unreadable != self.unreadable:
+                        self.unreadable = page.unreadable
+                        self.log.warning("Something that isn't a message was left out: %s", page.unreadable)
+                    wanted = [
+                        one
+                        for one in page.messages
+                        if (after is None or _order(one.received) > _order(after))
+                        and (again or one.received not in self.known)
+                    ]
+                    for one in wanted:
+                        names.update(one.payload)
+                        self.known.add(one.received)
+                        if last is not None and _order(one.received) <= _order(last):
+                            self._record(one, late=True)
+                            continue
+                        count += 1
+                        if newest is not None:
+                            self._record(newest, late=True)
+                        newest = one
+                    if wanted:
+                        after = wanted[-1].received
+                        if _order(after) > _order(self.at.get("received_at") or ""):
+                            self.at["received_at"] = after
+                        self._keep()
+                    if page.broke_off:
+                        raise ModuleError(f"{self.host} broke off: {page.broke_off}")
+                    if not wanted:
+                        break
+            finally:
+                if newest is not None:
+                    self._record(newest)
+                    self._keep()
+            self.problem(self._wrong(names, bool(self.at.get("received_at")) and after != begins))
             return count
 
-    def _record(self, received: str, payload: dict[str, Any], signal: dict[int, float]) -> None:
-        values = dict(signal)
+    def _keep(self) -> None:
+        """Save where it is. Values wait a few seconds until they're written, or longer without InfluxDB: what a
+        power cut takes of them is asked for again, as the first question after a start is from before the last
+        message."""
+        self.state["at"] = dict(self.at)
+        since = _order(_before(self.at["received_at"], OVERLAP))
+        self.known = {one for one in self.known if _order(one) >= since}
+
+    def _record(self, message: Message, late: bool = False) -> None:
+        values, payload = dict(message.signal), message.payload
         for path, channel in self.readers:
             try:
                 # A name can have a dot in it
                 found = payload[path] if path in payload else at(payload, path_of(path))
-                if found is None:
-                    continue
-                values[channel] = number(found)
-            except ValueError as error:
+            except ValueError:
                 # A device can send messages of more than one kind, with other values in each
-                self.log.debug("Message of %s, %s: %s", received, path, error)
+                continue
+            try:
+                values[channel] = number(found)
+            except ValueError:
+                self.odd[path] = "it's empty" if found is None else f"it's {str(found)[:60]!r}"
                 continue
             if path not in self.at.setdefault("found", []):
                 self.at["found"] = [*self.at["found"], path]
         if values:
-            self.store(values, _time(received))
+            self.store(values, _time(message.received), late=late)
 
-    def _wrong(self, count: int, names: set[str]) -> str:
-        """What the user has to know, after the server answered as it should."""
+    def _wrong(self, names: set[str], read: bool) -> str:
+        """What the user has to know, after the server answered as it should.
+
+        :param names: the names in the messages that were read
+        :param read: whether there were any
+        """
         last = self.at.get("received_at")
         if last is None:
-            return f"{self.host} has no message of {self.device} yet"
+            return f"{self.host} has no message of {self.device} yet. If it has sent some, check the End device ID"
         missing = [path for path, _ in self.readers if path not in self.at.get("found", [])]
-        if missing and count:
-            self.missing = (
-                f"No value called {', '.join(missing)} in its messages. There are: {', '.join(sorted(names))}"
-                if names
-                else "Its messages have no named values: the device needs a payload formatter in the console"
-            )
+        if missing and read:
+            said = [f"{path} isn't a number: {self.odd[path]}" for path in missing if path in self.odd]
+            unknown = [path for path in missing if path not in self.odd]
+            if unknown and names:
+                said.append(
+                    f"No value called {', '.join(unknown)} in its messages. There are: {', '.join(sorted(names))}"
+                )
+            elif unknown:
+                said.append("Its messages have no named values: the device needs a payload formatter in the console")
+            self.missing = ". ".join(said)
         if missing and self.missing:
             return self.missing
         # The server has just been asked, so what it doesn't have the device hasn't sent
@@ -287,8 +364,8 @@ class TtnStorage(Input):
             return f"No message from {self.device} for {_long(quiet)}"
         return ""
 
-    async def _page(self, after: str | None) -> list[tuple[str, dict[str, Any], dict[int, float]]]:
-        """The oldest messages that came after this time, each with its time, its named values and its signal."""
+    async def _page(self, after: str | None) -> Page:
+        """The oldest messages that came after this time."""
         import httpx
 
         asked = {
@@ -307,30 +384,33 @@ class TtnStorage(Input):
             raise ModuleError(f"{self.host} can't be reached: {str(error) or type(error).__name__}") from None
         if answer.status_code != 200:
             raise ModuleError(self._refused(answer.status_code, answer.text))
-        messages = []
-        for line in answer.text.splitlines():
+        messages, unreadable, broke_off = [], "", ""
+        # Not splitlines(): JSON may have other characters in it that count as the end of a line there
+        for line in answer.text.split("\n"):
             if not line.strip():
                 continue
             try:
                 said = json.loads(line)
             except ValueError:
-                raise ModuleError(f"{self.host} answered something that isn't a message: {line[:80]!r}") from None
+                said = None
             if isinstance(said, dict) and "error" in said:
-                raise ModuleError(f"{self.host} broke off: {_message(said['error'])}")
+                broke_off = _message(said["error"]) or "it didn't say why"
+                continue
             result = said.get("result") if isinstance(said, dict) else None
             if not isinstance(result, dict) or not _TIME.fullmatch(str(result.get("received_at"))):
-                raise ModuleError(f"{self.host} answered something that isn't a message: {line[:80]!r}")
+                unreadable = unreadable or repr(line[:80])
+                continue
             uplink = result.get("uplink_message")
             uplink = uplink if isinstance(uplink, dict) else {}
             payload = uplink.get("decoded_payload")
             messages.append(
-                (
+                Message(
                     str(result["received_at"]),
                     payload if isinstance(payload, dict) else {},
                     _signal(uplink.get("rx_metadata")) if self.signal else {},
                 )
             )
-        return sorted(messages, key=lambda one: _order(one[0]))
+        return Page(sorted(messages, key=lambda one: _order(one.received)), unreadable, broke_off)
 
     def _refused(self, status: int, body: str) -> str:
         try:
@@ -371,6 +451,10 @@ def _order(time: str) -> tuple[str, str]:
     """A time as the server writes it, so that two can be compared to the nanosecond."""
     found = _TIME.fullmatch(time)
     return (found[1], (found[2] or "").ljust(9, "0")) if found else ("", "")
+
+
+def _before(time: str, seconds: float) -> str:
+    return (_time(time) - timedelta(seconds=seconds)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _time(time: str) -> datetime:

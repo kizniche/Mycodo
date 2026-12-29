@@ -243,7 +243,7 @@ class Context(Protocol):
 
     def waiting(self, why: str) -> None: ...
 
-    def store(self, values: Mapping[int, float], time: datetime | None = None) -> None: ...
+    def store(self, values: Mapping[int, float], time: datetime | None = None, late: bool = False) -> None: ...
 
     def sleep(self, seconds: float) -> None: ...
 
@@ -394,12 +394,16 @@ class Module:
         """Past values of a measurement as (time, value), averaged over windows of ``every`` when given."""
         return self._context.history(measurement, since, until, every)
 
-    def store(self, values: Mapping[int, float], time: datetime | None = None) -> None:
+    def store(self, values: Mapping[int, float], time: datetime | None = None, late: bool = False) -> None:
         """Record values by channel, in the units the declaration states, now or at ``time``.
 
         A time needs its time zone: ``datetime.now(UTC)``, not ``datetime.now()``.
+
+        :param late: for values that aren't the newest there are, such as those a logger kept while Mycodo was off,
+            and for ones that are recorded once more: they're only recorded. No Action and no Function is run
+            because of them. Of several that come at once, all are late but the last.
         """
-        self._context.store(values, time)
+        self._context.store(values, time, late)
 
     def problem(self, message: str = "") -> None:
         """Say what's wrong while the device keeps running (no message for a while, a sensor that

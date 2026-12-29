@@ -88,6 +88,8 @@ class _ToCheck(Exception):
 T = TypeVar("T")
 # How often options are checked anew when others save the same device meanwhile
 CHECKS_MOST = 3
+# The first channel number of a measurement the user lists. The module's own are below it
+LISTED_FROM = 100
 
 
 class Incomplete(ServiceError):
@@ -1558,7 +1560,7 @@ class DeviceService:
         self._goes_on(session, device, module, before, stored)
         self._measures_a_method(session, device, module, stored)
         device.options = stored
-        self._listed_measurements(session, device, module, stored)
+        self._listed_measurements(session, device, module, before, stored)
         for reference in found:
             if reference.target == "measurement" and session.get(Measurement, reference.id) is None:
                 # One of its own that was just taken off its list
@@ -1656,7 +1658,12 @@ class DeviceService:
                 measurement.kind, measurement.source_unit, measurement.display_unit = kind, unit, shown
 
     def _listed_measurements(
-        self, session: Session, device: Device, module: LoadedModule, stored: Mapping[str, Any]
+        self,
+        session: Session,
+        device: Device,
+        module: LoadedModule,
+        before: Mapping[str, Any],
+        stored: Mapping[str, Any],
     ) -> None:
         """A module whose measurements the user lists: a measurement for each item of the list, with the
         item's ID and kind, unit and name. One whose item is gone goes with it, and its channel (its
@@ -1684,11 +1691,15 @@ class DeviceService:
             raise InvalidOptions(errors)
         wanted = {str(item[option_tools.ITEM_ID]): (index, item) for index, item in enumerate(items)}
         always = {declared["channel"] for declared in module.declaration["measurements"]}
+        # What was on the list until now
+        earlier = {
+            str(item.get(option_tools.ITEM_ID)) for item in before.get(listed) or [] if isinstance(item, Mapping)
+        }
         gone = [
             measurement
             for measurement in device.measurements
             if measurement.id not in wanted
-            and (measurement.channel is None or measurement.channel.number not in always)
+            and (measurement.id in earlier or measurement.channel is None or measurement.channel.number not in always)
         ]
         # Its own options are written anew after this, and its Actions stay as they are: they count here
         uses = self._uses(session, device, [measurement.id for measurement in gone]) if gone else []
@@ -1705,14 +1716,15 @@ class DeviceService:
         session.refresh(device)
         existing = {measurement.id: measurement for measurement in device.measurements}
         defaults = option_tools.to_stored(option_tools.validate(module.channel_options_model, {}))
-        taken = {channel.number for channel in device.channels} | always
+        # From LISTED_FROM on: an update of the module can bring it more of its own
+        taken = {channel.number for channel in device.channels} | always | {LISTED_FROM - 1}
         for measurement_id, (index, item) in wanted.items():
             # After those the module declares itself
             index += len(always)
             kind, unit, name = str(item["kind"]), str(item["unit"]), str(item.get("name") or "")
             found = existing.get(measurement_id)
             if found is None:
-                number = max(taken, default=-1) + 1
+                number = max(taken) + 1
                 taken.add(number)
                 channel = Channel(number=number, options=dict(defaults))
                 device.channels.append(channel)

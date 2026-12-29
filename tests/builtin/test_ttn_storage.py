@@ -95,19 +95,116 @@ async def test_each_message_is_recorded_at_its_time_and_asked_for_once(storage):
     assert dict(first.url.params) == {
         "order": "received_at", "limit": "200", "field_mask": "up.uplink_message.decoded_payload"
     }  # fmt: skip
-    # Started again, it asks for what came since: also when the server gives the last one once more
-    storage.with_the_last = True
-    again, context = node("TempC_SHT", "Hum_SHT", state=context.state)
-    await again.setup()
-    assert await again.ask_now() == "No new message" and context.stored == []
-    assert storage.asked[-1].url.params["after"] == "2026-12-28T10:20:00Z"
+    # Asked again, a bit from before the last one: what's known isn't recorded once more
+    context.stored.clear()
+    assert await module.ask_now() == "No new message" and context.stored == []
+    assert storage.asked[-1].url.params["after"] == "2026-12-28T10:15:00Z"
     storage.messages.append(("2026-12-28T10:20:00.000000001Z", {"TempC_SHT": 23}))
-    assert await again.ask_now() == "1 message" and context.stored[0][0] == {2: 23.0}
-    # What's still kept, once more: and the place it's at stays
-    assert await again.read_again() == "3 messages" and len(context.stored) == 4
-    assert context.state["at"]["received_at"] == "2026-12-28T10:20:00.000000001Z"
+    assert await module.ask_now() == "1 message" and [one[0] for one in context.stored] == [{2: 23.0}]
+    # One the server wrote after a later one is recorded, and isn't new
+    storage.messages.insert(2, ("2026-12-28T10:19:00Z", {"TempC_SHT": 21}))
+    assert await module.ask_now() == "No new message"
+    assert context.stored_late[-1][0] == {2: 21.0} and len(context.stored) == 2
     await module.teardown()
-    await again.teardown()
+
+
+async def test_the_last_value_is_known_again_after_a_start(storage):
+    times = ["2026-12-28T08:00:00Z", "2026-12-28T09:30:00Z", "2026-12-28T10:20:00Z"]
+    storage.messages = [(time, {"t": place}) for place, time in enumerate(times)]
+    module, context = node("t")
+    await module.setup()
+    assert await module.ask_now() == "3 messages"
+    again, context = node("t", "u", state=context.state)
+    await again.setup()
+    assert await again.ask_now() == "No new message"
+    assert storage.asked[-2].url.params["after"] == "2026-12-28T09:20:00Z"
+    assert [values[2] for values, _ in context.stored] == [1.0, 2.0] and context.stored_late == context.stored
+    # What's wrong with its messages is known again as well
+    assert context.problems[-1] == "No value called u in its messages. There are: t"
+
+
+async def test_of_several_messages_only_the_newest_is_a_new_value(storage, monkeypatch):
+    monkeypatch.setattr(ttn_storage, "PAGE", 2)
+    storage.messages = [(f"2026-12-28T1{place}:00:00Z", {"t": place}) for place in range(5)]
+    module, context = node("t")
+    await module.setup()
+    await module.ask_now()
+    assert [values[2] for values, _ in context.stored] == [0, 1, 2, 3, 4]
+    assert [values[2] for values, _ in context.stored_late] == [0, 1, 2, 3]
+    # A network that goes away in the middle: the newest there was is the new one
+    storage.messages += [(f"2026-12-28T1{place}:00:00Z", {"t": place}) for place in range(5, 9)]
+    context.stored.clear(), context.stored_late.clear()
+    page, asked = module._page, []
+
+    async def breaks(after):
+        asked.append(after)
+        if len(asked) == 2:
+            raise ModuleError("away")
+        return await page(after)
+
+    monkeypatch.setattr(module, "_page", breaks)
+    with pytest.raises(ModuleError, match="away"):
+        await module.ask_now()
+    assert [values[2] for values, _ in context.stored] == [5] and context.stored_late == []
+    await module.ask_now()
+    assert [values[2] for values, _ in context.stored] == [5, 6, 7, 8]
+    assert [values[2] for values, _ in context.stored_late] == [6, 7]
+
+
+async def test_all_is_read_once_more_by_the_loop(storage):
+    storage.messages = [(f"2026-12-28T1{place}:00:00Z", {"t": place}) for place in range(3)]
+    module, context = node("t")
+    await module.setup()
+    task = asyncio.create_task(module.listen())
+    async with asyncio.timeout(10):
+        while len(context.stored) < 3:
+            await asyncio.sleep(0.01)
+        storage.answer = httpx.ConnectError("away")
+        assert "once more" in await module.read_again()
+        while not context.problems[-1]:
+            await asyncio.sleep(0.01)
+        # Not forgotten: at the next time
+        storage.answer = None
+        storage.messages.append(("2026-12-28T13:00:00Z", {"t": 3}))
+        module.soon = True
+        while len(context.stored) < 7:
+            await asyncio.sleep(0.01)
+        context.stopping = True
+        await task
+    assert [values[2] for values, _ in context.stored[3:]] == [0, 1, 2, 3]
+    assert [values[2] for values, _ in context.stored_late[2:]] == [0, 1, 2]
+    assert context.state["at"]["received_at"] == "2026-12-28T13:00:00Z"
+
+
+async def test_a_message_that_cant_be_read_holds_up_no_other(storage, caplog):
+    def line(time, payload):
+        return json.dumps({"result": {"received_at": time, "uplink_message": {"decoded_payload": payload}}})
+
+    # A formatter that makes text of bytes: the character is the end of a line elsewhere, but not in JSON
+    text = line("2026-12-28T10:00:00Z", {"t": 1, "x": "a"}).replace('"a"', '"a\u0085b"')
+    lines = [text, '{"result": {"received_at": "yesterday"}}', "<", line("2026-12-28T11:00:00Z", {"t": 2})]
+    storage.answer = httpx.Response(200, content="\n".join(lines).encode())
+    module, context = node("t")
+    await module.setup()
+    assert await module.ask_now() == "2 messages"
+    assert [values[2] for values, _ in context.stored] == [1.0, 2.0] and context.problems[-1] == ""
+    # What came before the server broke off is recorded
+    lines = [line("2026-12-28T12:00:00Z", {"t": 3}), '{"error": {"message": "stream reset"}}']
+    storage.answer = httpx.Response(200, content="\n".join(lines).encode())
+    with pytest.raises(ModuleError, match="broke off: stream reset"):
+        await module.ask_now()
+    assert context.stored[-1][0] == {2: 3.0} and context.state["at"]["received_at"] == "2026-12-28T12:00:00Z"
+
+
+async def test_a_value_that_isnt_a_number_is_said_to_be_there(storage):
+    storage.messages = [("2026-12-28T10:00:00Z", {"Work_mode": "Temperature Sensor", "BatV": None, "t": 1})]
+    module, context = node("Work_mode", "BatV", "t", "T")
+    await module.setup()
+    await module.ask_now()
+    assert context.problems[-1] == (
+        "Work_mode isn't a number: it's 'Temperature Sensor'. BatV isn't a number: it's empty. "
+        "No value called T in its messages. There are: BatV, Work_mode, t"
+    )
 
 
 async def test_more_messages_than_one_answer_has(storage, monkeypatch):
@@ -130,7 +227,8 @@ async def test_another_device_begins_from_the_beginning(storage):
     other, context = node("t", state=context.state, device="node-2")
     await other.setup()
     await other.ask_now()
-    assert "after" not in storage.asked[-1].url.params and len(context.stored) == 1
+    first = next(one for one in storage.asked if "/node-2/" in one.url.path)
+    assert "after" not in first.url.params and len(context.stored) == 1
 
 
 async def test_a_value_inside_another_and_one_with_a_dot_in_its_name(storage):
@@ -152,11 +250,11 @@ async def test_the_signal_at_the_gateway_that_heard_it_best(storage):
     assert asked == "up.uplink_message.decoded_payload,up.uplink_message.rx_metadata"
     # A ratio of 0 is left out by the server
     storage.heard = [{"rssi": -110}, {"rssi": -90, "snr": -7}]
-    await module.read_again()
+    await module._ask(again=True)
     assert context.stored[1][0] == {0: -110.0, 1: 0.0, 2: 1.0}
     # Nobody says how it was heard
     for storage.heard in ([], "none", [{"rssi": "strong"}]):
-        await module.read_again()
+        await module._ask(again=True)
         assert context.stored[-1][0] == {2: 1.0}
 
 
@@ -181,7 +279,10 @@ async def test_messages_without_named_values_and_none_at_all(storage):
     module, context = node("t")
     await module.setup()
     await module.ask_now()
-    assert context.problems[-1] == "nam1.cloud.thethings.network has no message of node-1 yet"
+    assert (
+        context.problems[-1]
+        == "nam1.cloud.thethings.network has no message of node-1 yet. If it has sent some, check the End device ID"
+    )
     storage.messages = [("2026-12-28T10:00:00Z", None)]
     await module.ask_now()
     assert "payload formatter" in context.problems[-1] and context.stored == []

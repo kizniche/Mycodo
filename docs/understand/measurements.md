@@ -23,6 +23,8 @@ A switch or a door contact is different. It's stored when it changes, and "close
 
 Not every value reaches Mycodo at the moment it's measured. A LoRaWAN sensor sends its readings by radio to The Things Network, which keeps them until they're collected, and a Tasmota plug puts the time of a reading into its message. Mycodo stores such a value at the time that came with it, not the time it was collected. If your internet connection drops for an evening, **The Things Network: values of a device** asks for everything since the last message it has, and the graph is filled in as if nothing had happened, provided that the network still has the messages: the free one keeps them for a day.
 
+Values that turn up late are only recorded. The Input's Actions, and Functions that run when a measurement changes, get the newest one and none of those before it, so a pump isn't switched because of what the soil was like last night.
+
 Bear this in mind before you control something with such a sensor. A node that reports every 20 minutes gives a heater nothing to react to in between, and nothing at all while the connection is down. **A measurement counts for** has to be longer than the time between two messages plus the time between two requests, and what's right for your setup when it runs out is worth deciding deliberately.
 
 ## What isn't stored

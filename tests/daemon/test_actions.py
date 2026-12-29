@@ -5,7 +5,7 @@
 import asyncio
 import logging
 import threading
-from datetime import datetime
+from datetime import UTC, datetime
 
 import httpx
 import pytest
@@ -18,7 +18,7 @@ from mycodo.module import ModuleError
 from mycodo.registry import InvalidOptions
 
 from ..helpers import eventually
-from .test_functions import STEERED, function, make, on, ran, steered  # noqa: F401
+from .test_functions import CHANGED, STEERED, function, make, on, ran, steered  # noqa: F401
 from .test_outputs import add, daemon, running, sets, state_of, valves  # noqa: F401
 from .test_sharing import at, wanted
 
@@ -944,6 +944,54 @@ async def test_an_inputs_actions_run_with_what_it_measured(daemon, devices, valv
     devices.update(probe.id, enabled=False)
     await daemon.reload(probe.id)
     assert daemon.status_of(tells.id) is None and probe.id not in daemon._lists
+
+
+LOGGER = """
+from datetime import UTC, datetime, timedelta
+
+from mycodo.module import Input
+
+MODULE = {
+    "kind": "input",
+    "id": "logger",
+    "name": "Logger",
+    "listens": True,
+    "measurements": [{"channel": 0, "kind": "temperature", "unit": "celsius"}],
+}
+
+
+class Logger(Input):
+    def listen(self):
+        begin = datetime(2026, 12, 1, tzinfo=UTC)
+        for hour in range(5):
+            self.store({0: float(hour)}, begin + timedelta(hours=hour), late=hour < 4)
+        while not self.stopping:
+            self.sleep(0.02)
+"""
+
+
+async def test_values_that_came_late_are_recorded_and_run_nothing(
+    daemon, devices, act, make, registry, write_module, store
+):
+    registry.add_file(write_module(LOGGER, "logger.py"), "builtin")
+    assert registry.problems == {}
+    steered = make("reacts", '"on_change": True,', CHANGED)
+    logger = devices.add("input", "logger", name="Logger")
+    logger = devices.update(logger.id, enabled=True)
+    action(devices, logger, "Tell")
+    level = logger.measurements[0].id
+    function(devices, module="reacts", period=None, level={"measurement": level})
+    await daemon.start()
+    await eventually(lambda: act.ran and steered.changes)
+    await asyncio.sleep(0.1)
+    assert [(name, values["value"], values["time"]) for name, values in act.ran] == [
+        ("Tell", 4.0, datetime(2026, 12, 1, 4, tzinfo=UTC))
+    ]
+    assert [change.value for change in steered.changes] == [4.0]
+    # All of them are recorded
+    await daemon.writer.flush()
+    assert list(store._series[level].values()) == [0.0, 1.0, 2.0, 3.0, 4.0]
+    assert daemon.writer.latest(level).value == 4.0
 
 
 async def test_actions_are_run_through_the_daemons_api(daemon, devices, valves, acts, act, told):
