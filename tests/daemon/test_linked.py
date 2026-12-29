@@ -615,11 +615,142 @@ async def test_one_that_carries_on_isnt_switched_for_starting(daemon, devices, l
     await eventually(lambda: states(daemon, here, there) == ["on"] * 4)
     # Switched off by itself, and then its Output is set up otherwise
     await daemon.switch(here.channels[0].id, "off", by=KYLE)
-    devices.update(here.id, name="Here too")
+    devices.update(here.id, options={"address": "2"})
     await daemon.reload(here.id)
     await running(daemon, here)
     await asyncio.sleep(0.1)
     assert states(daemon, here, there) == ["off", "on", "on", "on"]
+
+
+async def test_one_that_starts_later_is_bound_by_what_the_whole_is(daemon, devices, valves):
+    here, there = add(devices, "Here"), add(devices, "There")
+    both = link(devices, here.channels[0], there.channels[0])
+    channel, other = both.channels[0].id, here.channels[1].id
+    devices.update_channel(channel, settings={"interlocks": [{"channel": other, "wait": 0}]})
+    await daemon.start()
+    await at(daemon, both, "off")
+    await at(daemon, there, "off")
+    await daemon.switch(other, "on", by=KYLE)
+    devices.update(there.id, enabled=False)
+    await daemon.reload(there.id)
+    daemon.sharing.control(channel, "t", "Timer")
+    daemon.sharing.ask(channel, "t", "Timer", True)
+    await asyncio.sleep(0.1)
+    devices.update(there.id, enabled=True)
+    await daemon.reload(there.id)
+    await running(daemon, there)
+    await asyncio.sleep(0.2)
+    # What the whole is never on together with is on
+    assert (state_of(daemon, there).state, state_of(daemon, both).state) == ("off", "off")
+    await daemon.switch(other, "off", by=KYLE)
+    await at(daemon, both, "on", "Timer")
+    assert state_of(daemon, here).state == state_of(daemon, there).state == "on"
+
+
+@pytest.mark.parametrize(("counts", "on"), [("any", True), ("all", False)])
+async def test_what_was_there_already_when_it_was_asked(daemon, tank_and_both, counts, on):
+    tank, both, channel = await tank_and_both(counts)
+    as_asked, other = ("on", "off") if on else ("off", "on")
+    await daemon.switch(channel, as_asked, by=KYLE)
+    # There's nothing to switch for this
+    daemon.sharing.ask(channel, "f", "Sunset", on, action=True)
+    await asyncio.sleep(0.1)
+    await daemon.switch(tank.channels[0].id, other, by=KYLE)
+    await asyncio.sleep(0.2)
+    assert states(daemon, tank) == [other, as_asked]
+
+
+async def test_its_time_goes_on_while_one_is_started_again(daemon, devices, valves):
+    here, there = add(devices, "Here"), add(devices, "There")
+    both = link(devices, here.channels[0], there.channels[0])
+    await daemon.start()
+    await at(daemon, both, "off")
+    await daemon.switch(both.channels[0].id, "on", duration=1.0, by=KYLE)
+    await daemon.switch(there.channels[0].id, "off", by=KYLE)
+    before = state_of(daemon, both).until
+    devices.update(here.id, options={"address": "2"})
+    await daemon.reload(here.id)
+    await running(daemon, here)
+    await asyncio.sleep(0.1)
+    now = state_of(daemon, both)
+    assert (now.state, now.until, now.by) == ("on", before, KYLE)
+    assert await recorded(daemon, both) == [0.0, 1.0]
+    await at(daemon, both, "off")
+    assert state_of(daemon, here).state == "off"
+
+
+async def test_the_rest_is_switched_once_it_can_be(daemon, devices, tank_and_both):
+    tank, both, channel = await tank_and_both(tank_settings={0: {"min_off": 1.2}})
+    await daemon.switch(channel, "on", by=KYLE)
+    await daemon.switch(channel, "off", by=KYLE)
+    # One goes on, and that's enough for the whole to be on. The other has to be off a moment longer
+    daemon.sharing.control(channel, "t", "Timer")
+    daemon.sharing.ask(channel, "t", "Timer", True)
+    await eventually(lambda: states(daemon, tank) == ["off", "on"])
+    await eventually(lambda: "shortest time off" in state_of(daemon, both).problem)
+    await eventually(lambda: states(daemon, tank) == ["on", "on"])
+    await eventually(lambda: not state_of(daemon, both).problem)
+
+
+async def test_the_rest_isnt_switched_when_nothing_asks_any_more(daemon, tank_and_both, monkeypatch):
+    monkeypatch.setattr(outputs, "OFF_AGAIN_MOST", 0.2)
+    tank, both, channel = await tank_and_both()
+    await daemon.hold(tank.channels[0].id, "off", by=KYLE)
+    # By hand: it's said, and that's all
+    assert "is held off" in (await daemon.switch(channel, "on", by=KYLE)).problem
+    await daemon.hold(tank.channels[0].id, None)
+    await asyncio.sleep(0.5)
+    assert states(daemon, tank) == ["off", "on"]
+
+
+async def test_the_end_of_a_time_leaves_what_was_switched_since(daemon, tank_and_both, monkeypatch):
+    monkeypatch.setattr(outputs, "OFF_AGAIN_MOST", 0.2)
+    tank, both, channel = await tank_and_both()
+    await daemon.switch(channel, "on", duration=0.2, by=KYLE)
+    await daemon.hold(tank.channels[0].id, "on", by=KYLE)
+    await eventually(lambda: states(daemon, tank) == ["on", "off"])
+    await daemon.switch(tank.channels[1].id, "on", by=KYLE)
+    await daemon.hold(tank.channels[0].id, None)
+    # The one that was held goes off, since its time is over. Not the one that a user switched on since
+    await eventually(lambda: states(daemon, tank) == ["off", "on"])
+    await asyncio.sleep(0.6)
+    assert states(daemon, tank) == ["off", "on"]
+    assert wanted(daemon, both)["state"] == "on"
+
+
+async def test_held_off_also_for_those_that_start_as_on(daemon, devices, valves, database, registry, store):
+    tank = add(devices, "Tank", settings={0: {"default": "on"}, 1: {"default": "on"}})
+    both = link(devices, *tank.channels[:2])
+    await daemon.start()
+    await at(daemon, both, "on")
+    await daemon.hold(both.channels[0].id, "off", by=KYLE)
+    await eventually(lambda: states(daemon, tank) == ["off", "off"])
+    await daemon.stop()
+    after = Daemon(database, registry, store, write_interval=0.02)
+    await after.start()
+    try:
+        await running(after, tank)
+        await at(after, both, "off")
+        await eventually(lambda: states(after, tank) == ["off", "off"])
+        await asyncio.sleep(0.1)
+        assert states(after, tank) == ["off", "off"] and state_of(after, both).hold == "off"
+    finally:
+        await after.stop()
+
+
+async def test_an_outer_one_puts_an_inner_one_right(daemon, devices, valves):
+    tank = add(devices, "Tank")
+    inner = link(devices, *tank.channels[:2], name="Inner")
+    outer = link(devices, inner.channels[0], name="Outer")
+    channel = outer.channels[0].id
+    await daemon.start()
+    await at(daemon, outer, "off")
+    daemon.sharing.ask(channel, "f", "Sunset", True, action=True)
+    await eventually(lambda: states(daemon, tank) == ["on", "on"])
+    await daemon.switch(tank.channels[0].id, "off", by=KYLE)
+    await eventually(lambda: state_of(daemon, outer).partly)
+    daemon.sharing.ask(channel, "f", "Sunset", True, action=True)
+    await eventually(lambda: states(daemon, tank) == ["on", "on"])
 
 
 def test_it_isnt_kept_from_being_on_with_its_own(devices, valves):
@@ -640,6 +771,40 @@ def test_it_isnt_kept_from_being_on_with_its_own(devices, valves):
     more = [{"channel": {"channel": one}, "invert": False} for one in (inlet, dimmer)]
     with pytest.raises(InvalidOptions, match="All lights switches Tank: Dimmer on"):
         devices.update(both.id, options={"outputs": more, "counts": "any"})
+    # And by way of the one that switches it
+    apart(outer.channels[0].id, inlet_of(devices))
+    more = [{"channel": {"channel": one}, "invert": False} for one in (inlet, inlet_of(devices))]
+    with pytest.raises(InvalidOptions, match="House switches Other: Inlet on"):
+        devices.update(both.id, options={"outputs": more, "counts": "any"})
+
+
+def test_two_of_a_list_that_are_never_on_together(devices, valves):
+    tank = add(devices, "Tank", enabled=False)
+    inlet, drain, dimmer = (one.id for one in tank.channels)
+
+    def listed(**inverted):
+        channels = {"inlet": inlet, "drain": drain}
+        return [{"channel": {"channel": channels[one]}, "invert": invert} for one, invert in inverted.items()]
+
+    devices.update_channel(inlet, settings={"interlocks": [{"channel": drain, "wait": 0}]})
+    # One goes on as the other goes off
+    both = link(devices, *tank.channels[:2], invert=[1])
+    # Also for one that's new
+    with pytest.raises(InvalidOptions, match="Another switches both Tank: .* on, and they're never"):
+        link(devices, *tank.channels[:2], name="Another")
+    for invert in (False, True):
+        # Both inverted ones go on when it goes off
+        with pytest.raises(InvalidOptions, match="All lights switches both Tank: .* on, and they're never"):
+            devices.update(both.id, options={"outputs": listed(inlet=invert, drain=invert), "counts": "any"})
+    link(devices, tank.channels[0], tank.channels[2], name="House")
+    with pytest.raises(ServiceError, match="House switches both Tank: .* on, and they're never"):
+        devices.update_channel(inlet, settings={"interlocks": [{"channel": dimmer, "wait": 0}]})
+
+
+def inlet_of(devices):
+    """The first channel of an Output that's added the first time it's asked for."""
+    found = next((one for one in devices.all("output") if one.name == "Other"), None)
+    return (found or add(devices, "Other", enabled=False)).channels[0].id
 
 
 def test_a_row_without_an_output(devices, valves):

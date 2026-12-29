@@ -96,7 +96,14 @@ class Refused(ModuleError):
 
 
 class NotSwitched(Refused):
-    """An Output that switches others isn't what was asked, since some of them couldn't be switched."""
+    """An Output that switches others isn't what was asked, since some of them couldn't be switched.
+
+    ``rest_done``: those that couldn't be switched before are now, and others aren't what was asked any more.
+    """
+
+    def __init__(self, message: str, wait: float | None = None, rest_done: bool = False) -> None:
+        super().__init__(message, wait=wait)
+        self.rest_done = rest_done
 
 
 class NotRunning(ModuleError):
@@ -1058,6 +1065,11 @@ class OutputRunner(Runner):
         if failed is not None:
             raise failed
         return channel
+
+    @property
+    def is_starting(self) -> bool:
+        """Its channels aren't set yet, and nothing went wrong with that."""
+        return not (self._started or self._stopped or self._closing) and self.status.state != ERROR
 
     def same_hardware(self, device: DeviceInfo) -> bool:
         """Whether a device's settings changed in nothing its module was set up with: then names and

@@ -45,7 +45,7 @@ from mycodo.registry import InvalidOptions, LoadedModule, Registry, UnknownModul
 from mycodo.registry import options as option_tools
 from mycodo.registry.check import PERIOD_MAX
 from mycodo.registry.commands import commands as declared_commands
-from mycodo.services.linked import links, switches_others
+from mycodo.services.linked import Link, links, switches_others
 from mycodo.units import UnitError, Units
 from mycodo.zone import system_zone
 
@@ -1039,6 +1039,9 @@ class DeviceService:
             for by, of in ((channel, other), (other, channel)):
                 if of.id in self._goes_on_with(session, by.id):
                     raise ServiceError(NOT_TOGETHER.format(by=by.device.name, of=_channel_label(of)))
+            if (name := self._both_on_by(session, (channel.id, other.id))) is not None:
+                both = _channel_label(channel), _channel_label(other)
+                raise ServiceError(BOTH_ON.format(by=name, one=both[0], other=both[1]))
             wait = _seconds(one.get("wait") or 0.0, "The wait after the other went off")
             wanted[(min(channel.id, other.id), max(channel.id, other.id))] = wait
         for row in session.scalars(_interlocks_of([channel.id])).all():
@@ -1945,34 +1948,63 @@ class DeviceService:
                 return f"This option takes a {' or a '.join(option['kinds'])}"
         return None
 
-    def _goes_on_with(self, session: Session, channel_id: str, given: Mapping[str, Any] | None = None) -> set[str]:
+    def _goes_on_with(
+        self, session: Session, channel_id: str, given: tuple[str, Mapping[str, Any]] | None = None
+    ) -> set[str]:
         """The channels that are switched on when this one is, also by way of others. An inverted one goes off.
 
-        :param given: the options of its Output that are about to be saved
+        :param given: an Output's ID and its options that are about to be saved
         """
-        found, waiting, seen = set[str](), [(channel_id, False)], set[tuple[str, bool]]()
+        return self._on_after(session, [(channel_id, False)], given) - {channel_id}
+
+    def _on_after(
+        self, session: Session, switched: list[tuple[str, bool]], given: tuple[str, Mapping[str, Any]] | None
+    ) -> set[str]:
+        """The channels that are on once these were switched, each with whether it goes off, also by way of others."""
+        found, waiting, seen = set[str](), list(switched), set[tuple[str, bool]]()
         while waiting:
             one = waiting.pop()
             channel = session.get(Channel, one[0])
             if channel is None or one in seen:
                 continue
             seen.add(one)
-            if one[0] != channel_id and not one[1]:
+            if not one[1]:
                 found.add(one[0])
-            if switches_others(self._registry.find(channel.device.kind, channel.device.module)):
-                options = given if given is not None and one[0] == channel_id else channel.device.options or {}
-                waiting += [(link.channel_id, link.invert != one[1]) for link in links(options)]
+            waiting += [(link.channel_id, link.invert != one[1]) for link in self._links_of(channel.device, given)]
         return found
 
+    def _links_of(self, device: Device, given: tuple[str, Mapping[str, Any]] | None) -> list[Link]:
+        """What an Output switches, when it's one that switches others."""
+        if not switches_others(self._registry.find(device.kind, device.module)):
+            return []
+        return links(given[1] if given is not None and given[0] == device.id else device.options or {})
+
+    def _both_on_by(
+        self, session: Session, pair: tuple[str, str], given: tuple[str, Mapping[str, Any]] | None = None
+    ) -> str | None:
+        """The name of an Output that switches both of two channels on at once, as it goes on or off itself."""
+        for device in session.scalars(select(Device).where(Device.kind == DeviceKind.OUTPUT)):
+            switched = self._links_of(device, given)
+            for off in (False, True):
+                if set(pair) <= self._on_after(
+                    session, [(one.channel_id, one.invert != off) for one in switched], given
+                ):
+                    return device.name
+        return None
+
     def _kept_apart(self, session: Session, device: Device, stored: Mapping[str, Any]) -> dict[str, str]:
-        """What's wrong with an Output that would switch on what it's never on together with."""
-        for channel in device.channels:
-            on = self._goes_on_with(session, channel.id, stored)
-            for row in session.scalars(_interlocks_of([channel.id])):
-                other = row.other_id if row.channel_id == channel.id else row.channel_id
-                if other in on:
-                    label = _channel_label(session.get_one(Channel, other))
-                    return {"outputs": NOT_TOGETHER.format(by=device.name, of=label)}
+        """What's wrong with an Output that would switch on what it's never on together with, or have another do
+        so that switches it."""
+        given = (device.id, stored)
+        for row in session.scalars(select(Interlock)):
+            for by, of in ((row.channel_id, row.other_id), (row.other_id, row.channel_id)):
+                if of in self._goes_on_with(session, by, given):
+                    names = session.get_one(Channel, by).device.name, _channel_label(session.get_one(Channel, of))
+                    return {"outputs": NOT_TOGETHER.format(by=names[0], of=names[1])}
+            both = row.channel_id, row.other_id
+            if (name := self._both_on_by(session, both, given)) is not None:
+                one, other = (_channel_label(session.get_one(Channel, of)) for of in both)
+                return {"outputs": BOTH_ON.format(by=name, one=one, other=other)}
         return {}
 
     def _circles(self, session: Session, device: Device, found: Iterable[option_tools.Reference]) -> dict[str, str]:
@@ -2266,6 +2298,7 @@ def _seconds(value: Any, label: str) -> float:
 
 
 NOT_TOGETHER = "{by} switches {of} on, so they can't be kept from being on together"
+BOTH_ON = "{by} switches both {one} and {other} on, and they're never to be on together"
 
 
 def _interlocks_of(channel_ids: Iterable[str]) -> Select[Interlock]:

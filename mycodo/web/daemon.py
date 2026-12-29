@@ -54,6 +54,9 @@ class DaemonRefused(Exception):
         self.kept, self.missing = kept, missing
 
 
+SLOW = "That takes longer than usual. Mycodo is still at it: look again in a moment"
+
+
 class DaemonClient:
     def __init__(self, socket: Path, timeout: float = 5.0) -> None:
         self._socket = socket
@@ -281,6 +284,11 @@ class DaemonClient:
     async def _send(self, method: str, path: str, **more: Any) -> Any:
         try:
             response = await self._client.request(method, path, **more)
+        except httpx.ReadTimeout:
+            if more.get("timeout") == SWITCH_TIMEOUT:
+                # It has the request, and one that switches others waits for the slowest of them
+                raise DaemonRefused(SLOW, kept=True) from None
+            raise DaemonDown from None
         except httpx.TransportError:
             raise DaemonDown from None
         try:

@@ -239,7 +239,10 @@ class Daemon:
             self._name_of_channel,
             lambda: self._stopped,
             self.sharing.wants,
+            self._is_starting,
         )
+        # The devices whose settings are being taken up: one that runs is stopped and started again
+        self._reloading: set[str] = set()
         # Why options that an older version of a module saved couldn't be converted
         self._not_converted: dict[str, str] = {}
         self._stopped = False
@@ -582,15 +585,14 @@ class Daemon:
         if parent_id is not None:
             await self._take_up_actions(parent_id, again=(device_id,))
             return self.status_of(device_id)
+        self._reloading.add(device_id)
         try:
             return await self._reload(device_id)
         finally:
+            self._reloading.discard(device_id)
             if device_id in self.methods.runs:
                 await self._look_at_runs((device_id,))
-            for runner in list(self._runners.values()):
-                if isinstance(runner, LinkedRunner) and runner.device.id != device_id:
-                    # It can be one of its outputs that runs now, or doesn't any more
-                    runner.outputs_changed()
+            self._tell_linked(device_id)
             # Also when that failed: for a parent that's deactivated nothing else stops its Actions
             if self._may_have_actions(device_id):
                 await self._take_up_actions(device_id)
@@ -1397,6 +1399,17 @@ class Daemon:
     async def _switch_linked(self, channel_id: str, state: str, by: str) -> ChannelState:
         return await self.switch(channel_id, state, by=by)
 
+    def _is_starting(self, channel_id: str) -> bool:
+        device_id = self.sharing.device_of(channel_id) or ""
+        runner = self._runners.get(device_id)
+        return device_id in self._reloading or (isinstance(runner, OutputRunner) and runner.is_starting)
+
+    def _tell_linked(self, device_id: str) -> None:
+        """An Output runs now, or doesn't any more: those that switch others look whether it's one of theirs."""
+        for runner in list(self._runners.values()):
+            if isinstance(runner, LinkedRunner) and runner.device.id != device_id:
+                runner.outputs_changed()
+
     def _name_of_channel(self, channel_id: str) -> str:
         try:
             return self.sharing.type_of(channel_id)[1]
@@ -1927,6 +1940,8 @@ class Daemon:
         self._publish({"type": "status", "device": device_id} | status.as_dict())
         if status.state == RUNNING:
             self.sharing.running(device_id)
+        elif status.state == ERROR and isinstance(self._runners.get(device_id), OutputRunner):
+            self._tell_linked(device_id)
 
     def _publish_channel(self, channel: ChannelState) -> None:
         self._publish({"type": "channel"} | self.describe(channel))

@@ -386,6 +386,10 @@ class Sharing:
         self._look_at(share)
         return number
 
+    def device_of(self, channel_id: str) -> str | None:
+        share = self._shares.get(channel_id)
+        return share.device_id if share is not None else None
+
     def is_shared(self, channel_id: str) -> bool:
         """Whether a channel is one that can be asked for: on or off, or a duty cycle, not an amount."""
         return channel_id in self._shares
@@ -716,6 +720,11 @@ class Sharing:
                 share.tried, share.not_before = share.trying, again
                 if share.todo == HAPPENED:
                     share.todo = 0
+                if error.rest_done and found is not None and self.wants(share.channel_id) is None:
+                    # Nobody but a user asked for it, and the others were switched since: they stay as they are
+                    channel = found[0].channels[found[1]]
+                    self._taken(share, channel, Want(bool(channel.on), channel.amount), MEMBERS, None)
+                    share.tried, share.not_before, share.waiting, again = None, 0.0, "", None
         except Exception as error:
             # Said by the Output, on the channel and in its log. An off is tried again there.
             share.failed += 1
@@ -726,7 +735,10 @@ class Sharing:
                 # That it failed is what happened
                 share.todo = 0
         else:
-            share.failed, share.not_before, share.waiting, share.tried = 0, 0.0, share.held, None
+            share.failed, share.waiting, share.tried = 0, share.held, None
+            if share.not_before > _now():
+                # Set back by hand as its turn ended (changed()): that's looked at then, and not before
+                again = share.not_before
         if until is None or share.waiting_until is None or abs(until - share.waiting_until) > 0.5:
             share.waiting_until = until
         now = _now()
@@ -768,6 +780,9 @@ class Sharing:
         # a user can have switched one of them
         anew = channel.partly and _is_new(decision, share.carried)
         rest = share.tried is not None and not _is_new(decision, share.tried)
+        if channel.follows and share.carried is not None and share.carried.want.on and not want.on:
+            # The end of the time it was on for, which its Output's timer has tried already
+            rest = rest or decision.number == share.carried.number
         share.trying = decision
         if channel.hold is not None:
             if channel.hold == ON and decision.source in ENDS_HOLD_ON:
@@ -778,8 +793,11 @@ class Sharing:
             return None
         if not want.on:
             share.told = None
-            if channel.overdue or channel.off_waits or (channel.on is False and not channel.unsure and not anew):
-                # Off, or its Output is at it
+            if channel.overdue or channel.off_waits:
+                # Its Output is at it
+                return None
+            if channel.on is False and not channel.unsure and not anew:
+                share.carried = decision
                 return None
 
             def is_off(channel: ChannelState) -> None:
@@ -798,6 +816,8 @@ class Sharing:
             and want.amount in (None, channel.amount, share.told[2])
             and not anew
         ):
+            # It's what's asked already. What's switched by hand from here on is later than this request
+            share.carried = decision
             return None
 
         def done(channel: ChannelState) -> None:
