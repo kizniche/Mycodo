@@ -23,6 +23,8 @@ SUNSET = {"at": "sunset", "minutes": -30}
 class Played:
     def __init__(self, monkeypatch):
         self.now, self.zone = NOON, ZoneInfo("UTC")
+        # Goes on as time passes, and not when the clock is set: a test that sets now sets the clock
+        self.seconds = 0.0
         played = self
 
         class Now(datetime):
@@ -32,6 +34,11 @@ class Played:
 
         monkeypatch.setattr(at_time, "datetime", Now)
         monkeypatch.setattr(at_time, "system_zone", lambda: played.zone)
+        monkeypatch.setattr(at_time, "monotonic", lambda: played.seconds)
+
+    def passes(self, time):
+        self.now += time
+        self.seconds += time.total_seconds()
 
 
 @pytest.fixture
@@ -64,7 +71,7 @@ def run_until(function, context, played, end):
         assert timedelta() < ahead <= timedelta(hours=1)
         if played.now + ahead > end:
             return ran
-        played.now += ahead
+        played.passes(ahead)
 
 
 def test_it_runs_its_actions_at_each_time_every_day(played):
@@ -269,6 +276,33 @@ def test_a_wrong_clock_at_the_start_doesnt_run_a_time_again(played):
     played.now, context.clock_right = NOON.replace(minute=1), True
     function.run()
     assert not context.actions_run and context.shown == "Next: tomorrow at 08:00"
+
+
+@pytest.mark.parametrize("fed", [True, False], ids=["fed that morning", "just activated"])
+def test_a_clock_thats_set_by_hand_before_its_said_to_be_right(played, fed):
+    context = FakeContext()
+    if fed:
+        played.now = NOON.replace(hour=7)
+        function, context = made(EIGHT, SIX, missed=43200, wait_for_clock=False)
+        function.run()
+        played.now = NOON.replace(hour=8)
+        function.run()
+        assert len(context.actions_run) == 1
+        context = started_again(context)
+    context.clock_right = False
+    function, context = made(EIGHT, SIX, context=context, missed=43200, wait_for_clock=False)
+    played.now = NOON.replace(hour=3)
+    function.run()
+    # The daemon sees the clock jump and runs it at once, before "The clock is right" is pressed
+    played.now = NOON
+    function.run()
+    played.passes(timedelta(minutes=1))
+    function.run()
+    assert not context.actions_run
+    context.clock_right = True
+    function.run()
+    assert not context.actions_run and context.shown == "Next: today at 18:00"
+    assert run_until(function, context, played, NOON.replace(hour=20)) == [NOON.replace(hour=18)]
 
 
 def test_with_a_clock_that_never_is_right_its_times_come_by_it(played):

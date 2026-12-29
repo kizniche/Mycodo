@@ -6,6 +6,7 @@ twice when the clock is set back a little or Mycodo starts again, and one that j
 """
 
 from datetime import UTC, date, datetime, timedelta
+from time import monotonic
 from typing import Any
 
 from mycodo.methods.schedule import moment
@@ -127,11 +128,18 @@ class AtTime(Function):
         self._last = ""
         # With a clock that isn't right yet: since when its times count, while what was kept before waits
         self._since: datetime | None = None
+        # The clock at its last run, and what doesn't jump: they tell whether the clock was set ahead between
+        self._seen: tuple[datetime, float] | None = None
+        self._ahead = False
         self._days = {DAYS.index(day.capitalize()) for day in self.options.days}
 
     def run(self) -> None:
         now, today = datetime.now(UTC), datetime.now(system_zone()).date()
         self._wrong = ""
+        passed = monotonic()
+        if self._seen is not None:
+            self._ahead = now - self._seen[0] - timedelta(seconds=passed - self._seen[1]) > ON_TIME
+        self._seen = now, passed
         after = self._after(now)
         # The days around today: a time can be up to 12 hours before or after the sun's
         near = sorted(
@@ -165,17 +173,20 @@ class AtTime(Function):
             self._since = None
             self._keep(now, False)
             return now
-        if self._since is not None:
-            if self._waits():
-                self._since = min(self._since, now)
-                return self._since
+        just = now - ON_TIME
+        if not self._waits():
             self._since = None
+        elif self._ahead:
+            # Set by hand before anyone said that it's right: the time in between never was
+            self._since = max(self._since or just, just)
+        if self._since is not None:
+            self._since = min(self._since, now)
+            return self._since
         if after > now + (AHEAD if self.run_state.get(WAS_ONE) else timedelta()):
             return self._from(now)
-        if self.clock_right and not self.run_state.get(RIGHT):
-            # Kept by a clock that wasn't known to be right, and may have jumped since: what lies between
-            # wasn't missed. One that has just come was on time
-            just = now - ON_TIME
+        if not self.run_state.get(RIGHT) and (self.clock_right or self._ahead):
+            # Kept by a clock that wasn't known to be right, and that may have jumped since, or has: what lies
+            # between wasn't missed. One that has just come was on time
             self._keep(max(after, just), bool(self.run_state.get(WAS_ONE)) and after >= just)
             return max(after, just)
         return after
