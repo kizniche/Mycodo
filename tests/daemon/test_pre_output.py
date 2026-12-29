@@ -177,7 +177,7 @@ def test_which_modules_have_it():
     assert has == {one.id for one in registry.all("input") if not one.declaration.get("listens")}
     # The module's own declaration is as it was written
     one = registry.get("input", "system_memory")
-    assert "options" not in one.cls.declaration
+    assert "options" not in one.declaration
     # They're off until an output is chosen
     values = one.validate({})
     assert values.pre_output is None

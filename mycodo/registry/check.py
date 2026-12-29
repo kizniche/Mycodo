@@ -9,6 +9,7 @@ from mycodo.isolation.libraries import LibraryError, needs_of
 from mycodo.module.base import API_VERSION
 from mycodo.module.loading import Problem
 from mycodo.module.tracking import WAIT_FOR_CLOCK
+from mycodo.registry import pre_output
 from mycodo.registry.options import InvalidOptions, build_model, check_options, validate
 from mycodo.text import all_sound
 from mycodo.units import UnitError, Units
@@ -166,6 +167,8 @@ def check_declaration(declaration: Any, units: Units) -> list[Problem]:
     if kind == "input":
         if not isinstance(declaration.get("listens", False), bool):
             problem("listens", "listens is True or False")
+        if pre_output.has_it(declaration):
+            problems += _check_reserved(declaration.get("options", []))
         listed = declaration.get("measurements_from")
         if listed is not None:
             problems += _check_listed(listed, declaration.get("options", []))
@@ -204,6 +207,13 @@ def check_declaration(declaration: Any, units: Units) -> list[Problem]:
             elif limit is not None:
                 problem("takes", "An Action has a time_limit, or takes as long as an option says, not both")
     return problems
+
+
+def _check_reserved(options: Any) -> list[Problem]:
+    """What an Input can't call its own options."""
+    names = [one.get("id") for one in options if isinstance(one, Mapping)] if isinstance(options, list) else []
+    why = "{} is an option that Mycodo gives every Input that measures by itself: use another id"
+    return [Problem("options", why.format(one["id"])) for one in pre_output.OPTIONS if one["id"] in names]
 
 
 def _is_option(declaration: Mapping[str, Any], name: Any, type_: str) -> bool:

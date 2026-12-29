@@ -1508,7 +1508,7 @@ class DeviceService:
                     owner = self._device(session, use.owner_id)
                     kind, enabled = owner.kind, owner.enabled
                     module = self._registry.find(owner.kind, owner.module)
-                    declared = module.declaration.get("options", ()) if module is not None else ()
+                    declared = module.options if module is not None else []
                     what_for = next((str(one["label"]) for one in declared if one["id"] == what_for), what_for)
                     shown_on = owner.parent if owner.parent is not None else owner
                     page_kind, page_id = shown_on.kind, shown_on.id

@@ -213,6 +213,18 @@ def problems_of(path):
     return [(problem.field, problem.message) for problem in error.value.problems]
 
 
+def test_an_input_cant_have_an_option_that_mycodo_gives_it(write_module):
+    text = """
+from mycodo.module import Input
+MODULE = {"kind": "input", "id": "a", "name": "A", "period": 5, "options": [{"id": "pre_output", "type": "text",
+  "label": "x"}], "measurements": [{"channel": 0, "kind": "temperature", "unit": "celsius"}]}
+class A(Input):
+    def measure(self): return {}
+"""
+    ((field, message),) = problems_of(write_module(text))
+    assert field == "options" and message.startswith("pre_output is an option that Mycodo gives every Input")
+
+
 def test_a_mycodo_8_module_is_named_as_one(write_module):
     ((field, message),) = problems_of(write_module("INPUT_INFORMATION = {'input_name_unique': 'BME280'}\n"))
     assert field == "file" and "Mycodo 8 module (INPUT_INFORMATION)" in message and "porting guide" in message
