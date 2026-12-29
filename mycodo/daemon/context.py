@@ -554,7 +554,7 @@ class DeviceContext:
         store: MeasurementStore,
         units: Units,
         loop: asyncio.AbstractEventLoop,
-        on_stored: Callable[[list[Point]], None] | None = None,
+        on_stored: Callable[[list[Point], bool], None] | None = None,
         buses: Buses | None = None,
         pins: Pins | None = None,
         outputs: Callable[[Any], Any] | None = None,
@@ -579,7 +579,7 @@ class DeviceContext:
             holds until the next point
         :param holds: says whether such a measurement's device is running, so its last value is
             what it is now, however old
-        :param on_stored: told the points of every store(), on the daemon's loop, for its event stream
+        :param on_stored: told the points of every store() on the daemon's loop, and whether they came late
         :param buses: the system's buses, shared by every device, so two on one bus take turns
         :param outputs: makes what the module switches other devices' channels with, given this context
         """
@@ -833,9 +833,9 @@ class DeviceContext:
             raise ModuleError(f"Past values couldn't be read: {error}") from None
         return [(point.time, point.value) for point in points]
 
-    def store(self, values: Mapping[int, float], time: datetime | None = None) -> None:
+    def store(self, values: Mapping[int, float], time: datetime | None = None, late: bool = False) -> None:
         """A module's own store(): what a sensor can't have measured is told to its runner, which shows it."""
-        refused = self.take(values, time)
+        refused = self.take(values, time, late)
         told = self.on_refused
         if told is None:
             return
@@ -845,7 +845,7 @@ class DeviceContext:
         else:
             self._loop.call_soon_threadsafe(told, said)
 
-    def take(self, values: Mapping[int, float], time: datetime | None = None) -> dict[int, str]:
+    def take(self, values: Mapping[int, float], time: datetime | None = None, late: bool = False) -> dict[int, str]:
         """Record values by channel: skipped when the measurement isn't recorded or the value isn't a number.
         Returns the channels whose value is outside what its measurement can be, with what's wrong:
         those aren't recorded either."""
@@ -877,10 +877,10 @@ class DeviceContext:
                 continue
             points.append(Point(measurement.id, time, converted))
         if points and self._on_the_loop():
-            self._deliver(points, own_time)
+            self._deliver(points, own_time, late)
         elif points:
             # From a module's thread: the writer belongs to the daemon's loop
-            self._loop.call_soon_threadsafe(self._deliver_later, points, own_time)
+            self._loop.call_soon_threadsafe(self._deliver_later, points, own_time, late)
         return refused
 
     def _outside(self, measurement: MeasurementInfo, value: float) -> str:
@@ -911,16 +911,16 @@ class DeviceContext:
         if isinstance(self.log, logging.LoggerAdapter) and isinstance(self.log.extra, dict):
             self.log.extra["device"] = device.name
 
-    def _deliver(self, points: list[Point], own_time: bool = False) -> None:
+    def _deliver(self, points: list[Point], own_time: bool = False, late: bool = False) -> None:
         for point in points:
             self._writer.add(point, own_time)
         if self._on_stored is not None:
-            self._on_stored(points)
+            self._on_stored(points, late)
 
-    def _deliver_later(self, points: list[Point], own_time: bool) -> None:
+    def _deliver_later(self, points: list[Point], own_time: bool, late: bool) -> None:
         """For values from a module's thread: its store() has returned, so a failure is the device's log line."""
         try:
-            self._deliver(points, own_time)
+            self._deliver(points, own_time, late)
         except Exception as error:
             self.log.error("Values weren't stored: %s: %s", type(error).__name__, error)
 

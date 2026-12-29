@@ -2,6 +2,7 @@
 
 import pytest
 
+from mycodo.db import Device
 from mycodo.registry import InvalidOptions, Registry
 from mycodo.services import DeviceService, InUse
 
@@ -32,7 +33,8 @@ def test_each_item_is_a_measurement_that_keeps_its_id(devices):
         (items[1]["id"], "humidity", "percent", "percent", ""),
     ]
     numbers = [one.channel for one in device.measurements]
-    assert sorted(numbers) == [0, 1]
+    # The ones below 100 are for what a module declares itself
+    assert sorted(numbers) == [100, 101]
     # Put the other way round, one renamed: the same measurements, in the new order, with their channels
     device = devices.update(added.id, options=listed(items[1], items[0] | {"name": "Water"}))
     assert [one.id for one in device.measurements] == [items[1]["id"], items[0]["id"]]
@@ -131,3 +133,38 @@ def test_an_item_that_something_uses_isnt_taken_out_unseen(database, write_modul
     assert [one.id for one in kept.measurements] == [items[0]["id"]]
     devices.delete(regulator.id)
     assert devices.update(broker.id, options=listed()).measurements == ()
+
+
+def test_measurements_the_module_declares_itself_stay_beside_the_listed_ones(devices):
+    added = devices.add("input", "ttn_storage")
+    signal = [(one.id, one.channel, one.kind) for one in added.measurements]
+    assert [one[1:] for one in signal] == [(0, "signal_strength"), (1, "signal_to_noise")]
+    listed = [
+        {"path": "TempC_SHT", "kind": "temperature", "unit": "celsius", "name": "Air"},
+        {"path": "Hum_SHT", "kind": "humidity", "unit": "percent"},
+    ]
+    saved = devices.update(added.id, options={"values": listed})
+    assert [(one.channel, one.kind) for one in saved.measurements] == [
+        (0, "signal_strength"),
+        (1, "signal_to_noise"),
+        (100, "temperature"),
+        (101, "humidity"),
+    ]
+    # One of the listed ones goes, and only that
+    without = devices.update(added.id, options={"values": saved.options["values"][1:]})
+    assert [(one.channel, one.kind) for one in without.measurements][2:] == [(101, "humidity")]
+    assert [(one.id, one.channel, one.kind) for one in without.measurements][:2] == signal
+
+
+def test_one_from_before_the_module_declared_its_own_goes_with_the_list(database, devices):
+    added = devices.add("input", "ttn_storage")
+    saved = devices.update(added.id, options={"values": [{"path": "t", "kind": "temperature", "unit": "celsius"}]})
+    with database.write() as session:
+        # As it would be with a version of the module that listed all: the number is one of the module's own now
+        numbered = {channel.number: channel for channel in session.get(Device, added.id).channels}
+        numbered[0].number = 7
+        session.flush()
+        numbered[100].number = 0
+    left = devices.update(added.id, options={"values": []})
+    listed_id = saved.options["values"][0]["id"]
+    assert listed_id not in {one.id for one in left.measurements}

@@ -356,8 +356,8 @@ class GuestContext:
         points = self._guest.ask("history", _id(measurement, "measurement"), since, until, every)
         return [(time, value) for time, value in points]
 
-    def store(self, values: Mapping[int, float], time: datetime | None = None) -> None:
-        self._guest.ask("store", values, time)
+    def store(self, values: Mapping[int, float], time: datetime | None = None, late: bool = False) -> None:
+        self._guest.ask("store", values, time, late)
 
     def problem(self, message: str) -> None:
         self._guest.ask("problem", str(message))

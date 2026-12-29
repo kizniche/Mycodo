@@ -8,6 +8,7 @@ import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from mycodo.builtin.inputs._json import at, number, path_of
 from mycodo.builtin.outputs._mqtt import DEPENDENCIES, TIMEOUT, client_class
 from mycodo.module import Input, InputModule, ModuleError
 
@@ -134,7 +135,7 @@ class MqttSubscribe(Input):
         # Each value that's recorded: its topic, its place in the JSON, and its channel
         channels = {measurement.id: number for number, measurement in self.measurements.items()}
         self.readers = [
-            (item.topic.strip(), _path(item.path), _path(item.time_path), channels[item.id])
+            (item.topic.strip(), path_of(item.path), path_of(item.time_path), channels[item.id])
             for item in self.options.values
             if item.id in channels
         ]
@@ -222,15 +223,11 @@ class MqttSubscribe(Input):
             self.store(values, when)
 
 
-def _path(text: str | None) -> list[str]:
-    return [part for part in (text or "").strip().split(".") if part]
-
-
 def value_at(text: str, path: list[str]) -> float:
     """The number a payload holds, or the one at a place in its JSON. Raises ValueError saying why not."""
     if not path:
-        return _number(text.strip(), text)
-    return _number(_at(text, path), text)
+        return number(text.strip())
+    return number(_at(text, path))
 
 
 def time_at(text: str, path: list[str]) -> datetime:
@@ -276,33 +273,7 @@ def _at(text: str, path: list[str]) -> Any:
         found: Any = json.loads(text)
     except ValueError:
         raise ValueError(f"The payload isn't JSON: {text[:80]!r}") from None
-    for depth, key in enumerate(path):
-        where = ".".join(path[: depth + 1])
-        if isinstance(found, dict) and key in found:
-            found = found[key]
-        elif isinstance(found, list) and key.isdigit() and int(key) < len(found):
-            found = found[int(key)]
-        else:
-            raise ValueError(f"The payload has nothing at {where}")
-    return found
-
-
-def _number(found: Any, text: str) -> float:
-    if isinstance(found, bool):
-        return 1.0 if found else 0.0
-    if isinstance(found, int | float):
-        return float(found)
-    if isinstance(found, str):
-        word = found.strip().lower()
-        if word in ("on", "true", "open", "yes"):
-            return 1.0
-        if word in ("off", "false", "closed", "no"):
-            return 0.0
-        try:
-            return float(word)
-        except ValueError:
-            pass
-    raise ValueError(f"Not a number: {str(found)[:80]!r}")
+    return at(found, path)
 
 
 def _seconds(seconds: float) -> str:

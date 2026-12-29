@@ -860,7 +860,7 @@ def create_api(
         "/devices/{device_id}/commands",
         summary="The commands a device has",
         description='What its module declares, "start_over" for one that can follow a method, and for an Input '
-        '"measure", which every one has.',
+        '"measure", unless it records values as they come.',
         tags=["Devices"],
     )
     async def commands(request: Request, device_id: str) -> list[CommandOut]:

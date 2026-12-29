@@ -878,7 +878,8 @@ class Daemon:
             first = first or (point.value, symbol)
         if first is not None:
             given = {"value": first[0], "unit": first[1], "message": ", ".join(words), "values": values}
-            lists.run("", given)
+            # The time it was measured, which can be a while ago
+            lists.run("", given, points[0].time)
 
     # What modules ask of other devices
 
@@ -1215,7 +1216,7 @@ class Daemon:
         module = self.registry.find(runner.device.kind, runner.device.module)
         declared = module.declaration.get("commands", []) if module is not None else []
         if command == "measure" and isinstance(runner, InputRunner) and all(one["id"] != command for one in declared):
-            # Every Input has this one
+            # Every Input has this one: one that listens says that it can't
             runner.log.info("Measure now%s", f", by {by}" if by else "")
             # What it measured is on its page, in the units it's stored in
             return "Measured" if await runner.measure_now() else "Nothing was measured"
@@ -1669,7 +1670,7 @@ class Daemon:
                 self.registry.units,
                 asyncio.get_running_loop(),
                 state=state,
-                on_stored=lambda points, device_id=device.id: self._publish_points(device_id, points),  # type: ignore[misc]
+                on_stored=lambda points, late, device_id=device.id: self._publish_points(device_id, points, late),  # type: ignore[misc]
                 buses=self.buses,
                 pins=self.pins,
                 on_change=self._is_on_change,
@@ -2096,9 +2097,10 @@ class Daemon:
         for runner in self._functions():
             runner.clock_was_set()
 
-    def _publish_points(self, device_id: str, points: list[Point]) -> None:
-        self._tell_functions(points)
-        self._run_for_input(device_id, points)
+    def _publish_points(self, device_id: str, points: list[Point], late: bool = False) -> None:
+        if not late:
+            self._tell_functions(points)
+            self._run_for_input(device_id, points)
         self._publish(
             {
                 "type": "measurements",

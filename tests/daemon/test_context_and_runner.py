@@ -51,7 +51,7 @@ def make(database, registry, devices, store, writer):
             store,
             registry.units,
             asyncio.get_running_loop(),
-            on_stored=stored.extend,
+            on_stored=lambda points, late: stored.extend(points),
         )
         runner = InputRunner(module, context, **arguments)
         runner.context, runner.cls, runner.stored = context, module.cls, stored

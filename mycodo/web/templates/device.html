@@ -24,7 +24,7 @@
     </form>
     {# A refusal (400 to 409) is shown where the values would be. htmx looks for the narrowest match first,
        so this is found before the page's rule that an error is never put into a page. #}
-    {% if device.enabled and kind.key == "input" %}<button type="button" hx-post="{{ here }}/measure" hx-target="#measured" hx-swap="innerHTML" hx-status:40x="swap:innerHTML" hx-disable="this">{{ _("Measure now") }}</button>{% endif %}
+    {% if device.enabled and kind.key == "input" and not (module and module.declaration.get("listens")) %}<button type="button" hx-post="{{ here }}/measure" hx-target="#measured" hx-swap="innerHTML" hx-status:40x="swap:innerHTML" hx-disable="this">{{ _("Measure now") }}</button>{% endif %}
   </div>
   <div id="measured" aria-live="polite"></div>
   {% endif %}

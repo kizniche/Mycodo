@@ -25,7 +25,7 @@ MODULE: ActionModule = {
             "required": True,
             "max_length": 100,
             "command_of": "device",
-            "help": "One of the device's commands. Every Input has Measure now.",
+            "help": "One of the device's commands. An Input that measures every period has Measure now.",
         },
         {
             "id": "fields",

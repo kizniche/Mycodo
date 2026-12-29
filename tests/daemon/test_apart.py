@@ -16,6 +16,7 @@ import sys
 import tempfile
 import threading
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -725,3 +726,20 @@ async def test_with_the_service_as_systemd_runs_it(database, registry, store, wr
         await daemon.reload(device.id)
     finally:
         await daemon.stop()
+
+
+async def test_a_module_says_that_a_value_came_late(daemon, add, monkeypatch):
+    seen = []
+    monkeypatch.setattr(
+        daemon, "_publish_points", lambda device, points, late: seen.append((points[0].value, late, points[0].time))
+    )
+    device = await add()
+    then = "datetime(2026, 12, 1, tzinfo=UTC)"
+    await do(
+        daemon,
+        device,
+        f"self.store({{1: 50}}, {then}, late=True); self.store({{1: 51}}, {then}); self.store({{1: 52}})",
+    )
+    await eventually(lambda: len(seen) == 3)
+    assert [(value, late) for value, late, _ in seen] == [(50.0, True), (51.0, False), (52.0, False)]
+    assert seen[0][2] == datetime(2026, 12, 1, tzinfo=UTC)

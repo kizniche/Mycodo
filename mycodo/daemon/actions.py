@@ -333,13 +333,16 @@ class Lists:
                 else f"{self.name} has several lists of Actions: run_actions() says which"
             )
 
-    def run(self, which: str, values: Mapping[str, Any]) -> bool:
+    def run(self, which: str, values: Mapping[str, Any], time: datetime | None = None) -> bool:
         """Start a list, on the loop. False when it was left out because it still runs. Raises ModuleError
-        for a list there isn't, and once nothing is run any more."""
+        for a list there isn't, and once nothing is run any more.
+
+        :param time: what the Actions are told as the time of what they're run for. None: now
+        """
         self.check(which)
         if self.closed:
             raise ModuleError(self.closed)
-        given = {"name": self.name} | dict(values) | {"time": datetime.now(UTC)}
+        given = {"name": self.name} | dict(values) | {"time": time or datetime.now(UTC)}
         one = self._of[which]
         over = self.again == START_OVER
         if one.running or (over and one.still_beside):
