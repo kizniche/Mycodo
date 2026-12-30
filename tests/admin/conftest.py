@@ -170,6 +170,7 @@ class FakeSystem(System):
     def sync(self):
         # The order matters, not the disk of the computer the tests run on
         self.commands.append(["sync"])
+        self.environments.append({})
 
     def boot(self):
         return self.boot_id
