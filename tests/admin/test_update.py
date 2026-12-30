@@ -268,7 +268,7 @@ def test_an_update_from_one_release_to_the_next_and_back(system, installed):
     about = json.loads(system.path(f"/opt/mycodo/releases/{second}/release.json").read_text(encoding="utf-8"))
     assert about["commit"] == NEXT and about["committed"] == "2026-12-29T22:00:00Z" and about["installed"]
     # What was fetched isn't left behind
-    assert not system.path("/var/cache/mycodo-admin/update").exists()
+    assert not system.path("/opt/mycodo/update").exists()
 
     how = installed.back()
     assert how["state"] == "done" and how["kind"] == "back" and current(system) == first and system.runs
@@ -302,7 +302,7 @@ def test_github_failing_in_the_middle_changes_nothing(system, installed, github,
     github.instead, github.where = instead, where
     how = installed.update(NEXT)
     assert how["state"] == "failed" and reason in how["reason"] and not how["went_back"] and how["step"] == "getting"
-    assert releases(system) == [first] and system.runs and not system.path("/var/cache/mycodo-admin/update").exists()
+    assert releases(system) == [first] and system.runs and not system.path("/opt/mycodo/update").exists()
 
 
 @linux

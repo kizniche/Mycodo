@@ -36,9 +36,9 @@ from mycodo.admin import install, switch
 from mycodo.admin.github import COMMIT, Commit, GitHub, GitHubError
 from mycodo.admin.status import ask_daemon
 from mycodo.admin.system import (
-    ADMIN_CACHE,
     CONFIG,
     INFO,
+    OPT,
     SOURCE_INFO,
     UPDATE_LOCK,
     UPDATE_SOCKET,
@@ -53,6 +53,8 @@ logger = logging.getLogger("mycodo.update")
 
 # In the order they come. Mycodo works as usual through the first two.
 STEPS = ("getting", "building", "stopping", "settings", "starting")
+# Where the source goes while it's built: a folder of root's. Not in uv's cache, where uv builds nothing.
+WORK = f"{OPT}/update"
 LOOKED, PROGRESS = "looked.json", "progress.json"
 # What the installer writes before the name of a step (mycodo-admin install --steps)
 STEP_MARK = "@step "
@@ -178,7 +180,7 @@ class Updates:
     def update(self, commit: str) -> dict[str, Any]:
         """Update to a commit. Returns how it went, which is also written where the web interface reads it."""
         with self._one("update"):
-            work = self.system.path(f"{ADMIN_CACHE}/update")
+            work = self.system.path(WORK)
             try:
                 self._update(commit, work)
             finally:
