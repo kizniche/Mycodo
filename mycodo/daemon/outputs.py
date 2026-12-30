@@ -183,6 +183,8 @@ class ChannelState:
     # something else, or it isn't known what at
     follows: bool = False
     partly: bool = False
+    # Of the same: one of them that's on goes off by itself soon, at an end from before Mycodo was started again
+    ending: bool = False
     # Of the same: at least one of them is on, though this one may count as off
     lingers: bool = False
     # What the timer is for: its own time, the longest time on, a deferred off

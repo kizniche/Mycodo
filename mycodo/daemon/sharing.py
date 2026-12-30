@@ -829,6 +829,8 @@ class Sharing:
         # Some of the outputs it switches aren't what it is. That's put right by a new request, not by itself:
         # a user can have switched one of them
         anew = channel.partly and _is_new(decision, share.carried)
+        # Also when one of them would go off at an end from before the restart, though it's asked for now
+        anew = anew or (channel.ending and want.on and decision.source in (ASKED, OVERRIDE))
         # One that's sent it each time it's asked for
         anew = anew or (share.force and _request(decision, channel) > share.sent)
         rest = share.tried is not None and not _is_new(decision, share.tried)

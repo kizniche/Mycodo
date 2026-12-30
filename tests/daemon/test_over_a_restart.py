@@ -383,10 +383,16 @@ async def test_an_inverted_one_stays_as_it_was_left(daemon, again, devices, valv
     assert valves.hardware[1] is False
 
 
-async def test_a_function_wants_them_on_after_the_restart(daemon, again, devices, valves, database, linked):
-    tank, both = await linked_on(daemon, devices, valves, database)
+@pytest.mark.parametrize("force", [True, False])
+@pytest.mark.parametrize("second", [LEFT, {"default": "on", "shutdown": "keep"}])
+async def test_a_function_wants_them_on_after_the_restart(
+    daemon, again, devices, valves, database, linked, force, second
+):
+    """They don't go off at an end from before, also when the linked one is on already and needn't be sent it."""
+    tank, both = await linked_on(daemon, devices, valves, database, settings=(LEFT, second))
+    devices.update_channel(both.channels[0].id, settings={"force": force})
     await daemon.stop()
-    was_saved(database, tank, 59.2)
+    was_saved(database, tank, 59.2, numbers=(0, 1) if second is LEFT else (0,))
     after = await again(tank)
     after.sharing.control(both.channels[0].id, "h", "Humidity")
     after.sharing.ask(both.channels[0].id, "h", "Humidity", True, holds=True)
@@ -495,6 +501,19 @@ async def test_the_longest_time_on_goes_on_counting(daemon, again, devices, valv
     after = await again(pump)
     await after.switch(pump.channels[0].id, "on", by=KYLE)
     assert 5 < (state_of(after, pump).until - datetime.now(UTC)).total_seconds() < 11
+
+
+async def test_nothing_is_sent_to_them_unasked(daemon, again, devices, valves, database, linked):
+    """That they're on until then is no request for on."""
+    tank, both = await linked_on(daemon, devices, valves, database)
+    devices.update_channel(both.channels[0].id, settings={"force": False})
+    await daemon.stop()
+    was_saved(database, tank, 59)
+    valves.calls.clear()
+    after = await again(tank)
+    await at(after, both, "on")
+    await eventually(lambda: valves.hardware[0] is False and valves.hardware[1] is False)
+    assert sorted(sets(valves, 0) + sets(valves, 1)) == [(0, "off", None, None), (1, "off", None, None)]
 
 
 async def test_another_address(daemon, devices, valves, database, monkeypatch):

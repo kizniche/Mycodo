@@ -145,6 +145,11 @@ class LinkedRunner(OutputRunner):
         states = [self._others.state(link.channel_id) for link in self.links]
         inner = any(state is not None and state.partly for state in states)
         channel.partly = on is not None and (inner or any(one != on for one in at.values()))
+        channel.ending = any(
+            state is not None and (state.ending or state.on and state.by == LEFT and state.until is not None)
+            for link, state in zip(self.links, states, strict=True)
+            if not link.invert
+        )
         self._not_done = {one: why for one, why in self._not_done.items() if at.get(one) != self._last}
         channel.problem = ". ".join(self._not_done.values())
         before, channel.lingers = channel.lingers, self._any_on()
