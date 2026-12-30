@@ -23,7 +23,8 @@ STOP_WEB, START_WEB = "systemctl stop mycodo-web.socket mycodo-web.service", "sy
 # On the way back, the web server and its socket are started as they were
 WEB_BACK = "systemctl start mycodo-web.socket mycodo-web.service"
 UNITS = "mycodo-modules.socket mycodo-daemon.service mycodo-web.socket mycodo-web.service mycodo-update.socket"
-ENABLE = f"systemctl enable --quiet {UNITS}"
+# The one that undoes a cut is enabled before the others
+ENABLE = f"systemctl enable --quiet {UNITS.replace(' mycodo-recover.service', '')}"
 # After the daemon, which stops the users' Outputs through it: the service that runs users' modules
 STOP_MODULES = "systemctl stop mycodo-modules.socket mycodo-modules.service"
 MODULES_USER = (

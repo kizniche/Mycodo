@@ -123,8 +123,16 @@ def boots(system, database, power=None, cut=None):
     with power.for_only(cut) if power else contextlib.nullcontext():
         switch.recover(system, quiet, at_boot=True)
     # systemd starts Mycodo after this: starting or stopping it here would wait for itself
-    done = [" ".join(words[:2]) for words in system.commands[before:]]
-    assert "systemctl start" not in done and "systemctl stop" not in done
+    done = [words for words in system.commands[before:] if words[:2] in (["systemctl", "start"], ["systemctl", "stop"])]
+    assert all(words[1:3] == ["start", "--no-block"] for words in done)
+    if done:
+        # Each that has a unit file: one that was only put back now isn't among what the system starts by itself
+        there = {name for name in units(system) if name.endswith((".service", ".socket"))}
+        assert set(done[-1][3:]) == there - {
+            "mycodo-recover.service",
+            "mycodo-update.service",
+            "mycodo-modules.service",
+        }
 
 
 def older(system):

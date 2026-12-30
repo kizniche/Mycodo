@@ -69,6 +69,7 @@ AT_BOOT = (*ALL_UNITS, RECOVER_UNIT, UPDATE_SOCKET_UNIT)
 # Every unit file Mycodo has
 UNIT_FILES = (*AT_BOOT, MODULES_UNIT, UPDATE_UNIT)
 _ALL_BUT_RECOVER = tuple(name for name in UNIT_FILES if name != RECOVER_UNIT)
+_AFTER_RECOVER = tuple(name for name in AT_BOOT if name != RECOVER_UNIT)
 # How many copies of the settings database are kept
 COPIES = 3
 # The copies made here, by the name of the release each was made for. Any other file is somebody's own.
@@ -310,6 +311,11 @@ def undo(system: System, note: UnderWay, say: Say, at_boot: bool = False) -> Non
         if note.built and release != previous:
             shutil.rmtree(release, ignore_errors=True)
         if at_boot:
+            # What starts now was settled before this ran: a unit that was only put back here isn't among it. Without
+            # waiting for them, since they wait for this.
+            system.run(
+                ["systemctl", "start", "--no-block", *(name for name in _AFTER_RECOVER if name in units)], check=False
+            )
             return
         # The socket of the users' modules, the daemon, then the web server with its socket: each as it
         # was. A socket that listened while its service was stopped listens again.
