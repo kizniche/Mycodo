@@ -104,8 +104,12 @@ def unfinished(file: Path) -> Path:
     return file.with_name(f".{file.name}.new")
 
 
-def write_whole(file: Path, text: str, mode: int) -> None:
-    """Write a file so that it's either as before or as it should be, also when the power is cut."""
+def write_whole(file: Path, text: str, mode: int, own: Callable[[Path], None] | None = None) -> None:
+    """Write a file so that it's either as before or as it should be, also when the power is cut. Until it's as it
+    should be, nobody but its owner can read it.
+
+    :param own: gives it to whom it belongs, called before it takes the place of the one before
+    """
     new = unfinished(file)
     new.unlink(missing_ok=True)
     descriptor = os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -114,6 +118,8 @@ def write_whole(file: Path, text: str, mode: int) -> None:
         opened.flush()
         os.fsync(opened.fileno())
     new.chmod(mode)
+    if own is not None:
+        own(new)
     new.replace(file)
 
 
@@ -161,7 +167,9 @@ class System:
         words = [str(word) for word in command]
         shown = " ".join(words[:4]) + (f" (as {user})" if user is not None else "")
         if user is not None:
-            words = ["runuser", "-u", user, "--", *words]
+            # Nothing run as that user can become somebody else, as its services can't: another program of that user
+            # might get to change what it does
+            words = ["runuser", "-u", user, "--", "setpriv", "--no-new-privs", *words]
         try:
             done = subprocess.run(  # noqa: S603
                 words, capture_output=True, text=True, env={**os.environ, **env} if env else None, check=False

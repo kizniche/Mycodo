@@ -15,6 +15,7 @@ the release before is put back as it was.
 """
 
 import contextlib
+import copy
 import json
 import os
 import shutil
@@ -64,6 +65,7 @@ from mycodo.admin.system import (
     WEB_UNIT,
     AdminError,
     System,
+    write_whole,
 )
 from mycodo.admin.system import say as say_aloud
 
@@ -486,6 +488,8 @@ def _build_release(system: System, source: Path, uv: str, say: Say) -> Path:
              # Mycodo itself is built again every time: uv would take the build it kept from the
              # last install, which is the code from before unless pyproject.toml changed
              "--reinstall-package", "mycodo",
+             # With what's in uv.lock, by its hash: by itself uv takes the newest hatchling there is
+             "--group", "build", "--no-build-isolation-package", "mycodo",
              "--project", source],
             env={
                 "UV_PROJECT_ENVIRONMENT": str(release / "venv"),
@@ -564,6 +568,7 @@ def _settings(system: System, options: Options, say: Say) -> tuple[config.Config
     folder.mkdir(parents=True, exist_ok=True)
     system.own(folder, "root", USER, 0o750)
     saved = _saved(system)
+    as_it_was = copy.deepcopy(saved)
     database = dict(saved.get("influxdb", {}))
     if options.influxdb_url:
         database["url"] = options.influxdb_url
@@ -572,8 +577,7 @@ def _settings(system: System, options: Options, say: Say) -> tuple[config.Config
         database.update(url=access.url, org=access.org, bucket=access.bucket, token=access.token)
         if access.operator_token is not None:
             kept = system.path(OPERATOR_TOKEN)
-            _write_private(kept, access.operator_token + "\n")
-            system.own(kept, "root", "root", 0o600)
+            write_whole(kept, access.operator_token + "\n", 0o600, lambda new: system.own(new, "root", "root", 0o600))
     if database:
         saved["influxdb"] = database
     web_before = dict(saved["web"]) if "web" in saved else None
@@ -601,10 +605,10 @@ def _settings(system: System, options: Options, say: Say) -> tuple[config.Config
             saved["modules"] = {"first_id": options.modules_first_id}
         if options.modules_first_id != before:
             _say_new_ids(system, options.modules_first_id, say)
-    text = _toml(saved)
-    if not file.exists() or file.read_text(encoding="utf-8") != text:
+    # Not when it says the same already: what somebody wrote beside the settings by hand stays
+    if not file.exists() or saved != as_it_was:
         say(f"Writing {CONFIG}")
-        _write_private(file, text)
+        _write_config(system, saved)
     system.own(file, "root", USER, 0o640)
     if "nginx_site" not in served:
         # Before the release is built: a system without openssl is told now
@@ -677,8 +681,7 @@ def _web_settings_back(system: System, before: dict[str, Any] | None) -> None:
             saved.pop("web", None)
         else:
             saved["web"] = before
-        _write_private(file, _toml(saved))
-        system.own(file, "root", USER, 0o640)
+        _write_config(system, saved)
 
 
 def _influxdb_access(system: System, options: Options, url: str, say: Say) -> influxdb.Access:
@@ -731,11 +734,9 @@ def _toml(values: dict[str, dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
-def _write_private(file: Path, text: str) -> None:
-    """Write a file that holds a token: nobody else can read it at any moment."""
-    descriptor = os.open(file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(descriptor, "w", encoding="utf-8") as opened:
-        opened.write(text)
+def _write_config(system: System, values: dict[str, dict[str, Any]]) -> None:
+    """Write the settings file. It holds a token: nobody else can read it at any moment, and it's never half a file."""
+    write_whole(system.path(CONFIG), _toml(values), 0o600, lambda new: system.own(new, "root", USER, 0o640))
 
 
 def _admin_command(system: System, say: Say) -> None:

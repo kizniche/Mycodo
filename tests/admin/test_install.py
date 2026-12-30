@@ -1,6 +1,8 @@
 """mycodo-admin install, uninstall, status and service, on a stand-in system."""
 
+import dataclasses
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -14,15 +16,13 @@ from mycodo.admin.cli import main
 from mycodo.admin.system import AdminError, Result
 from tests.admin.conftest import COMMIT, DAEMON, linux
 
+HERE = Path(__file__).parents[2]
 STOP, START = "systemctl stop mycodo-daemon.service", "systemctl start mycodo-daemon.service"
 # The web server is stopped with its socket: a request on that would start it again
 STOP_WEB, START_WEB = "systemctl stop mycodo-web.socket mycodo-web.service", "systemctl start mycodo-web.service"
 # On the way back, the web server and its socket are started as they were
 WEB_BACK = "systemctl start mycodo-web.socket mycodo-web.service"
-UNITS = (
-    "mycodo-modules.socket mycodo-daemon.service mycodo-web.socket mycodo-web.service mycodo-recover.service "
-    "mycodo-update.socket"
-)
+UNITS = "mycodo-modules.socket mycodo-daemon.service mycodo-web.socket mycodo-web.service mycodo-update.socket"
 ENABLE = f"systemctl enable --quiet {UNITS}"
 # After the daemon, which stops the users' Outputs through it: the service that runs users' modules
 STOP_MODULES = "systemctl stop mycodo-modules.socket mycodo-modules.service"
@@ -69,6 +69,8 @@ def test_a_first_install_lays_out_the_installation(system, ready, influx):
         "sync", "--locked", "--no-dev", "--no-editable", "--compile-bytecode", "--python", "/usr/bin/python3",
         # Without this uv installs the build it kept from the last install: the code from before
         "--reinstall-package", "mycodo",
+        # And hatchling, which builds it, comes from the lock file too
+        "--group", "build", "--no-build-isolation-package", "mycodo",
         "--project", str(ready.source),
     ]  # fmt: skip
     venv = system.path(f"/opt/mycodo/releases/{release}/venv")
@@ -105,11 +107,14 @@ def test_a_first_install_lays_out_the_installation(system, ready, influx):
     assert "Type=notify\n" in unit and "WatchdogSec=30\n" in unit and "StateDirectory=mycodo\n" in unit
     # /var/log/mycodo is Mycodo 8's: the service isn't given it
     assert "LogsDirectory" not in unit
-    assert system.ran("systemctl")[-15:] == [
+    assert system.ran("systemctl")[-17:] == [
         "systemctl is-active --quiet mycodo-modules.socket",
         "systemctl is-active --quiet mycodo-daemon.service",
         "systemctl is-active --quiet mycodo-web.socket",
         "systemctl is-active --quiet mycodo-web.service",
+        # What undoes a cut comes first, before there's anything to undo
+        "systemctl daemon-reload",
+        "systemctl enable --quiet mycodo-recover.service",
         "systemctl daemon-reload",
         ENABLE,
         # The web server asks the daemon: it's stopped first and started last
@@ -151,6 +156,45 @@ def test_installing_again_switches_to_a_new_release_and_keeps_the_one_before(sys
     install.install(system, options, said.append)
     assert releases(system) == sorted([second, current(system)])
     assert f"Removing the old release {first}" in said
+
+
+def test_the_lock_file_has_what_builds_mycodo():
+    with (HERE / "pyproject.toml").open("rb") as opened:
+        project = tomllib.load(opened)
+    assert [re.match(r"[\w-]+", one).group() for one in project["dependency-groups"]["build"]] == project[
+        "build-system"
+    ]["requires"]
+    with (HERE / "uv.lock").open("rb") as opened:
+        locked = {one["name"]: one for one in tomllib.load(opened)["package"]}
+    waiting, seen = ["hatchling"], set()
+    while waiting:
+        name = waiting.pop()
+        seen.add(name)
+        assert all(wheel["hash"].startswith("sha256:") for wheel in locked[name]["wheels"])
+        waiting += [one["name"] for one in locked[name].get("dependencies", ()) if one["name"] not in seen]
+    assert "pluggy" in seen
+
+
+@linux
+def test_the_settings_file_is_only_written_when_something_changes(system, ready, monkeypatch):
+    options = install.Options(source=ready.source, uv=ready.uv, no_influxdb=True)
+    install.install(system, options, quiet)
+    file = system.path("/etc/mycodo/mycodo.toml")
+    # Edited by hand, with a remark, and in an order of its own
+    file.write_text("# The one in the shed\n" + file.read_text(encoding="utf-8") + "\n\n", encoding="utf-8")
+    text = file.read_text(encoding="utf-8")
+    install.install(system, options, quiet)
+    assert file.read_text(encoding="utf-8") == text
+
+    # And a disk that's full while it's written doesn't cost what was in it
+    def full(*arguments):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(os, "fsync", full)
+    with pytest.raises(OSError, match="No space left"):
+        install.install(system, dataclasses.replace(options, https_port=9443), quiet)
+    monkeypatch.undo()
+    assert file.read_text(encoding="utf-8") == text and system.owned["etc/mycodo/mycodo.toml"][2] == 0o640
 
 
 @linux

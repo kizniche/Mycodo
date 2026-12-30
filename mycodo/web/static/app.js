@@ -254,6 +254,8 @@
     function askHow() {
       fetch(part.getAttribute("data-updating"), { credentials: "same-origin", cache: "no-store" }).then(function (answer) {
         if (answer.redirected || answer.status === 401) { window.location.reload(); return null; }
+        // It went back to a version that doesn't have this page
+        if (answer.status === 404) { window.location.assign("/system"); return null; }
         if (!answer.ok) { throw new Error("not there"); }
         return answer.text().then(function (page) {
           var fresh = new DOMParser().parseFromString(page, "text/html").querySelector("[data-state]");

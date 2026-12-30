@@ -65,6 +65,25 @@ def test_the_newest_version_that_passed_and_what_is_new_in_it(github):
     assert asked.newest() is None
 
 
+@pytest.mark.parametrize(
+    ("changed", "settings"),
+    [
+        ({"filename": "mycodo/builtin/inputs/one.py", "patch": "@@ -1 +1 @@\n-    a = 1\n+    a = 2"}, "no"),
+        ({"filename": "mycodo/builtin/inputs/one.py", "patch": "@@ -1 +1,2 @@\n a\n+    options_version = 2"}, "maybe"),
+        # Beside the change, not in it
+        ({"filename": "mycodo/builtin/inputs/one.py", "patch": "@@ -1,2 +1,2 @@\n     options_version = 2\n+a"}, "no"),
+        # Too large a change for GitHub to show, only another name, and one nobody has yet
+        ({"filename": "mycodo/builtin/inputs/one.py"}, "maybe"),
+        ({"filename": "mycodo/builtin/inputs/one.py", "status": "renamed", "changes": 0}, "no"),
+        ({"filename": "mycodo/builtin/inputs/new.py", "status": "added", "patch": "+    options_version = 2"}, "no"),
+        ({"filename": "docs/modules.md", "patch": "+options_version"}, "no"),
+    ],
+)
+def test_a_module_that_keeps_its_options_another_way(github, changed, settings):
+    github.commits[-1] = Made(LATER, "2026-12-29T23:00:00Z", files=({"status": "modified", "changes": 2} | changed,))
+    assert GitHub(github.url).difference(NEXT, LATER).settings == settings
+
+
 def test_more_than_a_page_of_changes(github):
     many = [Made(f"{number:040x}", "2026-12-30T00:00:00Z", f"Change (#{number})") for number in range(2000, 2650)]
     github.commits += many
@@ -388,24 +407,87 @@ def test_an_installer_that_was_killed(system, installed, monkeypatch):
 
 
 @linux
+@pytest.mark.parametrize("undone", [True, False])
+def test_ctrl_c_in_the_middle_of_an_update(system, installed, monkeypatch, undone):
+    """The installer gets it too. It may be ended before it put things back, or it did that."""
+    first, follow, undo = current(system), system.follow, switch.undo
+
+    def interrupted(command, folder, line):
+        with monkeypatch.context() as patched:
+            patched.setattr(switch, "_start", raises(KeyboardInterrupt))
+            if not undone:
+                patched.setattr(switch, "undo", raises(KeyboardInterrupt))
+            follow(command, folder, line)
+
+    monkeypatch.setattr(system, "follow", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        installed.update(NEXT)
+    assert current(system) == first and system.runs and not system.path(NOTE).exists() and switch.undo is undo
+    how = written(system)
+    assert how["state"] == "failed" and how["went_back"] and how["reason"] == "It was interrupted"
+
+
+def raises(error):
+    def raising(*arguments, **more):
+        raise error
+
+    return raising
+
+
+@linux
+def test_what_is_written_when_it_was_cut_off_after_it_had_worked(system, installed, monkeypatch):
+    """The new version runs, and only the end of its installer is missing: that isn't an update that failed."""
+    folder, first = system.path("/var/lib/mycodo-update"), current(system)
+    for begin in (lambda: installed.update(NEXT), installed.back):
+        ran = current(system)
+        begin()
+        assert current(system) != ran
+        how = written(system)
+        assert how["state"] == "done" and how["from"]["release"] == ran
+        cut = json.dumps({key: value for key, value in how.items() if key != "ended"} | {"state": "running"})
+        (folder / "progress.json").write_text(cut, encoding="utf-8")
+        after = update.progress(folder, "another-boot", current(system))
+        assert after["state"] == "done" and after["remark"] == update.CUT_OFF_AFTER and "reason" not in after
+        # The same when only the service was ended
+        update.cut_off(system, False, "It was ended in the middle of it")
+        after = written(system)
+        assert after["state"] == "done" and after["remark"] == update.CUT_OFF_AFTER and after["ended"]
+    assert current(system) == first
+    # Interrupted by then, at the command line
+    follow = system.follow
+
+    def interrupted(command, folder, line):
+        follow(command, folder, line)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(system, "follow", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        installed.update(NEXT)
+    how = written(system)
+    assert current(system) != first and how["state"] == "done" and how["remark"] == "It was interrupted"
+
+
+@linux
 def test_what_is_written_when_the_computer_was_restarted_in_the_middle(system, installed):
-    folder = system.path("/var/lib/mycodo-update")
-    assert update.progress(folder, "this-boot") is None
+    folder, release = system.path("/var/lib/mycodo-update"), current(system)
+    assert update.progress(folder, "this-boot", release) is None
     installed.update(NEXT)
-    how = written(system) | {"state": "running", "step": "building"}
+    installed.back()
+    how = written(system) | {"kind": "update", "state": "running", "step": "building"}
+    how["from"]["release"] = release
     (folder / "progress.json").write_text(json.dumps(how), encoding="utf-8")
-    assert update.progress(folder, "this-boot")["state"] == "running"
-    after = update.progress(folder, "another-boot")
+    assert update.progress(folder, "this-boot", release)["state"] == "running"
+    after = update.progress(folder, "another-boot", release)
     assert after["state"] == "failed" and not after["went_back"] and after["reason"] == update.CUT_OFF
     # One that was undone at the start of the system is written as that
     update.cut_off(system, True, update.CUT_OFF)
-    after = update.progress(folder, "another-boot")
+    after = update.progress(folder, "another-boot", release)
     assert after["state"] == "failed" and after["went_back"] and after["reason"] == update.CUT_OFF
     # One that had ended by then is left as it is
     update.cut_off(system, True, "something else")
-    assert update.progress(folder, "this-boot")["reason"] == update.CUT_OFF
+    assert update.progress(folder, "this-boot", release)["reason"] == update.CUT_OFF
     (folder / "progress.json").write_text("half", encoding="utf-8")
-    assert update.progress(folder, "this-boot") is None
+    assert update.progress(folder, "this-boot", release) is None
 
 
 @linux
@@ -518,7 +600,14 @@ def test_the_service_understands_nothing_else(system, service, asked, github):
 @linux
 def test_a_request_that_isnt_whole_or_too_long(service, monkeypatch):
     monkeypatch.setattr(update, "REQUEST_TIMEOUT", 0.3)
-    for sent in (b"", b"{", b"not json\n", b'{"ask": "look", "x": "' + b"y" * 5000 + b'"}\n', b"\xff\xfe\n"):
+    for sent in (
+        b"",
+        b"{",
+        b"not json\n",
+        b"[" * 1024,
+        b'{"ask": "look", "x": "' + b"y" * 5000 + b'"}\n',
+        b"\xff\xfe\n",
+    ):
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
             connection.connect(str(service.path))
             connection.sendall(sent)
@@ -598,7 +687,8 @@ def test_the_command_asks_before_it_changes_anything(system, installed, github, 
     first, said = current(system), []
     with pytest.raises(AdminError, match="nobody to ask.*update --yes"):
         update.update(system, yes=False, say=said.append)
-    assert "  Mycodo 9: the <third> (#1768)" in said
+    assert "  Mycodo 9: the <third> (#1768)" in said and "changed Mycodo's own code" not in "".join(said)
+    assert "The settings are changed for it" in said[-1] and '"When Mycodo stops"' in said[-2]
     system.typed = ["n"]
     assert update.update(system, yes=False, say=said.append) == 0 and said[-1] == "Nothing was changed"
     assert current(system) == first

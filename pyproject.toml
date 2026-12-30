@@ -48,6 +48,8 @@ mycodo-modules = "mycodo.isolation.host:main"
 mycodo-web = "mycodo.web.cli:main"
 
 [dependency-groups]
+# What builds Mycodo itself when it's installed: here too, so that uv.lock has its hash (see mycodo/admin/install.py)
+build = ["hatchling>=1.27"]
 dev = [
     "mypy>=1.13",
     "packaging>=24",

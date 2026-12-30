@@ -219,6 +219,53 @@ def test_what_the_outputs_do_meanwhile_is_said_before(client, updating):
     assert said() == []
 
 
+def test_an_output_that_is_kept_off_or_on_for_a_time(client, updating):
+    updating.wrote("looked.json", **LOOKED)
+    tent = add_relays(client)
+    relay, dimmer = tent.channels[:2]
+    # One without a name goes by its number
+    one, two = relay.name, str(dimmer.number)
+    for channel in (relay, dimmer):
+        client.devices.update_channel(channel.id, settings={"shutdown": "keep", "default": "on"})
+    states = client.daemon.channel_states = {
+        relay.id: {"channel": relay.id, "state": "off", "hold": "off"},
+        dimmer.id: {"channel": dimmer.id, "state": "on", "wanted": {"override": {"state": "off", "until": None}}},
+    }
+
+    def said():
+        found = updates.meanwhile(client.devices.all(DeviceKind.OUTPUT), states)
+        return {line.name.split(", ")[-1]: (line.now, line.stopped, line.after, line.without_end) for line in found}
+
+    # Held off for somebody who works on it: off afterwards too, whatever its default state is
+    assert said() == {two: ("on", "on", "off", False)}
+    # Held off by way of an output that switches it. One that's inverted there isn't kept from anything.
+    linked = client.devices.add("output", "linked_outputs", name="Both")
+    chosen = [
+        {"channel": {"channel": relay.id}, "invert": False},
+        {"channel": {"channel": dimmer.id}, "invert": True},
+    ]
+    client.devices.update(linked.id, options={**linked.options, "outputs": chosen}, enabled=True)
+    both = client.devices.get(linked.id).channels[0]
+    states.clear()
+    states.update({channel.id: {"channel": channel.id, "state": "off"} for channel in (relay, dimmer)})
+    states[both.id] = {"channel": both.id, "state": "off", "hold": "off"}
+    assert said() == {two: ("off", "off", "on", False)}
+    # On for a time: its end isn't kept, which only matters where nothing else is set for it
+    states.clear()
+    states[relay.id] = {"channel": relay.id, "state": "on", "until": "2026-12-29T11:00:00+00:00"}
+    assert said()[one] == ("on", "on", "on", False)
+    client.devices.update_channel(relay.id, settings={"shutdown": "keep", "default": "keep"})
+    assert said()[one] == ("on", "on", "on", True)
+    page = client.get("/system/update").text
+    assert "stays on until something switches it off:" in page and f"Tent, {one}</p>" in page
+    timed = {"override": {"state": "on", "until": "2026-12-29T11:00:00+00:00"}}
+    states[relay.id] = {"channel": relay.id, "state": "on", "wanted": timed}
+    assert said()[one] == ("on", "on", "on", True)
+    timed["override"]["until"] = None
+    assert said()[one] == ("on", "on", "on", False)
+    assert "stays on until something" not in client.get("/system/update").text
+
+
 @pytest.mark.parametrize(
     ("settings", "words"),
     [("yes", "The settings are changed"), ("no", "stay as they are"), ("maybe", "may be changed")],
@@ -295,6 +342,7 @@ def test_going_back_says_what_becomes_of_the_settings(client, updating, database
     assert 'href="/system/back"' in client.get("/system").text
     page = client.get("/system/back").text
     assert "ddddddddd" in page and "Your settings stay as they are now" in page
+    assert "those of the outputs do too" not in page
     updating.previous = (Before(of="now", release="before", copy="the copy", at=before.at), about)
     assert "can't be told" in client.get("/system/back").text
     with sqlite3.connect(tmp_path / "mycodo.db") as now, sqlite3.connect(tmp_path / "the copy") as copy:
@@ -304,7 +352,8 @@ def test_going_back_says_what_becomes_of_the_settings(client, updating, database
         copy.execute("UPDATE alembic_version SET version_num = '0001'")
     copy.close()
     now.close()
-    assert "everything you changed since is undone" in client.get("/system/back").text
+    page = client.get("/system/back").text
+    assert "everything you changed since is undone" in page and "those of the outputs do too" in page
     unread = send(client, "/system/back", "/system/back", release="before")
     assert unread.status_code == 400 and not updating.asked
     other = send(client, "/system/back", "/system/back", release="an older page's", read="true")

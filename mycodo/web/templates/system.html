@@ -47,7 +47,7 @@
   <form class="apart" method="post" action="/system/look/daily">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <label class="check"><input type="checkbox" name="daily" value="true" data-submit-on-change{% if daily %} checked{% endif %}> {{ _("Look for a newer version once a day") }}</label>
-    <span class="muted small">{{ _("GitHub is asked, and told nothing but that a Mycodo asks. Nothing is installed by itself.") }}</span>
+    <span class="muted small">{{ _("GitHub is asked, and so learns which version runs here. Nothing is installed by itself.") }}</span>
     <noscript><button type="submit" class="primary">{{ _("Save") }}</button></noscript>
   </form>
   {% elif not may_update %}

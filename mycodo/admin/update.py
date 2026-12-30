@@ -9,7 +9,7 @@ of root's (``mycodo-update``), on a socket that only the mycodo user can open. T
 
 No address, path or option can be given. The service asks GitHub itself whether the commit is one of Mycodo's own
 that passed its tests, and is newer than the one that runs. So whoever took over the web server could have a genuine,
-newer Mycodo installed, and nothing else.
+newer Mycodo installed, or have the one before it run again, and nothing else.
 
 The new version installs itself: its source is fetched into a folder of root's, and its own ``mycodo-admin install``
 is run from there, as somebody would by hand. How it goes is written where the web interface can read it, and only
@@ -95,21 +95,32 @@ def looked(folder: Path, runs: str | None) -> dict[str, Any] | None:
     return found if found is not None and found.get("runs") == runs else None
 
 
-def progress(folder: Path, boot: str) -> dict[str, Any] | None:
+def progress(folder: Path, boot: str, runs: str) -> dict[str, Any] | None:
     """How the update goes that's being done, or how the last one went. None when there was none.
 
     :param boot: what this start of the system is called: an update isn't being done any more after another one
+    :param runs: the name of the release that runs now
     """
     found = _read(folder / PROGRESS)
     if found is None or found.get("state") not in ("running", "done", "failed"):
         return None
     if found["state"] == "running" and found.get("boot") != boot:
         # One that had begun to change something was undone, and that's written there (see cut_off)
-        found |= {"state": "failed", "went_back": False, "reason": CUT_OFF}
+        found |= _ended(found, runs, False, CUT_OFF)
     return found
 
 
 CUT_OFF = "The computer was restarted, or lost its power, in the middle of it"
+CUT_OFF_AFTER = "It was cut off once this version ran: only tidying up after it was still to be done"
+
+
+def _ended(found: Mapping[str, Any], runs: str, went_back: bool, reason: str) -> dict[str, Any]:
+    """How an update ended that was cut off, once what it had begun was undone: when it's no longer the release
+    from before it that runs, it had worked by then."""
+    release = (found.get("from") or {}).get("release")
+    if release is not None and release != runs:
+        return {"state": "done", "remark": CUT_OFF_AFTER}
+    return {"state": "failed", "went_back": went_back, "reason": reason}
 
 
 class Updates:
@@ -226,19 +237,29 @@ class Updates:
         command += ["--uv", str(release / "uv")]
         if not self._settings().influxdb_token:
             command.append("--no-influxdb")
-        code, complaint = system.follow(command, source, self._installs)
+        try:
+            code, complaint = system.follow(command, source, self._installs)
+        except BaseException:
+            # Ctrl-C, which the installer gets too
+            with contextlib.suppress(AdminError):
+                self._undo_a_cut()
+            raise
         if code == 0:
             return
         reason = complaint.removeprefix("mycodo-admin: ").strip()
-        if switch.under_way(system) is not None:
-            # It was ended before it could put things back itself
-            with install.one_at_a_time(system):
-                switch.recover(system, self._line)
+        self._undo_a_cut()
         reason = reason or f"The installer ended without saying why ({code})"
         if switch.current(system) == release:
             raise AdminError(reason)
         # The new version runs, and something about it isn't as it should be: its site in nginx
         self._note(remark=reason)
+
+    def _undo_a_cut(self) -> None:
+        """Undo what the installer had begun, when it was ended before it could do that itself."""
+        with switch.uninterrupted():
+            if switch.under_way(self.system) is not None:
+                with install.one_at_a_time(self.system):
+                    switch.recover(self.system, self._line)
 
     def _installs(self, line: str) -> None:
         """A line the installer wrote."""
@@ -264,7 +285,7 @@ class Updates:
                 "step": STEPS[0] if kind == "update" else "",
                 "boot": self.system.boot(),
                 "began": _now(),
-                "from": _shown(about_release(release)),
+                "from": _shown(about_release(release)) | {"release": None if release is None else release.name},
                 "ran": self._running_devices(),
                 "log": [],
             }
@@ -275,9 +296,13 @@ class Updates:
                 reason = str(error) if isinstance(error, AdminError) else f"{type(error).__name__}: {error}"
                 if isinstance(error, KeyboardInterrupt):
                     reason = "It was interrupted"
-                # What was stopped by then runs again, with the version before
-                went_back = self._progress["step"] in STEPS[STEPS.index("stopping") :]
-                self._note(state="failed", ended=_now(), reason=reason, went_back=went_back)
+                if switch.current(self.system) != release:
+                    # It had worked by then
+                    self._note(state="done", ended=_now(), remark=reason)
+                else:
+                    # What was stopped by then runs again, with the version before
+                    went_back = self._progress["step"] in STEPS[STEPS.index("stopping") :]
+                    self._note(state="failed", ended=_now(), reason=reason, went_back=went_back)
                 if not isinstance(error, (AdminError, OSError)):
                     raise
             else:
@@ -321,9 +346,9 @@ def _shown(about: Mapping[str, Any]) -> dict[str, Any]:
 def cut_off(system: System, went_back: bool, reason: str) -> None:
     """Write down that the update that was being done was cut off. Nothing when none was."""
     file = system.path(UPDATE_STATE) / PROGRESS
-    found = _read(file)
+    found, release = _read(file), switch.current(system)
     if found is not None and found.get("state") == "running":
-        found |= {"state": "failed", "ended": _now(), "went_back": went_back, "reason": reason}
+        found |= _ended(found, "" if release is None else release.name, went_back, reason) | {"ended": _now()}
         with contextlib.suppress(OSError):
             write_whole(file, json.dumps(found), 0o644)
 
@@ -394,7 +419,8 @@ class Service:
             answer = self._asked(asked) if isinstance(asked, dict) else {"error": "That isn't a request"}
         except AdminError as error:
             answer = {"error": str(error)}
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
+            # RecursionError: a thousand brackets
             answer = {"error": "That isn't a request"}
         with contextlib.suppress(OSError):
             connection.sendall(json.dumps(answer).encode() + b"\n")
@@ -524,7 +550,17 @@ def update(system: System, yes: bool, say: switch.Say = say_aloud) -> int:
         say(
             f"  {found['commits']} changes" if found["compared"] else "  (the version that runs isn't one GitHub knows)"
         )
-    say("Measuring and Functions stop while it's changed, usually for 10 to 40 seconds.")
+    if not found["compared"]:
+        say("If somebody changed Mycodo's own code here: those changes aren't in it.")
+    say(
+        "Measuring and Functions stop while it's changed, usually for 10 to 40 seconds. Each output goes to what's set "
+        'under "When Mycodo stops", and then to its "Default state".'
+    )
+    if found["settings"] != "no":
+        say(
+            f"The settings {'are' if found['settings'] == 'yes' else 'may be'} changed for it. A copy of them is made "
+            "first."
+        )
     if not yes:
         answer = system.ask("Install it? [y/N]")
         if answer is None:

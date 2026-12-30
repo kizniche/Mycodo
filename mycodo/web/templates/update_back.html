@@ -20,6 +20,7 @@
     <li>{{ _("If the version before doesn't start, the one that runs now is put back by itself.") }}</li>
   </ul>
   {% include "partials/meanwhile.html" %}
+  {% if changed or changed is none %}<p class="notice">{{ _("If the settings go back, those of the outputs do too: what each one goes to once Mycodo runs again is what it was set to at that time.") }}</p>{% endif %}
   <label class="check apart"><input type="checkbox" name="read" value="true" required> {{ _("I've read this") }}</label>
   <div class="bar">
     <button type="submit" class="primary">{{ _("Go back") }}</button>

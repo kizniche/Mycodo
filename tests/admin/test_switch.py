@@ -92,13 +92,18 @@ def units(system):
     return {file.name: file.read_text(encoding="utf-8") for file in system.path(UNITS).iterdir()}
 
 
+def recovers(system):
+    return "mycodo-recover.service" in units(system)
+
+
 def state(system, database):
-    """Everything that belongs together: the release, its unit files and its settings."""
+    """Everything that belongs together: the release, its unit files and its settings. Not the service that undoes a
+    switch: that one may stay beside a release that doesn't have it, where it does nothing."""
     release = switch.current(system)
     wal = database.with_name("mycodo.db-wal")
     return (
         release and release.name,
-        units(system),
+        {name: text for name, text in units(system).items() if name != "mycodo-recover.service"},
         database.read_text(encoding="utf-8") if database.exists() else None,
         wal.read_text(encoding="utf-8") if wal.exists() else None,
     )
@@ -109,6 +114,8 @@ def boots(system, database, power=None, cut=None):
     system.running = {"nginx"}
     if not system.path(NOTE).exists():
         return
+    # Without it nobody reads the note
+    assert (system.path(UNITS) / "mycodo-recover.service").exists()
     # The release whose program does it is there, and whole
     undoer = system.path(UNDOER)
     assert (undoer / "venv/bin/mycodo-daemon").exists() and (undoer / "uv").exists()
@@ -159,7 +166,7 @@ def test_the_power_cut_at_any_moment(system, ready, settings_file, programs, mon
             # Only once the new release had answered: then all of it is the new one's
             finished += 1
             assert after[0] != before[0] and "an older one" not in after[1]["mycodo-daemon.service"]
-            assert "mycodo-recover.service" in after[1]
+            assert recovers(system)
             assert after[2] == (None if new_database else "settings of v2")
             # From the start again, for the moments that are left
             file = settings_file
@@ -217,6 +224,59 @@ def test_the_power_cut_again_while_its_being_undone(system, ready, settings_file
 
 
 @linux
+def test_the_note_is_on_the_disk_before_anything_changes(system, ready, settings_file, programs, monkeypatch):
+    options = install.Options(source=ready.source, uv=ready.uv, no_influxdb=True)
+    install.install(system, options, quiet)
+    older(system)
+    done = []
+    write_whole, sync = switch.write_whole, system.sync
+
+    def written(file, text, mode, own=None):
+        done.append(file.name)
+        write_whole(file, text, mode, own)
+
+    monkeypatch.setattr(switch, "write_whole", written)
+    monkeypatch.setattr(system, "sync", lambda: (done.append("sync"), sync()))
+    install.install(system, options, quiet)
+    note = done.index(system.path(NOTE).name)
+    # First what reads it, and all of the new release. The folder's list of files is on the disk with the second.
+    assert done[note - 2 : note + 2] == ["mycodo-recover.service", "sync", system.path(NOTE).name, "sync"]
+    assert "mycodo-daemon.service" in done[note:] and "mycodo-daemon.service" not in done[:note]
+
+
+@linux
+def test_going_back_that_cant_be_tidied_up_has_worked(system, ready, settings_file, monkeypatch):
+    options = install.Options(source=ready.source, uv=ready.uv, no_influxdb=True)
+    for _ in range(2):
+        install.install(system, options, quiet)
+    before = switch.before(system).release
+
+    def full(*arguments):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(switch, "remove_old_copies", full)
+    said = []
+    switch.go_back(system, install.config.load(system.path("/etc/mycodo/mycodo.toml")), said.append)
+    assert switch.current(system).name == before and "No space left" in said[-2] and said[-1].endswith("runs again")
+
+
+def test_copies_that_were_cut_off_are_removed(system):
+    folder = system.path("/var/lib/mycodo")
+    folder.mkdir(parents=True)
+    mine = [f"mycodo.db.before-dev-20261229-12000{number}-abcdef012" for number in range(4)]
+    others = ["mycodo.db", "mycodo.db.before-groups", "mycodo.db.before-groups.unfinished", "notes.unfinished"]
+    half = [f"{mine[0]}.unfinished", f"{mine[0]}.unfinished-journal", "mycodo.db.before-dev-20261229-130000.unfinished"]
+    for name in (*mine, *others, *half):
+        (folder / name).write_text("x", encoding="utf-8")
+    switch.remove_old_copies(system, folder / "mycodo.db", quiet)
+    assert sorted(file.name for file in folder.iterdir()) == sorted([*mine[1:], *others])
+    # And the one of a switch that's undone
+    (folder / f"{mine[1]}-new.unfinished").write_text("half", encoding="utf-8")
+    switch._database_back(folder / "mycodo.db", folder / f"{mine[1]}-new")
+    assert not list(folder.glob("*new.unfinished")) and (folder / "mycodo.db").exists()
+
+
+@linux
 def test_going_back_to_the_release_before(system, ready, settings_file, programs, monkeypatch):
     options = install.Options(source=ready.source, uv=ready.uv, no_influxdb=True)
     install.install(system, options, quiet)
@@ -239,6 +299,8 @@ def test_going_back_to_the_release_before(system, ready, settings_file, programs
     switch.go_back(system, settings, said.append, steps.append)
     now = state(system, settings_file)
     assert now[0] == before[0] and now[1] == before[1] and now[2] == "settings of v2, changed since"
+    # Taken away in the end: that release doesn't have it
+    assert not recovers(system)
     assert steps == ["stopping", "settings", "starting"] and system.runs
     assert said[-1] == f"Mycodo {before[0]} runs again"
     # Once: the newer one isn't "before" the older one

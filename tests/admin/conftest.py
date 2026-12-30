@@ -161,7 +161,9 @@ class FakeSystem(System):
         return "influxdb"
 
     def own(self, path, user, group, mode):
-        self.owned[str(path.relative_to(self.root).as_posix())] = (user, group, mode)
+        # One that's still being written is given to its owner before it has its name
+        name = path.name.removeprefix(".").removesuffix(".new") if path.name.endswith(".new") else path.name
+        self.owned[str(path.with_name(name).relative_to(self.root).as_posix())] = (user, group, mode)
         path.chmod(mode | 0o600)
 
     def free_space(self, path):

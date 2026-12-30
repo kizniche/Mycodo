@@ -4,7 +4,8 @@ A switch stops Mycodo, changes its unit files, its settings database and the lin
 starts it. Until the new release answers, the one before can be put back as it was: also after the power was cut in
 the middle. For that there's a note on the disk of what's under way, written before the first change and removed
 after the last. While it's there, ``mycodo-recover.service`` undoes the switch at the next start of the system,
-before Mycodo starts, and the next install does it where the system went on running.
+before Mycodo starts, and the next install does it where the system went on running. So that service is there before
+the note is, and until after it, also when one of the two releases doesn't have it.
 
 What can be put back:
 
@@ -20,7 +21,7 @@ import re
 import shutil
 import signal
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -67,10 +68,13 @@ ALL_UNITS = (MODULES_SOCKET_UNIT, DAEMON_UNIT, WEB_SOCKET_UNIT, WEB_UNIT)
 AT_BOOT = (*ALL_UNITS, RECOVER_UNIT, UPDATE_SOCKET_UNIT)
 # Every unit file Mycodo has
 UNIT_FILES = (*AT_BOOT, MODULES_UNIT, UPDATE_UNIT)
+_ALL_BUT_RECOVER = tuple(name for name in UNIT_FILES if name != RECOVER_UNIT)
 # How many copies of the settings database are kept
 COPIES = 3
 # The copies made here, by the name of the release each was made for. Any other file is somebody's own.
 _COPY = re.compile(r"\.before-dev-\d{8}-\d{6}(-[0-9a-z]+)?(\.\d+)?")
+# What a copy is called while it's made (see mycodo.db.migrate), and what SQLite may have beside it
+_HALF_COPY = re.compile(_COPY.pattern + r"\.unfinished(-journal)?")
 
 
 def no_step(name: str) -> None:
@@ -179,9 +183,12 @@ def switch(
     undoer = release if built or previous is None else previous
     problem, starting = None, DAEMON_UNIT
     try:
-        _begin(system, note, undoer)
-        _write_units(system, units, say)
+        # Said first: whatever goes wrong from here on, Mycodo is stopped and started for it
         step("stopping")
+        if RECOVER_UNIT in units:
+            _write_units(system, {RECOVER_UNIT: units[RECOVER_UNIT]}, say, only=(RECOVER_UNIT,))
+        _begin(system, note, undoer)
+        _write_units(system, units, say, only=_ALL_BUT_RECOVER)
         if was_running:
             say("Stopping the daemon" + (" and the web server" if WEB_UNIT in was_running else ""))
         # Stopped either way: one that's between two restarts isn't active, and would start in the
@@ -217,6 +224,7 @@ def switch(
             )
             write_whole(system.path(BEFORE), json.dumps(asdict(left)), 0o644)
         _done(system)
+        _drop_recover(system, units)
 
 
 def _absolute(system: System, path: Path) -> str:
@@ -232,6 +240,9 @@ def _begin(system: System, note: UnderWay, undoer: Path) -> None:
     # The release that was just built is still on its way to the disk: a power cut would leave empty files
     system.sync()
     write_whole(system.path(NOTE), json.dumps(asdict(note)), 0o600)
+    # Its name in the folder too, before anything is changed: /var may be on another partition, whose changes reach
+    # the disk in an order of their own
+    system.sync()
 
 
 def _done(system: System) -> None:
@@ -239,6 +250,17 @@ def _done(system: System) -> None:
     system.path(NOTE).unlink(missing_ok=True)
     system.sync()
     system.path(UNDOER).unlink(missing_ok=True)
+
+
+def _drop_recover(system: System, units: Mapping[str, str]) -> None:
+    """Take away the service that undoes a switch, once there's nothing to undo, where the release that runs now
+    doesn't have it. It does nothing without a note, so it may as well stay when that fails."""
+    unit = system.path(UNITS) / RECOVER_UNIT
+    if RECOVER_UNIT not in units and unit.exists():
+        system.run(["systemctl", "disable", "--quiet", RECOVER_UNIT], check=False)
+        with contextlib.suppress(OSError):
+            unit.unlink()
+        system.run(["systemctl", "daemon-reload"], check=False)
 
 
 def recover(system: System, say: Say, at_boot: bool = False) -> bool:
@@ -276,13 +298,15 @@ def undo(system: System, note: UnderWay, say: Say, at_boot: bool = False) -> Non
             _done(system)
             return
         say(f"Putting the release before back: {previous.name}")
+        units = kept_units(previous)
         try:
-            _write_units(system, kept_units(previous), lambda line: None)
+            _write_units(system, units, lambda line: None, only=_ALL_BUT_RECOVER)
         except (AdminError, OSError) as error:
             # It may well run with the ones that are there
             say(f"Its unit files couldn't all be put back: {error}")
         _point_to(system, previous)
         _done(system)
+        _drop_recover(system, units)
         if note.built and release != previous:
             shutil.rmtree(release, ignore_errors=True)
         if at_boot:
@@ -290,13 +314,13 @@ def undo(system: System, note: UnderWay, say: Say, at_boot: bool = False) -> Non
         # The socket of the users' modules, the daemon, then the web server with its socket: each as it
         # was. A socket that listened while its service was stopped listens again.
         web_units = [unit for unit in (WEB_SOCKET_UNIT, WEB_UNIT) if unit in note.running]
-        for units in (
+        for started in (
             [MODULES_SOCKET_UNIT] if MODULES_SOCKET_UNIT in note.running else [],
             [DAEMON_UNIT] if DAEMON_UNIT in note.running else [],
             web_units,
         ):
-            if units and not system.run(["systemctl", "start", *units], check=False).ok:
-                say(f"{units[-1]} didn't start either. Its log: journalctl -u {units[-1]} -n 50")
+            if started and not system.run(["systemctl", "start", *started], check=False).ok:
+                say(f"{started[-1]} didn't start either. Its log: journalctl -u {started[-1]} -n 50")
 
 
 def _keep_units(system: System, release: Path) -> None:
@@ -318,9 +342,13 @@ def kept_units(release: Path) -> dict[str, str]:
     return {name: (folder / name).read_text(encoding="utf-8") for name in UNIT_FILES if (folder / name).is_file()}
 
 
-def _write_units(system: System, texts: Mapping[str, str], say: Say) -> None:
+def _write_units(system: System, texts: Mapping[str, str], say: Say, only: Sequence[str]) -> None:
+    """Have the unit files as a release has them, and take away the ones it doesn't have.
+
+    :param only: the ones that are looked at
+    """
     changed = False
-    for name in UNIT_FILES:
+    for name in only:
         unit = system.path(UNITS) / name
         unfinished(unit).unlink(missing_ok=True)
         if name not in texts:
@@ -336,7 +364,8 @@ def _write_units(system: System, texts: Mapping[str, str], say: Say) -> None:
             changed = True
     if changed:
         system.run(["systemctl", "daemon-reload"])
-    system.run(["systemctl", "enable", "--quiet", *(name for name in AT_BOOT if name in texts)])
+    if at_boot := [name for name in AT_BOOT if name in texts and name in only]:
+        system.run(["systemctl", "enable", "--quiet", *at_boot])
 
 
 def stop(system: System) -> None:
@@ -384,6 +413,9 @@ def move_database(database: Path, to: Path) -> None:
 
 def _database_back(database: Path, aside: Path) -> None:
     """Have the database as it was before the switch, as far as the switch came."""
+    for extra in (".unfinished", ".unfinished-journal"):
+        # A copy that was cut off, as large as the settings
+        aside.with_name(aside.name + extra).unlink(missing_ok=True)
     if aside.exists():
         # What the new release made of it is no use to the one before
         for extra in ("-shm", "-wal"):
@@ -400,11 +432,15 @@ def remove_old_copies(system: System, database: Path, say: Say) -> None:
     """Keep the newest copies of the settings database that were made here, and every one that somebody named."""
     if not database.parent.is_dir():
         return
-    copies = sorted(
-        file
-        for file in database.parent.iterdir()
-        if file.name.startswith(database.name) and _COPY.fullmatch(file.name.removeprefix(database.name))
-    )
+    copies = []
+    for file in sorted(database.parent.iterdir()):
+        word = file.name.removeprefix(database.name)
+        if word == file.name:
+            continue
+        if _HALF_COPY.fullmatch(word):
+            file.unlink(missing_ok=True)
+        elif _COPY.fullmatch(word):
+            copies.append(file)
     for copy in copies[:-COPIES]:
         say(f"Removing the old copy of the settings {copy.name}")
         for extra in _DATABASE_FILES:
@@ -520,7 +556,11 @@ def go_back(system: System, settings: config.Config, say: Say, step: Step = no_s
         say=say,
         step=step,
     )
-    # It says what was before the newer one, which an update brings again
-    system.path(BEFORE).unlink(missing_ok=True)
-    remove_old_copies(system, database, say)
+    try:
+        # It says what was before the newer one, which an update brings again
+        system.path(BEFORE).unlink(missing_ok=True)
+        remove_old_copies(system, database, say)
+    except OSError as error:
+        # The one before runs: tidying up around it doesn't undo that
+        say(f"Not everything could be tidied up after going back: {error}")
     say(f"Mycodo {release.name} runs again")

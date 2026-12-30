@@ -10,7 +10,7 @@
   {% elif found.compared %}
   <p>{{ ngettext("%(num)d change.", "%(num)d changes.", found.commits) }}</p>
   {% else %}
-  <p>{{ _("The version that runs now isn't one GitHub knows, so it can't be told what's new.") }}</p>
+  <p>{{ _("The version that runs now isn't one GitHub knows, so it can't be told what's new. If somebody changed Mycodo's own code here, those changes aren't in the new version.") }}</p>
   {% endif %}
 </section>
 <form class="card" method="post" action="/system/update">

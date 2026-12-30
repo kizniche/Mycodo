@@ -4,7 +4,7 @@ An update stops the thing that runs your greenhouse. It's usually over in less t
 
 ## Updating from the web interface
 
-The **System** page has a section called **Updates**. Once a day Mycodo asks GitHub whether there's a newer version, and **Look now** asks right away. If there is one, its changes are listed there. You can turn off the daily check, in which case nothing is asked until you do. GitHub learns no more from it than from any visitor: your address, and that a Mycodo asked.
+The **System** page has a section called **Updates**. Once a day Mycodo asks GitHub whether there's a newer version, and **Look now** asks right away. If there is one, its changes are listed there. You can turn off the daily check, in which case nothing is asked until you do. GitHub is asked what's new since the version you have, so it learns your address and which version that is.
 
 Until Mycodo 9 is released, "newer version" means the newest state of its development that passed all of the automated tests, which includes a complete installation on a fresh system.
 
@@ -25,7 +25,7 @@ Only an Admin can start an update, or more precisely, someone whose role allows 
 
 Steps 2 to 4 usually take 10 to 40 seconds. The page follows along, and continues by itself after the web interface has been restarted. You can also close it: the update is carried out by a service of its own and doesn't need a browser.
 
-A light that shouldn't go off for this can be set to **Left as it is** under both **When Mycodo stops** and **Default state**. [More about that](outputs.md#left-as-it-is).
+A light that shouldn't go off for this can be set to **Left as it is** under both **When Mycodo stops** and **Default state**. [More about that](outputs.md#left-as-it-is). One that was switched on for a certain time then stays on, though: the end of that time isn't kept while Mycodo is stopped. The page points out if there is one.
 
 ## If something goes wrong
 
@@ -52,5 +52,7 @@ sudo mycodo-admin update
 This asks GitHub, tells you what's new, and updates once you agree. `sudo mycodo-admin update --back` goes back. Both are useful when the web interface can't be reached. They're described with the other [mycodo-admin commands](../reference/mycodo-admin.md).
 
 ## What an update doesn't do
+
+It doesn't keep changes that you've made to Mycodo's own code. Modules you've added yourself aren't part of that code, and stay.
 
 It doesn't update the operating system, InfluxDB, or modules you've added yourself. If a new version needs a program from Debian that isn't installed, the update stops before anything is changed and shows you the command that installs it.

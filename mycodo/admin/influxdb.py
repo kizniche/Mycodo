@@ -134,7 +134,10 @@ def access_with(url: str, operator: str, org: str = ORG) -> Access:
     else:
         org_id = str(_ask("POST", f"{url}/api/v2/orgs", operator, {"name": org}, f"making the org {org}")["id"])
     listed = _ask(
-        "GET", f"{url}/api/v2/buckets?{urllib.parse.urlencode({'orgID': org_id, 'limit': 100})}", operator, None,
+        "GET",
+        f"{url}/api/v2/buckets?{urllib.parse.urlencode({'orgID': org_id, 'limit': 100})}",
+        operator,
+        None,
         "listing its buckets",
     )
     buckets = {str(one["name"]): str(one["id"]) for one in (listed or {}).get("buckets", [])}
@@ -201,8 +204,18 @@ def recover(system: System, url: str) -> tuple[str, str]:
         listed = system.run([influxd, "recovery", "auth", "list", "--bolt-path", bolt], user=owner, secret=True)
         before = {row[0] for row in _rows(listed.out)}
         made = system.run(
-            [influxd, "recovery", "auth", "create-operator", "--bolt-path", bolt, "--org", org, "--username",
-             users[0][-1]],
+            [
+                influxd,
+                "recovery",
+                "auth",
+                "create-operator",
+                "--bolt-path",
+                bolt,
+                "--org",
+                org,
+                "--username",
+                users[0][-1],
+            ],
             user=owner,
             secret=True,
         )

@@ -38,6 +38,7 @@ PAGES_MOST = 5
 COMMIT = re.compile(r"[0-9a-f]{40}")
 # A file that changes the settings database
 _MIGRATION = re.compile(r"mycodo/db/migrations/versions/[^/]+\.py")
+_OPTIONS_VERSION = re.compile(r"^[-+].*\boptions_version\b", re.MULTILINE)
 _MERGED = re.compile(r"Merge pull request #(\d+) from \S+\s*\n\s*(.+)")
 _SQUASHED = re.compile(r"(.+) \(#(\d+)\)")
 
@@ -126,10 +127,7 @@ class GitHub:
             return Difference("unknown")
         commits = self._list(answer, "commits")
         status, total = str(answer.get("status")), int(answer.get("total_commits") or 0)
-        files = [str(file.get("filename")) for file in self._list(answer, "files")]
-        settings = "yes" if any(_MIGRATION.fullmatch(name) for name in files) else "no"
-        if settings == "no" and len(files) >= FILES_MOST:
-            settings = "maybe"
+        settings = _settings_changed(self._list(answer, "files"))
         for page in range(2, PAGES_MOST + 1):
             if len(commits) >= total:
                 break
@@ -191,6 +189,23 @@ class GitHub:
 
 class _NotThere(GitHubError):
     pass
+
+
+def _settings_changed(files: list[dict[str, Any]]) -> str:
+    """Whether the settings are changed for a version, by the files that differ in it: "yes", "no" or "maybe"."""
+    if any(_MIGRATION.fullmatch(str(file.get("filename"))) for file in files):
+        return "yes"
+    if len(files) >= FILES_MOST:
+        # There are more than GitHub lists
+        return "maybe"
+    for file in files:
+        if not str(file.get("filename")).startswith("mycodo/builtin/") or file.get("status") == "added":
+            continue
+        # A module whose options are kept in another way than before: those of its devices are changed, if there are
+        # any. A large change comes without its lines.
+        if file.get("changes") and _OPTIONS_VERSION.search(str(file.get("patch") or "+options_version")):
+            return "maybe"
+    return "no"
 
 
 def _titles(commits: list[dict[str, Any]]) -> tuple[tuple[int, str], ...]:

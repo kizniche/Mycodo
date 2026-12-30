@@ -8,6 +8,8 @@
   {% endfor %}</tbody>
 </table></div>
 <p class="muted small">{{ _("A Function that controls one of them takes it over again when it runs. What an output does is set on its own page: \"When Mycodo stops\" and \"Default state\". \"Left as it is\" for both means that an update doesn't switch it.") }}</p>
+{% set without_end = outputs|selectattr("without_end")|map(attribute="name")|list %}
+{% if without_end %}<p class="notice">{{ _("On for a time only, and that isn't kept when Mycodo stops. Left as it is, it stays on until something switches it off:") }} {{ without_end|join("; ") }}</p>{% endif %}
 {% else %}
 <p>{{ _("No output is on now, and none goes on for it.") }}</p>
 {% endif %}

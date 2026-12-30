@@ -28,7 +28,8 @@ class Made:
     date: str
     message: str = "A change"
     passed: bool = True
-    files: tuple[str, ...] = ("mycodo/__init__.py",)
+    # Their names, or all GitHub says of one
+    files: tuple[str | dict, ...] = ("mycodo/__init__.py",)
 
 
 @dataclass
@@ -110,7 +111,8 @@ class PlayedGitHub:
                 ],
             }
             if page == 1:
-                answer["files"] = [{"filename": file} for one in new for file in one.files][:300]
+                files = [file for one in new for file in one.files][:300]
+                answer["files"] = [file if isinstance(file, dict) else {"filename": file} for file in files]
             return 200, json.dumps(answer).encode()
         packed = re.fullmatch(rf"/{REPOSITORY}/tar\.gz/(\w+)", url.path)
         if packed and packed.group(1) in names:
