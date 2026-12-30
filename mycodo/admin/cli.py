@@ -137,6 +137,8 @@ def build_parser() -> argparse.ArgumentParser:
         "when it starts, and so does the next install.",
     )
     recover.add_argument("--at-boot", action="store_true", help=argparse.SUPPRESS)
+    # Whoever asks has the lock, and writes down how the update ended. An older version asks this of a newer one.
+    recover.add_argument("--for-another", action="store_true", help=argparse.SUPPRESS)
 
     uninstall = commands.add_parser("uninstall", help="remove Mycodo from this system")
     uninstall.add_argument("--purge", action="store_true", help="also remove the settings, the data and the logs")
@@ -267,7 +269,7 @@ def _system_command(args: argparse.Namespace) -> int:
                 return update.serve(system)
             return (update.back if args.back else update.update)(system, yes=args.yes)
         elif args.command == "recover":
-            _recover(system, args.at_boot)
+            _recover(system, args.at_boot, args.for_another)
         elif args.command == "uninstall":
             install.uninstall(system, purge=args.purge)
         elif args.command == "status":
@@ -300,12 +302,15 @@ def _system_command(args: argparse.Namespace) -> int:
     return 0
 
 
-def _recover(system: System, at_boot: bool) -> None:
+def _recover(system: System, at_boot: bool, for_another: bool = False) -> None:
     from mycodo.admin import install, switch, update
     from mycodo.admin.system import AdminError, say
 
     if not system.is_root():
         raise AdminError("This needs root: run it with sudo")
+    if for_another:
+        switch.recover(system, say)
+        return
     with install.one_at_a_time(system):
         if switch.recover(system, say, at_boot=at_boot):
             update.cut_off(system, True, update.CUT_OFF if at_boot else "It was ended in the middle of it")

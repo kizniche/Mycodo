@@ -56,6 +56,7 @@ from mycodo.admin.system import (
     RUN,
     SOURCE_INFO,
     UNITS,
+    UPDATE_LOCK,
     UPDATE_SOCKET_UNIT,
     UPDATE_STATE,
     UPDATE_UNIT,
@@ -165,7 +166,7 @@ def install(system: System, options: Options, say: Say = say_aloud) -> None:
     uv = _check(system, options)
     with one_at_a_time(system):
         # One that was cut off, on a system that went on running: this one starts from a whole Mycodo
-        switch.recover(system, say)
+        switch.undo_a_cut(system, say)
         remove_unfinished(system, say)
         _install(system, options, uv, say)
 
@@ -233,8 +234,9 @@ def _install_release(
         say(f"Not everything could be tidied up after the install: {error}")
     if not options.no_start and not system.run(["systemctl", "start", UPDATE_SOCKET_UNIT], check=False).ok:
         # It isn't started while its service still runs, which is so for a minute after going back to a release
-        # without it. That one isn't doing anything: this install wouldn't be running then.
-        system.run(["systemctl", "stop", UPDATE_UNIT], check=False)
+        # without it. Unless that one is doing something: it may be what runs this install.
+        if not _is_updating(system):
+            system.run(["systemctl", "stop", UPDATE_UNIT], check=False)
         if not system.run(["systemctl", "start", UPDATE_SOCKET_UNIT], check=False).ok:
             say(f"Updating from the web interface doesn't work: {UPDATE_SOCKET_UNIT} didn't start")
     unserved = None
@@ -281,6 +283,20 @@ def one_at_a_time(system: System) -> Iterator[None]:
         except OSError:
             raise AdminError("Another mycodo-admin install or uninstall is running") from None
         yield
+
+
+def _is_updating(system: System) -> bool:
+    """Whether an update is being done (see mycodo.admin.update), which runs an install."""
+    import fcntl
+
+    try:
+        with system.path(UPDATE_LOCK).open("r") as opened:
+            fcntl.flock(opened, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    except OSError:
+        return False
+    return False
 
 
 def _check(system: System, options: Options) -> str:

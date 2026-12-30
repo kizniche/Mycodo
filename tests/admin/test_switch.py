@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from mycodo.admin import install, switch
+from mycodo.admin import install, switch, update
 from mycodo.admin.system import NOTE, UNDOER, AdminError, Result
 from tests.admin.conftest import DAEMON, linux
 from tests.admin.test_install import quiet, releases
@@ -415,6 +415,14 @@ def test_a_button_whose_service_still_runs_from_before(system, ready):
     install.install(system, options, said.append)
     assert len(tried) == 2 and ["systemctl", "stop", "mycodo-update.service"] in system.commands
     assert not any("doesn't work" in line for line in said)
+    # An update is being done, which this install can be part of: it isn't ended by that
+    system.effects.remove(refused)
+    system.answers["systemctl start mycodo-update.socket"] = Result(1, "", "refusing")
+    del system.commands[:]
+    with update.one_update(system):
+        install.install(system, options, said.append)
+    assert ["systemctl", "stop", "mycodo-update.service"] not in system.commands
+    assert any("doesn't work" in line for line in said)
 
 
 @linux
@@ -443,7 +451,7 @@ def test_an_install_that_was_killed_is_put_right_by_the_next(system, ready, sett
 @linux
 def test_a_note_that_cant_be_read_isnt_a_switch(system, ready):
     install.install(system, install.Options(source=ready.source, uv=ready.uv, no_influxdb=True), quiet)
-    for text in ("", "[]", json.dumps({"release": "x"})):
+    for text in ("", "[]"):
         system.path(NOTE).write_text(text, encoding="utf-8")
         assert switch.recover(system, quiet) is False
         assert not system.path(NOTE).exists() and system.runs
@@ -453,6 +461,55 @@ def test_a_note_that_cant_be_read_isnt_a_switch(system, ready):
         encoding="utf-8",
     )
     assert switch.before(system) is None
+
+
+def test_a_note_of_a_newer_version_isnt_thrown_away(system, ready):
+    """This version can't undo that switch. It's known when the system starts, by the one that can."""
+    install.install(system, install.Options(source=ready.source, uv=ready.uv, no_influxdb=True), quiet)
+    text = json.dumps({"release": "x", "previous": None, "more": 1})
+    system.path(NOTE).write_text(text, encoding="utf-8")
+    with pytest.raises(AdminError, match="restart it"):
+        switch.recover(system, quiet)
+    assert switch.cut_off(system) and system.path(NOTE).read_text(encoding="utf-8") == text
+
+
+@linux
+@pytest.mark.parametrize("how", ["works", "fails", "missing"])
+def test_a_cut_is_undone_by_the_newer_release(system, ready, settings_file, programs, monkeypatch, how):
+    options = install.Options(source=ready.source, uv=ready.uv, no_influxdb=True)
+    install.install(system, options, quiet)
+    settings_file.write_text("settings of v1", encoding="utf-8")
+    first = releases(system)[0]
+    # What the newer one has in its unit file isn't left behind
+    changed = install.UNITS_TEXTS | {"mycodo-recover.service": "the newer one's"}
+
+    def killed(*arguments, **more):
+        raise PowerCut
+
+    with monkeypatch.context() as patched:
+        patched.setattr(install, "UNITS_TEXTS", changed)
+        patched.setattr(switch, "_start", killed)
+        patched.setattr(switch, "undo", killed)
+        with pytest.raises(PowerCut):
+            install.install(system, options, quiet)
+    program = system.path(UNDOER) / "venv/bin/mycodo-admin"
+    if how != "missing":
+        program.write_text("", encoding="utf-8")
+    asked = []
+
+    def newer(words, env):
+        if words[0] == str(program):
+            asked.append(words[1:])
+            if how == "works":
+                switch.recover(system, quiet)
+
+    system.effects.append(newer)
+    assert switch.undo_a_cut(system, quiet)
+    assert asked == ([] if how == "missing" else [["recover", "--for-another"]])
+    assert switch.current(system).name == first and system.runs and not switch.cut_off(system)
+    assert settings_file.read_text(encoding="utf-8") == "settings of v1"
+    assert units(system)["mycodo-recover.service"] == install.UNITS_TEXTS["mycodo-recover.service"]
+    assert not switch.undo_a_cut(system, quiet)
 
 
 def test_a_file_is_written_whole(tmp_path, monkeypatch):

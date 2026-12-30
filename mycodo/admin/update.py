@@ -202,7 +202,7 @@ class Updates:
     def back(self) -> dict[str, Any]:
         """Have the version before run again."""
         with self._one("back"), install.one_at_a_time(self.system):
-            switch.recover(self.system, self._line)
+            switch.undo_a_cut(self.system, self._line)
             found = switch.before(self.system)
             if found is not None:
                 self._note(to=_shown(about_release(switch.release_of(self.system, found.release))))
@@ -257,9 +257,9 @@ class Updates:
     def _undo_a_cut(self) -> None:
         """Undo what the installer had begun, when it was ended before it could do that itself."""
         with switch.uninterrupted():
-            if switch.under_way(self.system) is not None:
+            if switch.cut_off(self.system):
                 with install.one_at_a_time(self.system):
-                    switch.recover(self.system, self._line)
+                    switch.undo_a_cut(self.system, self._line)
 
     def _installs(self, line: str) -> None:
         """A line the installer wrote."""
@@ -408,7 +408,7 @@ class Service:
         """Clean up after this service itself was killed in the middle of an update."""
         system = self._updates.system
         with contextlib.suppress(AdminError), one_update(system), install.one_at_a_time(system):
-            went_back = switch.recover(system, logger.warning)
+            went_back = switch.undo_a_cut(system, logger.warning)
             install.remove_unfinished(system, logger.info)
             cut_off(system, went_back, "It was ended in the middle of it")
 
@@ -554,7 +554,7 @@ def update(system: System, yes: bool, say: switch.Say = say_aloud) -> int:
         say("If somebody changed Mycodo's own code here: those changes aren't in it.")
     say(
         "Measuring and Functions stop while it's changed, usually for 10 to 40 seconds. Each output goes to what's set "
-        'under "When Mycodo stops", and then to its "Default state".'
+        'under "When Mycodo stops", and then to its "Default state". One that\'s held off stays off.'
     )
     if found["settings"] != "no":
         say(

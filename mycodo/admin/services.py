@@ -49,6 +49,10 @@ After=network.target {RECOVER_UNIT}
 # As root: it installs. What it can be asked is in mycodo.admin.update, and it's nothing but to look, to update to
 # a commit that it checks itself, and to go back. It ends by itself when nobody asks anything.
 ExecStart={CURRENT}/venv/bin/mycodo-admin update --serve
+# When this service was killed in the middle of an update, the newer one of the two releases undoes that first: the
+# one that runs now may not know how, or not have this service at all
+ExecStartPre=-/bin/sh -c 'test ! -e {NOTE} || exec {UNDOER}/venv/bin/mycodo-admin recover'
+TimeoutStartSec=300
 Restart=on-failure
 RestartSec=5
 # The install that it runs is told to stop by it, and gets the time to put the release before back

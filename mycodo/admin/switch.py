@@ -148,6 +148,13 @@ def _read(file: Path, kind: type[T]) -> T | None:
         return None
 
 
+def _is_json(file: Path) -> bool:
+    try:
+        return isinstance(json.loads(file.read_text(encoding="utf-8")), dict)
+    except (OSError, ValueError):
+        return False
+
+
 def switch(
     system: System,
     settings: config.Config,
@@ -274,6 +281,32 @@ def _drop_the_last(system: System, units: Mapping[str, str], at_boot: bool = Fal
     system.run(["systemctl", "daemon-reload"], check=False)
 
 
+def cut_off(system: System) -> bool:
+    """Whether there's a note of a switch that isn't over. It may be one that this version can't read."""
+    return system.path(NOTE).exists()
+
+
+def undo_a_cut(system: System, say: Say) -> bool:
+    """Have a switch that was cut off undone by the newer one of its two releases, as the service at the start of the
+    system does: this one may be the older one, which can't know what the newer one changed. Whoever calls this has
+    the lock. Returns whether there was one."""
+    if not cut_off(system):
+        return False
+    undoer = system.path(UNDOER) / "venv/bin/mycodo-admin"
+    if undoer.exists():
+        with uninterrupted():
+            try:
+                done = system.run([undoer, "recover", "--for-another"], check=False)
+            except AdminError as error:
+                say(str(error))
+            else:
+                for line in (*done.out.splitlines(), *done.err.splitlines()):
+                    say(line)
+        if not cut_off(system):
+            return True
+    return recover(system, say)
+
+
 def recover(system: System, say: Say, at_boot: bool = False) -> bool:
     """Undo a switch that was cut off. Returns whether there was one.
 
@@ -281,6 +314,13 @@ def recover(system: System, say: Say, at_boot: bool = False) -> bool:
     """
     note = under_way(system)
     if note is None:
+        if _is_json(system.path(NOTE)):
+            # Whoever wrote it knows more than this version does. To take it away would leave Mycodo stopped, with
+            # nobody to undo it.
+            raise AdminError(
+                "An update was cut off, and it takes the version it was to to undo it. That's done when the system "
+                "starts: restart it"
+            )
         # Written whole or not at all, so one that can't be read isn't a switch
         system.path(NOTE).unlink(missing_ok=True)
         return False
@@ -317,6 +357,10 @@ def undo(system: System, note: UnderWay, say: Say, at_boot: bool = False) -> Non
             say(f"Its unit files couldn't all be put back: {error}")
         _point_to(system, previous)
         _done(system)
+        if RECOVER_UNIT in units:
+            # Not needed any more as the newer release has it
+            with contextlib.suppress(AdminError, OSError):
+                _write_units(system, units, lambda line: None, only=(RECOVER_UNIT,))
         _drop_the_last(system, units, at_boot)
         if note.built and release != previous:
             shutil.rmtree(release, ignore_errors=True)
