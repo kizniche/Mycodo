@@ -164,7 +164,7 @@ class DashboardService:
         with self._database.write() as session:
             row = self._row(session, dashboard_id)
             _room_for_a_widget(row)
-            below = max((one.y + one.height for one in row.widgets), default=0)
+            below = _below(row)
             x, y, width, height = _placed(place if place is not None else (0, below, declared.width, declared.height))
             made = Widget(module=kind, name=_widget_name(name), x=x, y=y, width=width, height=height, options={})
             row.widgets.append(made)
@@ -199,8 +199,7 @@ class DashboardService:
         with self._database.write() as session:
             row = self._widget(session, widget_id)
             _room_for_a_widget(row.dashboard)
-            below = max(one.y + one.height for one in row.dashboard.widgets)
-            made = self._put_copy(row.dashboard, row, (row.x, min(below, ROWS_MOST)))
+            made = self._put_copy(row.dashboard, row, (row.x, _below(row.dashboard)))
             session.flush()
             return _widget_info(made)
 
@@ -296,6 +295,11 @@ def _room(rows: Sequence[Dashboard]) -> None:
 def _room_for_a_widget(row: Dashboard) -> None:
     if len(row.widgets) >= WIDGETS_MOST:
         raise ServiceError(f"A dashboard can have {WIDGETS_MOST} widgets at most")
+
+
+def _below(row: Dashboard) -> int:
+    """The first row under all widgets of a dashboard. A page moves those apart that are in one place."""
+    return min(ROWS_MOST, max((one.y + one.height for one in row.widgets), default=0))
 
 
 def _declared(kind: str) -> WidgetKind:

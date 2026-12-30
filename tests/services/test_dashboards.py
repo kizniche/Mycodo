@@ -190,3 +190,10 @@ def test_a_user_picks_the_page_after_a_login(service, database):
     service.delete(board.id)
     assert users.get(kyle.id).landing_page is None
     assert users.update(kyle.id, landing_page="overview").landing_page == "overview"
+
+
+def test_a_widget_can_be_added_when_one_is_at_the_very_bottom(service):
+    board = service.add("Tent")
+    lowest = service.add_widget(board.id, "text", place=(0, limits.ROWS_MOST, 4, 3))
+    assert service.add_widget(board.id, "text").y == limits.ROWS_MOST
+    assert service.copy_widget(lowest.id).y == limits.ROWS_MOST
