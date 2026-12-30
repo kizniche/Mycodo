@@ -72,7 +72,7 @@ nav:
     - Starting, stopping and failing: understand/running.md
     - Holding a setpoint: understand/holding.md
     - "Methods: schedules and programs": understand/methods.md
-    - Modules, and whose code runs where: understand/modules.md
+    - Modules, and where their code runs: understand/modules.md
   - Look it up:
     - Inputs: reference/inputs/index.md
     - Outputs: reference/outputs/index.md
