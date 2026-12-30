@@ -1,7 +1,9 @@
 """What a user is told of, and when: one message for a problem, one when it's over, and never too many."""
 
 import asyncio
+import contextlib
 import json
+import random
 import threading
 import time
 from datetime import datetime, timedelta
@@ -25,6 +27,8 @@ EMAIL = {
     "email_user": "me@example.org",
 }
 PROBE, FAN, HEATER, DOSE = "probe", "fan", "heater", "dose"
+# How many random sequences are tried
+SEEDS = 12
 KINDS = {PROBE: "input", FAN: "input", HEATER: "output", DOSE: "action"}
 
 
@@ -754,3 +758,185 @@ async def test_the_page_says_what_went_wrong_last(told):
     await told.after(1)
     state = told.notifier.state()["ntfy"]
     assert state["error"] == "no route" and state["waiting"] == 1 and state["last_sent"]
+
+
+@pytest.mark.parametrize("restarts", [False, True])
+async def test_what_waits_for_a_way_thats_switched_off_is_told_by_the_other(told, restarts):
+    """ntfy doesn't work, so the user switches it off and email on."""
+    await told.begun()
+    told.is_now(PROBE, "error", "No answer")
+    await told.after(400)
+    told.sent.clear()
+    told.fails = NotSent("no route", away=True)
+    await told.again(stops=False)
+    told.is_now(PROBE, "running")
+    told.is_now(HEATER, "error", "Stuck")
+    await told.after(HOLD + 100)
+    assert len(told.notifier._queue) == 2
+    told.service.save({"ntfy": False} | EMAIL)
+    if restarts:
+        await told.again()
+        told.is_now(HEATER, "error", "Stuck")
+    else:
+        await told.notifier.settings_changed()
+    told.fails = None
+    await told.after(200)
+    assert {way for way, _ in told.sent} == {"email"}
+    assert told.titles == ["Mycodo ended unexpectedly", "Heater has a problem, Probe is all right again"]
+
+
+async def test_a_server_that_hangs_has_time_to_recover(told):
+    await told.begun()
+    told.fails = NotSent("got it and didn't say whether it's sent", unsure=True)
+    told.is_now(HEATER, "error", "Stuck")
+    await told.after(500)
+    told.fails = None
+    await told.after(200)
+    assert told.titles == ["Heater has a problem"]
+
+
+async def test_that_its_over_isnt_lost_with_its_message(told):
+    await told.begun()
+    told.is_now(HEATER, "error", "Stuck")
+    await told.after(100)
+    told.fails = NotSent("no route", away=True)
+    told.is_now(HEATER, "running")
+    await told.after(26 * HOUR, step=30)
+    told.fails = None
+    await told.after(400, step=5)
+    assert told.titles == ["Heater has a problem", "Heater is all right again"]
+
+
+async def test_that_its_over_is_told_though_it_failed_again_meanwhile(told):
+    """Nothing gets through after the first message, whatever happens. In the end it's all right."""
+    await told.begun()
+    told.is_now(HEATER, "error", "Stuck")
+    await told.after(100)
+    told.fails = NotSent("550 no such user", final=True)
+    for state in ("running", "error", "running"):
+        told.is_now(HEATER, state, "Stuck")
+        await told.after(500)
+    told.fails = None
+    await told.after(25 * HOUR, step=30)
+    assert told.titles == ["Heater has a problem", "Heater is all right again"]
+
+
+async def test_a_reminder_isnt_added_to_one_that_waits(told):
+    await told.begun(**NTFY, remind=5)
+    told.fails = NotSent("no route", away=True)
+    told.is_now(HEATER, "error", "Stuck")
+    await told.after(16 * HOUR, step=30)
+    assert len(told.notifier._queue) == 1
+    told.fails = None
+    await told.after(400)
+    assert told.titles[0] == "Heater has a problem"
+
+
+async def test_that_mycodo_ended_is_told_however_long_it_takes(told):
+    await told.begun()
+    told.fails = NotSent("no route", away=True)
+    await told.again(stops=False)
+    await told.after(30 * HOUR, step=30)
+    # It ended once more: the newest is what's told
+    kept = json.loads(told.file.read_text()) if told.file.exists() else {}
+    told.notifier._told_ended = 0.0
+    await told.again(stops=False)
+    assert kept and [one.about.ended for one in told.notifier._queue] == [True]
+    told.fails = None
+    await told.after(10)
+    assert told.titles == ["Mycodo ended unexpectedly"]
+
+
+async def test_whats_told_of_a_device_arrives_in_order(told):
+    """A server that takes a message only later: the one after it waits, and another device's doesn't."""
+    await told.begun()
+
+    def later(way, settings, mail):
+        if mail.title == "Heater has a problem" and told.time < until:
+            raise NotSent("451 try later", reached=True)
+        told.sent.append((way, mail))
+
+    until, told.notifier._send = told.time + 500, later
+    told.is_now(HEATER, "error", "Stuck")
+    await told.after(10)
+    told.is_now(HEATER, "running")
+    await told.after(100)
+    told.is_now(FAN, "error", "No answer")
+    await told.after(380)
+    assert told.titles == ["Fan has a problem"]
+    await told.after(700)
+    assert told.titles == ["Fan has a problem", "Heater has a problem", "Heater is all right again"]
+
+
+async def test_the_file_isnt_written_before_it_was_read(told, monkeypatch):
+    await told.begun()
+    told.fails = NotSent("no route", away=True)
+    told.is_now(HEATER, "error", "Stuck")
+    await told.after(10)
+    told.notifier._changed = True
+    await told.notifier.save(running=False)
+    before = told.file.read_text()
+
+    def broken(self):
+        raise RuntimeError("the settings can't be read")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(NotificationService, "values", broken)
+        with pytest.raises(RuntimeError):
+            await told.begin()
+        told.notifier._changed = True
+        await told.notifier.save(running=False)
+    assert told.file.read_text() == before
+
+
+def as_told(sent):
+    """What someone who reads the messages in order believes of each device in the end."""
+    believes = {}
+    for _, mail in sent:
+        lines = mail.text.split("\n")
+        for one in (PROBE, FAN, HEATER):
+            name = one.capitalize()
+            if f"{name} is all right again" in mail.title or any(x.startswith(f"{name} had a problem") for x in lines):
+                believes[one] = "running"
+            wrong = (f"{name} has a problem", f"{name} still has a problem")
+            if any(one in mail.title for one in wrong) or any(line.startswith(f"{name}: ") for line in lines):
+                believes[one] = "error"
+    return believes
+
+
+@pytest.mark.parametrize("seed", range(SEEDS))
+async def test_whatever_happens_the_user_knows_how_each_device_is(told, seed):
+    dice = random.Random(seed)
+    ways = [NTFY | {"email": False}, EMAIL | {"ntfy": False}, NTFY | EMAIL]
+    await told.begun(**dice.choice(ways), most=dice.choice([3, 10, 100]), remind=dice.choice([None, 5]))
+    state = dict.fromkeys((PROBE, FAN, HEATER), "running")
+    for one in state:
+        told.is_now(one, "running")
+    did = []
+    for _ in range(25):
+        what = dice.choice(["device"] * 4 + ["network"] * 2 + ["restart", "crash", "actions", "ways", "wait"])
+        one = dice.choice(list(state))
+        if what == "device":
+            state[one] = dice.choice(["error", "running"])
+            told.is_now(one, state[one], "Wrong")
+        elif what == "network":
+            told.fails = dice.choice(
+                [None, NotSent("no route", away=True), NotSent("451", reached=True), NotSent("550", final=True)]
+            )
+        elif what in ("restart", "crash"):
+            told.statuses.clear()
+            await told.again(stops=what == "restart")
+            for each, how in state.items():
+                told.is_now(each, how, "Wrong")
+        elif what == "actions":
+            with contextlib.suppress(ModuleError):
+                for number in range(50):
+                    told.notifier.send((DOSE, "Dose"), str(number))
+        elif what == "ways":
+            told.service.save(dice.choice(ways))
+            await told.notifier.settings_changed()
+        did.append((what, one, state[one]))
+        await told.after(dice.choice([5, 100, 400, HOUR, 10 * HOUR, 30 * HOUR]), step=20)
+    told.fails = None
+    await told.after(27 * HOUR, step=20)
+    assert dict.fromkeys(state, "running") | as_told(told.sent) == state, did

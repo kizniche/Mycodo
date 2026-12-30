@@ -48,7 +48,7 @@ Two limits prevent a mistake from turning into hundreds of messages. **Shortest 
 
 ## When a message can't be sent
 
-If the internet connection is down, messages are kept, and sent within five minutes of its return. A message that arrives late says when it was from. After a day a message is given up, but not the problem: if the device still has it, you get a new message about it as soon as one can be sent.
+If the internet connection is down, messages are kept, and sent within five minutes of its return. A message that arrives late says when it was from. After a day a message is given up, but not what it was about: as soon as one can be sent, you get a new message that says how the device is by then.
 
 If your mail server refuses a message for good, for example because an address is wrong, it's tried three times. The **Notifications** page shows when the last message was sent, and why one couldn't be.
 

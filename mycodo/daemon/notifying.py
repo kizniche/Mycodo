@@ -21,7 +21,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, TypeVar
@@ -53,6 +53,8 @@ AWAY_MOST = 300.0
 # Seconds after which one that still couldn't be sent is given up, and how often one is tried that a server refuses
 # for good, or that it may have sent
 GIVEN_UP, FEW = 86400.0, 3
+# Seconds before the second and the third try of one that may have been sent: a server that hangs has time to recover
+UNSURE_AGAIN = (600.0, 3600.0)
 # A message that's sent more than so many seconds late says when it's from
 LATE = 300.0
 HOUR = 3600.0
@@ -82,25 +84,40 @@ class Problem:
     right_since: float | None = None
     # When it was told of, or last reminded of
     told_at: float | None = None
+    # A message about it was sent, also if a later one is given up: that it's over is news then
+    known: bool = False
     # Its time was over, and it couldn't be told of
     held_back: bool = False
     # Not told of again before this: its message was refused for good
     not_before: float = 0.0
 
 
-@dataclass
+@dataclass(eq=False)
 class Over:
+    """That a device is all right again, after a problem the user was told of."""
+
+    device: str
     name: str
     lasted: float
+    # Not told of before this: its message was refused for good
+    not_before: float = 0.0
 
 
 @dataclass(eq=False)
 class About:
-    """The problems a message tells of, the same for each way it's sent. By the ID of the device."""
+    """What a message tells of, the same for each way it's sent."""
 
+    # The IDs of the devices that have a problem
     devices: tuple[str, ...] = ()
+    overs: tuple[Over, ...] = ()
+    # That Mycodo itself ended unexpectedly
+    ended: bool = False
     # One of the ways has sent it
     sent: bool = False
+
+    @property
+    def all_devices(self) -> set[str]:
+        return {*self.devices, *(over.device for over in self.overs)}
 
 
 @dataclass(eq=False)
@@ -199,6 +216,8 @@ class Notifier:
         # The file is written in threads: one that comes late doesn't write what's older than what's there
         self._file_lock = threading.Lock()
         self._asked_to_write = self._written = 0
+        # Not before it was read: it holds what's still to be sent
+        self._may_write = False
 
     # What the daemon tells it
 
@@ -242,7 +261,9 @@ class Notifier:
                 kept = await _in_a_thread("read-notifications", self._load)
         except TimeoutError:
             logger.error("%s can't be read: what was to be sent isn't known", self._file)
+            self._may_write = True
             return
+        self._may_write = True
         self._restore(kept, now)
         if kept.running is not None:
             self._ended_unexpectedly(kept.running, last_alive)
@@ -295,9 +316,9 @@ class Notifier:
             one.next_at, one.refused = 0.0, 0
         for problem in self._problems.values():
             problem.not_before = 0.0
-        if any(not self._settings[one.way] for one in self._queue):
-            self._queue = [one for one in self._queue if self._settings[one.way]]
-            self._changed = True
+        for over in self._overs:
+            over.not_before = 0.0
+        self._leave_ways_that_are_off()
         self._wake.set()
         for event in self._to_send.values():
             event.set()
@@ -368,12 +389,15 @@ class Notifier:
             if problem.told_at is None and now >= problem.not_before
         }
         again = float(self._settings["remind"] or 0.0) * HOUR
+        # One whose message still waits isn't reminded of
+        waiting = {device_id for one in self._queue if not one.about.sent for device_id in one.about.devices}
         reminded = [
             device_id
             for device_id, problem in open_ones.items()
-            if again and problem.told_at is not None and now >= problem.told_at + again
+            if again and problem.told_at is not None and now >= problem.told_at + again and device_id not in waiting
         ]
-        if not (self._overs or reminded or any(left <= 0 for left in due.values())):
+        overs = self._overs_to_tell(now)
+        if not (overs or reminded or any(left <= 0 for left in due.values())):
             self._gathers = None
             return
         if self._gathers is None:
@@ -390,8 +414,34 @@ class Notifier:
         new = [one for one, left in due.items() if left <= min(TAKEN_ALONG, self._due_after(one) / 2)]
         for device_id in (*new, *reminded):
             open_ones[device_id].told_at = now
-        self._tell(new, reminded, self._overs, now)
-        self._overs, self._missed, self._gathers = [], 0, None
+        for over in self._overs:
+            if over.device in new:
+                # The user still takes it for broken since the time before: that it's over is news then
+                open_ones[over.device].known = True
+        # What's told now of one that has a problem again is that
+        self._overs = [over for over in self._overs if over not in overs and over.device not in (*new, *reminded)]
+        self._gathers = None
+        self._tell(new, reminded, overs, now)
+        self._missed = 0
+
+    def _overs_to_tell(self, now: float) -> list[Over]:
+        """Those that are all right again and still are. One that has a problem that wasn't told of yet waits: it can
+        be over in a moment, or it's told instead."""
+        kept = []
+        for over in self._overs:
+            problem = self._problems.get(over.device)
+            wanted = self._settings["over"] and over.device not in self._left_out
+            if wanted and (problem is None or problem.told_at is None):
+                kept.append(over)
+            elif wanted and problem is not None:
+                problem.known = True
+        if len(kept) < len(self._overs):
+            self._overs, self._changed = kept, True
+        return [over for over in kept if over.device not in self._problems and now >= over.not_before]
+
+    def _is_over(self, over: Over) -> None:
+        self._overs = [*(one for one in self._overs if one.device != over.device), over]
+        self._changed = True
 
     def _follow(self, device_id: str, problem: Problem, now: float) -> None:
         """Whether it's over."""
@@ -409,16 +459,17 @@ class Notifier:
         if device_id in self._left_out:
             # Told of if it still has it once it isn't left out any more
             self._changed |= problem.told_at is not None
-            problem.told_at, problem.held_back = None, False
+            problem.told_at, problem.known, problem.held_back = None, False, False
         if status.state == RUNNING and problem.right_since is None:
             problem.right_since = now
         if problem.right_since is None or now < problem.right_since + SETTLED:
             return
         del self._problems[device_id]
-        self._changed |= problem.told_at is not None
-        if problem.told_at is not None and self._settings["over"]:
-            self._overs.append(Over(self._name(device_id), problem.right_since - problem.since))
-        elif problem.told_at is None and problem.held_back:
+        told = problem.told_at is not None or problem.known
+        self._changed |= told
+        if told and self._settings["over"]:
+            self._is_over(Over(device_id, self._name(device_id), problem.right_since - problem.since))
+        elif not told and problem.held_back:
             self._missed += 1
             self._changed = True
 
@@ -473,7 +524,7 @@ class Notifier:
         full = Mail(", ".join(titles), "\n".join(lines), **look)  # type: ignore[arg-type]
         short = Mail(", ".join(plain), "What it is, is on Mycodo's pages.", **look)  # type: ignore[arg-type]
         self._sent["devices"].append(now)
-        self._write(now, full, short, About(tuple(wrong)))
+        self._write(now, full, short, About(tuple(wrong), tuple(overs)))
 
     def _write(self, now: float, full: Mail, short: Mail, about: About) -> None:
         """Queue a message of Mycodo's own, one for each way that's set up."""
@@ -490,17 +541,27 @@ class Notifier:
         self._queue.append(one)
         if len(self._queue) > QUEUE_MOST:
             # The oldest of what Actions want sent, before what's wrong with a device
-            left = next((one for one in self._queue if one.device is not None), self._queue[0])
+            left = next((one for one in self._queue if one.device is not None), None) or next(
+                (one for one in self._queue if not one.about.ended), self._queue[0]
+            )
             left.log.warning("A message is given up, since %s others wait: %s", QUEUE_MOST, left.mail.title)
             self._give_up(left)
         self._changed = True
         self._wake.set()
         self._to_send[one.way].set()
 
-    def _give_up(self, one: Waiting, problems_wait: float = 0.0) -> None:
-        """Take a message out that wasn't sent. If none of its ways sent it, its problems count as not told of.
+    def _leave_ways_that_are_off(self) -> None:
+        """What waits for a way that's switched off is told by the others."""
+        for one in [one for one in self._queue if not self._settings[one.way]]:
+            self._give_up(one)
+            if one.about.ended and not one.about.sent and not any(other.about.ended for other in self._queue):
+                about = About(ended=True)
+                self._queue += [Waiting(way, one.mail, one.at, about) for way in WAYS if self._settings[way]]
 
-        :param problems_wait: seconds until they're told of anew
+    def _give_up(self, one: Waiting, wait: float = 0.0) -> None:
+        """Take a message out that wasn't sent. If none of its ways sent it, what it tells of counts as not told.
+
+        :param wait: seconds until that's told anew
         """
         self._drop(one)
         if one.about.sent or any(other.about is one.about for other in self._queue):
@@ -510,7 +571,11 @@ class Notifier:
             # One that was told of later, as a reminder, has that message
             if problem is not None and problem.told_at is not None and problem.told_at <= one.at + 1:
                 problem.told_at, problem.held_back = None, True
-                problem.not_before = self._now() + problems_wait
+                problem.not_before = self._now() + wait
+        later = {over.device for other in self._queue for over in other.about.overs}
+        for over in one.about.overs:
+            if over.device not in later and all(over.device != other.device for other in self._overs):
+                self._is_over(replace(over, not_before=self._now() + wait))
 
     def _ended_unexpectedly(self, boot: str, last: float | None) -> None:
         """The daemon before this one ended without stopping. That's told whatever the most in an hour is."""
@@ -528,8 +593,11 @@ class Notifier:
             text = "The computer it runs on was started again without being shut down, as after a power cut." + (
                 f" Mycodo was last running at {at}." if at else ""
             )
+        # One that still waits says the same of an earlier time
+        for one in [one for one in self._queue if one.about.ended]:
+            self._drop(one)
         mail = Mail(title, text, 4, "warning")
-        self._write(self._now(), mail, mail, About())
+        self._write(self._now(), mail, mail, About(ended=True))
 
     # What Actions want sent
 
@@ -594,19 +662,23 @@ class Notifier:
 
     async def send_due(self, way: str) -> None:
         """Send what's to be sent one way now."""
+        # Devices that an earlier message tells of, which still waits: what's told of one arrives in order
+        before: set[str] = set()
         for one in [one for one in self._queue if one.way == way]:
             now, how = self._now(), self._ways[way]
             if now < how.not_before:
                 return
-            if now < one.next_at or one not in self._queue:
+            if one not in self._queue:
+                continue
+            if now < one.next_at or before & one.about.all_devices:
+                before |= one.about.all_devices
                 continue
             log = one.log
             try:
                 await self._send_now(way, self._as_late(one, now))
             except SomeRefused as error:
                 log.warning("%s", without_addresses(str(error)))
-                self._went(way)
-                one.about.sent = True
+                self._was_sent(one)
             except NotSent as error:
                 how.error, how.failed_at = str(error), datetime.now(UTC)
                 said = without_addresses(str(error))
@@ -616,14 +688,14 @@ class Notifier:
                 if one.refused >= FEW and error.unsure:
                     log.error("It isn't known whether a message was sent (%s): %s", one.mail.title, said)
                     # More often than not it was
-                    one.about.sent = True
+                    self._know(one.about)
                     self._drop(one)
                     continue
                 if one.refused >= FEW:
                     log.error("A message is given up, since it's refused (%s): %s", one.mail.title, said)
-                    self._give_up(one, problems_wait=GIVEN_UP)
+                    self._give_up(one, wait=GIVEN_UP)
                     continue
-                if now - one.at > GIVEN_UP:
+                if now - one.at > GIVEN_UP and not one.about.ended:
                     log.error("A message is given up after a day (%s): %s", one.mail.title, said)
                     self._give_up(one)
                     continue
@@ -633,11 +705,11 @@ class Notifier:
                     wait = error.wait if error.wait is not None else _wait(how.fails)
                     how.not_before = self._now() + (min(wait, AWAY_MOST) if error.away else wait)
                     return
-                one.next_at = self._now() + _wait(one.tries)
+                one.next_at = self._now() + (UNSURE_AGAIN[one.refused - 1] if error.unsure else _wait(one.tries))
+                before |= one.about.all_devices
                 continue
             else:
-                self._went(way)
-                one.about.sent = True
+                self._was_sent(one)
                 log.info("Sent by %s: %s", _NAMES[way], one.mail.title)
             self._drop(one)
 
@@ -646,6 +718,17 @@ class Notifier:
             self._queue.remove(one)
         self._changed = True
         self._wake.set()
+
+    def _was_sent(self, one: Waiting) -> None:
+        self._went(one.way)
+        self._know(one.about)
+
+    def _know(self, about: About) -> None:
+        """The user knows of what a message tells."""
+        about.sent = True
+        for device_id in about.devices:
+            if device_id in self._problems:
+                self._problems[device_id].known = True
 
     def _went(self, way: str) -> None:
         self._ways[way] = _Way(last_sent=datetime.now(UTC))
@@ -722,10 +805,17 @@ class Notifier:
                 raise ValueError(at)
             return now - min(max(clock - at, 0.0), AGO_MOST) if self._clock_right() else now
 
+        def over_of(one: Mapping[str, Any]) -> Over:
+            lasted = float(one["lasted"])
+            if not math.isfinite(lasted):
+                raise ValueError(lasted)
+            return Over(str(one["device"]), str(one["name"]), min(max(lasted, 0.0), AGO_MOST))
+
         for device_id, one in kept.problems.items():
             try:
-                told_at = ago(one["told_at"])
-                self._problems[device_id] = Problem(str(one["message"]), min(ago(one["since"]), told_at), None, told_at)
+                told_at = ago(one["told_at"]) if one["told_at"] is not None else None
+                since, known = ago(one["since"]), bool(one["known"])
+                self._problems[device_id] = Problem(str(one["message"]), since, None, told_at, known)
             except _NOT_AS_WRITTEN:
                 continue
         # Those of one message that goes several ways
@@ -736,19 +826,21 @@ class Notifier:
                 to = tuple(str(address) for address in said["to"])
                 mail = Mail(str(said["title"]), str(said["text"]), int(said["priority"]), str(said["tag"]), to)
                 device = (str(one["device"][0]), str(one["device"][1])) if one["device"] else None
-                about = abouts.setdefault(
-                    int(one["about"]), About(tuple(str(told) for told in one["devices"]), bool(one["sent"]))
-                )
-                if one["way"] in WAYS and self._settings[one["way"]]:
-                    refused = int(one["refused"])
+                devices, overs = tuple(str(told) for told in one["devices"]), tuple(over_of(o) for o in one["overs"])
+                about = About(devices, overs, bool(one["ended"]), bool(one["sent"]))
+                about = abouts.setdefault(int(one["about"]), about)
+                if one["way"] in WAYS:
+                    refused = min(max(int(one["refused"]), 0), FEW - 1)
                     self._queue.append(Waiting(one["way"], mail, ago(one["at"]), about, refused=refused, device=device))
             except _NOT_AS_WRITTEN:
                 continue
         for one in kept.overs:
             try:
-                self._overs.append(Over(str(one["name"]), min(max(float(one["lasted"]), 0.0), AGO_MOST)))
+                self._is_over(over_of(one))
             except _NOT_AS_WRITTEN:
                 continue
+        # Switched off while Mycodo didn't run
+        self._leave_ways_that_are_off()
         if not self._clock_right():
             # When they were isn't known: they don't count as sent just now
             return
@@ -760,9 +852,13 @@ class Notifier:
     async def save(self, running: bool) -> None:
         """Write the file, if there's something new to keep."""
         changed, self._changed = self._changed, False
-        if self._file is None or not changed:
+        if self._file is None or not changed or not self._may_write:
             return
         now, clock = self._now(), time.time()
+
+        def said(over: Over) -> dict[str, Any]:
+            return {"device": over.device, "name": over.name, "lasted": over.lasted}
+
         abouts = {about: number for number, about in enumerate({one.about: None for one in self._queue})}
         kept = {
             "running": self._this_boot() if running else None,
@@ -771,10 +867,11 @@ class Notifier:
                 device_id: {
                     "message": one.message,
                     "since": clock - (now - one.since),
-                    "told_at": clock - (now - one.told_at),
+                    "told_at": clock - (now - one.told_at) if one.told_at is not None else None,
+                    "known": one.known,
                 }
                 for device_id, one in self._problems.items()
-                if one.told_at is not None
+                if one.told_at is not None or one.known
             },
             "queue": [
                 {
@@ -784,13 +881,15 @@ class Notifier:
                     "device": one.device,
                     "about": abouts[one.about],
                     "devices": one.about.devices,
+                    "overs": [said(over) for over in one.about.overs],
+                    "ended": one.about.ended,
                     "sent": one.about.sent,
                     "refused": one.refused,
                 }
                 for one in self._queue
             ],
             "sent": [clock - (now - at) for at in self._sent["devices"]],
-            "overs": [asdict(over) for over in self._overs],
+            "overs": [said(over) for over in self._overs],
             "missed": self._missed,
         }
         self._asked_to_write += 1
