@@ -1,23 +1,23 @@
 # Your first automation
 
-Now the sensor decides about the relay. You'll build a thermostat: a heater goes on when it's too cold, and off when it's warm enough. You need the HTU21D and the relay of the last two pages, or any other Input for a temperature and Output that's on or off. Leave the heater unplugged at first: the relay's click tells you enough.
+With a sensor that measures temperature and a relay that switches a heater, all that's missing is something to connect the two. This guide builds a thermostat from them, and then deliberately breaks it to show what happens. It uses the HTU21D and the relay of the previous two guides, but any temperature Input and any on/off Output will do. The heater can stay unplugged for now, since the click of the relay is enough to follow along.
 
-## 1. Add it
+## 1. Add a Function
 
 1. Open **Functions** and press **Add**.
 2. Find **Bang-Bang Control** and press its **Add** button.
 
-**What it does** explains it, and how to set it up. Every Function has that.
+Bang-bang control is the engineering term for a controller that only knows two states, fully on and fully off, which is how the thermostat on most walls works. **What it does**, at the top of the page, describes the Function and its settings in more detail. Every Function has such a description.
 
-## 2. Tell it what you want
+## 2. Configure it
 
-Look at the temperature your sensor shows now. The example assumes 22 °C.
+Check the temperature your sensor currently measures. This example assumes it's 22 °C.
 
-| Setting | Choose |
+| Setting | Value |
 | --- | --- |
-| **Measurement** | the sensor's temperature |
+| **Measurement** | the temperature of the sensor |
 | **Setpoint from** | **A number** |
-| **Setpoint** | 24: two degrees above what it's now |
+| **Setpoint** | 24, or two degrees above the current temperature |
 | **It can** | **Raise it: heat, humidify, add** |
 | **Output that raises it** | the relay |
 | **Hysteresis below** | 0.5 |
@@ -25,22 +25,22 @@ Look at the temperature your sensor shows now. The example assumes 22 °C.
 
 Press **Save and activate**.
 
-## 3. See it work
+## 3. Watch it regulate
 
-It's 22 °C, which is below 23.5, so the relay clicks on. The Function's page says so in one line: the temperature, the setpoint, and that it's raising.
+At 22 °C the temperature is below 23.5 °C, the lower limit, so the relay turns on. The page of the Function summarizes this in one line: the temperature, the setpoint, and that it's raising.
 
-Now warm the sensor between your fingers. Above 24.5 °C the relay clicks off. Let it cool: it stays off at 24, and at 23.9, and only goes on again below 23.5. That gap is the *hysteresis*, and it's there on purpose. Without it the relay would click at every small change.
+Warm the sensor between your fingers. Once it passes 24.5 °C the relay turns off, and as the sensor cools it remains off at 24 °C and at 23.9 °C, until it falls below 23.5 °C and the relay turns on again. The distance between the two limits is called *hysteresis*. If there were none, the relay would switch at every small fluctuation around 24 °C, and wear out long before it had to.
 
-## 4. Try to get in its way
+## 4. Try to disturb it
 
-Open the relay's page and look at what it says: it's controlled by your Function. When you switch it by hand now, that's a __manual override__. You choose for how long, and after that the Function decides again. **Give back now** ends it sooner. Do that before you go on, or the relay stays as you've set it.
+Open the page of the relay, which now says that it's controlled by your Function. If you switch it by hand, Mycodo asks for how long, because the Function would otherwise switch it back a moment later. This is called a __manual override__. When its time is up the Function takes control again, and **Give back now** ends it sooner. Do that before you continue.
 
-Then see what happens without the sensor. Wait until the relay is on, and pull the sensor's wire. For two to three minutes nothing changes, since a value counts for a while. After that the Function shows an error, and the relay goes to its default state, off. A sensor that breaks doesn't leave your heater on. Put the wire back, and it goes on by itself.
+Now see what happens when the sensor fails. Wait until the relay is on, then disconnect the sensor. Nothing changes for the first two or three minutes, because the last measurement is still considered recent enough to act on. After that the Function reports an error and the relay goes to its default state, which is off. A thermostat that kept heating by the last temperature it knew could heat for days, and this is what prevents it. Reconnect the sensor and the regulation resumes without any help from you.
 
-## 5. Make it yours
+## 5. Where to go from here
 
 - **Set the setpoint**, under **Commands**, changes the temperature without opening the settings.
-- For a colder night, let the setpoint follow a schedule: [methods](../understand/methods.md).
-- For something that has to be held closer than half a degree, use a [PID](../understand/holding.md).
+- A [method](../understand/methods.md) changes the setpoint over time, for a night that's cooler than the day.
+- A [PID controller](../understand/holding.md) regulates more closely than any thermostat can, if half a degree in either direction is too much for what you're doing.
 
-You've now used the three parts that everything in Mycodo is made of. [How they fit together](../understand/parts.md) goes on from here.
+You've now used the three kinds of parts that every Mycodo system is made of. [What the parts are for](../understand/parts.md) covers how they can be combined.

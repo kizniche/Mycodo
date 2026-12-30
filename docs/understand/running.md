@@ -1,70 +1,76 @@
 # Starting, stopping and failing
 
-Mycodo looks after things while nobody watches. This page says what it does when something goes wrong.
+A system that regulates something around the clock has to be judged by what it does when things go wrong and nobody is there. This page goes through those situations one at a time, so you can decide whether the settings of your devices are right for each of them.
 
 ## When Mycodo starts
 
-1. Every output goes to its **Default state**, whatever it was at before. How long the computer was off isn't known at first, and a pump that was on an hour ago shouldn't just go on. For an output that shouldn't be switched then, there's [Left as it is](outputs.md#left-as-it-is).
+1. Each output goes to its **Default state**, whatever state it was in before. Mycodo can't tell at this point how long the computer was off, and a pump that was running before a power outage shouldn't simply resume hours later. If an output shouldn't be switched at all, there's [Left as it is](outputs.md#left-as-it-is).
 2. The Inputs begin to measure.
-3. The Functions begin, and take over their outputs.
+3. The Functions start, and take control of their outputs.
 
-What counts on is kept: a program goes on at the day it's at by now, a Timer knows when it ran last, and a PID that was stopped for less than ten minutes keeps what it had learned.
+Functions remember what they need in order to continue. A program resumes at the day it would have reached by now, a Timer knows when it last ran, and a PID that was stopped for less than ten minutes keeps the integral it had built up.
 
 ## The time of day
 
-Some computers, most Raspberry Pis among them, have no clock that runs while they're off. They start with a wrong time and learn the right one from the network, usually within a minute.
+Most Raspberry Pis have no clock that keeps running while they're off. They start with the wrong time and correct it from the network, which usually takes less than a minute. A light schedule that ran in that minute could be hours off.
 
-What goes by the time of day waits for that, with its outputs at their default state. Its page says **Waiting until the clock is right**. If the computer has no network, set its clock and then press **The clock is right**. Each of these Functions has the setting **Wait until the clock is right**, for one that shouldn't wait.
+Functions that depend on the time of day therefore wait until the clock is correct, with their outputs in the default state and **Waiting until the clock is right** shown on their page. If the computer has no network connection, set its clock yourself and press **The clock is right**. If a Function shouldn't wait, disable **Wait until the clock is right** in its settings.
 
-Everything else begins at once. A thermostat doesn't need to know the date.
+Everything else starts immediately, since a thermostat doesn't need to know what day it is.
 
-When the clocks change, a time in the hour that's skipped comes as they jump, and one in the hour that's repeated comes once, the first time.
+When daylight saving time begins, a time that falls within the skipped hour takes place at the moment the clock jumps forward. When it ends, a time within the repeated hour takes place once, the first time around.
 
-If Mycodo was off at one of the times of an **At Set Times** Function, its Actions still run when that's less than five minutes ago. You can make that longer, up to 12 hours, or leave out all that were missed.
+If Mycodo wasn't running at one of the times of an **At Set Times** Function, its Actions still run if that time was less than five minutes ago. You can extend this to as much as 12 hours, or have it skip any it missed.
 
 ## Sunrise and sunset
 
-Mycodo works them out itself, without the internet. In an **At Set Times** Function, choose **Sunrise** or **Sunset** and enter the latitude and the longitude of the place whose sun it goes by. That's usually where you are, and it doesn't have to be: two lights can follow the sun of two different places at the same time, each with a Function of its own. The Function's page shows when the sun rises and sets there today, by the clock of the computer Mycodo runs on, so you see whether the coordinates are right. Two digits after the point are enough: that's within a kilometer or so, and the sun's times change by seconds over that.
+Mycodo calculates sunrise and sunset itself, without needing the internet. In an **At Set Times** Function, select **Sunrise** or **Sunset** and enter the latitude and longitude of the place whose sun it should follow. That's usually your own location, but it doesn't have to be: two lights can follow the sun of two different places at the same time, each with its own Function, if one of your terrariums is meant to be in Madagascar and the other in Arizona. The page of the Function shows when the sun rises and sets there today, by the clock of the computer Mycodo runs on, which is a good way to verify the coordinates. Two decimal places are sufficient, as this is accurate to about a kilometer and changes the time by only a few seconds.
 
-Three more settings change the moment:
+Three more settings adjust the time:
 
-- **Time offset**: minutes after it, or with a minus before it. -30 is half an hour before sunset.
-- **Date offset**: the sun of another day of the year. With 30, today's sunset comes as it is 30 days from now. With 182, a light in June follows the days of December. It goes by the sun and not by the clock: when the clocks change between the two days, the time on the clock is an hour off the one that day has.
-- **Zenith**: how low the sun is when it counts as risen or set. It's the angle between straight up and the sun: 0° is overhead and 90° is the horizon. A larger one is later in the evening and earlier in the morning. Leave it at 90.8° for the sunrise and sunset you know.
+- **Time offset** shifts it by a number of minutes, and is negative for before. -30 is half an hour before sunset.
+- **Date offset** uses the sun of another day of the year. With 30, today's sunset occurs when it will in 30 days. With 182, a light in June follows the days of December. It goes by the sun rather than the clock, so if daylight saving time begins or ends between the two days, the time on the clock will be an hour off from the one that day has.
+- **Zenith** is the angle between the sun and the point directly overhead at which it's considered to have risen or set. 0° is straight up and 90° is the horizon. A greater angle is earlier in the morning and later in the evening. For ordinary sunrise and sunset, leave it at 90.8°.
 
 | Zenith | In the morning and in the evening | What it's like |
 |---|---|---|
-| 90.8° | sunrise and sunset | the sun's upper edge is on the horizon |
-| 96° | civil dawn and dusk | light enough outside to see what you do |
-| 102° | nautical dawn and dusk | the horizon at sea can just be seen |
+| 90.8° | sunrise and sunset | the upper edge of the sun is at the horizon |
+| 96° | civil dawn and dusk | there's enough light to see what you're doing outside |
+| 102° | nautical dawn and dusk | the horizon at sea can barely be made out |
 | 108° | astronomical dawn and dusk | the sky is dark |
 
-A time offset is always the same number of minutes, and a zenith is always the same height of the sun, so about the same daylight. The two differ most far from the equator: between sunset and civil dusk lie some twenty minutes at the equator, and in summer in Oslo more than an hour and a half. So for a light outside that's to go on once it's dark, civil or nautical dusk follows the seasons better than a number of minutes after sunset. A light that's to be on before it gets dark needs a moment before sunset: a time offset of -30, or more where it's dark inside earlier. With **Another** you enter an angle of your own: 84° is when the sun is still 6° above the horizon.
+A time offset is always the same number of minutes, whereas a zenith is always the same height of the sun, and therefore about the same amount of daylight. The farther you are from the equator, the more the two differ. Between sunset and civil dusk there are some twenty minutes at the equator, but more than an hour and a half in Oslo in summer. For an outdoor light that should turn on once it's dark, civil or nautical dusk follows the seasons better than a fixed number of minutes after sunset. For a light that should be on *before* it gets dark, use a time before sunset: a time offset of -30, or more for a room that gets dark early. Select **Another** to enter an angle of your own, such as 84° for when the sun is still 6° above the horizon.
 
-A place in another time zone has its sunset while it's another time where you are. The Actions run at that very moment: at the sunset of Tokyo it's morning in London.
+If you choose a place in another time zone, the Actions run at the moment the sun sets there. Sunset in Tokyo takes place in the morning in London.
 
-The times are right to about a minute, for a flat horizon. Behind a hill the sun is gone earlier. In the far north and south there are days on which the sun doesn't rise or doesn't set, and in summer it doesn't get as dark as 108° in much of Europe and Canada. A time that goes by it is left out on those days, and the Function's page says when the next one is.
+The times are accurate to about a minute, assuming a flat horizon. If there's a hill to the west, the sun will disappear sooner. In the far north and south there are days when the sun doesn't rise or doesn't set, and in much of Europe and Canada the sun never gets as low as 108° in summer. On days when a time doesn't occur, it's skipped, and the page of the Function shows when the next one is.
 
-## When a sensor stops
+## When a sensor fails
 
-Its Input shows an error and tries again at each period. The Functions that use it go on with the last value for as long as it counts, two minutes at first, and then do what you chose under **Without a measurement**: their outputs go to their default state, or to a percentage you set. When the sensor is back, they go on by themselves. [More about a value's age](measurements.md).
+The Input shows an error and tries again at every period. Functions that use it continue with the last measurement for as long as it's considered valid, which is two minutes by default. After that they do what you've selected under **Without a measurement**, which is to set their outputs either to their default state or to a percentage of your choice. When the sensor works again, the Functions resume without intervention. [The age of a measurement](measurements.md#the-age-of-a-measurement) explains this in more detail.
 
 ## When a Function fails
 
-If one run fails, it's tried again within a minute. What it asked for may end until then: a relay that was to be on for 9 seconds isn't on for longer. If it fails twice in a row, everything it asked for ends, and its outputs are at their default state or with whoever else asks for them.
+If a run fails, the Function tries again within a minute. A request it made earlier isn't extended in the meantime, so a relay that was supposed to be on for 9 seconds isn't on for longer than that. If it fails twice in a row, all of its requests end, and its outputs go to their default state, or to whatever other Functions request.
 
 ## When you stop or update Mycodo
 
-The Functions stop first, without switching anything. Then each output goes to what you chose under **When Mycodo stops**: off, on, or left as it is. One that you hold off stays off. [What happens during an update](updating.md).
+The Functions stop first, without switching anything. Each output is then set to the state selected under **When Mycodo stops**, which can be off, on, or left as it is. One that you hold off stays off. [What happens during an update](updating.md) describes the rest.
 
-## When Mycodo itself crashes
+## When Mycodo crashes
 
-The system notices, sets the outputs as if you had stopped Mycodo, and starts it again some seconds later. It notices too when Mycodo is running but no longer does anything.
+The operating system notices, sets the outputs in the same way as if you had stopped Mycodo, and starts it again after a few seconds. It also notices if Mycodo is still running but no longer responding.
 
-## In a power cut
+## During a power outage
 
-Nobody can switch anything then. What an output does is up to how it's wired: most relays fall back to off. When the power is back, some relay boards switch on for the seconds until Mycodo runs, since their pin isn't at a level yet. `sudo mycodo-admin hardware pin GPIO17 --boot high` has the computer set the pin long before that, here for a relay that's off at high. It counts from the next restart of the computer. [The command](../reference/mycodo-admin.md).
+Software can't switch anything without power, so what an output does is determined by how it's wired. Most relays return to off. The critical moment is when the power comes back: some relay boards turn on for the seconds it takes Mycodo to start, because until then nothing sets the level of their pin. You can have the computer set the pin much earlier, as part of starting up. For a relay that's off when its pin is high, that's:
 
-## When the network or InfluxDB is away
+```bash
+sudo mycodo-admin hardware pin GPIO17 --boot high
+```
 
-Mycodo goes on measuring and switching. Measurements are kept, and written when InfluxDB is back. Only what's reached over the network, such as a Kasa plug or a sensor over MQTT, is missing until then.
+This takes effect the next time the computer is restarted. It's described with the other [mycodo-admin commands](../reference/mycodo-admin.md).
+
+## When the network or InfluxDB is unavailable
+
+Mycodo continues to measure and regulate. Measurements are kept until InfluxDB is available again, and are then written to it. Only devices that are reached over the network, such as a Kasa plug or a sensor that publishes to MQTT, are unavailable until the network returns.

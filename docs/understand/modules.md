@@ -1,45 +1,45 @@
-# Modules, and whose code runs where
+# Modules, and where their code runs
 
-Mycodo doesn't know any sensor by itself. What it knows about an HTU21D is in a *module*: one file that says what the sensor measures, what settings it has, and how it's read. Each entry in the list where you add a device is a module.
+Mycodo has no built-in knowledge of any particular sensor. What it knows about the HTU21D comes from a *module*, a single file that describes what the sensor measures, which settings it has, and how it's read. The same is true of every Output, Function, and Action. Each entry in the list from which you add a device is a module.
 
-You can add your own, for a sensor Mycodo doesn't have, or for a rule that only you need.
+You can also add modules of your own, whether it's for a sensor that Mycodo doesn't support or for a rule that nobody but you would ever need.
 
 ## Adding a module
 
-On the computer Mycodo runs on, check its file first, here one called `my_sensor.py`. This one goes without `sudo`:
+First, check the file on the computer that runs Mycodo. In this example it's called `my_sensor.py`. This command doesn't need `sudo`:
 
 ```bash
 mycodo-admin module check my_sensor.py
 ```
 
-Then put it into Mycodo's folder for them, and restart Mycodo:
+If no problems are found, copy it to the directory for custom modules and restart Mycodo:
 
 ```bash
 sudo install -D -m 644 my_sensor.py /var/lib/mycodo/custom/my_sensor.py
 sudo mycodo-admin service restart
 ```
 
-It's in the list then, marked as **added by you**. A file with a mistake in it is listed under **Module files that couldn't be loaded**, with what to change.
+The module is now in the list, labeled **added by you**. If a file contains an error, it's shown under **Module files that couldn't be loaded** instead, along with what needs to be corrected.
 
-A file whose name begins with `_` isn't taken for a module. Give such a name to one that only holds tests or helps another.
+Files with a name that begins with `_` are ignored, which is how to name one that contains the tests of a module. A module can't import another file from this directory, so everything it needs has to be in its own file or in a library.
 
 !!! warning "A module is a program"
-    A module's code runs on your computer. Mycodo keeps it apart from everything it can, but only add one from someone you trust, or that you've read.
+    The code of a module runs on your computer. Mycodo isolates it as far as it can, but you should still only add modules that you've read, or that come from someone you trust.
 
 ## When a module changes
 
-An update of Mycodo can teach a module to measure something more, and so can you with one of your own. The devices you already have get the new measurement by themselves the next time Mycodo starts. Their other measurements keep their names, their settings and their past values, and nothing has to be added again.
+A module can gain measurements, either through an update of Mycodo or because you've edited one of your own. Devices that already exist receive the new measurement the next time Mycodo starts, and there's no need to add them again. The measurements they already had keep their names, their settings, and their history.
 
-In a module of your own, give something new a channel number that wasn't used before. A channel that's there keeps the kind and unit it began with, so that its past values stay right: if it measured °F and your module reports °C on it from now on, those would be taken for °F. Mycodo writes a warning in the log when it sees that.
+If you're editing your own module, give anything new a channel number that hasn't been used before. The kind and unit of an existing channel can't change, because its history was recorded in them. If a channel has measured °F and your module starts to report °C, the new values would be mistaken for °F. Mycodo writes a warning to the log when it notices this.
 
-If a module stops measuring something, that measurement stays on the device with the values it has, and gets no new ones.
+If a module no longer measures something, the measurement and its history remain, but no new values are added.
 
-## Why your modules run apart
+## Why custom modules are isolated
 
-Mycodo itself, and the modules that come with it, run in the daemon. A module of yours runs in a process of its own, one for each device, as a user that may do little. That's for your sake:
+Mycodo itself and the modules that come with it run in the daemon. Custom modules don't. Each device that uses one runs in a process of its own, as a user with very few permissions, for three reasons:
 
-- __A mistake stays where it is.__ If a module crashes or never comes back, its device shows an error and is started again. The heater's PID doesn't notice.
-- __Libraries can't get in each other's way.__ What a module needs is installed apart from Mycodo's own, so it can't replace a version that something else depends on.
-- __It can't read what isn't its business__, such as Mycodo's passwords and settings.
+- __An error can't spread.__ If a module crashes or gets stuck, its device shows an error and is started again, while the PID that controls your heater continues undisturbed.
+- __Libraries can't conflict.__ Whatever a module needs is installed separately from Mycodo's own libraries, so it can't replace a version that something else depends on.
+- __Private data stays private.__ A module can't read Mycodo's passwords or configuration.
 
-You don't have to do anything for that, and for you such a device looks like any other.
+None of this requires anything from you, and in the web interface a device with a custom module looks and works like any other.
