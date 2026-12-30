@@ -113,7 +113,7 @@ async def test_one_that_cant_say_what_its_at(daemon, again, devices, valves, dat
         await after._runners[pump.id]._look_at_each()
         assert state_of(after, pump).state == "on" and state_of(after, pump).until is not None
     await eventually(lambda: sets(valves, 0) == [(0, "off", None, None)])
-    assert state_of(after, pump).state == "off"
+    await eventually(lambda: state_of(after, pump).state == "off")
 
 
 async def test_it_goes_on_ending_through_several_restarts(daemon, again, devices, valves, database, monkeypatch):

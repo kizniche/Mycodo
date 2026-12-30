@@ -1,6 +1,6 @@
 # Glossary
 
-__Action__: A single thing that's done when a Function runs, or when an Input stores a measurement, such as switching an output, waiting, or writing to the log. [More](understand/parts.md)
+__Action__: A single thing that's done when a Function runs, or when an Input stores a measurement, such as switching an output, waiting, or sending a message. [More](understand/parts.md)
 
 __Active__: The state of a device that's been activated. An inactive device does nothing, but keeps its settings.
 
@@ -39,6 +39,8 @@ __Method__: Describes how a value changes over time. It's either a schedule or a
 __Module__: The file that describes one kind of sensor, output, Function, or Action to Mycodo. [More](understand/modules.md)
 
 __MQTT__: A protocol that devices on a network use to publish values and subscribe to them, by way of a server called a broker.
+
+__ntfy__: An app and a service that display messages on your phone. Mycodo can use it to tell you about problems. [More](understand/notifications.md)
 
 __Output__: The part that acts on the environment, usually by switching something. [More](understand/parts.md)
 

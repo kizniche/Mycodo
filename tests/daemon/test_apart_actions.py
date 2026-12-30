@@ -15,6 +15,7 @@ from mycodo.daemon import actions, apart, functions
 from mycodo.daemon.daemon import Daemon
 from mycodo.daemon.runner import RUNNING
 from mycodo.module import ModuleError
+from mycodo.services.notifications import NotificationService
 
 from ..helpers import eventually
 from .test_apart import is_there, service  # noqa: F401
@@ -340,3 +341,19 @@ async def test_one_changed_while_its_process_starts_isnt_run(daemon, function, a
     daemon.devices.update(slow.id, enabled=False)
     await daemon.reload(slow.id)
     await eventually(lambda: not is_there(process_of(slow)) and ended == started)
+
+
+async def test_a_users_action_sends_a_message(daemon, function, action, told):
+    does = "said = self.send_message(f'{values[\"name\"]} says so', 'Told')"
+    tells = await action("Tell", does)
+    sent = []
+    daemon.notifier._send = lambda way, settings, mail: sent.append((way, mail.title, mail.text))
+    NotificationService(daemon.database).save({"ntfy": True, "ntfy_topic": "abc"})
+    await daemon.notifier.settings_changed()
+    await daemon.run_action(tells.id, by="kyle")
+    await eventually(lambda: len(sent) == 1)
+    assert sent[0][:2] == ("ntfy", "Told") and sent[0][2].endswith(" says so")
+    # Whom it goes to is the user's choice, not a module's
+    tells.steps.does("said = self.send_message('x', to=['someone@example.org'])")
+    with pytest.raises(ModuleError, match="Only Mycodo's own modules choose who a message goes to"):
+        await daemon.run_action(tells.id, by="kyle")

@@ -61,6 +61,7 @@ from mycodo.services.devices import (
     commands_of,
     lists_undone,
 )
+from mycodo.services.notifications import NotificationService
 from mycodo.units import UnitError, Units
 from mycodo.web import forms
 from mycodo.web.ages import age_of, is_old
@@ -146,6 +147,7 @@ class Site:
     methods: MethodService
     places: Places
     registry: Registry
+    notifications: NotificationService
     told: Told = field(default_factory=Told)
 
 
@@ -1121,6 +1123,7 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
             for one in device.measurements
         }
         used = await run_in_threadpool(devices.used_by_lines, device.id)
+        left_out = device.id in await run_in_threadpool(site.notifications.left_out)
         run = await run_in_threadpool(run_place, device, found.waits_for_clock)
         return site.page(
             request,
@@ -1143,6 +1146,7 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
                 may_logs=login.user.may(Permission.VIEW_LOGS),
                 others=await run_in_threadpool(other_channels, device) if kind.key == "output" else [],
                 used=used,
+                left_out=(typed or {}).get("left_out", left_out),
                 run=run,
                 orders=_orders(device, used),
                 may_be_left=module is not None and can_be_left(module),
@@ -1209,6 +1213,8 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
             "start_offset": _text(form, "start_offset"),
             "log_level": _text(form, "log_level") or device.log_level,
         }
+        if "shown.left_out" in form:
+            typed["left_out"] = "left_out" in form
         errors: dict[str, str] = {}
         changes: dict[str, Any] = {"name": typed["name"], "log_level": typed["log_level"]}
         for name, needed in (("period", device.period is not None), ("start_offset", False)):
@@ -1248,6 +1254,10 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
             together = errors.pop("options", "")
             problem = f"Not saved: {together}" if together else "Not saved: see what's marked below."
             return await device_page(request, login, device, 400, typed, errors, problem=problem)
+        if "left_out" in typed:
+            leave = typed["left_out"]
+            if await run_in_threadpool(site.notifications.leave_out, device.id, leave):
+                await daemon.notifications(changed=True)
         if activate:
             # Saved first, so what was typed is kept when it can't be activated yet
             missing: dict[str, str] = {}

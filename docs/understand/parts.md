@@ -40,3 +40,5 @@ At Set Times, Timer, Run Actions, and Run a Program determine *when* something h
 An Action is inactive when it's added, just like a device, so that it can't run before it's been configured. Activate each of the Actions, and then the Function they belong to.
 
 Inputs can have Actions as well, which run each time a measurement is stored.
+
+An Action doesn't have to switch anything. It can also write a line to the log or [send you a message](notifications.md#a-message-from-a-function).

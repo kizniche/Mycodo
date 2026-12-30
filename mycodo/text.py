@@ -7,8 +7,30 @@ a request can have one, by mistake or on purpose.
 
 import json
 import math
+import re
 from collections.abc import Mapping
 from typing import Any
+
+# One email address, without the name of a person and what else a header could hold
+_ADDRESS = re.compile(r"[^\s@,;<>()\[\]\"\\\x00-\x1f\x7f]+@[^\s@,;<>()\[\]\"\\\x00-\x1f\x7f]+")
+ADDRESSES_MOST = 20
+
+
+def is_address(text: str) -> bool:
+    """Whether a text is an email address, and nothing else."""
+    return len(text) <= 320 and _ADDRESS.fullmatch(text) is not None
+
+
+def addresses(text: str | None) -> list[str]:
+    """The email addresses in a text with one on each line, or with commas between them. Raises ValueError for
+    what isn't one."""
+    found = [one.strip() for one in re.split(r"[\n,;]", text or "") if one.strip()]
+    for one in found:
+        if not is_address(one):
+            raise ValueError(f"{one[:80]} isn't an email address")
+    if len(found) > ADDRESSES_MOST:
+        raise ValueError(f"Not more than {ADDRESSES_MOST} addresses")
+    return list(dict.fromkeys(found))
 
 
 def is_sound(text: str) -> bool:

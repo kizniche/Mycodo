@@ -7,6 +7,7 @@ The web interface has a menu at the side, which on a phone is opened with the bu
 | **Overview** | All your devices in their groups, with the state of each and its latest measurements. |
 | **Inputs**, **Outputs**, **Functions** | The same, for one kind of device at a time. |
 | **Methods** | Schedules and programs, which change a value over time for a Function to follow. |
+| **Notifications** | Messages to your phone or by email when a device has a problem. [More](../understand/notifications.md) |
 | **System** | The state of Mycodo and of the computer it runs on. |
 
 The top right shows whether the daemon is running, which is the part of Mycodo that measures and regulates, and your username. Open the menu under your username to change the theme, the spacing, and the position of the menu, or to go to **Your account**.

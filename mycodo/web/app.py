@@ -34,6 +34,7 @@ from mycodo.measurements import InfluxDBStore, MeasurementStore
 from mycodo.registry import Registry
 from mycodo.registry.kept import KeptRegistry
 from mycodo.services import DeviceService, LoginInfo, MethodService, Places, ServiceError, UserInfo, UserService
+from mycodo.services.notifications import NotificationService
 from mycodo.services.settings import SettingsService
 from mycodo.services.users import DENSITIES, MENU_PLACES, NAME_MAX, THEMES
 from mycodo.text import is_sound, sound
@@ -41,6 +42,7 @@ from mycodo.units.database import load_units
 from mycodo.web import account as account_pages
 from mycodo.web import devices as device_pages
 from mycodo.web import methods as method_pages
+from mycodo.web import notifications as notification_pages
 from mycodo.web import system as system_pages
 from mycodo.web import updates as update_pages
 from mycodo.web.api import create_api
@@ -79,6 +81,13 @@ MENU: list[dict[str, Any]] = [
     {"id": "outputs", "label": "Outputs", "href": "/outputs", "icon": "switch", "needs": Permission.VIEW_SETTINGS},
     {"id": "functions", "label": "Functions", "href": "/functions", "icon": "flow", "needs": Permission.VIEW_SETTINGS},
     {"id": "methods", "label": "Methods", "href": "/methods", "icon": "curve", "needs": Permission.VIEW_SETTINGS},
+    {
+        "id": "notifications",
+        "label": "Notifications",
+        "href": "/notifications",
+        "icon": "bell",
+        "needs": Permission.EDIT_SETTINGS,
+    },
     {"id": "system", "label": "System", "href": "/system", "icon": "gauge", "needs": Permission.VIEW_SETTINGS},
 ]
 
@@ -453,14 +462,18 @@ def create_app(
         methods=methods,
         places=Places(database, registry, methods),
         registry=registry,
+        notifications=NotificationService(database),
     )
     app.state.told = site.told
     device_pages.add_pages(app, site)
     method_pages.add_pages(app, site)
+    notification_pages.add_pages(app, site, site.notifications)
     system_pages.add_pages(app, site, config.data_dir, updating, own_settings)
     update_pages.add_pages(app, site, updating, own_settings, config.database)
     # The API is an application of its own: its description lists its addresses and none of the pages'
-    api = create_api(users, devices, methods, registry, daemon, past_values, __version__, site.told.tell)
+    api = create_api(
+        users, devices, methods, registry, daemon, past_values, __version__, site.notifications, site.told.tell
+    )
     account_pages.add_pages(
         app, site, users, lambda request: request.cookies.get(LOGIN_COOKIE), _browser_cookie, api.openapi
     )

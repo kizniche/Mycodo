@@ -79,7 +79,11 @@ class _Named(logging.LoggerAdapter[logging.Logger]):
 
 def log_of(device: DeviceInfo) -> logging.LoggerAdapter[logging.Logger]:
     """A device's log, for a line about one that may not be running."""
-    return _Named(logging.getLogger(f"mycodo.device.{device.id}"), {"device": device.name})
+    return named_log(device.id, device.name)
+
+
+def named_log(device_id: str, name: str) -> logging.LoggerAdapter[logging.Logger]:
+    return _Named(logging.getLogger(f"mycodo.device.{device_id}"), {"device": name})
 
 
 class SavedState(MutableMapping[str, Any]):
@@ -653,6 +657,8 @@ class DeviceContext:
         self._clock_right = clock_right or (lambda: True)
         # Starts the device's Actions, on the loop, and says whether they were started: its lists'
         self.on_actions: Callable[[str, Mapping[str, Any]], bool] | None = None
+        # Has a message sent to the user, on the loop, and says how it's sent
+        self.on_message: Callable[[str, str, Sequence[str], Sequence[str]], str] | None = None
         # Starts lists of them one after the other
         self.on_actions_in_order: Callable[[Sequence[tuple[str, Mapping[str, Any]]]], None] | None = None
         # Each recorded measurement's way from the value the module reports to the value that's stored
@@ -939,8 +945,17 @@ class DeviceContext:
             raise ModuleError("run_actions_in_order() takes a list's id with its values, for each")
         self._started(lambda: start(lists))
 
+    def send_message(self, text: str, title: str = "", by: Sequence[str] = (), to: Sequence[str] = ()) -> str:
+        send = self.on_message
+        if send is None:
+            raise ModuleError("No message can be sent here")
+        if isinstance(by, str) or isinstance(to, str):
+            raise ModuleError('send_message() takes lists: by=["email"]')
+        ways, recipients = [str(one) for one in by], [str(one) for one in to]
+        return self._started(lambda: send(str(text), str(title), ways, recipients))
+
     def _started(self, start: Callable[[], T]) -> T:
-        """Have the loop start Actions, and wait until it has."""
+        """Have the loop start Actions, or something else of a moment, and wait until it has."""
         if self._on_the_loop():
             return start()
         started: concurrent.futures.Future[T] = concurrent.futures.Future()

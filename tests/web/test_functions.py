@@ -137,6 +137,7 @@ def test_an_action_is_added_inactive_set_up_and_then_activated(client, daemon):
         "output",
         "ramp",
         "command",
+        "message",
         "wait",
     ]
     assert "It isn't active when it's added: set it up, then activate it." in page
