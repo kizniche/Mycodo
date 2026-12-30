@@ -7,7 +7,7 @@ pages can't edit yet are shown as they are and keep their saved value.
 
 import json
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -30,6 +30,8 @@ EDITABLE = {
 CHOSEN = {"channel", "device", "measurement", "method"}
 # A list's item: its ID, and that it's to be removed
 ITEM_ID, REMOVE = option_tools.ITEM_ID, "remove"
+# What the button of a list sends to have one more empty box, before the list's ID
+ADD = "add."
 PREFIX = "option."
 # A field that's on the form says so, so a checkbox that isn't ticked can be told from one that isn't there
 SHOWN = "shown."
@@ -118,8 +120,11 @@ class Field:
     retype: bool = False
     # For a pin: something to say under the list (the board, or that who has each pin isn't known)
     note: str = ""
-    # For a list: its items, and an empty one at the end to add another
+    # For a list: its items, with the empty boxes at the end to add others, and what one of them is called
     items: list[Item] = field(default_factory=list)
+    item_label: str = ""
+    # Whether there's room for another
+    can_add: bool = False
     # For a method: the one that's chosen, drawn
     drawing: Markup = Markup("")
     # For a value of a measurement: as it's shown, and in which unit. None: no measurement is chosen
@@ -152,11 +157,16 @@ def fields(
     picks: Picks | None = None,
     around: Mapping[str, Any] | None = None,
     saved: Mapping[str, Any] | None = None,
+    form: FormData | None = None,
+    ready: Collection[str] = (),
 ) -> list[Field]:
     """A field for each option that's shown for these values.
 
     :param around: for a command's fields: the device's own options, one of which such a value belongs to
     :param saved: the values that are saved, when ``values`` aren't those but what was typed
+    :param form: what was sent when the form is only drawn again: a list keeps its empty boxes, and has one more when
+        that was asked for
+    :param ready: lists that have an empty box to fill in while they have no item, besides those that need one
 
     :param typed_again: the whole page is shown again after a save that was refused. What was typed
         into a password or key field isn't sent back, so such a field says to type it again.
@@ -265,7 +275,10 @@ def fields(
             start = {inner["id"]: inner["default"] for inner in option.get("options", []) if "default" in inner}
             # One that's there to choose something begins as it will be: only the choice makes it an item
             begins = start if _chooses(option) else {}
-            for index, item in enumerate([*items, {}]):
+            one.item_label = str(option.get("item_label") or "")
+            empty = _empty_boxes(option, path, form, len(items), option["id"] in ready)
+            one.can_add = len(items) + empty < option.get("max_items", len(items) + empty + 1)
+            for index, item in enumerate([*items, *([{}] * empty)]):
                 inner = fields(
                     option.get("options", []),
                     start | dict(item) if item else begins,
@@ -521,29 +534,39 @@ def _unit_of(
     return in_unit(option, units, known[0], known[0] if stored else known[1]) if known is not None else None
 
 
+def _empty_boxes(option: Mapping[str, Any], path: str, form: FormData | None, items: int, ready: bool) -> int:
+    """How many empty boxes a list has after its items."""
+    if form is None or SHOWN + path + option["id"] not in form:
+        return int(not items and (ready or bool(option.get("min_items"))))
+    name = PREFIX + path + option["id"]
+    left = [one for one in _places(name, form) if f"{name}.{one}.{REMOVE}" not in form]
+    empty = max(0, len(left) - items) + int(ADD + path + option["id"] in form)
+    return min(empty, max(0, option.get("max_items", items + empty) - items))
+
+
+def _places(name: str, form: FormData) -> list[int]:
+    """The boxes of a list that are on a form, by their numbers."""
+    ends = "." + ITEM_ID
+    found = (key[len(name) + 1 : -len(ends)] for key in form if key.startswith(name + ".") and key.endswith(ends))
+    return sorted({int(one) for one in found if one.isdecimal()})
+
+
 def _items(
     option: Mapping[str, Any], form: FormData, saved: Any, may_edit_code: bool, path: str, more: Mapping[str, Any]
 ) -> list[Any]:
     """A list's items as the form says: each kept item by its ID, in the form's order, less those to
-    be removed, and the empty one at the end added when something was filled in."""
+    be removed, and each empty one in which something was filled in."""
     name = PREFIX + path + option["id"]
     before = {item.get(ITEM_ID): item for item in saved or [] if isinstance(item, Mapping)}
-    places = sorted(
-        {
-            int(key[len(name) + 1 :].split(".", 1)[0])
-            for key in form
-            if key.startswith(name + ".") and key.endswith("." + ITEM_ID)
-        }
-    )
     defaults = option_tools.to_stored(
         option_tools.validate(option_tools.build_model("item", option.get("options", []), item=True), {})
     )
-    # What the empty item at the end can have without anything having been typed or chosen, besides a box that
+    # What an empty item can have without anything having been typed or chosen, besides a box that
     # isn't ticked: the default of what came up with something that's emptied again. The rest begins empty, unless
     # the item is there to choose something: then nothing is an item without that.
     came_up = {one["id"] for one in option.get("options", []) if one.get("show_if") or _chooses(option)}
     found = []
-    for place in places:
+    for place in _places(name, form):
         here = f"{name}.{place}."
         if here + REMOVE in form:
             continue
@@ -561,7 +584,7 @@ def _items(
             value in (None, "", []) or value is False or (key in came_up and value == defaults.get(key))
             for key, value in item.items()
         ):
-            # The empty one at the end, left empty
+            # An empty one, left empty
             continue
         item[ITEM_ID] = item_id
         found.append(item)

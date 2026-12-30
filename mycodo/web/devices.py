@@ -1316,6 +1316,7 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
                 units=registry.units,
                 picks=picks,
                 saved=device.options,
+                form=form,
             )
         return site.page(request, "partials/option_fields.html", login, **context(login, fields=found, device=device))
 
@@ -2141,6 +2142,7 @@ def _action_pages(
                 units=registry.units,
                 picks=picks,
                 saved=action.options,
+                form=form,
             )
         more = context(login, fields=found, device=action, form_at=f"{base}/{parent.id}/actions/{action.id}")
         return site.page(request, "partials/option_fields.html", login, **more)

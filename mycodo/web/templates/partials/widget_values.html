@@ -2,7 +2,8 @@
 {% if one.kind is none %}
 <p class="muted">{{ _("This version of Mycodo has no widget of the kind %(kind)s.", kind=one.info.kind) }}</p>
 {% elif one.info.kind == "text" %}
-<div class="w-text at-{{ one.options.get('align', 'left') }}" data-size="{{ one.options.get('size') or 1 }}">{{ one.options.get("text") or "" }}</div>
+<div class="w-text at-{{ one.options.get('align') or 'left' }} up-{{ one.options.get('height') or 'middle' }}" data-size="{{ one.options.get('size') or 1 }}">{{ one.options.get("text") or "" }}</div>
+{% if editing and not one.options.get("text") and not one.title %}<p class="muted small">{{ _("Empty text") }}</p>{% endif %}
 {% elif one.empty %}
 <p class="muted">{{ _("No measurement is chosen yet.") }}{% if may_edit %} <a href="{{ path }}/widgets/{{ one.info.id }}">{{ _("Choose one") }}</a>{% endif %}</p>
 {% else %}

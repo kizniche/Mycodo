@@ -81,6 +81,7 @@ _GRAPH: list[dict[str, Any]] = [
         "id": "lines",
         "type": "group_list",
         "label": "Measurements",
+        "item_label": "Measurement",
         "max_items": LINES_MOST,
         "options": [
             {
@@ -148,6 +149,7 @@ _GRAPH: list[dict[str, Any]] = [
         "id": "marks",
         "type": "group_list",
         "label": "Marked values",
+        "item_label": "Marked value",
         "help": "A line at a value, such as a setpoint, or a range that's shaded, such as from 20 to 24 °C.",
         "max_items": LINES_MOST,
         "options": [
@@ -242,6 +244,7 @@ _MEASUREMENT: list[dict[str, Any]] = [
         "id": "values",
         "type": "group_list",
         "label": "Measurements",
+        "item_label": "Measurement",
         "max_items": LINES_MOST,
         "options": [
             {
@@ -325,6 +328,18 @@ _TEXT: list[dict[str, Any]] = [
             {"value": "right", "label": "At the right"},
         ],
         "default": "left",
+        "required": True,
+    },
+    {
+        "id": "height",
+        "type": "select",
+        "label": "At what height",
+        "choices": [
+            {"value": "top", "label": "At the top"},
+            {"value": "middle", "label": "In the middle"},
+            {"value": "bottom", "label": "At the bottom"},
+        ],
+        "default": "middle",
         "required": True,
     },
 ]

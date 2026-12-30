@@ -42,7 +42,12 @@ def test_items_are_added_changed_and_removed_on_the_page(client):
     device_id = path.rsplit("/", 1)[1]
     page = client.get(path).text
     # No items yet: an empty one to add the first
-    assert "Add one" in page and 'name="option.values.0.topic"' in page and 'name="option.values.1.topic"' not in page
+    assert (
+        "Value 1" in page
+        and "Add value" in page
+        and 'name="option.values.0.topic"' in page
+        and 'name="option.values.1.topic"' not in page
+    )
     assert 'name="option.values.0.kind"' in page and "Choose what it measures first." in page
     # Filled in and saved: an item, and its measurement
     saved = client.post(
@@ -55,9 +60,9 @@ def test_items_are_added_changed_and_removed_on_the_page(client):
         (item["id"], "temperature", "Tank")
     ]
     page = client.get(path).text
-    # The saved one with its ID and a box to remove it, and an empty one after it
-    assert f'name="option.values.0.id" value="{item["id"]}"' in page and 'name="option.values.0.remove"' in page
-    assert 'name="option.values.1.topic"' in page
+    # The saved one with its ID and a button to remove it, and another when it's asked for
+    assert f'name="option.values.0.id" value="{item["id"]}"' in page and '"option.values.0.remove"' in page
+    assert 'name="option.values.1.topic"' not in page
     # Its units are those of what it measures
     assert (
         '<option value="fahrenheit">' in page

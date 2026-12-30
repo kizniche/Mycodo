@@ -1,6 +1,7 @@
 {# A field for each of a module's options, drawn from what the module declares (see mycodo/web/forms.py) #}
 {# form_at: where the form is drawn again, for one that isn't a device's own page (an Action's) #}
-{% macro redraw(f) %}{% if f.controls %} hx-post="{{ form_at if form_at is defined and form_at else "/" ~ kind.path ~ "/" ~ device.id }}/form" hx-trigger="change" hx-target="#options" hx-swap="innerHTML" hx-include="closest form"{% endif %}{% endmacro %}
+{% macro again() %} hx-post="{{ form_at if form_at is defined and form_at else "/" ~ kind.path ~ "/" ~ device.id }}/form" hx-target="#options" hx-swap="innerHTML" hx-include="closest form"{% endmacro %}
+{% macro redraw(f) %}{% if f.controls %}{{ again() }} hx-trigger="change"{% endif %}{% endmacro %}
 {% macro text_value(value) %}{{ "" if value is none else value|int if value is float and value|abs < 1e15 and value == value|int else value }}{% endmacro %}
 {% macro one(f) %}
 <div class="field{% if f.error %} invalid{% endif %}">
@@ -38,16 +39,27 @@
     {% if f.note %}<span class="help">{{ f.note }}</span>{% endif %}
   {% elif f.type == "group_list" %}
     <span class="label">{{ f.label }}{% if f.required %} <span class="needed">*</span>{% endif %}</span>
-    <div class="items">
+    <div class="items" data-items="{{ f.id }}">
       {% for item in f.items %}
-      <fieldset class="item{% if not item.id %} new{% endif %}">
+      {% set gone = f.name ~ "." ~ loop.index0 ~ ".remove" %}
+      <fieldset class="item">
+        <legend>{{ _(f.item_label) if f.item_label else _("Number") }} {{ loop.index }}</legend>
         <input type="hidden" name="{{ f.name }}.{{ loop.index0 }}.id" value="{{ item.id or '' }}">
-        {% if not item.id %}<legend>{{ _("Add one") }}</legend>{% endif %}
-        {% for sub in item.fields %}{{ one(sub) }}{% endfor %}
-        {% if item.id %}<label class="check"><input type="checkbox" name="{{ f.name }}.{{ loop.index0 }}.remove" value="1"> {{ _("Remove") }}</label>{% endif %}
+        <button type="button" class="item-remove" hx-vals='{{ {gone: "1"}|tojson }}'{{ again() }}>{{ _("Remove") }}</button>
+        {% for sub in item.fields if not sub.advanced %}{{ one(sub) }}{% endfor %}
+        {% set more = item.fields|selectattr("advanced")|list %}
+        {% if more %}
+        <details class="advanced" data-keep="{{ f.id }}.{{ loop.index0 }}"{% if more|selectattr("error")|list %} open{% endif %}>
+          <summary>{{ _("Advanced") }}</summary>
+          <div class="more">{% for sub in more %}{{ one(sub) }}{% endfor %}</div>
+        </details>
+        {% endif %}
       </fieldset>
       {% endfor %}
     </div>
+    {% if f.can_add %}
+    <div><button type="button" class="primary" data-add-item="{{ f.id }}" hx-vals='{{ {"add." ~ f.id: "1"}|tojson }}'{{ again() }}>{{ _("Add %(item)s", item=_(f.item_label)|lower) if f.item_label else _("Add another") }}</button></div>
+    {% endif %}
   {% elif f.type in ("kind", "unit") %}
     <label>{{ f.label }}{% if f.required %} <span class="needed">*</span>{% endif %}
       <select name="{{ f.name }}"{{ redraw(f) }}>
@@ -163,7 +175,7 @@
 {% endfor %}
 {% set advanced = fields|selectattr("advanced")|list %}
 {% if advanced %}
-<details class="advanced"{% if advanced|selectattr("error")|list %} open{% endif %}>
+<details class="advanced" data-keep="advanced"{% if advanced|selectattr("error")|list %} open{% endif %}>
   <summary>{{ _("Advanced") }}</summary>
   {% for f in advanced %}{{ one(f) }}{% endfor %}
 </details>

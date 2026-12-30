@@ -655,7 +655,9 @@ def test_times_are_added_and_set_up_on_the_page_of_at_set_times(client, daemon):
     # A time of day is chosen: the field for it comes up
     assert 'name="option.times.0.time"' not in client.get(here).text
     drawn = client.post(f"{here}/form", data=sent(at="time")).text
-    assert 'name="option.times.0.time"' in drawn and 'name="option.times.1.at"' in drawn
+    assert 'name="option.times.0.time"' in drawn and 'name="option.times.1.at"' not in drawn
+    drawn = client.post(f"{here}/form", data=sent(at="time") | {"add.times": "1"}).text
+    assert 'name="option.times.0.time"' in drawn and 'name="option.times.1.at"' in drawn and "Time 2" in drawn
     # Without it, what's missing is said, and what was chosen is kept
     short = client.post(here, data=sent(at="time", time="", activate="1") | {"activate": "1"})
     assert short.status_code == 400 and "Needed before the device can be activated" in short.text

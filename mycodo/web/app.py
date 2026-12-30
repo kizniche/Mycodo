@@ -281,6 +281,8 @@ def create_app(
             "version": __version__,
             "own_file": own_files.address,
             "menu": [item for item in MENU if user and (item["needs"] is None or user.may(item["needs"]))],
+            # Only asked for by a whole page, whose menu lists them
+            "menu_dashboards": lambda: dashboards.all() if user and user.may(Permission.VIEW_STATS) else [],
             "themes": THEMES,
             "densities": DENSITIES,
         }

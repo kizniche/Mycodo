@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "partials/dashboard_parts.html" import mover, handle %}
-{% block title %}{{ _("Dashboards") }} · Mycodo{% endblock %}
-{% block heading %}{{ _("Dashboards") }}{% endblock %}
+{% block title %}{{ _("Manage dashboards") }} · Mycodo{% endblock %}
+{% block heading %}{{ _("Manage dashboards") if dashboards else _("Dashboards") }}{% endblock %}
 {% block content %}
 <div data-arrangement="dashboards/manage" data-arranging>
 {% if note %}<p class="note" role="status">{{ note }}</p>{% endif %}
@@ -12,7 +12,7 @@
   <p>{{ _("A dashboard shows what you want to have in sight on one page: graphs of any measurements, the newest values in large, and text between them. There can be as many dashboards as you like, one for each room for example, and each user chooses which one opens after a login.") }}</p>
 </section>
 {% else %}
-<p class="muted">{{ _("The list to pick from at the top of a dashboard has this order. Drag by the handle, or use the arrows.") }}</p>
+<p class="muted">{{ _("The list under Dashboards in the menu has this order. Drag by the handle, or use the arrows.") }}</p>
 {% endif %}
 {% if may_edit %}
 <form class="bar" method="post" action="{{ path }}/new">

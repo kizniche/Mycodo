@@ -1,0 +1,9 @@
+{# The dashboards to choose from, under the menu's entry and under the name of the one that's open #}
+{% macro dashboard_list(listed, now, may_edit) %}
+<div class="drop-panel">
+  <div class="drop-items">
+    {% for one in listed %}<a href="/dashboards/{{ one.id }}"{% if one.id == now %} class="current" aria-current="page"{% endif %}>{{ one.name }}</a>{% endfor %}
+  </div>
+  {% if may_edit %}<a class="drop-more" href="/dashboards/manage">{{ _("Manage dashboards") }}</a>{% endif %}
+</div>
+{% endmacro %}

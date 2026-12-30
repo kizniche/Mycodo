@@ -120,7 +120,8 @@ TYPES: dict[str, set[str]] = {
     "bluetooth": set(),
     # What a user types in and Mycodo runs: Python, or a shell command. A module with one is isolated.
     "code": {"language"},
-    "group_list": {"options", "min_items", "max_items"},
+    # item_label: what one of its items is called, for the button that adds one
+    "group_list": {"options", "min_items", "max_items", "item_label"},
     # A kind of measurement and a unit, for a list whose items are measurements the user chooses
     "kind": set(),
     "unit": set(),
@@ -396,6 +397,8 @@ def _check_type(option: Mapping[str, Any], option_type: str, where: str, top_lev
     if option_type == "gpio_pin" and "can" in option and option["can"] != "pwm":
         problems.append(Problem(where, 'can is "pwm" or left out'))
     if option_type == "group_list":
+        if not isinstance(option.get("item_label", ""), str):
+            problems.append(Problem(where, "item_label is a text: what one of the items is called"))
         if not top_level:
             problems.append(Problem(where, "A group_list can't be inside another group_list"))
         else:
