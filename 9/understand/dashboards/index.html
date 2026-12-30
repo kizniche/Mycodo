@@ -811,6 +811,17 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#small-graphs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Small graphs
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -839,10 +850,10 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </li>
       
         <li class="md-nav__item">
-  <a href="#which-one-opens-and-their-order" class="md-nav__link">
+  <a href="#switching-between-them" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Which one opens, and their order
+        Switching between them
       
     </span>
   </a>
@@ -1448,6 +1459,17 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#small-graphs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Small graphs
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -1476,10 +1498,10 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </li>
       
         <li class="md-nav__item">
-  <a href="#which-one-opens-and-their-order" class="md-nav__link">
+  <a href="#switching-between-them" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Which one opens, and their order
+        Switching between them
       
     </span>
   </a>
@@ -1522,15 +1544,16 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <p>You can create as many as you need, such as one for each tent and another one for the computer itself. All users share the same dashboards, but each user decides which one opens after logging in.</p>
 <h2 id="creating-one">Creating one<a class="headerlink" href="#creating-one" title="Permanent link">&para;</a></h2>
 <ol>
-<li>Open <strong>Dashboards</strong> in the menu, enter a name, and press <strong>Add dashboard</strong>.</li>
+<li>Open <strong>Dashboards</strong> in the menu, and <strong>Manage dashboards</strong> if you already have one. Enter a name, and press <strong>Add dashboard</strong>.</li>
 <li>Press <strong>Add widget</strong> and select what to add. A widget is one of the boxes on a dashboard.</li>
-<li>Choose the measurements it should show, and press <strong>Save</strong>.</li>
-<li>Drag the widget by its bar to where you want it, and drag one of its lower corners to change its size. It's saved as you go.</li>
+<li>Choose the measurement it should show. Press <strong>Add measurement</strong> for each further one, and then <strong>Save</strong>.</li>
+<li>Drag the widget to where you want it, and drag one of its lower corners to change its size. It's saved as you go.</li>
 <li>Press <strong>Done</strong>.</li>
 </ol>
-<p>From then on nothing can be moved by accident, since a dashboard only changes after you press <strong>Edit</strong>. If you remove a widget and regret it, press <strong>Undo</strong> at the top of the page.</p>
+<p>From then on nothing can be moved by accident, since a dashboard only changes after you press <strong>Edit</strong>. While you're editing, each widget has three buttons in its corner, which open its settings, duplicate it, and remove it. If you remove a widget and regret it, press <strong>Undo</strong> at the top of the page.</p>
 <p>The grid is 24 columns wide. If you need more precision than the mouse allows, a widget's settings have its <strong>Column</strong>, <strong>Row</strong>, and size as numbers, under <strong>Place and size</strong>. <strong>Height of a row</strong> applies to the whole dashboard, and makes every widget on it taller or shorter.</p>
-<p>On a phone the widgets are shown one below the other, in the same order. They can be added, set up, and removed there, but moving and resizing them requires a wider screen.</p>
+<p>Your arrangement stays as it is on every screen. On a narrower one the widgets keep their places and get narrower along with it.</p>
+<p>On a phone, or in a window less than 700 pixels wide, the widgets are shown one below the other, in the same order. They can be added, set up, and removed there, but moving and resizing them requires a wider screen.</p>
 <h2 id="graph">Graph<a class="headerlink" href="#graph" title="Permanent link">&para;</a></h2>
 <p>A graph shows one or more measurements over time. <strong>X-Axis Duration</strong> sets how much time it covers, from a minute to ten years, and it always ends now. New values appear by themselves.</p>
 <p>Measurements with the same unit share an axis, and others get their own. The first is on the left, the second on the right, and further ones next to those. A graph with four different units is possible, but two graphs of two units each are usually easier to read. Turn on <strong>Axis Titles</strong> to have what's measured written beside each axis.</p>
@@ -1584,12 +1607,16 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <p>An average hides peaks. If a freezer was open for two minutes, that barely moves the average of half an hour. For this reason the line has a band around it, which reaches from the lowest to the highest value in each period. When you see a spike in the band, zoom in, and you'll get the individual values. You can turn it off with <strong>Show the lowest and highest values</strong>, or have a measurement drawn without averages with <strong>Every value</strong>, up to 20,000 of them.</p>
 <h3 id="gaps">Gaps<a class="headerlink" href="#gaps" title="Permanent link">&para;</a></h3>
 <p>Where a sensor missed at least three measurements, the line is broken. Connecting the two ends would suggest you know what happened in between. If you'd rather have an uninterrupted line, turn off <strong>Leave gaps</strong>.</p>
+<h3 id="small-graphs">Small graphs<a class="headerlink" href="#small-graphs" title="Permanent link">&para;</a></h3>
+<p>A graph that isn't high enough for everything shows the most important part. Below six rows of the usual height it leaves out the names and values under it, below five the times as well, and with one or two rows only the line remains. That's enough to see at a glance whether something is rising or falling.</p>
 <h2 id="measurement">Measurement<a class="headerlink" href="#measurement" title="Permanent link">&para;</a></h2>
 <p>This widget shows the newest value of one or more measurements, as large as you like. A value that's gray and marked as old hasn't been updated when it should have been, because the sensor stopped responding, for example. Mycodo derives when that is from how often the sensor is read. Set <strong>Max Age</strong> if you want to decide it yourself.</p>
+<p>In a low widget the values are written on one line, with their names in front of them. If it's too narrow for both, the names are shortened or left out, since the values matter more.</p>
 <h2 id="text">Text<a class="headerlink" href="#text" title="Permanent link">&para;</a></h2>
-<p>Text can be a heading for a group of widgets, or a note about what to do when the reservoir is empty. Turn off <strong>Frame and background</strong> to have it stand on its own, and leave the text empty to use it as a spacer.</p>
-<h2 id="which-one-opens-and-their-order">Which one opens, and their order<a class="headerlink" href="#which-one-opens-and-their-order" title="Permanent link">&para;</a></h2>
-<p><strong>All dashboards</strong> leads to the list, where you can rename, duplicate, and delete dashboards, and drag them into the order you want. The list at the top of a dashboard, from which you switch to another one, is in the same order.</p>
+<p>Text can be a heading for a group of widgets, or a note about what to do when the reservoir is empty. Turn off <strong>Frame and background</strong> to have it stand on its own, and leave the text empty to use it as a spacer. <strong>Where it stands</strong> and <strong>At what height</strong> determine its place in the widget.</p>
+<h2 id="switching-between-them">Switching between them<a class="headerlink" href="#switching-between-them" title="Permanent link">&para;</a></h2>
+<p>Press <strong>Dashboards</strong> in the menu to see a list of your dashboards, on whichever page you are, and select the one you want to open. You'll find the same list by pressing the name at the top of a dashboard.</p>
+<p>At the end of the list, <strong>Manage dashboards</strong> opens the page where you can add, rename, duplicate, and delete dashboards, and drag them into the order you want them listed in.</p>
 <p>On the page of your account, <strong>Opens after login</strong> determines what you see first: a certain dashboard, the first one in the list, or the <strong>Overview</strong>. Each user has their own setting.</p>
 <p>A user with the role Kiosk can look at the dashboards, but can't change them, or anything else. That makes it the right one for a tablet on the wall.</p>
 <h2 id="when-a-device-is-deleted-or-changed">When a device is deleted or changed<a class="headerlink" href="#when-a-device-is-deleted-or-changed" title="Permanent link">&para;</a></h2>
