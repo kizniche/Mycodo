@@ -69,7 +69,7 @@ A graph that isn't high enough for everything shows the most important part. Bel
 
 This widget shows the newest value of one or more measurements, as large as you like. A value that's gray and marked as old hasn't been updated when it should have been, because the sensor stopped responding, for example. Mycodo derives when that is from how often the sensor is read. Set **Max Age** if you want to decide it yourself.
 
-In a low widget the values are written on one line, with the device's name in front of them.
+In a low widget the values are written on one line, with their names in front of them. If it's too narrow for both, the names are shortened or left out, since the values matter more.
 
 ## Text
 
