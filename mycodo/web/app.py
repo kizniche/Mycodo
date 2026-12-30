@@ -10,6 +10,7 @@ form carries a second token that only the page it came from knows, so another si
 submit one in the user's name.
 """
 
+import asyncio
 import contextlib
 import logging
 import secrets
@@ -33,6 +34,7 @@ from mycodo.measurements import InfluxDBStore, MeasurementStore
 from mycodo.registry import Registry
 from mycodo.registry.kept import KeptRegistry
 from mycodo.services import DeviceService, LoginInfo, MethodService, Places, ServiceError, UserInfo, UserService
+from mycodo.services.settings import SettingsService
 from mycodo.services.users import DENSITIES, MENU_PLACES, NAME_MAX, THEMES
 from mycodo.text import is_sound, sound
 from mycodo.units.database import load_units
@@ -40,9 +42,11 @@ from mycodo.web import account as account_pages
 from mycodo.web import devices as device_pages
 from mycodo.web import methods as method_pages
 from mycodo.web import system as system_pages
+from mycodo.web import updates as update_pages
 from mycodo.web.api import create_api
 from mycodo.web.daemon import DaemonChecks, DaemonClient
 from mycodo.web.files import OwnFiles
+from mycodo.web.updates import Updating, look_daily
 
 logger = logging.getLogger("mycodo.web")
 HERE = Path(__file__).parent
@@ -107,6 +111,7 @@ def create_app(
     hasher: PasswordHasher | None = None,
     registry: Registry | None = None,
     store: MeasurementStore | None = None,
+    updating: Updating | None = None,
 ) -> FastAPI:
     """The web interface of an installation.
 
@@ -115,6 +120,7 @@ def create_app(
     :param hasher: how passwords are hashed. The tests give a quick one.
     :param registry: the modules, when not the ones that come with Mycodo and the installation's own
     :param store: where past values are read from, when not the installation's InfluxDB
+    :param updating: where the service that updates Mycodo is, when not this computer's (the tests')
     """
     if database is None:
         database = Database(config.database)
@@ -122,6 +128,7 @@ def create_app(
             # Whichever of the daemon and the web server starts first on a new installation
             upgrade(database)
     users = UserService(database, hasher=hasher)
+    own_settings, updating = SettingsService(database), updating or Updating()
     # Where past values are read from. Made when first asked for, inside the server's own loop, and
     # not at all where InfluxDB isn't set up.
     stores: dict[str, MeasurementStore] = {"store": store} if store is not None else {}
@@ -153,7 +160,11 @@ def create_app(
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        looking = asyncio.create_task(look_daily(updating, own_settings))
         yield
+        looking.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await looking
         # The web server stops: so do its lines to the daemon and to InfluxDB
         for line in (daemon, stores.get("store")):
             close = getattr(line, "close", None)
@@ -446,7 +457,8 @@ def create_app(
     app.state.told = site.told
     device_pages.add_pages(app, site)
     method_pages.add_pages(app, site)
-    system_pages.add_pages(app, site, config.data_dir)
+    system_pages.add_pages(app, site, config.data_dir, updating, own_settings)
+    update_pages.add_pages(app, site, updating, own_settings, config.database)
     # The API is an application of its own: its description lists its addresses and none of the pages'
     api = create_api(users, devices, methods, registry, daemon, past_values, __version__, site.told.tell)
     account_pages.add_pages(

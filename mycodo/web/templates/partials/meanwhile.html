@@ -1,0 +1,13 @@
+{%- set words = {"on": _("on"), "off": _("off"), "unknown": _("not known")} -%}
+{% if outputs %}
+<p>{{ _("These outputs are on now, or go on for it:") }}</p>
+<div class="table-frame"><table class="list">
+  <thead><tr><th>{{ _("Output") }}</th><th>{{ _("Now") }}</th><th>{{ _("While Mycodo is stopped") }}</th><th>{{ _("Once it runs again") }}</th></tr></thead>
+  <tbody>{% for one in outputs %}
+    <tr><td>{{ one.name }}</td>{% for state, when in ((one.now, _("Now")), (one.stopped, _("While Mycodo is stopped")), (one.after, _("Once it runs again"))) %}<td><span class="when-narrow muted">{{ when }}: </span>{% if not loop.first and state != one.now %}<b class="warn-text">{{ words.get(state, state) }}</b>{% else %}{{ words.get(state, state) }}{% endif %}</td>{% endfor %}</tr>
+  {% endfor %}</tbody>
+</table></div>
+<p class="muted small">{{ _("A Function that controls one of them takes it over again when it runs. What an output does is set on its own page: \"When Mycodo stops\" and \"Default state\". \"Left as it is\" for both means that an update doesn't switch it.") }}</p>
+{% else %}
+<p>{{ _("No output is on now, and none goes on for it.") }}</p>
+{% endif %}

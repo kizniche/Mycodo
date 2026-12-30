@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% set back = how.kind == "back" %}
+{% block title %}{{ _("Going back") if back else _("Update") }} · Mycodo{% endblock %}
+{% block heading %}<a href="/system">{{ _("System") }}</a> › {{ _("Going back") if back else _("Update") }}{% endblock %}
+{% block content %}
+<section class="card">
+  <p class="notice" role="status" data-updating-away hidden>{{ _("The web interface is being started again, so there's no answer for a moment. This page goes on by itself: leave it open.") }}</p>
+  <div{% if how.state == "running" %} data-updating="/system/updating/state"{% endif %}>{% include "partials/updating.html" %}</div>
+  {% if how.state == "running" %}<noscript><p>{{ _("Reload this page to see how it goes.") }}</p></noscript>{% endif %}
+</section>
+{% endblock %}

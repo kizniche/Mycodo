@@ -1,0 +1,31 @@
+{%- set back = how.kind == "back" -%}
+{%- set names = {"getting": _("Getting the new version"), "building": _("Building it"), "stopping": _("Stopping Mycodo"), "settings": _("Copying the settings, and changing them where needed"), "starting": _("Starting Mycodo")} -%}
+<div data-state="{{ how.state }}">
+  {% if how.state == "running" %}
+  <h2>{{ _("Going back to the version before") if back else _("Mycodo is being updated") }}</h2>
+  <p>{% if at + (2 if back else 0) < 2 %}{{ _("Mycodo works as usual until it's stopped. You can close this page: it goes on without it.") }}{% else %}{{ _("Nothing is measured and no Function runs until Mycodo has started again.") }}{% endif %}</p>
+  {% elif how.state == "done" %}
+  <h2>{{ _("The version before runs again") if back else _("Mycodo is updated") }}</h2>
+  {% else %}
+  <h2>{% if how.went_back %}{{ _("It didn't work, and the version from before it runs again") }}{% else %}{{ _("It didn't work, and nothing was changed") }}{% endif %}</h2>
+  {% endif %}
+  <ol class="progress">{% for step in steps %}
+    {%- set is = "done" if how.state == "done" or loop.index0 < at else ("later" if loop.index0 > at else ("now" if how.state == "running" else "bad")) %}
+    <li class="{{ is }}"{% if is == "now" %} aria-current="step"{% endif %}>{{ names[step] }}{% if is == "bad" %} <span class="bad-text">({{ _("here it ended") }})</span>{% endif %}</li>
+  {%- endfor %}</ol>
+  {% if how.reason %}
+  <p>{{ _("The reason:") }}</p>
+  <pre class="code">{{ how.reason }}</pre>
+  {% endif %}
+  {% if how.remark %}<p class="notice">{{ how.remark }}</p>{% endif %}
+  {% if how.state != "running" %}
+  {% if not_running %}
+  <p class="notice">{{ _("These ran before, and don't now:") }} {% for device in not_running %}<a href="/{{ {"input": "inputs", "output": "outputs", "function": "functions"}.get(device.kind, "devices") }}/{{ device.id }}">{{ device.name }}</a>{% if not loop.last %}, {% endif %}{% endfor %}. {{ _("One that's only just starting is here too for a moment.") }}</p>
+  {% endif %}
+  {% if how.ended %}<p class="muted small">{{ _("Ended:") }} <time datetime="{{ how.ended }}">{{ how.ended }}</time></p>{% endif %}
+  {% endif %}
+  {% if how.log %}
+  <details{% if how.state == "failed" %} open{% endif %}><summary>{{ _("What was done") }}</summary><pre class="code">{{ how.log|join("\n") }}</pre></details>
+  {% endif %}
+  {% if how.state != "running" %}<div class="bar"><a class="button" href="/system">{{ _("To the System page") }}</a></div>{% endif %}
+</div>
