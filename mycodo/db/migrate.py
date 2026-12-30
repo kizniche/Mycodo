@@ -111,7 +111,11 @@ def changed_since(database: Path, copy: Path) -> bool:
     copy is from can't use them any more: the tables, or a device's options for a newer version of its module."""
 
     def look(file: Path) -> tuple[str | None, dict[str, tuple[str, int]]]:
-        with contextlib.closing(sqlite3.connect(f"{file.resolve().as_uri()}?mode=ro", uri=True)) as opened:
+        # A copy that's whole in one file is read as something nobody changes. Otherwise SQLite would make its two
+        # helper files beside it, and leave them there.
+        alone = file == copy and not file.with_name(file.name + "-wal").exists()
+        how = "immutable=1" if alone else "mode=ro"
+        with contextlib.closing(sqlite3.connect(f"{file.resolve().as_uri()}?{how}", uri=True)) as opened:
             revision = opened.execute("SELECT version_num FROM alembic_version").fetchone()
             devices = opened.execute("SELECT id, module, module_options_version FROM device").fetchall()
         return revision and revision[0], {one: (module, version) for one, module, version in devices}

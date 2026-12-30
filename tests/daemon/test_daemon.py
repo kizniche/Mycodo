@@ -541,6 +541,8 @@ def test_the_command_says_whether_the_settings_were_changed_since_a_copy(tmp_pat
         session.add(Device(id="one", kind="input", module="bme280", name="", module_options_version=2))
     assert main([*command, str(copy)]) == 0
     assert main([*asked, str(copy)]) == 0 and capsys.readouterr().out == "no\n"
+    # And nothing is left beside the copy
+    assert [found.name for found in tmp_path.glob(f"{copy.name}*")] == [copy.name]
     # What a user does isn't it: another device, another module's options, a name
     with new_database.write() as session:
         session.add(Device(id="two", kind="input", module="newer", name="", module_options_version=9))
