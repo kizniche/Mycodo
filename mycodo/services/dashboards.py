@@ -189,7 +189,11 @@ class DashboardService:
             below = _below(row)
             x, y, width, height = _placed(place if place is not None else (0, below, declared.width, declared.height))
             made = Widget(module=kind, name=_widget_name(name), x=x, y=y, width=width, height=height, options={})
-            _set_phone(made, **(phone or {}))
+            wanted = dict(phone or {})
+            if not any(_widget_info(one).phone_position is not None for one in row.widgets):
+                # The order there follows the grid, and one widget with a place of its own would make it another
+                wanted.pop("position", None)
+            _set_phone(made, **wanted | {"height": _phone_height(wanted.get("height"))})
             row.widgets.append(made)
             session.flush()
             self._set_options(session, made, declared, options or {})

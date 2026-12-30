@@ -25,20 +25,121 @@
   var widgets = Array.prototype.slice.call(box.querySelectorAll(".grid-stack-item"));
   var grid = null;
   var moved = false;
-  var saving = 0;
-  function save() {
-    window.clearTimeout(saving);
-    saving = 0;
-    if (!moved || !grid) { return; }
-    var sent = {};
-    grid.engine.nodes.forEach(function (one) { sent[one.id] = [one.x, one.y, one.w || 1, one.h || 1]; });
-    fetch(places, {
-      method: "POST", credentials: "same-origin", keepalive: true, body: JSON.stringify(sent),
+
+  // What's changed is saved as it's done, though never two requests at once: what comes meanwhile is collected and
+  // goes with the next. What wasn't taken stays, and goes with the next one too.
+  function fold(older, newer) {
+    if (!older || !newer || Array.isArray(newer) || typeof newer !== "object" || typeof older !== "object") { return newer; }
+    var both = Object.assign({}, older);
+    Object.keys(newer).forEach(function (key) { both[key] = key in older ? fold(older[key], newer[key]) : newer[key]; });
+    return both;
+  }
+  var savers = [];
+  function Saver(address, taken) {
+    this.address = address;
+    this.taken = taken;
+    this.waiting = null;
+    this.sent = null;
+    this.timer = 0;
+    this.failed = false;
+    this.after = [];
+    savers.push(this);
+  }
+  Saver.prototype.post = function (change) {
+    return fetch(this.address, {
+      method: "POST", credentials: "same-origin", keepalive: true, body: JSON.stringify(change),
       headers: { "Content-Type": "application/json", "X-CSRF-Token": box.getAttribute("data-csrf") }
-    }).then(function (answer) { return answer.ok && !answer.redirected; }, function () { return false; }).then(function (saved) {
-      document.querySelector("[data-dash-problem]").hidden = saved;
+    });
+  };
+  // With a time to wait, for what comes in quick succession, such as a key that's held down
+  Saver.prototype.tell = function (change, wait) {
+    this.waiting = fold(this.waiting, change);
+    window.clearTimeout(this.timer);
+    this.timer = 0;
+    if (wait) { this.timer = window.setTimeout(this.send.bind(this), wait); } else { this.send(); }
+  };
+  Saver.prototype.send = function () {
+    var self = this;
+    window.clearTimeout(this.timer);
+    this.timer = 0;
+    if (this.sent || !this.waiting) { return; }
+    this.sent = this.waiting;
+    this.waiting = null;
+    this.post(this.sent).then(function (answer) {
+      if (!answer.ok || answer.redirected) { throw new Error("not saved"); }
+      return answer.json();
+    }).then(function (got) {
+      self.sent = null;
+      self.failed = false;
+      self.taken(got);
+    }).catch(function () {
+      if (!self.sent) { return; }
+      self.waiting = fold(self.sent, self.waiting || {});
+      self.sent = null;
+      self.failed = true;
+    }).then(function () {
+      document.querySelector("[data-dash-problem]").hidden = !savers.some(function (one) { return one.failed; });
+      if (self.waiting && !self.failed && !self.timer) { self.send(); }
+      if (!self.sent && !self.timer) { self.after.splice(0).forEach(function (go) { go(); }); }
+    });
+  };
+  Saver.prototype.unsaved = function () { return Boolean(this.sent || this.waiting); };
+  // Once all is saved, or can't be
+  Saver.prototype.done = function () {
+    var self = this;
+    if (!this.unsaved()) { return Promise.resolve(); }
+    return new Promise(function (go) {
+      self.after.push(go);
+      self.send();
+    });
+  };
+  // Leaving by a link or a button waits for it, so that the next page has it, though not for long
+  var leaving = false;
+  function first(event, go) {
+    if (leaving || event.defaultPrevented || !savers.some(function (one) { return one.unsaved(); })) { return; }
+    event.preventDefault();
+    Promise.race([
+      Promise.all(savers.map(function (one) { return one.done(); })),
+      new Promise(function (late) { window.setTimeout(late, 3000); })
+    ]).then(function () {
+      leaving = true;
+      go();
+      // Still here: it was a download, or a form with something missing
+      window.setTimeout(function () { leaving = false; }, 1000);
     });
   }
+  document.addEventListener("click", function (event) {
+    var link = event.target.closest("a[href]");
+    if (!link || link.target || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) { return; }
+    first(event, function () { window.location.href = link.href; });
+  });
+  document.addEventListener("submit", function (event) {
+    var form = event.target;
+    var by = event.submitter;
+    first(event, function () { form.requestSubmit(by); });
+  });
+  // Any other way of leaving sends what's left
+  window.addEventListener("pagehide", function () {
+    savers.forEach(function (one) {
+      window.clearTimeout(one.timer);
+      one.timer = 0;
+      if (one.waiting) { one.post(fold(one.sent, one.waiting)); }
+      one.waiting = null;
+    });
+  });
+  // The order on a phone, which follows the grid until it has one of its own
+  function known(got) {
+    document.querySelector("[data-phone-automatic]").hidden = !got.own;
+    if (forPhone.unsaved()) { return; }
+    widgets.forEach(function (one) {
+      var at = got.order.indexOf(one.getAttribute("data-id"));
+      one.setAttribute("data-phone-at", at < 0 ? got.order.length : at);
+    });
+    if (isPhone()) { layOut(); }
+  }
+  var forGrid = places && new Saver(places, known);
+  var forPhone = places && new Saver(box.getAttribute("data-phone"), known);
+
   function startGrid() {
     if (grid || !window.GridStack) { return; }
     grid = window.GridStack.init({
@@ -51,13 +152,14 @@
     // Saved after each move, and only then
     grid.on("dragstart resizestart", function () { moved = true; });
     grid.on("change", function () {
-      window.clearTimeout(saving);
-      saving = window.setTimeout(save, 200);
+      if (!moved) { return; }
+      var now = {};
+      grid.engine.nodes.forEach(function (one) { now[one.id] = [one.x, one.y, one.w || 1, one.h || 1]; });
+      forGrid.tell(now, 200);
     });
   }
   function endGrid() {
     if (!grid) { return; }
-    if (saving) { save(); }
     // Where each is, for when the window is wide again: the grid takes that with it
     var were = grid.engine.nodes.map(function (one) { return [one.el, { x: one.x, y: one.y, w: one.w || 1, h: one.h || 1 }]; });
     grid.destroy(false);
@@ -71,13 +173,17 @@
   // On a phone the widgets are one below the other: in the order that was chosen for it, and those left out are gone,
   // or while editing at the end. They're moved in the page itself, so that the keyboard goes the same way.
   var leftOut = box.querySelector("[data-phone-out]");
-  var phoneAt = box.getAttribute("data-phone");
   function isOut(one) { return one.hasAttribute("data-phone-hidden"); }
   function placeOf(one) { return Number(one.getAttribute("data-phone-at")); }
   function heightOf(one) { return Number(one.getAttribute("data-phone-height")) || 0; }
   function showHeight(one, height) {
     one.classList.toggle("phone-high", height > 0);
     if (height) { one.style.setProperty("--phone-height", height + "px"); }
+  }
+  // By 10 pixels at a time, within what a height can be
+  function limited(pull, height) {
+    var least = Number(pull.getAttribute("aria-valuemin"));
+    return Math.max(least, Math.min(Number(pull.getAttribute("aria-valuemax")), Math.round(height / 10) * 10));
   }
   function layOut() {
     var phone = isPhone();
@@ -102,13 +208,16 @@
     var shown = next.filter(function (one) { return one !== leftOut && !isOut(one); });
     widgets.forEach(function (one) {
       showHeight(one, heightOf(one));
-      if (!phoneAt) { return; }
+      if (!places) { return; }
       // One that's left out has no place to be dragged to
       if (isOut(one)) { one.removeAttribute("data-sort-item"); } else { one.setAttribute("data-sort-item", "widget"); }
-      one.querySelector('[data-phone-move="-1"]').disabled = one === shown[0];
-      one.querySelector('[data-phone-move="1"]').disabled = one === shown[shown.length - 1];
+      // Not disabled: that would take the focus from the one that's pressed to get it to the end
+      one.querySelector('[data-phone-move="-1"]').setAttribute("aria-disabled", one === shown[0]);
+      one.querySelector('[data-phone-move="1"]').setAttribute("aria-disabled", one === shown[shown.length - 1]);
       one.querySelector("[data-phone-fit]").hidden = !heightOf(one);
-      one.querySelector("[data-phone-pull]").setAttribute("aria-valuenow", heightOf(one) || one.querySelector(".w").offsetHeight);
+      var pull = one.querySelector("[data-phone-pull]");
+      pull.setAttribute("aria-valuenow", heightOf(one) || limited(pull, one.querySelector(".w").offsetHeight));
+      pull.setAttribute("aria-valuetext", pull.getAttribute(heightOf(one) ? "data-pixels" : "data-automatic").replace("{height}", heightOf(one)));
     });
     if (!phone) { startGrid(); }
   }
@@ -116,60 +225,43 @@
   box.setAttribute("data-ready", "");
   narrow.addEventListener("change", function () { layOut(); drawGraphs(); });
 
-  // What's changed for a phone is saved as it's done, one change after the other. The answer says the order.
-  if (phoneAt) {
-    var asked = 0;
-    var before = Promise.resolve();
-    var tell = function (change) {
-      var turn = ++asked;
-      before = before.then(function () {
-        return fetch(phoneAt, {
-          method: "POST", credentials: "same-origin", keepalive: true, body: JSON.stringify(change),
-          headers: { "Content-Type": "application/json", "X-CSRF-Token": box.getAttribute("data-csrf") }
-        });
-      }).then(function (answer) {
-        if (!answer.ok || answer.redirected) { throw new Error("not saved"); }
-        return answer.json();
-      }).then(function (got) {
-        document.querySelector("[data-dash-problem]").hidden = true;
-        document.querySelector("[data-phone-automatic]").hidden = !got.own;
-        if (turn !== asked) { return; }
-        widgets.forEach(function (one) {
-          var at = got.order.indexOf(one.getAttribute("data-id"));
-          one.setAttribute("data-phone-at", at < 0 ? got.order.length : at);
-        });
-        layOut();
-      }).catch(function () { document.querySelector("[data-dash-problem]").hidden = false; });
+  // What's changed for a phone, and said to who can't see it
+  if (places) {
+    var saidOf = function (what, one) {
+      var status = document.querySelector("[data-phone-said]");
+      var among = shownNow();
+      status.textContent = status.getAttribute(what).replace("{what}", one.getAttribute("aria-label"))
+        .replace("{at}", among.indexOf(one) + 1).replace("{of}", among.length);
     };
     var shownNow = function () {
       return Array.prototype.filter.call(box.children, function (one) { return one !== leftOut && !isOut(one); });
     };
-    var ordered = function (next) {
+    var ordered = function (next, moved) {
       next.forEach(function (one, at) { one.setAttribute("data-phone-at", at); });
       widgets.filter(isOut).forEach(function (one) { one.setAttribute("data-phone-at", next.length); });
       layOut();
-      tell({ order: next.map(function (one) { return one.getAttribute("data-id"); }) });
+      forPhone.tell({ order: next.map(function (one) { return one.getAttribute("data-id"); }) });
+      saidOf("data-moved", moved);
     };
-    box.addEventListener("mycodo:sorted", function () { ordered(shownNow()); });
-    var resized = function (one, height) {
+    box.addEventListener("mycodo:sorted", function (event) { ordered(shownNow(), event.detail.item); });
+    var resized = function (one, height, wait) {
       if (height) { one.setAttribute("data-phone-height", height); } else { one.removeAttribute("data-phone-height"); }
       layOut();
       var heights = {};
       heights[one.getAttribute("data-id")] = height || null;
-      tell({ heights: heights });
+      forPhone.tell({ heights: heights }, wait);
     };
     box.addEventListener("click", function (event) {
       var button = event.target.closest("[data-phone-move], [data-phone-hide], [data-phone-show], [data-phone-fit]");
       if (!button) { return; }
       var one = button.closest(".grid-stack-item");
+      if (button.getAttribute("aria-disabled") === "true") { return; }
       if (button.hasAttribute("data-phone-move")) {
         var next = shownNow();
         var at = next.indexOf(one);
         next.splice(at, 1);
         next.splice(at + Number(button.getAttribute("data-phone-move")), 0, one);
-        ordered(next);
-        // At an end now: the other arrow is the one that still does something
-        if (button.disabled) { button = one.querySelector("[data-phone-move]:not(:disabled)") || button; }
+        ordered(next, one);
         button.focus({ preventScroll: true });
         one.scrollIntoView({ block: "nearest" });
       } else if (button.hasAttribute("data-phone-fit")) {
@@ -180,17 +272,16 @@
         one.toggleAttribute("data-phone-hidden", out);
         layOut();
         drawGraphs();
-        one.querySelector(out ? "[data-phone-show]" : "[data-phone-hide]").focus({ preventScroll: true });
+        // The button is gone, and the one in its place would take it back: the focus is on the widget itself
+        one.tabIndex = -1;
+        one.focus({ preventScroll: true });
         var hidden = {};
         hidden[one.getAttribute("data-id")] = out;
-        tell({ hidden: hidden });
+        forPhone.tell({ hidden: hidden });
+        saidOf(out ? "data-left-out" : "data-moved", one);
       }
     });
-    // Its lower edge is pulled, or moved with the arrow keys, by 10 pixels at a time
-    var limited = function (pull, height) {
-      var least = Number(pull.getAttribute("aria-valuemin"));
-      return Math.max(least, Math.min(Number(pull.getAttribute("aria-valuemax")), Math.round(height / 10) * 10));
-    };
+    // Its lower edge is pulled, or moved with the keys
     var pulled = null;
     box.addEventListener("pointerdown", function (event) {
       var pull = event.target.closest("[data-phone-pull]");
@@ -215,18 +306,13 @@
       if (pulled) { showHeight(pulled.one, heightOf(pulled.one)); }
       pulled = null;
     });
-    var pressing = 0;
     box.addEventListener("keydown", function (event) {
       var pull = event.target.closest("[data-phone-pull]");
-      var by = { ArrowDown: 10, ArrowRight: 10, ArrowUp: -10, ArrowLeft: -10, PageDown: 100, PageUp: -100 }[event.key];
+      var by = { ArrowDown: 10, ArrowRight: 10, ArrowUp: -10, ArrowLeft: -10, PageDown: 100, PageUp: -100, Home: -1e5, End: 1e5 }[event.key];
       if (!pull || !by) { return; }
       event.preventDefault();
       var one = pull.closest(".grid-stack-item");
-      var height = limited(pull, one.querySelector(".w").offsetHeight + by);
-      one.setAttribute("data-phone-height", height);
-      layOut();
-      window.clearTimeout(pressing);
-      pressing = window.setTimeout(function () { resized(one, height); }, 400);
+      resized(one, limited(pull, (heightOf(one) || one.querySelector(".w").offsetHeight) + by), 400);
     });
   }
 

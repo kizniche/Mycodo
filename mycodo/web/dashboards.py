@@ -572,9 +572,13 @@ def add_pages(
             raise site.refused(f"Not saved. {error}", 400) from None
         return RedirectResponse(f"{PATH}/{info.id}?edit=1", 303)
 
+    def on_phone(info: DashboardInfo) -> Response:
+        """The order a phone has now, which follows the grid as long as it has none of its own."""
+        return JSONResponse({"order": info.phone_order, "own": info.phone_own})
+
     @app.post(PATH + "/{dashboard_id}/places")
     async def set_places(request: Request, dashboard_id: str) -> Response:
-        """Where the widgets are, as they were just dragged: sent by the page's script."""
+        """Where the widgets are, as they were just dragged: sent by the page's script. Answers with a phone's order."""
         login = await run_in_threadpool(edits, request)
         site.checked(request, login, "")
         try:
@@ -584,10 +588,10 @@ def add_pages(
             return JSONResponse({"problem": "That isn't a place for each widget"}, 400)
         await run_in_threadpool(find, dashboard_id)
         try:
-            await run_in_threadpool(dashboards.arrange, dashboard_id, wanted)
+            info = await run_in_threadpool(dashboards.arrange, dashboard_id, wanted)
         except ServiceError as error:
             raise site.refused(f"Not saved. {error}", 400) from None
-        return Response(status_code=204)
+        return on_phone(info)
 
     @app.post(PATH + "/{dashboard_id}/phone")
     async def set_phone(request: Request, dashboard_id: str) -> Response:
@@ -613,7 +617,7 @@ def add_pages(
             info = await run_in_threadpool(lambda: dashboards.arrange_phone(dashboard_id, **given))
         except ServiceError as error:
             raise site.refused(f"Not saved. {error}", 400) from None
-        return JSONResponse({"order": info.phone_order, "own": info.phone_own})
+        return on_phone(info)
 
     @app.post(PATH + "/{dashboard_id}/phone/automatic", response_class=HTMLResponse)
     async def phone_automatic(request: Request, dashboard_id: str) -> Response:

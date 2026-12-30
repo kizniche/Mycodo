@@ -436,7 +436,11 @@ def test_the_view_that_is_edited_stays_the_one(client, board):
 def test_places_are_sent_by_the_page(client, board):
     widget = client.boards.add_widget(board.id, "text")
     path, headers = f"/dashboards/{board.id}/places", {"X-CSRF-Token": client.csrf}
-    assert client.post(path, json={widget.id: [4, 2, 10, 6]}, headers=headers).status_code == 204
+    second = client.boards.add_widget(board.id, "text")
+    # The answer has the order on a phone, which follows the grid
+    answer = client.post(path, json={widget.id: [4, 20, 10, 6]}, headers=headers)
+    assert answer.status_code == 200 and answer.json() == {"order": [second.id, widget.id], "own": False}
+    assert client.post(path, json={widget.id: [4, 2, 10, 6]}, headers=headers).status_code == 200
     placed = client.boards.widget(widget.id)
     assert (placed.x, placed.y, placed.width, placed.height) == (4, 2, 10, 6)
     # From a page of another site

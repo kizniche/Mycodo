@@ -212,6 +212,17 @@ def test_a_phone_shows_them_in_an_order_of_its_own(service, database):
     assert next(one for one in now.widgets if one.id == back.id).phone_height == 300
 
 
+def test_a_removed_one_doesnt_bring_back_an_order_thats_automatic_since(service):
+    lone = service.add("Lone")
+    first, second = (service.add_widget(lone.id, "text", name) for name in ("One", "Two"))
+    service.arrange_phone(lone.id, order=[second.id, first.id], heights={second.id: 90})
+    was = service.delete_widget(second.id)
+    service.phone_automatic(lone.id)
+    again = service.put_back(was)
+    assert (again.phone_position, again.phone_height) == (None, 90)
+    assert service.get(lone.id).phone_order == [first.id, again.id]
+
+
 def test_copies_are_their_own(service, sensor, database):
     board = service.add("Tent")
     service.add("Last")
