@@ -16,6 +16,7 @@ is run from there, as somebody would by hand. How it goes is written where the w
 root can write: it's still there after the web server, and the whole system, has started again.
 """
 
+import asyncio
 import contextlib
 import json
 import logging
@@ -383,6 +384,7 @@ class Service:
         system = self._updates.system
         with contextlib.suppress(AdminError), one_update(system), install.one_at_a_time(system):
             went_back = switch.recover(system, logger.warning)
+            install.remove_unfinished(system, logger.info)
             cut_off(system, went_back, "It was ended in the middle of it")
 
     def _answer(self, connection: socket.socket) -> None:
@@ -475,20 +477,26 @@ def serve(system: System) -> int:
     return 0
 
 
-def ask(request: Mapping[str, Any], socket_path: Path = Path(UPDATE_SOCKET), timeout: float = 150.0) -> dict[str, Any]:
-    """Ask the service, for the web interface. Raises AdminError with what it says when it can't."""
+async def ask(
+    request: Mapping[str, Any], socket_path: Path = Path(UPDATE_SOCKET), timeout: float = 150.0
+) -> dict[str, Any]:
+    """Ask the service, for the web interface. Raises AdminError with what it says when it can't. Cancelled, it ends
+    at once: a web server that's told to stop doesn't wait for GitHub."""
+    writer = None
     try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
-            connection.settimeout(timeout)
-            connection.connect(str(socket_path))
-            connection.sendall(json.dumps(request).encode() + b"\n")
-            got = b""
-            while part := connection.recv(65536):
-                got += part
-        answer = json.loads(got)
+        async with asyncio.timeout(timeout):
+            reader, writer = await asyncio.open_unix_connection(str(socket_path))
+            writer.write(json.dumps(request).encode() + b"\n")
+            await writer.drain()
+            answer = json.loads(await reader.read())
+    except TimeoutError:
+        raise AdminError("The service that updates Mycodo doesn't answer") from None
     except (OSError, ValueError, AttributeError) as error:
         # AttributeError: a system without Unix sockets
         raise AdminError(f"The service that updates Mycodo doesn't answer: {error}") from None
+    finally:
+        if writer is not None:
+            writer.close()
     if not isinstance(answer, dict) or "error" in answer:
         raise AdminError(str(answer["error"]) if isinstance(answer, dict) else "It answered with something else")
     return answer

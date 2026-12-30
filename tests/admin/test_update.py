@@ -1,5 +1,6 @@
 """Updating Mycodo: what's asked of GitHub, the update itself, its service, and the command."""
 
+import asyncio
 import contextlib
 import io
 import json
@@ -443,6 +444,10 @@ def service(installed, system):
     listener.close()
 
 
+def ask(asked, path):
+    return asyncio.run(update.ask(asked, path))
+
+
 def finished(system):
     until = time.monotonic() + 20
     while time.monotonic() < until:
@@ -454,11 +459,33 @@ def finished(system):
 
 
 @linux
+def test_a_question_can_be_dropped(tmp_path):
+    """The web server is told to stop while GitHub takes its time: it doesn't wait for the answer."""
+    path = tmp_path / "update.sock"
+    with contextlib.closing(socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)) as listener:
+        listener.bind(str(path))
+        listener.listen()
+
+        async def dropped():
+            asked = asyncio.create_task(update.ask({"ask": "look"}, path))
+            await asyncio.sleep(0.05)
+            asked.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asked
+            with pytest.raises(AdminError, match="doesn't answer$"):
+                await update.ask({"ask": "look"}, path, timeout=0.05)
+
+        began = time.monotonic()
+        asyncio.run(dropped())
+        assert time.monotonic() - began < 5
+
+
+@linux
 def test_the_service_does_what_its_asked(system, service):
-    assert update.ask({"ask": "look"}, service.path)["looked"]["commit"] == NEXT
-    assert update.ask({"ask": "update", "commit": NEXT}, service.path) == {"begun": True}
+    assert ask({"ask": "look"}, service.path)["looked"]["commit"] == NEXT
+    assert ask({"ask": "update", "commit": NEXT}, service.path) == {"begun": True}
     assert finished(system)["state"] == "done" and current(system).endswith(NEXT[:9])
-    assert update.ask({"ask": "back"}, service.path) == {"begun": True}
+    assert ask({"ask": "back"}, service.path) == {"begun": True}
     # The page that asked finds how this one goes, never how the last one ended
     how = finished(system)
     assert how["kind"] == "back" and how["state"] == "done" and current(system).endswith(COMMIT[:9])
@@ -484,7 +511,7 @@ def test_the_service_does_what_its_asked(system, service):
 def test_the_service_understands_nothing_else(system, service, asked, github):
     first = current(system)
     with pytest.raises(AdminError, match="isn't a request"):
-        update.ask(asked, service.path)
+        ask(asked, service.path)
     assert not github.asked and current(system) == first and not service.busy
 
 
@@ -505,7 +532,7 @@ def test_a_request_that_isnt_whole_or_too_long(service, monkeypatch):
     # And one that connects and goes away
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
         connection.connect(str(service.path))
-    assert update.ask({"ask": "look"}, service.path)["looked"]["state"] == "update"
+    assert ask({"ask": "look"}, service.path)["looked"]["state"] == "update"
 
 
 @linux
@@ -517,10 +544,10 @@ def test_a_second_request_while_an_update_is_being_done(system, service, monkeyp
         return follow(command, folder, line)
 
     monkeypatch.setattr(system, "follow", slowly)
-    update.ask({"ask": "update", "commit": NEXT}, service.path)
+    ask({"ask": "update", "commit": NEXT}, service.path)
     for asked in ({"ask": "update", "commit": NEXT}, {"ask": "back"}, {"ask": "look"}):
         with pytest.raises(AdminError, match="An update is being done"):
-            update.ask(asked, service.path)
+            ask(asked, service.path)
     assert written(system)["state"] == "running"
     told.set()
     assert finished(system)["state"] == "done"
@@ -537,7 +564,7 @@ def test_the_service_told_to_stop_ends_the_installer_and_waits(system, service, 
 
     monkeypatch.setattr(system, "follow", follow)
     monkeypatch.setattr(system, "stop_following", stopped.set)
-    update.ask({"ask": "update", "commit": NEXT}, service.path)
+    ask({"ask": "update", "commit": NEXT}, service.path)
     service.stop()
     how = written(system)
     assert how["state"] == "failed" and how["reason"] == "interrupted" and not how["went_back"] and system.runs
@@ -559,7 +586,7 @@ def test_the_service_ends_when_nobody_asks(system, installed):
 @linux
 def test_a_service_that_isnt_there_is_said(tmp_path):
     with pytest.raises(AdminError, match="The service that updates Mycodo doesn't answer"):
-        update.ask({"ask": "look"}, tmp_path / "none.sock")
+        ask({"ask": "look"}, tmp_path / "none.sock")
 
 
 # The command

@@ -154,6 +154,49 @@ def test_installing_again_switches_to_a_new_release_and_keeps_the_one_before(sys
 
 
 @linux
+def test_what_a_build_fetched_isnt_used_again_after_a_power_cut(system, ready, monkeypatch):
+    """uv puts a file under its name when it's written, and not when it's on the disk: a cut leaves it empty."""
+    install.install(system, ready, quiet)
+    cache = system.path("/var/cache/mycodo-admin")
+    mark, fetched = cache / install.BUILDING, cache / "a wheel"
+    assert not mark.exists()
+    fetched.write_text("half", encoding="utf-8")
+    run, marked = system.run, []
+
+    def look(command, **more):
+        if "sync" in command[1:2]:
+            marked.append((mark.read_text(encoding="ascii"), system.commands[-1], fetched.exists()))
+        return run(command, **more)
+
+    monkeypatch.setattr(system, "run", look)
+    # Killed in the middle, on a system that went on running: what's there is whole
+    mark.write_text(system.boot(), encoding="ascii")
+    install.install(system, ready, quiet)
+    # The mark is on the disk before anything is fetched
+    assert marked == [(system.boot(), ["sync"], True)] and not mark.exists()
+    mark.write_text("the start before", encoding="ascii")
+    said = []
+    install.install(system, ready, said.append)
+    assert marked[1] == (system.boot(), ["sync"], False) and not mark.exists()
+    assert any("cut off" in line for line in said)
+
+
+@linux
+def test_a_release_that_was_never_finished_is_removed(system, ready, influx):
+    install.install(system, ready, quiet)
+    unfinished = system.path("/opt/mycodo/releases/dev-cut-off")
+    unfinished.mkdir()
+    # Nothing says yet which release ran before: it could be this one
+    install.remove_unfinished(system, quiet)
+    assert unfinished.exists()
+    install.install(system, ready, quiet)
+    install.install(system, ready, quiet)
+    kept = releases(system)
+    unfinished.mkdir(exist_ok=True)
+    install.remove_unfinished(system, quiet)
+    assert releases(system) == kept and len(kept) == 2 and not unfinished.exists()
+
+
 def test_a_daemon_that_doesnt_come_up_puts_the_release_before_back(system, ready, influx, monkeypatch):
     options = install.Options(source=ready.source, uv=ready.uv, influxdb_url=influx.url)
     install.install(system, options, quiet)

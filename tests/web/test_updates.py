@@ -43,7 +43,7 @@ class Updating(updates.Updating):
         super().__init__(System(folder), folder / "release")
         self.asked, self.refuses, self.previous = [], "", None
 
-    def ask(self, request, timeout=0.0):
+    async def ask(self, request, timeout=0.0):
         self.asked.append(request)
         if self.refuses:
             raise AdminError(self.refuses)

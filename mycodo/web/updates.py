@@ -73,8 +73,8 @@ class Updating:
             return None
         return found, update.about_release(switch.release_of(self.system, found.release))
 
-    def ask(self, request: dict[str, Any], timeout: float = LOOK_TIMEOUT) -> dict[str, Any]:
-        return update.ask(request, self.system.path(UPDATE_SOCKET), timeout)
+    async def ask(self, request: dict[str, Any], timeout: float = LOOK_TIMEOUT) -> dict[str, Any]:
+        return await update.ask(request, self.system.path(UPDATE_SOCKET), timeout)
 
 
 @dataclass(frozen=True)
@@ -140,7 +140,7 @@ def add_pages(app: FastAPI, site: Site, updating: Updating, settings: SettingsSe
 
     async def ask(request: dict[str, Any]) -> dict[str, Any]:
         try:
-            return await run_in_threadpool(updating.ask, request)
+            return await updating.ask(request)
         except AdminError as error:
             raise site.refused(str(error), 503) from None
 
@@ -280,7 +280,7 @@ async def look_daily(updating: Updating, settings: SettingsService) -> None:
     while True:
         try:
             if await run_in_threadpool(_is_time, updating, settings):
-                await run_in_threadpool(updating.ask, {"ask": "look"})
+                await updating.ask({"ask": "look"})
         except AdminError as error:
             logger.info("It couldn't be looked for a newer version: %s", error)
         except Exception:

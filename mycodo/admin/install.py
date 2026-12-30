@@ -164,6 +164,7 @@ def install(system: System, options: Options, say: Say = say_aloud) -> None:
     with one_at_a_time(system):
         # One that was cut off, on a system that went on running: this one starts from a whole Mycodo
         switch.recover(system, say)
+        remove_unfinished(system, say)
         _install(system, options, uv, say)
 
 
@@ -458,6 +459,10 @@ def _user(system: System, say: Say) -> None:
             system.run(["gpasswd", "--delete", USER, group])
 
 
+# In uv's cache while a release is built, with what this start of the system is called
+BUILDING = "mycodo-builds"
+
+
 def _build_release(system: System, source: Path, uv: str, say: Say) -> Path:
     about = _about_source(system, source)
     name = _release_name(system, about["commit"])
@@ -465,8 +470,16 @@ def _build_release(system: System, source: Path, uv: str, say: Say) -> Path:
     say(f"Building release {name} (this takes a few minutes the first time)")
     release.mkdir(parents=True)
     cache = system.path(ADMIN_CACHE)
+    building = cache / BUILDING
+    if building.exists() and building.read_text(encoding="ascii", errors="replace") != system.boot():
+        # The power was cut in the middle of a build: what uv kept of it can be half written, and it would be
+        # taken for whole
+        say("The last build was cut off: what was fetched for it is fetched again")
+        shutil.rmtree(cache)
     cache.mkdir(parents=True, exist_ok=True)
     cache.chmod(0o700)
+    building.write_text(system.boot(), encoding="ascii")
+    system.sync()
     try:
         system.run(
             [uv, "sync", "--locked", "--no-dev", "--no-editable", "--compile-bytecode", "--python", PYTHON,
@@ -495,6 +508,10 @@ def _build_release(system: System, source: Path, uv: str, say: Say) -> Path:
         # Also when it's interrupted: half a release isn't left to be taken for a whole one
         shutil.rmtree(release, ignore_errors=True)
         raise
+    finally:
+        # What's in the cache is on the disk before it's said to be whole
+        system.sync()
+        building.unlink(missing_ok=True)
     return release
 
 
@@ -748,6 +765,14 @@ def _remove_old_releases(system: System, current: Path, previous: Path | None, s
         if folder.is_dir() and folder.name not in kept:
             say(f"Removing the old release {folder.name}")
             shutil.rmtree(folder, ignore_errors=True)
+
+
+def remove_unfinished(system: System, say: Say = say_aloud) -> None:
+    """Remove what an install left that was cut off while it built its release: more than 100 MB each time."""
+    current, before = switch.current(system), switch.before(system)
+    # Without a note of which one ran before, the folders don't say which of them never ran
+    if current is not None and before is not None:
+        _remove_old_releases(system, current, switch.release_of(system, before.release), say)
 
 
 def uninstall(system: System, purge: bool = False, say: Say = say_aloud) -> None:
