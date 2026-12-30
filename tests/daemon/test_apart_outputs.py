@@ -347,10 +347,11 @@ async def test_one_left_as_it_is_is_switched_off_by_the_next_process(
         hardware.does("if called == 'setup': os._exit(3)")
         await end(daemon, tank)
         await eventually(lambda: "2 times in a row" in daemon.status_of(tank.id).message)
-        await off()
-        # It's on until it's switched off, and says so as soon as it's asked
+        # It's on until it's switched off, and says so as soon as it's asked. Said before the off, which starts the
+        # next process at once
         hardware.forget()
         hardware.does("said = 'set 0 off' not in (folder / 'calls').read_text() if called == 'get' else None")
+        await off()
     held = "off" if how == "hold" else None
     await eventually(lambda: (state(daemon, tank).state, state(daemon, tank).hold) == ("off", held))
     await eventually(lambda: not state(daemon, tank).overdue)
