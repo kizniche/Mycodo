@@ -1,5 +1,6 @@
 """The pages for dashboards: looking at one, changing its widgets, and the list of them."""
 
+import asyncio
 import html
 import json
 import re
@@ -207,7 +208,7 @@ def test_what_isnt_right_on_a_widgets_page_is_said_there(client, board):
 def test_several_measurements_are_added_to_a_graph_with_the_buttons_of_its_page(client, board, tank):
     """As a browser does it: each request goes where the page says it goes."""
     widget = client.boards.add_widget(board.id, "graph")
-    page = client.get(f"/dashboards/widgets/{widget.id}").text
+    page = re.sub(r"<noscript>.*?</noscript>", "", client.get(f"/dashboards/widgets/{widget.id}").text, flags=re.S)
     # The first box is there to fill in, and a button for the next one. A graph needs no marked values.
     assert "Measurement 1</legend>" in page and "Measurement 2</legend>" not in page and "Marked value 1" not in page
     assert ">Add measurement</button>" in page and ">Add marked value</button>" in page
@@ -224,7 +225,9 @@ def test_several_measurements_are_added_to_a_graph_with_the_buttons_of_its_page(
         """What the page is after one of its buttons, and what it's called."""
         (tag,) = [one for one in re.findall(r"<button [^>]*hx-post[^>]*>", page) if button in one]
         more = json.loads(html.unescape(re.search(r"hx-vals='([^']+)'", tag).group(1)))
-        answer = client.post(re.search(r'hx-post="([^"]+)"', tag).group(1), data=form | more)
+        answer = client.post(
+            re.search(r'hx-post="([^"]+)"', tag).group(1), data=form | more, headers={"HX-Request": "true"}
+        )
         assert answer.status_code == 200 and "<html" not in answer.text
         return answer.text
 
@@ -234,19 +237,49 @@ def test_several_measurements_are_added_to_a_graph_with_the_buttons_of_its_page(
     page = pressed(page, "add.lines")
     assert "Measurement 2</legend>" in page and "Measurement 3</legend>" not in page
     form |= {"option.lines.1.id": "", "shown.lines.1.measurement": "1", "option.lines.1.measurement": ""}
-    # An empty box stays when another is asked for
-    assert "Measurement 3</legend>" in pressed(page, "add.lines")
+    # With an empty box there, that's the one to fill in: no second is added
+    assert "Measurement 3</legend>" not in pressed(page, "add.lines")
     form["option.lines.1.measurement"] = humidity.id
     assert client.post(f"/dashboards/widgets/{widget.id}", data=form).status_code == 303
     lines = client.boards.widget(widget.id).options["lines"]
     assert [one["measurement"]["measurement"] for one in lines] == [temperature.id, humidity.id]
-    # With some saved, the page has no empty box. One that's removed is gone once the rest is saved.
-    page = client.get(f"/dashboards/widgets/{widget.id}").text
+    # With some saved, the page has an empty box only for a browser without scripts, which can also remove one there
+    whole = client.get(f"/dashboards/widgets/{widget.id}").text
+    page = re.sub(r"<noscript>.*?</noscript>", "", whole, flags=re.S)
     assert "Measurement 2</legend>" in page and "Measurement 3</legend>" not in page
+    assert "Measurement 3</legend>" in whole and 'type="checkbox" name="option.lines.0.remove"' in whole
+    assert 'type="checkbox" name="option.lines.0.remove"' not in page
+    # One that's removed is gone once the rest is saved
     form |= {f"option.lines.{place}.id": one["id"] for place, one in enumerate(lines)}
     left = pressed(page, "option.lines.0.remove")
     assert "Measurement 2</legend>" not in left and f'value="{lines[1]["id"]}"' in left
     assert client.boards.widget(widget.id).options["lines"] == lines
+    # What htmx puts into the page has none of that: there it would be fields like all others
+    assert "noscript" in whole and "noscript" not in client.post(asked, data=form, headers={"HX-Request": "true"}).text
+    without = {"option.lines.2.id": "", "shown.lines.2.measurement": "1", "option.lines.2.measurement": temperature.id}
+    sent = form | without | {"option.lines.0.remove": "1"}
+    assert client.post(f"/dashboards/widgets/{widget.id}", data=sent).status_code == 303
+    now = client.boards.widget(widget.id).options["lines"]
+    assert [one["measurement"]["measurement"] for one in now] == [humidity.id, temperature.id]
+
+
+def test_the_menus_dashboards_are_never_read_on_the_event_loop(client, board, monkeypatch):
+    read = []
+
+    def all_of_them(self, really=DashboardService.all):
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            read.append(True)
+        else:
+            read.append(False)
+        return really(self)
+
+    monkeypatch.setattr(DashboardService, "all", all_of_them)
+    for page in ("/inputs", "/outputs", "/functions", "/methods", "/system", "/nowhere", f"/dashboards/{board.id}"):
+        read.clear()
+        assert f'href="/dashboards/{board.id}"' in client.get(page).text, page
+        assert read and all(read), page
 
 
 def test_only_who_may_look_at_dashboards_finds_them_in_the_menu(client, board):

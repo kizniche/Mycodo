@@ -21,7 +21,7 @@
 <div class="frame">
   <nav class="menu" id="menu" aria-label="{{ _('Pages') }}">
     <a class="brand" href="/"><span class="brand-mark">M</span><span class="label">Mycodo</span></a>
-    {% set listed = menu_dashboards() %}
+    {% set listed = menu_dashboards %}
     {% set may_arrange = user.may("edit_settings") %}
     {% for item in menu %}
     {% if item.id == "dashboards" and (listed|length > 1 or listed and may_arrange) %}

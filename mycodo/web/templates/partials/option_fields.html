@@ -3,6 +3,8 @@
 {% macro again() %} hx-post="{{ form_at if form_at is defined and form_at else "/" ~ kind.path ~ "/" ~ device.id }}/form" hx-target="#options" hx-swap="innerHTML" hx-include="closest form"{% endmacro %}
 {% macro redraw(f) %}{% if f.controls %}{{ again() }} hx-trigger="change"{% endif %}{% endmacro %}
 {% macro text_value(value) %}{{ "" if value is none else value|int if value is float and value|abs < 1e15 and value == value|int else value }}{% endmacro %}
+{# Only in a whole page: in a part that htmx puts into one, what's in a noscript would be fields like all others #}
+{% set whole = not request.headers.get("HX-Request") %}
 {% macro one(f) %}
 <div class="field{% if f.error %} invalid{% endif %}">
   {# Only a field that can be changed says it's there: what can't be is never read from the form #}
@@ -46,6 +48,7 @@
         <legend>{{ _(f.item_label) if f.item_label else _("Number") }} {{ loop.index }}</legend>
         <input type="hidden" name="{{ f.name }}.{{ loop.index0 }}.id" value="{{ item.id or '' }}">
         <button type="button" class="item-remove" hx-vals='{{ {gone: "1"}|tojson }}'{{ again() }}>{{ _("Remove") }}</button>
+        {% if whole %}<noscript><label class="check"><input type="checkbox" name="{{ gone }}" value="1"> {{ _("Remove") }}</label></noscript>{% endif %}
         {% for sub in item.fields if not sub.advanced %}{{ one(sub) }}{% endfor %}
         {% set more = item.fields|selectattr("advanced")|list %}
         {% if more %}
@@ -56,6 +59,16 @@
         {% endif %}
       </fieldset>
       {% endfor %}
+      {% if whole and f.spare %}
+      <noscript>
+      <fieldset class="item">
+        <legend>{{ _(f.item_label) if f.item_label else _("Number") }} {{ f.items|length + 1 }}</legend>
+        <input type="hidden" name="{{ f.name }}.{{ f.items|length }}.id" value="">
+        {% for sub in f.spare.fields %}{{ one(sub) }}{% endfor %}
+        <span class="help">{{ _("To add another. Empty, it isn't saved.") }}</span>
+      </fieldset>
+      </noscript>
+      {% endif %}
     </div>
     {% if f.can_add %}
     <div><button type="button" class="primary" data-add-item="{{ f.id }}" hx-vals='{{ {"add." ~ f.id: "1"}|tojson }}'{{ again() }}>{{ _("Add %(item)s", item=_(f.item_label)|lower) if f.item_label else _("Add another") }}</button></div>

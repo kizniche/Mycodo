@@ -183,8 +183,9 @@ def test_how_many_empty_boxes_a_list_has():
     # An empty one only where there's nothing yet and it's needed, or it's the first thing to do
     assert boxes([]) == (0, True) and boxes([], min_items=1) == (1, True) and boxes([], ready=["pumps"]) == (1, True)
     assert boxes([one], min_items=1) == (1, True)
-    # Drawn again: those that were there stay, one more is added, and those taken away are gone
-    assert boxes([one], sent(0, 1)) == (2, True) and boxes([one], sent(0, 1, add_pumps=1)) == (3, True)
+    # Drawn again: those that were there stay, one is added unless there's an empty one, and those taken away are gone
+    assert boxes([one], sent(0)) == (1, True) and boxes([one], sent(0, add_pumps=1)) == (2, True)
+    assert boxes([one], sent(0, 1)) == (2, True) and boxes([one], sent(0, 1, add_pumps=1)) == (2, True)
     gone = FormData([*sent(0, 1).multi_items(), ("option.pumps.1.remove", "1")])
     assert boxes([one], gone) == (1, True) and boxes([], gone, min_items=1) == (1, True)
     assert boxes([], FormData([*sent(0).multi_items(), ("option.pumps.0.remove", "1")]), min_items=1) == (0, True)

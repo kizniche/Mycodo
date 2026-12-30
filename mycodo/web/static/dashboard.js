@@ -363,7 +363,9 @@
     var top = low ? 2 : 8;
     var strip = Math.min(STRIP, Math.max(4, (height - below) * 0.4 / Math.max(1, strips.length)));
     var stripsHigh = !strips.length ? 0 : axes.length ? strips.length * strip + 6 : Math.max(8, height - below - top);
-    var title = look.axis_titles ? Math.round(11 * (look.title_font || 1)) : 0;
+    // The titles of the axes are along them, and only where there's room to read them
+    var along = height - below - stripsHigh - top;
+    var title = look.axis_titles && along >= 80 ? Math.round(11 * (look.title_font || 1)) : 0;
     var values = Math.round(size * (title ? 3.8 : 4.8));
     var wide = values + (title ? title + 8 : 0);
     var left = axes.length ? wide * Math.ceil(axes.length / 2) : 10;
@@ -389,15 +391,18 @@
         var onOff = axis.unit === "bool";
         yAxes.push({
           type: "value", gridIndex: 0, position: place % 2 ? "right" : "left", offset: Math.floor(place / 2) * wide,
+          // As many values as there's room for, and in a low one none at its edges, where they'd be cut off
+          splitNumber: Math.max(1, Math.min(5, Math.round(along / 24))),
           scale: true, min: axis.min !== null ? axis.min : onOff ? 0 : undefined,
           max: axis.max !== null ? axis.max : onOff ? 1 : undefined, interval: onOff ? 1 : undefined,
           axisLine: { show: place > 1, lineStyle: { color: rule } }, axisPointer: { show: false },
           splitLine: { show: place === 0, lineStyle: { color: rule } },
           name: title ? axis.of.join(", ") + (axis.symbol ? " (" + axis.symbol + ")" : "") : undefined,
           nameLocation: "middle", nameRotate: place % 2 ? -90 : 90, nameGap: values,
-          nameTextStyle: { color: muted, fontSize: title, overflow: "truncate", width: height - below - stripsHigh - 8 },
+          nameTextStyle: { color: muted, fontSize: title }, nameTruncate: { maxWidth: along, ellipsis: "…" },
           axisLabel: {
             show: height >= 30, color: muted, fontSize: size, hideOverlap: true,
+            showMinLabel: low && !onOff ? false : null, showMaxLabel: low && !onOff ? false : null,
             formatter: function (value) {
               return onOff ? (value ? "On" : "Off") : Number(value.toPrecision(6)) + (axis.symbol && !title ? " " + axis.symbol : "");
             }

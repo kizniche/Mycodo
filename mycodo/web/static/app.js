@@ -74,6 +74,16 @@
   document.addEventListener("click", function (event) {
     var button = event.target.closest("[data-add-item]");
     if (button) { addedTo = button.getAttribute("data-add-item"); }
+    // The boxes after one that's removed go up a place, and what's folded out in them goes with them
+    var removed = event.target.closest(".item-remove");
+    if (!removed) { return; }
+    var gone = removed.closest(".item");
+    var boxes = Array.prototype.slice.call(gone.parentElement.children);
+    var folded = gone.parentElement.getAttribute("data-items") + ".";
+    boxes.slice(boxes.indexOf(gone)).forEach(function (box, place, rest) {
+      var part = rest[place + 1] && rest[place + 1].querySelector("details[data-keep]");
+      foldedOut[folded + (boxes.indexOf(gone) + place)] = Boolean(part && part.open);
+    });
   });
   document.addEventListener("htmx:after:swap", function (event) {
     var options = event.target;

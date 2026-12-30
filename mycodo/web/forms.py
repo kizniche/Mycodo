@@ -125,6 +125,8 @@ class Field:
     item_label: str = ""
     # Whether there's room for another
     can_add: bool = False
+    #: An empty item to fill in where "Add" does nothing
+    spare: Item | None = None
     # For a method: the one that's chosen, drawn
     drawing: Markup = Markup("")
     # For a value of a measurement: as it's shown, and in which unit. None: no measurement is chosen
@@ -278,7 +280,8 @@ def fields(
             one.item_label = str(option.get("item_label") or "")
             empty = _empty_boxes(option, path, form, len(items), option["id"] in ready)
             one.can_add = len(items) + empty < option.get("max_items", len(items) + empty + 1)
-            for index, item in enumerate([*items, *([{}] * empty)]):
+            # One more after those, for a browser without scripts: it can't ask for another
+            for index, item in enumerate([*items, *([{}] * (empty + one.can_add))]):
                 inner = fields(
                     option.get("options", []),
                     start | dict(item) if item else begins,
@@ -292,7 +295,10 @@ def fields(
                     around=values,
                     saved=before.get(item.get(ITEM_ID), item or begins),
                 )
-                one.items.append(Item(item.get(ITEM_ID), inner))
+                if index < len(items) + empty:
+                    one.items.append(Item(item.get(ITEM_ID), inner))
+                else:
+                    one.spare = Item(None, inner)
             # What's wrong with the list as a whole: what's wrong with an item is at its fields
             one.error = errors.get(path + option["id"])
         elif kind == "i2c":
@@ -535,12 +541,12 @@ def _unit_of(
 
 
 def _empty_boxes(option: Mapping[str, Any], path: str, form: FormData | None, items: int, ready: bool) -> int:
-    """How many empty boxes a list has after its items."""
+    """How many empty boxes a list has after its items. With one there already, "Add" leads to that one."""
     if form is None or SHOWN + path + option["id"] not in form:
         return int(not items and (ready or bool(option.get("min_items"))))
     name = PREFIX + path + option["id"]
     left = [one for one in _places(name, form) if f"{name}.{one}.{REMOVE}" not in form]
-    empty = max(0, len(left) - items) + int(ADD + path + option["id"] in form)
+    empty = max(len(left) - items, int(ADD + path + option["id"] in form))
     return min(empty, max(0, option.get("max_items", items + empty) - items))
 
 

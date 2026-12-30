@@ -297,6 +297,8 @@ table.api-fields td:nth-child(2) { width: 9.5rem; }
 .items { display: grid; gap: var(--gap); }
 .items .item { position: relative; border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; }
 /* On the edge of its box, across from the title */
+/* What needs the script isn't there without it: a box to tick and an empty item take its place */
+@media (scripting: none) { .item-remove, [data-add-item] { display: none; } }
 .items .item-remove { position: absolute; top: -13px; right: 10px; min-height: 24px; font-size: .85rem; }
 /* Items of many short fields, side by side where there's room */
 @media (min-width: 900px) {

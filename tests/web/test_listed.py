@@ -1,9 +1,16 @@
 """A list option on a device's page: its items, one to add, one to remove, and the units a kind is measured in."""
 
+import re
+
 from . import test_devices
 
 # The pages' own fixtures: a browser logged in as the Admin, and the daemon as a test plays it
 client, daemon = test_devices.client, test_devices.daemon
+
+
+def shown(page):
+    """The page as a browser with scripts has it."""
+    return re.sub(r"<noscript>.*?</noscript>", "", page, flags=re.S)
 
 
 def form(client, **fields):
@@ -40,7 +47,7 @@ def test_items_are_added_changed_and_removed_on_the_page(client):
     added = client.post("/inputs/add", data={"csrf": client.csrf, "module": "mqtt_subscribe"})
     path = added.headers["location"].split("?")[0]
     device_id = path.rsplit("/", 1)[1]
-    page = client.get(path).text
+    page = shown(client.get(path).text)
     # No items yet: an empty one to add the first
     assert (
         "Value 1" in page
@@ -59,7 +66,7 @@ def test_items_are_added_changed_and_removed_on_the_page(client):
     assert item["id"] and [(one.id, one.kind, one.name) for one in device.measurements] == [
         (item["id"], "temperature", "Tank")
     ]
-    page = client.get(path).text
+    page = shown(client.get(path).text)
     # The saved one with its ID and a button to remove it, and another when it's asked for
     assert f'name="option.values.0.id" value="{item["id"]}"' in page and '"option.values.0.remove"' in page
     assert 'name="option.values.1.topic"' not in page
@@ -96,7 +103,7 @@ def test_the_units_follow_the_kind_chosen(client):
     added = client.post("/inputs/add", data={"csrf": client.csrf, "module": "mqtt_subscribe"})
     path = added.headers["location"].split("?")[0]
     # The kind changes the units offered: the form is drawn again for it
-    page = client.get(path).text
+    page = shown(client.get(path).text)
     assert 'name="option.values.0.kind" hx-post' in page
     drawn = client.post(f"{path}/form", data=form(client, **row(0, kind="pressure"))).text
     units = drawn.split('name="option.values.0.unit"')[1].split("</select>")[0]
