@@ -41,7 +41,7 @@ from mycodo.hardware.i2c import SYS
 from mycodo.hardware.i2c import buses as i2c_buses
 from mycodo.hardware.i2c import identity as bus_identity
 from mycodo.module import ModuleError
-from mycodo.registry import InvalidOptions, LoadedModule, Registry, UnknownModule
+from mycodo.registry import InvalidOptions, LoadedModule, Registry, UnknownModule, pre_output
 from mycodo.registry import options as option_tools
 from mycodo.registry.check import PERIOD_MAX
 from mycodo.registry.commands import commands as declared_commands
@@ -1602,6 +1602,8 @@ class DeviceService:
             with self._database.read() as session:
                 device = self._device(session, device_id)
                 saved_by, before = device.module_options_version, copy.deepcopy(device.options)
+            # Mycodo's own, which a module's upgrade_options() neither gets nor loses
+            added = {one: before.pop(one) for one in pre_output.added_to(module.declaration) if one in before}
             if saved_by >= module.options_version:
                 # Saved by a user meanwhile, as they are now
                 return
@@ -1613,6 +1615,9 @@ class DeviceService:
                 raise CantCheck(f"{module.name} converts its options itself, which can't be done here")
             else:
                 upgraded = self._checks.upgrade(module, saved_by, copy.deepcopy(before))
+            if isinstance(upgraded, Mapping):
+                upgraded = {**upgraded, **added}
+            before |= added
             if self._with_checks(functools.partial(self._save_upgraded, device_id, module, before, upgraded)):
                 return
         raise CantCheck("Someone else is saving this device's options too")

@@ -9,6 +9,7 @@ from mycodo.daemon.demand import (
     DEFAULT,
     HAND,
     KEEP_OFF,
+    LEFT_WAITING,
     LIMIT,
     OFF,
     OVERRIDE,
@@ -278,6 +279,15 @@ def test_one_that_cant_know_yet_leaves_the_channel_as_it_is():
     pump = Demand(default=ON)
     pump.control("s", "Schedule", 0, knows=False)
     assert shown(pump) == (ON, WAITING, ("Schedule",))
+
+
+def test_what_was_left_on_ends_though_another_default_was_saved():
+    channel = Demand(default=None)
+    channel.is_at = Want(True)
+    channel.set_default(OFF, 0)
+    channel.control("p", "PID", 1, knows=False)
+    assert channel.decide(1).want.on and channel.decide(1).stays
+    assert not channel.decide(2 + LEFT_WAITING).want.on
 
 
 def test_waiting_keeps_nothing_on_past_its_end():

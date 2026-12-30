@@ -57,8 +57,9 @@ def at(found: Any, expression: str) -> Any:
         value = _compiled(expression).search(found)
     except RecursionError:
         raise ValueError(f"{expression} goes too deep") from None
-    except ValueError as error:
-        # jmespath's own are ValueErrors: a function that was given a text for a number
+    except (ValueError, ArithmeticError) as error:
+        # jmespath's own are ValueErrors: a function that was given a text for a number. One such as ceil() can't
+        # do anything with Infinity.
         raise ValueError(f"{expression}: {str(error).splitlines()[0] if str(error) else error!r}") from None
     if value is None:
         raise ValueError(f"The payload has nothing at {expression}")
@@ -70,7 +71,10 @@ def number(found: Any) -> float:
     if isinstance(found, bool):
         return 1.0 if found else 0.0
     if isinstance(found, int | float):
-        return float(found)
+        try:
+            return float(found)
+        except OverflowError:
+            raise ValueError("Not a number that can be used: it has too many digits") from None
     if isinstance(found, str):
         word = found.strip().lower()
         if word in ("on", "true", "open", "yes"):

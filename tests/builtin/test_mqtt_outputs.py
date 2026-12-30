@@ -12,6 +12,7 @@ from mycodo.builtin.outputs import _mqtt, mqtt_duty_cycle, mqtt_on_off, mqtt_val
 from mycodo.module import ModuleError, SetupError
 from mycodo.module.testing import FakeContext, create
 from mycodo.module.values import Values
+from mycodo.registry.options import missing_required
 
 from .played_broker import PlayedBroker
 
@@ -352,3 +353,11 @@ async def test_a_duty_cycle_and_a_value_are_published(broker):
             await pump.set(0, "on")
     finally:
         await pump.teardown()
+
+
+def test_what_would_be_sent_as_nothing_has_to_be_filled_in():
+    emptied = {"host": "b", "port": 1883, "topic": "t", "keepalive": None, "off_value": None}
+    assert missing_required(mqtt_value.MODULE["options"], emptied | {"payload": "{value}"}) == [
+        "off_value",
+        "keepalive",
+    ]

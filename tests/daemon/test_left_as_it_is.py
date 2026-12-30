@@ -8,6 +8,7 @@ import pytest
 
 from mycodo.daemon import demand, outputs
 from mycodo.daemon.demand import DEFAULT, Demand, Want
+from mycodo.module import ModuleError
 from mycodo.registry import Registry
 from mycodo.services import DeviceService, ServiceError
 
@@ -76,6 +77,38 @@ async def test_what_its_never_on_together_with_waits_until_its_known(daemon, dev
         await daemon.switch(tank.channels[1].id, "on")
     await daemon.switch(tank.channels[0].id, "off")
     assert (await daemon.switch(tank.channels[1].id, "on")).state == "on"
+
+
+@pytest.mark.parametrize("how", ["switch", "hold"])
+@pytest.mark.parametrize("saved", [False, True])
+async def test_an_off_isnt_lost_before_its_known_what_its_at(daemon, devices, valves, monkeypatch, how, saved):
+    monkeypatch.setattr(valves, "reads", False)
+    heater = add(devices, "Heater", settings=LIGHT)
+    await daemon.start()
+    await running(daemon, heater)
+    channel, runner = heater.channels[0].id, daemon._runners[heater.id]
+    valves.fail = ModuleError("The broker is gone")
+    with pytest.raises(ModuleError, match="broker"):
+        await (daemon.switch(channel, "off", by="kyle") if how == "switch" else daemon.hold(channel, "off", by="kyle"))
+    assert state_of(daemon, heater).overdue
+    # Its answer comes before the next try
+    monkeypatch.setattr(valves, "reads", True)
+    valves.hardware[0] = True
+    await runner._look_at_each()
+    if saved:
+        # Started again meanwhile, by other settings
+        devices.update(heater.id, options={"address": "2"})
+        valves.fail = None
+        await daemon.reload(heater.id)
+    else:
+        assert state_of(daemon, heater).overdue
+        valves.fail = None
+    held = "off" if how == "hold" else None
+    await eventually(lambda: (state_of(daemon, heater).state, state_of(daemon, heater).hold) == ("off", held))
+    await eventually(lambda: not state_of(daemon, heater).overdue)
+    assert valves.hardware[0] is False
+    await asyncio.sleep(0.05)
+    assert wanted(daemon, heater)["state"] == "off"
 
 
 async def test_an_action_leaves_it_on_and_what_controls_it_doesnt(daemon, devices, valves):
@@ -216,6 +249,16 @@ async def test_a_duty_cycle_recorded_inverted(daemon, devices, valves):
     assert state_of(daemon, light, 2).amount == 30.0 and sets(valves, 2) == [(2, "on", 30.0, None)]
     await daemon.switch(light.channels[2].id, "off")
     assert await recorded(daemon, light, 2) == [70.0, 100.0]
+    # Saved for one that isn't switched: from now it reads the other way
+    devices.update_channel(light.channels[2].id, settings={"record_inverted": False})
+    await daemon.reload(light.id)
+    assert await recorded(daemon, light, 2) == [70.0, 100.0, 0.0]
+    # Also when it's started again for something else that was saved with it
+    devices.update_channel(light.channels[2].id, settings={"record_inverted": True})
+    devices.update(light.id, options={"address": "2"})
+    await daemon.reload(light.id)
+    await running(daemon, light)
+    assert await recorded(daemon, light, 2) == [70.0, 100.0, 0.0, 100.0]
 
 
 def test_what_can_be_set(database):
@@ -241,7 +284,9 @@ async def test_how_often_its_looked_at_is_an_option_of_the_module(daemon, device
     text = VALVES.replace('"id": "valves"', '"id": "plug"').replace(
         '"name": "Valves",', '"name": "Plug", "look_every": "every",'
     )
-    text = text.replace('"options": [', '"options": [{"id": "every", "type": "duration", "label": "Every", "min": 0}, ')
+    text = text.replace(
+        '"options": [', '"options": [{"id": "every", "type": "duration", "label": "Every", "min": 0, "default": 7}, '
+    )
     plug = registry.add_file(write_module(text, "plug.py"), "builtin").cls
     device = devices.add("output", "plug", options={"every": 0.01})
     devices.update(device.id, enabled=True)
@@ -259,3 +304,8 @@ async def test_how_often_its_looked_at_is_an_option_of_the_module(daemon, device
     before = state_of(daemon, device).state
     await asyncio.sleep(0.2)
     assert state_of(daemon, device).state == before
+    # Emptied: as if it had never been filled in
+    devices.update(device.id, options={"every": None})
+    await daemon.reload(device.id)
+    await running(daemon, device)
+    assert daemon._runners[device.id]._looks_every() == 7

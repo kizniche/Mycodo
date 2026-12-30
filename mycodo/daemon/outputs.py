@@ -474,7 +474,7 @@ class OutputRunner(Runner):
         """Wait before it's tried again. Not for long while a channel should be off."""
         if self._calls.can_end and seconds > OFF_AGAIN_MOST:
             if self._started:
-                offs = any(self._goes_off(channel) for channel in self.channels.values())
+                offs = any(self._goes_off(one) for one in self.channels.values() if not self._is_left(one))
             else:
                 offs = any(not on for on, _, _ in self._how_to_start())
             if offs:
@@ -512,7 +512,10 @@ class OutputRunner(Runner):
         option = self._module.declaration.get("look_every")
         if not self._reads or option is None:
             return self._check_interval if self._reads else math.inf
-        every = float(getattr(self._context.options, option, None) or 0.0)
+        every = getattr(self._context.options, option, None)
+        if every is None:
+            # Emptied: as if it had never been filled in
+            every = next(one.get("default") for one in self._module.options if one["id"] == option) or 0.0
         return max(every, LOOK_LEAST) if every > 0 else math.inf
 
     async def _look_at_each(self) -> None:
@@ -560,7 +563,7 @@ class OutputRunner(Runner):
         """Take note of an off that can't be done now. Returns what whoever asked for it is told."""
         if channel.hold is not None and not force:
             raise Refused(f"{channel.label} is held {channel.hold} by {channel.hold_by or 'a user'}: release it first")
-        if channel.on and not channel.overdue:
+        if channel.on and not channel.overdue or self._started and self._is_left(channel):
             shortest = channel.settings.get("min_on") or 0.0
             left = channel.on_at + shortest - asyncio.get_running_loop().time() if channel.on_at is not None else 0.0
             if left > 0 and not force:
@@ -630,11 +633,17 @@ class OutputRunner(Runner):
         channel.overdue, channel.timer_by = 1, by
         return True
 
+    @staticmethod
+    def _is_left(channel: ChannelState) -> bool:
+        """Whether a channel was left as it is, and it isn't known yet what that is. Not one that should be off:
+        that's still to be done, also when the hardware says meanwhile that it's on."""
+        return channel.on is None and channel.left and channel.hold != OFF and not channel.overdue
+
     def _waits(self, channel: ChannelState) -> bool:
         """Whether a channel is still to be set after its module was started again. A dose isn't given
         again, because it isn't known whether it was: only an off is done."""
         if channel.on is None:
-            return not channel.left
+            return not self._is_left(channel)
         given = channel.dose and channel.on and not (_should_be_off(channel) or channel.hold == OFF)
         return channel.lost and not given
 
@@ -769,6 +778,9 @@ class OutputRunner(Runner):
             )
         if off_by is None and self._kept_off is not None:
             off_by = self._kept_off(channel.id)
+        if off_by is None and was is not None and was.left and was.overdue:
+            # Left as it was, and its off was still being tried
+            off_by = was.timer_by
         if off_by is not None:
             wanted_by = off_by
             return False, channel, lambda: off(wanted_by)
@@ -840,6 +852,9 @@ class OutputRunner(Runner):
         on its timer, its longest time on counted from when it went on, and its hold. Nothing
         changes, so nothing is recorded or said, unless its module's process had ended."""
         self._as_it_was(channel, was)
+        if channel.value() != was.value():
+            # It's recorded in another way from now: inverted, or no longer
+            self._record(channel)
         if channel.dose and was.on and was.on_at is not None and not _should_be_off(was):
             longest = channel.settings.get("max_on") or math.inf
             if asyncio.get_running_loop().time() - was.on_at >= longest:
@@ -1156,8 +1171,12 @@ class OutputRunner(Runner):
         self.device = self._context.device = device
         self._context.renamed(device)
         self._calls.refresh()
+        before = {channel.number: channel.value() for channel in self.channels.values()}
         self._describe(device)
         for channel in self.channels.values():
+            if channel.value() != before.get(channel.number, channel.value()):
+                # It's recorded in another way from now: inverted, or no longer
+                self._record(channel)
             if channel.overdue:
                 # Its off is being tried again: no limit changes that
                 self._tell(channel)
@@ -1452,7 +1471,7 @@ class OutputRunner(Runner):
                 if on and channel.on is None:
                     # Its first switch: it can have been done
                     channel.unsure = True
-                if self._started and not on and channel.on:
+                if self._started and not on and (channel.on or channel.on is None and channel.left):
                     # Done once there's a process again, and by nobody else
                     self._no_timer(channel)
                     channel.overdue, channel.timer_by = tries + 1, by

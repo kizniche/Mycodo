@@ -104,6 +104,16 @@ async def test_a_change_is_taken_up_when_the_daemon_is_told(daemon, devices):
     devices.update(probe.id, enabled=False)
     assert await daemon.reload(probe.id) is None
     assert daemon.status_of(probe.id) is None
+    # Its newest value stays, also with another name, but not once it's read as something else
+    first = probe.measurements[0].id
+    devices.update_measurements(probe.id, {first: {"name": "Air"}})
+    await daemon.reload(probe.id)
+    assert daemon.latest([first]).keys() == {first}
+    volts = {"kind": "electrical_potential", "unit": "volt", "method": "equation", "equation": "x / 100"}
+    devices.update_measurements(probe.id, {first: {"rescale": volts}})
+    await daemon.reload(probe.id)
+    assert daemon.latest([first]) == {}
+    devices.update_measurements(probe.id, {first: {"rescale": {"method": "none"}}})
     # Deleted: its newest values are forgotten
     devices.update(probe.id, enabled=True)
     await daemon.reload(probe.id)

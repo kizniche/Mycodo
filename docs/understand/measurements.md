@@ -40,7 +40,7 @@ A name inside another one with characters other than letters, digits and `_` is 
 
 ## Something that has to run first
 
-Some sensors need a hand before they measure: a pump that brings fresh water to the probe, a fan that draws air past it, or power that's only switched on when it's needed. Under **Pre Output**, choose that output on the Input's page. **Pre Out Duration** is how long it's on before each measurement. With **Pre During Measure** ticked it stays on until the measurement is done, which is what you want for a sensor's own power. Otherwise it goes off first, and the water has settled.
+Some sensors need a hand before they measure: a pump that brings fresh water to the probe, or a fan that draws air past it. Under **Pre Output**, choose that output on the Input's page. **Pre Out Duration** is how long it's on before each measurement. With **Pre During Measure** ticked it stays on until the measurement is done, which is what you want for a fan. Otherwise it goes off first, and the water has settled. Don't switch the sensor's own power this way: most sensors are set up once, when the Input starts, and forget that when their power goes.
 
 If two Inputs share a pump, they take turns. If the output can't be switched on, because someone holds it off for example, nothing is measured and the Input says why: a pH of the water that has been standing in the pipe since last night isn't the pH of your reservoir. An output that something else has on stays on afterwards.
 

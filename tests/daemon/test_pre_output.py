@@ -124,6 +124,24 @@ async def test_its_not_measured_once_someone_switched_it_off(daemon, devices, va
     await eventually(lambda: state_of(daemon, tank).state == "off")
 
 
+@pytest.mark.parametrize("lost", [False, True])
+async def test_its_not_measured_when_it_isnt_known_whether_its_on(daemon, devices, valves, probe, monkeypatch, lost):
+    monkeypatch.setattr(valves, "reads", False)
+    tank = add(devices)
+    device = sensor(devices, tank.channels[0], seconds=0.5, during=True)
+    await begin(daemon, tank)
+    asked = asyncio.create_task(daemon.measure(device.id))
+    await eventually(lambda: state_of(daemon, tank).state == "on")
+    if lost:
+        state_of(daemon, tank).lost = True
+    else:
+        devices.update(tank.id, enabled=False)
+        await daemon.reload(tank.id)
+    with pytest.raises(ModuleError, match="Not measured: its Pre Output isn't"):
+        await asked
+    assert probe.most == 0
+
+
 async def test_two_inputs_take_turns(daemon, devices, valves, probe):
     tank = add(devices)
     some = [sensor(devices, tank.channels[0], during=True, name=name) for name in ("One", "Two", "Three")]

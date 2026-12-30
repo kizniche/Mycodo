@@ -28,6 +28,7 @@ MODULE: OutputModule = {
             "type": "number",
             "label": "Off Value",
             "default": 0,
+            "required": True,
             "help": "What's published when it's switched off.",
         },
         {
