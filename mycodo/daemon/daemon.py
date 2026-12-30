@@ -197,6 +197,8 @@ class Daemon:
         self._on_change: dict[str, bool] = {}
         # The unit each measurement's values are stored in, read from modules' threads too
         self._stored_in: dict[str, str] = {}
+        # What each measurement's values are of: one from before that was changed says nothing any more
+        self._reads_as: dict[str, tuple[Any, ...]] = {}
         # And the one it's shown in
         self._shown_in: dict[str, str] = {}
         self._held: dict[str, tuple[str, ...]] = {}
@@ -1173,6 +1175,7 @@ class Daemon:
                     self.writer.forget(measurement_id)
                     self._on_change.pop(measurement_id, None)
                     self._stored_in.pop(measurement_id, None)
+                    self._reads_as.pop(measurement_id, None)
                     self._shown_in.pop(measurement_id, None)
                 return None
             self._know(device)
@@ -1902,6 +1905,11 @@ class Daemon:
         for measurement in device.measurements:
             self._on_change[measurement.id] = measurement.on_change
             self._stored_in[measurement.id] = measurement.storage_unit
+            reads_as = (measurement.kind, measurement.source_unit, measurement.storage_unit, measurement.transform)
+            if self._reads_as.setdefault(measurement.id, reads_as) != reads_as:
+                # Rescaled, say: 2.5 V isn't a pH of 2.5
+                self._reads_as[measurement.id] = reads_as
+                self.writer.forget(measurement.id)
             self._shown_in[measurement.id] = measurement.display_unit or measurement.storage_unit
         if device.kind == DeviceKind.OUTPUT:
             self.sharing.know(device)

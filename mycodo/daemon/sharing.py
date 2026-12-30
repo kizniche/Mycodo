@@ -544,7 +544,8 @@ class Sharing:
     def is_on(self, channel_id: str) -> bool | None:
         """Whether a channel is on, as its Output says. None when it can't say, or isn't activated."""
         found = self._find(channel_id)
-        return found[0].channels[found[1]].on if found is not None else None
+        channel = found[0].channels[found[1]] if found is not None else None
+        return channel.on if channel is not None and channel.state != "unknown" else None
 
     def goes_off(self, channel_id: str) -> bool:
         """Whether a channel is to be off, with all that's asked of it, and its Output is at it for the first

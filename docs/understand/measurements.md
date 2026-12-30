@@ -42,7 +42,7 @@ If a name after a point contains characters other than letters, digits, and unde
 
 ## Preparing a measurement
 
-Some sensors need something to happen before they can measure: a pump has to bring fresh water to the probe, a fan has to draw air past it, or the sensor itself is only powered when it's needed. Select that output under **Pre Output** on the page of the Input, and it's turned on before every measurement for as long as you set under **Pre Out Duration**. **Pre During Measure** determines whether it stays on until the measurement has been taken, as it must for the sensor's own power, or is turned off first, which gives the water a moment to become still.
+Some sensors need something to happen before they can measure: a pump has to bring fresh water to the probe, or a fan has to draw air past it. Select that output under **Pre Output** on the page of the Input, and it's turned on before every measurement for as long as you set under **Pre Out Duration**. **Pre During Measure** determines whether it stays on until the measurement has been taken, as a fan should, or is turned off first, which gives the water a moment to become still. It isn't meant for the power of the sensor itself: most sensors are configured once, when the Input starts, and lose that configuration with their power.
 
 Inputs that share the same pump take turns using it. If the output can't be turned on, because it's on hold for example, the Input doesn't measure and gives the reason, since the pH of water that's been sitting in a pipe since yesterday says nothing about your reservoir. If something else had already turned the output on, it remains on afterwards.
 

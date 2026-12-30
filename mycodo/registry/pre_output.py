@@ -1,6 +1,6 @@
 """The options that Mycodo itself adds to every Input that measures by itself: an output that's switched on some
-seconds before each measurement. A pump that brings the sample to the sensor, a fan that moves the air past it, or
-the sensor's own power."""
+seconds before each measurement. A pump that brings the sample to the sensor, or a fan that moves the air past it.
+Not the sensor's own power: its module's setup() runs once, and what that told the sensor goes with its power."""
 
 from collections.abc import Mapping
 from typing import Any
@@ -16,8 +16,9 @@ OPTIONS: list[Any] = [
         "types": ["on_off"],
         "label": "Pre Output",
         "section": SECTION,
-        "help": "Switched on before each measurement: a pump that brings the sample, a fan that moves the air past "
-        "the sensor, or the sensor's own power. Inputs with the same one take turns.",
+        "help": "Switched on before each measurement: a pump that brings the sample, or a fan that moves the air "
+        "past the sensor. Not for the sensor's own power: it's set up once, when the Input starts. Inputs with the "
+        "same one take turns.",
     },
     {
         "id": DURATION,
@@ -46,6 +47,11 @@ OPTIONS: list[Any] = [
 def has_it(declaration: Mapping[str, Any]) -> bool:
     """Whether a module is one that gets these options: an Input that measures by itself."""
     return declaration.get("kind") == "input" and not declaration.get("listens")
+
+
+def added_to(declaration: Mapping[str, Any]) -> list[str]:
+    """The IDs of the options that Mycodo adds to a module's own."""
+    return [str(one["id"]) for one in OPTIONS] if has_it(declaration) else []
 
 
 def options_of(declaration: Mapping[str, Any]) -> list[Mapping[str, Any]]:

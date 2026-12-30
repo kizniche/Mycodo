@@ -420,6 +420,37 @@ def test_options_saved_by_an_older_module_are_converted_at_start(database, devic
     assert set(devices.upgrade_options()) == {broken_id}
 
 
+def test_a_modules_conversion_doesnt_lose_its_pre_output(database, tmp_path, write_module):
+    text = """
+from mycodo.module import Input
+
+MODULE = {"kind": "input", "id": "converted", "name": "Converted", "period": 5, "options_version": 2,
+    "options": [{"id": "gain", "type": "number", "label": "Gain"}],
+    "measurements": [{"channel": 0, "kind": "temperature", "unit": "celsius"}]}
+
+class Converted(Input):
+    @classmethod
+    def upgrade_options(cls, version, options):
+        assert set(options) == {"factor"}
+        return {"gain": options["factor"] * 2}
+    def measure(self): return {}
+"""
+    registry = Registry.with_builtin()
+    registry.add_file(write_module(text, "converted.py"), "builtin")
+    assert registry.problems == {}
+    devices = DeviceService(database, registry, sys=tmp_path / "sys")
+    pump = devices.add("output", "gpio_on_off").channels[0].id
+    chosen = {"pre_output": {"channel": pump}, "pre_output_duration": 5.0, "pre_output_during_measure": True}
+    device = devices.add("input", "converted", options=chosen)
+    with database.write() as session:
+        old = session.get(Device, device.id)
+        old.options = {one: value for one, value in old.options.items() if one != "gain"} | {"factor": 3}
+        old.module_options_version = 1
+    assert devices.upgrade_options() == {device.id: None}
+    converted = devices.get(device.id)
+    assert converted.options == chosen | {"gain": 6} and converted.options_version == 2
+
+
 LISTENER = """
 from mycodo.module import Input
 

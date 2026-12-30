@@ -170,7 +170,7 @@ class Demand:
         self._kept = None
         if decision.stays:
             self._kept = _Ask("", decision.want, 0, now + LEFT_WAITING, stays=True)
-        if decision.source == HAND and self._hand is not None:
+        elif decision.source == HAND and self._hand is not None:
             self._kept = replace(self._hand, want=decision.want, ends=self._hand.ends if decision.want.on else None)
         elif decision.source == ASKED and not any(ask.live(now) for ask in self._asks.values()):
             # Off, as a Function that works didn't ask

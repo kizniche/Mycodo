@@ -1,6 +1,7 @@
 """The MQTT Input, with aiomqtt and paho talking to a played broker."""
 
 import asyncio
+import json
 import logging
 import sys
 import uuid
@@ -9,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from mycodo.builtin.inputs import mqtt_subscribe
+from mycodo.builtin.inputs import _json, mqtt_subscribe
 from mycodo.module import ModuleError
 from mycodo.module.testing import FakeContext, create
 
@@ -207,6 +208,14 @@ def test_a_topic_that_cant_be_subscribed_to_is_refused():
 
 def value(topic, path=None, time_path=None):
     return SimpleNamespace(topic=topic, path=path, time_path=time_path)
+
+
+def test_a_number_that_is_too_big_is_left_out_like_any_other():
+    for text, path in (("Infinity", "ceil(a)"), ("9" * 400, "a"), ("9" * 400, "ceil(a)")):
+        with pytest.raises(ValueError, match="too many digits|ceil"):
+            _json.number(_json.at(json.loads(f'{{"a": {text}}}'), path))
+    with pytest.raises(ValueError, match="Not a time: 999"):
+        mqtt_subscribe.time_at(f'{{"a": {"9" * 400}}}', "a")
 
 
 def test_an_expression_that_isnt_one_is_refused():

@@ -107,6 +107,7 @@ CONNECTION: list[Option] = [
         "section": "Connection",
         "unit": "second",
         "default": 60,
+        "required": True,
         "min": 0,
         "max": 65535,
         "help": "The longest the connection is silent. A broker that's gone is noticed after about that long. 0 turns "

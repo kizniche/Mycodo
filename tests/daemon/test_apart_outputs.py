@@ -326,6 +326,37 @@ async def test_a_pump_that_should_be_off_after_its_process_ended_is_switched_off
     await goes_off()
 
 
+@pytest.mark.parametrize("how", ["switch", "hold"])
+@pytest.mark.parametrize("ends_in_it", [False, True])
+async def test_one_left_as_it_is_is_switched_off_by_the_next_process(
+    daemon, add, hardware, monkeypatch, how, ends_in_it
+):
+    monkeypatch.setattr(apart, "AGAIN_AFTER", 60)
+    tank = await add({0: {"default": "keep", "shutdown": "keep"}})
+    channel = tank.channels[0].id
+    assert state(daemon, tank).state == "unknown" and "0 off" not in hardware.calls()
+
+    async def off():
+        with pytest.raises(NotKnown):
+            await (daemon.switch(channel, "off", by="kyle") if how == "switch" else daemon.hold(channel, "off", "kyle"))
+
+    if ends_in_it:
+        hardware.ends_once("called == 'set' and channel == 0")
+        await off()
+    else:
+        hardware.does("if called == 'setup': os._exit(3)")
+        await end(daemon, tank)
+        await eventually(lambda: "2 times in a row" in daemon.status_of(tank.id).message)
+        await off()
+        # It's on until it's switched off, and says so as soon as it's asked
+        hardware.forget()
+        hardware.does("said = 'set 0 off' not in (folder / 'calls').read_text() if called == 'get' else None")
+    held = "off" if how == "hold" else None
+    await eventually(lambda: (state(daemon, tank).state, state(daemon, tank).hold) == ("off", held))
+    await eventually(lambda: not state(daemon, tank).overdue)
+    assert "0 off" in hardware.calls()
+
+
 @pytest.mark.parametrize("fails", ["os._exit(3)", "raise OSError('No answer')"])
 @pytest.mark.parametrize("then", ["stop", "deactivate"])
 async def test_what_was_on_is_not_forgotten_when_it_cannot_be_set_up_with_other_settings(

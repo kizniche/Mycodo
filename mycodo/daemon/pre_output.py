@@ -47,8 +47,9 @@ class PreOutput:
             try:
                 await self._switch_on(channel, seconds + (self._longest if during else 0.0) + SPARE)
                 await asyncio.sleep(seconds)
-                if self._sharing.is_on(channel) is False:
-                    raise ModuleError("Not measured: its Pre Output was switched off before it was done")
+                if not (still := self._sharing.is_on(channel)):
+                    what = "was switched off before it was done" if still is False else "isn't known to be on any more"
+                    raise ModuleError(f"Not measured: its Pre Output {what}")
                 if not during:
                     await self._switch_off(channel)
                 yield

@@ -140,7 +140,7 @@ class MeasurementWriter:
         return newest.point, age
 
     def forget(self, measurement_id: str) -> None:
-        """Drop a deleted measurement's newest value."""
+        """Drop a measurement's newest value: it was deleted, or its values are of something else from now."""
         self._latest.pop(measurement_id, None)
 
     def start(self) -> None:

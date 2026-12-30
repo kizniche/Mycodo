@@ -246,11 +246,10 @@ def _time_at(text: str, path: str) -> datetime:
     has none), or seconds since 1970 (milliseconds when it's that big). Raises ValueError saying why not."""
     found = _at(text, path)
     if isinstance(found, int | float) and not isinstance(found, bool):
-        seconds = found / 1000 if found > 1e11 else found
         try:
-            return datetime.fromtimestamp(seconds, UTC)
+            return datetime.fromtimestamp(found / 1000 if found > 1e11 else found, UTC)
         except (OverflowError, OSError, ValueError):
-            raise ValueError(f"Not a time: {found!r}") from None
+            raise ValueError(f"Not a time: {str(found)[:80]}") from None
     if isinstance(found, str):
         try:
             when = datetime.fromisoformat(found.strip())
