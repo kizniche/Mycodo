@@ -35,7 +35,7 @@ async def test_a_device_is_added_set_up_and_watched_from_the_pages(daemon, datab
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=web), base_url="http://mycodo.test") as browser:
         first = {"name": "kyle", "password": "correct horse", "password_again": "correct horse"}
         made = await browser.post("/setup", data=first | {"csrf": token(await browser.get("/setup"))})
-        assert made.headers["location"] == "/inputs"
+        assert made.headers["location"] == "/"
         csrf = token(await browser.get("/system"))
         assert "Daemon is running" in (await browser.get("/live/daemon")).text
 

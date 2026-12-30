@@ -87,6 +87,8 @@
       <span class="with-unit"><input name="{{ f.name }}" value="{{ f.text }}" inputmode="decimal" autocomplete="off"{{ redraw(f) }}>
       {% if f.in_unit.said %}<span class="muted">{{ f.in_unit.said }}</span>{% endif %}</span>
     </label>
+  {% elif f.type == "color" %}
+    <label>{{ f.label }}<input type="color" name="{{ f.name }}" value="{{ text_value(f.value) }}"></label>
   {% elif f.type == "time_of_day" %}
     <label>{{ f.label }}<input type="time" name="{{ f.name }}" value="{{ text_value(f.value) }}" step="1"></label>
   {% elif f.type == "date" %}

@@ -487,3 +487,21 @@ def test_the_one_location_goes_into_each_time_that_uses_the_sun(new_database, lo
     assert left == expected
     # It's kept nowhere else
     assert keys == ["stats.opt_out"]
+
+
+def test_a_dashboard_keeps_its_widgets_when_it_isnt_locked_any_more(new_database):
+    upgrade(new_database, "0010")
+    with new_database.write() as session:
+        session.execute(
+            text("INSERT INTO dashboard (id, name, position, locked, options) VALUES ('d', 'Tent', 0, 1, '{}')")
+        )
+        session.execute(
+            text(
+                "INSERT INTO widget (id, dashboard_id, module, module_options_version, name, x, y, width, height, "
+                "options) VALUES ('w', 'd', 'graph', 1, 'Climate', 0, 0, 4, 4, '{}')"
+            )
+        )
+    upgrade(new_database)
+    with new_database.read() as session:
+        assert [tuple(row) for row in session.execute(text("SELECT * FROM dashboard"))] == [("d", "Tent", 0, "{}")]
+        assert session.execute(text("SELECT dashboard_id FROM widget")).scalar() == "d"

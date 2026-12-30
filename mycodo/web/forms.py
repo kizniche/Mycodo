@@ -24,7 +24,7 @@ from mycodo.units.shown import InUnit, in_unit
 EDITABLE = {
     "text", "multiline_text", "secret", "integer", "number", "duration", "boolean", "select", "multi_select",
     "time_of_day", "date", "gpio_pin", "i2c", "spi", "uart", "bluetooth", "code", "group_list", "kind", "unit",
-    "channel", "device", "measurement", "measurement_value", "method",
+    "channel", "device", "measurement", "measurement_value", "method", "color",
 }  # fmt: skip
 # The types that choose something of another device, which a page needs the others for (Picks)
 CHOSEN = {"channel", "device", "measurement", "method"}
@@ -263,10 +263,12 @@ def fields(
             # One that has only come up now, since another was chosen, begins at its default. One that was emptied
             # stays empty, and so does all of the item at the end that nothing was typed in yet.
             start = {inner["id"]: inner["default"] for inner in option.get("options", []) if "default" in inner}
+            # One that's there to choose something begins as it will be: only the choice makes it an item
+            begins = start if _chooses(option) else {}
             for index, item in enumerate([*items, {}]):
                 inner = fields(
                     option.get("options", []),
-                    start | dict(item) if item else item,
+                    start | dict(item) if item else begins,
                     errors,
                     may_edit_code=may_edit_code,
                     sys=sys,
@@ -275,7 +277,7 @@ def fields(
                     picks=picks,
                     device_id=device_id,
                     around=values,
-                    saved=before.get(item.get(ITEM_ID), item),
+                    saved=before.get(item.get(ITEM_ID), item or begins),
                 )
                 one.items.append(Item(item.get(ITEM_ID), inner))
             # What's wrong with the list as a whole: what's wrong with an item is at its fields
@@ -432,6 +434,9 @@ def read(
             value = typed if isinstance(typed, str) and typed else None
         elif kind in CHOSEN:
             value = {kind: text} if text else None
+        elif kind == "color":
+            # A browser gives it in small letters: one that has no field for colors gives what was typed
+            value = text.lower() or None
         elif kind == "integer":
             value = _number(text, int)
         elif kind in ("number", "duration"):
@@ -534,8 +539,9 @@ def _items(
         option_tools.validate(option_tools.build_model("item", option.get("options", []), item=True), {})
     )
     # What the empty item at the end can have without anything having been typed or chosen, besides a box that
-    # isn't ticked: the default of what came up with something that's emptied again. The rest begins empty.
-    came_up = {one["id"] for one in option.get("options", []) if one.get("show_if")}
+    # isn't ticked: the default of what came up with something that's emptied again. The rest begins empty, unless
+    # the item is there to choose something: then nothing is an item without that.
+    came_up = {one["id"] for one in option.get("options", []) if one.get("show_if") or _chooses(option)}
     found = []
     for place in places:
         here = f"{name}.{place}."
@@ -560,6 +566,11 @@ def _items(
         item[ITEM_ID] = item_id
         found.append(item)
     return found
+
+
+def _chooses(option: Mapping[str, Any]) -> bool:
+    """Whether a list's items each choose something of another device."""
+    return any(one["type"] in CHOSEN for one in option.get("options", []))
 
 
 def _unit_label(units: Any, key: str) -> str:

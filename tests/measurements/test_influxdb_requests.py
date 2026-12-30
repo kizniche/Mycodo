@@ -1,6 +1,7 @@
 """What the InfluxDB store sends and how it reads the answers, without an InfluxDB."""
 
 import json
+import threading
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -169,3 +170,20 @@ async def test_an_unreachable_influxdb_is_a_store_error():
     store = store_answering(refuse)
     with pytest.raises(StoreError, match="can't be reached at http://localhost:8086: All connection attempts failed"):
         await store.range(FIRST, NOON, NOON + timedelta(hours=1))
+
+
+async def test_a_long_answer_is_read_beside_the_rest(monkeypatch):
+    """Reading very many values takes a while, in which the web server has to go on answering."""
+    rows = [f"{(NOON + timedelta(seconds=n)).strftime('%Y-%m-%dT%H:%M:%SZ')},{n % 7},{FIRST}" for n in range(3000)]
+    store = store_answering(csv_answer("\n".join(["_time,_value,measurement_id", *rows]) + "\n"))
+    names = []
+    read = store._read
+
+    def noted(text):
+        names.append(threading.current_thread() is threading.main_thread())
+        return read(text)
+
+    monkeypatch.setattr(store, "_read", noted)
+    points = await store.range(FIRST, NOON, NOON + timedelta(hours=1))
+    assert names == [False]
+    assert len(points) == 3000 and points[-1] == Point(FIRST, NOON + timedelta(seconds=2999), 3.0)

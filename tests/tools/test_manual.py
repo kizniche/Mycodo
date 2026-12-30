@@ -10,6 +10,7 @@ import pytest
 from mycodo.registry import Registry, pre_output
 from mycodo.services import notifications, rescale
 from mycodo.web.app import MENU
+from mycodo.widgets import WIDGETS
 from tools import manual_reference
 
 ROOT = Path(__file__).parents[2]
@@ -40,6 +41,8 @@ def names() -> set[str]:
         found |= set(_declared(dict(module.declaration)))
     # What Mycodo adds itself to a module's settings, and to its measurements
     found |= {*_declared(pre_output.OPTIONS), *_declared(rescale.OPTIONS), *_declared(notifications.OPTIONS)}
+    for widget in WIDGETS.values():
+        found |= {widget.name, *_declared(widget.options)}
     in_words = re.compile(r"""_\(\s*(["'])(.+?)(?<!\\)\1\s*[,)]""", re.DOTALL)
     web = ROOT / "mycodo" / "web"
     for file in [*web.rglob("*.html"), *web.rglob("*.py")]:

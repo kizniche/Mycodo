@@ -124,6 +124,8 @@ TYPES: dict[str, set[str]] = {
     # A kind of measurement and a unit, for a list whose items are measurements the user chooses
     "kind": set(),
     "unit": set(),
+    # As #257de0
+    "color": set(),
 }
 _LISTS = {"multi_select", "measurements", "group_list"}
 # Names every pydantic model has (copy, json, dict...): an option with one would hide it
@@ -417,6 +419,8 @@ def _field(option: Mapping[str, Any]) -> tuple[Any, Any]:
         if option_type == "gpio_pin":
             strings["min_length"] = 1
         annotation = Annotated[str, StringConstraints(**strings)]
+    elif option_type == "color":
+        annotation = Annotated[str, StringConstraints(pattern="^#[0-9a-fA-F]{6}$")]
     elif option_type in ("integer", "number", "duration", "measurement_value"):
         if "min" in option:
             constraints["ge"] = option["min"]

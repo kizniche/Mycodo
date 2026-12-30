@@ -8,6 +8,7 @@ This talks to InfluxDB's HTTP API directly: Mycodo needs five requests, and Infl
 library would bring a second HTTP stack with it.
 """
 
+import asyncio
 import csv
 import io
 from datetime import UTC, datetime, timedelta
@@ -29,6 +30,8 @@ from mycodo.measurements.types import (
 NAME = "mycodo"
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _MICROSECOND = timedelta(microseconds=1)
+# An answer of more bytes than this (about a thousand values) is read in a thread
+READ_APART = 100_000
 
 
 class InfluxDBStore:
@@ -134,9 +137,17 @@ class InfluxDBStore:
             },
             headers={"Accept": "application/csv"},
         )
+        # Reading many values takes a while, in which everything else would stand still
+        if len(response.content) > READ_APART:
+            return await asyncio.to_thread(self._read, response.text)
+        return self._read(response.text)
+
+    @staticmethod
+    def _read(text: str) -> list[Point]:
+        """The points in an answer, oldest first."""
         points = []
         header: list[str] | None = None
-        for row in csv.reader(io.StringIO(response.text)):
+        for row in csv.reader(io.StringIO(text)):
             if not row:
                 # A blank line ends a table; the next one starts with its own header
                 header = None

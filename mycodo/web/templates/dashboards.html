@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% from "partials/dashboard_parts.html" import mover, handle %}
+{% block title %}{{ _("Dashboards") }} · Mycodo{% endblock %}
+{% block heading %}{{ _("Dashboards") }}{% endblock %}
+{% block content %}
+<div data-arrangement="dashboards/manage" data-arranging>
+{% if note %}<p class="note" role="status">{{ note }}</p>{% endif %}
+{% if problem %}<p class="error" role="alert">{{ problem }}</p>{% endif %}
+{% if not dashboards %}
+<section class="card">
+  <p>{{ _("There's no dashboard yet.") }}</p>
+  <p>{{ _("A dashboard shows what you want to have in sight on one page: graphs of any measurements, the newest values in large, and text between them. There can be as many dashboards as you like, one for each room for example, and each user chooses which one opens after a login.") }}</p>
+</section>
+{% else %}
+<p class="muted">{{ _("The list to pick from at the top of a dashboard has this order. Drag by the handle, or use the arrows.") }}</p>
+{% endif %}
+{% if may_edit %}
+<form class="bar" method="post" action="{{ path }}/new">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input name="name" value="{{ typed }}" maxlength="100" required placeholder="{{ _('Name of a new dashboard') }}" aria-label="{{ _('Name of a new dashboard') }}" autocomplete="off">
+  <button type="submit" class="primary">{{ _("Add dashboard") }}</button>
+</form>
+{% endif %}
+{% if dashboards and may_edit %}
+<section class="card flush manage">
+  <table class="list">
+    <tbody data-sort-list="dashboard">
+      {% for one in dashboards %}
+      <tr id="at-{{ one.id }}" data-sort-item="dashboard" data-id="{{ one.id }}" data-move="{{ path }}/{{ one.id }}/move">
+        <td class="handle-cell">{{ handle(one.name) }}</td>
+        <td>
+          <form method="post" action="{{ path }}/{{ one.id }}/rename" class="rename">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input name="name" value="{{ one.name }}" maxlength="100" required aria-label="{{ _('Name of the dashboard') }}" autocomplete="off">
+            <button type="submit">{{ _("Rename") }}</button>
+          </form>
+        </td>
+        <td class="actions">
+          {{ mover(path ~ "/" ~ one.id ~ "/move", one.id, ways[one.id][0], ways[one.id][1], one.name, csrf) }}
+          <a class="button" href="{{ path }}/{{ one.id }}">{{ _("Open") }}</a>
+          <form method="post" action="{{ path }}/{{ one.id }}/copy">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <button type="submit">{{ _("Duplicate") }}</button>
+          </form>
+          <a href="{{ path }}/{{ one.id }}/delete">{{ _("Delete") }}…</a>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,67 @@
+/* A dashboard: its grid, its widgets and the colors of a graph's lines. Loaded on a dashboard's page only. */
+:root { --blue: #257de0; --orange: #f47230; --teal: #00b894; --yellow: #f2a600; --pink: #ee7fac; --green: #008a17; }
+:root[data-theme="dark"] { --blue: #338ced; --orange: #e76624; --teal: #00a888; --yellow: #d28e05; --pink: #e24d8b; --green: #0aac23; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) { --blue: #338ced; --orange: #e76624; --teal: #00a888; --yellow: #d28e05; --pink: #e24d8b; --green: #0aac23; }
+}
+/* Its grid needs all the width there is */
+main:has(> .grid-stack) { padding-inline: 4px; }
+main:has(> .grid-stack) > :not(.grid-stack) { margin-inline: calc(var(--pad) - 4px); }
+.pick-dashboard select { font-weight: 600; max-width: 100%; }
+.dash-tools .grow { flex: 1; }
+.inline-label { display: inline-flex; align-items: center; gap: 6px; }
+.dash-narrow { display: none; }
+
+.w { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); display: flex; flex-direction: column; overflow: hidden !important; }
+.w.bare-w { background: none; border-color: transparent; }
+.w-head { display: flex; align-items: center; gap: 4px; padding: 2px 8px; min-height: 28px; flex: none; }
+.w-name { flex: 1; min-width: 0; margin: 0; font-size: .92rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.w-head button, .w-head a.button { min-height: 22px; padding: 0 7px; font-size: .82rem; }
+.w-buttons { display: inline-flex; gap: 4px; }
+.w-buttons .icon { width: 14px; height: 14px; display: block; }
+.w-body { flex: 1; min-height: 0; padding: 4px 8px 6px; display: flex; flex-direction: column; overflow: auto; }
+.w-body > p { margin: 0; }
+.w-part { flex: 1; display: flex; flex-direction: column; min-height: min-content; }
+.w-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.w-text.at-center { text-align: center; } .w-text.at-right { text-align: right; }
+.w-values { flex: 1; display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 6px 14px; align-content: center; text-align: center; }
+.w-value { min-width: 0; overflow-wrap: anywhere; }
+.w-of { font-size: .85rem; color: var(--muted); }
+.w-big b { font-family: var(--mono); font-weight: 600; line-height: 1.15; }
+.w-value.old b { color: var(--muted); font-weight: 400; }
+
+.w-graph { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
+.w-plot { flex: 1; min-height: 60px; min-width: 0; touch-action: pan-y; }
+.w-selected { position: absolute; top: 8px; z-index: 2; background: var(--muted); opacity: 0.25; pointer-events: none; }
+.w-said { position: absolute; inset: 0 0 auto; margin: 0; text-align: center; padding-top: 24px; pointer-events: none; }
+.w-legend { display: flex; flex-wrap: wrap; gap: 0 14px; flex: none; max-height: 40%; overflow: auto; font-size: .82rem; }
+.w-legend button { border: 0; background: none; padding: 0; min-height: 22px; display: inline-flex; gap: 6px; align-items: center; font-size: inherit; text-align: left; }
+.w-legend button[aria-pressed="false"] { opacity: .45; text-decoration: line-through; }
+.w-legend .all { color: var(--muted); text-decoration: underline; }
+.w-legend svg { width: 16px; height: 8px; flex: none; }
+.w-legend b { font-family: var(--mono); font-weight: 600; }
+.w-legend .at { color: var(--muted); font-family: var(--mono); align-self: center; }
+
+.editing .w-head { cursor: move; background: var(--bg); border-bottom: 1px solid var(--line); touch-action: none; }
+.editing .w.bare-w { border: 1px dashed var(--line); }
+.editing .w-graph, .editing .w-values { pointer-events: none; }
+
+/* Without the script, or until it has run: one under the other */
+.grid-stack:not(.grid-stack-static, .ui-droppable, [data-ready]) { display: grid; gap: var(--gap); height: auto; }
+.grid-stack:not([data-ready]) > .grid-stack-item { position: static; width: auto; height: auto; }
+.grid-stack:not([data-ready]) > .grid-stack-item > .w { position: static; }
+
+/* On a phone: one column in the order of the wide grid, each widget as high as what's in it */
+@media (max-width: 700px) {
+  .dash-wide { display: none; }
+  .dash-narrow { display: inline; }
+  .grid-stack, .grid-stack:not([data-ready]) { display: flex; flex-direction: column; gap: 8px; height: auto !important; }
+  .grid-stack > .grid-stack-item { position: static !important; width: 100% !important; height: auto !important; padding: 0; }
+  .grid-stack > .grid-stack-item > .w { position: relative !important; inset: auto !important; height: auto !important; }
+  .w-plot { flex: none; height: 240px; }
+  .w-values { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
+  .grid-stack .ui-resizable-handle { display: none !important; }
+  .editing .w-head { cursor: default; touch-action: auto; flex-wrap: wrap; }
+  .w-head button, .w-head a.button { min-height: 32px; }
+  .w-legend button { min-height: 32px; }
+}

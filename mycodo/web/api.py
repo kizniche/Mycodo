@@ -28,6 +28,7 @@ from mycodo.measurements.types import Function, StoreError
 from mycodo.registry import InvalidOptions, Registry, pre_output
 from mycodo.registry.commands import commands as declared_commands
 from mycodo.services import (
+    DashboardService,
     DeviceInfo,
     DeviceService,
     GroupInfo,
@@ -522,6 +523,7 @@ def create_api(
     users: UserService,
     devices: DeviceService,
     methods: MethodService,
+    dashboards: DashboardService,
     registry: Registry,
     daemon: DaemonClient,
     store: Callable[[], MeasurementStore | None],
@@ -1399,9 +1401,11 @@ def create_api(
         return GroupDeleted(name=gone.name, after=gone.after, devices=list(gone.devices))
 
     # Here, since that file takes what a request sends as this one does
+    from mycodo.web.api_dashboards import add_dashboards
     from mycodo.web.api_methods import add_methods
 
     add_methods(api, methods, daemon, user_of, ApiError)
+    add_dashboards(api, dashboards, devices, registry, store, user_of, ApiError)
     return api
 
 

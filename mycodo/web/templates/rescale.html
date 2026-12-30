@@ -8,6 +8,10 @@
   <p>{{ _("Each value is changed before it's recorded, and can be of another kind afterwards. That's how the volts of an analog sensor become a pH, a distance or a pressure.") }}</p>
   <p>{{ _("The device reports: %(what)s", what=reported) }}</p>
   <p class="muted small">{{ _("It counts from now on. What was recorded before stays as it is, so for a sensor that has recorded for a while, a new device can be the better choice.") }}</p>
+  {% if emptied %}
+  <p class="warn-text">{{ _("In these widgets a value is set for it, such as where its axis begins or a marked value. When its unit changes, these are emptied, and you can set them again in the new unit:") }}</p>
+  <ul>{% for name in emptied %}<li>{{ name }}</li>{% endfor %}</ul>
+  {% endif %}
   <fieldset{% if not may_edit %} disabled{% endif %}>
     <div id="options">{% include "partials/option_fields.html" %}</div>
     {% if may_edit %}<div class="bar"><button type="submit" class="primary">{{ _("Save") }}</button> <a href="/{{ kind.path }}/{{ device.id }}#measurements">{{ _("Cancel") }}</a></div>{% endif %}

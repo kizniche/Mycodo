@@ -303,8 +303,7 @@ class Dashboard(Base):
     id: Mapped[str] = mapped_column(String(ID_LENGTH), primary_key=True, default=new_id)
     name: Mapped[str]
     position: Mapped[int] = mapped_column(default=0)
-    # A locked dashboard's widgets can't be moved or resized
-    locked: Mapped[bool] = mapped_column(default=False)
+    # What the pages need to know of it: see mycodo.services.dashboards
     options: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
 
     widgets: Mapped[list["Widget"]] = relationship(
@@ -313,7 +312,10 @@ class Dashboard(Base):
 
 
 class Widget(Base):
-    """A widget on a dashboard. A module like a device, but shown by the pages, not run by the daemon."""
+    """A widget on a dashboard: shown by the pages, not run by the daemon.
+
+    ``module`` is its kind (see ``mycodo.widgets``).
+    """
 
     __tablename__ = "widget"
     __table_args__ = (
@@ -556,6 +558,7 @@ class User(Base):
     density: Mapped[str | None]
     # side or top: where the pages have the menu on a wide screen
     menu_place: Mapped[str | None]
+    # The page that opens after a login: the ID of a dashboard, "overview", or the first dashboard when not set
     landing_page: Mapped[str | None]
     # The user's display units where they differ from the site's, by dimension
     unit_preferences: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)

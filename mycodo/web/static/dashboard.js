@@ -1,0 +1,661 @@
+// A dashboard: its grid (vendor/gridstack-all.js), and its graphs (vendor/echarts.min.js). The other widgets are
+// parts of the page that keep themselves up to date as those of every page do (app.js).
+(function () {
+  "use strict";
+  var root = document.documentElement;
+  var box = document.getElementById("dash");
+  if (!box) { return; }
+  var narrow = window.matchMedia("(max-width: 700px)");
+
+  // Sizes the user chose for the text of a widget: the pages allow no styles in their markup
+  function sizes(within) {
+    within.querySelectorAll("[data-size]").forEach(function (one) {
+      var size = parseFloat(one.getAttribute("data-size"));
+      if (size >= 0.1 && size <= 20) { one.style.fontSize = size + "em"; }
+    });
+  }
+  sizes(document);
+  document.addEventListener("htmx:after:swap", function (event) { sizes(event.target || document); });
+
+  // The grid. It's always there, so that what's looked at is what was arranged, and only moves while editing.
+  var places = box.getAttribute("data-places");
+  var columns = Number(box.getAttribute("data-columns"));
+  var grid = null;
+  if (window.GridStack) {
+    grid = window.GridStack.init({
+      column: columns, cellHeight: Number(box.getAttribute("data-row-height")), margin: 4, handle: ".w-head",
+      draggable: { handle: ".w-head", cancel: "a, button, input" }, resizable: { handles: "se, sw" },
+      staticGrid: !places || narrow.matches, animate: false, float: false, alwaysShowResizeHandle: "mobile",
+      columnOpts: { columnMax: columns, breakpointForWindow: true, breakpoints: [{ w: 700, c: 1, layout: "list" }] }
+    }, box);
+    box.setAttribute("data-ready", "");
+    narrow.addEventListener("change", function () { grid.setStatic(!places || narrow.matches); });
+  }
+  if (grid && places) {
+    // Saved after each move, and only then: a page that got narrower puts them one under the other by itself
+    var moved = false;
+    var saving = 0;
+    var save = function () {
+      if (!moved || grid.getColumn() !== columns) { return; }
+      var sent = {};
+      grid.engine.nodes.forEach(function (one) { sent[one.id] = [one.x, one.y, one.w || 1, one.h || 1]; });
+      fetch(places, {
+        method: "POST", credentials: "same-origin", keepalive: true, body: JSON.stringify(sent),
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": box.getAttribute("data-csrf") }
+      }).then(function (answer) { return answer.ok && !answer.redirected; }, function () { return false; }).then(function (saved) {
+        document.querySelector("[data-dash-problem]").hidden = saved;
+      });
+    };
+    grid.on("dragstart resizestart", function () { moved = true; });
+    grid.on("change", function () {
+      window.clearTimeout(saving);
+      saving = window.setTimeout(save, 200);
+    });
+    // On a phone each widget stands where the wide grid has it: in its order, and not moved
+  }
+
+  // A number as the pages write it: more digits after the point the smaller it is
+  function said(value) {
+    var size = Math.abs(value);
+    if (size >= 1000) { return value.toLocaleString("en", { maximumFractionDigits: 0 }); }
+    if (size >= 100) { return value.toFixed(1); }
+    if (size >= 1) { return value.toFixed(2); }
+    return value ? String(Number(value.toPrecision(3))) : "0";
+  }
+  function css(name) { return getComputedStyle(root).getPropertyValue(name).trim(); }
+  function colorOf(name) { return name.charAt(0) === "#" ? name : css(name === "gray" ? "--muted" : "--" + name); }
+  function make(name, attributes, text) {
+    var made = document.createElement(name);
+    Object.keys(attributes || {}).forEach(function (key) { made.setAttribute(key, attributes[key]); });
+    if (text !== undefined) { made.textContent = text; }
+    return made;
+  }
+  function whenText(time, long) {
+    return new Date(time).toLocaleString([], long ?
+      { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" } :
+      { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  }
+
+  // How high a strip for something that's on or off is, with the room between two, and what's under a graph
+  var STRIP = 14;
+  var SLIDER = 30;
+  var graphs = [];
+
+  function Graph(part) {
+    var self = this;
+    this.part = part;
+    this.widget = part.closest(".grid-stack-item");
+    this.plot = part.querySelector(".w-plot");
+    this.legend = part.querySelector(".w-legend");
+    this.message = part.querySelector(".w-said");
+    this.address = part.getAttribute("data-graph");
+    this.devices = part.getAttribute("data-graph-devices").split(" ");
+    // The time it shows (none: up to now), the part of it that was zoomed into, and for how long it shows when that
+    // was chosen for all graphs of the page
+    this.base = null;
+    this.window = null;
+    this.span = "";
+    this.hidden = {};
+    this.got = null;
+    this.finer = null;
+    // When it last had an answer, whether one is on its way, and whether there was news meanwhile
+    this.answered = 0;
+    this.asking = false;
+    this.again = false;
+    this.due = 0;
+    this.turn = 0;
+    this.pressed = false;
+    this.over = false;
+    this.chart = window.echarts.init(this.plot);
+    this.chart.on("datazoom", function (event) { self.zoomed(event); });
+    this.chart.on("updateAxisPointer", function (event) {
+      var info = event.axesInfo && event.axesInfo[0];
+      if (!self.over || !info) { return; }
+      self.tell(info.value);
+      graphs.forEach(function (other) { if (other !== self) { other.point(info.value); } });
+    });
+    this.plot.addEventListener("pointerenter", function () { self.over = true; });
+    this.plot.addEventListener("pointerleave", function () {
+      self.over = false;
+      graphs.forEach(function (one) { one.point(null); });
+    });
+    this.plot.addEventListener("pointerdown", function () { self.over = true; self.pressed = true; });
+    this.plot.addEventListener("dblclick", function () { if (self.window) { self.whole(); } });
+    var room = 0;
+    new ResizeObserver(function () {
+      self.chart.resize();
+      if (!self.got) { return; }
+      self.draw();
+      // Much wider or narrower than what the values were asked for
+      window.clearTimeout(room);
+      room = window.setTimeout(function () {
+        if (Math.abs(self.plot.clientWidth / self.width - 1) > 0.25) { self.load(); }
+      }, 400);
+    }).observe(this.plot);
+    this.widget.addEventListener("click", function (event) {
+      var button = event.target.closest("[data-graph-now], [data-graph-go], [data-graph-picture]");
+      if (!button) { return; }
+      if (button.hasAttribute("data-graph-now")) { self.now(); }
+      else if (button.hasAttribute("data-graph-picture")) { self.picture(); }
+      else { self.go(Number(button.getAttribute("data-graph-go"))); }
+    });
+    this.selecting();
+    this.load();
+  }
+
+  // :param then: what's done once the values are here
+  Graph.prototype.load = function (then) {
+    var self = this;
+    var turn = ++this.turn;
+    var zoomed = this.window;
+    var range = zoomed || this.base;
+    this.width = this.plot.clientWidth;
+    var query = new URLSearchParams({ width: String(this.width) });
+    if (range) {
+      query.set("start", String(range[0] / 1000));
+      query.set("end", String(range[1] / 1000));
+    } else if (this.span) { query.set("span", this.span); }
+    this.asking = true;
+    fetch(this.address + "?" + query, { credentials: "same-origin", cache: "no-store" }).then(function (answer) {
+      // The login ran out, or the widget was taken off: the page says so
+      if (answer.redirected || answer.status === 404 || answer.status === 403) { window.location.reload(); return null; }
+      return answer.json();
+    }).then(function (got) {
+      // Another time was chosen since
+      if (!got || turn !== self.turn) { return; }
+      self.failed = !!got.problem;
+      if (got.problem) { self.say(got.problem); return; }
+      if (zoomed) { self.finer = got; } else { self.got = got; self.finer = null; }
+      if (then) { then(); } else if (self.got) { self.draw(); }
+    }).catch(function () {
+      if (turn === self.turn) { self.failed = true; self.say("Mycodo doesn't answer."); }
+    }).then(function () {
+      if (turn !== self.turn) { return; }
+      self.asking = false;
+      self.answered = Date.now();
+      if (self.again) { self.again = false; self.news(); }
+    });
+  };
+
+  // What a device has measured is drawn when it would be seen: a pixel of a graph of a week stands for minutes. The
+  // time counts from the last answer, and nothing is asked while one is on its way: a busy Raspberry Pi may take
+  // longer to answer than the next measurement takes to come.
+  Graph.prototype.news = function () {
+    if (this.base || this.window || this.due || document.hidden) { return; }
+    if (this.asking) { this.again = true; return; }
+    var self = this;
+    var pixel = this.got ? (this.got.to - this.got.from) / Math.max(100, this.width) : 0;
+    var wait = this.answered + Math.min(300000, Math.max(this.failed ? 15000 : 2000, pixel)) - Date.now();
+    this.due = window.setTimeout(function () {
+      self.due = 0;
+      if (!self.base && !self.window && !document.hidden) { self.load(); }
+    }, Math.max(0, wait));
+  };
+
+  Graph.prototype.say = function (text) {
+    this.message.textContent = text;
+    this.message.hidden = !text;
+  };
+
+  Graph.prototype.now = function () { this.base = null; this.window = null; this.load(); };
+
+  // All of the loaded time again, and what came since when that's up to now
+  Graph.prototype.whole = function () {
+    this.window = null;
+    this.draw();
+    if (!this.base) { this.load(); }
+  };
+
+  // Half of what's seen back, or forward up to now
+  Graph.prototype.go = function (way) {
+    if (!this.got) { return; }
+    var seen = this.window || this.base || [this.got.from, this.got.to];
+    var step = (seen[1] - seen[0]) / 2 * way;
+    var next = [seen[0] + step, seen[1] + step];
+    // Time went on since the values were loaded: nearly now is now
+    var now = Date.now() - (seen[1] - seen[0]) * 0.05;
+    if (!this.window) {
+      if (next[1] >= now) { this.now(); } else { this.base = next; this.load(); }
+      return;
+    }
+    var loaded = [this.got.from, this.got.to];
+    if (next[1] >= now) { next = [loaded[1] - (seen[1] - seen[0]), loaded[1]]; }
+    if (next[0] >= loaded[0] && next[1] <= loaded[1]) { this.window = next; this.load(); return; }
+    // Out of what was loaded: that goes along, and what's zoomed into stays as long as it was
+    var self = this;
+    var ahead = way > 0 && loaded[1] + step >= Date.now() - (loaded[1] - loaded[0]) * 0.05;
+    this.base = ahead ? null : [loaded[0] + step, loaded[1] + step];
+    this.window = null;
+    this.load(function () { self.window = next; self.draw(); self.load(); });
+  };
+
+  Graph.prototype.zoomed = function (event) {
+    var self = this;
+    var one = (event.batch || [event])[0];
+    if (!this.got || (one.startValue === undefined && one.start === undefined)) { return; }
+    var from = this.got.from;
+    var to = this.got.to;
+    var begin = one.startValue !== undefined && one.startValue !== null ? one.startValue : from + (to - from) * one.start / 100;
+    var end = one.endValue !== undefined && one.endValue !== null ? one.endValue : from + (to - from) * one.end / 100;
+    window.clearTimeout(this.settling);
+    this.settling = window.setTimeout(function settle() {
+      // Not while the slider is still held: drawing it anew would let go of it
+      if (self.pressed) { self.settling = window.setTimeout(settle, 100); return; }
+      if (end - begin >= (to - from) * 0.999) {
+        if (self.window) { self.whole(); }
+        return;
+      }
+      self.into(begin, end);
+    }, 150);
+  };
+
+  // Zoom into a part of what's loaded, of five seconds at least
+  Graph.prototype.into = function (begin, end) {
+    if (end - begin < 5000) { var middle = (begin + end) / 2; begin = middle - 2500; end = middle + 2500; }
+    this.window = [Math.max(this.got.from, begin), Math.min(this.got.to, end)];
+    this.finer = null;
+    this.draw();
+    this.load();
+  };
+
+  // Dragging across the graph zooms into that part. The one of ECharts leaves something behind each time a graph is
+  // drawn anew, and zooms once for each of those.
+  Graph.prototype.selecting = function () {
+    var self = this;
+    var plot = this.plot;
+    var box = make("div", { class: "w-selected", hidden: "" });
+    var from = null;
+    var pointer = 0;
+    plot.append(box);
+    function x(event) {
+      var seen = self.window || [self.got.from, self.got.to];
+      var ends = seen.map(function (time) { return self.chart.convertToPixel({ xAxisIndex: 0 }, time); });
+      return Math.min(ends[1], Math.max(ends[0], event.clientX - plot.getBoundingClientRect().left));
+    }
+    function stop() { from = null; box.hidden = true; }
+    plot.addEventListener("pointerdown", function (event) {
+      // A second finger zooms by itself
+      if (!event.isPrimary) { stop(); return; }
+      var inside = event.clientY - plot.getBoundingClientRect().top < plot.clientHeight - self.below;
+      if (event.button !== 0 || !inside || !self.got) { return; }
+      from = x(event);
+      pointer = event.pointerId;
+    });
+    plot.addEventListener("pointermove", function (event) {
+      if (from === null || event.pointerId !== pointer) { return; }
+      var to = x(event);
+      if (box.hidden && Math.abs(to - from) < 6) { return; }
+      if (box.hidden) { plot.setPointerCapture(pointer); box.hidden = false; }
+      box.style.left = Math.min(from, to) + "px";
+      box.style.width = Math.abs(to - from) + "px";
+      box.style.bottom = self.below + "px";
+    });
+    plot.addEventListener("pointerup", function (event) {
+      if (from === null || event.pointerId !== pointer) { return; }
+      var ends = [from, x(event)].sort(function (a, b) { return a - b; });
+      var dragged = !box.hidden && ends[1] - ends[0] >= 6;
+      stop();
+      if (!dragged) { return; }
+      var times = ends.map(function (end) { return self.chart.convertFromPixel({ xAxisIndex: 0 }, end); });
+      self.into(times[0], times[1]);
+    });
+    plot.addEventListener("pointercancel", stop);
+    // ECharts holds on to every turn of the wheel, and the page couldn't be scrolled with the pointer on a graph: it
+    // doesn't get them. With Ctrl, which is also what two fingers on a touchpad are, it zooms around the pointer.
+    plot.addEventListener("wheel", function (event) {
+      event.stopPropagation();
+      if (!event.ctrlKey || !self.got) { return; }
+      event.preventDefault();
+      var zoom = self.chart.getOption().dataZoom[0];
+      var at = self.chart.convertFromPixel({ xAxisIndex: 0 }, x(event));
+      // A touchpad sends many small ones, a wheel a large one
+      var times = Math.exp(Math.max(-60, Math.min(60, event.deltaY)) * 0.005);
+      self.chart.dispatchAction({
+        type: "dataZoom", dataZoomIndex: 0,
+        startValue: Math.max(self.got.from, at - (at - zoom.startValue) * times),
+        endValue: Math.min(self.got.to, at + (zoom.endValue - at) * times)
+      });
+    }, { capture: true, passive: false });
+  };
+
+  // A line's values: those of the whole time, with the finer ones in the part that's zoomed into
+  Graph.prototype.valuesOf = function (line, what) {
+    var values = line[what] || [];
+    var finer = this.finer && this.finer.lines.find(function (one) { return one.id === line.id; });
+    if (!finer) { return values; }
+    var from = this.finer.from;
+    var to = this.finer.to;
+    return values.filter(function (one) { return one[0] < from; })
+      .concat(finer[what] || [[from, null, null]], values.filter(function (one) { return one[0] > to; }));
+  };
+
+  Graph.prototype.draw = function () {
+    var got = this.got;
+    var look = got.look;
+    this.option = this.optionOf(got, look);
+    this.chart.setOption(this.option, { notMerge: true });
+    var now = this.widget.querySelector("[data-graph-now]");
+    if (now) {
+      now.hidden = !this.base && !this.window;
+      this.widget.querySelector("[data-graph-go=\"1\"]").disabled = !this.base && !this.window;
+    }
+    var pointed = this.pointed;
+    this.names();
+    // What's under the pointer stays there when new values come
+    if (pointed) { this.point(pointed); } else { this.tell(null); }
+    var some = got.lines.some(function (line) { return line.points.length; });
+    this.say(some || !got.lines.length ? "" : "No values in this time.");
+  };
+
+  Graph.prototype.optionOf = function (got, look) {
+    var self = this;
+    var muted = css("--muted");
+    var rule = css("--line");
+    var size = Math.round(11 * (look.axis_size || 1));
+    var shown = got.lines.filter(function (line) { return !self.hidden[line.id]; });
+    var strips = got.lines.filter(function (line) { return line.axis === null; });
+    var axes = got.axes;
+    var height = this.plot.clientHeight;
+    var below = size + 14 + (look.slider ? SLIDER : 0);
+    var stripsHigh = !strips.length ? 0 : axes.length ? strips.length * STRIP + 6 : Math.max(20, height - below - 8);
+    var title = look.axis_titles ? Math.round(11 * (look.title_font || 1)) : 0;
+    var values = Math.round(size * (title ? 3.8 : 4.8));
+    var wide = values + (title ? title + 8 : 0);
+    var left = axes.length ? wide * Math.ceil(axes.length / 2) : 10;
+    var right = Math.max(14, wide * Math.floor(axes.length / 2));
+    var range = [got.from, got.to];
+    this.below = below;
+    var grids = [];
+    var xAxes = [];
+    var yAxes = [];
+    var series = [];
+    function xAxis(labels) {
+      xAxes.push({
+        type: "time", gridIndex: grids.length - 1, min: range[0], max: range[1],
+        axisLabel: { show: labels, color: muted, fontSize: size, hideOverlap: true }, axisTick: { show: labels },
+        axisLine: { lineStyle: { color: rule } }, splitLine: { show: true, lineStyle: { color: rule } },
+        axisPointer: { show: true, label: { show: false }, lineStyle: { color: muted, type: "dashed" } }
+      });
+    }
+    if (axes.length) {
+      grids.push({ left: left, right: right, top: 8, bottom: below + stripsHigh, outerBoundsMode: "none" });
+      xAxis(!strips.length);
+      axes.forEach(function (axis, place) {
+        var onOff = axis.unit === "bool";
+        yAxes.push({
+          type: "value", gridIndex: 0, position: place % 2 ? "right" : "left", offset: Math.floor(place / 2) * wide,
+          scale: true, min: axis.min !== null ? axis.min : onOff ? 0 : undefined,
+          max: axis.max !== null ? axis.max : onOff ? 1 : undefined, interval: onOff ? 1 : undefined,
+          axisLine: { show: place > 1, lineStyle: { color: rule } }, axisPointer: { show: false },
+          splitLine: { show: place === 0, lineStyle: { color: rule } },
+          name: title ? axis.of.join(", ") + (axis.symbol ? " (" + axis.symbol + ")" : "") : undefined,
+          nameLocation: "middle", nameRotate: place % 2 ? -90 : 90, nameGap: values,
+          nameTextStyle: { color: muted, fontSize: title, overflow: "truncate", width: height - below - stripsHigh - 8 },
+          axisLabel: {
+            color: muted, fontSize: size, hideOverlap: true,
+            formatter: function (value) {
+              return onOff ? (value ? "On" : "Off") : Number(value.toPrecision(6)) + (axis.symbol && !title ? " " + axis.symbol : "");
+            }
+          }
+        });
+      });
+    }
+    if (strips.length) {
+      grids.push({ left: left, right: right, height: stripsHigh - 6, bottom: below, outerBoundsMode: "none" });
+      xAxis(true);
+      yAxes.push({ type: "value", gridIndex: grids.length - 1, show: false, min: 0, max: strips.length, axisPointer: { show: false } });
+    }
+    shown.forEach(function (line) {
+      var color = colorOf(line.color);
+      var points = self.valuesOf(line, "points");
+      var one = { type: "line", name: line.id, color: color, showSymbol: false, symbol: "circle", connectNulls: false,
+        emphasis: { disabled: true }, z: 3 };
+      if (line.axis === null) {
+        // A lane of its own, filled as far as it was on
+        var lane = strips.length - 1 - strips.indexOf(line);
+        one.xAxisIndex = grids.length - 1;
+        one.yAxisIndex = axes.length;
+        one.step = "end";
+        one.lineStyle = { width: 1, color: color, opacity: 0.6 };
+        one.areaStyle = { color: color, opacity: 0.9, origin: lane };
+        one.data = points.map(function (point) {
+          return [point[0], point[1] === null ? null : lane + 0.8 * Math.min(1, Math.max(0, point[1] / line.full))];
+        });
+        series.push(one);
+        return;
+      }
+      one.xAxisIndex = 0;
+      one.yAxisIndex = line.axis;
+      one.data = points;
+      one.lineStyle = { width: 1.7, color: color, type: line.dashed ? "dashed" : "solid" };
+      if (line.drawn === "steps") { one.step = "end"; }
+      if (line.drawn === "area") { one.areaStyle = { color: color, opacity: 0.25, origin: "start" }; }
+      if (line.drawn === "points") { one.showSymbol = true; one.symbolSize = 4; one.lineStyle = { width: 0 }; }
+      if (line.drawn === "columns") {
+        one = { type: "bar", name: line.id, color: color, data: points, xAxisIndex: 0, yAxisIndex: line.axis,
+          barMaxWidth: 24, emphasis: { disabled: true }, z: 3 };
+      }
+      var band = line.drawn === "columns" ? [] : self.valuesOf(line, "band");
+      if (band.length) {
+        // The lowest, not seen, and on it as much as the highest is above it, filled
+        ["low", "high"].forEach(function (end) {
+          series.push({
+            type: "line", name: line.id + " " + end, stack: line.id, stackStrategy: "all", silent: true, color: color,
+            xAxisIndex: 0, yAxisIndex: line.axis, showSymbol: false, lineStyle: { opacity: 0 }, z: 2,
+            step: line.drawn === "steps" ? "end" : undefined, emphasis: { disabled: true },
+            areaStyle: end === "high" ? { color: color, opacity: 0.2 } : undefined,
+            data: band.map(function (each) {
+              return [each[0], each[1] === null ? null : end === "low" ? each[1] : each[2] - each[1]];
+            })
+          });
+        });
+      }
+      series.push(one);
+    });
+    got.marks.forEach(function (mark, place) {
+      var color = colorOf(mark.color);
+      var label = { show: !!mark.name, formatter: function () { return mark.name; }, color: css("--text"), fontSize: size };
+      var at = (self.window || range)[0];
+      var one = {
+        type: "line", name: "mark " + place, xAxisIndex: 0, yAxisIndex: mark.axis, silent: true, color: color,
+        // Its ends are values of the axis too, so that it's in sight
+        data: [[at, mark.from], [at, null], [at, mark.to]], showSymbol: false, lineStyle: { width: 0 }, z: 1
+      };
+      if (mark.from === mark.to) {
+        label.position = "insideEndTop";
+        one.markLine = { silent: true, symbol: "none", animation: false, label: label, data: [{ yAxis: mark.from }],
+          lineStyle: { color: color, type: "dashed", width: 1.5 } };
+      } else {
+        label.position = "insideTopLeft";
+        one.markArea = { silent: true, animation: false, label: label, itemStyle: { color: color, opacity: 0.16 },
+          data: [[{ yAxis: mark.from }, { yAxis: mark.to }]] };
+      }
+      series.push(one);
+    });
+    var every = xAxes.map(function (_, place) { return place; });
+    var seen = this.window || range;
+    var zoom = [{
+      type: "inside", xAxisIndex: every, filterMode: "filter", zoomOnMouseWheel: false, moveOnMouseMove: false,
+      moveOnMouseWheel: false, preventDefaultMouseMove: false, startValue: seen[0], endValue: seen[1]
+    }];
+    if (look.slider) {
+      zoom.push({
+        type: "slider", xAxisIndex: every, filterMode: "filter", bottom: 4, height: SLIDER - 10, left: left, right: right,
+        startValue: seen[0], endValue: seen[1], showDetail: false, brushSelect: false, borderColor: rule,
+        fillerColor: css("--muted") + "33", handleStyle: { color: css("--panel"), borderColor: muted },
+        moveHandleSize: 0, dataBackground: { lineStyle: { color: muted }, areaStyle: { color: muted, opacity: 0.15 } }
+      });
+    }
+    return {
+      animation: false, backgroundColor: "transparent", grid: grids, xAxis: xAxes, yAxis: yAxes, series: series,
+      axisPointer: { link: [{ xAxisIndex: "all" }] },
+      tooltip: { trigger: "axis", showContent: false },
+      dataZoom: zoom
+    };
+  };
+
+  // The names under the graph, each a button that hides its line
+  Graph.prototype.names = function () {
+    var self = this;
+    this.legend.hidden = this.got.look.legend === false;
+    if (this.legend.hidden) { return; }
+    this.legend.style.fontSize = 0.82 * (this.got.look.legend_size || 1) + "rem";
+    this.values = {};
+    var focused = this.legend.contains(document.activeElement) ? document.activeElement.getAttribute("data-line") : null;
+    this.at = make("span", { "class": "at" });
+    var buttons = this.got.lines.map(function (line) {
+      var button = make("button", { type: "button", "data-line": line.id, "aria-pressed": String(!self.hidden[line.id]) });
+      var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      var mark = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      svg.setAttribute("viewBox", "0 0 16 8");
+      svg.setAttribute("aria-hidden", "true");
+      mark.setAttribute("d", "M0 4H16");
+      mark.setAttribute("stroke", colorOf(line.color));
+      mark.setAttribute("stroke-width", line.axis === null ? "8" : "3");
+      if (line.dashed) { mark.setAttribute("stroke-dasharray", "4 2"); }
+      svg.append(mark);
+      self.values[line.id] = make("b");
+      button.append(svg, make("span", {}, line.name), self.values[line.id]);
+      button.addEventListener("click", function () {
+        self.hidden[line.id] = !self.hidden[line.id];
+        self.draw();
+      });
+      return button;
+    });
+    if (buttons.length > 2) {
+      // To pick a few of many lines
+      var some = this.got.lines.some(function (line) { return !self.hidden[line.id]; });
+      var all = make("button", { type: "button", "data-line": "", "class": "all" }, self.legend.getAttribute(some ? "data-hide-all" : "data-show-all"));
+      all.addEventListener("click", function () {
+        self.got.lines.forEach(function (line) { self.hidden[line.id] = some; });
+        self.draw();
+      });
+      buttons.push(all);
+    }
+    this.legend.replaceChildren.apply(this.legend, buttons.concat(this.at));
+    if (focused !== null) {
+      buttons.forEach(function (button) { if (button.getAttribute("data-line") === focused) { button.focus(); } });
+    }
+  };
+
+  function textOf(line, value) {
+    if (value === null || value === undefined) { return "–"; }
+    if (line.on_off) {
+      return value === 0 ? "Off" : value === 1 ? "On" : "On for " + Math.round(value * 100) + " %";
+    }
+    return said(value) + (line.symbol ? " " + line.symbol : "");
+  }
+
+  // The values at a moment, or without one the newest
+  Graph.prototype.tell = function (time) {
+    var self = this;
+    this.pointed = time;
+    if (!this.got || !this.values || this.legend.hidden) { return; }
+    this.got.lines.forEach(function (line) {
+      var points = self.valuesOf(line, "points");
+      var point = null;
+      if (time === null) {
+        point = points.filter(function (one) { return one[1] !== null; }).pop();
+      } else {
+        point = near(points, time, line.drawn === "steps" || line.drawn === "strip");
+      }
+      var text = textOf(line, point ? point[1] : null);
+      var band = time !== null && point && point[1] !== null && near(self.valuesOf(line, "band"), time, false);
+      if (band && band[1] !== null && !line.on_off) { text += " (" + said(band[1]) + " to " + said(band[2]) + ")"; }
+      self.values[line.id].textContent = text;
+    });
+    this.at.textContent = time === null ? "" : whenText(time, this.got.to - this.got.from > 5 * 86400000);
+  };
+
+  // The point at a moment: the last one before it for a value that holds, and the nearest for any other
+  function near(points, time, holds) {
+    var low = 0;
+    var high = points.length;
+    while (low < high) {
+      var middle = (low + high) >> 1;
+      if (points[middle][0] <= time) { low = middle + 1; } else { high = middle; }
+    }
+    var before = points[low - 1];
+    var after = points[low];
+    if (holds || !before || !after) { return before || (holds ? null : after) || null; }
+    return time - before[0] <= after[0] - time ? before : after;
+  }
+
+  // Another graph is pointed at: this one shows the same moment
+  Graph.prototype.point = function (time) {
+    if (!this.got) { return; }
+    var seen = this.window || [this.got.from, this.got.to];
+    if (time === null || time < seen[0] || time > seen[1]) {
+      this.chart.dispatchAction({ type: "updateAxisPointer", currTrigger: "leave" });
+      this.tell(null);
+      return;
+    }
+    this.chart.dispatchAction({ type: "showTip", x: this.chart.convertToPixel({ xAxisIndex: 0 }, time), y: 12 });
+    this.tell(time);
+  };
+
+  // A picture of it with its name and its lines' names, which the page shows beside the drawing
+  Graph.prototype.picture = function () {
+    if (!this.option) { return; }
+    var width = Math.max(480, this.plot.clientWidth);
+    var name = this.part.getAttribute("data-name");
+    var place = make("div");
+    place.style.cssText = "position:absolute;left:-99999px;width:" + width + "px";
+    var self = this;
+    var lines = this.got.lines.filter(function (line) { return !self.hidden[line.id]; });
+    var text = css("--text");
+    var names = {
+      top: 30, left: 10, right: 10, itemWidth: 16, itemHeight: 4, icon: "roundRect", textStyle: { color: text, fontSize: 12 },
+      data: lines.map(function (line) { return { name: line.id }; }),
+      formatter: function (id) {
+        var line = lines.find(function (one) { return one.id === id; });
+        return line ? line.name : "";
+      }
+    };
+    var head = 40 + 18 * Math.ceil(lines.reduce(function (sum, line) { return sum + 40 + 7 * line.name.length; }, 0) / (width - 20));
+    place.style.height = this.plot.clientHeight + head + "px";
+    document.body.append(place);
+    var chart = window.echarts.init(place);
+    var option = Object.assign({}, this.option, {
+      backgroundColor: css("--panel"), legend: names,
+      dataZoom: this.option.dataZoom.slice(0, 1),
+      title: { text: name, left: 10, top: 6, textStyle: { color: text, fontSize: 14 } },
+      grid: this.option.grid.map(function (one) { return one.top === undefined ? one : Object.assign({}, one, { top: head + 4 }); })
+    });
+    chart.setOption(option);
+    // The end of what it shows, in the time of this place
+    var seen = (this.window || [0, this.got.to])[1];
+    var link = make("a", { href: chart.getDataURL({ type: "png", pixelRatio: 2 }) });
+    link.download = (name.replace(/[^\p{L}\p{N}._ -]+/gu, " ").trim() || "graph") + " " +
+      new Date(seen - new Date(seen).getTimezoneOffset() * 60000).toISOString().slice(0, 16).replace(":", "") + ".png";
+    link.click();
+    chart.dispose();
+    place.remove();
+  };
+
+  if (window.echarts) {
+    document.querySelectorAll("[data-graph]").forEach(function (part) { graphs.push(new Graph(part)); });
+  }
+  document.addEventListener("pointerup", function () { graphs.forEach(function (one) { one.pressed = false; }); });
+  document.addEventListener("pointercancel", function () { graphs.forEach(function (one) { one.pressed = false; }); });
+  // A device has measured, which app.js hears of
+  document.addEventListener("mycodo:news", function (event) {
+    if (event.detail.kind !== "measurements" && event.detail.kind !== "channel") { return; }
+    graphs.forEach(function (one) { if (one.devices.indexOf(event.detail.device) >= 0) { one.news(); } });
+  });
+  // Time goes on also while nothing is measured, and what happened while the page wasn't looked at wasn't heard
+  window.setInterval(function () { graphs.forEach(function (one) { one.news(); }); }, 60000);
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden) { graphs.forEach(function (one) { one.news(); }); }
+  });
+  var span = document.querySelector("[data-dash-span]");
+  if (span) {
+    span.addEventListener("change", function () {
+      graphs.forEach(function (one) { one.span = span.value; one.now(); });
+    });
+  }
+  // The colors are the theme's
+  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", function () {
+    graphs.forEach(function (one) { if (one.got) { one.draw(); } });
+  });
+})();

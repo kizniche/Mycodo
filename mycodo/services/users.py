@@ -24,7 +24,7 @@ from argon2.exceptions import InvalidHashError, VerificationError
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from mycodo.db import ApiKey, Database, KnownBrowser, Login, Role, User
+from mycodo.db import ApiKey, Dashboard, Database, KnownBrowser, Login, Role, User
 from mycodo.db.base import utcnow
 from mycodo.services.devices import NotAllowed, NotFound, ServiceError
 
@@ -55,6 +55,8 @@ HASHES_WAITING = 4
 THEMES = ("light", "dark")
 DENSITIES = ("compact", "comfortable")
 MENU_PLACES = ("side", "top")
+# What can open after a login beside a dashboard: the page with every device
+OVERVIEW = "overview"
 _NAME = re.compile(r"[a-z0-9][a-z0-9._-]{1,63}")
 _EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 
@@ -103,6 +105,8 @@ class UserInfo:
     theme: str | None
     density: str | None
     menu_place: str | None
+    # What opens after a login: a dashboard's ID, "overview", or None for the first dashboard
+    landing_page: str | None
     created_at: datetime
 
     def may(self, permission: str) -> bool:
@@ -272,8 +276,12 @@ class UserService:
         theme: str | None | _Unset = UNSET,
         density: str | None | _Unset = UNSET,
         menu_place: str | None | _Unset = UNSET,
+        landing_page: str | None | _Unset = UNSET,
     ) -> UserInfo:
-        """Change what's given and leave the rest."""
+        """Change what's given and leave the rest.
+
+        :param landing_page: what opens after a login: a dashboard's ID, "overview", or None for the first dashboard
+        """
         with self._database.write() as session:
             user = self._user(session, user_id)
             if not isinstance(name, _Unset):
@@ -301,6 +309,10 @@ class UserService:
                 if menu_place is not None and menu_place not in MENU_PLACES:
                     raise ServiceError(f"The menu's place is one of {', '.join(MENU_PLACES)}")
                 user.menu_place = menu_place
+            if not isinstance(landing_page, _Unset):
+                if landing_page not in (None, OVERVIEW) and session.get(Dashboard, landing_page) is None:
+                    raise NotFound("There's no such dashboard")
+                user.landing_page = landing_page
             session.flush()
             return _user_info(user)
 
@@ -678,6 +690,7 @@ def _user_info(user: User) -> UserInfo:
         theme=user.theme,
         density=user.density,
         menu_place=user.menu_place,
+        landing_page=user.landing_page,
         created_at=user.created_at,
     )
 

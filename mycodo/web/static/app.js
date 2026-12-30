@@ -490,6 +490,8 @@
       news.addEventListener(kind, function (event) {
         var device;
         try { device = JSON.parse(event.data).device; } catch (error) { return; }
+        // For a page's own script, such as a dashboard's
+        document.dispatchEvent(new CustomEvent("mycodo:news", { detail: { kind: kind, device: device } }));
         document.querySelectorAll("[data-device][data-on~=\"" + kind + "\"]").forEach(function (part) {
           if (part.getAttribute("data-device") === device) { refresh(part); }
         });

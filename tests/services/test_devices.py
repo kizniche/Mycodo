@@ -354,7 +354,7 @@ def test_widgets_and_methods_count_as_uses_and_are_cleared_too(database, devices
     with pytest.raises(InUse, match="used by Climate") as error:
         devices.delete(sensor.id)
     uses = [(use.owner_kind, use.owner_name, use.option) for use in error.value.uses]
-    assert uses == [("widget", "Climate", "series.0")]
+    assert uses == [("widget", "Climate (dashboard Chamber)", "series.0")]
     devices.delete(sensor.id, clear_uses=True)
     with database.read() as session:
         assert session.scalars(select(Widget)).one().options == {"series": []}
@@ -644,7 +644,7 @@ def test_a_widget_without_a_name_is_still_named_in_what_uses_a_device(database, 
         session.add(Dashboard(name="Chamber", widgets=[gauge]))
         session.flush()
         gauge.references.append(Reference(option="measurement", to_measurement_id=measurement_id))
-    with pytest.raises(InUse, match="Chamber climate is used by a gauge widget"):
+    with pytest.raises(InUse, match=r"Chamber climate is used by gauge \(dashboard Chamber\)"):
         devices.delete(sensor.id)
 
 

@@ -4,6 +4,6 @@
 {% block content %}
 <section class="card">
   <p>{{ _("You're logged in as %(name)s, with the role %(role)s.", name=user.name, role=user.role.name) }}</p>
-  <p class="muted">{{ _("This version of Mycodo has no page yet that your role may open.") }}</p>
+  <p class="muted">{{ _("There's no dashboard yet, and that's what your role may see. Someone who may change settings can add one.") if user.may("view_stats") else _("Mycodo has no page that your role may open.") }}</p>
 </section>
 {% endblock %}

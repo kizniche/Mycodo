@@ -117,6 +117,10 @@ LOCATION = f"""\
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header Connection "";
+        # The script that draws the graphs is a third as large then. Not the stream of what's new.
+        gzip on;
+        gzip_min_length 1000;
+        gzip_types text/css text/javascript application/json;
     }}
 """
 

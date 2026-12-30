@@ -1,0 +1,9 @@
+{# What the list of dashboards is put in order with, as the arrangement of devices is (see app.js) #}
+{% macro handle(what) %}<span class="handle" data-sort-handle title="{{ _('Drag to move %(what)s', what=what) }}" aria-hidden="true">⠿</span>{% endmacro %}
+{% macro mover(action, key, up, down, what, csrf) %}
+<form method="post" action="{{ action }}" class="mover" data-arranges>
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <button type="submit" name="after" value="{{ up or '' }}" data-focus="up-{{ key }}" title="{{ _('Move %(what)s up', what=what) }}" aria-label="{{ _('Move %(what)s up', what=what) }}"{% if up is none %} disabled{% endif %}>↑</button>
+  <button type="submit" name="after" value="{{ down or '' }}" data-focus="down-{{ key }}" title="{{ _('Move %(what)s down', what=what) }}" aria-label="{{ _('Move %(what)s down', what=what) }}"{% if down is none %} disabled{% endif %}>↓</button>
+</form>
+{% endmacro %}
