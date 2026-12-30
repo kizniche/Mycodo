@@ -18,7 +18,7 @@
         <link rel="prev" href="../outputs/">
       
       
-        <link rel="next" href="../updating/">
+        <link rel="next" href="../notifications/">
       
       
         
@@ -522,6 +522,8 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
       
         
       
+        
+      
     
     
     
@@ -815,6 +817,34 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   
 </nav>
       
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../notifications/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Notifications
+  
+
+    
+  </span>
+  
+  
+
+      </a>
     </li>
   
 
@@ -1482,6 +1512,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <p>The times are accurate to about a minute, assuming a flat horizon. If there's a hill to the west, the sun will disappear sooner. In the far north and south there are days when the sun doesn't rise or doesn't set, and in much of Europe and Canada the sun never gets as low as 108° in summer. On days when a time doesn't occur, it's skipped, and the page of the Function shows when the next one is.</p>
 <h2 id="when-a-sensor-fails">When a sensor fails<a class="headerlink" href="#when-a-sensor-fails" title="Permanent link">&para;</a></h2>
 <p>The Input shows an error and tries again at every period. Functions that use it continue with the last measurement for as long as it's considered valid, which is two minutes by default. After that they do what you've selected under <strong>Without a measurement</strong>, which is to set their outputs either to their default state or to a percentage of your choice. When the sensor works again, the Functions resume without intervention. <a href="../measurements/#the-age-of-a-measurement">The age of a measurement</a> explains this in more detail.</p>
+<p>You don't have to look at a page to find out: Mycodo can <a href="../notifications/">send you a message</a> when a device stops working, and when it works again.</p>
 <h2 id="when-a-function-fails">When a Function fails<a class="headerlink" href="#when-a-function-fails" title="Permanent link">&para;</a></h2>
 <p>If a run fails, the Function tries again within a minute. A request it made earlier isn't extended in the meantime, so a relay that was supposed to be on for 9 seconds isn't on for longer than that. If it fails twice in a row, all of its requests end, and its outputs go to their default state, or to whatever other Functions request.</p>
 <h2 id="when-you-stop-or-update-mycodo">When you stop or update Mycodo<a class="headerlink" href="#when-you-stop-or-update-mycodo" title="Permanent link">&para;</a></h2>
@@ -1547,13 +1578,13 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
         
         
           
-          <a href="../updating/" class="md-footer__link md-footer__link--next" aria-label="Next: Updating Mycodo, and going back">
+          <a href="../notifications/" class="md-footer__link md-footer__link--next" aria-label="Next: Notifications">
             <div class="md-footer__title">
               <span class="md-footer__direction">
                 Next
               </span>
               <div class="md-ellipsis">
-                Updating Mycodo, and going back
+                Notifications
               </div>
             </div>
             <div class="md-footer__button md-icon">

@@ -520,6 +520,8 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
       
         
       
+        
+      
     
     
     
@@ -659,6 +661,34 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
     
   
     Starting, stopping and failing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../understand/notifications/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Notifications
   
 
     
@@ -1152,6 +1182,39 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
     <span class="md-ellipsis">
       
         POST /clock/right
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#get-notifications" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        GET /notifications
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#patch-notifications" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        PATCH /notifications
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#post-notificationstestway" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        POST /notifications/test/{way}
       
     </span>
   </a>
@@ -1887,6 +1950,39 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </li>
         
           <li class="md-nav__item">
+  <a href="#get-notifications" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        GET /notifications
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#patch-notifications" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        PATCH /notifications
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#post-notificationstestway" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        POST /notifications/test/{way}
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#get-status" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2565,6 +2661,150 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td><code>right</code> (needed)</td>
 <td>boolean</td>
 <td></td>
+</tr>
+</tbody>
+</table>
+<h3 id="get-notifications">GET /notifications<a class="headerlink" href="#get-notifications" title="Permanent link">&para;</a></h3>
+<p>What messages are sent about, how, and how it goes.</p>
+<p>Needs edit_settings, since whoever knows a topic's name can read what's sent to it.</p>
+<p>Gives: NotificationsOut</p>
+<table>
+<thead>
+<tr>
+<th>Name</th>
+<th>Type</th>
+<th>What it is</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>settings</code> (needed)</td>
+<td>object</td>
+<td>What's sent and how, by the names of the page's settings. A password or token is always null</td>
+</tr>
+<tr>
+<td><code>saved_secrets</code> (needed)</td>
+<td>list of string</td>
+<td>Which of the passwords and tokens are saved</td>
+</tr>
+<tr>
+<td><code>left_out</code> (needed)</td>
+<td>list of string</td>
+<td>The ids of the devices that nothing is sent about</td>
+</tr>
+<tr>
+<td><code>sending</code> (needed)</td>
+<td>object or null</td>
+<td>How sending goes, by way: ntfy and email. Null while the daemon isn't running</td>
+</tr>
+</tbody>
+</table>
+<h3 id="patch-notifications">PATCH /notifications<a class="headerlink" href="#patch-notifications" title="Permanent link">&para;</a></h3>
+<p>Change what messages are sent about, and how.</p>
+<p>Needs edit_settings.</p>
+<p>Takes: NotificationsChange</p>
+<table>
+<thead>
+<tr>
+<th>Name</th>
+<th>Type</th>
+<th>What it is</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>settings</code></td>
+<td>object</td>
+<td>Those to change. The others stay. A password or token that's null stays too, and an empty one is deleted</td>
+</tr>
+<tr>
+<td><code>left_out</code></td>
+<td>object</td>
+<td>By a device's id: whether nothing is sent about it</td>
+</tr>
+</tbody>
+</table>
+<p>Gives: NotificationsOut</p>
+<table>
+<thead>
+<tr>
+<th>Name</th>
+<th>Type</th>
+<th>What it is</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>settings</code> (needed)</td>
+<td>object</td>
+<td>What's sent and how, by the names of the page's settings. A password or token is always null</td>
+</tr>
+<tr>
+<td><code>saved_secrets</code> (needed)</td>
+<td>list of string</td>
+<td>Which of the passwords and tokens are saved</td>
+</tr>
+<tr>
+<td><code>left_out</code> (needed)</td>
+<td>list of string</td>
+<td>The ids of the devices that nothing is sent about</td>
+</tr>
+<tr>
+<td><code>sending</code> (needed)</td>
+<td>object or null</td>
+<td>How sending goes, by way: ntfy and email. Null while the daemon isn't running</td>
+</tr>
+</tbody>
+</table>
+<h3 id="post-notificationstestway">POST /notifications/test/{way}<a class="headerlink" href="#post-notificationstestway" title="Permanent link">&para;</a></h3>
+<p>Send a test message now.</p>
+<p>Needs edit_settings. The way is ntfy or email, and has to be set up.</p>
+<p>In the address:</p>
+<table>
+<thead>
+<tr>
+<th>Name</th>
+<th>Type</th>
+<th>What it is</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>way</code> (needed)</td>
+<td>string</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<p>Gives: NotificationsOut</p>
+<table>
+<thead>
+<tr>
+<th>Name</th>
+<th>Type</th>
+<th>What it is</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>settings</code> (needed)</td>
+<td>object</td>
+<td>What's sent and how, by the names of the page's settings. A password or token is always null</td>
+</tr>
+<tr>
+<td><code>saved_secrets</code> (needed)</td>
+<td>list of string</td>
+<td>Which of the passwords and tokens are saved</td>
+</tr>
+<tr>
+<td><code>left_out</code> (needed)</td>
+<td>list of string</td>
+<td>The ids of the devices that nothing is sent about</td>
+</tr>
+<tr>
+<td><code>sending</code> (needed)</td>
+<td>object or null</td>
+<td>How sending goes, by way: ntfy and email. Null while the daemon isn't running</td>
 </tr>
 </tbody>
 </table>

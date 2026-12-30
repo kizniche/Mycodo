@@ -522,6 +522,8 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
       
         
       
+        
+      
     
     
     
@@ -661,6 +663,34 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
     
   
     Starting, stopping and failing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../notifications/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Notifications
   
 
     
@@ -1308,6 +1338,7 @@ sudo<span class="w"> </span>mycodo-admin<span class="w"> </span>service<span cla
 <p class="admonition-title">A module is a program</p>
 <p>The code of a module runs on your computer. Mycodo isolates it as far as it can, but you should still only add modules that you've read, or that come from someone you trust.</p>
 </div>
+<p>A module can send you a message with <code>self.send_message("The filter needs cleaning")</code>, in whichever way you've set up under <a href="../notifications/">Notifications</a>. It doesn't need to do this when something goes wrong: if it raises an error, its device has a problem, and Mycodo tells you about those itself.</p>
 <h2 id="when-a-module-changes">When a module changes<a class="headerlink" href="#when-a-module-changes" title="Permanent link">&para;</a></h2>
 <p>A module can gain measurements, either through an update of Mycodo or because you've edited one of your own. Devices that already exist receive the new measurement the next time Mycodo starts, and there's no need to add them again. The measurements they already had keep their names, their settings, and their history.</p>
 <p>If you're editing your own module, give anything new a channel number that hasn't been used before. The kind and unit of an existing channel can't change, because its history was recorded in them. If a channel has measured °F and your module starts to report °C, the new values would be mistaken for °F. Mycodo writes a warning to the log when it notices this.</p>
