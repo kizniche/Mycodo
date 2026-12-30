@@ -255,6 +255,8 @@ class Context(Protocol):
 
     def run_actions_in_order(self, lists: Sequence[tuple[str, Mapping[str, Any]]]) -> None: ...
 
+    def send_message(self, text: str, title: str = "", by: Sequence[str] = (), to: Sequence[str] = ()) -> str: ...
+
 
 class Module:
     """What every kind of module has."""
@@ -310,6 +312,19 @@ class Module:
         """Activating other devices and running their commands: ``self.devices.command(self.options.pump,
         "calibrate")``."""
         return self._context.devices
+
+    def send_message(self, text: str, title: str = "", by: Sequence[str] = (), to: Sequence[str] = ()) -> str:
+        """Send the user a message, by every way that's set up on Mycodo's Notifications page. ``by`` can name
+        some of them: ``["ntfy"]``, ``["email"]``. Without a title it has the device's name.
+
+        It's queued, so this returns at once with a line for the log, and a server that can't be reached is
+        tried again later. Raises ModuleError when nothing is set up, or when more messages were sent in the
+        last hour than the user has set. That's for all devices together: send one when something changes, not
+        at every run. A device with a problem doesn't need this, since Mycodo tells of that itself.
+
+        ``to`` is for Mycodo's own modules: other addresses than those that are set up.
+        """
+        return self._context.send_message(text, title, by, to)
 
     @property
     def units(self) -> Any:

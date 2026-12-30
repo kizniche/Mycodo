@@ -22,6 +22,7 @@ from mycodo.daemon.daemon import Daemon
 from mycodo.daemon.libraries import DontFit, LibrariesError, NoLibraries, NothingBefore, Unusable
 from mycodo.daemon.outputs import Refused
 from mycodo.daemon.runner import reason
+from mycodo.daemon.sending import NotSent, SomeRefused
 from mycodo.isolation.libraries import LibraryError
 from mycodo.measurements.types import check_id
 from mycodo.module import ModuleError
@@ -324,6 +325,20 @@ def create_app(daemon: Daemon) -> Starlette:
     async def allow(request: Request) -> Response:
         return await _done(daemon.allow(request.path_params["channel_id"]))
 
+    async def notifications(request: Request) -> Response:
+        """How sending messages goes. A POST says that the settings of it were changed."""
+        if request.method == "POST":
+            await daemon.notifier.settings_changed()
+        return JSONResponse(daemon.notifier.state())
+
+    async def test_notification(request: Request) -> Response:
+        """Send a test, and answer once it's sent."""
+        try:
+            await daemon.notifier.test(request.path_params["way"])
+        except (NotSent, SomeRefused) as error:
+            return _error(502, str(error))
+        return JSONResponse({})
+
     async def pins(request: Request) -> Response:
         """The system's pins, each with who has it now."""
         return JSONResponse(await run_in_threadpool(daemon.pin_states))
@@ -371,6 +386,8 @@ def create_app(daemon: Daemon) -> Starlette:
             Route("/clock", clock, methods=["GET", "POST"]),
             Route("/measurements/latest", latest),
             Route("/pins", pins),
+            Route("/notifications", notifications, methods=["GET", "POST"]),
+            Route("/notifications/test/{way}", test_notification, methods=["POST"]),
             Route("/i2c/{bus:int}/ask", bus, methods=["POST"]),
             Route("/modules/check", check, methods=["POST"]),
             Route("/libraries", libraries),

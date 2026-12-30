@@ -43,6 +43,7 @@ from mycodo.services import (
 )
 from mycodo.services import rescale as rescaling
 from mycodo.services.devices import UNSET, commands_of
+from mycodo.services.notifications import WAYS, NotificationService
 from mycodo.text import all_sound, json_bytes
 from mycodo.web.ages import age_of, is_old
 from mycodo.web.daemon import DaemonClient, DaemonDown, DaemonRefused
@@ -387,6 +388,35 @@ class GroupOut(BaseModel):
     position: int = Field(description="Its place among the groups, 0 the first")
 
 
+class SendingOut(BaseModel):
+    last_sent: str | None = Field(description="When a message was last sent this way, since Mycodo was started")
+    error: str = Field(description="Why the last one couldn't be sent. Empty once one was")
+    failed_at: str | None
+    waiting: int = Field(description="How many wait to be sent, or to be tried again")
+
+
+class NotificationsOut(BaseModel):
+    settings: dict[str, Any] = Field(
+        description="What's sent and how, by the names of the page's settings. A password or token is always null"
+    )
+    saved_secrets: list[str] = Field(description="Which of the passwords and tokens are saved")
+    left_out: list[str] = Field(description="The ids of the devices that nothing is sent about")
+    sending: dict[str, SendingOut] | None = Field(
+        description="How sending goes, by way: ntfy and email. Null while the daemon isn't running"
+    )
+
+
+class NotificationsChange(Taken):
+    settings: dict[str, Any] = Field(
+        default_factory=dict,
+        description="Those to change. The others stay. A password or token that's null stays too, and an empty one "
+        "is deleted",
+    )
+    left_out: dict[str, bool] = Field(
+        default_factory=dict, description="By a device's id: whether nothing is sent about it"
+    )
+
+
 class GroupIn(Taken):
     name: str
     after: str | None = Field(default=None, description="The group to put it after. null: first. Left out: last")
@@ -496,6 +526,7 @@ def create_api(
     daemon: DaemonClient,
     store: Callable[[], MeasurementStore | None],
     version: str,
+    notifications: NotificationService,
     arranged: Callable[[], None] = lambda: None,
 ) -> FastAPI:
     """The API, to be mounted at /api/v1.
@@ -683,6 +714,64 @@ def create_api(
     async def clock_right(request: Request) -> ClockOut:
         user = await user_of(request, Permission.EDIT_CONTROLLERS)
         return ClockOut(right=await daemon.clock_is_right(by=f"the user {user.name}, through the API"))
+
+    async def notifications_out(sending: dict[str, dict[str, Any]] | None) -> NotificationsOut:
+        shown = await run_in_threadpool(notifications.shown)
+        return NotificationsOut(
+            settings=shown.values,
+            saved_secrets=list(shown.saved_secrets),
+            left_out=sorted(await run_in_threadpool(notifications.left_out)),
+            sending={way: SendingOut(**how) for way, how in sending.items()} if sending is not None else None,
+        )
+
+    @api.get(
+        "/notifications",
+        summary="What messages are sent about, how, and how it goes",
+        description="Needs edit_settings, since whoever knows a topic's name can read what's sent to it.",
+        tags=["Mycodo"],
+    )
+    async def show_notifications(request: Request) -> NotificationsOut:
+        await user_of(request, Permission.EDIT_SETTINGS)
+        return await notifications_out(await daemon.notifications())
+
+    @api.patch(
+        "/notifications",
+        summary="Change what messages are sent about, and how",
+        description="Needs edit_settings.",
+        tags=["Mycodo"],
+    )
+    async def change_notifications(request: Request, change: NotificationsChange) -> NotificationsOut:
+        await user_of(request, Permission.EDIT_SETTINGS)
+
+        def apply() -> None:
+            for device_id in change.left_out:
+                # Raises for one there isn't, before anything is saved
+                devices.get(device_id)
+            if change.settings:
+                notifications.save(change.settings)
+            for device_id, leave in change.left_out.items():
+                notifications.leave_out(device_id, leave)
+
+        await run_in_threadpool(apply)
+        return await notifications_out(await daemon.notifications(changed=True))
+
+    @api.post(
+        "/notifications/test/{way}",
+        summary="Send a test message now",
+        description="Needs edit_settings. The way is ntfy or email, and has to be set up.",
+        tags=["Mycodo"],
+        responses={
+            404: {"model": Problem, "description": "No such way"},
+            502: {"model": Problem, "description": "It couldn't be sent, with why"},
+            503: {"model": Problem, "description": "The daemon isn't running"},
+        },
+    )
+    async def test_notification(request: Request, way: str) -> NotificationsOut:
+        await user_of(request, Permission.EDIT_SETTINGS)
+        if way not in WAYS:
+            raise ApiError(404, f"A message is sent by {' or '.join(WAYS)}")
+        await daemon.test_notification(way)
+        return await notifications_out(await daemon.notifications())
 
     @api.get("/status", summary="How Mycodo is doing", tags=["Mycodo"])
     async def status(request: Request) -> StatusOut:

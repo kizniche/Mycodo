@@ -398,6 +398,12 @@ class GuestContext:
     def clock_right(self) -> bool:
         return bool(self._guest.ask("clock_right"))
 
+    def send_message(self, text: str, title: str = "", by: Sequence[str] = (), to: Sequence[str] = ()) -> str:
+        if isinstance(by, str) or isinstance(to, str):
+            raise ModuleError('send_message() takes lists: by=["email"]')
+        ways, recipients = [str(one) for one in by], [str(one) for one in to]
+        return str(self._guest.ask("send_message", str(text), str(title), ways, recipients))
+
     def run_actions(self, which: str, values: Mapping[str, Any]) -> bool:
         return bool(self._guest.ask("run_actions", str(which), dict(values)))
 

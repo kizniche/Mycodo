@@ -37,6 +37,7 @@ from mycodo.daemon.functions import CARRY_ON_FOR, ActionOutputs, FunctionOutputs
 from mycodo.daemon.libraries import TYPED, Libraries, NoLibraries
 from mycodo.daemon.linked import LinkedRunner, Others
 from mycodo.daemon.methods import CLOCK_JUMP, Methods, Picked, RunAsKept, Seen
+from mycodo.daemon.notifying import Notifier
 from mycodo.daemon.outputs import (
     ENDS_KEY,
     HOLD_KEY,
@@ -76,6 +77,7 @@ from mycodo.services.devices import (
 )
 from mycodo.services.devices import ServiceError as NotChanged
 from mycodo.services.linked import Link, links, switches_others
+from mycodo.services.notifications import NotificationService
 from mycodo.units import UnitError
 from mycodo.units.database import load_units
 
@@ -99,7 +101,9 @@ ASKS_TEXT = (
 # Seconds between the daemon's notes that it's running: how exactly it's known, after it ended
 # without stopping, when its outputs were last under its control
 RUNNING_FILE_INTERVAL = 30.0
-# Beside that file: the deactivated Outputs that couldn't be set to what they stop as, each with its pins
+# Beside that file: the messages still to be sent, and the problems that were told of
+NOTIFICATIONS_FILE = "notifications.json"
+# Beside it too: the deactivated Outputs that couldn't be set to what they stop as, each with its pins
 UNSET_FILE = "unset-outputs"
 # Seconds one Output gets to be set to what it stops as, after a daemon that ended without stopping
 STOP_OUTPUT_TIMEOUT = 30.0
@@ -242,6 +246,15 @@ class Daemon:
         self.sharing = Sharing(self._running_channel, self._publish_channel, lambda: self.clock.right)
         # Of each channel that's an Input's Pre Output: whose turn it is
         self._pre_output_turns: dict[str, asyncio.Lock] = {}
+        # Tells users what's wrong, and sends what Actions want sent
+        self.notifier = Notifier(
+            NotificationService(database),
+            self._in_database,
+            self.status_of,
+            lambda: self.clock.right,
+            running_file.with_name(NOTIFICATIONS_FILE) if running_file is not None else None,
+        )
+        self.notifier.reloading = lambda device_id: device_id in self._reloading
         self._others = Others(
             self._switch_linked,
             self._state_of_channel,
@@ -462,6 +475,8 @@ class Daemon:
                 "Upgrade it, as the mycodo user: mycodo-daemon --upgrade-database"
             )
         self._loop = asyncio.get_running_loop()
+        # Before the file says that this one runs
+        last_alive = await asyncio.to_thread(self._last_seen_running)
         await asyncio.to_thread(self.files.take_known)
         if self.libraries is not None:
             self.libraries.begin()
@@ -483,6 +498,7 @@ class Daemon:
         # As it is when the first device starts: nothing has gone by it before
         self.methods.seen = Seen(time.time() - time.monotonic(), right=self.clock.right)
         self._tasks.append(asyncio.create_task(self._watch_the_clock(), name="clock"))
+        await self.notifier.start(last_alive)
         for device in listed:
             self._know(device)
             if device.parent_id is not None:
@@ -498,6 +514,7 @@ class Daemon:
         self._linked_yet = {}
         for parent_id in list(self._lists):
             await self._take_up_actions(parent_id)
+        self.notifier.devices_started()
         self._tasks.append(asyncio.create_task(self._read_users_files(listed), name="users-files"))
         # Once everything is started: it would take a device that isn't yet for one it wasn't told about
         self._tasks.append(asyncio.create_task(self._check_every_interval(), name="check-for-changes"))
@@ -511,6 +528,8 @@ class Daemon:
         cost the values that are waiting to be written.
         """
         self.end_streams()
+        # Before a device stops: that's no news. What's still to be sent is kept once the Outputs are stopped.
+        self.notifier.close()
         # No change is taken up from here on. One that is under way is finished first: an Output that's
         # between being stopped and started again is one of those that are stopped below.
         self._stopped = True
@@ -583,7 +602,7 @@ class Daemon:
                 else:
                     # Every output was set to what it stops as: what they're at is known
                     self._running_file.unlink(missing_ok=True)
-        for step in (self.writer.stop, self.store.close):
+        for step in (self.notifier.stop, self.writer.stop, self.store.close):
             try:
                 await step()
             except Exception:
@@ -1886,6 +1905,7 @@ class Daemon:
                 shown_in=self._shown_in.get,
             )
             context.methods.use(picked, last)
+            context.on_message = functools.partial(self._send_message, device, module)
         except Exception as error:
             self._cant_run(device, reason(error))
             return
@@ -1994,6 +2014,16 @@ class Daemon:
             self._shown_in[measurement.id] = measurement.display_unit or measurement.storage_unit
         if device.kind == DeviceKind.OUTPUT:
             self.sharing.know(device)
+        self.notifier.know(device.id, device.name, device.kind)
+
+    def _send_message(
+        self, device: DeviceInfo, module: LoadedModule, text: str, title: str, by: Sequence[str], to: Sequence[str]
+    ) -> str:
+        """Queue a message that a device's module wants sent to the user. On the loop."""
+        if to and module.isolated:
+            # A user's code: its message goes to those the user has set up
+            raise ModuleError("Only Mycodo's own modules choose who a message goes to")
+        return self.notifier.send((device.id, device.name), text, title, by, to)
 
     def _hold(self, device: DeviceInfo) -> None:
         """A running device: its measurements stored when they change hold their last value."""
@@ -2098,6 +2128,7 @@ class Daemon:
         if status.state == STOPPED and device_id in self._runners:
             return
         self._publish({"type": "status", "device": device_id} | status.as_dict())
+        self.notifier.seen(device_id, status)
         if status.state == RUNNING:
             self.sharing.running(device_id)
         elif status.state == ERROR and isinstance(self._runners.get(device_id), OutputRunner):
@@ -2158,6 +2189,13 @@ class Daemon:
                     logger.warning("The clock is behind the last record: what the outputs were isn't marked")
                     continue
                 self.writer.add(Point(measurement_id, at, UNKNOWN), own_time=True)
+
+    def _last_seen_running(self) -> float | None:
+        """When the daemon before this one was, by the system's clock, if it ended without stopping."""
+        try:
+            return self._running_file.stat().st_mtime if self._running_file is not None else None
+        except OSError:
+            return None
 
     async def _say_its_running(self) -> None:
         """Keep the file that says the daemon runs, with the time it was last seen to."""

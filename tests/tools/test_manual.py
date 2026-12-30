@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 
 from mycodo.registry import Registry, pre_output
-from mycodo.services import rescale
+from mycodo.services import notifications, rescale
 from mycodo.web.app import MENU
 from tools import manual_reference
 
@@ -39,7 +39,7 @@ def names() -> set[str]:
     for module in Registry.with_builtin().all():
         found |= set(_declared(dict(module.declaration)))
     # What Mycodo adds itself to a module's settings, and to its measurements
-    found |= {*_declared(pre_output.OPTIONS), *_declared(rescale.OPTIONS)}
+    found |= {*_declared(pre_output.OPTIONS), *_declared(rescale.OPTIONS), *_declared(notifications.OPTIONS)}
     in_words = re.compile(r"""_\(\s*(["'])(.+?)(?<!\\)\1\s*[,)]""", re.DOTALL)
     web = ROOT / "mycodo" / "web"
     for file in [*web.rglob("*.html"), *web.rglob("*.py")]:

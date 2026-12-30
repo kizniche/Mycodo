@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from mycodo.builtin.actions import activate, command, log, output, ramp, wait
+from mycodo.builtin.actions import activate, command, log, message, output, ramp, wait
 from mycodo.builtin.functions import run_actions
 from mycodo.daemon.actions import TAKES_MORE, limit_of
 from mycodo.module import About, Answer, ModuleError
@@ -26,6 +26,7 @@ def test_they_load_with_the_other_modules_that_come_with_mycodo():
         "activate",
         "command",
         "log",
+        "message",
         "output",
         "ramp",
         "wait",
@@ -292,3 +293,82 @@ def test_the_function_that_runs_its_actions_does_so_when_its_asked():
     assert function.run_now() == "Its Actions were started" and context.lists_run == [""]
     context.actions_start = False
     assert function.run_now() == "Its Actions still run: they weren't started again"
+
+
+VALUES = {"name": "Tank", "value": 12.5, "unit": "°C", "message": "Tank is at 12.5 °C"}
+
+
+def test_a_message_is_filled_in_and_sent():
+    context = FakeContext()
+    said = create(message.SendMessage, {}, context).run(VALUES)
+    assert said == "To be sent"
+    options = {
+        "title": "{name}\nis cold",
+        "text": "{value} {unit}",
+        "send_by": "email",
+        "email_to": "a@example.org, b@example.org\nc@example.org",
+    }
+    create(message.SendMessage, options, FakeContext(state={})).run(VALUES)
+    context.state.clear()
+    create(message.SendMessage, options, context).run(VALUES)
+    assert context.messages == [
+        {"text": "Tank is at 12.5 °C", "title": "Tank", "by": [], "to": []},
+        {
+            "text": "12.5 °C",
+            "title": "Tank is cold",
+            "by": ["email"],
+            "to": ["a@example.org", "b@example.org", "c@example.org"],
+        },
+    ]
+    # Recipients that are left from when it was sent by email
+    context.state.clear()
+    create(message.SendMessage, options | {"send_by": "ntfy"}, context).run(VALUES)
+    assert context.messages[-1]["to"] == [] and context.messages[-1]["by"] == ["ntfy"]
+
+
+def test_messages_in_quick_succession_are_left_out_and_counted(monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(message.time, "time", lambda: now[0])
+    context = FakeContext()
+    action = create(message.SendMessage, {"text": "Cold", "pause": 300}, context)
+    assert action.run(VALUES) == "To be sent"
+    for _ in range(2):
+        now[0] += 100
+        assert action.run(VALUES) == "Not sent: the last message was less than 300 seconds ago"
+    now[0] += 101
+    assert action.run(VALUES) == "To be sent"
+    now[0] += 301
+    action.run(VALUES)
+    # Started again, it still knows
+    now[0] += 1
+    assert create(message.SendMessage, {"text": "Cold"}, context).run(VALUES).startswith("Not sent")
+    now[0] += 300
+    action.run(VALUES)
+    assert [one["text"] for one in context.messages] == [
+        "Cold",
+        "Cold\n\n2 messages before this one were left out.",
+        "Cold",
+        "Cold\n\n1 message before this one was left out.",
+    ]
+    # The clock was set back
+    now[0] = 5.0
+    assert action.run(VALUES) == "To be sent"
+    assert create(message.SendMessage, {"pause": 0}, context).run(VALUES) == "To be sent"
+
+
+def test_a_message_that_cant_be_sent_doesnt_count_as_one():
+    context = FakeContext()
+    context.cant_send = "Not sent: neither ntfy nor email is set up on the Notifications page"
+    action = create(message.SendMessage, {}, context)
+    with pytest.raises(ModuleError, match="neither ntfy nor email"):
+        action.run(VALUES)
+    context.cant_send = ""
+    assert action.run(VALUES) == "To be sent"
+
+
+def test_a_message_goes_to_addresses_only():
+    module = Registry.with_builtin().find("action", "message")
+    # As it comes it can be activated
+    assert missing_required(module.options, module.validate({}).model_dump()) == []
+    with pytest.raises(ModuleError, match="Recipients of the email: Ann <ann@example.org> isn't an email address"):
+        module.cls.validate(module.validate({"email_to": "Ann <ann@example.org>"}))

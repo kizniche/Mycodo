@@ -128,7 +128,7 @@ async def test_its_not_measured_once_someone_switched_it_off(daemon, devices, va
 async def test_its_not_measured_when_it_isnt_known_whether_its_on(daemon, devices, valves, probe, monkeypatch, lost):
     monkeypatch.setattr(valves, "reads", False)
     tank = add(devices)
-    device = sensor(devices, tank.channels[0], seconds=0.5, during=True)
+    device = sensor(devices, tank.channels[0], seconds=3 if not lost else 0.5, during=True)
     await begin(daemon, tank)
     asked = asyncio.create_task(daemon.measure(device.id))
     await eventually(lambda: state_of(daemon, tank).state == "on")

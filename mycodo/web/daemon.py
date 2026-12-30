@@ -111,6 +111,23 @@ class DaemonClient:
             return None
         return found
 
+    async def notifications(self, changed: bool = False) -> dict[str, dict[str, Any]] | None:
+        """How sending messages goes, by way. None when the daemon isn't running.
+
+        :param changed: tells it that the settings of it were changed
+        """
+        try:
+            found: dict[str, dict[str, Any]] = (
+                await self._send("POST", "/notifications") if changed else await self._get("/notifications")
+            )
+        except (DaemonDown, DaemonRefused):
+            return None
+        return found
+
+    async def test_notification(self, way: str) -> None:
+        """Send a test message. Raises DaemonDown, or DaemonRefused with what went wrong."""
+        await self._send("POST", f"/notifications/test/{way}", timeout=90.0)
+
     async def device(self, device_id: str) -> dict[str, Any] | None:
         """How one device is doing, or None when it isn't active or the daemon isn't running."""
         try:

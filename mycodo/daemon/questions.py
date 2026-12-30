@@ -94,6 +94,7 @@ class Questions:
             "run_actions_in_order": lambda lists: context.run_actions_in_order(
                 [(str(which), _named(values)) for which, values in lists]
             ),
+            "send_message": lambda text, title, by, to: context.send_message(text, title, by, to),
             "clock_right": lambda: context.clock_right,
             "on_time": lambda: context.on_time,
             "stand_down": context.stand_down,

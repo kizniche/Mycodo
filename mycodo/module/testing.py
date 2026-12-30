@@ -390,6 +390,9 @@ class FakeContext:
         # Which list each of them was for: "" where a Function has one
         self.lists_run: list[str] = []
         self.problems: list[str] = []
+        # The messages it had sent, each with its text, title, by and to. ``cant_send`` is why none can be.
+        self.messages: list[dict[str, Any]] = []
+        self.cant_send = ""
 
     def latest(self, measurement: Any, max_age: timedelta | float | None = None) -> float | None:
         return self.latest_values.get(_id(measurement))
@@ -478,6 +481,12 @@ class FakeContext:
     def sleep(self, seconds: float) -> None:
         """Doesn't wait: a test runs at once."""
         self.slept.append(seconds)
+
+    def send_message(self, text: str, title: str = "", by: Sequence[str] = (), to: Sequence[str] = ()) -> str:
+        if self.cant_send:
+            raise ModuleError(self.cant_send)
+        self.messages.append({"text": text, "title": title, "by": list(by), "to": list(to)})
+        return "To be sent"
 
     def run_actions(self, which: str, values: Mapping[str, Any]) -> bool:
         self.actions_run.append(dict(values))

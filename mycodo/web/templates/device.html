@@ -83,6 +83,11 @@
         </label>
         <span class="help">{{ _("How much it writes in its log, which is further down on this page.") }}</span>
       </div>
+      <div class="field">
+        <input type="hidden" name="shown.left_out" value="1">
+        <label class="check"><input type="checkbox" name="left_out" value="1"{% if left_out %} checked{% endif %}> {{ _("Leave this one out of notifications") }}</label>
+        <span class="help">{{ _("No message is sent when it has a problem. Whether any are sent is set under Notifications.") }}</span>
+      </div>
       {% if periodic %}
       <div class="field{% if errors.get('start_offset') %} invalid{% endif %}">
         <label>{{ _("Wait before the first run") if kind.key == "function" else _("Wait before the first measurement") }}

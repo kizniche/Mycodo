@@ -26,6 +26,8 @@ Files with a name that begins with `_` are ignored, which is how to name one tha
 !!! warning "A module is a program"
     The code of a module runs on your computer. Mycodo isolates it as far as it can, but you should still only add modules that you've read, or that come from someone you trust.
 
+A module can send you a message with `self.send_message("The filter needs cleaning")`, in whichever way you've set up under [Notifications](notifications.md). It doesn't need to do this when something goes wrong: if it raises an error, its device has a problem, and Mycodo tells you about those itself.
+
 ## When a module changes
 
 A module can gain measurements, either through an update of Mycodo or because you've edited one of your own. Devices that already exist receive the new measurement the next time Mycodo starts, and there's no need to add them again. The measurements they already had keep their names, their settings, and their history.

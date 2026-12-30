@@ -73,6 +73,8 @@ class Daemon:
         self.up = True
         self.states, self.values, self.lines = {}, {}, {}
         self.reloaded, self.news = [], []
+        # How sending messages goes, which tests were sent, and why one can't be
+        self.sending, self.tested, self.cant_send = {}, [], ""
         self.measured = {"0": 21.0, "1": 40.0}
 
     async def status(self):
@@ -90,6 +92,18 @@ class Daemon:
 
     async def reload(self, device_id):
         self.reloaded.append(device_id)
+
+    async def notifications(self, changed=False):
+        if changed:
+            self.reloaded.append("notifications")
+        return dict(self.sending) if self.up else None
+
+    async def test_notification(self, way):
+        self.tested.append(way)
+        if not self.up:
+            raise DaemonDown()
+        if self.cant_send:
+            raise DaemonRefused(self.cant_send)
 
     async def units_changed(self, device_id):
         self.reloaded.append(("units of", device_id))

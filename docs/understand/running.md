@@ -49,6 +49,8 @@ The times are accurate to about a minute, assuming a flat horizon. If there's a 
 
 The Input shows an error and tries again at every period. Functions that use it continue with the last measurement for as long as it's considered valid, which is two minutes by default. After that they do what you've selected under **Without a measurement**, which is to set their outputs either to their default state or to a percentage of your choice. When the sensor works again, the Functions resume without intervention. [The age of a measurement](measurements.md#the-age-of-a-measurement) explains this in more detail.
 
+You don't have to look at a page to find out: Mycodo can [send you a message](notifications.md) when a device stops working, and when it works again.
+
 ## When a Function fails
 
 If a run fails, the Function tries again within a minute. A request it made earlier isn't extended in the meantime, so a relay that was supposed to be on for 9 seconds isn't on for longer than that. If it fails twice in a row, all of its requests end, and its outputs go to their default state, or to whatever other Functions request.

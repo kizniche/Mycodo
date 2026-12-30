@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Notifications") }} · Mycodo{% endblock %}
+{% block heading %}{{ _("Notifications") }}{% endblock %}
+{% block content %}
+{% if note %}<p class="note" role="status">{{ note }}</p>{% endif %}
+{% if problem %}<p class="error" role="alert">{{ problem }}</p>{% endif %}
+<p class="muted">{{ _("Mycodo can send a message to your phone or your mailbox when a device has a problem. Your own Functions can send messages too, with the Action \"Send a message\".") }}</p>
+{% if on and not ways %}<p class="notice">{{ _("Nothing is sent yet: switch on ntfy or email below.") }}</p>{% endif %}
+
+{% if ways %}
+<section class="card" id="sent">
+  <h2>{{ _("How it goes") }}</h2>
+  {% if state is none %}
+  <p>{{ _("The daemon isn't running, so nothing is sent.") }}</p>
+  {% else %}
+  <dl class="facts">
+    {% for way, name in ways %}{% set how = state.get(way, {}) %}
+    <dt>{{ name }}</dt>
+    <dd>
+      {% if how.last_sent %}{{ _("Last sent:") }} <time data-with-day datetime="{{ how.last_sent }}">{{ how.last_sent }}</time>{% elif not how.error %}{{ _("Nothing sent since Mycodo was started") }}{% endif %}
+      {% if how.error %}<span class="error">{{ how.error }}</span> <span class="muted">(<time data-with-day datetime="{{ how.failed_at }}">{{ how.failed_at }}</time>)</span>{% endif %}
+      {% if how.waiting %}<span class="muted">{{ ngettext("%(num)d message waits and is tried again.", "%(num)d messages wait and are tried again.", how.waiting) }}</span>{% endif %}
+    </dd>
+    {% endfor %}
+  </dl>
+  {% endif %}
+</section>
+{% endif %}
+
+<form class="card form" method="post" action="/notifications" id="settings">
+  <h2>{{ _("Settings") }}</h2>
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div id="options">{% include "partials/option_fields.html" %}</div>
+  <div class="bar">
+    <button type="submit" class="primary">{{ _("Save") }}</button>
+    <button type="submit" name="test" value="1" class="primary">{{ _("Save and send a test") }}</button>
+  </div>
+</form>
+
+<section class="card" id="left-out">
+  <h2>{{ _("Left out") }}</h2>
+  {% if left_out %}
+  <p class="muted small">{{ _("Nothing is sent about these. That's changed on each one's page, under More.") }}</p>
+  <ul>{% for device in left_out %}<li><a href="/{{ pages.get(device.kind, "devices") }}/{{ device.id }}">{{ device.name }}</a></li>{% endfor %}</ul>
+  {% else %}
+  <p class="muted small">{{ _("No device is left out. On a device's page, under More, you can have nothing sent about that one.") }}</p>
+  {% endif %}
+</section>
+{% endblock %}
