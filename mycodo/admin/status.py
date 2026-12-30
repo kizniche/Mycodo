@@ -16,8 +16,10 @@ from mycodo.admin.system import (
     CURRENT,
     DAEMON_UNIT,
     ETC,
+    INFO,
     MODULES_SOCKET_UNIT,
     MODULES_UNIT,
+    NOTE,
     RELEASES,
     WEB_SOCKET_UNIT,
     WEB_UNIT,
@@ -46,16 +48,17 @@ class _SocketConnection(http.client.HTTPConnection):
 
 def daemon_status(path: Path, timeout: float = 5.0) -> dict[str, Any] | None:
     """What the daemon says about itself on its socket, or None when it doesn't answer."""
-    return _ask(path, "/status", timeout)
+    return ask_daemon(path, "/status", timeout)
 
 
 def web_ready(path: Path, timeout: float = 5.0) -> bool:
     """Whether the web server answers on its socket."""
-    answer = _ask(path, "/ready", timeout)
+    answer = ask_daemon(path, "/ready", timeout)
     return answer is not None and bool(answer.get("mycodo"))
 
 
-def _ask(path: Path, what: str, timeout: float) -> dict[str, Any] | None:
+def ask_daemon(path: Path, what: str, timeout: float = 5.0) -> dict[str, Any] | None:
+    """What a service answers on its socket, or None when it doesn't."""
     connection = _SocketConnection(path, timeout)
     try:
         connection.request("GET", what)
@@ -80,6 +83,12 @@ def status(system: System, say: Say = say_aloud) -> int:
     others = sorted(folder.name for folder in system.path(RELEASES).iterdir() if folder.name != running)
     say(f"Release: {running}" + (f" (also kept: {', '.join(others)})" if others else ""))
 
+    about = json.loads((link / INFO).read_text(encoding="utf-8")) if (link / INFO).is_file() else {}
+    if about.get("commit"):
+        say(f"Commit: {about['commit']} of {about.get('committed')}")
+    if system.path(NOTE).exists():
+        say("An install is being done now, or was cut off. If none is, put it right: sudo mycodo-admin recover")
+        problems += 1
     active = system.run(["systemctl", "is-active", DAEMON_UNIT], check=False).out.strip() or "unknown"
     enabled = system.run(["systemctl", "is-enabled", DAEMON_UNIT], check=False).out.strip() or "unknown"
     say(f"Daemon service: {active}, {enabled} at boot")

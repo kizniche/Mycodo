@@ -12,8 +12,12 @@ import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from mycodo import __version__
+
+if TYPE_CHECKING:
+    from mycodo.admin.system import System
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -108,6 +112,32 @@ def build_parser() -> argparse.ArgumentParser:
         help="keep that site, and don't ask",
     )
 
+    install.add_argument("--steps", action="store_true", help=argparse.SUPPRESS)
+
+    update = commands.add_parser(
+        "update",
+        help="update Mycodo to the newest version, or go back to the one before",
+        description="Asks GitHub for the newest version of Mycodo that passed its tests, says what's new in it, and "
+        "installs it after asking. When it doesn't start, the version before runs again. The System page of the "
+        "web interface does the same.",
+    )
+    update.add_argument(
+        "--back",
+        action="store_true",
+        help="have the version from before the last update run again. If the settings were changed for the newer "
+        "one, they're again as they were before that update",
+    )
+    update.add_argument("--yes", action="store_true", help="don't ask: for a script")
+    update.add_argument("--serve", action="store_true", help=argparse.SUPPRESS)
+
+    recover = commands.add_parser(
+        "recover",
+        help="undo an install or an update that was cut off",
+        description="Has the release from before run again, with the settings it had. The system does this by itself "
+        "when it starts, and so does the next install.",
+    )
+    recover.add_argument("--at-boot", action="store_true", help=argparse.SUPPRESS)
+
     uninstall = commands.add_parser("uninstall", help="remove Mycodo from this system")
     uninstall.add_argument("--purge", action="store_true", help="also remove the settings, the data and the logs")
 
@@ -187,7 +217,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             return 2
         return check_modules(args.files)
-    if args.command in ("install", "uninstall", "status", "service", "user", "hardware"):
+    if args.command in ("install", "update", "recover", "uninstall", "status", "service", "user", "hardware"):
         return _system_command(args)
     parser.print_help()
     return 2
@@ -200,8 +230,8 @@ def _system_command(args: argparse.Namespace) -> int:
         return 1
     import signal
 
-    from mycodo.admin import install, status
-    from mycodo.admin.system import AdminError, System
+    from mycodo.admin import install, status, switch, update
+    from mycodo.admin.system import AdminError, System, say
 
     def interrupted(number: int, frame: object) -> None:
         raise KeyboardInterrupt
@@ -229,8 +259,15 @@ def _system_command(args: argparse.Namespace) -> int:
                     https_port=args.https_port,
                     nginx_site=args.nginx_site,
                     nginx_default_off=args.nginx_default_off,
+                    step=(lambda name: say(f"{update.STEP_MARK}{name}")) if args.steps else switch.no_step,
                 ),
             )
+        elif args.command == "update":
+            if args.serve:
+                return update.serve(system)
+            return (update.back if args.back else update.update)(system, yes=args.yes)
+        elif args.command == "recover":
+            _recover(system, args.at_boot)
         elif args.command == "uninstall":
             install.uninstall(system, purge=args.purge)
         elif args.command == "status":
@@ -261,6 +298,19 @@ def _system_command(args: argparse.Namespace) -> int:
         _complain("mycodo-admin: interrupted")
         return 130
     return 0
+
+
+def _recover(system: System, at_boot: bool) -> None:
+    from mycodo.admin import install, switch, update
+    from mycodo.admin.system import AdminError, say
+
+    if not system.is_root():
+        raise AdminError("This needs root: run it with sudo")
+    with install.one_at_a_time(system):
+        if switch.recover(system, say, at_boot=at_boot):
+            update.cut_off(system, True, update.CUT_OFF if at_boot else "It was ended in the middle of it")
+        else:
+            say("No install or update was cut off")
 
 
 def _complain(line: str) -> None:

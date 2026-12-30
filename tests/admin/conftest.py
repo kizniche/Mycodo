@@ -1,6 +1,8 @@
 """A stand-in system and a stand-in InfluxDB for the admin tool's tests."""
 
+import itertools
 import json
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -8,9 +10,19 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
+from mycodo.admin import install, status, switch
 from mycodo.admin.system import Result, System
 
-DAEMON, WEB = "mycodo-daemon.service", "mycodo-web.service"
+DAEMON_UNIT, WEB = "mycodo-daemon.service", "mycodo-web.service"
+linux = pytest.mark.skipif(sys.platform == "win32", reason="An installation is made of links and Unix sockets")
+
+COMMIT = "616174814" + "0" * 31
+DAEMON = {
+    "version": "9.0.0.dev0",
+    "started_at": "2026-12-19T16:00:00+00:00",
+    "devices": {"running": 2},
+    "measurements": {"waiting": 0, "store_reachable": True},
+}
 OPERATOR_PERMISSIONS = "[read:authorizations write:authorizations read:buckets write:buckets read:orgs write:orgs]"
 
 
@@ -31,6 +43,7 @@ class FakeSystem(System):
         for folder in ("sites-available", "sites-enabled"):
             (root / "etc/nginx" / folder).mkdir(parents=True)
         self.host = "growbox"
+        self.boot_id = "this-boot"
         self.taken_ports: set[int] = set()
         # Who holds a taken port, when it's known
         self.port_holders: dict[int, str] = {}
@@ -50,16 +63,16 @@ class FakeSystem(System):
     @property
     def active(self) -> bool:
         """Whether the daemon runs."""
-        return DAEMON in self.running
+        return DAEMON_UNIT in self.running
 
     @active.setter
     def active(self, runs: bool) -> None:
-        (self.running.add if runs else self.running.discard)(DAEMON)
+        (self.running.add if runs else self.running.discard)(DAEMON_UNIT)
 
     @property
     def runs(self) -> bool:
         """Whether Mycodo runs: its daemon and its web server."""
-        return {DAEMON, WEB} <= self.running
+        return {DAEMON_UNIT, WEB} <= self.running
 
     def is_root(self) -> bool:
         return self.root_user
@@ -106,7 +119,7 @@ class FakeSystem(System):
             # The web server needs its socket, so systemd starts that with it, and the daemon wants the
             # one of the users' modules
             self.running |= units | ({"mycodo-web.socket"} if WEB in units else set())
-            if DAEMON in units and (self.path("/etc/systemd/system") / "mycodo-modules.socket").exists():
+            if DAEMON_UNIT in units and (self.path("/etc/systemd/system") / "mycodo-modules.socket").exists():
                 self.running.add("mycodo-modules.socket")
         if words[:2] == ["systemctl", "stop"] or words[:3] == ["systemctl", "disable", "--now"]:
             self.running -= units
@@ -154,10 +167,63 @@ class FakeSystem(System):
     def free_space(self, path):
         return 5 * 2**30
 
+    def sync(self):
+        # The order matters, not the disk of the computer the tests run on
+        self.commands.append(["sync"])
+
+    def boot(self):
+        return self.boot_id
+
 
 @pytest.fixture
 def system(tmp_path):
     return FakeSystem(tmp_path / "system")
+
+
+@pytest.fixture
+def source(tmp_path):
+    """A folder that looks like a checkout of Mycodo."""
+    folder = tmp_path / "checkout"
+    (folder / "mycodo").mkdir(parents=True)
+    for name in ("pyproject.toml", "uv.lock", "mycodo/__init__.py"):
+        (folder / name).write_text("", encoding="utf-8")
+    return folder
+
+
+@pytest.fixture
+def ready(system, source, tmp_path, monkeypatch):
+    """A system an install works on: uv builds a release, Python is new enough, and Mycodo answers once it runs."""
+    uv = tmp_path / "uv"
+    uv.write_text("", encoding="utf-8")
+
+    def build(words, env):
+        # An update builds with the uv that's in the release
+        if words[1:2] == ["sync"] and (words[0] == str(uv) or words[0].startswith(str(system.path("/opt/mycodo")))):
+            venv = Path(env["UV_PROJECT_ENVIRONMENT"])
+            (venv / "bin").mkdir(parents=True)
+            (venv / "bin/mycodo-daemon").write_text("", encoding="utf-8")
+            (venv / "bin/mycodo-web").write_text("", encoding="utf-8")
+            (venv / "bin/mycodo-modules").write_text("", encoding="utf-8")
+            # uv leaves a lock file anyone can write
+            (venv / ".lock").write_text("", encoding="utf-8")
+            (venv / ".lock").chmod(0o666)
+
+    system.effects.append(build)
+    system.answers["/usr/bin/python3 -c"] = Result(0, "True\n", "")
+    system.answers["git -C"] = Result(0, f"{COMMIT} 2026-12-29T20:14:12Z\n", "")
+    monkeypatch.setattr(switch, "daemon_status", lambda socket: DAEMON if system.active else None)
+    monkeypatch.setattr(status, "daemon_status", lambda socket: DAEMON if system.active else None)
+    monkeypatch.setattr(switch, "web_ready", lambda socket: "mycodo-web.service" in system.running)
+    monkeypatch.setattr(status, "web_ready", lambda socket: "mycodo-web.service" in system.running)
+    monkeypatch.delenv("SUDO_USER", raising=False)
+    # Several releases are made in the same second here: each has a name of its own, as with minutes between them
+    numbers = itertools.count(1)
+
+    def name(system, commit):
+        return f"dev-20261229-{next(numbers):06}" + ("" if commit is None else f"-{commit[:9]}")
+
+    monkeypatch.setattr(install, "_release_name", name)
+    return install.Options(source=source, uv=str(uv))
 
 
 class FakeInfluxDB:
@@ -177,7 +243,7 @@ class FakeInfluxDB:
         handler = self._handler()
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
         self.url = f"http://127.0.0.1:{self._server.server_address[1]}"
-        threading.Thread(target=self._server.serve_forever, daemon=True).start()
+        threading.Thread(target=self._server.serve_forever, args=(0.02,), daemon=True).start()
 
     def close(self) -> None:
         self._server.shutdown()

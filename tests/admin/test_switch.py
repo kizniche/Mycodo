@@ -1,0 +1,362 @@
+"""Going from one release to another: cut off at any moment, the one before runs again with its settings."""
+
+import contextlib
+import json
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+from mycodo.admin import install, switch
+from mycodo.admin.system import NOTE, UNDOER, AdminError, Result
+from tests.admin.conftest import DAEMON, linux
+from tests.admin.test_install import quiet, releases
+
+UNITS = "/etc/systemd/system"
+
+
+class PowerCut(BaseException):
+    """The computer is off: nothing that's in the middle of something gets to do anything more."""
+
+
+class Power:
+    """Cuts the power before the n-th thing that's done to the disk or to the system."""
+
+    def __init__(self, monkeypatch, system) -> None:
+        self.left = None
+        self.used = 0
+        for name in ("rename", "replace", "unlink", "symlink", "fsync", "mkdir", "rmdir"):
+            real = getattr(os, name)
+            monkeypatch.setattr(os, name, self._watched(real))
+        system.effects.insert(0, lambda words, env: self.use())
+        sync = system.sync
+        monkeypatch.setattr(system, "sync", self._watched(sync))
+
+    def _watched(self, real):
+        def watched(*arguments, **more):
+            self.use()
+            return real(*arguments, **more)
+
+        return watched
+
+    def use(self) -> None:
+        self.used += 1
+        if self.left is not None:
+            if self.left == 0:
+                raise PowerCut
+            self.left -= 1
+
+    @contextlib.contextmanager
+    def for_only(self, steps):
+        self.left, self.used = steps, 0
+        try:
+            yield
+        finally:
+            self.left = None
+
+
+@pytest.fixture
+def settings_file(system):
+    file = system.path("/var/lib/mycodo/mycodo.db")
+    file.parent.mkdir(parents=True)
+    return file
+
+
+@pytest.fixture
+def programs(system):
+    """What the releases' own programs do with the settings database: it's text here, and the version is in it."""
+    power = []
+
+    def run(words, env):
+        def write(file, text):
+            for one in power:
+                one.use()
+            assert not file.exists() or file.name == "mycodo.db"
+            file.write_text(text, encoding="utf-8")
+
+        if "--upgrade-database" in words:
+            database = system.path("/var/lib/mycodo/mycodo.db")
+            text = database.read_text(encoding="utf-8")
+            write(Path(words[words.index("--copy-to") + 1]), text)
+            write(database, text.replace("v1", "v2"))
+        elif "--copy-database" in words:
+            text = Path(words[words.index("--copy-database") + 1]).read_text(encoding="utf-8")
+            write(Path(words[words.index("--copy-to") + 1]), text)
+
+    system.effects.append(run)
+    return power
+
+
+def units(system):
+    return {file.name: file.read_text(encoding="utf-8") for file in system.path(UNITS).iterdir()}
+
+
+def state(system, database):
+    """Everything that belongs together: the release, its unit files and its settings."""
+    release = switch.current(system)
+    wal = database.with_name("mycodo.db-wal")
+    return (
+        release and release.name,
+        units(system),
+        database.read_text(encoding="utf-8") if database.exists() else None,
+        wal.read_text(encoding="utf-8") if wal.exists() else None,
+    )
+
+
+def boots(system, database, power=None, cut=None):
+    """The system starts: what was cut off is undone first, by a service that only runs when there's a note."""
+    system.running = {"nginx"}
+    if not system.path(NOTE).exists():
+        return
+    # The release whose program does it is there, and whole
+    undoer = system.path(UNDOER)
+    assert (undoer / "venv/bin/mycodo-daemon").exists() and (undoer / "uv").exists()
+    before = len(system.commands)
+    with power.for_only(cut) if power else contextlib.nullcontext():
+        switch.recover(system, quiet, at_boot=True)
+    # systemd starts Mycodo after this: starting or stopping it here would wait for itself
+    done = [" ".join(words[:2]) for words in system.commands[before:]]
+    assert "systemctl start" not in done and "systemctl stop" not in done
+
+
+def older(system):
+    """Have the release that's installed look older: other unit files, and none for undoing an update."""
+    folder = system.path(UNITS)
+    (folder / "mycodo-recover.service").unlink()
+    file = folder / "mycodo-daemon.service"
+    file.write_text(file.read_text(encoding="utf-8").replace("Mycodo daemon", "Mycodo daemon, an older one"), "utf-8")
+
+
+@linux
+@pytest.mark.parametrize("new_database", [False, True])
+def test_the_power_cut_at_any_moment(system, ready, settings_file, programs, monkeypatch, new_database):
+    options = install.Options(source=ready.source, uv=ready.uv, no_influxdb=True)
+    install.install(system, options, quiet)
+    older(system)
+    settings_file.write_text("settings of v1", encoding="utf-8")
+    wal = settings_file.with_name("mycodo.db-wal")
+    options = install.Options(source=ready.source, uv=ready.uv, no_influxdb=True, new_database=new_database)
+    power = Power(monkeypatch, system)
+    programs.append(power)
+    undone = finished = 0
+    for steps in range(500):
+        if new_database:
+            wal.write_text("the last changes", encoding="utf-8")
+        before = state(system, settings_file)
+        try:
+            with power.for_only(steps):
+                install.install(system, options, quiet)
+        except PowerCut:
+            pass
+        else:
+            break
+        boots(system, settings_file)
+        after = state(system, settings_file)
+        if after == before:
+            undone += 1
+        else:
+            # Only once the new release had answered: then all of it is the new one's
+            finished += 1
+            assert after[0] != before[0] and "an older one" not in after[1]["mycodo-daemon.service"]
+            assert "mycodo-recover.service" in after[1]
+            assert after[2] == (None if new_database else "settings of v2")
+            # From the start again, for the moments that are left
+            file = settings_file
+            file.write_text("settings of v1", encoding="utf-8")
+            older(system)
+        assert not system.path(NOTE).exists()
+        # The system runs again
+        system.running |= {"mycodo-daemon.service", "mycodo-web.service", "mycodo-web.socket", "mycodo-modules.socket"}
+    else:
+        pytest.fail("It never came to an end")
+    assert undone > 30 and finished > 2
+    assert switch.before(system) is not None
+
+
+@linux
+def test_the_power_cut_again_while_its_being_undone(system, ready, settings_file, programs, monkeypatch):
+    install.install(system, install.Options(source=ready.source, uv=ready.uv, no_influxdb=True), quiet)
+    older(system)
+    options = install.Options(source=ready.source, uv=ready.uv, no_influxdb=True, new_database=True)
+    wal = settings_file.with_name("mycodo.db-wal")
+    power = Power(monkeypatch, system)
+    settings_file.write_text("settings of v1", encoding="utf-8")
+    wal.write_text("the last changes", encoding="utf-8")
+    before = state(system, settings_file)
+
+    def cut_while_starting(words, env):
+        if words[:3] == ["systemctl", "start", "mycodo-daemon.service"]:
+            # The new release has made settings of its own by then
+            settings_file.write_text("empty settings of v2", encoding="utf-8")
+            wal.write_text("changes of v2", encoding="utf-8")
+            raise PowerCut
+
+    def nothing(*arguments, **more):
+        raise PowerCut
+
+    for steps in range(200):
+        system.effects.append(cut_while_starting)
+        with monkeypatch.context() as patched:
+            # Nothing more is done once it's off
+            patched.setattr(switch, "undo", nothing)
+            with pytest.raises(PowerCut):
+                install.install(system, options, quiet)
+        system.effects.pop()
+        assert system.path(NOTE).exists()
+        try:
+            boots(system, settings_file, power, steps)
+        except PowerCut:
+            boots(system, settings_file)
+            assert state(system, settings_file) == before
+        else:
+            break
+    else:
+        pytest.fail("It never came to an end")
+    assert steps > 10 and state(system, settings_file) == before
+
+
+@linux
+def test_going_back_to_the_release_before(system, ready, settings_file, programs, monkeypatch):
+    options = install.Options(source=ready.source, uv=ready.uv, no_influxdb=True)
+    install.install(system, options, quiet)
+    settings_file.write_text("settings of v1", encoding="utf-8")
+    settings = install.config.load(system.path("/etc/mycodo/mycodo.toml"))
+    with pytest.raises(AdminError, match="There's no version to go back to"):
+        switch.go_back(system, settings, quiet)
+    older(system)
+    before = state(system, settings_file)
+    install.install(system, options, quiet)
+    new = state(system, settings_file)
+    assert new[0] != before[0] and new[2] == "settings of v2"
+
+    # The settings weren't changed for the new one, it says: they stay, with everything that was changed since
+    system.answers[f"{system.path('/opt/mycodo/releases')}/{new[0]}/venv/bin/mycodo-daemon --settings-changed"] = (
+        Result(0, "no\n", "")
+    )
+    settings_file.write_text("settings of v2, changed since", encoding="utf-8")
+    said, steps = [], []
+    switch.go_back(system, settings, said.append, steps.append)
+    now = state(system, settings_file)
+    assert now[0] == before[0] and now[1] == before[1] and now[2] == "settings of v2, changed since"
+    assert steps == ["stopping", "settings", "starting"] and system.runs
+    assert said[-1] == f"Mycodo {before[0]} runs again"
+    # Once: the newer one isn't "before" the older one
+    with pytest.raises(AdminError, match="There's no version to go back to"):
+        switch.go_back(system, settings, quiet)
+
+
+@linux
+def test_going_back_with_the_settings_and_cut_off_at_any_moment(system, ready, settings_file, programs, monkeypatch):
+    options = install.Options(source=ready.source, uv=ready.uv, no_influxdb=True)
+    install.install(system, options, quiet)
+    settings_file.write_text("settings of v1", encoding="utf-8")
+    settings = install.config.load(system.path("/etc/mycodo/mycodo.toml"))
+    older(system)
+    old = state(system, settings_file)
+    install.install(system, options, quiet)
+    settings_file.write_text("settings of v2, changed since", encoding="utf-8")
+    new = state(system, settings_file)
+    power = Power(monkeypatch, system)
+    programs.append(power)
+    names = iter(f"dev-20990101-{number:06}" for number in range(100000))
+    aside_for = switch.aside_for
+    monkeypatch.setattr(switch, "aside_for", lambda database, release: aside_for(database, next(names)))
+    undone = 0
+    for steps in range(300):
+        said = []
+        try:
+            with power.for_only(steps):
+                switch.go_back(system, settings, said.append)
+        except PowerCut:
+            pass
+        else:
+            break
+        boots(system, settings_file)
+        after = state(system, settings_file)
+        if after != new:
+            # The older one had answered by then
+            assert after == old
+            break
+        undone += 1
+        assert switch.before(system).release == old[0] and len(releases(system)) == 2
+        system.running |= {"mycodo-daemon.service", "mycodo-web.service", "mycodo-web.socket", "mycodo-modules.socket"}
+    assert undone > 15 and state(system, settings_file) == old
+    # What was changed since isn't lost altogether: it's in a copy
+    copies = [file.read_text(encoding="utf-8") for file in settings_file.parent.glob("mycodo.db.before-dev-2099*")]
+    assert "settings of v2, changed since" in copies
+
+
+@linux
+def test_a_release_before_that_doesnt_start_doesnt_take_the_newer_one(system, ready, settings_file, monkeypatch):
+    options = install.Options(source=ready.source, uv=ready.uv, no_influxdb=True)
+    for _ in range(2):
+        install.install(system, options, quiet)
+    new = state(system, settings_file)
+    settings = install.config.load(system.path("/etc/mycodo/mycodo.toml"))
+    monkeypatch.setattr(
+        switch, "daemon_status", lambda socket: DAEMON if switch.current(system).name == new[0] else None
+    )
+    monkeypatch.setattr(switch, "HEALTH_TIMEOUT", 0.2)
+    with pytest.raises(AdminError, match="didn't answer"):
+        switch.go_back(system, settings, quiet)
+    # Both are still there: the one that runs, and the one that didn't start, to look at
+    assert state(system, settings_file) == new and system.runs and len(releases(system)) == 2
+
+
+@linux
+def test_an_install_that_was_killed_is_put_right_by_the_next(system, ready, settings_file, programs, monkeypatch):
+    options = install.Options(source=ready.source, uv=ready.uv, no_influxdb=True)
+    install.install(system, options, quiet)
+    settings_file.write_text("settings of v1", encoding="utf-8")
+    first = releases(system)[0]
+
+    def killed(*arguments):
+        raise PowerCut
+
+    with monkeypatch.context() as patched:
+        patched.setattr(switch, "_point_to", killed)
+        patched.setattr(switch, "undo", killed)
+        with pytest.raises(PowerCut):
+            install.install(system, options, quiet)
+    assert not system.active and settings_file.read_text(encoding="utf-8") == "settings of v2"
+    said = []
+    install.install(system, options, said.append)
+    assert any(line.endswith("was cut off") for line in said) and f"Putting the release before back: {first}" in said
+    assert system.runs and settings_file.read_text(encoding="utf-8") == "settings of v2"
+    assert switch.before(system).release == first
+
+
+@linux
+def test_a_note_that_cant_be_read_isnt_a_switch(system, ready):
+    install.install(system, install.Options(source=ready.source, uv=ready.uv, no_influxdb=True), quiet)
+    for text in ("", "[]", json.dumps({"release": "x"})):
+        system.path(NOTE).write_text(text, encoding="utf-8")
+        assert switch.recover(system, quiet) is False
+        assert not system.path(NOTE).exists() and system.runs
+    # Nor is what the last switch left, when it's of another release than the one that runs
+    system.path(switch.BEFORE).write_text(
+        json.dumps({"of": "another", "release": releases(system)[0], "copy": None, "at": "2026-12-29T00:00:00+00:00"}),
+        encoding="utf-8",
+    )
+    assert switch.before(system) is None
+
+
+def test_a_file_is_written_whole(tmp_path, monkeypatch):
+    from mycodo.admin.system import write_whole
+
+    file = tmp_path / "a.json"
+    write_whole(file, "as before", 0o644)
+
+    def full(*arguments):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(os, "fsync", full)
+    with pytest.raises(OSError, match="No space left"):
+        write_whole(file, "half", 0o644)
+    monkeypatch.undo()
+    assert file.read_text(encoding="utf-8") == "as before"
+    # What that one left is no hindrance
+    write_whole(file, "after", 0o600)
+    assert file.read_text(encoding="utf-8") == "after" and [one.name for one in tmp_path.iterdir()] == ["a.json"]
+    assert sys.platform == "win32" or file.stat().st_mode & 0o777 == 0o600

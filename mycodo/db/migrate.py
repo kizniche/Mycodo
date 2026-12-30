@@ -6,6 +6,7 @@ rollback restores the copy.
 """
 
 import contextlib
+import os
 import re
 import sqlite3
 from pathlib import Path
@@ -87,10 +88,39 @@ def copy_to(database: Database, copy: Path) -> None:
         ):
             source.backup(target)
         unfinished.replace(copy)
+        _to_disk(copy.parent)
     except BaseException:
         # A full disk, for one: what there is of it would only take up more
         unfinished.unlink(missing_ok=True)
         raise
+
+
+def _to_disk(folder: Path) -> None:
+    """Have a folder's list of files written: after a power cut, a file that was renamed has its new name."""
+    if not hasattr(os, "O_DIRECTORY"):
+        return
+    opened = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(opened)
+    finally:
+        os.close(opened)
+
+
+def changed_since(database: Path, copy: Path) -> bool:
+    """Whether a newer version of Mycodo changed the settings since a copy of them was made, so the version the
+    copy is from can't use them any more: the tables, or a device's options for a newer version of its module."""
+
+    def look(file: Path) -> tuple[str | None, dict[str, tuple[str, int]]]:
+        with contextlib.closing(sqlite3.connect(f"{file.resolve().as_uri()}?mode=ro", uri=True)) as opened:
+            revision = opened.execute("SELECT version_num FROM alembic_version").fetchone()
+            devices = opened.execute("SELECT id, module, module_options_version FROM device").fetchall()
+        return revision and revision[0], {one: (module, version) for one, module, version in devices}
+
+    (now, devices), (then, before) = look(database), look(copy)
+    return now != then or any(
+        one in before and before[one][0] == module and version > before[one][1]
+        for one, (module, version) in devices.items()
+    )
 
 
 def upgrade(database: Database, revision: str = "head") -> None:

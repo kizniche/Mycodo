@@ -513,9 +513,12 @@ def test_the_command_upgrades_the_database(tmp_path, caplog, new_database):
     before = Database(copy)
     assert current_revision(before) == "0001"
     before.close()
-    # Nothing to change: no copy
+    # Nothing to change: a copy all the same, for what the new version does to a device's options when it starts
     copy.unlink()
-    assert main(command) == 0 and not copy.exists()
+    assert main(command) == 0
+    before = Database(copy)
+    assert current_revision(before) == head_revision()
+    before.close()
     # What can't be upgraded is left as it is, and said
     with new_database.write() as session:
         session.execute(text("UPDATE alembic_version SET version_num = '9999'"))
@@ -525,6 +528,41 @@ def test_the_command_upgrades_the_database(tmp_path, caplog, new_database):
     # A copy that's there already isn't written over
     copy.write_text("mine", encoding="utf-8")
     assert main(command) == 1 and copy.read_text(encoding="utf-8") == "mine"
+
+
+def test_the_command_says_whether_the_settings_were_changed_since_a_copy(tmp_path, capsys, caplog, new_database):
+    """The version before can go on with them when they weren't. Asked while the daemon has the database open."""
+    file, copy, own = tmp_path / "mycodo.toml", tmp_path / "mycodo.db.before-a-release", tmp_path / "another.db"
+    file.write_text(f'[paths]\ndata = "{tmp_path.as_posix()}"\n', encoding="utf-8")
+    command = ["--config", str(file), "--copy-database", str(tmp_path / "mycodo.db"), "--copy-to"]
+    asked = ["--config", str(file), "--settings-changed-since"]
+    upgrade(new_database)
+    with new_database.write() as session:
+        session.add(Device(id="one", kind="input", module="bme280", name="", module_options_version=2))
+    assert main([*command, str(copy)]) == 0
+    assert main([*asked, str(copy)]) == 0 and capsys.readouterr().out == "no\n"
+    # What a user does isn't it: another device, another module's options, a name
+    with new_database.write() as session:
+        session.add(Device(id="two", kind="input", module="newer", name="", module_options_version=9))
+        session.execute(text("UPDATE device SET name = 'Tent', options = '{\"a\": 1}' WHERE id = 'one'"))
+    assert main([*asked, str(copy)]) == 0 and capsys.readouterr().out == "no\n"
+    # A newer version of its module changed a device's options
+    with new_database.write() as session:
+        session.execute(text("UPDATE device SET module_options_version = 3 WHERE id = 'one'"))
+    assert main([*asked, str(copy)]) == 0 and capsys.readouterr().out == "yes\n"
+    # Or the tables aren't the same
+    assert main([*command, str(own)]) == 0
+    assert main([*asked, str(own)]) == 0 and capsys.readouterr().out == "no\n"
+    before = Database(own)
+    with before.write() as session:
+        session.execute(text("UPDATE alembic_version SET version_num = '0001'"))
+    before.close()
+    assert main([*asked, str(own)]) == 0 and capsys.readouterr().out == "yes\n"
+    # What can't be answered fails, and says why. A copy is never written over.
+    assert main([*asked, str(tmp_path / "none")]) == 1 and capsys.readouterr().out == ""
+    assert main([*command, str(own)]) == 1 and "is there already" in caplog.text
+    assert main([*command[:3], str(tmp_path / "none"), "--copy-to", str(tmp_path / "x")]) == 1
+    assert not (tmp_path / "none").exists() and not (tmp_path / "x").exists()
 
 
 def test_an_upgrade_that_fails_says_so_and_leaves_nothing_half_done(tmp_path, caplog, new_database, monkeypatch):

@@ -15,9 +15,10 @@ import socket
 import ssl
 import subprocess
 import sys
+import tempfile
 import urllib.error
 import urllib.request
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 USER = "mycodo"
@@ -25,6 +26,10 @@ USER = "mycodo"
 OPT = "/opt/mycodo"
 RELEASES = "/opt/mycodo/releases"
 CURRENT = "/opt/mycodo/current"
+# In each release: which version it is, of which commit, and when it was installed
+INFO = "release.json"
+# In a source that was fetched by an update: which commit it is. One from git says so itself.
+SOURCE_INFO = ".mycodo-source.json"
 ETC = "/etc/mycodo"
 CONFIG = "/etc/mycodo/mycodo.toml"
 OPERATOR_TOKEN = "/etc/mycodo/influxdb-operator-token"
@@ -60,10 +65,24 @@ MODULES_STATE = "/var/lib/mycodo-modules"
 # has them reserved for Mycodo.
 MODULES_FIRST_ID, MODULES_DEVICE_IDS, MODULES_SHORT_IDS = 70000, 5000, 1000
 MODULES_IDS = MODULES_DEVICE_IDS + MODULES_SHORT_IDS
+# Looks for a newer version and installs it, for the web interface, which can't become root (see mycodo.admin.update)
+UPDATE_UNIT = "mycodo-update.service"
+UPDATE_SOCKET_UNIT = "mycodo-update.socket"
+UPDATE_SOCKET = "/run/mycodo-update/update.sock"
+# What it found and how the last update went: root's, for the mycodo user to read
+UPDATE_STATE = "/var/lib/mycodo-update"
+# The switch to another release that's under way, and a link to the release whose program can undo it: always the
+# newer of the two
+NOTE = "/opt/mycodo/under-way.json"
+UNDOER = "/opt/mycodo/under-way"
+# Undoes a switch to another release that was cut off, when the system starts (see mycodo.admin.switch)
+RECOVER_UNIT = "mycodo-recover.service"
 # Where Mycodo 8 is, on a system that has it
 MYCODO_8 = "/opt/Mycodo"
 # Held by an install or uninstall while it runs
 LOCK = "/run/mycodo-admin.lock"
+# Held by an update while it's being done, the install that it runs included
+UPDATE_LOCK = "/run/mycodo-update.lock"
 
 
 class AdminError(Exception):
@@ -80,6 +99,24 @@ def say(line: str) -> None:
         print(line, flush=True)
 
 
+def unfinished(file: Path) -> Path:
+    """What a file is called while it's being written: it's left behind when that's cut off."""
+    return file.with_name(f".{file.name}.new")
+
+
+def write_whole(file: Path, text: str, mode: int) -> None:
+    """Write a file so that it's either as before or as it should be, also when the power is cut."""
+    new = unfinished(file)
+    new.unlink(missing_ok=True)
+    descriptor = os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as opened:
+        opened.write(text)
+        opened.flush()
+        os.fsync(opened.fileno())
+    new.chmod(mode)
+    new.replace(file)
+
+
 class Result:
     def __init__(self, code: int, out: str, err: str) -> None:
         self.code, self.out, self.err = code, out, err
@@ -92,6 +129,8 @@ class Result:
 class System:
     def __init__(self, root: Path = Path("/")) -> None:
         self.root = root
+        # A command that's being followed (see follow)
+        self._followed: subprocess.Popen[str] | None = None
 
     def path(self, absolute: str | Path) -> Path:
         """A path of the system, inside the folder this System works in."""
@@ -134,6 +173,48 @@ class System:
             said = "" if secret else (result.err.strip() or result.out.strip())[-2000:]
             raise AdminError(f"{shown} failed" + (f":\n{said}" if said else ""))
         return result
+
+    def follow(self, command: Sequence[str | Path], folder: Path, line: Callable[[str], None]) -> tuple[int, str]:
+        """Run a command in a folder and give each line it writes as it comes.
+
+        Returns its exit code and what it complained about. It's told to stop when this is interrupted, or by
+        ``stop_following()`` from another thread, and waited for: it may have something to put back.
+        """
+        with tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as complaints:
+            try:
+                process = subprocess.Popen(  # noqa: S603
+                    [str(word) for word in command],
+                    cwd=folder,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=complaints,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                )
+            except OSError as error:
+                raise AdminError(f"{command[0]} couldn't be run: {error}") from None
+            self._followed = process
+            try:
+                assert process.stdout is not None
+                with process.stdout:
+                    for one in process.stdout:
+                        line(one.rstrip("\n"))
+                code = process.wait()
+            except BaseException:
+                process.terminate()
+                process.wait()
+                raise
+            finally:
+                self._followed = None
+            complaints.seek(0)
+            return code, complaints.read()[-8000:]
+
+    def stop_following(self) -> None:
+        """Tell the command that's being followed to stop. It ends in its own time."""
+        process = self._followed
+        if process is not None and process.poll() is None:
+            process.terminate()
 
     def user_exists(self, name: str) -> bool:
         import pwd
@@ -256,6 +337,17 @@ class System:
         os.setgroups(groups)
         os.setgid(found.pw_gid)
         os.setuid(found.pw_uid)
+
+    def sync(self) -> None:
+        """Have everything that was written on the disk before going on."""
+        getattr(os, "sync", lambda: None)()
+
+    def boot(self) -> str:
+        """What this start of the system is called by the kernel: another one each time."""
+        try:
+            return self.path("/proc/sys/kernel/random/boot_id").read_text(encoding="ascii").strip()
+        except OSError:
+            return ""
 
     def free_space(self, path: Path) -> int:
         """Bytes free where ``path`` is, or its nearest folder that exists."""

@@ -2,7 +2,7 @@
 
 from mycodo.db.defaults import BUILT_IN_ROLES, Permission, ensure_defaults
 from mycodo.db.engine import Database
-from mycodo.db.migrate import MigrationError, copy_to, current_revision, head_revision, upgrade
+from mycodo.db.migrate import MigrationError, changed_since, copy_to, current_revision, head_revision, upgrade
 from mycodo.db.models import (
     ApiKey,
     Channel,
@@ -71,6 +71,7 @@ __all__ = [
     "Unit",
     "User",
     "Widget",
+    "changed_since",
     "copy_to",
     "current_revision",
     "ensure_defaults",
