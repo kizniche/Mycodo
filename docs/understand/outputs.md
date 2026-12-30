@@ -24,7 +24,7 @@ An example: a fan is used by a Function against heat and by one against humidity
 
 From then on it stays as you or an Action switched it. There's one exception, on purpose. It goes *off* after something that was meant to end:
 
-- a time it was on for, or a manual override
+- a time it was on for, or a manual override. The end is remembered, so this also works if Mycodo is updated or the power fails in between: the output goes off at that time, or as soon as Mycodo runs again.
 - a Function that was in charge, once it's deactivated or fails, or has had nothing to go by for a minute after Mycodo started
 
 So a heater doesn't stay on because the thermostat that switched it on is gone. A GPIO pin has the choice only if it can be read back, since a pin is reset when the computer starts.
@@ -47,7 +47,7 @@ For the next one to take over when the sensor fails, number 1 has to let go: und
 - __A Function controls it:__ the Function would switch it back a moment later. So Mycodo asks for how long, and calls it a __manual override__. The page shows until when, and who has it then. **Give back now** ends it.
 - **Hold off** and **Hold on** switch it and keep it so, whatever asks for something else, until you release it. They're there while no Function controls the output. With one, the override is what you want.
 
-An override or hold to *off* lasts over a restart of Mycodo: a pump you switched off to work on doesn't start by itself. One to *on* doesn't.
+An override or hold to *off* lasts over a restart of Mycodo: a pump you switched off to work on doesn't start by itself, not even if **When Mycodo stops** is set to **On**. One to *on* doesn't last.
 
 ## Several outputs as one
 
@@ -60,7 +60,7 @@ Four lights that always go on and off together don't need four Actions. The Outp
 - One whose own Output starts later, such as a plug you activate in the evening, gets what a Function or an override still asks of the linked one. If you had switched the linked one by hand, it starts at its own default state.
 - With **On for that long**, a timer or a longest time on, all of them go off at the end, also one that was switched on by itself meanwhile.
 
-**Hold off** and the limits of a linked output only count for what goes through it. Holding "All pumps" off doesn't keep a schedule from switching one of those pumps. If you work on a pump, hold that pump off. While "All pumps" is held off, or overridden to off, its pumps also stay off when Mycodo starts, whatever their **Default state** is. One with **Invert** starts at its own when it's a hold. An override switches it on.
+**Hold off** and the limits of a linked output only count for what goes through it. Holding "All pumps" off doesn't keep a schedule from switching one of those pumps. If you work on a pump, hold that pump off. While "All pumps" is held off, or overridden to off, its pumps also stay off when Mycodo stops and starts, whatever is set for them. One with **Invert** starts at its own when it's a hold. An override switches it on.
 
 When a Function controls the linked output and you switch its lights one by one until it counts as the opposite of what the Function wants, all of them are switched back after 30 seconds. To have it your way for longer, override the linked output, or hold the light you mean.
 

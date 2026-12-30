@@ -25,7 +25,9 @@ Only an Admin can start an update, or more precisely, someone whose role allows 
 
 Steps 2 to 4 usually take 10 to 40 seconds. The page follows along, and continues by itself after the web interface has been restarted. You can also close it: the update is carried out by a service of its own and doesn't need a browser.
 
-A light that shouldn't go off for this can be set to **Left as it is** under both **When Mycodo stops** and **Default state**. [More about that](outputs.md#left-as-it-is). One that was switched on for a certain time then stays on, though: the end of that time isn't kept while Mycodo is stopped. The page points out if there is one.
+A light that shouldn't go off for this can be set to **Left as it is** under both **When Mycodo stops** and **Default state**. [More about that](outputs.md#left-as-it-is). If it was switched on for a certain time, it still goes off when that time is over, or as soon as Mycodo runs again if that happens during the update.
+
+An output that you hold off or have overridden to *off* stays off throughout, whatever is set for it.
 
 ## If something goes wrong
 

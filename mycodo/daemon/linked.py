@@ -10,7 +10,7 @@ only those that weren't switched are tried again: the others may have been switc
 """
 
 import asyncio
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -18,6 +18,7 @@ from typing import Any
 from mycodo.daemon import outputs
 from mycodo.daemon.context import OUTPUT_TIMEOUT
 from mycodo.daemon.outputs import (
+    ENDS_KEY,
     HOLD_KEY,
     LONGEST,
     MEMBERS,
@@ -29,6 +30,7 @@ from mycodo.daemon.outputs import (
     NotSwitched,
     OutputRunner,
     Refused,
+    is_held_off,
 )
 from mycodo.daemon.runner import reason
 from mycodo.services.linked import ALL, ANY, FIRST, Link, links
@@ -67,11 +69,6 @@ class _Wrong:
     wait: float | None
     # Kept as it is by a hold, a limit, or something it's never on together with: nothing failed
     refused: bool
-
-
-def is_held_off(hold: Any) -> bool:
-    """Whether what's saved of a channel's hold is that it's held off."""
-    return isinstance(hold, Mapping) and hold.get("hold") == OFF
 
 
 class LinkedRunner(OutputRunner):
@@ -336,6 +333,9 @@ class LinkedRunner(OutputRunner):
                     await self._switch_late(channel)
                 else:
                     self._context.state.pop(HOLD_KEY + channel.id, None)
+            if was is None and isinstance(kept := self._context.state.get(ENDS_KEY + channel.id), dict):
+                # They were on for a time as Mycodo stopped. Where they're left as they are, that goes on.
+                self._goes_on_ending(channel, kept)
             self._follow(channel)
             self._tell(channel)
 
@@ -345,6 +345,16 @@ class LinkedRunner(OutputRunner):
         self._no_rest_later()
         if not self._others.stopping():
             await super()._shut_down()
+            # Each of them is what somebody makes of it from here on: activating this one again switches nothing
+            for channel in self.channels.values():
+                self._context.state.pop(ENDS_KEY + channel.id, None)
+
+    async def _timed_off(self, channel: ChannelState, by: str, due: bool, number: int) -> None:
+        if number == channel.timer_number and any(self._comes(link) for link in self.links):
+            # Its time was over before they started: once they have
+            self._off_later(channel, LEAST_WAIT, by, due)
+            return
+        await super()._timed_off(channel, by, due, number)
 
     def _not_as_it_stops(self, channel: ChannelState) -> None:
         """Each of them that couldn't be switched is looked after by its own Output."""

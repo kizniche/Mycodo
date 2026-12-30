@@ -234,7 +234,7 @@ def test_an_output_that_is_kept_off_or_on_for_a_time(client, updating):
 
     def said():
         found = updates.meanwhile(client.devices.all(DeviceKind.OUTPUT), states)
-        return {line.name.split(", ")[-1]: (line.now, line.stopped, line.after, line.without_end) for line in found}
+        return {line.name.split(", ")[-1]: (line.now, line.stopped, line.after, line.ends) for line in found}
 
     # Held off for somebody who works on it: off afterwards too, whatever its default state is
     assert said() == {two: ("on", "on", "off", False)}
@@ -250,20 +250,29 @@ def test_an_output_that_is_kept_off_or_on_for_a_time(client, updating):
     states.update({channel.id: {"channel": channel.id, "state": "off"} for channel in (relay, dimmer)})
     states[both.id] = {"channel": both.id, "state": "off", "hold": "off"}
     assert said() == {two: ("off", "off", "on", False)}
-    # On for a time: its end isn't kept, which only matters where nothing else is set for it
+    # An override switches that one on, whatever it's set to start as. And what's kept off isn't switched on by the
+    # stop either.
+    client.devices.update_channel(dimmer.id, settings={"shutdown": "keep", "default": "off"})
+    client.devices.update_channel(relay.id, settings={"shutdown": "on", "default": "on"})
+    assert said() == {}
+    states[both.id] = {"channel": both.id, "state": "off", "wanted": {"override": {"state": "off", "until": None}}}
+    assert said() == {two: ("off", "off", "on", False)}
+    client.devices.update_channel(dimmer.id, settings={"shutdown": "keep", "default": "on"})
+    client.devices.update_channel(relay.id, settings={"shutdown": "keep", "default": "on"})
+    # On for a time: that only matters where nothing else is set for it
     states.clear()
     states[relay.id] = {"channel": relay.id, "state": "on", "until": "2026-12-29T11:00:00+00:00"}
     assert said()[one] == ("on", "on", "on", False)
     client.devices.update_channel(relay.id, settings={"shutdown": "keep", "default": "keep"})
     assert said()[one] == ("on", "on", "on", True)
     page = client.get("/system/update").text
-    assert "stays on until something switches it off:" in page and f"Tent, {one}</p>" in page
+    assert "or as soon as Mycodo runs again:" in page and f"Tent, {one}</p>" in page
     timed = {"override": {"state": "on", "until": "2026-12-29T11:00:00+00:00"}}
     states[relay.id] = {"channel": relay.id, "state": "on", "wanted": timed}
     assert said()[one] == ("on", "on", "on", True)
     timed["override"]["until"] = None
     assert said()[one] == ("on", "on", "on", False)
-    assert "stays on until something" not in client.get("/system/update").text
+    assert "as soon as Mycodo runs again" not in client.get("/system/update").text
 
 
 @pytest.mark.parametrize(

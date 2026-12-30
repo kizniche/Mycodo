@@ -52,6 +52,7 @@ from mycodo.daemon.outputs import (
     OutputRunner,
     Refused,
     Step,
+    left_of,
 )
 from mycodo.daemon.runner import reason
 from mycodo.module import About, Answer, ModuleError
@@ -223,7 +224,7 @@ class Sharing:
             kept = state.get(OVERRIDE_KEY + share.channel_id)
             if not isinstance(kept, dict) or share.demand.override is not None:
                 continue
-            by, lasts = str(kept.get("by", "")), _left_of(kept)
+            by, lasts = str(kept.get("by", "")), left_of(kept)
             if lasts is not None and not self._clock_is_right():
                 # How long that was ago isn't known: it stays off until it is
                 share.demand.take_over(WANT_OFF, by, _now(), None)
@@ -246,7 +247,7 @@ class Sharing:
                 continue
             if override is unclear:
                 kept = share.state.get(OVERRIDE_KEY + share.channel_id)
-                lasts = _left_of(kept) if isinstance(kept, dict) else None
+                lasts = left_of(kept) if isinstance(kept, dict) else None
                 if lasts is not None and lasts <= 0:
                     share.demand.give_back()
                     self._forget_ended(share)
@@ -953,19 +954,6 @@ def _in_the_way(share: _Share, decision: Decision) -> str:
     if decision.source == OVERRIDE:
         return f"{share.label} is overridden by {names or 'a user'}"
     return f"{share.label} is {ON if decision.want.on else OFF}: that's what {names or 'something else'} asks for"
-
-
-def _left_of(kept: dict[str, Any]) -> float | None:
-    """The seconds that are left of an override that was saved, or None for one without an end. When the
-    clock was set back meanwhile it's kept for longer, and never for longer than it was given. When it
-    was saved with a clock that wasn't right, how long ago that was isn't known: it's the whole time again."""
-    lasts = kept.get("lasts")
-    if not isinstance(lasts, int | float):
-        return None
-    if kept.get("clock") is False:
-        return float(lasts)
-    gone = (datetime.now(UTC) - datetime.fromisoformat(str(kept["at"]))).total_seconds()
-    return min(float(lasts), float(lasts) - gone)
 
 
 def _now() -> float:
