@@ -34,7 +34,7 @@ from typing import Any
 
 from mycodo import __version__, config
 from mycodo.admin import install, switch
-from mycodo.admin.github import COMMIT, Commit, GitHub, GitHubError
+from mycodo.admin.github import COMMIT, REPOSITORY, Commit, GitHub, GitHubError
 from mycodo.admin.status import ask_daemon
 from mycodo.admin.system import (
     CONFIG,
@@ -63,6 +63,8 @@ STEP_MARK = "@step "
 LOOK_AGAIN = 60
 # Lines of an update that are kept, and how long each may be
 LINES_MOST, LINE_MOST = 300, 500
+# Changes that are listed before an update. The others are there when they're asked for.
+TITLES_SHOWN = 10
 # Seconds the service waits for the next request before it ends
 IDLE = 60.0
 # Seconds whoever connects gets to say what it wants, and bytes for it
@@ -174,6 +176,7 @@ class Updates:
             "compared": what.status == "ahead",
             "titles": [list(title) for title in what.titles],
             "commits": what.commits,
+            "cut": what.cut,
             "settings": what.settings,
         }
 
@@ -547,8 +550,10 @@ def update(system: System, yes: bool, say: switch.Say = say_aloud) -> int:
         say(f"Mycodo {__version__} is up to date")
         return 0
     say(f"There's a newer version, of {found['committed']}. New in it:")
-    for number, title in found["titles"]:
+    for number, title in found["titles"][:TITLES_SHOWN]:
         say(f"  {title} (#{number})")
+    if len(found["titles"]) > TITLES_SHOWN or found["cut"]:
+        say(f"  and more: https://github.com/{REPOSITORY}/compare/{found['runs']}...{found['commit']}")
     if not found["titles"]:
         say(
             f"  {found['commits']} changes" if found["compared"] else "  (the version that runs isn't one GitHub knows)"

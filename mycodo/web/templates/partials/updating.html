@@ -1,6 +1,6 @@
 {%- set back = how.kind == "back" -%}
 {%- set names = {"getting": _("Getting the new version"), "building": _("Building it"), "stopping": _("Stopping Mycodo"), "settings": _("Copying the settings, and changing them where needed"), "starting": _("Starting Mycodo")} -%}
-<div data-state="{{ how.state }}"{% if starting or not_running %} data-waiting{% endif %}>
+<div data-state="{{ how.state }}"{% if daemon_down or starting or not_running %} data-waiting{% endif %}>
   {% if how.state == "running" %}
   <h2>{{ _("Going back to the version before") if back else _("Mycodo is being updated") }}</h2>
   <p>{% if at + (2 if back else 0) < 2 %}{{ _("Mycodo works as usual until it's stopped. You can close this page: it goes on without it.") }}{% else %}{{ _("Nothing is measured and no Function runs until Mycodo has started again.") }}{% endif %}</p>
@@ -20,13 +20,16 @@
   {% if how.remark %}<p class="notice">{{ how.remark }}</p>{% endif %}
   {% if how.state != "running" %}
   {%- macro linked(device) %}<a href="/{{ {"input": "inputs", "output": "outputs", "function": "functions"}.get(device.kind, "devices") }}/{{ device.id }}">{{ device.name }}</a>{% endmacro %}
+  {% if daemon_down %}
+  <p class="notice">{{ _("Mycodo's daemon isn't running, so nothing is measured and no Function runs. If it doesn't start within a minute, its log says why:") }} <code>journalctl -u mycodo-daemon</code></p>
+  {% endif %}
   {% if starting %}
   <p class="muted">{{ _("Still starting:") }} {% for device in starting %}{{ linked(device) }}{% if not loop.last %}, {% endif %}{% endfor %}</p>
   {% endif %}
   {% if not_running %}
   <p class="notice">{{ _("These ran before, and don't now:") }}</p>
   <ul>{% for device, why in not_running %}<li>{{ linked(device) }}{% if why %}<div class="small bad-text">{{ why }}</div>{% endif %}</li>{% endfor %}</ul>
-  {% elif how.ran and not starting %}
+  {% elif how.ran and not starting and not daemon_down %}
   <p>{{ _("Every active device that ran before is running.") }}</p>
   {% endif %}
   {% if how.ended %}<p class="muted small">{{ _("Ended:") }} <time datetime="{{ how.ended }}">{{ how.ended }}</time></p>{% endif %}

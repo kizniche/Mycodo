@@ -88,7 +88,11 @@ def test_more_than_a_page_of_changes(github):
     many = [Made(f"{number:040x}", "2026-12-30T00:00:00Z", f"Change (#{number})") for number in range(2000, 2650)]
     github.commits += many
     new = GitHub(github.url).difference(COMMIT, many[-1].name)
-    assert new.commits == 655 and len(new.titles) == 499
+    # GitHub gives the oldest first. The newest are the ones to tell.
+    assert new.commits == 655 and new.cut
+    assert [number for number, _ in new.titles] == list(range(2649, 2194, -1))
+    few = GitHub(github.url).difference(COMMIT, many[200].name)
+    assert few.commits == 206 and not few.cut and few.titles[0][0] == 2200 and len(few.titles) == 205
     # The list of files ends at 300: there may be one that changes the settings after them
     github.commits = [Made(COMMIT, "2026-12-29T20:14:12Z"), *many]
     assert GitHub(github.url).difference(COMMIT, many[-1].name).settings == "maybe"

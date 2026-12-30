@@ -251,6 +251,14 @@
     var away = document.querySelector("[data-updating-away]");
     var last = "";
     var over = !part.querySelector('[data-state="running"]');
+    var began = Date.now();
+    // Afterwards: not while nobody looks at the page, and less often once it has taken a few minutes
+    function askLater() {
+      window.setTimeout(function () {
+        if (!document.hidden) { askHow(); return; }
+        document.addEventListener("visibilitychange", askHow, { once: true });
+      }, Date.now() - began < 180000 ? 3000 : 30000);
+    }
     function askAgain(there) {
       away.hidden = there;
       window.setTimeout(askHow, there ? 1000 : 2000);
@@ -265,7 +273,7 @@
           var fresh = new DOMParser().parseFromString(page, "text/html").querySelector("[data-state]");
           if (!fresh) { throw new Error("something else"); }
           // Drawn again only when something changed, so that a link in it isn't taken from under the pointer
-          if (over && page === last) { window.setTimeout(askHow, 3000); return; }
+          if (over && page === last) { askLater(); return; }
           last = page;
           var shown = part.querySelector("details");
           var open = shown && shown.open;
@@ -276,7 +284,7 @@
           // Over: the whole page again, from the version that runs now
           if (!over) { window.location.reload(); return; }
           away.hidden = true;
-          if (fresh.hasAttribute("data-waiting")) { window.setTimeout(askHow, 3000); }
+          if (fresh.hasAttribute("data-waiting")) { askLater(); }
         });
       }).catch(function () { askAgain(false); });
     }

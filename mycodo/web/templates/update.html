@@ -6,7 +6,14 @@
   <h2>{{ _("What's new") }}</h2>
   <p class="muted small">{{ _("The version of") }} <time data-with-day datetime="{{ found.committed }}">{{ found.committed }}</time> (<code>{{ found.commit[:9] }}</code>), {{ _("the newest one that passed all of Mycodo's tests.") }}</p>
   {% if found.titles %}
-  <ul>{% for number, title in found.titles %}<li>{{ title }} <a class="small" href="https://github.com/kizniche/Mycodo/pull/{{ number }}" rel="noreferrer" target="_blank">#{{ number }}</a></li>{% endfor %}</ul>
+  {% macro listed(titles) %}<ul>{% for number, title in titles %}<li>{{ title }} <a class="small" href="https://github.com/kizniche/Mycodo/pull/{{ number }}" rel="noreferrer" target="_blank">#{{ number }}</a></li>{% endfor %}</ul>{% endmacro %}
+  {{ listed(found.titles[:shown]) }}
+  {% if found.titles|length > shown %}
+  <details><summary>{{ _("and %(count)s more", count=found.titles|length - shown) }}</summary>{{ listed(found.titles[shown:]) }}</details>
+  {% endif %}
+  {% if found.cut %}
+  <p class="muted small">{{ _("There are older changes too, too many to list here.") }} <a href="https://github.com/kizniche/Mycodo/compare/{{ found.runs }}...{{ found.commit }}" rel="noreferrer" target="_blank">{{ _("All changes on GitHub") }}</a></p>
+  {% endif %}
   {% elif found.compared %}
   <p>{{ ngettext("%(num)d change.", "%(num)d changes.", found.commits) }}</p>
   {% else %}

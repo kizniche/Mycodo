@@ -10,7 +10,7 @@ Until Mycodo 9 is released, "newer version" means the newest state of its develo
 
 **Update…** opens a page to read first. It shows:
 
-- what's new
+- what's new: the 10 newest changes, with the rest folded below them
 - which outputs are on now, what each of them does while Mycodo is stopped, and what it does once Mycodo runs again
 - whether your settings have to be changed for the new version
 

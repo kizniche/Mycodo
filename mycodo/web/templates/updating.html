@@ -5,7 +5,7 @@
 {% block content %}
 <section class="card">
   <p class="notice" role="status" data-updating-away hidden>{{ _("The web interface is being started again, so there's no answer for a moment. This page goes on by itself: leave it open.") }}</p>
-  <div{% if how.state == "running" or starting or not_running %} data-updating="/system/updating/state"{% endif %}>{% include "partials/updating.html" %}</div>
+  <div{% if how.state == "running" or daemon_down or starting or not_running %} data-updating="/system/updating/state"{% endif %}>{% include "partials/updating.html" %}</div>
   {% if how.state == "running" %}<noscript><p>{{ _("Reload this page to see how it goes.") }}</p></noscript>{% endif %}
 </section>
 {% endblock %}
