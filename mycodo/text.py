@@ -55,16 +55,23 @@ def lasts(seconds: float) -> str:
     """A length of time in words: "91 days", "1 h 30 min"."""
     if not seconds < 1e12:
         return "more than 30,000 years"
-    parts = []
-    left = seconds
-    for size, one, many in ((86400.0, "day", "days"), (3600.0, "h", "h"), (60.0, "min", "min")):
-        count = int(left // size)
-        if count:
-            parts.append(f"{count} {one if count == 1 else many}")
-            left -= count * size
-    if left > 1e-9 or not parts:
-        parts.append(f"{tidy(left)} s")
-    return " ".join(parts[:3])
+    if seconds < 0:
+        return f"-{lasts(-seconds)}"
+    while True:
+        parts = []
+        left = seconds
+        for size, one, many in ((86400.0, "day", "days"), (3600.0, "h", "h"), (60.0, "min", "min")):
+            count = int(left // size)
+            if count:
+                parts.append(f"{count} {one if count == 1 else many}")
+                left -= count * size
+        if left > 1e-9 and tidy(left) == "60":
+            # The seconds would be read as 60, which is the next minute: carry it
+            seconds += 60 - left
+            continue
+        if left > 1e-9 or not parts:
+            parts.append(f"{tidy(left)} s")
+        return " ".join(parts[:3])
 
 
 def json_bytes(content: Any) -> bytes:
