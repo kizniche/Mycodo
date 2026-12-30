@@ -114,7 +114,7 @@ def changed_since(database: Path, copy: Path) -> bool:
         # A copy that's whole in one file is read as something nobody changes. Otherwise SQLite would make its two
         # helper files beside it, and leave them there.
         alone = file == copy and not file.with_name(file.name + "-wal").exists()
-        how = "immutable=1" if alone else "mode=ro"
+        how = "mode=ro&immutable=1" if alone else "mode=ro"
         with contextlib.closing(sqlite3.connect(f"{file.resolve().as_uri()}?{how}", uri=True)) as opened:
             revision = opened.execute("SELECT version_num FROM alembic_version").fetchone()
             devices = opened.execute("SELECT id, module, module_options_version FROM device").fetchall()
