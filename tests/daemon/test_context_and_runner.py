@@ -146,8 +146,10 @@ async def test_a_measurements_own_scaling_or_equation_comes_before_the_unit(make
         fahrenheit, humidity, _ = session.scalars(
             select(Measurement).where(Measurement.device_id == device.id).order_by(Measurement.position)
         ).all()
-        fahrenheit.transform = {"type": "equation", "expression": "x + 18"}
-        humidity.transform = {"type": "linear", "from": [0, 1023], "to": [0, 100], "invert": True}
+        reported = {"kind": "temperature", "unit": "fahrenheit"}
+        fahrenheit.transform = {"type": "equation", "expression": "x + 18", "of": reported}
+        reported = {"kind": "electrical_potential", "unit": "volt"}
+        humidity.transform = {"type": "linear", "from": [0, 1023], "to": [0, 100], "invert": True, "of": reported}
 
     runner = make(changes=change)
     time = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)

@@ -1,12 +1,13 @@
 """What the MQTT outputs share: a connection to the broker, publishing, and an optional state topic.
 
-They run on the daemon's loop (aiomqtt is asyncio). Each device has its own connection, with a
-client ID the broker makes up, so two of Mycodo's never knock each other off the broker.
+They run on the daemon's loop (aiomqtt is asyncio). Each device has its own connection, with a client ID
+that's made up unless the user gives one, so two of Mycodo's never knock each other off the broker.
 """
 
 import asyncio
 import contextlib
 import importlib
+import ssl
 from typing import Any
 
 from mycodo.module import ModuleError, Output, SetupError
@@ -32,7 +33,7 @@ BROKER: list[Option] = [
         "min": 1,
         "max": 65535,
         "required": True,
-        "help": "1883 unless the broker was set up with another.",
+        "help": "1883 unless the broker was set up with another. With TLS it's mostly 8883.",
     },
     {
         "id": "topic",
@@ -41,6 +42,76 @@ BROKER: list[Option] = [
         "required": True,
         "max_length": 1000,
         "help": "The topic the payload is published to.",
+    },
+]
+# How the broker is reached, beside its address: the same for the Outputs and the Input
+CONNECTION: list[Option] = [
+    {
+        "id": "use_tls",
+        "type": "boolean",
+        "label": "Use TLS",
+        "section": "Connection",
+        "default": False,
+        "help": "Encrypts the connection, the login included. The broker has to be set up for it.",
+    },
+    {
+        "id": "tls_check",
+        "type": "boolean",
+        "label": "Check the broker's certificate",
+        "section": "Connection",
+        "default": True,
+        "show_if": {"option": "use_tls", "equals": True},
+        "help": "Without it the connection is encrypted, but something else on the network could pose as the broker.",
+    },
+    {
+        "id": "tls_ca",
+        "type": "text",
+        "label": "CA certificate",
+        "section": "Connection",
+        "max_length": 500,
+        "show_if": {"option": "use_tls", "equals": True},
+        "help": "For a broker with a certificate of your own: the CA's file on this computer (PEM), such as "
+        "/etc/mosquitto/certs/ca.crt. Empty: the CAs this computer trusts.",
+    },
+    {
+        "id": "use_websockets",
+        "type": "boolean",
+        "label": "Use WebSockets",
+        "section": "Connection",
+        "default": False,
+        "help": "For a broker that's reached over WebSockets, such as one behind a web server. Its port is another one "
+        "then.",
+    },
+    {
+        "id": "websocket_path",
+        "type": "text",
+        "label": "WebSocket path",
+        "section": "Connection",
+        "default": "/mqtt",
+        "max_length": 500,
+        "show_if": {"option": "use_websockets", "equals": True},
+    },
+    {
+        "id": "client_id",
+        "type": "text",
+        "label": "Client ID",
+        "section": "Connection",
+        "max_length": 100,
+        "help": "What it's called at the broker, for one that only lets certain clients in. Two clients with the same "
+        "one keep throwing each other out. Empty: a new one is made up each time.",
+    },
+    {
+        "id": "keepalive",
+        "type": "integer",
+        "label": "Keep Alive",
+        "section": "Connection",
+        "unit": "second",
+        "default": 60,
+        "required": True,
+        "min": 0,
+        "max": 65535,
+        "help": "The longest the connection is silent. A broker that's gone is noticed after about that long. 0 turns "
+        "it off.",
     },
 ]
 DELIVERY: list[Option] = [
@@ -104,13 +175,7 @@ class MqttPublisher(Output):
     async def _connect(self, error: type[ModuleError]) -> None:
         import aiomqtt
 
-        client = client_class()(
-            self.options.host.strip(),
-            self.options.port,
-            username=self.options.username or None,
-            password=self.options.password or None,
-            timeout=TIMEOUT,
-        )
+        client = await client_for(self.options)
         try:
             await client.__aenter__()
         except aiomqtt.MqttError as problem:
@@ -204,6 +269,40 @@ class MqttPublisher(Output):
     async def teardown(self) -> None:
         if getattr(self, "where", None) is not None:
             await self._close()
+
+
+def _trusts(options: Any) -> ssl.SSLContext:
+    """What a broker's certificate is checked with. Raises SetupError for a CA's file that can't be read."""
+    ca = (options.tls_ca or "").strip()
+    try:
+        context = ssl.create_default_context(cafile=ca or None)
+    except (OSError, ssl.SSLError) as error:
+        raise SetupError(f"The CA certificate at {ca} couldn't be read: {error}") from None
+    if not options.tls_check:
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+    return context
+
+
+async def client_for(options: Any) -> Any:
+    """A client for the broker in a device's options, not connected yet."""
+    more: dict[str, Any] = {}
+    if options.use_tls:
+        # In a thread: it reads the certificates from the disk
+        more["tls_context"] = await asyncio.to_thread(_trusts, options)
+    if options.use_websockets:
+        path = (options.websocket_path or "").strip().lstrip("/")
+        more |= {"transport": "websockets", "websocket_path": f"/{path}"}
+    return client_class()(
+        options.host.strip(),
+        options.port,
+        username=options.username or None,
+        password=options.password or None,
+        identifier=(options.client_id or "").strip() or None,
+        keepalive=options.keepalive,
+        timeout=TIMEOUT,
+        **more,
+    )
 
 
 _CLIENT: Any = None

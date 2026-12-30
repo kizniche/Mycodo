@@ -23,7 +23,7 @@ def test_each_item_is_a_measurement_that_keeps_its_id(devices):
     # Nothing listed yet, nothing measured
     assert added.measurements == ()
     tank = {"topic": "tank/temp", "kind": "temperature", "unit": "fahrenheit", "name": "Tank"}
-    air = {"topic": "air", "path": "sensors.0.rh", "kind": "humidity", "unit": "percent"}
+    air = {"topic": "air", "path": "sensors[0].rh", "kind": "humidity", "unit": "percent"}
     device = devices.update(added.id, options=listed(tank, air))
     items = device.options["values"]
     # Each item got an ID of its own, and is a measurement with that ID

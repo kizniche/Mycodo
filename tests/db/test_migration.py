@@ -427,6 +427,25 @@ def test_users_keep_what_they_have_when_the_place_of_the_menu_is_added(new_datab
         assert session.execute(text("PRAGMA foreign_key_check")).all() == []
 
 
+def test_on_off_control_becomes_bang_bang_control(new_database):
+    upgrade(new_database, "0009")
+    with new_database.write() as session:
+        for number, module in enumerate(("on_off_control", "pid", "on_off_control")):
+            session.execute(
+                text(
+                    "INSERT INTO device (id, kind, module, module_options_version, name, enabled, position, log_level, "
+                    "options, created_at, updated_at, action_list, action_no_wait, actions_again) VALUES (:id, "
+                    "'function', :module, 1, 'n', 1, :number, 'info', '{\"below\": 1}', '2026-12-01 00:00:00', "
+                    "'2026-12-01 00:00:00', '', 0, 'skip')"
+                ),
+                {"id": str(number), "module": module, "number": number},
+            )
+    upgrade(new_database)
+    with new_database.read() as session:
+        found = session.execute(text("SELECT module, options FROM device ORDER BY position")).all()
+    assert [tuple(row) for row in found] == [(one, '{"below": 1}') for one in ("bang_bang", "pid", "bang_bang")]
+
+
 @pytest.mark.parametrize(
     "location",
     [{"latitude": 51.48, "longitude": -0.25}, None, {"latitude": "north", "longitude": 0}, {"latitude": 1}, [1, 2]],

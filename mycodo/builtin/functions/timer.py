@@ -3,7 +3,7 @@
 While Mycodo runs it counts on a clock that isn't set, so setting the system's clock neither holds it up nor
 hurries it. The time of its next run is kept by the system's clock too, only to carry over a restart: a
 timer of three days goes on counting. What was kept counts when the clock was right as it was written and
-is right now. It never waits longer than one interval.
+is right now. It never waits longer than one interval, or than the time until its first run.
 """
 
 import time
@@ -44,8 +44,20 @@ MODULE: FunctionModule = {
             "choices": [
                 {"value": "after", "label": "After that time"},
                 {"value": "now", "label": "As soon as it's activated"},
+                {"value": "other", "label": "After another time"},
             ],
             "default": "after",
+        },
+        {
+            "id": "first_after",
+            "type": "duration",
+            "label": "First run after",
+            "min": 1,
+            "max": 31622400,
+            "required": True,
+            "show_if": {"option": "first", "equals": "other"},
+            "help": "Two timers of the same interval don't run at the same moment when one begins later: two pumps "
+            "that take turns every hour, with 1800 for the second.",
         },
         {
             "id": "missed",
@@ -90,7 +102,7 @@ MODULE: FunctionModule = {
     ],
 }
 
-NEXT_AT, CLOCK_RIGHT = "next_at", "clock_right"
+NEXT_AT, CLOCK_RIGHT, HAS_RUN = "next_at", "clock_right", "has_run"
 
 
 def within(now: time_of_day, first: time_of_day, last: time_of_day) -> bool:
@@ -128,6 +140,8 @@ class Timer(Function):
         self._right = right
         fired = now >= self._due
         if fired:
+            if self.options.first == "other" and not self.run_state.get(HAS_RUN):
+                self.run_state[HAS_RUN] = True
             self._its_time()
             self._due += every
             if self._due <= now:
@@ -147,8 +161,13 @@ class Timer(Function):
             return kept
         if NEXT_AT in self.run_state:
             # It was running before, and what was kept can't be gone by: a whole interval from now
-            return every
-        return 0.0 if self.options.first == "now" else every
+            return self._longest(every)
+        return 0.0 if self.options.first == "now" else self._longest(every)
+
+    def _longest(self, every: float) -> float:
+        """How long it can be until the next run: before the first one, that can be a time of its own."""
+        first = self.options.first == "other" and not self.run_state.get(HAS_RUN)
+        return float(self.options.first_after) if first else every
 
     def _kept(self, wall: datetime, every: float) -> float | None:
         """Seconds until the run that was kept. None when none was, or not with a right clock."""
@@ -159,7 +178,7 @@ class Timer(Function):
         except (TypeError, ValueError):
             return None
         if left > 0:
-            return min(left, every)
+            return min(left, self._longest(every))
         if self.options.missed == "once":
             return 0.0
         # The next one, as if it had gone on counting

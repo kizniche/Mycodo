@@ -27,7 +27,7 @@ An Output can have several channels: a power strip has one for each outlet.
 
 Below are settings that every channel has.
 
-- **Default state** is what it's at when Mycodo starts, and whenever nothing controls it. **Off** suits nearly everything. A fan that must never stand still is a case for **On**.
+- **Default state** is what it's at when Mycodo starts, and whenever nothing controls it. **Off** suits nearly everything. A fan that must never stand still is a case for **On**, and a light that shouldn't blink each time Mycodo is updated for **Left as it is**. [More about that](../understand/outputs.md#left-as-it-is).
 - **When Mycodo stops** is what it's left at when you stop or update Mycodo.
 
 Under **Limits** you can say how it's to be treated, whoever asks:

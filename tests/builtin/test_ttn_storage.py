@@ -120,7 +120,7 @@ async def test_the_last_value_is_known_again_after_a_start(storage):
     assert storage.asked[-2].url.params["after"] == "2026-12-28T09:20:00Z"
     assert [values[2] for values, _ in context.stored] == [1.0, 2.0] and context.stored_late == context.stored
     # What's wrong with its messages is known again as well
-    assert context.problems[-1] == "No value called u in its messages. There are: t"
+    assert context.problems[-1] == "No value is found with u in its messages. They have: t"
 
 
 async def test_of_several_messages_only_the_newest_is_a_new_value(storage, monkeypatch):
@@ -226,7 +226,7 @@ async def test_a_value_that_isnt_a_number_is_said_to_be_there(storage):
     await module.ask_now()
     assert context.problems[-1] == (
         "Work_mode isn't a number: it's 'Temperature Sensor'. BatV isn't a number: it's empty. "
-        "No value called T in its messages. There are: BatV, Work_mode, t"
+        "No value is found with T in its messages. They have: BatV, Work_mode, t"
     )
 
 
@@ -287,10 +287,10 @@ async def test_a_name_no_message_has_is_said_with_those_there_are(storage):
     await module.setup()
     await module.ask_now()
     assert context.stored[0][0] == {2: 21.5}
-    assert context.problems[-1] == "No value called Temp in its messages. There are: BatV, TempC_SHT"
+    assert context.problems[-1] == "No value is found with Temp in its messages. They have: BatV, TempC_SHT"
     # Still so when nothing new has come
     await module.ask_now()
-    assert context.problems[-1].startswith("No value called Temp")
+    assert context.problems[-1].startswith("No value is found with Temp")
     # A device can have messages of several kinds: one that had the value once is right
     storage.messages.append(("2026-12-28T10:20:00Z", {"Temp": 5}))
     storage.messages.append(("2026-12-28T10:40:00Z", {"version": 2}))

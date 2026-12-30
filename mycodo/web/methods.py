@@ -1360,7 +1360,7 @@ def _device_user(device: DeviceInfo, top: DeviceInfo, option: str, module: Loade
     """A device that uses a method, or the Function an Action that does belongs to."""
     # An option in a list is named with its item: the list's own label says where to look
     first = option.split(".")[0]
-    declared = module.declaration.get("options", ()) if module is not None else ()
+    declared = module.options if module is not None else []
     where = next((str(one.get("label") or first) for one in declared if one["id"] == first), first)
     path, singular = next(((one.path, one.singular) for one in KINDS if one.key == top.kind), ("", top.kind))
     href = f"/{path}/{top.id}" if path else ""

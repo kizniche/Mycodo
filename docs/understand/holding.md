@@ -2,19 +2,31 @@
 
 You have something that measures and something that changes it, and want to stay at a *setpoint*: 24 °C, 60 % humidity, pH 5.8. Two Functions do that.
 
-## On/Off Control, or a PID?
+## Bang-Bang Control, or a PID?
 
-An **On/Off Control** is a thermostat. It switches the heater on when it's too cold and off when it's warm enough. The temperature goes up and down between two limits. It's simple, it works at once, and it switches seldom.
+A **Bang-Bang Control** is a thermostat. It switches the heater on when it's too cold and off when it's warm enough. The temperature goes up and down between two limits, which you set as the *hysteresis* below and above the setpoint. It's simple, it works at once, and it switches seldom.
 
 A **PID** gives a part. The closer it gets to the setpoint, the less it gives, until it gives just what's lost. The temperature settles, instead of going up and down. But it has to be set up for its place, and a relay is switched in every period.
 
-| Take an On/Off Control for | Take a PID for |
+| Take a Bang-Bang Control for | Take a PID for |
 | --- | --- |
 | a fridge, a freezer, anything with a compressor | a tent, an incubator, a mash |
 | a room where a degree doesn't matter | anything that has to stay within a few tenths |
 | the first try at anything | a heater or fan with a duty cycle |
 
-Begin with an On/Off Control. If it's good enough, you're done.
+Begin with a Bang-Bang Control. If it's good enough, you're done.
+
+### One output that heats and cools
+
+Some outputs do both, and all that counts is how far they're open: a valve that mixes warm and cold water, for instance. Under **It can**, choose **Do both, with one output**. It takes an output with a duty cycle, and has three of them:
+
+| Setting | When | At first |
+| --- | --- | --- |
+| **Duty cycle to increase it** | below the setpoint by more than the hysteresis | 90 % |
+| **Duty cycle to maintain it** | in between | 55 % |
+| **Duty cycle to decrease it** | above the setpoint by more than the hysteresis | 20 % |
+
+If more of it means colder, as with a fan that brings in outside air, enter them the other way around.
 
 ## How a PID works it out
 

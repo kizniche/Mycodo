@@ -26,6 +26,7 @@ dependencies = [
     "gpiod>=2.2; sys_platform == 'linux'",
     "httpx>=0.28",
     "jinja2>=3.1",
+    "jmespath>=1.1",
     "pydantic>=2.12",
     "python-kasa>=0.13",
     "python-multipart>=0.0.18",
@@ -79,6 +80,11 @@ platform = "linux"
 [[tool.mypy.overrides]]
 # Not installed where Mycodo is developed on something other than Linux
 module = ["gpiod", "gpiod.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# Without types of its own
+module = ["jmespath", "jmespath.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

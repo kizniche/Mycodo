@@ -2,7 +2,10 @@
 ping. What's published is kept, a test can publish as a device would, and can drop every client."""
 
 import asyncio
+import base64
 import contextlib
+import hashlib
+import ssl
 from dataclasses import dataclass, field
 
 
@@ -49,10 +52,57 @@ def _packet(first: int, body: bytes) -> bytes:
             return bytes(header) + body
 
 
+class _WebSocket:
+    """A client that came over WebSockets: what it sends and is sent is in frames."""
+
+    def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        self._reader, self._writer, self._read = reader, writer, b""
+        self.path = ""
+
+    async def greet(self) -> None:
+        asked = (await self._reader.readuntil(b"\r\n\r\n")).decode().split("\r\n")
+        self.path = asked[0].split()[1]
+        key = next(line.split(":", 1)[1].strip() for line in asked if line.lower().startswith("sec-websocket-key:"))
+        accept = base64.b64encode(hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest())
+        self._writer.write(
+            b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+            b"Sec-WebSocket-Protocol: mqtt\r\nSec-WebSocket-Accept: " + accept + b"\r\n\r\n"
+        )
+
+    async def readexactly(self, count: int) -> bytes:
+        while len(self._read) < count:
+            head = await self._reader.readexactly(2)
+            length = head[1] & 127
+            if length >= 126:
+                length = int.from_bytes(await self._reader.readexactly(2 if length == 126 else 8), "big")
+            mask = await self._reader.readexactly(4)
+            data = await self._reader.readexactly(length)
+            self._read += bytes(byte ^ mask[place % 4] for place, byte in enumerate(data))
+        found, self._read = self._read[:count], self._read[count:]
+        return found
+
+    def write(self, data: bytes) -> None:
+        assert len(data) < 126
+        self._writer.write(bytes([0x82, len(data)]) + data)
+
+    async def drain(self) -> None:
+        await self._writer.drain()
+
+    def close(self) -> None:
+        self._writer.close()
+
+
 class PlayedBroker:
-    def __init__(self, login: tuple[str, str] | None = None) -> None:
+    def __init__(
+        self,
+        login: tuple[str, str] | None = None,
+        tls: ssl.SSLContext | None = None,
+        websockets: bool = False,
+    ) -> None:
         """:param login: the username and password it takes; without one, anyone connects"""
-        self.login = login
+        self.login, self.tls, self.websockets = login, tls, websockets
+        # Of the last client: its ID, the seconds it's silent at most, and where it asked for a WebSocket
+        self.client_id, self.keepalive, self.path = "", 0, ""
         self.published: list[Published] = []
         self.connects = 0
         # A device that answers: a payload on a topic here is said on another topic a moment later,
@@ -65,7 +115,7 @@ class PlayedBroker:
         self._tasks: set[asyncio.Task[None]] = set()
 
     async def __aenter__(self) -> "PlayedBroker":
-        self._server = await asyncio.start_server(self._serve, "127.0.0.1", 0)
+        self._server = await asyncio.start_server(self._serve, "127.0.0.1", 0, ssl=self.tls)
         self.port = self._server.sockets[0].getsockname()[1]
         return self
 
@@ -106,8 +156,13 @@ class PlayedBroker:
         task = asyncio.current_task()
         assert task is not None
         self._tasks.add(task)
-        client = _Client(writer)
         try:
+            if self.websockets:
+                socket = _WebSocket(reader, writer)
+                await socket.greet()
+                self.path = socket.path
+                reader = writer = socket
+            client = _Client(writer)
             while True:
                 first = (await reader.readexactly(1))[0]
                 length, shift = 0, 0
@@ -124,8 +179,7 @@ class PlayedBroker:
         except (asyncio.IncompleteReadError, ConnectionError):
             pass
         finally:
-            if client in self._clients:
-                self._clients.remove(client)
+            self._clients = [one for one in self._clients if one.writer is not writer]
             writer.close()
             self._tasks.discard(task)
 
@@ -134,8 +188,9 @@ class PlayedBroker:
         if kind == 1:  # CONNECT
             _, at = _string(body, 0)
             connect_flags = body[at + 1]
+            self.keepalive = int.from_bytes(body[at + 2 : at + 4], "big")
             at += 4
-            _, at = _string(body, at)  # client ID
+            self.client_id, at = _string(body, at)
             if connect_flags & 4:  # a will
                 _, at = _string(body, at)
                 _, at = _string(body, at)

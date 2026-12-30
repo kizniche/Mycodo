@@ -4,7 +4,7 @@ Mycodo looks after things while nobody watches. This page says what it does when
 
 ## When Mycodo starts
 
-1. Every output goes to its **Default state**, whatever it was at before. How long the computer was off isn't known at first, and a pump that was on an hour ago shouldn't just go on.
+1. Every output goes to its **Default state**, whatever it was at before. How long the computer was off isn't known at first, and a pump that was on an hour ago shouldn't just go on. For an output that shouldn't be switched then, there's [Left as it is](outputs.md#left-as-it-is).
 2. The Inputs begin to measure.
 3. The Functions begin, and take over their outputs.
 

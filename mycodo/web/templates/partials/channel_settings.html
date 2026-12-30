@@ -9,9 +9,10 @@
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <fieldset{% if not may_edit %} disabled{% endif %}>
     <div class="field"><label>{{ _("Name") }}<input name="name" value="{{ view.channel.name }}" maxlength="100" placeholder="{{ _('Channel %(number)s', number=view.channel.number) }}" autocomplete="off"></label></div>
+    {% set left = [("keep", _("Left as it is"))] %}
     {% for name, label, choices in (
-      ("default", _("Default state"), [("off", _("Off")), ("on", _("On"))]),
-      ("shutdown", _("When it's deactivated") if linked else _("When Mycodo stops"), [("off", _("Off")), ("on", _("On")), ("keep", _("Left as it is"))]),
+      ("default", _("Default state"), [("off", _("Off")), ("on", _("On"))] + (left if may_be_left else [])),
+      ("shutdown", _("When it's deactivated") if linked else _("When Mycodo stops"), [("off", _("Off")), ("on", _("On"))] + left),
     ) %}
     {% set value = settings.get(name, "off") %}
     <div class="field">
@@ -24,9 +25,21 @@
           {% if view.channel.type == "pwm" %}<input name="{{ name }}_duty" value="{{ value|plain if value is number else '' }}" inputmode="decimal" size="4" aria-label="{{ _('Duty cycle') }}" autocomplete="off"> %{% endif %}
         </span>
       </label>
-      <span class="help">{% if linked and name == "default" %}{{ _("What its outputs are switched to once a Function that controlled this one is deactivated or fails. Starting this one switches nothing: each of its outputs has a default state of its own.") }}{% elif linked %}{{ _("What its outputs are switched to when this one is deactivated. When Mycodo is stopped or updated, each of them goes to what it's set to itself.") }}{% elif name == "default" %}{{ _("What it's at when nothing decides otherwise: each time Mycodo starts or the Output is activated, whatever it was before, and once a Function that controlled it is deactivated or fails. One that's held off, or overridden to off, stays off. Saving another one switches nothing now.") }}{% else %}{{ _("What it's left at when Mycodo is stopped or updated, or the Output is deactivated. Nothing can be switched in a power cut.") }}{% endif %}</span>
+      <span class="help">{% if linked and name == "default" %}{{ _("What its outputs are switched to once a Function that controlled this one is deactivated or fails. Starting this one switches nothing: each of its outputs has a default state of its own.") }}{% elif linked %}{{ _("What its outputs are switched to when this one is deactivated. When Mycodo is stopped or updated, each of them goes to what it's set to itself.") }}{% elif name == "default" %}{{ _("What it's at when nothing decides otherwise: each time Mycodo starts or the Output is activated, whatever it was before, and once a Function that controlled it is deactivated or fails. One that's held off, or overridden to off, stays off. Saving another one switches nothing now.") }}{% if may_be_left %} {{ _("Left as it is: nothing is switched when Mycodo starts, and it stays as you or an Action switched it. It goes off after a time it was on for, and once a Function that controlled it is deactivated, fails, or has had nothing to go by for a minute.") }}{% endif %}{% else %}{{ _("What it's left at when Mycodo is stopped or updated, or the Output is deactivated. Nothing can be switched in a power cut.") }}{% endif %}</span>
     </div>
     {% endfor %}
+    <div class="field">
+      <input type="hidden" name="flag" value="force">
+      <label class="check"><input type="checkbox" name="force" value="true"{% if settings.get("force") %} checked{% endif %}> {{ _("Force Command") }}</label>
+      <span class="help">{{ _("What a Function or an Action asks for is sent each time, though the output is at that already. For a device that can miss a command, such as one on Wi-Fi. A switch by hand is always sent.") }}</span>
+    </div>
+    {% if view.channel.type == "pwm" %}
+    <div class="field">
+      <input type="hidden" name="flag" value="record_inverted">
+      <label class="check"><input type="checkbox" name="record_inverted" value="true"{% if settings.get("record_inverted") %} checked{% endif %}> {{ _("Record the duty cycle inverted") }}</label>
+      <span class="help">{{ _("30 %% is recorded as 70 %%, for graphs and for whatever uses the measurement. What the output is set to doesn't change.") }}</span>
+    </div>
+    {% endif %}
     <details class="advanced"{% if settings.get("min_on") or settings.get("min_off") or settings.get("max_on") or settings.get("interlocks") %} open{% endif %}>
       <summary>{{ _("Limits") }}</summary>
       {% if linked %}<p class="help">{{ _("What's set here, and a hold, only count for what goes through this one. An output of the list that's switched by itself goes by its own limits.") }}</p>{% endif %}

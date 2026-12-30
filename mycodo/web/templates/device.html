@@ -185,7 +185,8 @@
         {% for value in row.values %}
         {% set one = value.measurement %}
         <tr>
-          <td>{{ value.kind_name }}{% if one.channel is not none %} <span class="muted small">{{ _("channel %(number)s", number=one.channel) }}</span>{% endif %}</td>
+          <td>{{ value.kind_name }}{% if one.channel is not none %} <span class="muted small">{{ _("channel %(number)s", number=one.channel) }}</span>{% endif %}
+            {% if one.id in rescaled %}<div class="small">{% if rescaled[one.id] %}<span class="muted">{{ rescaled[one.id] }}</span> · {% endif %}<a href="{{ here }}/measurements/{{ one.id }}/rescale">{{ _("Rescale") }}</a></div>{% endif %}</td>
           <td><input name="name.{{ one.id }}" value="{{ one.name }}" maxlength="100" placeholder="{{ value.kind_name }}" aria-label="{{ _('Name') }}" autocomplete="off">{% if measured_help.get(one.id) %}<div class="muted small">{{ measured_help.get(one.id) }}</div>{% endif %}</td>
           <td><label class="check"><input type="checkbox" name="enabled.{{ one.id }}" value="1"{% if one.enabled %} checked{% endif %} aria-label="{{ _('Recorded') }}"> <span class="when-narrow">{{ _("Recorded") }}</span></label></td>
           <td>

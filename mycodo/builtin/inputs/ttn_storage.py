@@ -12,7 +12,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, NamedTuple
 from urllib.parse import quote
 
-from mycodo.builtin.inputs._json import at, number, path_of
+from mycodo.builtin.inputs import _json
+from mycodo.builtin.inputs._json import at, number
 from mycodo.module import Input, InputModule, ModuleError
 
 NETWORKS = {
@@ -40,7 +41,7 @@ MODULE: InputModule = {
     ],
     "links": {"documentation": "https://www.thethingsindustries.com/docs/integrations/storage/"},
     "interfaces": ["network"],
-    "dependencies": [{"pip": "httpx", "version": ">=0.28", "imports": "httpx"}],
+    "dependencies": [{"pip": "httpx", "version": ">=0.28", "imports": "httpx"}, *_json.DEPENDENCIES],
     "listens": True,
     "measurements": [
         {
@@ -109,11 +110,11 @@ MODULE: InputModule = {
                 {
                     "id": "path",
                     "type": "text",
-                    "label": "Name in the message",
+                    "label": "JMESPATH Expression",
                     "required": True,
-                    "max_length": 200,
-                    "help": "The value's name in the decoded payload, such as TempC_SHT. For one inside another, "
-                    "the names with dots: air.temperature.",
+                    "max_length": 1000,
+                    "help": "What finds the value in the decoded payload. That's its name, such as TempC_SHT, or more: "
+                    f"{_json.EXAMPLES}.",
                 },
                 {"id": "kind", "type": "kind", "label": "Measures", "required": True},
                 {"id": "unit", "type": "unit", "label": "In", "required": True},
@@ -199,6 +200,8 @@ class TtnStorage(Input):
                 "That's not an API key of The Things Network. One is about 100 characters: NNSXS, a dot, then "
                 "capital letters and digits with another dot among them. Copy it with the button beside the key"
             )
+        for place, item in enumerate(getattr(options, "values", None) or [], 1):
+            _json.check(item.path, f"Value {place}")
 
     async def setup(self) -> None:
         options = self.options
@@ -337,15 +340,14 @@ class TtnStorage(Input):
         payload = message.payload
         for path, channel in self.readers:
             try:
-                # A name can have a dot in it
-                found = payload[path] if path in payload else at(payload, path_of(path))
+                found = at(payload, path)
             except ValueError:
                 # A device can send messages of more than one kind, with other values in each
                 continue
             try:
                 values[channel] = number(found)
             except ValueError:
-                self.odd[path] = "it's empty" if found is None else f"it's {str(found)[:60]!r}"
+                self.odd[path] = "it's empty" if found is None else f"it's {_json.shown(found)}"
                 continue
             if path not in self.at.setdefault("found", []):
                 self.at["found"] = [*self.at["found"], path]
@@ -371,7 +373,8 @@ class TtnStorage(Input):
             unknown = [path for path in missing if path not in self.odd]
             if unknown and names:
                 said.append(
-                    f"No value called {', '.join(unknown)} in its messages. There are: {', '.join(sorted(names))}"
+                    f"No value is found with {', '.join(unknown)} in its messages. "
+                    f"They have: {', '.join(sorted(names))}"
                 )
             elif unknown:
                 said.append("Its messages have no named values: the device needs a payload formatter in the console")

@@ -101,7 +101,8 @@ class Daemon:
         # Told of a device's Actions only: the device itself isn't started again
         self.reloaded.append(("actions of", device_id))
 
-    async def measure(self, device_id):
+    async def measure(self, device_id, takes=0.0):
+        self.takes = takes
         if isinstance(self.measured, Exception):
             raise self.measured
         return self.measured
@@ -715,6 +716,48 @@ def test_measurements_are_changed_all_or_none_and_the_daemon_hears_what_matters_
     del sent[f"enabled.{humidity}"]
     assert client.post(f"/inputs/{device.id}/measurements", data=sent).status_code == 303
     assert daemon.reloaded == [device.id] and not client.devices.get(device.id).measurements[1].enabled
+
+
+def test_a_measurement_is_rescaled_on_a_page_of_its_own(client, daemon):
+    device = add(client)
+    temperature = device.measurements[0].id
+    here = f"/inputs/{device.id}/measurements/{temperature}/rescale"
+    assert f'href="{here}">Rescale</a>' in client.get(f"/inputs/{device.id}").text
+    page = client.get(here).text
+    assert "The device reports: Temperature, Celsius (°C)" in page and "Do Not Rescale" in page
+    # Its fields come with the method
+    assert "Unscaled Unit Min" not in page
+    typed = {"csrf": client.csrf, "shown.method": "1", "option.method": "linear"}
+    again = client.post(f"{here}/form", data=typed).text
+    assert "Unscaled Unit Min" in again and "Equation</label>" not in again and f'hx-post="{here}/form"' in again
+    fields = {"from_min": "0", "from_max": "10", "to_min": "1", "to_max": "", "kind": "humidity", "unit": "percent"}
+    for name, value in fields.items():
+        typed |= {f"shown.{name}": "1", f"option.{name}": value}
+    refused = client.post(here, data=typed)
+    assert refused.status_code == 400 and "A value is needed" in refused.text and 'value="10"' in refused.text
+    assert daemon.reloaded == []
+    saved = client.post(here, data=typed | {"option.to_max": "0"})
+    assert saved.status_code == 303 and saved.headers["location"] == f"/inputs/{device.id}?saved=1#measurements"
+    assert daemon.reloaded == [device.id]
+    one = client.devices.get(device.id).measurements[0]
+    assert (one.kind, one.transform["from"], one.transform["to"]) == ("humidity", [0, 10], [1, 0])
+    assert "0 to 10 becomes 1 to 0" in client.get(f"/inputs/{device.id}").text
+    # What it measured just now is what it reports
+    assert "21" in client.post(f"/inputs/{device.id}/measure", data={"csrf": client.csrf}).text
+    assert client.get(f"/inputs/{device.id}/measurements/nothing/rescale").status_code == 404
+    as_role(client, "monitor")
+    assert "<fieldset disabled>" in client.get(here).text
+    assert client.post(here, data=typed | {"csrf": client.csrf}).status_code == 403
+
+
+def test_measuring_waits_for_the_pre_output(client, daemon):
+    device = add(client)
+    valve = client.devices.add("output", "gpio_on_off").channels[0].id
+    chosen = {"pre_output": {"channel": valve}, "pre_output_duration": 90}
+    client.devices.update(device.id, options=device.options | chosen)
+    client.post(f"/inputs/{device.id}/measure", data={"csrf": client.csrf})
+    assert daemon.takes == 90
+    assert "Pre During Measure" in client.get(f"/inputs/{device.id}").text
 
 
 def test_a_part_of_a_page_for_a_device_that_was_deleted_meanwhile(client):

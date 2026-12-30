@@ -9,6 +9,7 @@ from mycodo.isolation.libraries import LibraryError, needs_of
 from mycodo.module.base import API_VERSION
 from mycodo.module.loading import Problem
 from mycodo.module.tracking import WAIT_FOR_CLOCK
+from mycodo.registry import pre_output
 from mycodo.registry.options import InvalidOptions, build_model, check_options, validate
 from mycodo.text import all_sound
 from mycodo.units import UnitError, Units
@@ -28,7 +29,7 @@ _COMMON = {
 }  # fmt: skip
 _BY_KIND = {
     "input": {"measurements", "listens", "measurements_from"},
-    "output": {"channels", "measurements"},
+    "output": {"channels", "measurements", "look_every"},
     "function": {"measurements", "actions", "on_change", "clock"},
     "action": {"applies_to", "time_limit", "takes"},
 }
@@ -166,6 +167,8 @@ def check_declaration(declaration: Any, units: Units) -> list[Problem]:
     if kind == "input":
         if not isinstance(declaration.get("listens", False), bool):
             problem("listens", "listens is True or False")
+        if pre_output.has_it(declaration):
+            problems += _check_reserved(declaration.get("options", []))
         listed = declaration.get("measurements_from")
         if listed is not None:
             problems += _check_listed(listed, declaration.get("options", []))
@@ -174,16 +177,14 @@ def check_declaration(declaration: Any, units: Units) -> list[Problem]:
     elif kind == "output":
         channels = _check_channels(declaration.get("channels"), problems, _booleans(declaration))
         problems += _check_measurements(declaration.get("measurements", []), units, channels=channels)
+        if "look_every" in declaration and not _is_option(declaration, declaration["look_every"], "duration"):
+            problem("look_every", "look_every names a duration option of the module: how often its get() is asked")
     elif kind == "function":
         problems += _check_lists(declaration.get("actions", False))
         if not isinstance(declaration.get("on_change", False), bool):
             problem("on_change", "on_change is True or False")
-        if "clock" in declaration:
-            options = declaration.get("options", [])
-            listed = options if isinstance(options, list) else []
-            named = [one for one in listed if isinstance(one, Mapping) and one.get("id") == declaration["clock"]]
-            if not named or named[0].get("type") != "boolean":
-                problem("clock", "clock names a boolean option of the module: whether to wait until the clock is right")
+        if "clock" in declaration and not _is_option(declaration, declaration["clock"], "boolean"):
+            problem("clock", "clock names a boolean option of the module: whether to wait until the clock is right")
         listed = declaration.get("options", [])
         methods = [
             one.get("id")
@@ -201,14 +202,26 @@ def check_declaration(declaration: Any, units: Units) -> list[Problem]:
         ):
             problem("time_limit", "time_limit is a number of seconds above 0, and a day at most")
         if "takes" in declaration:
-            options = declaration.get("options", [])
-            listed = options if isinstance(options, list) else []
-            named = [one for one in listed if isinstance(one, Mapping) and one.get("id") == declaration["takes"]]
-            if not named or named[0].get("type") != "duration":
+            if not _is_option(declaration, declaration["takes"], "duration"):
                 problem("takes", "takes names a duration option of the module: how long one run takes")
             elif limit is not None:
                 problem("takes", "An Action has a time_limit, or takes as long as an option says, not both")
     return problems
+
+
+def _check_reserved(options: Any) -> list[Problem]:
+    """What an Input can't call its own options."""
+    names = [one.get("id") for one in options if isinstance(one, Mapping)] if isinstance(options, list) else []
+    why = "{} is an option that Mycodo gives every Input that measures by itself: use another id"
+    return [Problem("options", why.format(one["id"])) for one in pre_output.OPTIONS if one["id"] in names]
+
+
+def _is_option(declaration: Mapping[str, Any], name: Any, type_: str) -> bool:
+    """Whether one of a module's options has this id, and this type."""
+    options = declaration.get("options", [])
+    listed = options if isinstance(options, list) else []
+    named = [one for one in listed if isinstance(one, Mapping) and one.get("id") == name]
+    return bool(named) and named[0].get("type") == type_
 
 
 def _check_lists(actions: Any) -> list[Problem]:

@@ -8,7 +8,7 @@ __Channel__: One of the things an Output switches. A power strip with six outlet
 
 __Daemon__: The part of Mycodo that runs all the time. It measures, switches and runs Functions, also while no browser is open.
 
-__Default state__: What an output's channel is at when Mycodo starts, and whenever nothing controls it. [More](understand/outputs.md)
+__Default state__: What an output's channel is at when Mycodo starts, and whenever nothing controls it. It can also be left as it is. [More](understand/outputs.md)
 
 __Device__: What Mycodo calls every Input, Output and Function you've added.
 

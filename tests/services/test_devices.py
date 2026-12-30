@@ -53,6 +53,9 @@ def test_a_new_device_has_what_its_module_declares(devices):
         "api_key": None,
         "offset": 0.0,
         "city": None,
+        "pre_output": None,
+        "pre_output_duration": None,
+        "pre_output_during_measure": False,
     }
     assert [(channel.number, channel.name) for channel in sensor.channels] == [(0, ""), (1, ""), (2, "")]
     assert [(m.channel, m.kind, m.source_unit, m.storage_unit, m.name, m.enabled) for m in sensor.measurements] == [
@@ -417,6 +420,37 @@ def test_options_saved_by_an_older_module_are_converted_at_start(database, devic
     assert set(devices.upgrade_options()) == {broken_id}
 
 
+def test_a_modules_conversion_doesnt_lose_its_pre_output(database, tmp_path, write_module):
+    text = """
+from mycodo.module import Input
+
+MODULE = {"kind": "input", "id": "converted", "name": "Converted", "period": 5, "options_version": 2,
+    "options": [{"id": "gain", "type": "number", "label": "Gain"}],
+    "measurements": [{"channel": 0, "kind": "temperature", "unit": "celsius"}]}
+
+class Converted(Input):
+    @classmethod
+    def upgrade_options(cls, version, options):
+        assert set(options) == {"factor"}
+        return {"gain": options["factor"] * 2}
+    def measure(self): return {}
+"""
+    registry = Registry.with_builtin()
+    registry.add_file(write_module(text, "converted.py"), "builtin")
+    assert registry.problems == {}
+    devices = DeviceService(database, registry, sys=tmp_path / "sys")
+    pump = devices.add("output", "gpio_on_off").channels[0].id
+    chosen = {"pre_output": {"channel": pump}, "pre_output_duration": 5.0, "pre_output_during_measure": True}
+    device = devices.add("input", "converted", options=chosen)
+    with database.write() as session:
+        old = session.get(Device, device.id)
+        old.options = {one: value for one, value in old.options.items() if one != "gain"} | {"factor": 3}
+        old.module_options_version = 1
+    assert devices.upgrade_options() == {device.id: None}
+    converted = devices.get(device.id)
+    assert converted.options == chosen | {"gain": 6} and converted.options_version == 2
+
+
 LISTENER = """
 from mycodo.module import Input
 
@@ -731,6 +765,8 @@ def test_a_channels_name_its_modules_options_and_mycodos_own_settings(devices):
         "max_on": 3600.0,
         "after_max_on": 600.0,
         "order": [],
+        "force": False,
+        "record_inverted": False,
         "interlocks": [],
     }
     # The daemon takes these up without starting the device again, which would switch it
@@ -756,7 +792,6 @@ def test_a_channels_name_its_modules_options_and_mycodos_own_settings(devices):
 @pytest.mark.parametrize(
     "settings, problem",
     [
-        ({"default": "keep"}, "default is one of off, on"),
         # Not as it was before: how long the system was off isn't known
         ({"default": "last"}, "default is one of off, on"),
         ({"shutdown": "last"}, "shutdown is one of off, on, keep"),
@@ -791,7 +826,7 @@ def test_what_else_a_channel_cant_be(devices):
         devices.update_channel(relay.id, settings={"interlocks": [{"channel": sensor.channels[0].id}]})
     with pytest.raises(ServiceError, match="The wait after the other went off is from 0 to 604800 seconds"):
         devices.update_channel(relay.id, settings={"interlocks": [{"channel": dimmer.id, "wait": -1}]})
-    with pytest.raises(ServiceError, match="default is one of off, on, or a duty cycle from 0 to 100"):
+    with pytest.raises(ServiceError, match="default is one of off, on, keep, or a duty cycle from 0 to 100"):
         devices.update_channel(dimmer.id, settings={"default": 140})
     with pytest.raises(NotAllowed, match="Only an Output's channel has these settings"):
         devices.update_channel(sensor.channels[0].id, settings={"min_on": 5})

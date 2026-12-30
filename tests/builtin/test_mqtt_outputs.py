@@ -1,7 +1,10 @@
 """The MQTT outputs, with aiomqtt and paho talking to a played broker."""
 
 import asyncio
+import ssl
 import sys
+from datetime import UTC, datetime, timedelta
+from ipaddress import ip_address
 
 import pytest
 
@@ -9,6 +12,7 @@ from mycodo.builtin.outputs import _mqtt, mqtt_duty_cycle, mqtt_on_off, mqtt_val
 from mycodo.module import ModuleError, SetupError
 from mycodo.module.testing import FakeContext, create
 from mycodo.module.values import Values
+from mycodo.registry.options import missing_required
 
 from .played_broker import PlayedBroker
 
@@ -180,6 +184,152 @@ async def test_a_broker_that_goes_away():
     await valve.teardown()
 
 
+async def published(broker, module, *switches):
+    """What's published for each of these switches."""
+    await module.setup()
+    before = len(broker.published)
+    try:
+        for state, amount in switches:
+            await module.set(0, state, amount=amount)
+        return [one.payload for one in (await broker.wait_for(before + len(switches)))[before:]]
+    finally:
+        await module.teardown()
+
+
+async def test_a_duty_cycle_rounded_and_inverted(broker):
+    asked = [("on", 33.3), ("on", 66.5), ("on", 0.4), ("off", 0)]
+    for options, sent in (
+        ({}, ["33.3", "66.5", "0.4", "0"]),
+        ({"round": "near"}, ["33", "67", "0", "0"]),
+        ({"round": "up"}, ["34", "67", "1", "0"]),
+        ({"round": "down"}, ["33", "66", "0", "0"]),
+        ({"invert": True}, ["66.7", "33.5", "99.6", "100"]),
+        ({"invert": True, "round": "near"}, ["67", "34", "100", "100"]),
+    ):
+        assert await published(broker, output(mqtt_duty_cycle.MqttDutyCycle, broker, **options), *asked) == sent
+
+
+async def test_a_rounded_and_inverted_duty_cycle_on_the_state_topic(broker):
+    dimmer = output(mqtt_duty_cycle.MqttDutyCycle, broker, round="up", invert=True, state_topic="d/state")
+    await dimmer.setup()
+    try:
+        await dimmer.set(0, "on", amount=33.3)
+        assert (await broker.wait_for(1))[0].payload == "67"
+        # It says what it was sent: that's what was asked for
+        broker.say("d/state", "67")
+        assert await dimmer.get(0) == 33.3
+        # Changed at the lamp
+        broker.say("d/state", "20")
+        await eventually(lambda: dimmer._said == 80.0)
+    finally:
+        await dimmer.teardown()
+
+
+async def test_a_value_of_its_own_for_off(broker):
+    valve = output(mqtt_value.MqttValue, broker, off_value=-1.5, state_topic="v/state")
+    await valve.setup()
+    try:
+        await valve.set(0, "off")
+        assert (await broker.wait_for(1))[0].payload == "-1.5"
+        broker.say("v/state", "-1.5")
+        assert await valve.get(0) is False
+        broker.say("v/state", "4")
+        await eventually(lambda: valve._said == 4.0)
+    finally:
+        await valve.teardown()
+
+
+async def test_the_client_id_and_keep_alive(broker):
+    assert await published(broker, output(mqtt_on_off.MqttOnOff, broker), ("on", None)) == ["on"]
+    assert broker.keepalive == 60
+    chosen = output(mqtt_on_off.MqttOnOff, broker, client_id=" mycodo-1 ", keepalive=0)
+    await published(broker, chosen, ("on", None))
+    assert (broker.client_id, broker.keepalive) == ("mycodo-1", 0)
+
+
+async def test_over_websockets():
+    async with PlayedBroker(websockets=True) as broker:
+        for path, asked in (("/mqtt", "/mqtt"), ("broker/ws", "/broker/ws")):
+            plug = output(mqtt_on_off.MqttOnOff, broker, use_websockets=True, websocket_path=path)
+            assert await published(broker, plug, ("on", None), ("off", None)) == ["on", "off"]
+            assert broker.path == asked
+
+
+@pytest.fixture
+def certificates(tmp_path):
+    """A CA's certificate file, and what a broker at 127.0.0.1 with a certificate of that CA uses."""
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    def made(name, issuer=None, key_of_issuer=None):
+        key = ec.generate_private_key(ec.SECP256R1())
+        subject = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, name)])
+        now = datetime.now(UTC)
+        of_ca = issuer is None
+        certificate = (
+            x509.CertificateBuilder()
+            .subject_name(subject)
+            .issuer_name(issuer or subject)
+            .public_key(key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now - timedelta(days=1))
+            .not_valid_after(now + timedelta(days=1))
+            .add_extension(x509.BasicConstraints(ca=of_ca, path_length=None), critical=True)
+            .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
+            .add_extension(
+                x509.AuthorityKeyIdentifier.from_issuer_public_key((key_of_issuer or key).public_key()), critical=False
+            )
+        )
+        if of_ca:
+            uses = {name: name in ("key_cert_sign", "crl_sign", "digital_signature") for name in _USES}
+            certificate = certificate.add_extension(x509.KeyUsage(**uses), critical=True)
+        else:
+            names = x509.SubjectAlternativeName([x509.IPAddress(ip_address("127.0.0.1"))])
+            certificate = certificate.add_extension(names, critical=False)
+        return certificate.sign(key_of_issuer or key, hashes.SHA256()), key
+
+    pem = serialization.Encoding.PEM
+    ca, ca_key = made("The tests' CA")
+    own, own_key = made("broker", ca.subject, ca_key)
+    (tmp_path / "ca.crt").write_bytes(ca.public_bytes(pem))
+    plain = own_key.private_bytes(pem, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+    (tmp_path / "broker.pem").write_bytes(plain + own.public_bytes(pem))
+    context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+    context.load_cert_chain(tmp_path / "broker.pem")
+    return str(tmp_path / "ca.crt"), context
+
+
+_USES = (
+    "digital_signature",
+    "content_commitment",
+    "key_encipherment",
+    "data_encipherment",
+    "key_agreement",
+    "key_cert_sign",
+    "crl_sign",
+    "encipher_only",
+    "decipher_only",
+)
+
+
+async def test_over_tls(certificates, tmp_path):
+    ca, context = certificates
+    async with PlayedBroker(tls=context, login=("kyle", "secret")) as broker:
+        login = {"use_tls": True, "username": "kyle", "password": "secret"}
+        assert await published(broker, output(mqtt_on_off.MqttOnOff, broker, tls_ca=ca, **login), ("on", None)) == [
+            "on"
+        ]
+        # A broker nobody vouches for isn't told the login
+        with pytest.raises(SetupError, match="didn't answer: .*certificate"):
+            await output(mqtt_on_off.MqttOnOff, broker, **login).setup()
+        assert broker.connects == 1
+        unchecked = output(mqtt_on_off.MqttOnOff, broker, tls_check=False, **login)
+        assert await published(broker, unchecked, ("off", None)) == ["off"]
+        with pytest.raises(SetupError, match="The CA certificate at .*none.crt couldn't be read"):
+            await output(mqtt_on_off.MqttOnOff, broker, tls_ca=str(tmp_path / "none.crt"), **login).setup()
+
+
 async def test_a_duty_cycle_and_a_value_are_published(broker):
     dimmer = output(mqtt_duty_cycle.MqttDutyCycle, broker, payload='{"brightness": {duty}}', state_topic="d/state")
     await dimmer.setup()
@@ -203,3 +353,11 @@ async def test_a_duty_cycle_and_a_value_are_published(broker):
             await pump.set(0, "on")
     finally:
         await pump.teardown()
+
+
+def test_what_would_be_sent_as_nothing_has_to_be_filled_in():
+    emptied = {"host": "b", "port": 1883, "topic": "t", "keepalive": None, "off_value": None}
+    assert missing_required(mqtt_value.MODULE["options"], emptied | {"payload": "{value}"}) == [
+        "off_value",
+        "keepalive",
+    ]

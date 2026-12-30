@@ -1,6 +1,7 @@
 """The MQTT Input, with aiomqtt and paho talking to a played broker."""
 
 import asyncio
+import json
 import logging
 import sys
 import uuid
@@ -9,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from mycodo.builtin.inputs import mqtt_subscribe
+from mycodo.builtin.inputs import _json, mqtt_subscribe
 from mycodo.module import ModuleError
 from mycodo.module.testing import FakeContext, create
 
@@ -63,23 +64,23 @@ async def test_values_from_payloads_and_from_their_json(caplog):
         module, context = subscriber(
             broker.port,
             {"topic": "tank/temp"},
-            {"topic": "zigbee/+/air", "path": "humidity", "kind": "humidity", "unit": "percent"},
-            {"topic": "zigbee/+/air", "path": "sensors.1.co2", "kind": "co2", "unit": "ppm"},
+            {"topic": "house/+/air", "path": "humidity", "kind": "humidity", "unit": "percent"},
+            {"topic": "house/+/air", "path": "sensors[1].co2", "kind": "co2", "unit": "ppm"},
         )
         task = await listening(module, context, broker)
         # The two topics are subscribed to once each
-        await eventually(lambda: sorted(broker._clients[0].topics) == ["tank/temp", "zigbee/+/air"])
+        await eventually(lambda: sorted(broker._clients[0].topics) == ["house/+/air", "tank/temp"])
         broker.say("tank/temp", "21.5")
         await eventually(lambda: values(context) == [{0: 21.5}])
         # Two values from one payload, by a topic with a wildcard
-        broker.say("zigbee/bedroom/air", '{"humidity": 55, "sensors": [{"co2": 1}, {"co2": 812}]}')
+        broker.say("house/bedroom/air", '{"humidity": 55, "sensors": [{"co2": 1}, {"co2": 812}]}')
         await eventually(lambda: len(values(context)) == 2)
         assert values(context)[1] == {1: 55.0, 2: 812.0}
         # What isn't a number, or isn't there, is said and not stored
         caplog.set_level(logging.WARNING)
         broker.say("tank/temp", "warm")
-        broker.say("zigbee/bedroom/air", '{"humidity": 60}')
-        broker.say("zigbee/bedroom/air", "not json")
+        broker.say("house/bedroom/air", '{"humidity": 60}')
+        broker.say("house/bedroom/air", "not json")
         await eventually(lambda: "not json" in caplog.text)
         assert values(context)[2:] == [{1: 60.0}]
         assert "Not a number: 'warm'" in caplog.text and "nothing at sensors" in caplog.text
@@ -87,15 +88,30 @@ async def test_values_from_payloads_and_from_their_json(caplog):
 
 
 def test_a_value_is_found_in_a_payload():
-    assert mqtt_subscribe.value_at(" 3.5 ", []) == 3.5
-    assert mqtt_subscribe.value_at('{"a": {"b": [true, "ON", "12"]}}', ["a", "b", "0"]) == 1.0
-    assert mqtt_subscribe.value_at('{"a": {"b": [true, "ON", "12"]}}', ["a", "b", "1"]) == 1.0
-    assert mqtt_subscribe.value_at('{"a": {"b": [true, "ON", "12"]}}', ["a", "b", "2"]) == 12.0
+    assert mqtt_subscribe.value_at(" 3.5 ", "") == 3.5
+    many = '{"a": {"b": [true, "ON", "12"], "pm-2.5": 7}, "soil-temp": 8, "x.y": 9, '
+    many += '"s": [{"id": "in", "t": 1}, {"id": "out", "t": 2}]}'
+    for expression, value in (
+        ("a.b[0]", 1.0),
+        ("a.b[1]", 1.0),
+        ("a.b[-1]", 12.0),
+        ('a."pm-2.5"', 7.0),
+        # A name at the top as it is, whatever is in it
+        ("soil-temp", 8.0),
+        ("x.y", 9.0),
+        ("s[?id=='out'].t | [0]", 2.0),
+        ("max(s[].t)", 2.0),
+        ("length(s)", 2.0),
+    ):
+        assert mqtt_subscribe.value_at(many, expression) == value
     for payload, path, said in (
-        ('{"a": 1}', ["b"], "nothing at b"),
-        ('{"a": [1]}', ["a", "3"], "nothing at a.3"),
-        ('{"a": {"b": 1}}', ["a"], "Not a number"),
-        ("off", [], None),
+        ('{"a": 1}', "b", "nothing at b"),
+        ('{"a": [1]}', "a[3]", r"nothing at a\[3\]"),
+        ('{"a": {"b": 1}}', "a", 'Not a number: {"b": 1}'),
+        ('{"s": [{"t": 1}]}', "s[].t", r"Not a number: \[1\]"),
+        ('{"a": "x"}', "abs(a)", "abs"),
+        ("no JSON", "a", "isn't JSON"),
+        ("off", "", None),
     ):
         if said is None:
             assert mqtt_subscribe.value_at(payload, path) == 0.0
@@ -163,12 +179,12 @@ async def test_a_retained_value_is_stored_only_at_the_time_it_says(monkeypatch):
 
 def test_a_time_is_found_in_a_payload():
     at = mqtt_subscribe.time_at
-    assert at('{"t": "2026-12-20T08:00:00Z"}', ["t"]) == datetime(2026, 12, 20, 8, 0, tzinfo=UTC)
-    assert at('{"t": 1797700000}', ["t"]) == datetime.fromtimestamp(1797700000, UTC)
-    assert at('{"t": 1797700000123}', ["t"]) == datetime.fromtimestamp(1797700000.123, UTC)
+    assert at('{"t": "2026-12-20T08:00:00Z"}', "t") == datetime(2026, 12, 20, 8, 0, tzinfo=UTC)
+    assert at('{"t": 1797700000}', "t") == datetime.fromtimestamp(1797700000, UTC)
+    assert at('{"t": 1797700000123}', "t") == datetime.fromtimestamp(1797700000.123, UTC)
     # Without a zone: this computer's
     naive = datetime(2026, 12, 20, 8, 0)
-    assert at('{"t": "2026-12-20T08:00:00"}', ["t"]) == naive.astimezone().astimezone(UTC)
+    assert at('{"t": "2026-12-20T08:00:00"}', "t") == naive.astimezone().astimezone(UTC)
     # A device whose clock isn't set yet, and a time that's still to come: not when it was measured
     future = (datetime.now(UTC) + timedelta(minutes=5)).isoformat()
     for payload, said in (
@@ -180,15 +196,33 @@ def test_a_time_is_found_in_a_payload():
         (f'{{"t": "{future}"}}', "ahead of this computer's"),
     ):
         with pytest.raises(ValueError, match=said):
-            at(payload, ["t"])
+            at(payload, "t")
 
 
 def test_a_topic_that_cant_be_subscribed_to_is_refused():
     for topic in ("a/#/b", "a+/b", ""):
         with pytest.raises(ModuleError, match="isn't a topic to subscribe to"):
-            mqtt_subscribe.MqttSubscribe.validate(
-                SimpleNamespace(values=[SimpleNamespace(topic="ok/+/fine"), SimpleNamespace(topic=topic)])
-            )
-    mqtt_subscribe.MqttSubscribe.validate(
-        SimpleNamespace(values=[SimpleNamespace(topic="tele/+/SENSOR"), SimpleNamespace(topic="#")])
-    )
+            mqtt_subscribe.MqttSubscribe.validate(SimpleNamespace(values=[value("ok/+/fine"), value(topic)]))
+    mqtt_subscribe.MqttSubscribe.validate(SimpleNamespace(values=[value("tele/+/SENSOR"), value("#")]))
+
+
+def value(topic, path=None, time_path=None):
+    return SimpleNamespace(topic=topic, path=path, time_path=time_path)
+
+
+def test_a_number_that_is_too_big_is_left_out_like_any_other():
+    for text, path in (("Infinity", "ceil(a)"), ("9" * 400, "a"), ("9" * 400, "ceil(a)")):
+        with pytest.raises(ValueError, match="too many digits|ceil"):
+            _json.number(_json.at(json.loads(f'{{"a": {text}}}'), path))
+    with pytest.raises(ValueError, match="Not a time: 999"):
+        mqtt_subscribe.time_at(f'{{"a": {"9" * 400}}}', "a")
+
+
+def test_an_expression_that_isnt_one_is_refused():
+    for path in ("sensors.0.temperature", "a b.c", "a[", "'"):
+        with pytest.raises(ModuleError, match="Value 2: .* isn't a JMESPATH expression: "):
+            mqtt_subscribe.MqttSubscribe.validate(SimpleNamespace(values=[value("t"), value("t", path)]))
+    with pytest.raises(ModuleError, match="The time of value 1: "):
+        mqtt_subscribe.MqttSubscribe.validate(SimpleNamespace(values=[value("t", "a", "b..c")]))
+    fine = [value("t", path) for path in ("soil-temp", " a ", "a[0].b", "s[?id=='x'].t | [0]", "")]
+    mqtt_subscribe.MqttSubscribe.validate(SimpleNamespace(values=fine))

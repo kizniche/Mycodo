@@ -219,8 +219,8 @@ class Measurement(Base):
     name: Mapped[str] = mapped_column(default="")
     # Record it or not
     enabled: Mapped[bool] = mapped_column(default=True)
-    # A change applied to each value before it's stored: {"type": "linear", ...},
-    # {"type": "equation", ...} or {"type": "conversion", ...}
+    # A change applied to each value before it's stored (see mycodo.services.rescale): {"type": "linear", ...} or
+    # {"type": "equation", ...}
     transform: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))
     position: Mapped[int] = mapped_column(default=0)
 

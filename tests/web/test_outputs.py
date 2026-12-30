@@ -206,6 +206,8 @@ def test_a_channels_own_settings(client, daemon):
         "max_on": 3600.0,
         "after_max_on": 600.0,
         "order": [],
+        "force": False,
+        "record_inverted": False,
         "interlocks": [{"channel": fans.id, "wait": 5.0}],
     }
     # The daemon takes it up as the Output runs
@@ -226,6 +228,17 @@ def test_a_channels_own_settings(client, daemon):
         f"/outputs/{relay.id}/channels/{channel.id}/settings", data={k: v for k, v in form.items() if k != "name"}
     )
     assert client.devices.get(relay.id).channels[0].name == "Heater"
+    assert "Left as it is" in page and "Force Command" in page and "Record the duty cycle inverted" not in page
+    assert "Record the duty cycle inverted" in fans_page
+    # A box that isn't ticked is said by the form, and one that isn't on it stays
+    flags = {"flag": ["force", "record_inverted"], "force": "true", "record_inverted": "true", "default": "on"}
+    where = f"/outputs/{fan.id}/channels/{fans.id}/settings"
+    assert client.post(where, data={"csrf": client.csrf, "shutdown": "off"} | flags).status_code == 303
+    settings = client.devices.get(fan.id).channels[0].settings
+    assert (settings["force"], settings["record_inverted"], settings["default"]) == (True, True, "on")
+    client.post(where, data={"csrf": client.csrf, "shutdown": "off", "default": "off", "flag": ["force"]})
+    settings = client.devices.get(fan.id).channels[0].settings
+    assert (settings["force"], settings["record_inverted"]) == (False, True)
     # A PWM channel starts at a duty cycle
     duty = {"csrf": client.csrf, "default": "duty", "default_duty": "25", "shutdown": "off"}
     client.post(f"/outputs/{fan.id}/channels/{fans.id}/settings", data=duty)
@@ -314,7 +327,7 @@ def test_the_apis_channel_addresses(client, daemon, api):
     (shown,) = changed.json()["channels"]
     assert (shown["name"], shown["type"], shown["settings"]["max_on"]) == ("Heater", "on_off", 600.0)
     wrong = api.patch(f"/channels/{channel.id}", json={"settings": {"default": "last"}})
-    assert (wrong.status_code, wrong.json()) == (400, {"error": "default is one of off, on"})
+    assert (wrong.status_code, wrong.json()) == (400, {"error": "default is one of off, on, keep"})
     assert api.patch(f"/channels/{channel.id}", json={"name": None}).status_code == 400
     # An Output can be added through the API too
     added = api.post("/devices", json={"kind": "output", "module": "gpio_pwm", "options": {"pin": "GPIO18"}})

@@ -9,7 +9,8 @@ MODULE: InputModule = {
     "id": "system_memory",
     "name": "Memory",
     "manufacturer": "Linux",
-    "description": "How much memory (RAM) the computer Mycodo runs on has left, and how much Mycodo's daemon takes.",
+    "description": "How much memory (RAM) the computer Mycodo runs on has left, and how much Mycodo itself takes: "
+    "its daemon and its web server.",
     "interfaces": ["none"],
     "period": 300,
     "measurements": [
@@ -32,8 +33,15 @@ MODULE: InputModule = {
             "kind": "memory",
             "unit": "megabyte",
             "name": "Mycodo's daemon",
-            "help": "The part of Mycodo that reads, switches and runs Functions. The web interface and the "
-            "processes of users' modules are programs of their own, and not in it.",
+            "help": "The part of Mycodo that reads, switches and runs Functions. The processes of users' modules are "
+            "programs of their own, and not in it.",
+        },
+        {
+            "channel": 3,
+            "kind": "memory",
+            "unit": "megabyte",
+            "name": "Mycodo's web server",
+            "help": "The part of Mycodo that makes its pages. There's no value while it isn't running.",
         },
     ],
 }
@@ -50,7 +58,25 @@ class SystemMemory(Input):
             daemon = _sizes(PROC / "self" / "status")["VmRSS"]
         except KeyError as missing:
             raise ModuleError(f"Linux doesn't say how much memory there is: no {missing.args[0]}") from None
-        return {0: available, 1: used, 2: daemon}
+        found = {0: available, 1: used, 2: daemon}
+        if (web := _web_server()) is not None:
+            found[3] = web
+        return found
+
+
+def _web_server() -> float | None:
+    """The memory of Mycodo's web server, a program of its own. None when it isn't there."""
+    sizes = []
+    for process in PROC.glob("[0-9]*"):
+        try:
+            # Its interpreter comes first, then the program: only what runs under that name, whatever it's given
+            command = (process / "cmdline").read_bytes().split(b"\0")[:2]
+            if any(word.rsplit(b"/", 1)[-1] == b"mycodo-web" for word in command):
+                sizes.append(_sizes(process / "status")["VmRSS"])
+        except (OSError, KeyError, ModuleError):
+            # It ended meanwhile, or it's another user's
+            continue
+    return sum(sizes) if sizes else None
 
 
 def _sizes(file: Path) -> dict[str, float]:

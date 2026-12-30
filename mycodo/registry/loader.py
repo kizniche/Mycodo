@@ -22,6 +22,7 @@ from mycodo.module.loading import (
     run_text,
 )
 from mycodo.registry import options as option_tools
+from mycodo.registry import pre_output
 from mycodo.registry.check import check_declaration
 from mycodo.registry.options import build_model, validate
 from mycodo.units import Units
@@ -67,8 +68,8 @@ class LoadedModule:
 
     @property
     def options(self) -> list[Mapping[str, Any]]:
-        """The options as declared."""
-        return list(self.declaration.get("options", []))
+        """The options as declared, and those that Mycodo adds."""
+        return pre_output.options_of(self.declaration)
 
     @property
     def options_version(self) -> int:
@@ -183,7 +184,7 @@ def _module(
         id=declaration["id"],
         declaration=declaration,
         cls=cls,
-        options_model=build_model(f"{declaration['id']}_options", declaration.get("options", [])),
+        options_model=build_model(f"{declaration['id']}_options", pre_output.options_of(declaration)),
         channel_options_model=build_model(
             f"{declaration['id']}_channel_options", declaration.get("channel_options", [])
         ),

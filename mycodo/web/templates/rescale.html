@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Rescale") }} · {{ measured_name }} · {{ device.name }} · Mycodo{% endblock %}
+{% block heading %}<a href="/{{ kind.path }}">{{ _(kind.plural) }}</a> › <a href="/{{ kind.path }}/{{ device.id }}#measurements">{{ device.name }}</a> › {{ _("Rescale %(name)s", name=measured_name) }}{% endblock %}
+{% block content %}
+{% if problem %}<p class="error" role="alert">{{ problem }}</p>{% endif %}
+<form class="card form" method="post" action="{{ form_at }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <p>{{ _("Each value is changed before it's recorded, and can be of another kind afterwards. That's how the volts of an analog sensor become a pH, a distance or a pressure.") }}</p>
+  <p>{{ _("The device reports: %(what)s", what=reported) }}</p>
+  <p class="muted small">{{ _("It counts from now on. What was recorded before stays as it is, so for a sensor that has recorded for a while, a new device can be the better choice.") }}</p>
+  <fieldset{% if not may_edit %} disabled{% endif %}>
+    <div id="options">{% include "partials/option_fields.html" %}</div>
+    {% if may_edit %}<div class="bar"><button type="submit" class="primary">{{ _("Save") }}</button> <a href="/{{ kind.path }}/{{ device.id }}#measurements">{{ _("Cancel") }}</a></div>{% endif %}
+  </fieldset>
+</form>
+{% endblock %}

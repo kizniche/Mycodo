@@ -30,7 +30,7 @@ from starlette.datastructures import FormData
 from mycodo.db import Permission
 from mycodo.hardware.i2c import identity
 from mycodo.module.program import RUN_MODULE
-from mycodo.registry import InvalidOptions, LoadedModule, Registry
+from mycodo.registry import InvalidOptions, LoadedModule, Registry, pre_output
 from mycodo.registry import options as option_tools
 from mycodo.registry.commands import commands as declared_commands
 from mycodo.registry.commands import offered
@@ -46,6 +46,7 @@ from mycodo.services import (
     NotFound,
     Places,
     ServiceError,
+    rescale,
 )
 from mycodo.services.devices import (
     START_OVER,
@@ -55,6 +56,7 @@ from mycodo.services.devices import (
     UsedBy,
     _Unset,
     action_lists,
+    can_be_left,
     channel_label,
     commands_of,
     lists_undone,
@@ -1143,12 +1145,18 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
                 used=used,
                 run=run,
                 orders=_orders(device, used),
+                may_be_left=module is not None and can_be_left(module),
                 pages={one.key: one.path for one in KINDS},
                 lines=await daemon.log(device.id) if login.user.may(Permission.VIEW_LOGS) else [],
                 # Saving options that choose a device to run needs the permission to run one
                 may_save=may_edit and (may_run or not chooses_devices(module)),
                 commands=command_views(device, module, picks),
                 measured_help=_measured_help(device, module),
+                rescaled={
+                    one.id: rescale.in_words(one.transform) if one.transform else ""
+                    for one in device.measurements
+                    if one.can_be_rescaled
+                },
                 uses=await run_in_threadpool(devices.uses_lines, device.id) if kind.key in WITH_ACTIONS else [],
                 list_choices=lists_of(device) if kind.key in WITH_ACTIONS else [],
                 in_order=bool(lists_undone(module)),
@@ -1314,6 +1322,79 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
             await daemon.units_changed(device.id)
         return RedirectResponse(f"{base}/{device.id}?saved=1#measurements", 303)
 
+    def find_rescaled(device_id: str, measurement_id: str) -> tuple[DeviceInfo, MeasurementInfo]:
+        """A device with one of its measurements that can be rescaled."""
+        device = find(device_id)
+        for one in device.measurements:
+            if one.id == measurement_id and one.can_be_rescaled:
+                return device, one
+        raise site.refused("There's no such measurement, or it can't be rescaled", 404)
+
+    def rescale_fields(
+        one: MeasurementInfo, values: Mapping[str, Any], errors: Mapping[str, str] | None = None
+    ) -> list[forms.Field]:
+        return forms.fields(rescale.OPTIONS, values, errors, units=registry.units)
+
+    def rescaling_of(one: MeasurementInfo) -> dict[str, Any]:
+        return rescale.as_options(one.kind, one.source_unit, one.transform)
+
+    async def rescale_page(
+        request: Request,
+        login: LoginInfo,
+        device: DeviceInfo,
+        one: MeasurementInfo,
+        values: Mapping[str, Any],
+        errors: Mapping[str, str] | None = None,
+        problem: str = "",
+    ) -> Response:
+        here, units = f"{base}/{device.id}/measurements/{one.id}/rescale", registry.units
+        more = context(
+            login,
+            device=device,
+            measurement=one,
+            measured_name=one.name or _kind_name(units, one.reported_kind),
+            reported=", ".join((_kind_name(units, one.reported_kind), _unit_name(units, one.reported_unit))),
+            fields=rescale_fields(one, values, errors),
+            form_at=here,
+            problem=problem,
+            may_edit=login.user.may(Permission.EDIT_SETTINGS),
+        )
+        return site.page(request, "rescale.html", login, status=400 if problem else 200, **more)
+
+    @app.get(base + "/{device_id}/measurements/{measurement_id}/rescale", response_class=HTMLResponse)
+    async def show_rescale(request: Request, device_id: str, measurement_id: str) -> Response:
+        login = await run_in_threadpool(site.logged_in, request, Permission.VIEW_SETTINGS)
+        device, one = await run_in_threadpool(find_rescaled, device_id, measurement_id)
+        return await rescale_page(request, login, device, one, rescaling_of(one))
+
+    @app.post(base + "/{device_id}/measurements/{measurement_id}/rescale/form", response_class=HTMLResponse)
+    async def redraw_rescale(request: Request, device_id: str, measurement_id: str) -> Response:
+        """Its fields again, for what's typed so far. Nothing is saved."""
+        login = await run_in_threadpool(site.logged_in, request, Permission.EDIT_SETTINGS)
+        form = await request.form()
+        site.checked(request, login, _text(form, "csrf"))
+        device, one = await run_in_threadpool(find_rescaled, device_id, measurement_id)
+        found = rescale_fields(one, forms.read(rescale.OPTIONS, form, rescaling_of(one), units=registry.units))
+        more = context(login, fields=found, device=device, form_at=request.url.path.removesuffix("/form"))
+        return site.page(request, "partials/option_fields.html", login, **more)
+
+    @app.post(base + "/{device_id}/measurements/{measurement_id}/rescale")
+    async def save_rescale(request: Request, device_id: str, measurement_id: str) -> Response:
+        login = await run_in_threadpool(site.logged_in, request, Permission.EDIT_SETTINGS)
+        form = await request.form()
+        site.checked(request, login, _text(form, "csrf"))
+        device, one = await run_in_threadpool(find_rescaled, device_id, measurement_id)
+        values = forms.read(rescale.OPTIONS, form, rescaling_of(one), units=registry.units)
+        try:
+            await run_in_threadpool(devices.update_measurements, device.id, {one.id: {"rescale": values}})
+        except InvalidOptions as error:
+            problem = "Not saved: see what's marked below."
+            return await rescale_page(request, login, device, one, values, error.errors, problem)
+        except ServiceError as error:
+            return await rescale_page(request, login, device, one, values, problem=f"Not saved. {error}")
+        await daemon.reload(device.id)
+        return RedirectResponse(f"{base}/{device.id}?saved=1#measurements", 303)
+
     @app.post(base + "/{device_id}/active")
     async def set_active(request: Request, device_id: str) -> Response:
         login = await run_in_threadpool(site.logged_in, request, Permission.EDIT_CONTROLLERS)
@@ -1342,7 +1423,7 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
         device = await run_in_threadpool(find, device_id)
         problem, measured = "", []
         try:
-            values = await daemon.measure(device.id)
+            values = await daemon.measure(device.id, pre_output.seconds(device.options))
         except DaemonDown:
             problem = "The daemon isn't running, so nothing can be measured."
         except DaemonRefused as error:
@@ -1667,6 +1748,10 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
                         problem = "A duty cycle is a number from 0 to 100"
                 elif typed:
                     settings[name] = typed
+            for name in ("force", "record_inverted"):
+                # A box that isn't ticked isn't sent: the page says which there are
+                if name in form.getlist("flag"):
+                    settings[name] = _text(form, name) == "true"
             for name in ("min_on", "min_off", "max_on"):
                 typed = _text(form, name)
                 try:
@@ -2177,9 +2262,9 @@ def _measured(units: Units, device: DeviceInfo, values: Mapping[str, float]) -> 
         name, symbol = f"Channel {channel}", ""
         if measurement is not None:
             with contextlib.suppress(UnitError):
-                name = measurement.name or units.kind(measurement.kind).name
+                name = measurement.name or units.kind(measurement.reported_kind).name
             with contextlib.suppress(UnitError):
-                symbol = units.unit(measurement.source_unit).symbol
+                symbol = units.unit(measurement.reported_unit).symbol
         found.append((name, number(float(value)), symbol))
     return found
 

@@ -52,11 +52,15 @@ from mycodo.services.devices import LIMIT_MAX, STATE_MEASUREMENTS, channel_label
 SWITCH_TIMEOUT = 15.0
 # Seconds between looks at what the hardware reports, for a module that can read it back
 CHECK_INTERVAL = 30.0
+# The least of them, where an option of the module says how many
+LOOK_LEAST = 1.0
 # What's recorded for a channel whose state isn't known: after Mycodo ended without switching it
 UNKNOWN = -1.0
 ON, OFF = "on", "off"
 # What switches a channel when nobody asks
 STARTUP, SHUTDOWN, TIMER, LONGEST, OUTSIDE = "startup", "shutdown", "its timer", "its longest time on", "outside Mycodo"
+# A channel's setting that nothing is switched, and what's said of one that was left so when it started
+KEEP, LEFT = "keep", f"{STARTUP} (left as it was)"
 # What switched one that switches others, when one of those was switched by itself
 MEMBERS = "its outputs"
 # What switches a channel off whose switching on failed: it can be on all the same
@@ -157,6 +161,9 @@ class ChannelState:
     unsure_how: bool = False
     # Its module's process ended since it was set: it isn't known what it's at, only what it should be at
     lost: bool = False
+    # Left as it was when its Output started: there's nothing to set it to. What it's at isn't known until the
+    # hardware says so, or something switches it
+    left: bool = False
     # How many times switching it off has failed: tried again until it works
     overdue: int = 0
     # Of one that's to carry on from this: a user switched it off since, and was told it's off when it starts
@@ -202,12 +209,13 @@ class ChannelState:
         return bool(self.on) and self.timer_by not in ("", TIMER, LONGEST)
 
     def value(self) -> float:
-        """What's recorded: 1 or 0, the duty cycle, or the amount."""
+        """What's recorded: 1 or 0, the duty cycle, also inverted where that's set, or the amount."""
         if self.state == "unknown":
             return UNKNOWN
         if self.type == "on_off":
             return 1.0 if self.on else 0.0
-        return float(self.amount or 0.0) if self.on else 0.0
+        amount = float(self.amount or 0.0) if self.on else 0.0
+        return 100.0 - amount if self.type == "pwm" and self.settings.get("record_inverted") else amount
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -466,7 +474,7 @@ class OutputRunner(Runner):
         """Wait before it's tried again. Not for long while a channel should be off."""
         if self._calls.can_end and seconds > OFF_AGAIN_MOST:
             if self._started:
-                offs = any(self._goes_off(channel) for channel in self.channels.values())
+                offs = any(self._goes_off(one) for one in self.channels.values() if not self._is_left(one))
             else:
                 offs = any(not on for on, _, _ in self._how_to_start())
             if offs:
@@ -482,7 +490,8 @@ class OutputRunner(Runner):
         """See to it that it goes on as it should. Returns whether its module's process ended: False when
         there's nothing to watch."""
         loop = asyncio.get_running_loop()
-        look_at = loop.time() + self._check_interval if self._reads else math.inf
+        every = self._looks_every()
+        look_at = loop.time() + every
         while not self._stopped and (self._reads or self._calls.can_end):
             wait = min(look_at, self._ons_at or math.inf) - loop.time()
             with contextlib.suppress(TimeoutError):
@@ -495,8 +504,19 @@ class OutputRunner(Runner):
                 await self._switch_the_others_on()
             if loop.time() >= look_at:
                 await self._look_at_each()
-                look_at = loop.time() + self._check_interval
+                look_at = loop.time() + every
         return False
+
+    def _looks_every(self) -> float:
+        """Seconds between looks at what the hardware is at. Endless for a module that can't say, or isn't to."""
+        option = self._module.declaration.get("look_every")
+        if not self._reads or option is None:
+            return self._check_interval if self._reads else math.inf
+        every = getattr(self._context.options, option, None)
+        if every is None:
+            # Emptied: as if it had never been filled in
+            every = next(one.get("default") for one in self._module.options if one["id"] == option) or 0.0
+        return max(every, LOOK_LEAST) if every > 0 else math.inf
 
     async def _look_at_each(self) -> None:
         for channel in self.channels.values():
@@ -543,7 +563,7 @@ class OutputRunner(Runner):
         """Take note of an off that can't be done now. Returns what whoever asked for it is told."""
         if channel.hold is not None and not force:
             raise Refused(f"{channel.label} is held {channel.hold} by {channel.hold_by or 'a user'}: release it first")
-        if channel.on and not channel.overdue:
+        if channel.on and not channel.overdue or self._started and self._is_left(channel):
             shortest = channel.settings.get("min_on") or 0.0
             left = channel.on_at + shortest - asyncio.get_running_loop().time() if channel.on_at is not None else 0.0
             if left > 0 and not force:
@@ -613,11 +633,17 @@ class OutputRunner(Runner):
         channel.overdue, channel.timer_by = 1, by
         return True
 
+    @staticmethod
+    def _is_left(channel: ChannelState) -> bool:
+        """Whether a channel was left as it is, and it isn't known yet what that is. Not one that should be off:
+        that's still to be done, also when the hardware says meanwhile that it's on."""
+        return channel.on is None and channel.left and channel.hold != OFF and not channel.overdue
+
     def _waits(self, channel: ChannelState) -> bool:
         """Whether a channel is still to be set after its module was started again. A dose isn't given
         again, because it isn't known whether it was: only an off is done."""
         if channel.on is None:
-            return True
+            return not self._is_left(channel)
         given = channel.dose and channel.on and not (_should_be_off(channel) or channel.hold == OFF)
         return channel.lost and not given
 
@@ -665,7 +691,7 @@ class OutputRunner(Runner):
                 if channel.on is not None and self._waits(channel):
                     with contextlib.suppress(Exception):
                         await self._set_again(channel)
-                elif channel.on is None:
+                elif channel.on is None and not channel.left:
                     start = next(start for _, _, start in self._how_to_start(channel.number))
                     # What went wrong is the channel's problem, and in the log
                     with contextlib.suppress(Exception):
@@ -710,7 +736,7 @@ class OutputRunner(Runner):
     ) -> tuple[bool, ChannelState, Callable[[], Awaitable[None]]]:
         saved = self._context.state
         # Nothing of a start that failed
-        channel.hold, channel.hold_by = None, ""
+        channel.hold, channel.hold_by, channel.left = None, "", False
         held_on = was is not None and was.hold == ON
         off_by = self._starts_off(channel.id, held_on, self._calls.can_end) if self._starts_off is not None else None
         if off_by is not None and held_on:
@@ -752,10 +778,15 @@ class OutputRunner(Runner):
             )
         if off_by is None and self._kept_off is not None:
             off_by = self._kept_off(channel.id)
+        if off_by is None and was is not None and was.left and was.overdue:
+            # Left as it was, and its off was still being tried
+            off_by = was.timer_by
         if off_by is not None:
             wanted_by = off_by
             return False, channel, lambda: off(wanted_by)
         wanted = channel.settings.get("default", OFF)
+        if wanted == KEEP or (was is not None and was.left):
+            return False, channel, lambda: self._leave_it(channel, was)
         if isinstance(wanted, int | float) and not isinstance(wanted, bool):
             on, amount = wanted > 0, float(wanted)
         else:
@@ -777,10 +808,29 @@ class OutputRunner(Runner):
 
         return on, channel, as_set
 
+    async def _leave_it(self, channel: ChannelState, was: ChannelState | None) -> None:
+        """Switch nothing as it starts. What it's at is what the hardware says, where it can be asked."""
+        channel.left, channel.by = True, LEFT
+        try:
+            await self._look(channel)
+        except Exception as error:
+            if self._gone.is_set():
+                raise
+            self._context.log.warning("%scouldn't be asked what it's at: %s", _in_log(channel), reason(error))
+        if channel.on is None:
+            if was is not None and was.left:
+                # It wasn't known before either
+                channel.recorded_at = was.recorded_at
+            else:
+                # What was recorded last may not be so any more
+                self._record(channel)
+            self._context.log.info("%sleft as it was: it isn't known what it's at", _in_log(channel))
+            self._tell(channel)
+
     def _as_it_was(self, channel: ChannelState, was: ChannelState) -> None:
         channel.on, channel.amount, channel.last_amount = was.on, was.amount, was.last_amount
         channel.on_at, channel.off_at, channel.since, channel.by = was.on_at, was.off_at, was.since, was.by
-        channel.recorded_at, channel.last_on_at = was.recorded_at, was.last_on_at
+        channel.recorded_at, channel.last_on_at, channel.left = was.recorded_at, was.last_on_at, was.left
         # What isn't known of it, or is wrong with it, still isn't until a switch works: what it's never
         # on together with stays off meanwhile
         channel.problem, channel.unsure, channel.lost = was.problem, was.unsure, was.lost
@@ -802,6 +852,9 @@ class OutputRunner(Runner):
         on its timer, its longest time on counted from when it went on, and its hold. Nothing
         changes, so nothing is recorded or said, unless its module's process had ended."""
         self._as_it_was(channel, was)
+        if channel.value() != was.value():
+            # It's recorded in another way from now: inverted, or no longer
+            self._record(channel)
         if channel.dose and was.on and was.on_at is not None and not _should_be_off(was):
             longest = channel.settings.get("max_on") or math.inf
             if asyncio.get_running_loop().time() - was.on_at >= longest:
@@ -1118,8 +1171,12 @@ class OutputRunner(Runner):
         self.device = self._context.device = device
         self._context.renamed(device)
         self._calls.refresh()
+        before = {channel.number: channel.value() for channel in self.channels.values()}
         self._describe(device)
         for channel in self.channels.values():
+            if channel.value() != before.get(channel.number, channel.value()):
+                # It's recorded in another way from now: inverted, or no longer
+                self._record(channel)
             if channel.overdue:
                 # Its off is being tried again: no limit changes that
                 self._tell(channel)
@@ -1197,7 +1254,7 @@ class OutputRunner(Runner):
             for number, was in self._resume.channels.items():
                 if (one := self.channels.get(number)) is not None and one.on is None:
                     self._as_it_was(one, was)
-        left = [channel for channel in self.channels.values() if channel.settings.get("shutdown", OFF) != "keep"]
+        left = [channel for channel in self.channels.values() if channel.settings.get("shutdown", OFF) != KEEP]
         for last in (False, True):
             if (self._is_gone or not self._ready) and any(_is_not_as_it_stops(channel) for channel in left):
                 if self.stuck and self._calls.running is not None:
@@ -1238,7 +1295,7 @@ class OutputRunner(Runner):
     def owes(self) -> bool:
         """Whether it was left for the next one to carry on from, and a channel isn't at what it stops as."""
         return self.kept is not None and any(
-            was.settings.get("shutdown", OFF) != "keep" and _is_not_as_it_stops(was)
+            was.settings.get("shutdown", OFF) != KEEP and _is_not_as_it_stops(was)
             for was in self.kept.channels.values()
         )
 
@@ -1286,7 +1343,7 @@ class OutputRunner(Runner):
                 continue
             if channel.on is None:
                 self._as_it_was(channel, was)
-            if channel.settings.get("shutdown", OFF) != "keep" and _is_not_as_it_stops(channel):
+            if channel.settings.get("shutdown", OFF) != KEEP and _is_not_as_it_stops(channel):
                 self._context.log.error("%scouldn't be set to what it stops as", _in_log(channel))
                 self._not_as_it_stops(channel)
 
@@ -1414,7 +1471,7 @@ class OutputRunner(Runner):
                 if on and channel.on is None:
                     # Its first switch: it can have been done
                     channel.unsure = True
-                if self._started and not on and channel.on:
+                if self._started and not on and (channel.on or channel.on is None and channel.left):
                     # Done once there's a process again, and by nobody else
                     self._no_timer(channel)
                     channel.overdue, channel.timer_by = tries + 1, by
@@ -1538,6 +1595,10 @@ class OutputRunner(Runner):
             reported = float(said)
             differs = abs(reported - (channel.amount or 0.0 if channel.on else 0.0)) > 0.5
         channel.reported = reported
+        if channel.on is None and not just_set:
+            # Left as it was, and only now it's known what that is
+            self._is_at(channel, reported, LEFT)
+            return
         if not differs:
             was_known = channel.state != "unknown"
             channel.unsure = channel.unsure_how = channel.lost = False
@@ -1566,6 +1627,11 @@ class OutputRunner(Runner):
             # It should be off and isn't: that's not something else that switched it on
             return
         # Later: something else switched it. What it is now is what's recorded.
+        self._is_at(channel, reported, OUTSIDE)
+        self._all_right()
+
+    def _is_at(self, channel: ChannelState, reported: bool | float, by: str) -> None:
+        """Take over what the hardware says a channel is at, which wasn't switched from here."""
         channel.unsure = channel.lost = False
         channel.on = bool(reported) if isinstance(reported, bool) else reported > 0
         if channel.type != "on_off":
@@ -1575,14 +1641,13 @@ class OutputRunner(Runner):
             channel.on_at = now
         else:
             channel.off_at = channel.last_on_at = now
-        channel.by, channel.since, channel.problem = OUTSIDE, datetime.now(UTC), ""
+        channel.by, channel.since, channel.problem = by, datetime.now(UTC), ""
         self._no_timer(channel)
         longest = channel.settings.get("max_on") or 0.0
         if channel.on and longest:
             self._off_later(channel, longest, LONGEST)
         self._record(channel)
-        self._say(channel, None, OUTSIDE)
-        self._all_right()
+        self._say(channel, None, by)
         self._tell(channel)
 
     def _off_later(self, channel: ChannelState, seconds: float, by: str, due: bool = False) -> None:
@@ -1740,7 +1805,7 @@ def _should_be_off(was: ChannelState) -> bool:
 def _is_not_as_it_stops(channel: ChannelState) -> bool:
     """Whether a channel is on, may be, or should be on once it's stopped. Not one that was never set."""
     if channel.on is None:
-        return channel.unsure
+        return channel.unsure or channel.left
     return channel.on or channel.state == "unknown" or _stops_on(channel)
 
 

@@ -15,6 +15,7 @@ import logging
 import math
 import zlib
 from collections.abc import Callable, Mapping
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -454,8 +455,13 @@ class InputRunner(Runner):
         stop_timeout: float = STOP_TIMEOUT,
         retry_interval: float = RETRY_INTERVAL,
         calls: Calls | None = None,
+        before: Callable[[], AbstractAsyncContextManager[None]] = contextlib.nullcontext,
     ) -> None:
+        """
+        :param before: what's done around each measurement: its Pre Output
+        """
         super().__init__(module, context, on_change, setup_timeout, stop_timeout, calls)
+        self._before = before
         self._listens = bool(module.declaration.get("listens", False))
         self._period = self.device.period or 15.0
         # A measurement can take as long as the usual limit, or the period when that's longer
@@ -561,6 +567,12 @@ class InputRunner(Runner):
         return wait
 
     async def _measure(self) -> dict[int, float]:
+        async with self._before():
+            values = await self._measured()
+        return self._take(values)
+
+    async def _measured(self) -> Mapping[int, Any]:
+        """What the module measures now."""
         await self._set_up()
         if self._stopped:
             # Stopped while setup() ran: nothing more of the module is called
@@ -568,6 +580,10 @@ class InputRunner(Runner):
         values = await self._calls.call("measure", self._measure_timeout)
         if not isinstance(values, Mapping):
             raise ModuleError(f"measure() returns values by channel, such as {{0: 21.5}}, not {type(values).__name__}")
+        return values
+
+    def _take(self, values: Mapping[int, Any]) -> dict[int, float]:
+        """Record it. Returns the numbers among it."""
         refused = self._context.take(values)
         self.status.last_measured_at = datetime.now(UTC)
         numbers = {channel: _number(value) for channel, value in values.items() if channel not in refused}

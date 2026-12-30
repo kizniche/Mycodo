@@ -55,7 +55,8 @@ MODULE: FunctionModule = {
         "With a measurement you say at which value it gives how much, for two values. In between it gives a part of "
         "it: a fan with 20 % at 22 °C and 100 % at 30 °C turns at 60 % at 26 °C. Below the lower and above the higher "
         "value it stays at what you set for them.",
-        "This doesn't try to reach anything. To hold a temperature or a pH at a value, use a PID or an On/Off Control.",
+        "This doesn't try to reach anything. To hold a temperature or a pH at a value, use a PID or a Bang-Bang "
+        "Control.",
         "To set it up: choose what it follows and the output, save, and activate it.",
     ],
     "period": 60,
@@ -267,7 +268,7 @@ class Follow(Driving, Function):
         if self._driven[""].about().type == ON_OFF:
             raise ModuleError(
                 "This output is on or off, and a percentage is followed. Choose a method that gives on and off, an "
-                "output with a duty cycle, or use an On/Off Control"
+                "output with a duty cycle, or use a Bang-Bang Control"
             )
 
     def _go_without(self, why: str, now: float) -> None:

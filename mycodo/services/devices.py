@@ -41,10 +41,11 @@ from mycodo.hardware.i2c import SYS
 from mycodo.hardware.i2c import buses as i2c_buses
 from mycodo.hardware.i2c import identity as bus_identity
 from mycodo.module import ModuleError
-from mycodo.registry import InvalidOptions, LoadedModule, Registry, UnknownModule
+from mycodo.registry import InvalidOptions, LoadedModule, Registry, UnknownModule, pre_output
 from mycodo.registry import options as option_tools
 from mycodo.registry.check import PERIOD_MAX
 from mycodo.registry.commands import commands as declared_commands
+from mycodo.services import rescale
 from mycodo.services.linked import Link, links, switches_others
 from mycodo.units import UnitError, Units
 from mycodo.zone import system_zone
@@ -202,7 +203,8 @@ class MeasurementInfo:
     # The channel's number
     channel: int | None
     kind: str
-    # The unit the module reports, the unit values are stored in, and the unit to show them in (None: the preference)
+    # The unit values are in when they're recorded (after the change below, if there's one), the unit they're stored
+    # in, and the unit to show them in (None: the preference)
     source_unit: str
     storage_unit: str
     display_unit: str | None
@@ -214,6 +216,17 @@ class MeasurementInfo:
     on_change: bool = False
     # The lowest and highest value it can have, in the unit the module reports (None: no limit)
     range: tuple[float | None, float | None] | None = None
+    # Whether the user can have it rescaled
+    can_be_rescaled: bool = False
+
+    @property
+    def reported_kind(self) -> str:
+        """What the module reports, before it's rescaled."""
+        return str(self.transform["of"]["kind"]) if self.transform else self.kind
+
+    @property
+    def reported_unit(self) -> str:
+        return str(self.transform["of"]["unit"]) if self.transform else self.source_unit
 
 
 @dataclass(frozen=True, slots=True)
@@ -339,9 +352,9 @@ START_OVER: Final = "start_over"
 ACTIONS_MOST: Final = 50
 # A channel's default state is what it's at when Mycodo starts, and whenever no Function controls it.
 # The other is what it's set to when its device stops. A PWM channel can have a duty cycle for either.
-# "keep" leaves it as it is when it stops. There's no "as it was" at the start: how long the system
-# was off isn't known, so switching something on because it was on then can be dangerous.
-DEFAULT_STATES: Final = ("off", "on")
+# "keep" leaves it as it is, for either: nothing is switched. That isn't "as it was" at the start: how long the
+# system was off isn't known, so switching something on because it was on then can be dangerous.
+DEFAULT_STATES: Final = ("off", "on", "keep")
 SHUTDOWN_STATES: Final = ("off", "on", "keep")
 # Seconds the limits can be at most: a week
 LIMIT_MAX: Final = 7 * 86400.0
@@ -351,6 +364,11 @@ STAY_OFF: Final = "stay_off"
 CHANNEL_DEFAULTS: Final[Mapping[str, Any]] = {
     "default": "off",
     "shutdown": "off",
+    # Whether what's asked for is sent each time, though the output is at that already. None: as its module's
+    # kind of connection has it (sends_again())
+    "force": None,
+    # Whether a duty cycle is recorded as 100 minus what it is
+    "record_inverted": False,
     # Seconds it stays on at least, stays off at least, and stays on at most. 0 is no limit.
     "min_on": 0.0,
     "min_off": 0.0,
@@ -380,6 +398,18 @@ def channel_settings(stored: Mapping[str, Any]) -> dict[str, Any]:
     settings = {key: saved.get(key, default) for key, default in CHANNEL_DEFAULTS.items()}
     settings["order"] = list(settings["order"])
     return settings
+
+
+def can_be_left(module: LoadedModule) -> bool:
+    """Whether an Output's channel can be left as it is when Mycodo starts. A pin of the board is taken then, and
+    what's at it afterwards is only known where the module can read it."""
+    return "get" in module.methods or "gpio" not in module.declaration.get("interfaces", ())
+
+
+def sends_again(module: LoadedModule) -> bool:
+    """Whether an Output's channel is sent a command again, if the user didn't say: one that can have missed it,
+    over the network or a radio, and one that switches such others."""
+    return switches_others(module) or bool({"network", "bluetooth"} & set(module.declaration.get("interfaces", ())))
 
 
 GROUPED_KINDS = (DeviceKind.INPUT, DeviceKind.OUTPUT, DeviceKind.FUNCTION)
@@ -546,17 +576,14 @@ class DeviceService:
             ]
             if has:
                 own += has
-                if not declared.get("values_of") and (has[0].kind, has[0].source_unit) != (
-                    declared["kind"],
-                    declared["unit"],
-                ):
+                reported = _reported(has[0])
+                if not declared.get("values_of") and reported != (declared["kind"], declared["unit"]):
                     logger.warning(
                         "%s of %s was %s in %s, and %s has it as %s in %s now: what's recorded is still taken for the "
                         "first. In a module, something else that's measured gets a new channel number",
                         declared.get("name") or f"Channel {declared['channel']}",
                         device.name,
-                        has[0].kind,
-                        has[0].source_unit,
+                        *reported,
                         module.name,
                         declared["kind"],
                         declared["unit"],
@@ -960,6 +987,11 @@ class DeviceService:
                     raise ServiceError("The settings are given by name")
                 merged = channel_settings(stored) | {k: v for k, v in settings.items() if k != INTERLOCKS}
                 checked = self._checked_settings(kind, merged)
+                if checked["default"] == "keep" and module is not None and not can_be_left(module):
+                    raise ServiceError(
+                        "This output can't be left as it is when Mycodo starts: a pin is set up then, and it can't be "
+                        "read what it's at"
+                    )
                 are_functions = select(Device.id).where(Device.kind == DeviceKind.FUNCTION, Device.parent_id.is_(None))
                 functions = set(session.scalars(are_functions))
                 if "order" in settings and (unknown := [one for one in checked["order"] if one not in functions]):
@@ -994,6 +1026,11 @@ class DeviceService:
             else:
                 value = float(value)
             settings[key] = value
+        if not isinstance(given["force"], bool | None) or not isinstance(given["record_inverted"], bool):
+            raise ServiceError("force and record_inverted are true or false")
+        settings["force"], settings["record_inverted"] = given["force"], given["record_inverted"]
+        if settings["record_inverted"] and kind != "pwm":
+            raise ServiceError("Only a duty cycle can be recorded inverted")
         for key, label in (
             ("min_on", "The shortest time on"),
             ("min_off", "The shortest time off"),
@@ -1070,7 +1107,7 @@ class DeviceService:
 
     def update_measurements(self, device_id: str, changes: Mapping[str, Mapping[str, Any]]) -> DeviceInfo:
         """Change several measurements of a device, all of them or none: by measurement ID, the ``name``,
-        ``enabled`` and ``display_unit`` to set."""
+        ``enabled``, ``display_unit`` and ``rescale`` to set. For the last, see ``mycodo.services.rescale``."""
         with self._database.write() as session:
             device = self._device(session, device_id)
             own = {measurement.id: measurement for measurement in device.measurements}
@@ -1094,7 +1131,7 @@ class DeviceService:
         return found
 
     def _change_measurement(self, session: Session, measurement: Measurement, given: Mapping[str, Any]) -> None:
-        unknown = set(given) - {"name", "enabled", "display_unit"}
+        unknown = set(given) - {"name", "enabled", "display_unit", "rescale"}
         if unknown:
             raise ServiceError(f"A measurement has no {', '.join(sorted(unknown))} to set")
         if "name" in given:
@@ -1102,6 +1139,8 @@ class DeviceService:
             if not isinstance(name, str) or len(name.strip()) > MEASUREMENT_NAME_MAX:
                 raise ServiceError(f"A measurement's name has at most {MEASUREMENT_NAME_MAX} characters")
             measurement.name = name.strip()
+        if "rescale" in given:
+            self._rescale(session, measurement, given["rescale"])
         if "display_unit" in given:
             unit = given["display_unit"]
             stored_in = self._storage_unit(measurement.kind, measurement.source_unit)
@@ -1121,6 +1160,44 @@ class DeviceService:
                 # The daemon runs a device with the measurements it records, and notices a device by
                 # when it was changed. A name or the unit it's shown in is nothing the daemon uses.
                 measurement.device.updated_at = utcnow()
+
+    def _rescale(self, session: Session, measurement: Measurement, given: Mapping[str, Any]) -> None:
+        """Have each value changed before it's recorded, or not any more."""
+        device = measurement.device
+        if not self._can_be_rescaled(self._registry.find(device.kind, device.module), measurement):
+            raise ServiceError("This measurement can't be rescaled")
+        if not isinstance(given, Mapping):
+            raise ServiceError("rescale is an object with a method")
+        kind, unit = reported = _reported(measurement)
+        changed = rescale.from_options(given, self._registry.units)
+        if changed is not None:
+            kind, unit = str(given["kind"]), str(given["unit"])
+            changed["of"] = {"kind": reported[0], "unit": reported[1]}
+        if changed == measurement.transform and (kind, unit) == (measurement.kind, measurement.source_unit):
+            return
+        was = (measurement.kind, self._storage_unit(measurement.kind, measurement.source_unit))
+        if (kind, self._storage_unit(kind, unit)) != was:
+            uses = [use for use in self._uses(session, device, [measurement.id]) if use.owner_kind != "widget"]
+            if uses:
+                # A setpoint of 7 V isn't one of pH 7
+                names = " and ".join(dict.fromkeys(use.owner_name for use in uses))
+                raise ServiceError(
+                    f"It's used by {names}, and what's set there is for values in {was[1]}. Choose another measurement "
+                    "there first, rescale this one, and choose it again"
+                )
+            measurement.display_unit = None
+        measurement.kind, measurement.source_unit, measurement.transform = kind, unit, changed
+        # The daemon runs the device with it
+        device.updated_at = utcnow()
+
+    def _can_be_rescaled(self, module: LoadedModule | None, measurement: Measurement) -> bool:
+        """What a sensor reports, or a Function works out. Not what a channel is set to, or a setpoint in another
+        measurement's unit, nor what's stored only when it changes: a door is open or closed."""
+        if module is None or module.kind not in (DeviceKind.INPUT, DeviceKind.FUNCTION) or not measurement.channel:
+            return False
+        number = measurement.channel.number
+        declared = [one for one in module.declaration.get("measurements", []) if one["channel"] == number]
+        return not any(one.get("values_of") or one.get("on_change") for one in declared)
 
     def display_units(self, kind: str, stored_in: str) -> list[str]:
         """The units a measurement of a kind can be shown in: the ones its stored values convert to."""
@@ -1431,7 +1508,7 @@ class DeviceService:
                     owner = self._device(session, use.owner_id)
                     kind, enabled = owner.kind, owner.enabled
                     module = self._registry.find(owner.kind, owner.module)
-                    declared = module.declaration.get("options", ()) if module is not None else ()
+                    declared = module.options if module is not None else []
                     what_for = next((str(one["label"]) for one in declared if one["id"] == what_for), what_for)
                     shown_on = owner.parent if owner.parent is not None else owner
                     page_kind, page_id = shown_on.kind, shown_on.id
@@ -1525,6 +1602,8 @@ class DeviceService:
             with self._database.read() as session:
                 device = self._device(session, device_id)
                 saved_by, before = device.module_options_version, copy.deepcopy(device.options)
+            # Mycodo's own, which a module's upgrade_options() neither gets nor loses
+            added = {one: before.pop(one) for one in pre_output.added_to(module.declaration) if one in before}
             if saved_by >= module.options_version:
                 # Saved by a user meanwhile, as they are now
                 return
@@ -1536,6 +1615,9 @@ class DeviceService:
                 raise CantCheck(f"{module.name} converts its options itself, which can't be done here")
             else:
                 upgraded = self._checks.upgrade(module, saved_by, copy.deepcopy(before))
+            if isinstance(upgraded, Mapping):
+                upgraded = {**upgraded, **added}
+            before |= added
             if self._with_checks(functools.partial(self._save_upgraded, device_id, module, before, upgraded)):
                 return
         raise CantCheck("Someone else is saving this device's options too")
@@ -1856,6 +1938,11 @@ class DeviceService:
                         id=measurement_id, device=device, kind=kind, source_unit=unit, name=name, position=index
                     )
                 )
+                continue
+            if found.transform:
+                # What it is once it's rescaled is set there
+                found.transform = found.transform | {"of": {"kind": kind, "unit": unit}}
+                found.name, found.position = name, index
                 continue
             if found.kind != kind:
                 # Another kind: the unit it was shown in may not be one of its units
@@ -2230,7 +2317,7 @@ class DeviceService:
                     channel.name,
                     {key: copy.deepcopy(value) for key, value in channel.options.items() if key != CHANNEL_SETTINGS},
                     types.get(channel.number, ""),
-                    channel_settings(channel.options) | {INTERLOCKS: interlocks.get(channel.id, [])}
+                    self._shown_settings(module, channel) | {INTERLOCKS: interlocks.get(channel.id, [])}
                     if device.kind == DeviceKind.OUTPUT
                     else None,
                 )
@@ -2248,9 +2335,8 @@ class DeviceService:
                     enabled=measurement.enabled,
                     transform=copy.deepcopy(measurement.transform),
                     on_change=(numbers.get(measurement.channel_id or ""), measurement.kind) in changing,
-                    range=ranges.get(
-                        (numbers.get(measurement.channel_id or ""), measurement.kind, measurement.source_unit)
-                    ),
+                    range=ranges.get((numbers.get(measurement.channel_id or ""), *_reported(measurement))),
+                    can_be_rescaled=self._can_be_rescaled(module, measurement),
                 )
                 for measurement in sorted(device.measurements, key=lambda one: one.position)
             ),
@@ -2261,12 +2347,26 @@ class DeviceService:
             actions_again=device.actions_again,
         )
 
+    @staticmethod
+    def _shown_settings(module: LoadedModule | None, channel: Channel) -> dict[str, Any]:
+        settings = channel_settings(channel.options)
+        if settings["force"] is None:
+            settings["force"] = module is not None and sends_again(module)
+        return settings
+
     def _storage_unit(self, kind: str, unit: str) -> str:
         try:
             return self._registry.units.storage_unit(kind, unit)
         except UnitError:
             # A kind or unit the user removed: the values are as the module reports them
             return unit
+
+
+def _reported(measurement: Measurement) -> tuple[str, str]:
+    """The kind and unit its module reports: those it has, unless it's rescaled."""
+    if measurement.transform:
+        return str(measurement.transform["of"]["kind"]), str(measurement.transform["of"]["unit"])
+    return measurement.kind, measurement.source_unit
 
 
 def check_failed(said: str) -> InvalidOptions:
