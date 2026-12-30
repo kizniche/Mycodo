@@ -253,6 +253,8 @@ class Daemon:
         # The Outputs that switch others and aren't started yet: their channel, what it switches, and whether
         # it's held off
         self._linked_yet: dict[str, tuple[str, list[Link], bool]] = {}
+        # The devices that are still to be started, as Mycodo starts
+        self._to_start: set[str] = set()
         # The devices whose settings are being taken up: one that runs is stopped and started again
         self._reloading: set[str] = set()
         # Why options that an older version of a module saved couldn't be converted
@@ -491,8 +493,13 @@ class Daemon:
         for device_id, state in saved.items():
             # Before the first Output starts, which can be one of theirs
             self.sharing.restore(device_id, state)
+        self._to_start = {device.id for device in active}
         for device in sorted(active, key=lambda one: _ORDER.index(DeviceKind(one.kind))):
             await self._start(device)
+            self._to_start.discard(device.id)
+            if device.kind == DeviceKind.OUTPUT and device.id not in self._runners:
+                # It can't run: those that switch it don't wait for it any longer
+                self._tell_linked(device.id)
         self._linked_yet = {}
         for parent_id in list(self._lists):
             await self._take_up_actions(parent_id)
@@ -1503,7 +1510,9 @@ class Daemon:
     def _is_starting(self, channel_id: str) -> bool:
         device_id = self.sharing.device_of(channel_id) or ""
         runner = self._runners.get(device_id)
-        return device_id in self._reloading or (isinstance(runner, OutputRunner) and runner.is_starting)
+        if device_id in self._reloading or device_id in self._to_start:
+            return True
+        return isinstance(runner, OutputRunner) and runner.is_starting
 
     def _tell_linked(self, device_id: str) -> None:
         """An Output runs now, or doesn't any more: those that switch others look whether it's one of theirs."""

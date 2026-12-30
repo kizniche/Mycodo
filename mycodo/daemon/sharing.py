@@ -366,8 +366,10 @@ class Sharing:
                     pass
                 elif free:
                     # As good as a switch by hand. Where something controls it, it's switched back.
-                    timed = channel.timer is not None and channel.timer_by == TIMER
-                    lasts = channel.timer.when() - now if timed and channel.timer is not None else None
+                    timed = channel.until is not None and channel.timer_by == TIMER
+                    # Without a timer its time is over just now, and it goes off in a moment
+                    left = channel.timer.when() - now if channel.timer is not None else 0.0
+                    lasts = left if timed else None
                     self._taken(share, channel, Want(bool(channel.on), channel.amount), channel.by, lasts)
                 elif channel.by == MEMBERS and share.carried is not None and share.carried.want.on != channel.on:
                     # Not at once: two that switch the same output, and are asked for different things, would

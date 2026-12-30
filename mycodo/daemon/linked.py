@@ -170,6 +170,8 @@ class LinkedRunner(OutputRunner):
                     # What it was at counts until it's there again: it isn't off meanwhile
                     self._unknown |= {link.channel_id for link in self.links if self._at(link) is None}
                     return
+                if not self._is_ending(channel):
+                    return
                 await self._switch_late(channel)
                 self._follow(channel)
 
@@ -335,8 +337,9 @@ class LinkedRunner(OutputRunner):
                     self._context.state.pop(HOLD_KEY + channel.id, None)
             if was is None and isinstance(kept := self._context.state.get(ENDS_KEY + channel.id), dict):
                 # They were on for a time as Mycodo stopped. Where they're left as they are, that goes on.
-                self._goes_on_ending(channel, kept)
-            self._follow(channel)
+                self._unclear[channel.number] = kept
+            if self._is_ending(channel):
+                self._follow(channel)
             self._tell(channel)
 
         return False, channel, start
@@ -349,12 +352,21 @@ class LinkedRunner(OutputRunner):
             for channel in self.channels.values():
                 self._context.state.pop(ENDS_KEY + channel.id, None)
 
-    async def _timed_off(self, channel: ChannelState, by: str, due: bool, number: int) -> None:
-        if number == channel.timer_number and any(self._comes(link) for link in self.links):
-            # Its time was over before they started: once they have
-            self._off_later(channel, LEAST_WAIT, by, due)
-            return
-        await super()._timed_off(channel, by, due, number)
+    def _is_ending(self, channel: ChannelState) -> bool:
+        """Has it go off when a time ends that was saved, once all of them have started: it can be over already, and
+        they couldn't be switched before. False until then. What it's at isn't said either: on without an end would
+        be as good as switched on by hand for good."""
+        if channel.timer is None and (kept := self._unclear.get(channel.number)) is not None:
+            self._goes_on_ending(channel, kept)
+            return channel.timer is not None
+        return True
+
+    def _goes_on_ending(self, channel: ChannelState, kept: dict[str, Any]) -> None:
+        if any(self._comes(link) for link in self.links):
+            self._no_timer(channel)
+            self._unclear[channel.number] = kept
+        else:
+            super()._goes_on_ending(channel, kept)
 
     def _not_as_it_stops(self, channel: ChannelState) -> None:
         """Each of them that couldn't be switched is looked after by its own Output."""

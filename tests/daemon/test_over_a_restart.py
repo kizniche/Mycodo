@@ -280,6 +280,42 @@ async def test_linked_outputs_that_are_on_for_a_time(daemon, again, devices, val
     await eventually(lambda: saved(database, both) is None)
 
 
+async def test_linked_outputs_that_start_before_what_they_switch(
+    daemon, again, devices, valves, database, linked, monkeypatch
+):
+    """And one of them doesn't come up at all."""
+    valves.hardware = {0: False, 1: False}
+    tank = add(devices, "Tank", settings={0: LEFT, 1: LEFT})
+    other = add(devices, "Other", settings={0: LEFT})
+    both = link(devices, *tank.channels[:2], other.channels[0])
+    await daemon.start()
+    await at(daemon, both, "off")
+    await daemon.switch(both.channels[0].id, "on", duration=60, by=KYLE)
+    await is_saved(database, both)
+    await daemon.stop()
+    pretend(database, both, at=ago(100), lasts=60)
+    devices.move(both.id, after=None)
+    slow, begin = asyncio.Event(), outputs.OutputRunner._set_up
+
+    async def set_up(self):
+        if self.device.id == tank.id:
+            await slow.wait()
+        if self.device.id == other.id:
+            raise ModuleError("It isn't there")
+        await begin(self)
+
+    monkeypatch.setattr(outputs.OutputRunner, "_set_up", set_up)
+    after = await again()
+    await eventually(lambda: other.id in after._runners and after._runners[other.id].status.state == "error")
+    await asyncio.sleep(0.05)
+    # Nothing is said of it yet, and the end isn't forgotten
+    assert state_of(after, both).state == "unknown" and saved(database, both) is not None
+    slow.set()
+    await eventually(lambda: valves.hardware[0] is False and valves.hardware[1] is False)
+    await eventually(lambda: saved(database, both) is None)
+    assert state_of(after, both).state == "off"
+
+
 async def test_linked_outputs_that_are_deactivated_meanwhile(daemon, devices, valves, database, linked):
     """Activated again later, that switches nothing."""
     valves.hardware = {0: False, 1: False}
