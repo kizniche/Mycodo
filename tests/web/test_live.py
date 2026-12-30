@@ -21,7 +21,8 @@ class Servers:
 
     def __init__(self, folder) -> None:
         self.folder, self.open, self.most = folder, 0, 0
-        self.line = DaemonClient(folder / "daemon.sock", timeout=2)
+        # Long enough for a Raspberry Pi with a hundred streams and other tests at the same time
+        self.line = DaemonClient(folder / "daemon.sock", timeout=10)
         self.told = pages.Told()
         self._running = []
 
@@ -31,7 +32,7 @@ class Servers:
         try:
             while True:
                 yield "data: " + json.dumps({"type": "status", "device": "a"}) + "\n\n"
-                await asyncio.sleep(0.05)
+                await asyncio.sleep(0.2)
         finally:
             self.open -= 1
 
