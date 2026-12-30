@@ -16,14 +16,24 @@
 {# Every request htmx sends from a page carries the token its forms carry #}
 <body{% if csrf %} hx-headers:inherited='{"X-CSRF-Token": "{{ csrf }}"}'{% endif %}>
 {% from "icons.html" import icon %}
+{% from "partials/dashboard_list.html" import dashboard_list %}
 {% if user %}
 <div class="frame">
   <nav class="menu" id="menu" aria-label="{{ _('Pages') }}">
     <a class="brand" href="/"><span class="brand-mark">M</span><span class="label">Mycodo</span></a>
+    {% set listed = menu_dashboards %}
+    {% set may_arrange = user.may("edit_settings") %}
     {% for item in menu %}
+    {% if item.id == "dashboards" and (listed|length > 1 or listed and may_arrange) %}
+    <details class="drop menu-drop">
+      <summary class="menu-item{% if active == item.id %} current{% endif %}" title="{{ _(item.label) }}">{{ icon(item.icon) }}<span class="label">{{ _(item.label) }}</span>{{ icon("down") }}</summary>
+      {{ dashboard_list(listed, dashboard.id if dashboard is defined else "", may_arrange) }}
+    </details>
+    {% else %}
     <a class="menu-item{% if active == item.id %} current{% endif %}" href="{{ item.href }}" title="{{ _(item.label) }}">
       {{ icon(item.icon) }}<span class="label">{{ _(item.label) }}</span>
     </a>
+    {% endif %}
     {% endfor %}
   </nav>
   <div class="main">
@@ -34,7 +44,7 @@
         {# A link to the System page for those whose role may open it #}
         {% set daemon_tag = "a" if user.may("view_settings") else "span" %}
         <{{ daemon_tag }} class="daemon"{% if daemon_tag == "a" %} href="/system"{% endif %} hx-get="/live/daemon" hx-trigger="load, refresh" data-every="5" hx-swap="innerHTML">{% include "partials/daemon.html" %}</{{ daemon_tag }}>
-        <details class="user-menu">
+        <details class="drop user-menu">
           <summary>{{ icon("user") }}<span>{{ user.name }}</span></summary>
           <div class="user-panel">
             <p class="muted">{{ user.role.name }}</p>

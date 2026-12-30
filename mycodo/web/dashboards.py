@@ -51,6 +51,8 @@ SPANS = [
 REMOVED_KEPT = 50
 # How wide a graph is taken to be: what a browser says, within reason
 WIDTH_LEAST, WIDTH_MOST, WIDTH = 50, 8000, 1000
+# The lists of a widget's settings that have an empty box to fill in from the start
+READY = ("lines", "values")
 NO_STORE = "InfluxDB isn't set up, so there are no past values to show."
 
 
@@ -256,15 +258,14 @@ def add_pages(
     # The list of them
 
     @app.get(PATH, response_class=HTMLResponse)
-    async def first(request: Request, to: str = "") -> Response:
-        """The dashboard that was picked, the one that opens for this user, or the first."""
+    async def first(request: Request) -> Response:
+        """The dashboard that opens for this user, or the first."""
         login = await run_in_threadpool(looks, request)
         listed = await run_in_threadpool(dashboards.all)
         ids = [one.id for one in listed]
-        for wanted in (to, login.user.landing_page):
-            for one in ids:
-                if one == wanted:
-                    return RedirectResponse(f"{PATH}/{one}", 303)
+        for one in ids:
+            if one == login.user.landing_page:
+                return RedirectResponse(f"{PATH}/{one}", 303)
         if ids:
             return RedirectResponse(f"{PATH}/{ids[0]}", 303)
         return site.page(request, "dashboards.html", login, **context(login, dashboards=[], ways={}))
@@ -346,7 +347,9 @@ def add_pages(
         if kind is not None:
             options = typed.get("options", info.options)
             picks = await run_in_threadpool(picks_of)
-            found = forms.fields(kind.options, options, errors, units=units, picks=picks, saved=info.options)
+            found = forms.fields(
+                kind.options, options, errors, units=units, picks=picks, saved=info.options, ready=READY
+            )
         details = {
             "widget": info,
             "kind": kind,
@@ -356,7 +359,7 @@ def add_pages(
             "typed": typed,
             "place": typed.get("place") or [info.x + 1, info.y + 1, info.width, info.height],
             "columns": COLUMNS,
-            "form_at": f"{PATH}/widgets/{info.id}/form",
+            "form_at": f"{PATH}/widgets/{info.id}",
             "note": "",
             "problem": "",
         }
@@ -421,8 +424,10 @@ def add_pages(
         if kind is not None:
             picks = await run_in_threadpool(picks_of)
             values = forms.read(kind.options, form, info.options, units=units, measured=picks.measured)
-            found = forms.fields(kind.options, values, units=units, picks=picks, saved=info.options)
-        more = context(login, fields=found, form_at=f"{PATH}/widgets/{info.id}/form")
+            found = forms.fields(
+                kind.options, values, units=units, picks=picks, saved=info.options, form=form, ready=READY
+            )
+        more = context(login, fields=found, form_at=f"{PATH}/widgets/{info.id}")
         return site.page(request, "partials/option_fields.html", login, **more)
 
     @app.post(PATH + "/widgets/{widget_id}/copy", response_class=HTMLResponse)

@@ -96,6 +96,7 @@ def test_these_options_are_declared_correctly():
             "options[1].show_if",
             "'in': [values]",
         ),
+        ([{"id": "a", "type": "group_list", "label": "x", "item_label": 3, "options": []}], "options.a", "item_label"),
         (
             [{"id": "a", "type": "group_list", "label": "x", "options": [{"id": "b", "type": "secret", "label": "y"}]}],
             "options.a.options.b",

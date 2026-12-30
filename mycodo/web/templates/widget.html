@@ -18,7 +18,7 @@
     <div id="options">{% include "partials/option_fields.html" %}</div>
     <details class="advanced">
       <summary>{{ _("Place and size") }}</summary>
-      <p class="muted">{{ _("On a wide screen, dragging it by its bar and its corners sets these. The grid has %(columns)s columns, and the widgets move up until they touch the one above.", columns=columns) }}</p>
+      <p class="muted">{{ _("On a wide screen, dragging it and its lower corners sets these. The grid has %(columns)s columns, and the widgets move up until they touch the one above.", columns=columns) }}</p>
       <div class="parts">
         <label>{{ _("Column") }}<input name="x" value="{{ place[0] }}" inputmode="numeric" autocomplete="off"></label>
         <label>{{ _("Row") }}<input name="y" value="{{ place[1] }}" inputmode="numeric" autocomplete="off"></label>

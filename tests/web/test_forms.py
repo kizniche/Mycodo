@@ -148,8 +148,8 @@ def test_what_comes_up_in_an_item_begins_at_its_default():
     options = [{"id": "times", "type": "group_list", "options": inner}]
 
     def drawn(values):
-        """What each item's fields are filled in with, the empty one at the end last."""
-        (found,) = forms.fields(options, values)
+        """What each item's fields are filled in with, an empty one that was asked for last."""
+        (found,) = forms.fields(options, values, form=FormData([("shown.times", "1"), ("add.times", "1")]))
         return [{one.id.rsplit(".", 1)[1]: one.value for one in item.fields} for item in found.items]
 
     def chosen(**typed):
@@ -166,6 +166,36 @@ def test_what_comes_up_in_an_item_begins_at_its_default():
     # So is what comes up with that one, and what was emptied stays empty
     own = {"at": "sunset", "place": 51.5, "minutes": None, "zenith": "own", "angle": 94}
     assert drawn(chosen(at="sunset", place="51.5", minutes="", zenith="own")) == [own, empty]
+
+
+def test_how_many_empty_boxes_a_list_has():
+    def boxes(items, form=None, ready=(), **more):
+        """How many boxes there are, and whether another can be added."""
+        option = {"id": "pumps", "type": "group_list", "options": [{"id": "name", "type": "text"}]} | more
+        (found,) = forms.fields([option], {"pumps": items}, form=form, ready=ready)
+        return len(found.items), found.can_add
+
+    def sent(*places, **more):
+        found = [("shown.pumps", "1"), *((f"option.pumps.{place}.id", "") for place in places)]
+        return FormData([*found, *((name.replace("_", "."), "1") for name in more)])
+
+    one = {"id": "a", "name": "Pump"}
+    # An empty one only where there's nothing yet and it's needed, or it's the first thing to do
+    assert boxes([]) == (0, True) and boxes([], min_items=1) == (1, True) and boxes([], ready=["pumps"]) == (1, True)
+    assert boxes([one], min_items=1) == (1, True)
+    # Drawn again: those that were there stay, one is added unless there's an empty one, and those taken away are gone
+    assert boxes([one], sent(0)) == (1, True) and boxes([one], sent(0, add_pumps=1)) == (2, True)
+    assert boxes([one], sent(0, 1)) == (2, True) and boxes([one], sent(0, 1, add_pumps=1)) == (2, True)
+    gone = FormData([*sent(0, 1).multi_items(), ("option.pumps.1.remove", "1")])
+    assert boxes([one], gone) == (1, True) and boxes([], gone, min_items=1) == (1, True)
+    assert boxes([], FormData([*sent(0).multi_items(), ("option.pumps.0.remove", "1")]), min_items=1) == (0, True)
+    # Not more than there may be
+    assert boxes([one], sent(0, add_pumps=1), max_items=2) == (2, False)
+    assert boxes([one, one], sent(0, 1, add_pumps=1), max_items=2) == (2, False)
+    # A list that wasn't on the form, since another option hid it
+    assert boxes([], FormData([]), min_items=1) == (1, True)
+    # What isn't the number of a box is none
+    assert boxes([], FormData([("shown.pumps", "1"), ("option.pumps.x.id", "")])) == (0, True)
 
 
 def test_the_empty_item_isnt_added_for_a_box_that_isnt_ticked():

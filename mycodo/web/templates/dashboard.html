@@ -1,4 +1,6 @@
 {% extends "base.html" %}
+{% from "partials/dashboard_list.html" import dashboard_list %}
+{% from "icons.html" import icon %}
 {% block title %}{{ dashboard.name }} · Mycodo{% endblock %}
 {% block head %}
   <link rel="stylesheet" href="{{ own_file("vendor/gridstack.min.css") }}">
@@ -9,12 +11,10 @@
 {% endblock %}
 {% block heading %}
 {%- if dashboards|length > 1 and not editing -%}
-<form method="get" action="{{ path }}" class="pick-dashboard">
-  <select name="to" data-submit-on-change aria-label="{{ _('Dashboard') }}">
-    {% for one in dashboards %}<option value="{{ one.id }}"{% if one.id == dashboard.id %} selected{% endif %}>{{ one.name }}</option>{% endfor %}
-  </select>
-  <noscript><button type="submit">{{ _("Open") }}</button></noscript>
-</form>
+<details class="drop pick-dashboard">
+  <summary title="{{ _('Open another dashboard') }}"><span>{{ dashboard.name }}</span>{{ icon("down") }}</summary>
+  {{ dashboard_list(dashboards, dashboard.id, may_edit) }}
+</details>
 {%- else %}{{ dashboard.name }}{% endif -%}
 {% endblock %}
 {% block content %}
@@ -34,11 +34,11 @@
     <label>{{ _("Height of a row") }} <input name="row_height" type="number" min="{{ row_heights[0] }}" max="{{ row_heights[1] }}" value="{{ dashboard.row_height }}" required> {{ _("pixels") }}</label>
     <button type="submit">{{ _("Set") }}</button>
   </form>
-  <span class="muted small dash-wide">{{ _("Drag a widget by its bar, and a lower corner to resize it. It's saved as you go.") }}</span>
+  <span class="muted small dash-wide">{{ _("Drag a widget to move it, and a lower corner to resize it. It's saved as you go.") }}</span>
   <span class="muted small dash-narrow">{{ _("Widgets are moved and resized on a wide screen.") }}</span>
   <span class="error" role="alert" data-dash-problem hidden>{{ _("Where the widgets are wasn't saved. Load the page again.") }}</span>
   <span class="grow"></span>
-  <a class="button" href="{{ path }}/manage">{{ _("All dashboards") }}</a>
+  <a class="button" href="{{ path }}/manage">{{ _("Manage dashboards") }}</a>
   <a class="button" href="{{ path }}/{{ dashboard.id }}">{{ _("Done") }}</a>
   {% else %}
   {% if graphs %}
@@ -51,7 +51,6 @@
   {% endif %}
   <span class="grow"></span>
   {% if may_edit %}
-  <a class="button dash-wide" href="{{ path }}/manage">{{ _("All dashboards") }}</a>
   <a class="button" href="{{ path }}/{{ dashboard.id }}?edit=1">{{ _("Edit") }}</a>
   {% endif %}
   {% endif %}
@@ -67,15 +66,19 @@
   {% set info = one.info %}
   {% set is_graph = info.kind == "graph" %}
   <section class="grid-stack-item" id="w-{{ info.id }}" gs-id="{{ info.id }}" gs-x="{{ info.x }}" gs-y="{{ info.y }}" gs-w="{{ info.width }}" gs-h="{{ info.height }}" aria-label="{{ one.called }}">
+    {% if editing %}
+    <div class="w-tools">
+      <span class="w-grip dash-wide" title="{{ _('Drag to move it') }}">{{ icon("grip") }}</span>
+      <a class="button" href="{{ path }}/widgets/{{ info.id }}" title="{{ _('Settings') }}" aria-label="{{ _('Settings of %(name)s', name=one.called) }}">{{ icon("gear") }}</a>
+      <form method="post" action="{{ path }}/widgets/{{ info.id }}/copy"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" title="{{ _('Duplicate') }}" aria-label="{{ _('Duplicate %(name)s', name=one.called) }}">{{ icon("copy") }}</button></form>
+      <form method="post" action="{{ path }}/widgets/{{ info.id }}/remove"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" title="{{ _('Remove') }}" aria-label="{{ _('Remove %(name)s', name=one.called) }}">{{ icon("bin") }}</button></form>
+    </div>
+    {% endif %}
     <div class="grid-stack-item-content w kind-{{ info.kind }}{% if one.options.get("frame") is sameas false %} bare-w{% endif %}">
-      {% if editing or one.title or (is_graph and one.options.get("buttons", true)) %}
+      {% if one.title or (is_graph and one.options.get("buttons", true)) %}
       <header class="w-head">
-        <h2 class="w-name"{% if one.title %} data-size="{{ one.options.get('title_size') or 1 }}"{% endif %}>{{ one.called if editing else one.title }}</h2>
-        {% if editing %}
-        <a class="button" href="{{ path }}/widgets/{{ info.id }}">{{ _("Settings") }}</a>
-        <form method="post" action="{{ path }}/widgets/{{ info.id }}/copy"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">{{ _("Duplicate") }}</button></form>
-        <form method="post" action="{{ path }}/widgets/{{ info.id }}/remove"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">{{ _("Remove") }}</button></form>
-        {% elif is_graph and one.options.get("buttons", true) %}
+        <h2 class="w-name"{% if one.title %} data-size="{{ one.options.get('title_size') or 1 }}"{% endif %}>{{ one.title }}</h2>
+        {% if is_graph and not editing and one.options.get("buttons", true) %}
         <span class="w-buttons">
           <button type="button" data-graph-now hidden>{{ _("Back to now") }}</button>
           <button type="button" data-graph-go="-1" title="{{ _('Earlier') }}" aria-label="{{ _('Earlier') }}">‹</button>

@@ -104,6 +104,7 @@ MODULE: InputModule = {
             "id": "values",
             "type": "group_list",
             "label": "Values",
+            "item_label": "Value",
             "min_items": 1,
             "help": "Each one is a measurement, besides those of the signal. on, off, true and false count as 1 and 0.",
             "options": [

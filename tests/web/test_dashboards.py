@@ -1,5 +1,8 @@
 """The pages for dashboards: looking at one, changing its widgets, and the list of them."""
 
+import asyncio
+import html
+import json
 import re
 from datetime import UTC, datetime, timedelta
 
@@ -94,13 +97,13 @@ def test_the_list_renames_moves_copies_and_deletes(client, board):
     assert [one.name for one in client.boards.all()] == ["House", "Cellar"]
     assert send(client, f"/{second.id}/copy").status_code == 303
     assert [one.name for one in client.boards.all()] == ["House", "House (copy)", "Cellar"]
-    # The list to pick from has the same order
-    names = re.findall(
-        r"<option value=\"[0-9a-f-]{36}\"[^>]*>([^<]+)</option>", client.get(f"/dashboards/{board.id}").text
-    )
-    assert names == ["House", "House (copy)", "Cellar"]
-    picked = client.get("/dashboards", params={"to": board.id})
-    assert picked.headers["location"] == f"/dashboards/{board.id}"
+    # The list to choose from has the same order: in the menu of every page, and under the name of the one that's open
+    listed = re.compile(r'<a href="/dashboards/([0-9a-f-]{36})"([^>]*)>([^<]+)</a>')
+    names = [(name, "current" in more) for _, more, name in listed.findall(client.get("/inputs").text)]
+    assert names == [("House", False), ("House (copy)", False), ("Cellar", False)]
+    opened = listed.findall(client.get(f"/dashboards/{board.id}").text)
+    assert [name for _, _, name in opened] == ["House", "House (copy)", "Cellar"] * 2
+    assert {name for _, more, name in opened if "current" in more} == {"Cellar"}
     asked = client.get(f"/dashboards/{board.id}/delete")
     assert "Delete Cellar?" in asked.text and len(client.boards.all()) == 3
     gone = send(client, f"/{board.id}/delete")
@@ -200,6 +203,96 @@ def test_what_isnt_right_on_a_widgets_page_is_said_there(client, board):
     again = send(client, f"/widgets/{widget.id}/form", **typed)
     assert 'type="color"' in again.text and "<html" not in again.text
     assert client.boards.widget(widget.id) == widget
+
+
+def test_several_measurements_are_added_to_a_graph_with_the_buttons_of_its_page(client, board, tank):
+    """As a browser does it: each request goes where the page says it goes."""
+    widget = client.boards.add_widget(board.id, "graph")
+    page = re.sub(r"<noscript>.*?</noscript>", "", client.get(f"/dashboards/widgets/{widget.id}").text, flags=re.S)
+    # The first box is there to fill in, and a button for the next one. A graph needs no marked values.
+    assert "Measurement 1</legend>" in page and "Measurement 2</legend>" not in page and "Marked value 1" not in page
+    assert ">Add measurement</button>" in page and ">Add marked value</button>" in page
+    temperature, humidity = tank.measurements
+    form = {
+        "csrf": client.csrf,
+        "shown.lines": "1",
+        "option.lines.0.id": "",
+        "shown.lines.0.measurement": "1",
+        "option.lines.0.measurement": temperature.id,
+    }
+
+    def pressed(page, button):
+        """What the page is after one of its buttons, and what it's called."""
+        (tag,) = [one for one in re.findall(r"<button [^>]*hx-post[^>]*>", page) if button in one]
+        more = json.loads(html.unescape(re.search(r"hx-vals='([^']+)'", tag).group(1)))
+        answer = client.post(
+            re.search(r'hx-post="([^"]+)"', tag).group(1), data=form | more, headers={"HX-Request": "true"}
+        )
+        assert answer.status_code == 200 and "<html" not in answer.text
+        return answer.text
+
+    # Choosing one asks for the form again, at an address that's there
+    asked = re.search(r'<select name="option.lines.0.measurement" hx-post="([^"]+)"', page).group(1)
+    assert client.post(asked, data=form).status_code == 200
+    page = pressed(page, "add.lines")
+    assert "Measurement 2</legend>" in page and "Measurement 3</legend>" not in page
+    form |= {"option.lines.1.id": "", "shown.lines.1.measurement": "1", "option.lines.1.measurement": ""}
+    # With an empty box there, that's the one to fill in: no second is added
+    assert "Measurement 3</legend>" not in pressed(page, "add.lines")
+    form["option.lines.1.measurement"] = humidity.id
+    assert client.post(f"/dashboards/widgets/{widget.id}", data=form).status_code == 303
+    lines = client.boards.widget(widget.id).options["lines"]
+    assert [one["measurement"]["measurement"] for one in lines] == [temperature.id, humidity.id]
+    # With some saved, the page has an empty box only for a browser without scripts, which can also remove one there
+    whole = client.get(f"/dashboards/widgets/{widget.id}").text
+    page = re.sub(r"<noscript>.*?</noscript>", "", whole, flags=re.S)
+    assert "Measurement 2</legend>" in page and "Measurement 3</legend>" not in page
+    assert "Measurement 3</legend>" in whole and 'type="checkbox" name="option.lines.0.remove"' in whole
+    assert 'type="checkbox" name="option.lines.0.remove"' not in page
+    # One that's removed is gone once the rest is saved
+    form |= {f"option.lines.{place}.id": one["id"] for place, one in enumerate(lines)}
+    left = pressed(page, "option.lines.0.remove")
+    assert "Measurement 2</legend>" not in left and f'value="{lines[1]["id"]}"' in left
+    assert client.boards.widget(widget.id).options["lines"] == lines
+    # What htmx puts into the page has none of that: there it would be fields like all others
+    assert "noscript" in whole and "noscript" not in client.post(asked, data=form, headers={"HX-Request": "true"}).text
+    without = {"option.lines.2.id": "", "shown.lines.2.measurement": "1", "option.lines.2.measurement": temperature.id}
+    sent = form | without | {"option.lines.0.remove": "1"}
+    assert client.post(f"/dashboards/widgets/{widget.id}", data=sent).status_code == 303
+    now = client.boards.widget(widget.id).options["lines"]
+    assert [one["measurement"]["measurement"] for one in now] == [humidity.id, temperature.id]
+
+
+def test_the_menus_dashboards_are_never_read_on_the_event_loop(client, board, monkeypatch):
+    read = []
+
+    def all_of_them(self, really=DashboardService.all):
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            read.append(True)
+        else:
+            read.append(False)
+        return really(self)
+
+    monkeypatch.setattr(DashboardService, "all", all_of_them)
+    for page in ("/inputs", "/outputs", "/functions", "/methods", "/system", "/nowhere", f"/dashboards/{board.id}"):
+        read.clear()
+        assert f'href="/dashboards/{board.id}"' in client.get(page).text, page
+        assert read and all(read), page
+
+
+def test_only_who_may_look_at_dashboards_finds_them_in_the_menu(client, board):
+    # One, for a user who may add others: it's in a list, which also leads to where they're added
+    page = client.get("/inputs").text
+    assert "menu-drop" in page and "Manage dashboards" in page
+    # For one who only looks, a list of one is no choice
+    as_role(client, "kiosk")
+    page = client.get(f"/dashboards/{board.id}").text
+    assert "menu-drop" not in page and "Manage dashboards" not in page
+    client.boards.add("House")
+    page = client.get(f"/dashboards/{board.id}").text
+    assert "menu-drop" in page and ">House</a>" in page and "Manage dashboards" not in page
 
 
 def test_an_empty_item_isnt_added_and_a_chosen_one_begins_with_its_defaults(client, board, tank):
@@ -325,7 +418,12 @@ def test_a_widget_whose_device_is_gone_asks_for_another(client, board, tank):
 def test_text_is_shown_as_it_was_typed(client, board):
     client.boards.add_widget(board.id, "text", "", {"text": "<b>Open</b>\nat eight", "align": "center"})
     page = client.get(f"/dashboards/{board.id}").text
-    assert "&lt;b&gt;Open&lt;/b&gt;\nat eight</div>" in page and "at-center" in page
+    assert "&lt;b&gt;Open&lt;/b&gt;\nat eight</div>" in page and "at-center up-middle" in page
+    # One without text is room between others, and only while editing says what it is
+    client.boards.add_widget(board.id, "text", "", {"text": "", "height": "top"})
+    page = client.get(f"/dashboards/{board.id}").text
+    assert "up-top" in page and "Empty text" not in page
+    assert "Empty text" in client.get(f"/dashboards/{board.id}?edit=1").text
 
 
 def test_a_role_that_may_only_look_changes_nothing(client, board, tank):

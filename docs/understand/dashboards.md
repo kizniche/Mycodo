@@ -6,17 +6,19 @@ You can create as many as you need, such as one for each tent and another one fo
 
 ## Creating one
 
-1. Open **Dashboards** in the menu, enter a name, and press **Add dashboard**.
+1. Open **Dashboards** in the menu, and **Manage dashboards** if you already have one. Enter a name, and press **Add dashboard**.
 2. Press **Add widget** and select what to add. A widget is one of the boxes on a dashboard.
-3. Choose the measurements it should show, and press **Save**.
-4. Drag the widget by its bar to where you want it, and drag one of its lower corners to change its size. It's saved as you go.
+3. Choose the measurement it should show. Press **Add measurement** for each further one, and then **Save**.
+4. Drag the widget to where you want it, and drag one of its lower corners to change its size. It's saved as you go.
 5. Press **Done**.
 
-From then on nothing can be moved by accident, since a dashboard only changes after you press **Edit**. If you remove a widget and regret it, press **Undo** at the top of the page.
+From then on nothing can be moved by accident, since a dashboard only changes after you press **Edit**. While you're editing, each widget has three buttons in its corner, which open its settings, duplicate it, and remove it. If you remove a widget and regret it, press **Undo** at the top of the page.
 
 The grid is 24 columns wide. If you need more precision than the mouse allows, a widget's settings have its **Column**, **Row**, and size as numbers, under **Place and size**. **Height of a row** applies to the whole dashboard, and makes every widget on it taller or shorter.
 
-On a phone the widgets are shown one below the other, in the same order. They can be added, set up, and removed there, but moving and resizing them requires a wider screen.
+Your arrangement stays as it is on every screen. On a narrower one the widgets keep their places and get narrower along with it.
+
+On a phone, or in a window less than 700 pixels wide, the widgets are shown one below the other, in the same order. They can be added, set up, and removed there, but moving and resizing them requires a wider screen.
 
 ## Graph
 
@@ -59,17 +61,25 @@ An average hides peaks. If a freezer was open for two minutes, that barely moves
 
 Where a sensor missed at least three measurements, the line is broken. Connecting the two ends would suggest you know what happened in between. If you'd rather have an uninterrupted line, turn off **Leave gaps**.
 
+### Small graphs
+
+A graph that isn't high enough for everything shows the most important part. Below six rows of the usual height it leaves out the names and values under it, below five the times as well, and with one or two rows only the line remains. That's enough to see at a glance whether something is rising or falling.
+
 ## Measurement
 
 This widget shows the newest value of one or more measurements, as large as you like. A value that's gray and marked as old hasn't been updated when it should have been, because the sensor stopped responding, for example. Mycodo derives when that is from how often the sensor is read. Set **Max Age** if you want to decide it yourself.
 
+In a low widget the values are written on one line, with their names in front of them. If it's too narrow for both, the names are shortened or left out, since the values matter more.
+
 ## Text
 
-Text can be a heading for a group of widgets, or a note about what to do when the reservoir is empty. Turn off **Frame and background** to have it stand on its own, and leave the text empty to use it as a spacer.
+Text can be a heading for a group of widgets, or a note about what to do when the reservoir is empty. Turn off **Frame and background** to have it stand on its own, and leave the text empty to use it as a spacer. **Where it stands** and **At what height** determine its place in the widget.
 
-## Which one opens, and their order
+## Switching between them
 
-**All dashboards** leads to the list, where you can rename, duplicate, and delete dashboards, and drag them into the order you want. The list at the top of a dashboard, from which you switch to another one, is in the same order.
+Press **Dashboards** in the menu to see a list of your dashboards, on whichever page you are, and select the one you want to open. You'll find the same list by pressing the name at the top of a dashboard.
+
+At the end of the list, **Manage dashboards** opens the page where you can add, rename, duplicate, and delete dashboards, and drag them into the order you want them listed in.
 
 On the page of your account, **Opens after login** determines what you see first: a certain dashboard, the first one in the list, or the **Overview**. Each user has their own setting.
 

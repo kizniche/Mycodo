@@ -47,6 +47,57 @@
     say();
   });
 
+  // A list that drops down is closed by a click beside it, by Escape, and by another one that's opened
+  function closeDrops(but) {
+    document.querySelectorAll("details.drop[open]").forEach(function (one) { if (one !== but) { one.open = false; } });
+  }
+  document.addEventListener("click", function (event) { closeDrops(event.target.closest("details.drop")); });
+  document.addEventListener("keydown", function (event) {
+    var open = event.key === "Escape" && document.querySelector("details.drop[open]");
+    if (!open) { return; }
+    closeDrops(null);
+    open.querySelector("summary").focus({ preventScroll: true });
+  });
+
+  // The fields of a form are drawn again when a choice changes what's on it, and when a box is added to a list: what
+  // was folded out stays so, and the one who's typing stays where they were, or goes to the new box.
+  var foldedOut = {};
+  var typingIn = "";
+  var addedTo = "";
+  document.addEventListener("toggle", function (event) {
+    var part = event.target;
+    if (part.matches && part.matches("#options details[data-keep]")) { foldedOut[part.getAttribute("data-keep")] = part.open; }
+  }, true);
+  function typing(event) { typingIn = event.target.closest("#options") ? event.target.getAttribute("name") || "" : ""; }
+  document.addEventListener("focusin", typing);
+  document.addEventListener("change", typing, true);
+  document.addEventListener("click", function (event) {
+    var button = event.target.closest("[data-add-item]");
+    if (button) { addedTo = button.getAttribute("data-add-item"); }
+    // The boxes after one that's removed go up a place, and what's folded out in them goes with them
+    var removed = event.target.closest(".item-remove");
+    if (!removed) { return; }
+    var gone = removed.closest(".item");
+    var boxes = Array.prototype.slice.call(gone.parentElement.children);
+    var folded = gone.parentElement.getAttribute("data-items") + ".";
+    boxes.slice(boxes.indexOf(gone)).forEach(function (box, place, rest) {
+      var part = rest[place + 1] && rest[place + 1].querySelector("details[data-keep]");
+      foldedOut[folded + (boxes.indexOf(gone) + place)] = Boolean(part && part.open);
+    });
+  });
+  document.addEventListener("htmx:after:swap", function (event) {
+    var options = event.target;
+    if (!options || options.id !== "options") { return; }
+    options.querySelectorAll("details[data-keep]").forEach(function (part) {
+      if (foldedOut[part.getAttribute("data-keep")]) { part.open = true; }
+    });
+    var list = addedTo && options.querySelector('[data-items="' + addedTo + '"]');
+    var next = list && list.lastElementChild && list.lastElementChild.querySelector(".field select, .field input:not([type=hidden])");
+    if (!next && typingIn && document.activeElement === document.body) { next = options.querySelector('[name="' + CSS.escape(typingIn) + '"]'); }
+    addedTo = "";
+    if (next) { next.focus(); }
+  });
+
   // A choice that is the whole of its form (which group a device is in) sends the form when it's made.
   document.addEventListener("change", function (event) {
     var chosen = event.target;

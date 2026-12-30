@@ -29,6 +29,7 @@ MODULE: OutputModule = {
             "id": "outputs",
             "type": "group_list",
             "label": "Outputs",
+            "item_label": "Output",
             "min_items": 1,
             "help": "One that you take out stays as it is, also when this one was switched on for a time.",
             "options": [

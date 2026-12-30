@@ -52,6 +52,7 @@ MODULE: FunctionModule = {
             "id": "times",
             "type": "group_list",
             "label": "Times",
+            "item_label": "Time",
             "min_items": 1,
             "options": [
                 {

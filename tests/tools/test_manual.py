@@ -26,6 +26,9 @@ def _declared(said: Any) -> Iterator[str]:
         for key, value in said.items():
             if key in SHOWN and isinstance(value, str):
                 yield value
+            elif key == "item_label":
+                # The button that adds one to a list
+                yield f"Add {value.lower()}"
             else:
                 yield from _declared(value)
     elif isinstance(said, list | tuple):

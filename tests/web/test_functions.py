@@ -654,8 +654,10 @@ def test_times_are_added_and_set_up_on_the_page_of_at_set_times(client, daemon):
 
     # A time of day is chosen: the field for it comes up
     assert 'name="option.times.0.time"' not in client.get(here).text
-    drawn = client.post(f"{here}/form", data=sent(at="time")).text
-    assert 'name="option.times.0.time"' in drawn and 'name="option.times.1.at"' in drawn
+    drawn = client.post(f"{here}/form", data=sent(at="time"), headers={"HX-Request": "true"}).text
+    assert 'name="option.times.0.time"' in drawn and 'name="option.times.1.at"' not in drawn
+    drawn = client.post(f"{here}/form", data=sent(at="time") | {"add.times": "1"}, headers={"HX-Request": "true"}).text
+    assert 'name="option.times.0.time"' in drawn and 'name="option.times.1.at"' in drawn and "Time 2" in drawn
     # Without it, what's missing is said, and what was chosen is kept
     short = client.post(here, data=sent(at="time", time="", activate="1") | {"activate": "1"})
     assert short.status_code == 400 and "Needed before the device can be activated" in short.text
@@ -666,10 +668,10 @@ def test_times_are_added_and_set_up_on_the_page_of_at_set_times(client, daemon):
     (kept,) = client.devices.get(lights.id).options["times"]
     assert (kept["at"], kept["time"]) == ("time", "18:00:00")
     # A sunset comes up with its usual settings. Emptied again it's no item, though those are filled in
-    drawn = client.post(f"{here}/form", data=sent(at="sunset")).text
+    drawn = client.post(f"{here}/form", data=sent(at="sunset"), headers={"HX-Request": "true"}).text
     assert re.search(r'name="option.times.0.minutes"[^>]*value="0"', drawn)
     usual = {"latitude": "", "longitude": "", "minutes": "0", "days": "0", "zenith": "normal"}
-    drawn = client.post(f"{here}/form", data=sent(at="", **usual)).text
+    drawn = client.post(f"{here}/form", data=sent(at="", **usual), headers={"HX-Request": "true"}).text
     assert 'name="option.times.0.at"' in drawn and 'name="option.times.1.at"' not in drawn
 
 

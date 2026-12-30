@@ -56,6 +56,29 @@ main { padding: var(--pad); display: grid; grid-template-columns: minmax(0, 1fr)
 .user-panel { position: absolute; right: 0; top: calc(100% + 4px); z-index: 10; width: 240px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: var(--pad); display: grid; gap: var(--gap); box-shadow: 0 6px 18px rgba(0, 0, 0, .18); }
 .user-panel form { display: grid; gap: var(--gap); }
 
+/* The dashboards to choose from: beside the menu at the side, under the one along the top, and under the name of the
+   one that's open. However many there are, the list has its own height. */
+.drop { position: relative; }
+.drop > summary { cursor: pointer; list-style: none; }
+.drop > summary::-webkit-details-marker { display: none; }
+.drop-panel { position: absolute; z-index: 30; left: 0; top: calc(100% + 4px); min-width: 200px; max-width: min(360px, 90vw); background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 6px 18px rgba(0, 0, 0, .25); font-size: .95rem; font-weight: 400; }
+.drop-items { max-height: min(60vh, 480px); overflow-y: auto; padding: 4px 0; scrollbar-width: thin; }
+.drop-panel a, .menu .drop-panel a, :root[data-menu-place="top"] .menu .drop-panel a { display: block; min-height: 0; padding: 7px 14px; color: var(--text); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.drop-panel a:hover, .menu .drop-panel a:hover, .drop-panel a:focus-visible { background: var(--menu-hover); outline-offset: -2px; }
+.drop-panel a.current, .menu .drop-panel a.current, :root[data-menu-place="top"] .menu .drop-panel a.current { box-shadow: inset 3px 0 0 var(--accent); font-weight: 600; background: none; }
+.drop-panel .drop-more { border-top: 1px solid var(--line); color: var(--muted); }
+.menu { position: relative; z-index: 22; }
+.menu summary.menu-item { display: flex; align-items: center; gap: 10px; padding: 0 14px; min-height: calc(var(--row) + 8px); }
+.menu summary.menu-item:hover, .menu summary.menu-item.current, .menu-drop[open] > summary { color: var(--menu-current); background: var(--menu-hover); }
+.menu summary.menu-item.current { box-shadow: inset 3px 0 0 var(--accent); }
+.menu-drop > summary .icon:last-child { margin-left: auto; width: 14px; height: 14px; }
+.menu-drop > .drop-panel { left: calc(100% + 2px); top: 0; }
+:root[data-menu="rail"] .menu-drop > summary .icon:last-child { display: none; }
+.pick-dashboard > summary { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 2px 6px 2px 10px; border: 1px solid var(--line); border-radius: var(--radius); }
+.pick-dashboard > summary:hover { background: var(--menu-hover); }
+.pick-dashboard > summary span { overflow: hidden; text-overflow: ellipsis; }
+.top h1:has(> .pick-dashboard) { overflow: visible; }
+
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: var(--pad); }
 .bare { min-height: 100vh; display: grid; place-items: center; padding: 16px; }
 .narrow { width: 100%; max-width: 360px; display: grid; gap: 12px; }
@@ -90,7 +113,11 @@ button.plain { background: none; }
   :root[data-menu="open"] .menu { display: block; position: fixed; inset: 44px auto 0 0; width: min(260px, 80vw); z-index: 20; overflow-y: auto; }
   :root[data-menu="open"] .frame::before { content: ""; position: fixed; inset: 0; z-index: 15; background: rgba(0, 0, 0, .5); }
   .menu .brand { display: none; }
-  .menu a { min-height: 44px; }
+  .menu a, .menu summary.menu-item { min-height: 44px; }
+  .menu-drop > .drop-panel { position: static; max-width: none; border-width: 1px 0; border-radius: 0; box-shadow: none; background: none; color: inherit; }
+  .pick-dashboard > .drop-panel { position: fixed; inset: 46px 8px auto; max-width: none; }
+  .menu .drop-panel a, .drop-panel a { padding: 11px 14px; }
+  .menu .menu-drop > .drop-panel a { padding-left: 42px; color: inherit; }
   .daemon span:last-child { display: none; }
   .facts { grid-template-columns: minmax(0, 1fr); }
 }
@@ -110,16 +137,20 @@ button.plain { background: none; }
   :root[data-menu-place="top"] main { grid-column: 1 / -1; }
   :root[data-menu-place="top"] .menu, :root[data-menu-place="top"] .top { position: sticky; top: 0; background: var(--menu-bg); }
   :root[data-menu-place="top"] .menu { width: auto; flex-direction: row; z-index: 20; border-right: 0; border-bottom: 1px solid var(--line); }
+  :root[data-menu-place="top"] .menu:has(> .drop[open]) { z-index: 23; }
   :root[data-menu-place="top"] .top { z-index: 21; }
   :root[data-menu-place="top"] .top h1 { border-left: 1px solid var(--line); padding-left: 12px; line-height: 26px; }
   :root[data-menu-place="top"] .menu a { min-height: 43px; padding: 0 10px; gap: 6px; white-space: nowrap; }
+  :root[data-menu-place="top"] .menu summary.menu-item { min-height: 43px; padding: 0 8px 0 10px; gap: 6px; white-space: nowrap; }
+  :root[data-menu-place="top"] .menu summary.menu-item.current { box-shadow: inset 0 -3px 0 var(--accent); }
+  :root[data-menu-place="top"] .menu-drop > .drop-panel { left: 0; top: 100%; }
   :root[data-menu-place="top"] .menu a.current { box-shadow: inset 0 -3px 0 var(--accent); }
   :root[data-menu-place="top"] .menu .label { display: inline; }
   :root[data-menu-place="top"] [data-menu-toggle] { display: none; }
   :root[data-menu-place="top"] form.undo { top: 44px; }
 }
 /* Not wide enough for the names and the page's own beside them: the pages by their icons */
-@media (min-width: 701px) and (max-width: 1100px) {
+@media (min-width: 701px) and (max-width: 1400px) {
   :root[data-menu-place="top"] .menu .label { display: none; }
 }
 @media (min-width: 701px) and (max-width: 900px) {
@@ -264,14 +295,19 @@ table.api-fields td:nth-child(2) { width: 9.5rem; }
 .channel { padding: 10px 0; border-top: 1px solid var(--line); }
 /* A list option's items, each a group of fields */
 .items { display: grid; gap: var(--gap); }
-.items .item { border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; }
-.items .item.new { border-style: dashed; }
+.items .item { position: relative; border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; }
+/* On the edge of its box, across from the title */
+/* What needs the script isn't there without it: a box to tick and an empty item take its place */
+@media (scripting: none) { .item-remove, [data-add-item] { display: none; } }
+.items .item-remove { position: absolute; top: -13px; right: 10px; min-height: 24px; font-size: .85rem; }
 /* Items of many short fields, side by side where there's room */
 @media (min-width: 900px) {
   .roomy #options, .form.roomy .field:has(> .items) { max-width: 1100px; }
-  .roomy .items .item { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 18px; align-items: start; }
+  .roomy .items .item, .roomy .items .more { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 18px; align-items: start; }
+  .roomy .items .item > .advanced { grid-column: 1 / -1; }
 }
-.items legend { padding: 0 4px; color: var(--muted); }
+.items legend { padding: 0 4px; font-weight: 600; }
+.items .more { display: grid; gap: var(--gap); }
 .channel:first-of-type { border-top: 0; padding-top: 0; }
 .channel .controls { margin-top: 6px; }
 /* Shown by the script while a part waits to be drawn again for someone typing in it */

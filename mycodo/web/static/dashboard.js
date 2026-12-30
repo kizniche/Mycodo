@@ -11,7 +11,7 @@
   function sizes(within) {
     within.querySelectorAll("[data-size]").forEach(function (one) {
       var size = parseFloat(one.getAttribute("data-size"));
-      if (size >= 0.1 && size <= 20) { one.style.fontSize = size + "em"; }
+      if (size >= 0.1 && size <= 20) { one.style.setProperty("--size", size); }
     });
   }
   sizes(document);
@@ -23,8 +23,9 @@
   var grid = null;
   if (window.GridStack) {
     grid = window.GridStack.init({
-      column: columns, cellHeight: Number(box.getAttribute("data-row-height")), margin: 4, handle: ".w-head",
-      draggable: { handle: ".w-head", cancel: "a, button, input" }, resizable: { handles: "se, sw" },
+      column: columns, cellHeight: Number(box.getAttribute("data-row-height")), margin: 4,
+      // With a finger by the grip only: on the rest of a widget it scrolls the page
+      draggable: { handle: window.matchMedia("(pointer: fine)").matches ? ".w" : ".w-grip", cancel: "a, button, input" }, resizable: { handles: "se, sw" },
       staticGrid: !places || narrow.matches, animate: false, float: false, alwaysShowResizeHandle: "mobile",
       columnOpts: { columnMax: columns, breakpointForWindow: true, breakpoints: [{ w: 700, c: 1, layout: "list" }] }
     }, box);
@@ -356,9 +357,15 @@
     var strips = got.lines.filter(function (line) { return line.axis === null; });
     var axes = got.axes;
     var height = this.plot.clientHeight;
-    var below = size + 14 + (look.slider ? SLIDER : 0);
-    var stripsHigh = !strips.length ? 0 : axes.length ? strips.length * STRIP + 6 : Math.max(20, height - below - 8);
-    var title = look.axis_titles ? Math.round(11 * (look.title_font || 1)) : 0;
+    // A low one is only its lines: no times under it, and thinner strips
+    var low = height < 75;
+    var below = low ? 2 : size + 14 + (look.slider && height >= 120 ? SLIDER : 0);
+    var top = low ? 2 : 8;
+    var strip = Math.min(STRIP, Math.max(4, (height - below) * 0.4 / Math.max(1, strips.length)));
+    var stripsHigh = !strips.length ? 0 : axes.length ? strips.length * strip + 6 : Math.max(8, height - below - top);
+    // The titles of the axes are along them, and only where there's room to read them
+    var along = height - below - stripsHigh - top;
+    var title = look.axis_titles && along >= 80 ? Math.round(11 * (look.title_font || 1)) : 0;
     var values = Math.round(size * (title ? 3.8 : 4.8));
     var wide = values + (title ? title + 8 : 0);
     var left = axes.length ? wide * Math.ceil(axes.length / 2) : 10;
@@ -378,21 +385,24 @@
       });
     }
     if (axes.length) {
-      grids.push({ left: left, right: right, top: 8, bottom: below + stripsHigh, outerBoundsMode: "none" });
-      xAxis(!strips.length);
+      grids.push({ left: left, right: right, top: top, bottom: below + stripsHigh, outerBoundsMode: "none" });
+      xAxis(!strips.length && !low);
       axes.forEach(function (axis, place) {
         var onOff = axis.unit === "bool";
         yAxes.push({
           type: "value", gridIndex: 0, position: place % 2 ? "right" : "left", offset: Math.floor(place / 2) * wide,
+          // As many values as there's room for, and in a low one none at its edges, where they'd be cut off
+          splitNumber: Math.max(1, Math.min(5, Math.round(along / 24))),
           scale: true, min: axis.min !== null ? axis.min : onOff ? 0 : undefined,
           max: axis.max !== null ? axis.max : onOff ? 1 : undefined, interval: onOff ? 1 : undefined,
           axisLine: { show: place > 1, lineStyle: { color: rule } }, axisPointer: { show: false },
           splitLine: { show: place === 0, lineStyle: { color: rule } },
           name: title ? axis.of.join(", ") + (axis.symbol ? " (" + axis.symbol + ")" : "") : undefined,
           nameLocation: "middle", nameRotate: place % 2 ? -90 : 90, nameGap: values,
-          nameTextStyle: { color: muted, fontSize: title, overflow: "truncate", width: height - below - stripsHigh - 8 },
+          nameTextStyle: { color: muted, fontSize: title }, nameTruncate: { maxWidth: along, ellipsis: "…" },
           axisLabel: {
-            color: muted, fontSize: size, hideOverlap: true,
+            show: height >= 30, color: muted, fontSize: size, hideOverlap: true,
+            showMinLabel: low && !onOff ? false : null, showMaxLabel: low && !onOff ? false : null,
             formatter: function (value) {
               return onOff ? (value ? "On" : "Off") : Number(value.toPrecision(6)) + (axis.symbol && !title ? " " + axis.symbol : "");
             }
@@ -402,7 +412,7 @@
     }
     if (strips.length) {
       grids.push({ left: left, right: right, height: stripsHigh - 6, bottom: below, outerBoundsMode: "none" });
-      xAxis(true);
+      xAxis(!low);
       yAxes.push({ type: "value", gridIndex: grids.length - 1, show: false, min: 0, max: strips.length, axisPointer: { show: false } });
     }
     shown.forEach(function (line) {
@@ -478,7 +488,7 @@
       type: "inside", xAxisIndex: every, filterMode: "filter", zoomOnMouseWheel: false, moveOnMouseMove: false,
       moveOnMouseWheel: false, preventDefaultMouseMove: false, startValue: seen[0], endValue: seen[1]
     }];
-    if (look.slider) {
+    if (look.slider && height >= 120) {
       zoom.push({
         type: "slider", xAxisIndex: every, filterMode: "filter", bottom: 4, height: SLIDER - 10, left: left, right: right,
         startValue: seen[0], endValue: seen[1], showDetail: false, brushSelect: false, borderColor: rule,

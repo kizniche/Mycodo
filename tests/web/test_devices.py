@@ -328,7 +328,7 @@ def test_a_devices_page_is_drawn_from_what_its_module_declares(client):
     # Shown only when another option says so
     assert "option.settle" not in page
     # Folded away
-    assert re.search(r'<details class="advanced">\s*<summary>Advanced</summary>.*option\.heater', page, re.S)
+    assert re.search(r'<details class="advanced"[^>]*>\s*<summary>Advanced</summary>.*option\.heater', page, re.S)
     # A value of a measurement can't be typed before that's chosen: its unit is that one's
     assert "Target" in page and "Choose the measurement first." in page
     # A method is chosen from those there are: none yet

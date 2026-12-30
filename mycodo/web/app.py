@@ -34,6 +34,7 @@ from mycodo.measurements import InfluxDBStore, MeasurementStore
 from mycodo.registry import Registry
 from mycodo.registry.kept import KeptRegistry
 from mycodo.services import (
+    DashboardInfo,
     DashboardService,
     DeviceService,
     LoginInfo,
@@ -248,7 +249,14 @@ def create_app(
         return response
 
     def _login(request: Request) -> LoginInfo | None:
-        return users.login(request.cookies.get(LOGIN_COOKIE))
+        login = users.login(request.cookies.get(LOGIN_COOKIE))
+        if login is not None and not request.headers.get("HX-Request"):
+            # For the menu of a whole page. Read here, in a thread: a page can be made on the event loop.
+            request.state.dashboards = _dashboards_of(login)
+        return login
+
+    def _dashboards_of(login: LoginInfo) -> list[DashboardInfo]:
+        return dashboards.all() if login.user.may(Permission.VIEW_STATS) else []
 
     def _logged_in(request: Request, permission: Permission | None = None) -> LoginInfo:
         login = _login(request)
@@ -281,6 +289,7 @@ def create_app(
             "version": __version__,
             "own_file": own_files.address,
             "menu": [item for item in MENU if user and (item["needs"] is None or user.may(item["needs"]))],
+            "menu_dashboards": getattr(request.state, "dashboards", []) if user else [],
             "themes": THEMES,
             "densities": DENSITIES,
         }

@@ -66,7 +66,9 @@ async def test_a_sensor_that_fails_and_works_again(started, devices, registry, n
     probe.fail_measure = ValueError("No answer")
     await eventually(lambda: titles(ntfy) == ["Tent probe has a problem"])
     assert "No answer" in ntfy.got[0]["message"]
-    # Known by the next daemon, which tells that it's over
+    # Known by the next daemon, which tells that it's over. One that stops before it has read the server's answer
+    # doesn't know that the message arrived, and the next one sends it again.
+    await eventually(lambda: not daemon.notifier._queue)
     await daemon.stop()
     assert device.id in json.loads((tmp_path / "notifications.json").read_text())["problems"]
     probe.fail_measure = None

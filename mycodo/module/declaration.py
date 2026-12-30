@@ -114,6 +114,8 @@ class Option(TypedDict, total=False):
     live: bool
     options: list["Option"]
     min_items: int
+    # What one item of a group_list is called, for the button that adds one: "Add output"
+    item_label: str
     max_items: int
 
 

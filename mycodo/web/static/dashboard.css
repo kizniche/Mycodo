@@ -7,26 +7,33 @@
 /* Its grid needs all the width there is */
 main:has(> .grid-stack) { padding-inline: 4px; }
 main:has(> .grid-stack) > :not(.grid-stack) { margin-inline: calc(var(--pad) - 4px); }
-.pick-dashboard select { font-weight: 600; max-width: 100%; }
 .dash-tools .grow { flex: 1; }
 .inline-label { display: inline-flex; align-items: center; gap: 6px; }
 .dash-narrow { display: none; }
 
 .w { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); display: flex; flex-direction: column; overflow: hidden !important; }
 .w.bare-w { background: none; border-color: transparent; }
-.w-head { display: flex; align-items: center; gap: 4px; padding: 2px 8px; min-height: 28px; flex: none; }
+.w-head { display: flex; align-items: center; gap: 4px; padding: 3px 8px; min-height: 28px; flex: none; }
 .w-name { flex: 1; min-width: 0; margin: 0; font-size: .92rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.w-head button, .w-head a.button { min-height: 22px; padding: 0 7px; font-size: .82rem; }
+.w-head button { min-height: 22px; padding: 0 7px; font-size: .82rem; }
+/* The sizes the user chose, which the script puts in --size */
+.w [data-size] { font-size: calc(var(--size, 1) * 1em); }
 .w-buttons { display: inline-flex; gap: 4px; }
 .w-buttons .icon { width: 14px; height: 14px; display: block; }
-.w-body { flex: 1; min-height: 0; padding: 4px 8px 6px; display: flex; flex-direction: column; overflow: auto; }
+.w-body { flex: 1; min-height: 0; padding: 4px 8px; display: flex; flex-direction: column; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+.w-head + .w-body { padding-top: 0; }
 .w-body > p { margin: 0; }
+.w-body > p:only-child { margin-block: auto; }
 .w-part { flex: 1; display: flex; flex-direction: column; min-height: min-content; }
-.w-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* In the middle of the height with margins: more than there's room for begins at the top and is scrolled */
+.w-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.35; margin-block: auto; }
+.w-text.up-top { margin-top: 0; } .w-text.up-bottom { margin-bottom: 0; }
 .w-text.at-center { text-align: center; } .w-text.at-right { text-align: right; }
-.w-values { flex: 1; display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 6px 14px; align-content: center; text-align: center; }
+.w-values { flex: 1; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(92px, 100%), 1fr)); gap: 6px 10px; align-content: safe center; text-align: center; }
 .w-value { min-width: 0; overflow-wrap: anywhere; }
-.w-of { font-size: .85rem; color: var(--muted); }
+.w-of { font-size: .85rem; line-height: 1.25; color: var(--muted); }
+.w-time { line-height: 1.25; }
+.w-big { line-height: 1.15; }
 .w-big b { font-family: var(--mono); font-weight: 600; line-height: 1.15; }
 .w-value.old b { color: var(--muted); font-weight: 400; }
 
@@ -42,9 +49,123 @@ main:has(> .grid-stack) > :not(.grid-stack) { margin-inline: calc(var(--pad) - 4
 .w-legend b { font-family: var(--mono); font-weight: 600; }
 .w-legend .at { color: var(--muted); font-family: var(--mono); align-self: center; }
 
-.editing .w-head { cursor: move; background: var(--bg); border-bottom: 1px solid var(--line); touch-action: none; }
+/* While editing a widget looks as it will afterwards, with its buttons on top of it. With a mouse it's dragged
+   anywhere, and with a finger by its grip: elsewhere that scrolls the page. */
+.w-tools { position: absolute; z-index: 5; top: 5px; right: 5px; display: flex; background: var(--panel); border-radius: var(--radius); }
+.w-tools form { display: contents; }
+.w-tools button, .w-tools a.button, .w-grip { min-height: 0; width: 22px; height: 18px; padding: 0; display: inline-grid; place-items: center; border: 0; background: none; border-radius: var(--radius); }
+.w-tools button:hover, .w-tools a.button:hover { background: var(--menu-hover); }
+.w-tools .icon { width: 14px; height: 14px; }
+.w-grip { cursor: move; touch-action: none; }
+.editing .w-head { padding-right: 76px; }
 .editing .w.bare-w { border: 1px dashed var(--line); }
-.editing .w-graph, .editing .w-values { pointer-events: none; }
+.editing .w-body > * { pointer-events: none; }
+.editing .w-body > p { pointer-events: auto; }
+@media (pointer: fine) {
+  .editing .w { cursor: move; touch-action: none; }
+  .w-tools .w-grip { display: none; }
+}
+@media (pointer: coarse) {
+  .w-tools button, .w-tools a.button, .w-grip { width: 34px; height: 30px; }
+}
+
+/* What a widget shows follows from the room it has, whatever the height of a row is. The heights here are those of
+   the place on the grid, 8 pixels more than the widget's own: 28, 56, 84 and 112 with 1 to 4 rows as they come. */
+@media (min-width: 701px) {
+  .grid-stack[data-ready] > .grid-stack-item { container-type: size; }
+}
+@container (height < 150px) {
+  /* The names and values under a graph would leave no room for the graph */
+  .w-legend { display: none; }
+  .w-plot { min-height: 0; }
+  .kind-graph .w-body { padding-block: 2px; overflow: hidden; }
+  /* Several values are beside each other in a narrow one too, and smaller for it */
+  .w-values { --wide: 100cqw; grid-template-columns: repeat(auto-fit, minmax(min(56px, 100%), 1fr)); }
+  .w-values:has(> :nth-child(2)) { --wide: 8.5cqw; }
+  .w-values:has(> :nth-child(3)) { --wide: 6.2cqw; }
+  .w-values:has(> :nth-child(3):last-child) { grid-template-columns: repeat(3, 1fr); }
+  .w .w-big b { font-size: min(calc(var(--size, 1) * 1em), var(--wide)); }
+  .w .w-big span { font-size: min(calc(var(--size, 1) * 1em), var(--wide)); }
+  .w-of { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+@container (height < 100px) {
+  .w-head { min-height: 0; padding-block: 2px 0; line-height: 1.3; }
+  .w-head button { min-height: 18px; }
+  .w-body { padding-block: 2px; }
+  /* As many beside each other as their values have room for: a value is never cut off for a name, which counts for no
+     width of its own and is shortened. The time is beside the value, not under it. */
+  .w-values { display: flex; flex-wrap: wrap; justify-content: space-evenly; gap: 0 10px; }
+  .w-value { flex: 1 1 auto; display: flex; flex-wrap: wrap; justify-content: center; align-items: baseline; gap: 0 8px; }
+  .w-big, .w-time { flex: none; white-space: nowrap; }
+  .w-of { flex: 1 0 100%; width: 0; }
+}
+/* No times where several values have too little room for them */
+@container (height < 100px) and (width < 340px) {
+  .w-value:nth-child(n+2) .w-time, .w-value:has(+ .w-value) .w-time { display: none; }
+}
+@container (height < 100px) and (width < 520px) {
+  .w-values:has(> :nth-child(3)) .w-time { display: none; }
+}
+@container (height < 100px) and (width < 760px) {
+  .w-values:has(> :nth-child(4)) .w-time { display: none; }
+}
+@container (height < 74px) {
+  .kind-graph .w-head { display: none; }
+  .w-body { padding-block: 0; }
+  .w-text { line-height: 1.25; }
+  /* With a name above it, all of it is one line: a measurement's name has what the value leaves */
+  .w-head + .w-body .w-value { flex-wrap: nowrap; }
+  .w-head + .w-body .w-of { flex: 1 1 0; min-width: 0; max-width: max-content; }
+  .w-head + .w-body .w-big b { font-size: min(calc(var(--size, 1) * 1em), 32cqh, var(--wide)); }
+}
+@container (height < 74px) and (width < 260px) {
+  .w-time { display: none; }
+}
+@container (height < 74px) and (width < 340px) {
+  .w-head + .w-body .w-time { display: none; }
+}
+/* On one line, a few letters of a name say nothing */
+@container (height < 74px) and (width < 300px) {
+  .w-head + .w-body .w-values:has(> :nth-child(2)) .w-of { display: none; }
+}
+@container (height < 74px) and (width < 440px) {
+  .w-head + .w-body .w-values:has(> :nth-child(3)) .w-of { display: none; }
+}
+@container (height < 74px) and (width < 560px) {
+  .w-values:has(> :nth-child(2)) .w-time { display: none; }
+}
+@container (height < 74px) and (width < 840px) {
+  .w-values:has(> :nth-child(3)) .w-time { display: none; }
+}
+@container (height < 44px) {
+  /* One line, with the name in front, and the corner to resize it by beside its buttons */
+  .w-tools { right: 24px; }
+  .w { flex-direction: row; align-items: center; }
+  .w-head, .editing .w-head { padding: 0 0 0 8px; max-width: 50%; }
+  .w-head + .w-body .w-text { margin-block: auto; }
+  .w-body { align-self: stretch; overflow: hidden; }
+  /* As high as the widget is inside of its frame */
+  .w .w-text, .w .w-name, .w .w-value, .w .w-value > * { line-height: calc(100cqh - 10px); }
+  .w .w-of, .w .w-time { font-size: min(.85rem, 50cqh); }
+  .w .w-text { font-size: min(calc(var(--size, 1) * 1em), 54cqh); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .w .w-name { font-size: min(calc(var(--size, 1) * 1em), 54cqh); }
+  .kind-measurement .w-head { flex: 0 1000 auto; min-width: 0; }
+  .kind-measurement .w-body { flex: 1 1 auto; }
+  .w-value { flex-wrap: nowrap; }
+  .w-value .w-of { flex: 1 1 0; min-width: 0; max-width: max-content; }
+  .w .w-big b, .w-head + .w-body .w-big b { font-size: min(calc(var(--size, 1) * 1em), 58cqh, var(--wide)); line-height: inherit; }
+}
+
+@container (height < 44px) and (width < 240px) {
+  .w:has(.w-values > :nth-child(2)) .w-head { display: none; }
+  .w-values:has(> :nth-child(2)) .w-of { display: none; }
+}
+@container (height < 44px) and (width < 300px) {
+  .w:has(.w-values > :nth-child(3)) .w-head { display: none; }
+}
+@container (height < 44px) and (width < 360px) {
+  .w-values:has(> :nth-child(3)) .w-of { display: none; }
+}
 
 /* Without the script, or until it has run: one under the other */
 .grid-stack:not(.grid-stack-static, .ui-droppable, [data-ready]) { display: grid; gap: var(--gap); height: auto; }
@@ -53,7 +174,7 @@ main:has(> .grid-stack) > :not(.grid-stack) { margin-inline: calc(var(--pad) - 4
 
 /* On a phone: one column in the order of the wide grid, each widget as high as what's in it */
 @media (max-width: 700px) {
-  .dash-wide { display: none; }
+  .dash-wide, .dash-tools .dash-wide { display: none; }
   .dash-narrow { display: inline; }
   .grid-stack, .grid-stack:not([data-ready]) { display: flex; flex-direction: column; gap: 8px; height: auto !important; }
   .grid-stack > .grid-stack-item { position: static !important; width: 100% !important; height: auto !important; padding: 0; }
@@ -61,7 +182,10 @@ main:has(> .grid-stack) > :not(.grid-stack) { margin-inline: calc(var(--pad) - 4
   .w-plot { flex: none; height: 240px; }
   .w-values { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
   .grid-stack .ui-resizable-handle { display: none !important; }
-  .editing .w-head { cursor: default; touch-action: auto; flex-wrap: wrap; }
-  .w-head button, .w-head a.button { min-height: 32px; }
+  .editing .w { cursor: default; touch-action: auto; }
+  .w-tools { position: static; justify-content: flex-end; background: none; }
+  .w-tools button, .w-tools a.button { width: 44px; height: 36px; }
+  .w-tools .icon { width: 18px; height: 18px; }
+  .w-head button { min-height: 32px; }
   .w-legend button { min-height: 32px; }
 }

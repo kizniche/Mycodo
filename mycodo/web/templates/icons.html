@@ -11,5 +11,10 @@
 {%- elif name == "groups" %}<rect x="4" y="4" width="16" height="6" rx="1"/><rect x="4" y="14" width="16" height="6" rx="1"/>
 {%- elif name == "bell" %}<path d="M6 17V11a6 6 0 0 1 12 0v6l2 2H4z"/><path d="M10 21h4"/>
 {%- elif name == "user" %}<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>
-{%- else %}<circle cx="12" cy="12" r="8"/>
+  {%- elif name == "down" %}<path d="M7 10l5 5 5-5"/>
+  {%- elif name == "gear" %}<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>
+  {%- elif name == "copy" %}<rect x="9" y="9" width="11" height="11" rx="1"/><path d="M15 9V4H4v11h5"/>
+  {%- elif name == "bin" %}<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>
+  {%- elif name == "grip" %}<path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01"/>
+  {%- else %}<circle cx="12" cy="12" r="8"/>
 {%- endif %}</svg>{% endmacro %}
