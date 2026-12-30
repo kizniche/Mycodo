@@ -93,15 +93,22 @@
       self.send();
     });
   };
-  // Leaving by a link or a button waits for it, so that the next page has it, though not for long
+  Saver.prototype.drop = function () {
+    window.clearTimeout(this.timer);
+    this.timer = 0;
+    this.waiting = null;
+  };
+  // Leaving by a link or a button waits for it, so that the next page has it, though not for long. What the button
+  // undoes anyway isn't sent any more, and one that's on its way is waited for: it must not arrive after that.
   var leaving = false;
-  function first(event, go) {
+  function first(event, go, undone) {
+    if (undone) { undone.drop(); }
     if (leaving || event.defaultPrevented || !savers.some(function (one) { return one.unsaved(); })) { return; }
     event.preventDefault();
-    Promise.race([
-      Promise.all(savers.map(function (one) { return one.done(); })),
-      new Promise(function (late) { window.setTimeout(late, 3000); })
-    ]).then(function () {
+    var ways = [Promise.all(savers.map(function (one) { return one.done(); }))];
+    if (!undone || !undone.sent) { ways.push(new Promise(function (late) { window.setTimeout(late, 3000); })); }
+    Promise.race(ways).then(function () {
+      if (undone) { undone.drop(); }
       leaving = true;
       go();
       // Still here: it was a download, or a form with something missing
@@ -116,7 +123,7 @@
   document.addEventListener("submit", function (event) {
     var form = event.target;
     var by = event.submitter;
-    first(event, function () { form.requestSubmit(by); });
+    first(event, function () { form.requestSubmit(by); }, form.hasAttribute("data-phone-automatic") ? forPhone : null);
   });
   // Any other way of leaving sends what's left
   window.addEventListener("pagehide", function () {
