@@ -1,0 +1,192 @@
+"""The dashboard service: dashboards, their order, and the widgets on them."""
+
+import pytest
+from sqlalchemy import select
+
+from mycodo.db import Reference
+from mycodo.registry import InvalidOptions
+from mycodo.services import DashboardService, DeviceService, InUse, NotFound, ServiceError, UserService
+from mycodo.services import dashboards as limits
+
+
+@pytest.fixture
+def service(database, registry):
+    return DashboardService(database, registry)
+
+
+@pytest.fixture
+def devices(database, registry, tmp_path):
+    return DeviceService(database, registry, sys=tmp_path / "sys")
+
+
+@pytest.fixture
+def sensor(devices):
+    return devices.add("input", "test_sensor", name="Climate")
+
+
+def chosen(measurement, **more):
+    return {"measurement": {"measurement": measurement.id}, **more}
+
+
+def references(database):
+    with database.read() as session:
+        rows = session.scalars(select(Reference).order_by(Reference.option))
+        return [(row.from_widget_id, row.option, row.to_measurement_id) for row in rows]
+
+
+def test_dashboards_have_an_order(service):
+    first, second, third = (service.add(name) for name in (" Tent ", "House", "Garden"))
+    assert (first.name, first.row_height, first.widgets) == ("Tent", limits.ROW_HEIGHT, ())
+    assert [one.name for one in service.all()] == ["Tent", "House", "Garden"]
+    moved = service.move(third.id, None)
+    assert (moved.dashboard.id, moved.after) == (third.id, second.id)
+    assert [one.name for one in service.all()] == ["Garden", "Tent", "House"]
+    assert service.move(third.id, first.id).after is None
+    assert [one.name for one in service.all()] == ["Tent", "Garden", "House"]
+    # After one that was deleted meanwhile: last
+    service.delete(first.id)
+    service.move(third.id, first.id)
+    assert [one.name for one in service.all()] == ["House", "Garden"]
+    with pytest.raises(NotFound):
+        service.get(first.id)
+
+
+def test_a_dashboards_name_and_the_height_of_its_rows(service):
+    made = service.add("Tent")
+    assert service.update(made.id, row_height=40).row_height == 40
+    changed = service.update(made.id, name="Tent 2")
+    assert (changed.name, changed.row_height) == ("Tent 2", 40)
+    for height in (9, 101, True, 30.5):
+        with pytest.raises(ServiceError, match="10 to 100 pixels"):
+            service.update(made.id, row_height=height)
+    for name in ("", "  ", "x" * 101):
+        with pytest.raises(ServiceError, match="name"):
+            service.update(made.id, name=name)
+        with pytest.raises(ServiceError, match="name"):
+            service.add(name)
+    assert service.get(made.id) == changed
+
+
+def test_there_is_an_end_to_how_many_there_can_be(service, monkeypatch):
+    monkeypatch.setattr(limits, "DASHBOARDS_MOST", 2)
+    monkeypatch.setattr(limits, "WIDGETS_MOST", 1)
+    made = service.add("One")
+    widget = service.add_widget(made.id, "text")
+    for more in (lambda: service.add_widget(made.id, "text"), lambda: service.copy_widget(widget.id)):
+        with pytest.raises(ServiceError, match="1 widgets at most"):
+            more()
+    service.copy(made.id)
+    for more in (lambda: service.add("Three"), lambda: service.copy(made.id)):
+        with pytest.raises(ServiceError, match="2 dashboards at most"):
+            more()
+
+
+def test_a_widget_is_checked_and_what_it_shows_is_known(service, devices, sensor, database):
+    board = service.add("Tent")
+    temperature, humidity, _ = sensor.measurements
+    graph = service.add_widget(board.id, "graph", " Climate ", {"lines": [chosen(temperature), chosen(humidity)]})
+    # Its defaults, and an ID for each item
+    assert (graph.name, graph.x, graph.y, graph.width, graph.height) == ("Climate", 0, 0, 24, 13)
+    assert (graph.options["length"], graph.options["length_unit"]) == (24, "hours")
+    assert [line["drawn"] for line in graph.options["lines"]] == ["auto", "auto"]
+    assert len({line["id"] for line in graph.options["lines"]}) == 2
+    assert [one[2] for one in references(database)] == [temperature.id, humidity.id]
+    # The next goes below it
+    text = service.add_widget(board.id, "text", options={"text": "Hello"})
+    assert (text.y, text.width, text.height) == (13, 12, 3)
+    assert [one.id for one in service.get(board.id).widgets] == [graph.id, text.id]
+
+    # An item that stays keeps its ID, and what isn't used any more isn't in the index
+    kept = graph.options["lines"][1]
+    changed = service.update_widget(graph.id, options={"length": 2, "lines": [kept]})
+    assert changed.options["lines"][0]["id"] == kept["id"] and changed.name == "Climate"
+    assert [one[2] for one in references(database)] == [humidity.id]
+
+    for options, where in (
+        ({"lines": [{"measurement": {"measurement": "gone"}}]}, "lines"),
+        ({"length": 0}, "length"),
+        ({"lines": [chosen(humidity, color="own", own_color="red")]}, "lines"),
+        ({"length_unit": "fortnights"}, "length_unit"),
+        ({"nonsense": 1}, "nonsense"),
+    ):
+        with pytest.raises(InvalidOptions) as refused:
+            service.update_widget(graph.id, options=options)
+        assert any(path.startswith(where) for path in refused.value.errors), refused.value.errors
+    assert service.widget(graph.id) == changed
+    with pytest.raises(NotFound, match="kind"):
+        service.add_widget(board.id, "weather")
+
+
+def test_a_device_that_a_dashboard_shows_can_be_deleted(service, devices, sensor):
+    board = service.add("Tent")
+    lines = [chosen(sensor.measurements[0], color="pink"), chosen(sensor.measurements[1])]
+    graph = service.add_widget(board.id, "graph", "", {"lines": lines})
+    assert [use.owner_name for use in devices.used_by(sensor.id)] == ["Graph (dashboard Tent)"] * 2
+    with pytest.raises(InUse, match="Climate"):
+        devices.delete(sensor.id)
+    devices.delete(sensor.id, clear_uses=True)
+    # The lines stay as they were set up, without a measurement: the page asks for another
+    left = service.widget(graph.id).options
+    assert [(one["measurement"], one["color"]) for one in left["lines"]] == [(None, "pink"), (None, "auto")]
+    # Which is no reason to refuse its other settings
+    assert service.update_widget(graph.id, options=left | {"length": 3}).options["length"] == 3
+
+
+def test_widgets_are_arranged_together(service):
+    board, other = service.add("Tent"), service.add("House")
+    first, second = service.add_widget(board.id, "text"), service.add_widget(board.id, "text")
+    elsewhere = service.add_widget(other.id, "text")
+    service.arrange(
+        board.id, {first.id: (0, 5, 6, 2), second.id: (18, 0, 6, 4), elsewhere.id: (1, 1, 1, 1), "x": (0, 0, 1, 1)}
+    )
+    assert [(one.id, one.x, one.y, one.width, one.height) for one in service.get(board.id).widgets] == [
+        (second.id, 18, 0, 6, 4),
+        (first.id, 0, 5, 6, 2),
+    ]
+    assert service.widget(elsewhere.id) == elsewhere
+    before = service.get(board.id)
+    for place in ((0, 0, 0, 1), (0, 0, 1, 0), (-1, 0, 1, 1), (20, 0, 5, 1), (0, 2000, 1, 1), (0, 0, 1), (0, 0, 1.5, 1)):
+        with pytest.raises(ServiceError):
+            service.arrange(board.id, {second.id: (0, 0, 1, 1), first.id: place})
+    assert service.get(board.id) == before
+    # A name, options and a place are changed together or not at all
+    with pytest.raises(ServiceError):
+        service.update_widget(first.id, name="New", options={"text": "New"}, place=(30, 0, 1, 1))
+    assert service.widget(first.id).name == ""
+
+
+def test_copies_are_their_own(service, sensor, database):
+    board = service.add("Tent")
+    service.add("Last")
+    graph = service.add_widget(board.id, "graph", "Climate", {"lines": [chosen(sensor.measurements[0])]})
+    service.update(board.id, row_height=50)
+    copied = service.copy(board.id)
+    assert (copied.name, copied.row_height) == ("Tent (copy)", 50)
+    assert [one.name for one in service.all()] == ["Tent", "Tent (copy)", "Last"]
+    (widget,) = copied.widgets
+    assert widget.id != graph.id and widget.options == graph.options
+    assert len(references(database)) == 2
+    again = service.copy_widget(graph.id)
+    assert (again.x, again.y, again.name) == (0, 13, "Climate")
+    service.update_widget(again.id, options={})
+    assert service.widget(graph.id).options["lines"]
+    service.delete(copied.id)
+    assert [one[0] for one in references(database)] == [graph.id]
+    was = service.delete_widget(graph.id)
+    assert was == graph and references(database) == []
+    with pytest.raises(NotFound):
+        service.widget(graph.id)
+
+
+def test_a_user_picks_the_page_after_a_login(service, database):
+    users = UserService(database)
+    kyle = users.create_first_admin("kyle", "correct horse")
+    board = service.add("Tent")
+    assert kyle.landing_page is None
+    assert users.update(kyle.id, landing_page=board.id).landing_page == board.id
+    with pytest.raises(NotFound):
+        users.update(kyle.id, landing_page="gone")
+    # It opens the first one once its own is gone
+    service.delete(board.id)
+    assert users.get(kyle.id).landing_page is None
+    assert users.update(kyle.id, landing_page="overview").landing_page == "overview"

@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="{{ own_file("app.css") }}">
   <script src="{{ own_file("vendor/htmx.min.js") }}" defer></script>
   <script src="{{ own_file("app.js") }}" defer></script>
+  {% block head %}{% endblock %}
 </head>
 {# Every request htmx sends from a page carries the token its forms carry #}
 <body{% if csrf %} hx-headers:inherited='{"X-CSRF-Token": "{{ csrf }}"}'{% endif %}>

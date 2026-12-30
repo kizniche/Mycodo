@@ -1,0 +1,23 @@
+{# What a widget shows, apart from a graph's drawing. It's asked for again when one of its devices has news. #}
+{% if one.kind is none %}
+<p class="muted">{{ _("This version of Mycodo has no widget of the kind %(kind)s.", kind=one.info.kind) }}</p>
+{% elif one.info.kind == "text" %}
+<div class="w-text at-{{ one.options.get('align', 'left') }}" data-size="{{ one.options.get('size') or 1 }}">{{ one.options.get("text") or "" }}</div>
+{% elif one.empty %}
+<p class="muted">{{ _("No measurement is chosen yet.") }}{% if may_edit %} <a href="{{ path }}/widgets/{{ one.info.id }}">{{ _("Choose one") }}</a>{% endif %}</p>
+{% else %}
+{% if one.info.kind == "measurement" %}
+<div class="w-values">
+  {% for value in one.values %}
+  <div class="w-value{% if value.old %} old{% endif %}" title="{{ value.name }}">
+    {% if value.of %}<div class="w-of">{{ value.of }}</div>{% endif %}
+    <div class="w-big"><b data-size="{{ one.options.get('value_size') or 1 }}">{{ value.text or "–" }}</b>{% if value.symbol and value.text %} <span class="muted" data-size="{{ one.options.get('unit_size') or 1 }}">{{ value.symbol }}</span>{% endif %}</div>
+    {% if one.options.get("show_time", true) %}<div class="muted w-time" data-size="{{ one.options.get('time_size') or 1 }}">{% if value.time %}<time datetime="{{ value.time }}">{{ value.time|clock }}</time>{% if value.old %} · {{ _("old") }}{% endif %}{% else %}{{ _("No value since Mycodo's start") }}{% endif %}</div>{% elif value.old %}<span class="unseen">{{ _("old") }}</span>{% endif %}
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+{% if one.missing %}
+<p class="warn-text small">{{ ngettext("%(num)d measurement isn't there any more.", "%(num)d measurements aren't there any more.", one.missing) }}{% if may_edit %} <a href="{{ path }}/widgets/{{ one.info.id }}">{{ _("Choose another") }}</a>{% endif %}</p>
+{% endif %}
+{% endif %}

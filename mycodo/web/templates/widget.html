@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% set called = widget.name or (kind.name if kind else widget.kind) %}
+{% block title %}{{ called }} · {{ dashboard.name }} · Mycodo{% endblock %}
+{% block heading %}<a href="{{ path }}/{{ dashboard.id }}?edit=1">{{ dashboard.name }}</a> › {{ called }}{% endblock %}
+{% block content %}
+{% if note %}<p class="note" role="status">{{ note }}</p>{% endif %}
+{% if problem %}<p class="error" role="alert">{{ problem }}</p>{% endif %}
+{% if kind is none %}<p class="error" role="alert">{{ _("This version of Mycodo has no widget of the kind %(kind)s.", kind=widget.kind) }}</p>{% endif %}
+<form class="card form roomy" method="post" action="{{ path }}/widgets/{{ widget.id }}" id="settings">
+  <h2>{{ kind.name if kind else widget.kind }}</h2>
+  {% if kind %}<p class="muted">{{ kind.description }}</p>{% endif %}
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <fieldset>
+    <div class="field">
+      <label>{{ _("Name") }}<input name="name" value="{{ typed.get('name', widget.name) }}" maxlength="100" autocomplete="off"></label>
+      <span class="help">{{ _("Shown at the top of the widget.") }}</span>
+    </div>
+    <div id="options">{% include "partials/option_fields.html" %}</div>
+    <details class="advanced">
+      <summary>{{ _("Place and size") }}</summary>
+      <p class="muted">{{ _("On a wide screen, dragging it by its bar and its corners sets these. The grid has %(columns)s columns, and the widgets move up until they touch the one above.", columns=columns) }}</p>
+      <div class="parts">
+        <label>{{ _("Column") }}<input name="x" value="{{ place[0] }}" inputmode="numeric" autocomplete="off"></label>
+        <label>{{ _("Row") }}<input name="y" value="{{ place[1] }}" inputmode="numeric" autocomplete="off"></label>
+        <label>{{ _("Columns wide") }}<input name="width" value="{{ place[2] }}" inputmode="numeric" autocomplete="off"></label>
+        <label>{{ _("Rows high") }}<input name="height" value="{{ place[3] }}" inputmode="numeric" autocomplete="off"></label>
+      </div>
+    </details>
+  </fieldset>
+  <div class="bar">
+    <button type="submit" class="primary">{{ _("Save") }}</button>
+    <a class="button" href="{{ path }}/{{ dashboard.id }}?edit=1#w-{{ widget.id }}">{{ _("Back") }}</a>
+  </div>
+</form>
+{% endblock %}

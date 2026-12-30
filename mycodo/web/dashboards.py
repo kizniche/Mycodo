@@ -1,0 +1,568 @@
+"""The pages for dashboards: one to look at, changing its widgets, and the list that says which there are.
+
+Looking and changing are apart. Without Edit a dashboard is only looked at, by anyone whose role may see
+measurements. With it the widgets are moved and resized (dashboard.js, on a wide screen), and each has its own
+page for its settings, whose form is drawn from what its kind declares (see ``mycodo.widgets``).
+
+A widget's values keep themselves up to date like the parts of the other pages. A graph asks for its values as
+JSON and draws them itself.
+"""
+
+import json
+import logging
+import secrets
+from collections import OrderedDict
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Any
+
+from fastapi import FastAPI, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import FormData
+
+from mycodo.db import Permission
+from mycodo.measurements import MeasurementStore, StoreError
+from mycodo.registry import InvalidOptions
+from mycodo.services import DashboardInfo, DashboardService, LoginInfo, NotFound, ServiceError, WidgetInfo
+from mycodo.services.dashboards import ROW_HEIGHTS
+from mycodo.units import Units
+from mycodo.web import forms, graphs
+from mycodo.web.ages import age_of, is_old
+from mycodo.web.devices import Site, _text, measurement_picks, number, ways
+from mycodo.widgets import COLUMNS, SPAN_MOST, WIDGETS, WidgetKind, span_of
+
+logger = logging.getLogger("mycodo.web")
+PATH = "/dashboards"
+# What all graphs of a dashboard can be made to show at once, in seconds
+SPANS = [
+    (3600, "The last hour"),
+    (6 * 3600, "The last 6 hours"),
+    (12 * 3600, "The last 12 hours"),
+    (86400, "The last 24 hours"),
+    (3 * 86400, "The last 3 days"),
+    (7 * 86400, "The last 7 days"),
+    (30 * 86400, "The last 30 days"),
+    (90 * 86400, "The last 90 days"),
+    (365 * 86400, "The last year"),
+]
+# Widgets that were removed can be put back while the web server runs: the newest this many
+REMOVED_KEPT = 50
+# How wide a graph is taken to be: what a browser says, within reason
+WIDTH_LEAST, WIDTH_MOST, WIDTH = 50, 8000, 1000
+NO_STORE = "InfluxDB isn't set up, so there are no past values to show."
+
+
+@dataclass
+class ShownValue:
+    """One value of a Measurement widget."""
+
+    name: str
+    # What it's of, as far as the widget shows it: the device, what's measured, the channel
+    of: str = ""
+    text: str = ""
+    symbol: str = ""
+    time: str = ""
+    old: bool = False
+
+
+@dataclass
+class ShownWidget:
+    """A widget as the page shows it."""
+
+    info: WidgetInfo
+    kind: WidgetKind | None
+    title: str
+    options: Mapping[str, Any]
+    # The devices whose news it shows
+    devices: list[str] = field(default_factory=list)
+    values: list[ShownValue] = field(default_factory=list)
+    # How many of its measurements aren't there any more, or weren't chosen yet
+    missing: int = 0
+    # Whether nothing was chosen for it at all
+    empty: bool = False
+
+    @property
+    def called(self) -> str:
+        """What it's called where it has to have a name."""
+        return self.info.name or (self.kind.name if self.kind else self.info.kind)
+
+
+def chosen(options: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """The items of a widget that show a measurement."""
+    return [item for item in options.get("lines") or options.get("values") or [] if isinstance(item, Mapping)]
+
+
+def _measurement(item: Mapping[str, Any]) -> str:
+    one = item.get("measurement")
+    return str(one.get("measurement") or "") if isinstance(one, Mapping) else ""
+
+
+def show(
+    units: Units,
+    info: WidgetInfo,
+    known: Mapping[str, graphs.Measured],
+    latest: Mapping[str, Mapping[str, Any]],
+    states: Mapping[str, Mapping[str, Any]],
+) -> ShownWidget:
+    """What a widget shows.
+
+    :param latest: the newest values, by measurement ID
+    :param states: how the devices are doing, as the daemon says
+    """
+    kind, options = WIDGETS.get(info.kind), info.options
+    found = ShownWidget(info, kind, info.name if options.get("show_title", True) else "", options)
+    items = chosen(options)
+    found.empty = info.kind in ("graph", "measurement") and not items
+    for item in items:
+        one = known.get(_measurement(item))
+        if one is None:
+            found.missing += 1
+            continue
+        if one.device.id not in found.devices:
+            found.devices.append(one.device.id)
+        if info.kind == "measurement":
+            state = str((states.get(one.device.id) or {}).get("state", "unknown"))
+            found.values.append(_value(units, item, options, one, latest.get(one.measurement.id), state))
+    return found
+
+
+def _value(
+    units: Units,
+    item: Mapping[str, Any],
+    options: Mapping[str, Any],
+    one: graphs.Measured,
+    point: Mapping[str, Any] | None,
+    state: str,
+) -> ShownValue:
+    measurement, device = one.measurement, one.device
+    _, symbol, convert = graphs.shown_in(units, measurement)
+    parts = []
+    if item.get("name"):
+        parts.append(str(item["name"]))
+    else:
+        if options.get("show_name", True):
+            parts.append(device.name)
+        if options.get("show_measurement", True):
+            parts.append(graphs.measures(units, device, measurement))
+    if options.get("show_channel") and measurement.channel is not None:
+        parts.append(f"CH{measurement.channel}")
+    found = ShownValue(
+        graphs.named(units, one), ", ".join(parts), symbol=symbol if options.get("show_unit", True) else ""
+    )
+    if point is None or (measurement.on_change and float(point["value"]) < 0):
+        # It has none since Mycodo's start, or it isn't known from then on
+        return found
+    value = convert(float(point["value"]))
+    if value is None:
+        return found
+    decimals = item.get("decimals")
+    if decimals is not None:
+        found.text = f"{value:,.{int(decimals)}f}"
+    elif graphs.is_on_off(measurement):
+        found.text = "On" if value else "Off"
+    else:
+        found.text = number(value)
+    found.time = str(point.get("time", ""))
+    try:
+        age = age_of(found.time)
+    except (ValueError, TypeError):
+        return found
+    most = item.get("max_age")
+    found.old = age > float(most) if most else is_old(age, state, device.period, measurement.on_change)
+    return found
+
+
+def look(info: WidgetInfo) -> dict[str, Any]:
+    """What a graph's script needs of its settings, beside the values."""
+    names = ("legend", "buttons", "slider", "axis_size", "legend_size")
+    return {"name": info.name, "title": bool(info.options.get("show_title", True)), "span": span_of(info.options)} | {
+        name: info.options.get(name) for name in names
+    }
+
+
+async def values_of(
+    store: MeasurementStore,
+    units: Units,
+    known: Mapping[str, graphs.Measured],
+    info: WidgetInfo,
+    start: float | None,
+    end: float | None,
+    span: float | None,
+    width: int,
+) -> dict[str, Any]:
+    """A graph's values: from ``start`` to ``end`` (seconds since 1970), or up to now for as long as it's set to, or
+    for ``span`` seconds. Raises ValueError for a time that can't be shown, and StoreError."""
+    now = datetime.now(UTC)
+    try:
+        until = now if end is None else datetime.fromtimestamp(end, UTC)
+        length = min(span or span_of(info.options), SPAN_MOST)
+        since = datetime.fromtimestamp(until.timestamp() - length if start is None else start, UTC)
+    except (OverflowError, OSError, ValueError):
+        raise ValueError("That isn't a time a graph can show") from None
+    width = min(WIDTH_MOST, max(WIDTH_LEAST, width))
+    found = await graphs.graph(store, units, known, info.options, since, until, width, now)
+    return found
+
+
+def add_pages(
+    app: FastAPI, site: Site, dashboards: DashboardService, past_values: Callable[[], MeasurementStore | None]
+) -> None:
+    units = site.registry.units
+    removed: OrderedDict[str, WidgetInfo] = OrderedDict()
+
+    def looks(request: Request) -> LoginInfo:
+        return site.logged_in(request, Permission.VIEW_STATS)
+
+    def edits(request: Request) -> LoginInfo:
+        return site.logged_in(request, Permission.EDIT_SETTINGS)
+
+    async def sent(request: Request) -> tuple[LoginInfo, FormData]:
+        """A form of someone who may change dashboards."""
+        login = await run_in_threadpool(edits, request)
+        form = await request.form()
+        site.checked(request, login, _text(form, "csrf"))
+        return login, form
+
+    def find(dashboard_id: str) -> DashboardInfo:
+        try:
+            return dashboards.get(dashboard_id)
+        except NotFound:
+            raise site.refused("There's no such dashboard. It may have been deleted", 404) from None
+
+    def find_widget(widget_id: str) -> WidgetInfo:
+        try:
+            return dashboards.widget(widget_id)
+        except NotFound:
+            raise site.refused("There's no such widget. It may have been removed", 404) from None
+
+    def known() -> dict[str, graphs.Measured]:
+        return graphs.measured_by_id(site.devices.all())
+
+    async def shown(widgets: Sequence[WidgetInfo]) -> list[ShownWidget]:
+        measured = await run_in_threadpool(known)
+        asked = {_measurement(item) for one in widgets if one.kind == "measurement" for item in chosen(one.options)}
+        ids = sorted(asked & measured.keys())
+        latest = await site.daemon.latest(ids) if ids else {}
+        states = await site.daemon.devices() if ids else {}
+        return [show(units, one, measured, latest, states) for one in widgets]
+
+    def context(login: LoginInfo, **more: Any) -> dict[str, Any]:
+        return {"active": "dashboards", "may_edit": login.user.may(Permission.EDIT_SETTINGS), "path": PATH} | more
+
+    # The list of them
+
+    @app.get(PATH, response_class=HTMLResponse)
+    async def first(request: Request, to: str = "") -> Response:
+        """The dashboard that was picked, the one that opens for this user, or the first."""
+        login = await run_in_threadpool(looks, request)
+        listed = await run_in_threadpool(dashboards.all)
+        ids = [one.id for one in listed]
+        for wanted in (to, login.user.landing_page):
+            if wanted in ids:
+                return RedirectResponse(f"{PATH}/{wanted}", 303)
+        if ids:
+            return RedirectResponse(f"{PATH}/{ids[0]}", 303)
+        return site.page(request, "dashboards.html", login, **context(login, dashboards=[], ways={}))
+
+    async def list_page(request: Request, login: LoginInfo, status: int = 200, **more: Any) -> Response:
+        listed = await run_in_threadpool(dashboards.all)
+        found = {"dashboards": listed, "ways": ways([one.id for one in listed]), "note": "", "problem": "", "typed": ""}
+        return site.page(request, "dashboards.html", login, status=status, **context(login, **found | more))
+
+    @app.get(PATH + "/manage", response_class=HTMLResponse)
+    async def manage(request: Request, deleted: str = "") -> Response:
+        login = await run_in_threadpool(edits, request)
+        return await list_page(request, login, note="The dashboard was deleted." if deleted else "")
+
+    @app.post(PATH + "/new", response_class=HTMLResponse)
+    async def add(request: Request) -> Response:
+        login, form = await sent(request)
+        name = _text(form, "name")
+        try:
+            made = await run_in_threadpool(dashboards.add, name)
+        except ServiceError as error:
+            return await list_page(request, login, 400, problem=f"Not added. {error}", typed=name)
+        return RedirectResponse(f"{PATH}/{made.id}?edit=1", 303)
+
+    @app.post(PATH + "/{dashboard_id}/rename", response_class=HTMLResponse)
+    async def rename(request: Request, dashboard_id: str) -> Response:
+        login, form = await sent(request)
+        await run_in_threadpool(find, dashboard_id)
+        try:
+            await run_in_threadpool(lambda: dashboards.update(dashboard_id, name=_text(form, "name")))
+        except ServiceError as error:
+            return await list_page(request, login, 400, problem=f"Not renamed. {error}")
+        return RedirectResponse(f"{PATH}/manage", 303)
+
+    @app.post(PATH + "/{dashboard_id}/copy", response_class=HTMLResponse)
+    async def copy(request: Request, dashboard_id: str) -> Response:
+        login, _ = await sent(request)
+        await run_in_threadpool(find, dashboard_id)
+        try:
+            await run_in_threadpool(dashboards.copy, dashboard_id)
+        except ServiceError as error:
+            return await list_page(request, login, 400, problem=f"Not copied. {error}")
+        return RedirectResponse(f"{PATH}/manage", 303)
+
+    @app.post(PATH + "/{dashboard_id}/move", response_class=HTMLResponse)
+    async def move(request: Request, dashboard_id: str) -> Response:
+        _, form = await sent(request)
+        await run_in_threadpool(find, dashboard_id)
+        await run_in_threadpool(dashboards.move, dashboard_id, _text(form, "after") or None)
+        return RedirectResponse(f"{PATH}/manage", 303)
+
+    @app.get(PATH + "/{dashboard_id}/delete", response_class=HTMLResponse)
+    async def delete_page(request: Request, dashboard_id: str) -> Response:
+        login = await run_in_threadpool(edits, request)
+        info = await run_in_threadpool(find, dashboard_id)
+        return site.page(request, "dashboard_delete.html", login, **context(login, dashboard=info))
+
+    @app.post(PATH + "/{dashboard_id}/delete", response_class=HTMLResponse)
+    async def delete(request: Request, dashboard_id: str) -> Response:
+        await sent(request)
+        await run_in_threadpool(find, dashboard_id)
+        await run_in_threadpool(dashboards.delete, dashboard_id)
+        return RedirectResponse(f"{PATH}/manage?deleted=1", 303)
+
+    # A widget
+
+    async def widget_page(
+        request: Request,
+        login: LoginInfo,
+        info: WidgetInfo,
+        status: int = 200,
+        typed: Mapping[str, Any] | None = None,
+        errors: Mapping[str, str] | None = None,
+        **more: Any,
+    ) -> Response:
+        kind, typed, errors = WIDGETS.get(info.kind), typed or {}, errors or {}
+        dashboard = await run_in_threadpool(find, info.dashboard_id)
+        found = []
+        if kind is not None:
+            options = typed.get("options", info.options)
+            picks = await run_in_threadpool(picks_of)
+            found = forms.fields(kind.options, options, errors, units=units, picks=picks, saved=info.options)
+        details = {
+            "widget": info,
+            "kind": kind,
+            "dashboard": dashboard,
+            "fields": found,
+            "errors": errors,
+            "typed": typed,
+            "place": typed.get("place") or [info.x + 1, info.y + 1, info.width, info.height],
+            "columns": COLUMNS,
+            "form_at": f"{PATH}/widgets/{info.id}/form",
+            "note": "",
+            "problem": "",
+        }
+        return site.page(request, "widget.html", login, status=status, **context(login, **details | more))
+
+    def picks_of() -> forms.Picks:
+        return measurement_picks(units, site.devices.all())
+
+    @app.get(PATH + "/widgets/{widget_id}", response_class=HTMLResponse)
+    async def widget_settings(request: Request, widget_id: str, added: str = "") -> Response:
+        login = await run_in_threadpool(edits, request)
+        info = await run_in_threadpool(find_widget, widget_id)
+        return await widget_page(request, login, info, note="Added. Set it up here and save it." if added else "")
+
+    @app.post(PATH + "/widgets/{widget_id}", response_class=HTMLResponse)
+    async def save_widget(request: Request, widget_id: str) -> Response:
+        login, form = await sent(request)
+        info = await run_in_threadpool(find_widget, widget_id)
+        kind = WIDGETS.get(info.kind)
+        typed: dict[str, Any] = {"name": _text(form, "name")}
+        errors: dict[str, str] = {}
+        if kind is not None:
+            picks = await run_in_threadpool(picks_of)
+            typed["options"] = forms.read(
+                kind.options, form, info.options, units=units, measured=picks.measured, wrong=errors
+            )
+        # Counted from 1 on the page
+        place = [_text(form, name) for name in ("x", "y", "width", "height")]
+        if any(place):
+            typed["place"] = place
+        problem = ""
+        if not errors:
+
+            def save() -> None:
+                given: dict[str, Any] = {"name": typed["name"]}
+                if any(place):
+                    if not all(one.isascii() and one.isdigit() and len(one) < 6 for one in place):
+                        raise ServiceError("Its place and size are whole numbers, 1 or more")
+                    x, y, width, height = (int(one) for one in place)
+                    given["place"] = (x - 1, y - 1, width, height)
+                if "options" in typed:
+                    given["options"] = typed["options"]
+                dashboards.update_widget(info.id, **given)
+
+            try:
+                await run_in_threadpool(save)
+            except InvalidOptions as error:
+                errors = dict(error.errors)
+            except ServiceError as error:
+                problem = f"Not saved. {error}"
+        if errors or problem:
+            problem = problem or "Not saved: see what's marked below."
+            return await widget_page(request, login, info, 400, typed, errors, problem=problem)
+        return RedirectResponse(f"{PATH}/{info.dashboard_id}?edit=1#w-{info.id}", 303)
+
+    @app.post(PATH + "/widgets/{widget_id}/form", response_class=HTMLResponse)
+    async def redraw(request: Request, widget_id: str) -> Response:
+        """The fields again, for what's typed so far: an option can show or hide others. Nothing is saved."""
+        login, form = await sent(request)
+        info = await run_in_threadpool(find_widget, widget_id)
+        kind, found = WIDGETS.get(info.kind), []
+        if kind is not None:
+            picks = await run_in_threadpool(picks_of)
+            values = forms.read(kind.options, form, info.options, units=units, measured=picks.measured)
+            found = forms.fields(kind.options, values, units=units, picks=picks, saved=info.options)
+        more = context(login, fields=found, form_at=f"{PATH}/widgets/{info.id}/form")
+        return site.page(request, "partials/option_fields.html", login, **more)
+
+    @app.post(PATH + "/widgets/{widget_id}/copy", response_class=HTMLResponse)
+    async def copy_widget(request: Request, widget_id: str) -> Response:
+        await sent(request)
+        info = await run_in_threadpool(find_widget, widget_id)
+        try:
+            made = await run_in_threadpool(dashboards.copy_widget, info.id)
+        except ServiceError as error:
+            raise site.refused(f"Not copied. {error}", 400) from None
+        return RedirectResponse(f"{PATH}/{info.dashboard_id}?edit=1#w-{made.id}", 303)
+
+    @app.post(PATH + "/widgets/{widget_id}/remove", response_class=HTMLResponse)
+    async def remove_widget(request: Request, widget_id: str) -> Response:
+        await sent(request)
+        await run_in_threadpool(find_widget, widget_id)
+        was = await run_in_threadpool(dashboards.delete_widget, widget_id)
+        token = secrets.token_urlsafe(12)
+        removed[token] = was
+        while len(removed) > REMOVED_KEPT:
+            removed.popitem(last=False)
+        return RedirectResponse(f"{PATH}/{was.dashboard_id}?edit=1&removed={token}", 303)
+
+    @app.post(PATH + "/{dashboard_id}/restore", response_class=HTMLResponse)
+    async def restore_widget(request: Request, dashboard_id: str) -> Response:
+        _, form = await sent(request)
+        await run_in_threadpool(find, dashboard_id)
+        token = _text(form, "removed")
+        was = removed.get(token)
+        if was is None or was.dashboard_id != dashboard_id:
+            raise site.refused("It can't be put back any more: Mycodo was restarted since, or it's back already", 410)
+        place = (was.x, was.y, was.width, was.height)
+        try:
+            made = await run_in_threadpool(
+                lambda: dashboards.add_widget(dashboard_id, was.kind, was.name, was.options, place)
+            )
+        except (InvalidOptions, ServiceError) as error:
+            raise site.refused(f"It can't be put back: {error}", 400) from None
+        removed.pop(token, None)
+        return RedirectResponse(f"{PATH}/{dashboard_id}?edit=1#w-{made.id}", 303)
+
+    @app.get(PATH + "/widgets/{widget_id}/part", response_class=HTMLResponse)
+    async def widget_part(request: Request, widget_id: str) -> Response:
+        """What a widget shows, asked for again when one of its devices has news."""
+        login = await run_in_threadpool(looks, request)
+        info = await run_in_threadpool(find_widget, widget_id)
+        (found,) = await shown([info])
+        return site.page(request, "partials/widget_values.html", login, **context(login, one=found))
+
+    @app.get(PATH + "/widgets/{widget_id}/values")
+    async def widget_values(
+        request: Request,
+        widget_id: str,
+        start: float | None = None,
+        end: float | None = None,
+        span: float | None = None,
+        width: int = WIDTH,
+    ) -> Response:
+        """What a graph draws. With what's wrong in place of it, for the graph to say."""
+        await run_in_threadpool(looks, request)
+        info = await run_in_threadpool(find_widget, widget_id)
+        store = past_values()
+        if store is None:
+            return JSONResponse({"problem": NO_STORE, "look": look(info)}, 503)
+        measured = await run_in_threadpool(known)
+        try:
+            found = await values_of(store, units, measured, info, start, end, span, width)
+        except ValueError as error:
+            return JSONResponse({"problem": str(error), "look": look(info)}, 400)
+        except StoreError as error:
+            logger.warning("A graph has no values: %s", error)
+            return JSONResponse({"problem": "InfluxDB didn't give the values.", "look": look(info)}, 503)
+        return JSONResponse(found | {"look": look(info)})
+
+    # A dashboard
+
+    @app.get(PATH + "/{dashboard_id}", response_class=HTMLResponse)
+    async def dashboard_page(request: Request, dashboard_id: str, edit: str = "") -> Response:
+        login = await run_in_threadpool(edits if edit else looks, request)
+        info = await run_in_threadpool(find, dashboard_id)
+        widgets = await shown(info.widgets)
+        token = request.query_params.get("removed", "") if edit else ""
+        gone = removed.get(token)
+        details = {
+            "dashboard": info,
+            "dashboards": await run_in_threadpool(dashboards.all),
+            "widgets": widgets,
+            "editing": bool(edit),
+            "graphs": any(one.info.kind == "graph" for one in widgets),
+            "spans": SPANS,
+            "columns": COLUMNS,
+            "row_heights": ROW_HEIGHTS,
+            "removed": token if gone is not None and gone.dashboard_id == info.id else "",
+            "removed_name": gone.name or WIDGETS[gone.kind].name if gone and gone.kind in WIDGETS else "",
+        }
+        return site.page(request, "dashboard.html", login, **context(login, **details))
+
+    @app.post(PATH + "/{dashboard_id}/rows", response_class=HTMLResponse)
+    async def set_rows(request: Request, dashboard_id: str) -> Response:
+        _, form = await sent(request)
+        await run_in_threadpool(find, dashboard_id)
+        typed = _text(form, "row_height")
+        try:
+            height = int(typed)
+        except ValueError:
+            raise site.refused("The height of a row is a whole number of pixels", 400) from None
+        try:
+            await run_in_threadpool(lambda: dashboards.update(dashboard_id, row_height=height))
+        except ServiceError as error:
+            raise site.refused(f"Not saved. {error}", 400) from None
+        return RedirectResponse(f"{PATH}/{dashboard_id}?edit=1", 303)
+
+    @app.post(PATH + "/{dashboard_id}/places")
+    async def set_places(request: Request, dashboard_id: str) -> Response:
+        """Where the widgets are, as they were just dragged: sent by the page's script."""
+        login = await run_in_threadpool(edits, request)
+        site.checked(request, login, "")
+        try:
+            places = json.loads(await request.body())
+            wanted = {str(one): [int(number) for number in place] for one, place in places.items()}
+        except (ValueError, TypeError, AttributeError, OverflowError):
+            return JSONResponse({"problem": "That isn't a place for each widget"}, 400)
+        await run_in_threadpool(find, dashboard_id)
+        try:
+            await run_in_threadpool(dashboards.arrange, dashboard_id, wanted)
+        except ServiceError as error:
+            return JSONResponse({"problem": str(error)}, 400)
+        return Response(status_code=204)
+
+    @app.get(PATH + "/{dashboard_id}/add", response_class=HTMLResponse)
+    async def add_widget_page(request: Request, dashboard_id: str) -> Response:
+        login = await run_in_threadpool(edits, request)
+        info = await run_in_threadpool(find, dashboard_id)
+        return site.page(
+            request, "widget_add.html", login, **context(login, dashboard=info, kinds=list(WIDGETS.values()))
+        )
+
+    @app.post(PATH + "/{dashboard_id}/add", response_class=HTMLResponse)
+    async def add_widget(request: Request, dashboard_id: str) -> Response:
+        _, form = await sent(request)
+        await run_in_threadpool(find, dashboard_id)
+        try:
+            made = await run_in_threadpool(dashboards.add_widget, dashboard_id, _text(form, "kind"))
+        except ServiceError as error:
+            raise site.refused(f"Not added. {error}", 400) from None
+        return RedirectResponse(f"{PATH}/widgets/{made.id}?added=1", 303)

@@ -28,7 +28,7 @@ def test_a_new_dashboard_and_widget_get_defaults(database):
         dashboard_id = add_dashboard(session).id
     with database.read() as session:
         dashboard = session.get(Dashboard, dashboard_id)
-        assert (dashboard.position, dashboard.locked, dashboard.options) == (0, False, {})
+        assert (dashboard.position, dashboard.options) == (0, {})
         (widget,) = dashboard.widgets
         assert (widget.x, widget.y, widget.width, widget.height) == (0, 0, 12, 8)
         assert (widget.options, widget.module_options_version) == ({}, 1)

@@ -33,13 +33,23 @@ from mycodo.db import Database, Permission, current_revision, upgrade
 from mycodo.measurements import InfluxDBStore, MeasurementStore
 from mycodo.registry import Registry
 from mycodo.registry.kept import KeptRegistry
-from mycodo.services import DeviceService, LoginInfo, MethodService, Places, ServiceError, UserInfo, UserService
+from mycodo.services import (
+    DashboardService,
+    DeviceService,
+    LoginInfo,
+    MethodService,
+    Places,
+    ServiceError,
+    UserInfo,
+    UserService,
+)
 from mycodo.services.notifications import NotificationService
 from mycodo.services.settings import SettingsService
-from mycodo.services.users import DENSITIES, MENU_PLACES, NAME_MAX, THEMES
+from mycodo.services.users import DENSITIES, MENU_PLACES, NAME_MAX, OVERVIEW, THEMES
 from mycodo.text import is_sound, sound
 from mycodo.units.database import load_units
 from mycodo.web import account as account_pages
+from mycodo.web import dashboards as dashboard_pages
 from mycodo.web import devices as device_pages
 from mycodo.web import methods as method_pages
 from mycodo.web import notifications as notification_pages
@@ -76,6 +86,13 @@ SECURITY_HEADERS = {
 
 # The side menu. Each page says which permission it needs; None means every user who's logged in.
 MENU: list[dict[str, Any]] = [
+    {
+        "id": "dashboards",
+        "label": "Dashboards",
+        "href": "/dashboards",
+        "icon": "tiles",
+        "needs": Permission.VIEW_STATS,
+    },
     {"id": "devices", "label": "Overview", "href": "/devices", "icon": "groups", "needs": Permission.VIEW_SETTINGS},
     {"id": "inputs", "label": "Inputs", "href": "/inputs", "icon": "chip", "needs": Permission.VIEW_SETTINGS},
     {"id": "outputs", "label": "Outputs", "href": "/outputs", "icon": "switch", "needs": Permission.VIEW_SETTINGS},
@@ -319,6 +336,15 @@ def create_app(
         """Asked by mycodo-admin, on the socket and through nginx: whether it's Mycodo that answers."""
         return {"mycodo": True}
 
+    def _landing(user: UserInfo) -> str:
+        """What opens after a login: what the user chose, or else the first dashboard, and the overview while there's
+        no dashboard. Of these what the user's role may open."""
+        listed = [one.id for one in dashboards.all()] if user.may(Permission.VIEW_STATS) else []
+        overview = user.may(Permission.VIEW_SETTINGS)
+        if listed and not (overview and user.landing_page == OVERVIEW):
+            return f"/dashboards/{user.landing_page if user.landing_page in listed else listed[0]}"
+        return f"/{device_pages.OVERVIEW}" if overview else "/"
+
     # Getting in
 
     @app.get("/", response_class=HTMLResponse)
@@ -329,7 +355,7 @@ def create_app(
         landing = _landing(login.user)
         if landing != "/":
             return RedirectResponse(landing, 303)
-        # A role with no page of its own yet: told so, in place of a refusal
+        # Nothing yet that the role may open: told so, in place of a refusal
         return _page(request, "home.html", login)
 
     @app.get("/setup", response_class=HTMLResponse)
@@ -364,7 +390,7 @@ def create_app(
             # The Admin is made. Logging in right away was refused (wrong tries from this address
             # before there was a user): the login page says why.
             return RedirectResponse("/login", 303)
-        response = RedirectResponse(_landing(made.user), 303)
+        response = RedirectResponse("/", 303)
         _start_login(request, response, token, made)
         return response
 
@@ -374,8 +400,8 @@ def create_app(
             return RedirectResponse("/setup", 303)
         login = _login(request)
         if login is not None:
-            return RedirectResponse(_safe(next, login.user), 303)
-        return _form_page(request, "login.html", next=_safe(next, None, ""), name="")
+            return RedirectResponse(_safe(next), 303)
+        return _form_page(request, "login.html", next=_safe(next, ""), name="")
 
     @app.post("/login", response_class=HTMLResponse)
     def log_in(
@@ -400,9 +426,9 @@ def create_app(
             who = repr(name.strip().lower()[:NAME_MAX]) if getattr(error, "known_name", False) else "someone"
             logger.warning("A login as %s from %s was refused: %s", who, _address(request), error)
             # Wrong, or too many tries: said on the form, with the name kept and the password not
-            kept = _safe(next, None, "")
+            kept = _safe(next, "")
             return _form_page(request, "login.html", 401, next=kept, name=name[:NAME_MAX], error=str(error))
-        response = RedirectResponse(_safe(next, login.user), 303)
+        response = RedirectResponse(_safe(next), 303)
         _start_login(request, response, token, login)
         return response
 
@@ -421,11 +447,12 @@ def create_app(
         theme: str | None = Form(None),
         density: str | None = Form(None),
         menu_place: str | None = Form(None),
+        landing_page: str | None = Form(None),
         back: str = Form(""),
         csrf: str = Form(""),
     ) -> Response:
         """A user's own look: light or dark (or as the device has it), how dense the pages are, and where the
-        menu is."""
+        menu is. And what opens after a login."""
         login = _logged_in(request)
         _checked(request, login, csrf)
         changes: dict[str, Any] = {}
@@ -436,11 +463,13 @@ def create_app(
             changes["density"] = density
         if menu_place is not None:
             changes["menu_place"] = menu_place
+        if landing_page is not None:
+            changes["landing_page"] = None if landing_page == "first" else landing_page
         try:
             users.update(login.user.id, **changes)
         except ServiceError as error:
             raise Refused(str(error), 400) from None
-        return RedirectResponse(_safe(back, login.user), 303)
+        return RedirectResponse(_safe(back), 303)
 
     # Pages
 
@@ -451,6 +480,7 @@ def create_app(
         return _page(request, "partials/daemon.html", login, daemon=await daemon.status())
 
     devices = DeviceService(database, registry, checks=DaemonChecks(daemon))
+    dashboards = DashboardService(database, registry)
     methods = MethodService(database, registry)
     site = device_pages.Site(
         page=_page,
@@ -465,6 +495,7 @@ def create_app(
         notifications=NotificationService(database),
     )
     app.state.told = site.told
+    dashboard_pages.add_pages(app, site, dashboards, past_values)
     device_pages.add_pages(app, site)
     method_pages.add_pages(app, site)
     notification_pages.add_pages(app, site, site.notifications)
@@ -472,27 +503,28 @@ def create_app(
     update_pages.add_pages(app, site, updating, own_settings, config.database)
     # The API is an application of its own: its description lists its addresses and none of the pages'
     api = create_api(
-        users, devices, methods, registry, daemon, past_values, __version__, site.notifications, site.told.tell
+        users,
+        devices,
+        methods,
+        dashboards,
+        registry,
+        daemon,
+        past_values,
+        __version__,
+        site.notifications,
+        site.told.tell,
     )
     account_pages.add_pages(
-        app, site, users, lambda request: request.cookies.get(LOGIN_COOKIE), _browser_cookie, api.openapi
+        app, site, users, dashboards, lambda request: request.cookies.get(LOGIN_COOKIE), _browser_cookie, api.openapi
     )
     app.mount("/api/v1", api)
     return app
 
 
-def _landing(user: UserInfo | None) -> str:
-    """The first page after a login: one the user's role may open."""
-    if user is None or user.may(Permission.VIEW_SETTINGS):
-        return "/inputs"
-    # No page of its own yet: the start says so
-    return "/"
-
-
-def _safe(target: str, user: UserInfo | None, otherwise: str | None = None) -> str:
+def _safe(target: str, otherwise: str = "/") -> str:
     """Where to go after a login: a page of this site, never another site's address.
 
-    :param otherwise: what to give for a target that isn't one, when not the user's first page
+    :param otherwise: what to give for a target that isn't one. The start leads to the user's first page.
     """
     # A browser reads a backslash as a slash, and drops tabs and line ends before it reads the address:
     # so the first is made what the browser makes of it, and nothing with the others is a target
@@ -509,4 +541,4 @@ def _safe(target: str, user: UserInfo | None, otherwise: str | None = None) -> s
     except ValueError:
         # Not an address at all
         pass
-    return _landing(user) if otherwise is None else otherwise
+    return otherwise

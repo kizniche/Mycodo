@@ -13,6 +13,23 @@
   </dl>
 </section>
 
+<form class="card form" method="post" action="/preferences" id="after-login">
+  <h2>{{ _("After login") }}</h2>
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="back" value="/account">
+  <div class="field">
+    <label>{{ _("Opens after login") }}
+      <select name="landing_page">
+        <option value="first">{{ _("The first dashboard") }}</option>
+        {% for one in dashboards %}<option value="{{ one.id }}"{% if user.landing_page == one.id %} selected{% endif %}>{{ _("Dashboard %(name)s", name=one.name) }}</option>{% endfor %}
+        {% if user.may("view_settings") %}<option value="overview"{% if user.landing_page == "overview" %} selected{% endif %}>{{ _("Overview") }}</option>{% endif %}
+      </select>
+    </label>
+    <span class="help">{{ _("Also opens when you press Mycodo at the top of the menu. The first dashboard is the first one in the list: the Overview opens as long as there's none.") if user.may("view_settings") else _("Also opens when you press Mycodo at the top of the menu. The first dashboard is the first one in the list.") }}</span>
+  </div>
+  <div class="bar"><button type="submit" class="primary">{{ _("Save") }}</button></div>
+</form>
+
 <form class="card form" method="post" action="/account/password" id="password">
   <h2>{{ _("Password") }}</h2>
   <input type="hidden" name="csrf" value="{{ csrf }}">

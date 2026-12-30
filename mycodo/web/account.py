@@ -6,7 +6,7 @@ from typing import Any
 from fastapi import FastAPI, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from mycodo.services import ServiceError, UserService
+from mycodo.services import DashboardService, ServiceError, UserService
 from mycodo.web.api import describe
 from mycodo.web.devices import Site
 
@@ -15,6 +15,7 @@ def add_pages(
     app: FastAPI,
     site: Site,
     users: UserService,
+    dashboards: DashboardService,
     login_token: Callable[[Request], str | None],
     known_browser: Callable[[Request, Response, str], None],
     api_schema: Callable[[], dict[str, Any]],
@@ -32,6 +33,7 @@ def add_pages(
             "active": "account",
             "keys": users.api_keys(user.id),
             "logins": users.logins(user.id),
+            "dashboards": dashboards.all(),
             "this_login": login.id,
             "problem": "",
             "note": "",

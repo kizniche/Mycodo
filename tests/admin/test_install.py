@@ -932,6 +932,8 @@ def test_the_web_interface_is_a_service_and_a_site_of_its_own_in_nginx(system, r
     assert "proxy_set_header X-Forwarded-For $remote_addr;" in text
     # What a browser may send is nginx's own limit (1 MB): no page takes more yet
     assert "client_max_body_size" not in text
+    # The script that draws the graphs is over a megabyte
+    assert "gzip on;" in text and "gzip_types text/css text/javascript application/json;" in text
     link = system.path("/etc/nginx/sites-enabled/mycodo")
     assert os.readlink(link) == "/etc/nginx/sites-available/mycodo"
     assert default.read_text(encoding="utf-8") == "someone's own site"

@@ -1,5 +1,6 @@
 """What Mycodo does with its settings, in one place: the pages, the API and the daemon all call these."""
 
+from mycodo.services.dashboards import DashboardInfo, DashboardService, WidgetInfo
 from mycodo.services.devices import (
     ChannelInfo,
     DeviceInfo,
@@ -37,6 +38,8 @@ __all__ = [
     "UserService",
     "WrongLogin",
     "ChannelInfo",
+    "DashboardInfo",
+    "DashboardService",
     "DeviceInfo",
     "DeviceService",
     "GroupInfo",
@@ -55,4 +58,5 @@ __all__ = [
     "Standing",
     "ServiceError",
     "Use",
+    "WidgetInfo",
 ]

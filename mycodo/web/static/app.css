@@ -145,6 +145,12 @@ table.list th { text-align: left; font-weight: 600; color: var(--muted); font-si
 table.list th, table.list td { padding: 6px var(--pad); border-top: 1px solid var(--line); vertical-align: top; }
 table.list thead th { border-top: 0; }
 table.list td.actions { text-align: right; white-space: nowrap; }
+.manage td.actions form, .w-head form { display: inline; }
+.bar + .manage { margin-top: var(--gap); }
+.manage .rename { display: flex; gap: 6px; }
+.manage .rename input { flex: 1; min-width: 0; }
+@media (max-width: 700px) { .manage table.list td.actions { white-space: normal; } }
+input[type="color"] { width: 64px; padding: 2px; }
 .values { display: flex; flex-wrap: wrap; gap: 2px 16px; }
 .value { white-space: nowrap; }
 /* Measured too long ago to be what it is now */
@@ -260,6 +266,11 @@ table.api-fields td:nth-child(2) { width: 9.5rem; }
 .items { display: grid; gap: var(--gap); }
 .items .item { border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; }
 .items .item.new { border-style: dashed; }
+/* Items of many short fields, side by side where there's room */
+@media (min-width: 900px) {
+  .roomy #options, .form.roomy .field:has(> .items) { max-width: 1100px; }
+  .roomy .items .item { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 18px; align-items: start; }
+}
 .items legend { padding: 0 4px; color: var(--muted); }
 .channel:first-of-type { border-top: 0; padding-top: 0; }
 .channel .controls { margin-top: 6px; }

@@ -57,6 +57,7 @@ TAKES = {
     "uart": "A serial port",
     "bluetooth": "A Bluetooth address",
     "code": "Code",
+    "color": "A color",
     "kind": "A kind of measurement",
     "unit": "A unit",
 }
@@ -426,7 +427,7 @@ def settings_page() -> str:
 def api_page() -> str:
     # Only its description is wanted, which takes nothing of a running Mycodo
     nothing: Any = None
-    schema = create_api(nothing, nothing, nothing, nothing, nothing, nothing, "9", nothing).openapi()
+    schema = create_api(nothing, nothing, nothing, nothing, nothing, nothing, nothing, "9", nothing).openapi()
     parts = [
         "# The API",
         "Everything the pages do, for scripts and other programs. It takes and gives JSON, at `/api/v1` of Mycodo's "

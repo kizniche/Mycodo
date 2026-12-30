@@ -286,8 +286,6 @@ def settings(client, **changes):
 
 
 def test_the_list_and_adding_a_device_from_a_module(client):
-    # After a login the list is the first page
-    assert client.get("/").headers["location"] == "/inputs"
     empty = client.get("/inputs")
     assert empty.status_code == 200 and "Nothing here yet" in empty.text and 'href="/inputs/add"' in empty.text
     # The modules Mycodo has for this kind of device, with what each is for. Not the Function.

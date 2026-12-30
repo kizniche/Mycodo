@@ -76,7 +76,9 @@ def test_a_new_installation_starts_with_creating_the_admin(client):
     short = client.post("/setup", data=form | {"password": "short", "password_again": "short"})
     assert short.status_code == 400 and "A password has at least 8 characters" in short.text
     done = client.post("/setup", data=form | {"password_again": "correct horse"})
-    assert (done.status_code, done.headers["location"]) == (303, "/inputs")
+    assert (done.status_code, done.headers["location"]) == (303, "/")
+    # Without a dashboard yet, that's the overview
+    assert client.get("/").headers["location"] == "/devices"
     # The browser is logged in at once, as the Admin
     system = client.get("/system")
     assert system.status_code == 200 and ">kyle<" in system.text and "Admin" in system.text
@@ -111,7 +113,7 @@ def test_logging_in_and_out(client):
     system = client.get("/system")
     assert system.status_code == 200
     # Logged in already: the login page isn't shown again
-    assert client.get("/login").headers["location"] == "/inputs"
+    assert client.get("/login").headers["location"] == "/"
     out = client.post("/logout", data={"csrf": token(system)})
     assert (out.status_code, out.headers["location"]) == (303, "/login")
     assert client.get("/system").status_code == 303
@@ -141,11 +143,11 @@ def test_after_a_login_the_browser_only_goes_to_a_page_of_mycodo(client, target)
     client.cookies.clear()
     page = client.get("/login", params={"next": target})
     form = {"name": "kyle", "password": "correct horse", "next": target, "csrf": token(page)}
-    assert client.post("/login", data=form).headers["location"] == "/inputs"
+    assert client.post("/login", data=form).headers["location"] == "/"
     # Nor after the look is changed, which also goes back to where it was asked from
     page = client.get("/system")
     changed = client.post("/preferences", data={"theme": "dark", "back": target, "csrf": token(page)})
-    assert changed.headers["location"] == "/inputs"
+    assert changed.headers["location"] == "/"
 
 
 @pytest.mark.parametrize("target", ["/system", "/inputs?x=1&y=%2F", "/inputs/abc#log"])
@@ -271,10 +273,10 @@ def test_a_role_only_sees_what_it_may(client):
     client.cookies.clear()
     page = client.get("/login")
     form = {"name": "visitor", "password": "another password", "csrf": token(page)}
-    # The login goes to a page the role may open: with none of its own yet, one that says so
+    # The login goes to a page the role may open: with none, one that says so
     assert client.post("/login", data=form).headers["location"] == "/"
     start = client.get("/")
-    assert start.status_code == 200 and "no page yet that your role may open" in start.text
+    assert start.status_code == 200 and "Mycodo has no page that your role may open" in start.text
     assert "logged in as visitor, with the role Guest" in start.text
     # The daemon's state at the top is shown, and isn't a link to a page that would refuse
     assert '<span class="daemon" hx-get="/live/daemon"' in start.text and 'href="/system"' not in start.text

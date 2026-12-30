@@ -63,7 +63,7 @@ from mycodo.services.devices import (
 )
 from mycodo.services.notifications import NotificationService
 from mycodo.units import UnitError, Units
-from mycodo.web import forms
+from mycodo.web import forms, graphs
 from mycodo.web.ages import age_of, is_old
 from mycodo.web.daemon import DaemonClient, DaemonDown, DaemonRefused
 
@@ -349,6 +349,22 @@ class Part:
     down: str | None = None
 
 
+def measurement_picks(units: Units, listed: Sequence[DeviceInfo]) -> forms.Picks:
+    """The measurements there are, for a form that chooses some."""
+    found = [
+        forms.Pick(
+            measurement.id,
+            graphs.named(units, graphs.Measured(one, measurement)),
+            kind=measurement.kind,
+            device_kind=one.kind,
+        )
+        for one in listed
+        if one.parent_id is None
+        for measurement in one.measurements
+    ]
+    return forms.Picks(measurements=found, measured=_measured_units(listed))
+
+
 def ways(ids: Sequence[str]) -> dict[str, tuple[str | None, str | None]]:
     """For each of a list: what it comes after when it's moved up one place, and down one. Said as "after
     that one" and not as a place, so two who arrange at once don't undo each other."""
@@ -628,11 +644,18 @@ def add_pages(app: FastAPI, site: Site) -> None:
         Only which device and what kind of news: the page then asks for the part that shows it,
         which is checked like any other request.
         """
-        await run_in_threadpool(site.logged_in, request, Permission.VIEW_SETTINGS)
+
+        def allowed() -> None:
+            # Of those who may see either: the stream says no more than that a device has news
+            login = site.logged_in(request, None)
+            if not login.user.may(Permission.VIEW_SETTINGS):
+                site.logged_in(request, Permission.VIEW_STATS)
+
+        await run_in_threadpool(allowed)
 
         def still_allowed() -> bool:
             try:
-                site.logged_in(request, Permission.VIEW_SETTINGS)
+                allowed()
             except Exception:
                 # Logged out since, or the role was changed: the stream ends
                 return False
@@ -870,16 +893,7 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
             if one.kind == "output"
             for channel in one.channels
         ]
-        measurements = [
-            forms.Pick(
-                measurement.id,
-                f"{one.name}: {measurement.name or _kind_name(registry.units, measurement.kind)}",
-                kind=measurement.kind,
-                device_kind=one.kind,
-            )
-            for one in top
-            for measurement in one.measurements
-        ]
+        measurements = measurement_picks(registry.units, top).measurements
         commands = {one.id: commands_of(one.kind, registry.find(one.kind, one.module)) for one in top}
         function, shared = parent or device, {}
         # Only a Function's request is shared with the others': an Input's Action switches once

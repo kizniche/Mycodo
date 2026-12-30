@@ -1,0 +1,361 @@
+"""The pages for dashboards: looking at one, changing its widgets, and the list of them."""
+
+import re
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from mycodo.config import Config
+from mycodo.measurements import MemoryStore, Point, StoreError
+from mycodo.registry import Registry
+from mycodo.services import DashboardService, DeviceService, UserService
+from mycodo.web.app import create_app
+
+from .conftest import Browser
+from .test_devices import GAUGE, QUICK, RUNNING, Daemon, as_role, log_in
+
+
+@pytest.fixture
+def daemon():
+    return Daemon()
+
+
+@pytest.fixture
+def store():
+    return MemoryStore()
+
+
+@pytest.fixture
+def client(database, daemon, store, tmp_path, write_module):
+    registry = Registry.with_builtin()
+    registry.add_file(write_module(GAUGE, "gauge.py"))
+    config = Config(data_dir=tmp_path, run_dir=tmp_path / "run")
+    app = create_app(config, database=database, daemon=daemon, hasher=QUICK, registry=registry, store=store)
+    client = Browser(app)
+    client.users = UserService(database, hasher=QUICK)
+    client.devices = DeviceService(database, registry)
+    client.boards = DashboardService(database, registry)
+    client.users.create_first_admin("kyle", "correct horse")
+    log_in(client, "kyle", "correct horse")
+    yield client
+    client.close()
+
+
+@pytest.fixture
+def tank(client):
+    return client.devices.add("input", "gauge", name="Tank <1>")
+
+
+@pytest.fixture
+def board(client):
+    return client.boards.add("Cellar & co")
+
+
+def send(client, path, **form):
+    return client.post("/dashboards" + path, data={"csrf": client.csrf, **form})
+
+
+def chosen(measurement, **more):
+    return {"measurement": {"measurement": measurement.id}, **more}
+
+
+def value(at, number):
+    return {"time": at.isoformat(), "value": number}
+
+
+def text(page):
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", page.text))
+
+
+def test_the_first_dashboard_is_made_and_opens_after_a_login(client):
+    assert client.get("/").headers["location"] == "/devices"
+    none = client.get("/dashboards")
+    assert none.status_code == 200 and "no dashboard yet" in none.text and "Add dashboard" in none.text
+    made = send(client, "/new", name="Cellar")
+    (one,) = client.boards.all()
+    assert (made.status_code, made.headers["location"]) == (303, f"/dashboards/{one.id}?edit=1")
+    editing = client.get(made.headers["location"])
+    assert "Add a widget first" in editing.text and f'href="/dashboards/{one.id}/add"' in editing.text
+    assert client.get("/").headers["location"] == f"/dashboards/{one.id}"
+    assert client.get("/dashboards").headers["location"] == f"/dashboards/{one.id}"
+    # What isn't right is said where it was typed
+    wrong = send(client, "/new", name="  ")
+    assert wrong.status_code == 400 and "A dashboard needs a name" in wrong.text
+
+
+def test_the_list_renames_moves_copies_and_deletes(client, board):
+    second = client.boards.add("House")
+    page = client.get("/dashboards/manage")
+    assert 'value="Cellar &amp; co"' in page.text and 'value="House"' in page.text
+    assert send(client, f"/{board.id}/rename", name="Cellar").status_code == 303
+    assert send(client, f"/{board.id}/rename", name="").status_code == 400
+    assert send(client, f"/{second.id}/move", after="").status_code == 303
+    assert [one.name for one in client.boards.all()] == ["House", "Cellar"]
+    assert send(client, f"/{second.id}/copy").status_code == 303
+    assert [one.name for one in client.boards.all()] == ["House", "House (copy)", "Cellar"]
+    # The list to pick from has the same order
+    names = re.findall(
+        r"<option value=\"[0-9a-f-]{36}\"[^>]*>([^<]+)</option>", client.get(f"/dashboards/{board.id}").text
+    )
+    assert names == ["House", "House (copy)", "Cellar"]
+    picked = client.get("/dashboards", params={"to": board.id})
+    assert picked.headers["location"] == f"/dashboards/{board.id}"
+    asked = client.get(f"/dashboards/{board.id}/delete")
+    assert "Delete Cellar?" in asked.text and len(client.boards.all()) == 3
+    gone = send(client, f"/{board.id}/delete")
+    assert gone.headers["location"] == "/dashboards/manage?deleted=1"
+    assert "The dashboard was deleted" in client.get(gone.headers["location"]).text
+    assert client.get(f"/dashboards/{board.id}").status_code == 404
+
+
+def test_a_user_chooses_what_opens_after_a_login(client, board):
+    second = client.boards.add("House")
+    account = client.get("/account").text
+    assert "After login" in account and "House" in account
+    for choice, opens in (
+        (second.id, f"/dashboards/{second.id}"),
+        ("overview", "/devices"),
+        ("first", f"/dashboards/{board.id}"),
+    ):
+        saved = client.post("/preferences", data={"csrf": client.csrf, "landing_page": choice, "back": "/account"})
+        assert saved.status_code == 303
+        assert client.get("/").headers["location"] == opens
+    # The Dashboards page of the menu opens a dashboard also for one whose login opens the overview
+    assert client.get("/dashboards").headers["location"] == f"/dashboards/{board.id}"
+
+
+def test_a_widget_is_added_set_up_and_looked_at(client, board, tank, daemon):
+    temperature, humidity = tank.measurements
+    offered = client.get(f"/dashboards/{board.id}/add").text
+    assert all(f"<h2>{name}</h2>" in offered for name in ("Graph", "Measurement", "Text"))
+    made = send(client, f"/{board.id}/add", kind="measurement")
+    (widget,) = client.boards.get(board.id).widgets
+    assert made.headers["location"] == f"/dashboards/widgets/{widget.id}?added=1"
+    page = client.get(made.headers["location"])
+    assert "Added. Set it up here" in page.text and "Tank &lt;1&gt;: Temperature" in page.text
+    # Nothing chosen yet, which the dashboard says with a link to where that's done
+    assert "No measurement is chosen yet" in client.get(f"/dashboards/{board.id}").text
+
+    form = {
+        "name": "Now",
+        "shown.values": "1",
+        "option.values.0.id": "",
+        "shown.values.0.measurement": "1",
+        "option.values.0.measurement": temperature.id,
+        "shown.values.0.name": "1",
+        "option.values.0.name": "",
+        "shown.values.0.decimals": "1",
+        "option.values.0.decimals": "1",
+        "shown.show_name": "1",
+        "option.show_name": "1",
+        "x": "3",
+        "y": "1",
+        "width": "8",
+        "height": "4",
+    }
+    saved = send(client, f"/widgets/{widget.id}", **form)
+    assert saved.headers["location"] == f"/dashboards/{board.id}?edit=1#w-{widget.id}"
+    now = client.boards.widget(widget.id)
+    assert (now.name, now.x, now.y, now.width, now.height) == ("Now", 2, 0, 8, 4)
+    assert [one["measurement"] for one in now.options["values"]] == [{"measurement": temperature.id}]
+
+    # Its value, by itself and in the page. An old one is marked.
+    assert "No value since Mycodo" in client.get(f"/dashboards/{board.id}").text
+    daemon.states[tank.id] = RUNNING
+    daemon.values[temperature.id] = value(datetime.now(UTC), 21.234)
+    looked = client.get(f"/dashboards/{board.id}")
+    assert (
+        ">21.2</b>" in looked.text
+        and "Tank &lt;1&gt;" in looked.text
+        and "<form method" not in looked.text.split('id="dash"')[1]
+    )
+    assert f'data-devices="{tank.id}"' in looked.text and "gridstack" in looked.text and "echarts" not in looked.text
+    part = client.get(f"/dashboards/widgets/{widget.id}/part")
+    assert ">21.2</b>" in part.text and "<html" not in part.text and "old" not in text(part)
+    daemon.values[temperature.id] = value(datetime.now(UTC) - timedelta(hours=1), 20.0)
+    assert "· old" in text(client.get(f"/dashboards/widgets/{widget.id}/part"))
+    # The daemon away: the dashboard is still there
+    daemon.up = False
+    assert client.get(f"/dashboards/{board.id}").status_code == 200
+
+
+def test_what_isnt_right_on_a_widgets_page_is_said_there(client, board):
+    widget = client.boards.add_widget(board.id, "graph")
+    form = {"name": "Kept", "shown.length": "1", "option.length": "-3"}
+    wrong = send(client, f"/widgets/{widget.id}", **form)
+    assert (
+        wrong.status_code == 400 and "Not saved" in wrong.text and 'value="Kept"' in wrong.text and "-3" in wrong.text
+    )
+    for place in (
+        {"x": "0", "y": "1", "width": "1", "height": "1"},
+        {"x": "24", "y": "1", "width": "2", "height": "1"},
+        {"x": "a", "y": "1", "width": "2", "height": "1"},
+    ):
+        refused = send(client, f"/widgets/{widget.id}", name="New", **place)
+        assert refused.status_code == 400 and f'name="x" value="{place["x"]}"' in refused.text
+    assert client.boards.widget(widget.id) == widget
+    # Redrawn for what's typed so far, saving nothing: a color of one's own asks which
+    typed = {"shown.lines": "1", "option.lines.0.id": "", "shown.lines.0.color": "1", "option.lines.0.color": "own"}
+    again = send(client, f"/widgets/{widget.id}/form", **typed)
+    assert 'type="color"' in again.text and "<html" not in again.text
+    assert client.boards.widget(widget.id) == widget
+
+
+def test_an_empty_item_isnt_added_and_a_chosen_one_begins_with_its_defaults(client, board, tank):
+    widget = client.boards.add_widget(board.id, "graph")
+    page = client.get(f"/dashboards/widgets/{widget.id}").text
+    form = {"csrf": client.csrf}
+    # What a browser sends of the page as it is
+    for field in re.findall(r"<input [^>]+>", page.split('id="settings"')[1].split("</form>")[0]):
+        name = re.search(r'name="([^"]+)"', field).group(1)
+        shown = re.search(r'value="([^"]*)"', field)
+        if 'type="checkbox"' not in field or " checked" in field:
+            form.setdefault(name, shown.group(1) if shown else "")
+    for name, choices in re.findall(r'<select name="([^"]+)"[^>]*>(.*?)</select>', page, re.S):
+        picked = re.search(r'<option value="([^"]*)" selected', choices)
+        form[name] = picked.group(1) if picked else ""
+    assert form["option.lines.0.drawn"] == "auto" and form["option.lines.0.color"] == "auto"
+    assert client.post(f"/dashboards/widgets/{widget.id}", data=form).status_code == 303
+    assert client.boards.widget(widget.id).options["lines"] == []
+    form["option.lines.0.measurement"] = tank.measurements[0].id
+    assert client.post(f"/dashboards/widgets/{widget.id}", data=form).status_code == 303
+    (line,) = client.boards.widget(widget.id).options["lines"]
+    assert (line["drawn"], line["color"]) == ("auto", "auto")
+
+
+def test_a_removed_widget_only_goes_back_to_its_own_dashboard(client, board, tank):
+    widget = client.boards.add_widget(
+        board.id, "graph", "Climate", {"lines": [chosen(tank.measurements[0])]}, (3, 4, 9, 5)
+    )
+    gone = send(client, f"/widgets/{widget.id}/remove")
+    assert client.boards.get(board.id).widgets == ()
+    page = client.get(gone.headers["location"])
+    assert "Climate was removed" in page.text
+    token = re.search(r'name="removed" value="([^"]+)"', page.text).group(1)
+    other = client.boards.add("Other")
+    # Not on another dashboard than the one it was on
+    assert send(client, f"/{other.id}/restore", removed=token).status_code == 410
+    assert client.boards.get(other.id).widgets == ()
+    assert send(client, f"/{board.id}/restore", removed=token).status_code == 303
+
+
+def test_undo_brings_a_widget_back_as_it_was(client, board, tank):
+    widget = client.boards.add_widget(
+        board.id, "graph", "Climate", {"lines": [chosen(tank.measurements[0])]}, (3, 4, 9, 5)
+    )
+    page = client.get(send(client, f"/widgets/{widget.id}/remove").headers["location"])
+    token = re.search(r'name="removed" value="([^"]+)"', page.text).group(1)
+    assert send(client, f"/{board.id}/restore", removed=token).status_code == 303
+    (back,) = client.boards.get(board.id).widgets
+    assert (back.name, back.x, back.y, back.width, back.height) == ("Climate", 3, 4, 9, 5)
+    # Each line has an ID of its own again, and the rest is the same
+    assert [one | {"id": ""} for one in back.options["lines"]] == [one | {"id": ""} for one in widget.options["lines"]]
+    assert send(client, f"/{board.id}/restore", removed=token).status_code == 410
+    # A copy is below
+    assert send(client, f"/widgets/{back.id}/copy").status_code == 303
+    assert [one.y for one in client.boards.get(board.id).widgets] == [4, 9]
+
+
+def test_places_are_sent_by_the_page(client, board):
+    widget = client.boards.add_widget(board.id, "text")
+    path, headers = f"/dashboards/{board.id}/places", {"X-CSRF-Token": client.csrf}
+    assert client.post(path, json={widget.id: [4, 2, 10, 6]}, headers=headers).status_code == 204
+    placed = client.boards.widget(widget.id)
+    assert (placed.x, placed.y, placed.width, placed.height) == (4, 2, 10, 6)
+    # From a page of another site
+    assert client.post(path, json={widget.id: [0, 0, 1, 1]}).status_code == 403
+    for wrong in ([], {widget.id: 3}, {widget.id: [1, 2]}, {widget.id: [20, 0, 9, 1]}, {widget.id: ["a", 0, 1, 1]}):
+        assert client.post(path, json=wrong, headers=headers).status_code == 400
+    for wrong in (b"{", b'{"' + widget.id.encode() + b'": [Infinity, 0, 1, 1]}'):
+        assert client.post(path, content=wrong, headers=headers).status_code == 400
+    assert client.boards.widget(widget.id) == placed
+    assert send(client, f"/{board.id}/rows", row_height="40").status_code == 303
+    assert client.boards.get(board.id).row_height == 40
+    assert [send(client, f"/{board.id}/rows", row_height=one).status_code for one in ("5", "a")] == [400, 400]
+
+
+def test_a_graph_asks_for_its_values(client, board, tank, store):
+    import asyncio
+
+    temperature = tank.measurements[0]
+    now = datetime.now(UTC)
+    points = [Point(temperature.id, now - timedelta(seconds=20 * n + 5), 20.0 + n) for n in range(30)]
+    asyncio.run(store.write(points))
+    widget = client.boards.add_widget(
+        board.id, "graph", "Climate", {"lines": [chosen(temperature)], "slider": True, "length": 1}
+    )
+    page = client.get(f"/dashboards/{board.id}")
+    assert "echarts.min.js" in page.text and f'data-graph="/dashboards/widgets/{widget.id}/values"' in page.text
+    path = f"/dashboards/widgets/{widget.id}/values"
+    found = client.get(path).json()
+    assert len(found["lines"][0]["points"]) == 30 and found["look"]["slider"] is True and found["look"]["span"] == 3600
+    assert found["to"] - found["from"] == 3600 * 1000
+    # For as long as was chosen for the whole page, and a part of the time
+    assert len(client.get(path, params={"span": 100}).json()["lines"][0]["points"]) == 5
+    part = {"start": now.timestamp() - 300, "end": now.timestamp() - 200}
+    assert len(client.get(path, params=part).json()["lines"][0]["points"]) == 5
+    for wrong in ({"start": "nan"}, {"end": "1e300"}, {"start": 10, "end": 5}, {"span": -4}):
+        refused = client.get(path, params=wrong)
+        assert refused.status_code == 400 and "problem" in refused.json(), wrong
+
+    async def down(*args, **more):
+        raise StoreError("no answer")
+
+    store.range = store.aggregate = down
+    failed = client.get(path)
+    assert failed.status_code == 503 and failed.json()["problem"] == "InfluxDB didn't give the values."
+
+
+def test_a_widget_whose_device_is_gone_asks_for_another(client, board, tank):
+    client.boards.add_widget(board.id, "measurement", "", {"values": [chosen(tank.measurements[0])]})
+    graph = client.boards.add_widget(board.id, "graph", "", {"lines": [chosen(tank.measurements[0])]})
+    client.devices.delete(tank.id, clear_uses=True)
+    page = client.get(f"/dashboards/{board.id}")
+    assert (
+        page.status_code == 200
+        and page.text.count("1 measurement isn&#39;t there any more")
+        + page.text.count("1 measurement isn't there any more")
+        == 2
+    )
+    assert client.get(f"/dashboards/widgets/{graph.id}/values").json()["missing"] == 1
+    assert client.get(f"/dashboards/widgets/{graph.id}").status_code == 200
+
+
+def test_text_is_shown_as_it_was_typed(client, board):
+    client.boards.add_widget(board.id, "text", "", {"text": "<b>Open</b>\nat eight", "align": "center"})
+    page = client.get(f"/dashboards/{board.id}").text
+    assert "&lt;b&gt;Open&lt;/b&gt;\nat eight</div>" in page and "at-center" in page
+
+
+def test_a_role_that_may_only_look_changes_nothing(client, board, tank):
+    widget = client.boards.add_widget(board.id, "measurement", "", {"values": [chosen(tank.measurements[0])]})
+    as_role(client, "kiosk")
+    assert client.get("/").headers["location"] == f"/dashboards/{board.id}"
+    page = client.get(f"/dashboards/{board.id}")
+    assert page.status_code == 200 and "?edit=1" not in page.text and "/manage" not in page.text
+    assert client.get(f"/dashboards/widgets/{widget.id}/part").status_code == 200
+    for path in (f"/{board.id}?edit=1", "/manage", f"/{board.id}/add", f"/{board.id}/delete", f"/widgets/{widget.id}"):
+        assert client.get("/dashboards" + path).status_code == 403, path
+    for path in (
+        "/new", f"/{board.id}/rename", f"/{board.id}/copy",
+        f"/{board.id}/move", f"/{board.id}/delete",
+        f"/{board.id}/rows", f"/{board.id}/add", f"/{board.id}/restore", f"/widgets/{widget.id}",
+        f"/widgets/{widget.id}/form",
+        f"/widgets/{widget.id}/copy", f"/widgets/{widget.id}/remove",
+    ):  # fmt: skip
+        assert send(client, path, name="x").status_code == 403, path
+    assert (
+        client.post(f"/dashboards/{board.id}/places", json={}, headers={"X-CSRF-Token": client.csrf}).status_code == 403
+    )
+    assert client.boards.get(board.id).widgets == (widget,)
+    # A guest has no page of dashboards at all
+    log_in(client, "kyle", "correct horse")
+    as_role(client, "guest")
+    assert client.get(f"/dashboards/{board.id}").status_code == 403
+    assert client.get(f"/dashboards/widgets/{widget.id}/values").status_code == 403
+
+
+def test_no_form_of_another_site_changes_a_dashboard(client, board):
+    for path in ("/new", f"/{board.id}/delete", f"/{board.id}/copy", f"/{board.id}/add"):
+        assert client.post("/dashboards" + path, data={"name": "x", "kind": "text"}).status_code == 403
+    assert client.boards.all() == [client.boards.get(board.id)]

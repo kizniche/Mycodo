@@ -5,6 +5,7 @@ import time
 import uuid
 
 import pytest
+from pydantic import ValidationError
 
 from mycodo.registry import InvalidOptions, Reference, Registry, commands
 from mycodo.registry import options as tools
@@ -459,3 +460,13 @@ def test_an_option_for_some_types_of_channel():
         )
     text = options[0] | {"type": "text"}
     assert "with 'types' is" in tools.check_options([text, options[1]], "options")[0].message
+
+
+def test_a_color_is_what_a_browsers_color_field_sends():
+    options = [{"id": "color", "type": "color", "label": "Color", "default": "#257de0"}]
+    assert tools.check_options(options, "options") == []
+    model = tools.build_model("Colors", options)
+    assert model().color == "#257de0" and model(color="#FF00aa").color == "#FF00aa"
+    for wrong in ("red", "#fff", "#257de0;x", "#257de0\n", "#25 de0", ""):
+        with pytest.raises(ValidationError):
+            model(color=wrong)

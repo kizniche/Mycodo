@@ -48,6 +48,7 @@ from mycodo.registry.commands import commands as declared_commands
 from mycodo.services import rescale
 from mycodo.services.linked import Link, links, switches_others
 from mycodo.units import UnitError, Units
+from mycodo.widgets import WIDGETS
 from mycodo.zone import system_zone
 
 
@@ -1700,31 +1701,7 @@ class DeviceService:
         stored = option_tools.to_stored(validated)
         # What a check in another process was of: the module's file and these values
         key = json.dumps([module.digest, stored], sort_keys=True)
-        # An item of a list gets its own ID when it's first saved, and keeps it. An ID that isn't one of
-        # this device's saved items for the list, or is given twice, isn't taken: the item is new. An
-        # item that measures something else now is a new series, with a new ID.
-        listed = module.declaration.get("measurements_from")
-        for declared in module.options:
-            if declared["type"] != "group_list":
-                continue
-            saved = {
-                str(item.get(option_tools.ITEM_ID)): item
-                for item in before.get(declared["id"]) or []
-                if isinstance(item, Mapping) and item.get(option_tools.ITEM_ID)
-            }
-            seen: set[str] = set()
-            for item in stored.get(declared["id"]) or []:
-                if not isinstance(item, dict):
-                    continue
-                given = item.get(option_tools.ITEM_ID)
-                earlier = saved.get(str(given)) if given else None
-                if (
-                    earlier is None
-                    or given in seen
-                    or (declared["id"] == listed and earlier.get("kind") != item.get("kind"))
-                ):
-                    item[option_tools.ITEM_ID] = new_id()
-                seen.add(str(item[option_tools.ITEM_ID]))
+        give_item_ids(module.options, before, stored, module.declaration.get("measurements_from"))
         self._name_buses(module.options, stored, [before])
         if not edit_code:
             defaults = option_tools.to_stored(module.validate({}))
@@ -1738,7 +1715,7 @@ class DeviceService:
         errors = {}
         for reference in found:
             declared = option_tools.option_at(module.options, reference.option) or {}
-            problem = self._check_target(session, reference.target, reference.id, declared)
+            problem = check_target(session, self._registry, reference.target, reference.id, declared)
             if problem:
                 errors[reference.option] = problem
         for path, declared, chosen, measurement_id in option_tools.measured_alike(module.options, stored):
@@ -1762,19 +1739,7 @@ class DeviceService:
             if reference.target == "measurement" and session.get(Measurement, reference.id) is None:
                 # One of its own that was just taken off its list
                 raise InvalidOptions({reference.option: "This measurement doesn't exist any more"})
-        # The rows are changed in place: replacing them all would add the new ones before the
-        # old ones are gone, and an option has one row
-        rows = {row.option: row for row in device.references}
-        wanted = {reference.option: reference for reference in found}
-        for option, old in rows.items():
-            if option not in wanted:
-                device.references.remove(old)
-        for option, reference in wanted.items():
-            if option not in rows:
-                rows[option] = Reference(option=option)
-                device.references.append(rows[option])
-            for target in ("device", "channel", "measurement", "method"):
-                setattr(rows[option], f"to_{target}_id", reference.id if target == reference.target else None)
+        index_uses(device, found)
 
     def _goes_on(
         self,
@@ -1999,41 +1964,6 @@ class DeviceService:
                 return str(stated)
         return now
 
-    def _check_target(self, session: Session, target: str, target_id: str, option: Mapping[str, Any]) -> str | None:
-        """What's wrong with something an option points at, or None."""
-        if target == "measurement":
-            measurement = session.get(Measurement, target_id)
-            if measurement is None:
-                return "This measurement doesn't exist any more"
-            if "kinds" in option and measurement.kind not in option["kinds"]:
-                return f"This option takes a measurement of {' or '.join(option['kinds'])}"
-            if "device_kinds" in option and measurement.device.kind not in option["device_kinds"]:
-                return f"This option takes a measurement of a device of kind {' or '.join(option['device_kinds'])}"
-        elif target == "channel":
-            channel = session.get(Channel, target_id)
-            if channel is None or channel.device.kind != DeviceKind.OUTPUT:
-                return "This output channel doesn't exist any more"
-            output = self._registry.find(channel.device.kind, channel.device.module)
-            if "types" in option and output is not None:
-                types = {declared["channel"]: declared["type"] for declared in output.declaration["channels"]}
-                if types.get(channel.number) not in option["types"]:
-                    return f"This option takes a channel of type {' or '.join(option['types'])}"
-        elif target == "device":
-            device = session.get(Device, target_id)
-            if device is None:
-                return "This device doesn't exist any more"
-            if "kinds" in option and device.kind not in option["kinds"]:
-                return f"This option takes a device of kind {' or '.join(option['kinds'])}"
-            if "modules" in option and device.module not in option["modules"]:
-                return f"This option takes a device of the module {' or '.join(option['modules'])}"
-        else:
-            method = session.get(Method, target_id)
-            if method is None:
-                return "This method doesn't exist any more"
-            if "kinds" in option and method.type not in option["kinds"]:
-                return f"This option takes a {' or a '.join(option['kinds'])}"
-        return None
-
     def _goes_on_with(
         self, session: Session, channel_id: str, given: tuple[str, Mapping[str, Any]] | None = None
     ) -> set[str]:
@@ -2202,8 +2132,11 @@ class DeviceService:
                 )
                 if value is not None
             )
-            # A widget can have no name of its own
-            name = owner.name or f"a {getattr(owner, 'module', owner_kind)} {owner_kind}"
+            name = owner.name
+            if isinstance(owner, Widget):
+                # It can have no name of its own
+                kind = WIDGETS.get(owner.module)
+                name = f"{name or (kind.name if kind else owner.module)} (dashboard {owner.dashboard.name})"
             uses.append(Use(owner_kind, owner.id, name, row.option, target, target_id))
         return uses
 
@@ -2360,6 +2293,92 @@ class DeviceService:
         except UnitError:
             # A kind or unit the user removed: the values are as the module reports them
             return unit
+
+
+def check_target(
+    session: Session, registry: Registry, target: str, target_id: str, option: Mapping[str, Any]
+) -> str | None:
+    """What's wrong with something an option points at, or None."""
+    if target == "measurement":
+        measurement = session.get(Measurement, target_id)
+        if measurement is None:
+            return "This measurement doesn't exist any more"
+        if "kinds" in option and measurement.kind not in option["kinds"]:
+            return f"This option takes a measurement of {' or '.join(option['kinds'])}"
+        if "device_kinds" in option and measurement.device.kind not in option["device_kinds"]:
+            return f"This option takes a measurement of a device of kind {' or '.join(option['device_kinds'])}"
+    elif target == "channel":
+        channel = session.get(Channel, target_id)
+        if channel is None or channel.device.kind != DeviceKind.OUTPUT:
+            return "This output channel doesn't exist any more"
+        output = registry.find(channel.device.kind, channel.device.module)
+        if "types" in option and output is not None:
+            types = {declared["channel"]: declared["type"] for declared in output.declaration["channels"]}
+            if types.get(channel.number) not in option["types"]:
+                return f"This option takes a channel of type {' or '.join(option['types'])}"
+    elif target == "device":
+        device = session.get(Device, target_id)
+        if device is None:
+            return "This device doesn't exist any more"
+        if "kinds" in option and device.kind not in option["kinds"]:
+            return f"This option takes a device of kind {' or '.join(option['kinds'])}"
+        if "modules" in option and device.module not in option["modules"]:
+            return f"This option takes a device of the module {' or '.join(option['modules'])}"
+    else:
+        method = session.get(Method, target_id)
+        if method is None:
+            return "This method doesn't exist any more"
+        if "kinds" in option and method.type not in option["kinds"]:
+            return f"This option takes a {' or a '.join(option['kinds'])}"
+    return None
+
+
+def give_item_ids(
+    options: Sequence[Mapping[str, Any]], before: Mapping[str, Any], stored: dict[str, Any], listed: str | None = None
+) -> None:
+    """An item of a list gets its own ID when it's first saved, and keeps it. An ID that isn't one of the owner's
+    saved items for the list, or is given twice, isn't taken: the item is new.
+
+    :param listed: the list whose items are measurements: one that measures something else now is a new series,
+        with a new ID
+    """
+    for declared in options:
+        if declared["type"] != "group_list":
+            continue
+        saved = {
+            str(item.get(option_tools.ITEM_ID)): item
+            for item in before.get(declared["id"]) or []
+            if isinstance(item, Mapping) and item.get(option_tools.ITEM_ID)
+        }
+        seen: set[str] = set()
+        for item in stored.get(declared["id"]) or []:
+            if not isinstance(item, dict):
+                continue
+            given = item.get(option_tools.ITEM_ID)
+            earlier = saved.get(str(given)) if given else None
+            if (
+                earlier is None
+                or given in seen
+                or (declared["id"] == listed and earlier.get("kind") != item.get("kind"))
+            ):
+                item[option_tools.ITEM_ID] = new_id()
+            seen.add(str(item[option_tools.ITEM_ID]))
+
+
+def index_uses(owner: Device | Widget, found: Iterable[option_tools.Reference]) -> None:
+    """Rewrite the index of what an owner's options use. The rows are changed in place: replacing them all would
+    add the new ones before the old ones are gone, and an option has one row."""
+    rows = {row.option: row for row in owner.references}
+    wanted = {reference.option: reference for reference in found}
+    for option, old in rows.items():
+        if option not in wanted:
+            owner.references.remove(old)
+    for option, reference in wanted.items():
+        if option not in rows:
+            rows[option] = Reference(option=option)
+            owner.references.append(rows[option])
+        for target in ("device", "channel", "measurement", "method"):
+            setattr(rows[option], f"to_{target}_id", reference.id if target == reference.target else None)
 
 
 def _reported(measurement: Measurement) -> tuple[str, str]:
