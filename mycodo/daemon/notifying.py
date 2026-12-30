@@ -5,8 +5,11 @@ and again when it's over. Everything that's due at one time goes into one messag
 devices together.
 
 A message is put in a queue, and its server is waited for in a thread, so no device ever waits for one. What can't be
-sent is tried again for a day, less and less often. The queue and the problems that were told of are kept in a file, so
-a restart neither loses a message nor forgets that a problem was told of.
+sent is tried again for a day. The queue and the problems that were told of are kept in a file, so a restart neither
+loses a message nor forgets that a problem was told of. A problem whose message was given up is told of anew.
+
+Nothing here may hold up the daemon: the file is read and written in threads of their own, and what goes wrong with it
+is a line of the log.
 """
 
 import asyncio
@@ -21,15 +24,15 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 from mycodo.daemon import sending
 from mycodo.daemon.context import named_log
 from mycodo.daemon.runner import ERROR, RUNNING, Status, in_words
-from mycodo.daemon.sending import Mail, NotSent, SomeRefused
+from mycodo.daemon.sending import Mail, NotSent, SomeRefused, without_addresses
 from mycodo.db import DeviceKind
 from mycodo.module import ModuleError
-from mycodo.services.notifications import EMAIL, NTFY, WAYS, NotificationService
+from mycodo.services.notifications import EMAIL, NTFY, UNSET, WAYS, NotificationService
 from mycodo.text import addresses
 
 logger = logging.getLogger(__name__)
@@ -41,10 +44,15 @@ HOLD = 60.0
 # Seconds something that's due waits for what comes with it, and how much earlier than its time a problem is taken
 # along with another that's due
 GATHER, TAKEN_ALONG = 3.0, 60.0
+# Seconds between two messages about devices: what comes soon after the first is told together
+TOGETHER = 60.0
 # Seconds until a message that couldn't be sent is tried again, the last one for as long as it takes
 AGAIN = (30.0, 60.0, 120.0, 300.0, 600.0, 1800.0, 3600.0)
-# Seconds after which one that still couldn't be sent is given up
-GIVEN_UP = 86400.0
+# The most while nobody answers: once the network is back, what's wrong shouldn't wait for long
+AWAY_MOST = 300.0
+# Seconds after which one that still couldn't be sent is given up, and how often one is tried that a server refuses
+# for good, or that it may have sent
+GIVEN_UP, FEW = 86400.0, 3
 # A message that's sent more than so many seconds late says when it's from
 LATE = 300.0
 HOUR = 3600.0
@@ -54,9 +62,14 @@ QUEUE_MOST, LINES_MOST = 200, 20
 TICK = 1.0
 # Characters kept of what's wrong with a device, and of what an Action sends
 WRONG_MOST, TEXT_MOST = 500, 20_000
+# Seconds the file is waited for at the start and at the end, and a server for a test
+FILE_TIMEOUT, TEST_TIMEOUT = 10.0, 60.0
+# Seconds something can have been ago, as the file says it
+AGO_MOST = 366 * 86400.0
 BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
 
 Send = Callable[[str, Mapping[str, Any], Mail], None]
+T = TypeVar("T")
 
 
 @dataclass
@@ -69,14 +82,25 @@ class Problem:
     right_since: float | None = None
     # When it was told of, or last reminded of
     told_at: float | None = None
-    # Its time was over, and there were too many messages
+    # Its time was over, and it couldn't be told of
     held_back: bool = False
+    # Not told of again before this: its message was refused for good
+    not_before: float = 0.0
 
 
 @dataclass
 class Over:
     name: str
     lasted: float
+
+
+@dataclass(eq=False)
+class About:
+    """The problems a message tells of, the same for each way it's sent. By the ID of the device."""
+
+    devices: tuple[str, ...] = ()
+    # One of the ways has sent it
+    sent: bool = False
 
 
 @dataclass(eq=False)
@@ -87,7 +111,10 @@ class Waiting:
     mail: Mail
     # When it was written, by the loop's clock
     at: float
+    about: About = field(default_factory=About)
     tries: int = 0
+    # How often it was refused for good, or may have been sent
+    refused: int = 0
     next_at: float = 0.0
     # The ID and the name of the device whose Action wants it sent: how it went is a line of its log
     device: tuple[str, str] | None = None
@@ -116,6 +143,8 @@ class _Kept:
     problems: dict[str, dict[str, Any]] = field(default_factory=dict)
     queue: list[dict[str, Any]] = field(default_factory=list)
     sent: list[float] = field(default_factory=list)
+    overs: list[dict[str, Any]] = field(default_factory=list)
+    missed: int = 0
     running: str | None = None
     ended: float = 0.0
 
@@ -141,7 +170,7 @@ class Notifier:
         self._service, self._read = settings, read
         self._status_of, self._clock_right = status_of, clock_right
         self._file, self._send, self._boot_id = file, send, boot_id
-        self._settings: dict[str, Any] = {}
+        self._settings: Mapping[str, Any] = UNSET
         self._left_out: set[str] = set()
         # Each device's name and kind
         self._devices: dict[str, tuple[str, str]] = {}
@@ -149,7 +178,7 @@ class Notifier:
         self.reloading: Callable[[str], bool] = lambda device_id: False
         self._problems: dict[str, Problem] = {}
         self._overs: list[Over] = []
-        # Problems that came and went while there were too many messages
+        # Problems that came and went before they could be told of
         self._missed = 0
         self._queue: list[Waiting] = []
         self._ways = {way: _Way() for way in WAYS}
@@ -162,10 +191,11 @@ class Notifier:
         # When a daemon that ended unexpectedly was last told of, by the system's clock
         self._told_ended = 0.0
         self._tasks: list[asyncio.Task[None]] = []
+        self._looks: asyncio.Task[None] | None = None
         self._given_now = now
-        # Nothing is known of devices before it has started
+        # What devices do counts from its start until the daemon begins to stop
         self._started = False
-        self._changed = False
+        self._to_keep = asyncio.Event()
         # The file is written in threads: one that comes late doesn't write what's older than what's there
         self._file_lock = threading.Lock()
         self._asked_to_write = self._written = 0
@@ -175,10 +205,26 @@ class Notifier:
     def _now(self) -> float:
         return self._given_now() if self._given_now is not None else asyncio.get_running_loop().time()
 
+    @property
+    def _changed(self) -> bool:
+        """Whether there's something new to keep in the file."""
+        return self._to_keep.is_set()
+
+    @_changed.setter
+    def _changed(self, changed: bool) -> None:
+        if changed:
+            self._to_keep.set()
+        else:
+            self._to_keep.clear()
+
     async def start(self, last_alive: float | None = None) -> None:
-        """Begin, before the first device starts."""
-        await self.take_up(last_alive)
-        self._tasks = [asyncio.create_task(self._look_after(), name="notifications")]
+        """Begin, before the first device starts. Whatever goes wrong here, the devices are to start."""
+        try:
+            await self.take_up(last_alive)
+        except Exception:
+            logger.exception("What was still to be sent couldn't be taken up")
+        self._looks = asyncio.create_task(self._look_after(), name="notifications")
+        self._tasks = [self._looks, asyncio.create_task(self._keep(), name="notifications-file")]
         self._tasks += [asyncio.create_task(self._send_all(way), name=f"notifications-{way}") for way in WAYS]
 
     async def take_up(self, last_alive: float | None = None) -> None:
@@ -187,39 +233,68 @@ class Notifier:
         :param last_alive: when the daemon before this one was last seen running, by the system's clock
         """
         now = self._now()
-        await self.settings_changed()
         self._started = True
-        kept = await asyncio.to_thread(self._load)
+        # With it the file says that this one runs
+        self._changed = True
+        await self.settings_changed()
+        try:
+            async with asyncio.timeout(FILE_TIMEOUT):
+                kept = await _in_a_thread("read-notifications", self._load)
+        except TimeoutError:
+            logger.error("%s can't be read: what was to be sent isn't known", self._file)
+            return
         self._restore(kept, now)
         if kept.running is not None:
-            self._ended_unexpectedly(kept.running, last_alive, now)
-        self._changed = True
-        await self.save(running=True)
+            self._ended_unexpectedly(kept.running, last_alive)
 
     def devices_started(self) -> None:
         """Every device has been started: from now on one that isn't active isn't any more."""
         self._not_before = self._now() + HOLD
         self._wake.set()
 
+    def close(self) -> None:
+        """The daemon begins to stop: that its devices stop is no news. Messages are still taken, and sent."""
+        self._started = False
+        if self._looks is not None:
+            self._looks.cancel()
+
     async def stop(self) -> None:
-        """Keep what's under way. The first step of stopping: that the devices stop is no news."""
+        """Keep what's still to be sent, once the devices have stopped."""
+        self.close()
         for task in self._tasks:
             task.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)
-        if self._tasks:
-            self._tasks = []
-            self._changed = True
-            await self.save(running=False)
+        if not self._tasks:
+            return
+        self._tasks, self._looks = [], None
+        self._changed = True
+        try:
+            async with asyncio.timeout(FILE_TIMEOUT):
+                await self.save(running=False)
+        except TimeoutError:
+            logger.error("%s can't be written: what's still to be sent is lost", self._file)
+
+    async def _keep(self) -> None:
+        """Write the file when there's something new to keep. On its own: a disk that hangs holds up nothing else."""
+        while True:
+            await self._to_keep.wait()
+            try:
+                await self.save(running=True)
+            except Exception:
+                logger.exception("What's to be sent couldn't be kept")
+            await asyncio.sleep(TICK)
 
     async def settings_changed(self) -> None:
         self._settings, self._left_out = await self._read(lambda: (self._service.values(), self._service.left_out()))
         for way in WAYS:
             # With other settings it's worth another try
-            self._ways[way].not_before = 0.0
+            self._ways[way].not_before, self._ways[way].fails = 0.0, 0
             if not self._settings[way]:
                 self._ways[way] = _Way()
         for one in self._queue:
-            one.next_at = 0.0
+            one.next_at, one.refused = 0.0, 0
+        for problem in self._problems.values():
+            problem.not_before = 0.0
         if any(not self._settings[one.way] for one in self._queue):
             self._queue = [one for one in self._queue if self._settings[one.way]]
             self._changed = True
@@ -251,11 +326,10 @@ class Notifier:
         while True:
             try:
                 self.look()
-                await self.save(running=True)
             except Exception:
                 logger.exception("What's wrong with devices couldn't be looked at, trying again")
             self._wake.clear()
-            timeout = TICK if self._problems or self._overs or self._changed else None
+            timeout = TICK if self._problems or self._overs else None
             try:
                 async with asyncio.timeout(timeout):
                     await self._wake.wait()
@@ -291,7 +365,7 @@ class Notifier:
         due = {
             device_id: problem.since + self._due_after(device_id) - now
             for device_id, problem in open_ones.items()
-            if problem.told_at is None
+            if problem.told_at is None and now >= problem.not_before
         }
         again = float(self._settings["remind"] or 0.0) * HOUR
         reminded = [
@@ -304,7 +378,9 @@ class Notifier:
             return
         if self._gathers is None:
             self._gathers = now + GATHER
-        if now < self._gathers:
+        # What follows soon after a message is told together
+        last = self._sent["devices"][-1] if self._sent["devices"] else -math.inf
+        if now < max(self._gathers, last + TOGETHER):
             return
         if not self._may_send("devices", now):
             for device_id, left in due.items():
@@ -344,6 +420,7 @@ class Notifier:
             self._overs.append(Over(self._name(device_id), problem.right_since - problem.since))
         elif problem.told_at is None and problem.held_back:
             self._missed += 1
+            self._changed = True
 
     def _name(self, device_id: str) -> str:
         return self._devices.get(device_id, ("A device", ""))[0]
@@ -390,20 +467,20 @@ class Notifier:
             lines = [*lines[:LINES_MOST], f"And {len(lines) - LINES_MOST} more."]
         if self._missed:
             what = "Another problem" if self._missed == 1 else f"{self._missed} other problems"
-            lines.append(f"{what} came and went, when there were too many messages to tell of it.")
+            lines.append(f"{what} came and went before you could be told.")
         output = any(self._devices.get(one, ("", ""))[1] == DeviceKind.OUTPUT for one in new)
         look = {"priority": 4 if output else 3, "tag": "warning" if wrong else "white_check_mark"}
         full = Mail(", ".join(titles), "\n".join(lines), **look)  # type: ignore[arg-type]
         short = Mail(", ".join(plain), "What it is, is on Mycodo's pages.", **look)  # type: ignore[arg-type]
-        self._write("devices", now, full, short)
+        self._sent["devices"].append(now)
+        self._write(now, full, short, About(tuple(wrong)))
 
-    def _write(self, what: str, now: float, full: Mail, short: Mail | None = None) -> None:
-        """Queue a message about devices, one for each way that's set up."""
-        self._sent[what].append(now)
+    def _write(self, now: float, full: Mail, short: Mail, about: About) -> None:
+        """Queue a message of Mycodo's own, one for each way that's set up."""
         for way in WAYS:
             if self._settings[way]:
-                hidden = way == NTFY and not self._settings["ntfy_details"] and short is not None
-                self._put(Waiting(way, self._named(short if hidden and short else full), now))
+                mail = short if way == NTFY and not self._settings["ntfy_details"] else full
+                self._put(Waiting(way, self._named(mail), now, about))
 
     def _named(self, mail: Mail) -> Mail:
         name = self._settings["name"]
@@ -412,15 +489,32 @@ class Notifier:
     def _put(self, one: Waiting) -> None:
         self._queue.append(one)
         if len(self._queue) > QUEUE_MOST:
-            left = self._queue.pop(0)
-            logger.warning("A message is given up, since %s others wait: %s", QUEUE_MOST, left.mail.title)
+            # The oldest of what Actions want sent, before what's wrong with a device
+            left = next((one for one in self._queue if one.device is not None), self._queue[0])
+            left.log.warning("A message is given up, since %s others wait: %s", QUEUE_MOST, left.mail.title)
+            self._give_up(left)
         self._changed = True
         self._wake.set()
         self._to_send[one.way].set()
 
-    def _ended_unexpectedly(self, boot: str, last: float | None, now: float) -> None:
-        """The daemon before this one ended without stopping."""
-        if not self._on or not self._may_send("devices", now):
+    def _give_up(self, one: Waiting, problems_wait: float = 0.0) -> None:
+        """Take a message out that wasn't sent. If none of its ways sent it, its problems count as not told of.
+
+        :param problems_wait: seconds until they're told of anew
+        """
+        self._drop(one)
+        if one.about.sent or any(other.about is one.about for other in self._queue):
+            return
+        for device_id in one.about.devices:
+            problem = self._problems.get(device_id)
+            # One that was told of later, as a reminder, has that message
+            if problem is not None and problem.told_at is not None and problem.told_at <= one.at + 1:
+                problem.told_at, problem.held_back = None, True
+                problem.not_before = self._now() + problems_wait
+
+    def _ended_unexpectedly(self, boot: str, last: float | None) -> None:
+        """The daemon before this one ended without stopping. That's told whatever the most in an hour is."""
+        if not self._on:
             return
         if 0 <= time.time() - self._told_ended < HOUR:
             # It keeps ending: one message an hour says so
@@ -434,7 +528,8 @@ class Notifier:
             text = "The computer it runs on was started again without being shut down, as after a power cut." + (
                 f" Mycodo was last running at {at}." if at else ""
             )
-        self._write("devices", now, Mail(title, text, 4, "warning"))
+        mail = Mail(title, text, 4, "warning")
+        self._write(self._now(), mail, mail, About())
 
     # What Actions want sent
 
@@ -473,7 +568,13 @@ class Notifier:
         if way not in WAYS or not self._settings[way]:
             raise NotSent("It isn't set up")
         mail = self._named(Mail("A test", "This is a test from Mycodo. Messages arrive here.", tag="white_check_mark"))
-        await self._in_a_thread(way, mail)
+        try:
+            async with asyncio.timeout(TEST_TIMEOUT):
+                await self._send_now(way, mail)
+        except TimeoutError:
+            raise NotSent(
+                f"The server hasn't answered in {TEST_TIMEOUT:g} seconds. The test can still arrive"
+            ) from None
         self._went(way)
 
     # Sending
@@ -493,36 +594,50 @@ class Notifier:
 
     async def send_due(self, way: str) -> None:
         """Send what's to be sent one way now."""
-        how = self._ways[way]
         for one in [one for one in self._queue if one.way == way]:
-            now = self._now()
+            now, how = self._now(), self._ways[way]
             if now < how.not_before:
                 return
             if now < one.next_at or one not in self._queue:
                 continue
             log = one.log
             try:
-                await self._in_a_thread(way, self._as_late(one, now))
+                await self._send_now(way, self._as_late(one, now))
             except SomeRefused as error:
-                log.warning("%s", error)
+                log.warning("%s", without_addresses(str(error)))
                 self._went(way)
+                one.about.sent = True
             except NotSent as error:
                 how.error, how.failed_at = str(error), datetime.now(UTC)
+                said = without_addresses(str(error))
                 one.tries += 1
+                one.refused += error.final or error.unsure
                 self._changed = True
-                if now - one.at > GIVEN_UP:
-                    log.error("A message is given up after a day (%s): %s", one.mail.title, error)
+                if one.refused >= FEW and error.unsure:
+                    log.error("It isn't known whether a message was sent (%s): %s", one.mail.title, said)
+                    # More often than not it was
+                    one.about.sent = True
                     self._drop(one)
                     continue
-                (log.warning if one.tries == 1 else log.debug)("Not sent yet, and tried again: %s", error)
-                one.next_at = now + _wait(one.tries)
+                if one.refused >= FEW:
+                    log.error("A message is given up, since it's refused (%s): %s", one.mail.title, said)
+                    self._give_up(one, problems_wait=GIVEN_UP)
+                    continue
+                if now - one.at > GIVEN_UP:
+                    log.error("A message is given up after a day (%s): %s", one.mail.title, said)
+                    self._give_up(one)
+                    continue
+                (log.warning if one.tries == 1 else log.debug)("Not sent yet, and tried again: %s", said)
                 if not error.reached:
                     how.fails += 1
-                    how.not_before = now + (error.wait if error.wait is not None else _wait(how.fails))
+                    wait = error.wait if error.wait is not None else _wait(how.fails)
+                    how.not_before = self._now() + (min(wait, AWAY_MOST) if error.away else wait)
                     return
+                one.next_at = self._now() + _wait(one.tries)
                 continue
             else:
                 self._went(way)
+                one.about.sent = True
                 log.info("Sent by %s: %s", _NAMES[way], one.mail.title)
             self._drop(one)
 
@@ -547,36 +662,15 @@ class Notifier:
             one.mail.to,
         )
 
-    async def _in_a_thread(self, way: str, mail: Mail) -> None:
-        """A thread that ends with the daemon: a server that doesn't answer doesn't hold up its stop."""
-        loop, settings = asyncio.get_running_loop(), dict(self._settings)
-        done: asyncio.Future[None] = loop.create_future()
-
-        def finish(error: BaseException | None) -> None:
-            if done.done():
-                return
-            if error is None:
-                done.set_result(None)
-            else:
-                done.set_exception(error)
-
-        def work() -> None:
-            error: BaseException | None = None
-            try:
-                self._send(way, settings, mail)
-            except (NotSent, SomeRefused) as wrong:
-                error = wrong
-            except Exception as wrong:
-                logger.exception("A message couldn't be sent by %s", _NAMES[way])
-                error = NotSent(f"{type(wrong).__name__}: {wrong}", reached=True)
-            try:
-                loop.call_soon_threadsafe(finish, error)
-            except RuntimeError:
-                # The daemon has stopped meanwhile: it's sent again by the next one
-                return
-
-        threading.Thread(target=work, name=f"send-{way}", daemon=True).start()
-        await done
+    async def _send_now(self, way: str, mail: Mail) -> None:
+        settings = dict(self._settings)
+        try:
+            await _in_a_thread(f"send-{way}", lambda: self._send(way, settings, mail))
+        except (NotSent, SomeRefused):
+            raise
+        except Exception as error:
+            logger.exception("A message couldn't be sent by %s", _NAMES[way])
+            raise NotSent(f"{type(error).__name__}: {error}", reached=True) from None
 
     def state(self) -> dict[str, Any]:
         """How sending goes, for the Notifications page."""
@@ -607,48 +701,69 @@ class Notifier:
                 dict(found["problems"]),
                 list(found["queue"]),
                 list(found["sent"]),
+                list(found["overs"]),
+                int(found["missed"]),
                 found["running"],
                 float(found["ended"]),
             )
         except FileNotFoundError:
             return _Kept()
-        except (OSError, ValueError, KeyError, TypeError) as error:
+        except Exception as error:
             logger.warning("%s couldn't be read, so what was to be sent is lost: %s", self._file, error)
             return _Kept()
 
     def _restore(self, kept: _Kept, now: float) -> None:
         clock = time.time()
-        self._told_ended = kept.ended
+        self._told_ended, self._missed = kept.ended, kept.missed
 
         def ago(at: Any) -> float:
             """When something was, by the loop's clock. Now, when the system's clock was wrong then or is."""
-            return now - max(clock - float(at), 0.0) if self._clock_right() else now
+            if not math.isfinite(at := float(at)):
+                raise ValueError(at)
+            return now - min(max(clock - at, 0.0), AGO_MOST) if self._clock_right() else now
 
         for device_id, one in kept.problems.items():
             try:
                 told_at = ago(one["told_at"])
                 self._problems[device_id] = Problem(str(one["message"]), min(ago(one["since"]), told_at), None, told_at)
-            except (KeyError, TypeError, ValueError):
+            except _NOT_AS_WRITTEN:
                 continue
+        # Those of one message that goes several ways
+        abouts: dict[int, About] = {}
         for one in kept.queue:
             try:
-                mail = Mail(**one["mail"] | {"to": tuple(one["mail"]["to"])})
+                said = one["mail"]
+                to = tuple(str(address) for address in said["to"])
+                mail = Mail(str(said["title"]), str(said["text"]), int(said["priority"]), str(said["tag"]), to)
+                device = (str(one["device"][0]), str(one["device"][1])) if one["device"] else None
+                about = abouts.setdefault(
+                    int(one["about"]), About(tuple(str(told) for told in one["devices"]), bool(one["sent"]))
+                )
                 if one["way"] in WAYS and self._settings[one["way"]]:
-                    device = tuple(one["device"]) if one["device"] else None
-                    self._queue.append(Waiting(one["way"], mail, ago(one["at"]), device=device))
-            except (KeyError, TypeError, ValueError):
+                    refused = int(one["refused"])
+                    self._queue.append(Waiting(one["way"], mail, ago(one["at"]), about, refused=refused, device=device))
+            except _NOT_AS_WRITTEN:
                 continue
+        for one in kept.overs:
+            try:
+                self._overs.append(Over(str(one["name"]), min(max(float(one["lasted"]), 0.0), AGO_MOST)))
+            except _NOT_AS_WRITTEN:
+                continue
+        if not self._clock_right():
+            # When they were isn't known: they don't count as sent just now
+            return
         try:
             self._sent["devices"].extend(sorted(when for at in kept.sent if (when := ago(at)) > now - HOUR))
-        except (TypeError, ValueError):
+        except _NOT_AS_WRITTEN:
             self._sent["devices"].clear()
 
     async def save(self, running: bool) -> None:
         """Write the file, if there's something new to keep."""
-        if self._file is None or not self._changed:
+        changed, self._changed = self._changed, False
+        if self._file is None or not changed:
             return
-        self._changed = False
         now, clock = self._now(), time.time()
+        abouts = {about: number for number, about in enumerate({one.about: None for one in self._queue})}
         kept = {
             "running": self._this_boot() if running else None,
             "ended": self._told_ended,
@@ -667,14 +782,21 @@ class Notifier:
                     "mail": asdict(one.mail),
                     "at": clock - (now - one.at),
                     "device": one.device,
+                    "about": abouts[one.about],
+                    "devices": one.about.devices,
+                    "sent": one.about.sent,
+                    "refused": one.refused,
                 }
                 for one in self._queue
             ],
             "sent": [clock - (now - at) for at in self._sent["devices"]],
+            "overs": [asdict(over) for over in self._overs],
+            "missed": self._missed,
         }
         self._asked_to_write += 1
+        text, number = json.dumps(kept), self._asked_to_write
         try:
-            await asyncio.to_thread(self._write_file, json.dumps(kept), self._asked_to_write)
+            await _in_a_thread("write-notifications", lambda: self._write_file(text, number))
         except OSError as error:
             logger.warning("%s couldn't be written: %s", self._file, error)
 
@@ -693,6 +815,38 @@ class Notifier:
 
 
 _NAMES = {NTFY: "ntfy", EMAIL: "email"}
+# What comes of a file that isn't as it was written
+_NOT_AS_WRITTEN = (KeyError, IndexError, TypeError, ValueError, OverflowError)
+
+
+async def _in_a_thread(name: str, call: Callable[[], T]) -> T:
+    """Run something that may never return in a thread that ends with the daemon: it doesn't hold up its stop, and
+    takes no thread from others."""
+    loop = asyncio.get_running_loop()
+    done: asyncio.Future[T] = loop.create_future()
+
+    def finish(result: T | None, error: Exception | None) -> None:
+        if done.done():
+            return
+        if error is None:
+            done.set_result(result)  # type: ignore[arg-type]
+        else:
+            done.set_exception(error)
+
+    def work() -> None:
+        result, error = None, None
+        try:
+            result = call()
+        except Exception as wrong:
+            error = wrong
+        try:
+            loop.call_soon_threadsafe(finish, result, error)
+        except RuntimeError:
+            # The daemon has stopped meanwhile
+            return
+
+    threading.Thread(target=work, name=name, daemon=True).start()
+    return await done
 
 
 def _wait(tries: int) -> float:

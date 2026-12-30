@@ -30,11 +30,11 @@ If you change the server, you have to enter the password again. Otherwise, someo
 With **Tell me when a device has a problem** turned on, this covers every active Input, Output, and Function, including those you add later:
 
 - __A device that stops working.__ You receive one message when the problem begins, not one for each failed measurement, and another one when it's over. A problem is over once the device has worked for a minute, so a loose wire doesn't fill your phone with messages.
-- __Mycodo itself.__ If it crashed, or the power went out, you're told once it's running again, and when it was last running before that.
+- __Mycodo itself.__ If it crashed or the power went out, you're told once it's running again. After a power outage the message says when Mycodo was last running, so you know how long everything was off. If it happens repeatedly, you're told once an hour.
 
 How long a problem has to last before you're told is up to you. The default for an Output is 0 seconds, because a heater that can't be turned off is urgent. For Inputs and Functions it's 5 minutes, since most sensors miss a reading now and then. With **Remind me while it lasts, every** you're told again at an interval, until it's fixed.
 
-Several problems that begin at about the same time are combined in one message. If your network fails and takes twenty devices with it, you don't get twenty messages. **Messages in an hour, at most** limits what's left: anything beyond it is added to the next message, and nothing is lost.
+Several problems that begin at about the same time are combined in one message. If your network fails and takes twenty devices with it, you don't get twenty messages: the first problem is sent right away, and whatever follows within a minute is sent together. **Messages in an hour, at most** limits what's left. Problems beyond it are added to the next message, and nothing is lost.
 
 If you know that a device is going to fail, such as a sensor that's unplugged for the winter, deactivate it. If it should remain active without you hearing about it, turn on **Leave this one out of notifications** on its page, under **More**.
 
@@ -48,7 +48,11 @@ Two limits prevent a mistake from turning into hundreds of messages. **Shortest 
 
 ## When a message can't be sent
 
-If the internet connection is down, messages are kept and sent once it's back, for up to a day. A message that arrives late says when it was from. The **Notifications** page shows when the last message was sent, and why one couldn't be.
+If the internet connection is down, messages are kept, and sent within five minutes of its return. A message that arrives late says when it was from. After a day a message is given up, but not the problem: if the device still has it, you get a new message about it as soon as one can be sent.
+
+If your mail server refuses a message for good, for example because an address is wrong, it's tried three times. The **Notifications** page shows when the last message was sent, and why one couldn't be.
+
+On rare occasions a message arrives twice. This happens when Mycodo can't tell whether the server accepted it, or was restarted at that very moment. It then sends the message again, since twice is better than not at all.
 
 ## What it can't tell you
 

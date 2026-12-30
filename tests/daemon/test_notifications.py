@@ -3,6 +3,8 @@
 """The running daemon tells users of problems and sends what Actions want sent, to a server that's played here."""
 
 import json
+import threading
+import time
 
 import pytest
 
@@ -28,7 +30,7 @@ def ntfy():
 
 @pytest.fixture
 def service(database, ntfy, monkeypatch):
-    for name, seconds in (("HOLD", 0.2), ("GATHER", 0.1), ("TICK", 0.02), ("SETTLED", 0.3), ("TAKEN_ALONG", 0.1)):
+    for name, seconds in (("HOLD", 0.2), ("GATHER", 0.1), ("TICK", 0.02), ("SETTLED", 0.3), ("TOGETHER", 0.1)):
         monkeypatch.setattr(notifying, name, seconds)
     service = NotificationService(database)
     service.save({"problems": True, "after_others": 0, "ntfy": True, "ntfy_topic": "abc", "ntfy_server": ntfy.url})
@@ -113,3 +115,41 @@ async def test_the_daemons_own_api(started, service, ntfy):
         ntfy.answer = None
         assert (await api.post("/notifications/test/ntfy")).status_code == 200
         assert titles(ntfy)[-1] == "Greenhouse: A test"
+
+
+async def test_a_disk_that_hangs_doesnt_hold_up_the_stop(started, devices, registry, monkeypatch):
+    """The outputs come first: what's still to be sent is written after them, and not waited for forever."""
+    monkeypatch.setattr(notifying, "FILE_TIMEOUT", 0.3)
+    device = devices.update(devices.add("input", "probe", name="Tent probe").id, enabled=True)
+    daemon = await started()
+    await running(daemon, device)
+    let_go, asked = threading.Event(), []
+
+    def hangs(text, number):
+        asked.append(dict(daemon._runners))
+        let_go.wait(20)
+
+    daemon.notifier._write_file = hangs
+    try:
+        began = time.monotonic()
+        await daemon.stop()
+        assert time.monotonic() - began < 5
+        # Written once nothing runs any more
+        assert asked == [{}]
+    finally:
+        let_go.set()
+
+
+async def test_a_fault_in_it_stops_neither_the_start_nor_the_stop(started, devices, monkeypatch, caplog):
+    device = devices.update(devices.add("input", "probe", name="Tent probe").id, enabled=True)
+
+    def broken(*given, **more):
+        raise RuntimeError("a mistake")
+
+    monkeypatch.setattr(notifying.Notifier, "_restore", broken)
+    monkeypatch.setattr(notifying.Notifier, "_write_file", broken)
+    monkeypatch.setattr(notifying.Notifier, "look", broken)
+    daemon = await started()
+    await running(daemon, device)
+    await daemon.stop()
+    assert "a mistake" in caplog.text and daemon._runners == {}

@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
+from mycodo.daemon import notifying
 from mycodo.daemon.notifying import GATHER, GIVEN_UP, HOLD, HOUR, SETTLED, Notifier
 from mycodo.daemon.runner import Status
 from mycodo.daemon.sending import NotSent, SomeRefused
@@ -256,7 +257,7 @@ async def test_no_more_messages_in_an_hour_than_is_set(told):
     await told.after(HOUR, step=10)
     title, text = told.sent[3][1].title, told.sent[3][1].text
     assert title == "Heater has a problem, Probe is all right again"
-    assert text.endswith("Another problem came and went, when there were too many messages to tell of it.")
+    assert text.endswith("Another problem came and went before you could be told.")
     assert len(told.sent) == 4
 
 
@@ -294,7 +295,7 @@ async def test_what_was_told_is_known_after_a_restart(told):
 
 async def test_what_couldnt_be_sent_is_tried_again_and_says_when_its_from(told):
     await told.begun()
-    told.fails = NotSent("https://ntfy.sh can't be reached: no route")
+    told.fails = NotSent("https://ntfy.sh can't be reached: no route", away=True)
     told.is_now(HEATER, "error", "Stuck")
     await told.after(GATHER + 1)
     assert told.notifier.state()["ntfy"]["error"].endswith("no route") and told.notifier.state()["ntfy"]["waiting"] == 1
@@ -306,8 +307,8 @@ async def test_what_couldnt_be_sent_is_tried_again_and_says_when_its_from(told):
 
     told.notifier._send = count
     await told.after(2 * HOUR, step=5)
-    # Less and less often, and not by every message there is
-    assert 6 <= len(tries) <= 8 and tries[-1] - tries[-2] >= 1800
+    # Less often after a while, but never so seldom that the network is back for long
+    assert 24 <= len(tries) <= 28 and 295 <= tries[-1] - tries[-2] <= 310
     # Over a restart too
     told.fails = None
     await told.again()
@@ -431,7 +432,12 @@ async def test_after_a_power_cut_it_says_when_it_last_ran(told):
         "{",
         "[]",
         '{"problems": 3}',
-        '{"problems": {"a": 1}, "queue": [{}], "sent": ["x"], "running": null, "ended": 0}',
+        '{"problems": {"a": 1}, "queue": [{}], "sent": ["x"], "overs": [3], "missed": 0, "running": null, "ended": 0}',
+        '{"problems": {}, "queue": [], "sent": [], "overs": [], "missed": 0, "running": null, "ended": %s}'
+        % ("9" * 400),
+        '{"problems": {"heater": {"message": "x", "since": -1e300, "told_at": 5}, "probe": {"message": "x", '
+        '"told_at": 1e999}}, "queue": [], "sent": [1e999, NaN], "overs": [], "missed": 0, "running": null, '
+        '"ended": NaN}',
     ],
 )
 async def test_a_file_that_cant_be_read_is_started_anew(told, found):
@@ -537,3 +543,214 @@ async def test_a_server_that_doesnt_answer_doesnt_hold_up_the_stop(told):
         assert kept["queue"][-1]["mail"]["text"] == "10 ml" and kept["running"] is None
     finally:
         let_go.set()
+
+
+async def test_once_the_network_is_back_whats_wrong_doesnt_wait_for_long(told):
+    await told.begun()
+    told.fails = NotSent("no route", away=True)
+    told.is_now(PROBE, "error", "No answer")
+    await told.after(8 * HOUR, step=5)
+    told.fails = None
+    told.is_now(HEATER, "error", "Stuck")
+    await told.after(310)
+    assert "Heater has a problem" in told.titles
+    # One that refuses the login isn't asked that often
+    told.fails, tries = NotSent("refused the user or the password"), []
+    told.notifier._send = lambda way, settings, mail: (tries.append(told.time), told.send(way, settings, mail))
+    told.notifier.send((DOSE, "Dose"), "10 ml")
+    await told.after(8 * HOUR, step=5)
+    assert 8 <= len(tries) < 16
+
+
+async def test_a_problem_whose_message_is_given_up_is_told_of_anew(told):
+    """The network is away for more than a day, and the heater is still stuck once it's back."""
+    await told.begun(**NTFY, **EMAIL)
+    told.fails = NotSent("no route", away=True)
+    told.is_now(HEATER, "error", "Stuck")
+    await told.after(27 * HOUR, step=30)
+    assert told.sent == []
+    told.fails = None
+    await told.after(400, step=5)
+    assert sorted(told.sent, key=lambda one: one[0])[0][0] == "email"
+    assert told.titles == ["Heater has a problem"] * 2
+    told.is_now(HEATER, "running")
+    await told.after(200)
+    assert told.titles[2:] == ["Heater is all right again"] * 2
+
+
+async def test_one_that_was_over_before_it_could_be_told_is_said_with_the_next(told):
+    await told.begun()
+    told.fails = NotSent("no route", away=True)
+    told.is_now(HEATER, "error", "Stuck")
+    await told.after(10)
+    # Given up, and over before there's another message about it
+    told.notifier._give_up(told.notifier._queue[0])
+    told.is_now(HEATER, "running")
+    await told.after(SETTLED + 1)
+    told.fails = None
+    await told.again()
+    await told.after(HOLD)
+    told.is_now(PROBE, "error", "No answer")
+    await told.after(400)
+    assert told.sent[-1][1].text.endswith("Another problem came and went before you could be told.")
+
+
+async def test_the_other_way_sent_it(told):
+    """What one way has sent isn't told of anew because the other way gave it up."""
+    await told.begun(**NTFY, **EMAIL)
+
+    def no_mail(way, settings, mail):
+        if way == "email":
+            raise NotSent("no route", away=True)
+        told.sent.append((way, mail))
+
+    told.notifier._send = no_mail
+    told.is_now(HEATER, "error", "Stuck")
+    await told.after(GATHER + 1)
+    # Known over a restart too
+    told.send = no_mail
+    await told.again()
+    told.is_now(HEATER, "error", "Stuck")
+    await told.after(27 * HOUR, step=30)
+    assert told.titles == ["Heater has a problem"] and told.notifier.state()["email"]["waiting"] == 0
+
+
+async def test_what_actions_send_doesnt_push_out_whats_wrong(told):
+    await told.begun(**NTFY, **EMAIL)
+    told.fails = NotSent("no route", away=True)
+    told.is_now(HEATER, "error", "Stuck")
+    await told.after(10)
+    for hour in range(12):
+        for number in range(10):
+            told.notifier.send((DOSE, "Dose"), f"{hour}.{number}")
+        await told.after(HOUR + 1, step=60)
+    assert len(told.notifier._queue) == 200
+    told.fails = None
+    await told.after(400, step=5)
+    assert told.titles.count("Heater has a problem") == 2
+
+
+async def test_what_a_server_refuses_for_good_is_tried_three_times(told):
+    await told.begun(**EMAIL)
+    tries = []
+
+    def refuse(way, settings, mail):
+        tries.append(mail.title)
+        raise NotSent("refused me@example.org: 550", final=True)
+
+    told.notifier._send = refuse
+    told.notifier.send((DOSE, "Dose"), "10 ml")
+    told.is_now(HEATER, "error", "Stuck")
+    await told.after(HOUR, step=5)
+    assert sorted(tries) == ["Dose"] * 3 + ["Heater has a problem"] * 3
+    # The problem isn't told of again and again either: a day later, or once the settings are changed
+    await told.after(20 * HOUR, step=30)
+    assert len(tries) == 6
+    told.notifier._send = told.send
+    await told.notifier.settings_changed()
+    await told.after(10)
+    assert told.titles == ["Heater has a problem"]
+
+
+async def test_what_may_have_been_sent_is_sent_three_times_at_most(told, caplog):
+    await told.begun(**EMAIL)
+    told.is_now(HEATER, "error", "Stuck")
+    sent = []
+
+    def unsure(way, settings, mail):
+        sent.append(mail.title)
+        raise NotSent("got it from me@example.org and didn't say whether it's sent", unsure=True)
+
+    told.notifier._send = unsure
+    await told.after(30 * HOUR, step=30)
+    assert sent == ["Heater has a problem"] * 3 and told.notifier.state()["email"]["waiting"] == 0
+    assert "It isn't known whether a message was sent" in caplog.text and "me@example.org" not in caplog.text
+
+
+async def test_what_follows_within_a_minute_is_told_together(told):
+    """Plugs that notice one after another that the network is gone."""
+    await told.begun()
+    for number in range(12):
+        told.notifier.know(f"plug{number}", f"Plug {number}", "output")
+    for number in range(12):
+        told.is_now(f"plug{number}", "error", "No network")
+        await told.after(5)
+    await told.after(60)
+    assert told.titles == ["Plug 0 has a problem", "11 devices have a problem"]
+
+
+async def test_an_unexpected_end_is_told_whatever_the_limit_is(told):
+    await told.begun(**NTFY, most=1, after_others=0)
+    told.is_now(PROBE, "error", "No answer")
+    await told.after(100)
+    await told.again(stops=False)
+    await told.after(1)
+    assert told.titles == ["Probe has a problem", "Mycodo ended unexpectedly"]
+
+
+async def test_messages_from_an_unknown_time_ago_dont_count(told):
+    """After a power cut, before the clock is right: what was sent can have been weeks ago."""
+    await told.begun(**NTFY, most=1, after_others=0)
+    told.is_now(PROBE, "error", "No answer")
+    await told.after(100)
+    told.clock_right = False
+    await told.again()
+    told.is_now(PROBE, "error", "No answer")
+    told.is_now(HEATER, "error", "Stuck")
+    await told.after(100)
+    assert told.titles == ["Probe has a problem", "Heater has a problem"]
+
+
+async def test_that_its_over_isnt_lost_at_a_restart(told):
+    await told.begun(**NTFY, most=1, after_others=0)
+    told.is_now(PROBE, "error", "No answer")
+    await told.after(100)
+    told.is_now(PROBE, "running")
+    await told.after(SETTLED + 10)
+    assert len(told.sent) == 1
+    await told.again()
+    await told.after(HOUR, step=10)
+    assert told.titles == ["Probe has a problem", "Probe is all right again"]
+
+
+async def test_whats_sent_while_the_devices_stop_is_kept(told):
+    told.service.save({"problems": True} | NTFY)
+    told.fails = NotSent("no route", away=True)
+    await told.begin()
+    await told.notifier.start()
+    told.notifier.close()
+    # A device that stops is no news, and what its module sends is
+    told.is_now(PROBE, "error", "Stopped in the middle")
+    assert told.notifier.send((DOSE, "Dose"), "emptied") == "To be sent by ntfy" and told.notifier._problems == {}
+    await told.notifier.stop()
+    kept = json.loads(told.file.read_text())
+    assert [one["mail"]["text"] for one in kept["queue"]] == ["emptied"] and kept["running"] is None
+
+
+async def test_a_test_doesnt_wait_forever(told, monkeypatch):
+    monkeypatch.setattr(notifying, "TEST_TIMEOUT", 0.1)
+    told.service.save(NTFY)
+    await told.begin()
+    let_go = threading.Event()
+    told.notifier._send = lambda way, settings, mail: let_go.wait(10)
+    try:
+        with pytest.raises(NotSent, match="The test can still arrive"):
+            await told.notifier.test("ntfy")
+    finally:
+        let_go.set()
+
+
+async def test_the_page_says_what_went_wrong_last(told):
+    await told.begun()
+
+    def picky(way, settings, mail):
+        if mail.title == "Bad":
+            raise NotSent("no route", away=True)
+        told.sent.append((way, mail))
+
+    told.notifier._send = picky
+    told.notifier.send((DOSE, "Dose"), "x", "Good")
+    told.notifier.send((DOSE, "Dose"), "x", "Bad")
+    await told.after(1)
+    state = told.notifier.state()["ntfy"]
+    assert state["error"] == "no route" and state["waiting"] == 1 and state["last_sent"]

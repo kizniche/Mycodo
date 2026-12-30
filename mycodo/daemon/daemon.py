@@ -528,8 +528,8 @@ class Daemon:
         cost the values that are waiting to be written.
         """
         self.end_streams()
-        # Before a device stops: that's no news
-        await self.notifier.stop()
+        # Before a device stops: that's no news. What's still to be sent is kept once the Outputs are stopped.
+        self.notifier.close()
         # No change is taken up from here on. One that is under way is finished first: an Output that's
         # between being stopped and started again is one of those that are stopped below.
         self._stopped = True
@@ -602,7 +602,7 @@ class Daemon:
                 else:
                     # Every output was set to what it stops as: what they're at is known
                     self._running_file.unlink(missing_ok=True)
-        for step in (self.writer.stop, self.store.close):
+        for step in (self.notifier.stop, self.writer.stop, self.store.close):
             try:
                 await step()
             except Exception:

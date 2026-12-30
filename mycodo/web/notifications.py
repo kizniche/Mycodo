@@ -38,7 +38,7 @@ def add_pages(app: FastAPI, site: Site, notifications: NotificationService) -> N
         """The page, as saved or with what was typed."""
         saved = await run_in_threadpool(notifications.shown)
         values = saved.values | (typed or {})
-        if not values["ntfy_topic"] and not errors:
+        if not values["ntfy_topic"]:
             # Made up here, and saved with the rest: whoever wants another one types it
             values["ntfy_topic"] = new_topic()
 
@@ -85,6 +85,9 @@ def add_pages(app: FastAPI, site: Site, notifications: NotificationService) -> N
         login, form = await form_of(request)
         saved = await run_in_threadpool(notifications.shown)
         typed = forms.read(OPTIONS, form, saved.values)
+        if typed.get("ntfy") and not typed.get("ntfy_topic"):
+            # Without the page's script its field wasn't there yet. Emptied, it's another one that's wanted.
+            typed["ntfy_topic"] = new_topic()
         try:
             await run_in_threadpool(notifications.save, typed)
         except InvalidOptions as error:

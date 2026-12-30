@@ -6,7 +6,7 @@ import ssl
 import pytest
 
 from mycodo.daemon import sending
-from mycodo.daemon.sending import Mail, NotSent, SomeRefused, send
+from mycodo.daemon.sending import Mail, NotSent, SomeRefused, send, without_addresses
 
 from .played_servers import PlayedMail, PlayedNtfy, certificate
 
@@ -195,3 +195,49 @@ def test_recipients_a_mail_server_refuses(mail_server):
         with pytest.raises(NotSent, match=answer) as said:
             send("email", by_email(mail_server(says_no=answer)), MAIL)
         assert said.value.reached is reached
+
+
+def test_a_mail_server_that_looks_through_the_text_first_is_waited_for(mail_server, monkeypatch):
+    monkeypatch.setattr(sending, "TIMEOUT", 0.3)
+    server = mail_server()
+    server.looks_for = 0.6
+    send("email", by_email(server), MAIL)
+    assert len(server.got) == 1
+    # Too long for that too: it has the text, so it can have been sent
+    monkeypatch.setattr(sending, "TEXT_TIMEOUT", 0.2)
+    with pytest.raises(NotSent, match="got it and didn't say whether it's sent: it didn't answer in time") as said:
+        send("email", by_email(server), MAIL)
+    assert said.value.unsure and said.value.reached and not said.value.away
+
+
+def test_what_a_mail_server_says_at_the_end_changes_nothing(mail_server):
+    server = mail_server()
+    server.goodbye = "250 ok"
+    send("email", by_email(server), MAIL)
+    assert len(server.got) == 1
+
+
+def test_an_ntfy_server_that_takes_it_and_doesnt_answer_in_time(ntfy, monkeypatch):
+    monkeypatch.setattr(sending, "TIMEOUT", 0.2)
+    ntfy.thinks_for = 0.5
+    with pytest.raises(NotSent, match="got it and didn't say whether it's sent") as said:
+        send("ntfy", by_ntfy(ntfy), MAIL)
+    assert said.value.unsure and len(ntfy.got) == 1
+
+
+def test_what_is_refused_for_good_is_known_from_what_is_for_now(mail_server):
+    for answer, final in (("451 try later", False), ("554 go away", True)):
+        with pytest.raises(NotSent) as said:
+            send("email", by_email(mail_server(says_no=answer)), MAIL)
+        assert said.value.final is final
+    with pytest.raises(NotSent) as said:
+        send("email", by_email(mail_server(refuses=("one@example.org", "two@example.org"))), MAIL)
+    assert said.value.final
+
+
+def test_a_log_doesnt_say_whom_an_email_goes_to():
+    said = "smtp.example.org:587 refused me@example.org: 550 5.1.1 <me@example.org>: no such user"
+    assert (
+        without_addresses(said) == "smtp.example.org:587 refused …@example.org: 550 5.1.1 <…@example.org>: no such user"
+    )
+    assert without_addresses("10 ml @ 20 °C") == "10 ml @ 20 °C"

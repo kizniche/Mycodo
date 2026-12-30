@@ -167,3 +167,11 @@ def test_through_the_api(api, daemon, database, service):
     assert api.get("/notifications", key=guest).status_code == 403
     assert api.patch("/notifications", json={}, key=guest).status_code == 403
     assert api.post("/notifications/test/ntfy", key=guest).status_code == 403
+
+
+def test_without_the_pages_script(client, service):
+    """ntfy is ticked and saved at once: its fields weren't there to fill in."""
+    form = form_of(client.get("/notifications")) | {"option.ntfy": "1"}
+    assert client.post("/notifications", data=form).status_code == 303
+    topic = service.values()["ntfy_topic"]
+    assert re.fullmatch("mycodo-[a-z2-7]{20}", topic) and topic in client.get("/notifications").text

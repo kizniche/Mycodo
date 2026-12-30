@@ -221,7 +221,8 @@ OPTIONS: list[Option] = [
         "max": 100,
         "required": True,
         "help": "A broken network can stop twenty devices at once. Problems over this limit are put together in the "
-        "next message. Messages that your own Functions send with an Action are counted apart, with the same limit.",
+        "next message, and that Mycodo itself ended unexpectedly is always told. Messages that your own Functions "
+        "send with an Action are counted apart, with the same limit.",
     },
     {
         "id": "name",
@@ -236,6 +237,8 @@ SECRETS = tuple(option["id"] for option in OPTIONS if option["type"] == "secret"
 # What a password or a token is for: it isn't sent anywhere else, so it's typed again for another one
 _BELONGS_TO = {"ntfy_token": "ntfy_server", "email_password": "email_server"}
 _MODEL = option_tools.build_model("notifications", OPTIONS)
+# As they are before anything is set: nothing is sent
+UNSET: Mapping[str, Any] = option_tools.to_stored(option_tools.validate(_MODEL, {}))
 
 
 def new_topic() -> str:

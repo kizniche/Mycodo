@@ -1,10 +1,12 @@
 """An ntfy server and a mail server that the tests play: they keep what's sent to them."""
 
 import base64
+import contextlib
 import json
 import socketserver
 import ssl
 import threading
+import time
 from email import message_from_bytes, policy
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -16,6 +18,8 @@ class PlayedNtfy:
     def __init__(self):
         self.got, self.headers, self.paths = [], [], []
         self.answer = None
+        # Seconds until it answers
+        self.thinks_for = 0.0
         played = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -27,12 +31,14 @@ class PlayedNtfy:
                 if status == 200:
                     played.got.append(json.loads(sent))
                 body = body if isinstance(body, bytes) else json.dumps(body).encode()
+                time.sleep(played.thinks_for)
                 self.send_response(status)
                 for name, value in headers.items():
                     self.send_header(name, value)
                 self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
+                with contextlib.suppress(OSError):
+                    self.end_headers()
+                    self.wfile.write(body)
 
             do_GET = do_POST
 
@@ -57,6 +63,8 @@ class PlayedMail:
 
     def __init__(self, login=None, tls=None, how="none", refuses=(), says_no=None):
         self.got, self.to, self.logins, self.encrypted = [], [], [], []
+        # Seconds it looks through a text, and what it says of it and at the end
+        self.looks_for, self.taken, self.goodbye = 0.0, "250 taken", "221 bye"
         played = self
 
         class Handler(socketserver.StreamRequestHandler):
@@ -105,9 +113,12 @@ class PlayedMail:
                         played.got.append(message_from_bytes(b"".join(lines), policy=policy.default))
                         played.to.append(to)
                         played.encrypted.append(over_tls)
-                        self.say("250 taken")
+                        # Its spam filter takes a while
+                        time.sleep(played.looks_for)
+                        with contextlib.suppress(OSError):
+                            self.say(played.taken)
                     elif word == "QUIT":
-                        self.say("221 bye")
+                        self.say(played.goodbye)
                         return
                     else:
                         self.say("250 ok")

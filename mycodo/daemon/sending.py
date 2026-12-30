@@ -5,6 +5,7 @@ the message somewhere else is an error, since a token would go there with it.
 """
 
 import json
+import re
 import smtplib
 import ssl
 import urllib.error
@@ -21,6 +22,8 @@ from mycodo.text import addresses, sound
 
 # Seconds a server may take to answer, for each step of it
 TIMEOUT = 20.0
+# And a mail server once it has the text, which it may look through for spam first. RFC 5321 gives it this long.
+TEXT_TIMEOUT = 600.0
 # Bytes of a message ntfy takes as one: a longer one becomes a file that's attached
 NTFY_MOST = 4000
 TITLE_MOST = 200
@@ -36,11 +39,23 @@ class NotSent(Exception):
 
     :param reached: whether the server was reached, and refused it: the next message can be another matter
     :param wait: seconds the server asked to wait
+    :param away: nobody answered: trying again costs nothing
+    :param final: the server won't take it later either
+    :param unsure: the server had all of it when the connection ended, so it can have been sent
     """
 
-    def __init__(self, why: str, reached: bool = False, wait: float | None = None) -> None:
+    def __init__(
+        self,
+        why: str,
+        reached: bool = False,
+        wait: float | None = None,
+        away: bool = False,
+        final: bool = False,
+        unsure: bool = False,
+    ) -> None:
         super().__init__(why)
-        self.reached, self.wait = reached, wait
+        self.reached, self.wait = reached or final or unsure, wait
+        self.away, self.final, self.unsure = away, final, unsure
 
 
 @dataclass(frozen=True)
@@ -59,6 +74,11 @@ class Mail:
 def send(way: str, settings: Mapping[str, Any], mail: Mail) -> None:
     """Send it. Raises NotSent."""
     {NTFY: _by_ntfy, EMAIL: _by_email}[way](settings, mail)
+
+
+def without_addresses(text: str) -> str:
+    """Without whom an email goes to: for a log, which more users may read than the settings."""
+    return re.sub(r"[^\s<>()\[\],;:\"']+@(?=[^\s@])", "…@", text)
 
 
 def _one_line(text: str, most: int = TITLE_MOST) -> str:
@@ -97,9 +117,11 @@ def _by_ntfy(settings: Mapping[str, Any], mail: Mail) -> None:
             said = answer.read(READ_MOST)
     except urllib.error.HTTPError as error:
         raise _refused(server, error) from None
-    except (OSError, ValueError) as error:
-        why = getattr(error, "reason", None) or error
-        raise NotSent(f"{server} can't be reached: {_plain(why)}") from None
+    except urllib.error.URLError as error:
+        raise NotSent(f"{server} can't be reached: {_plain(error.reason)}", away=True) from None
+    except OSError as error:
+        # It has all of it by then
+        raise NotSent(f"{server} got it and didn't say whether it's sent: {_plain(error)}", unsure=True) from None
     except Exception as error:
         # An answer that isn't HTTP
         raise NotSent(f"{server} answered something that isn't understood: {_plain(error)}") from None
@@ -137,6 +159,22 @@ def _refused(server: str, error: urllib.error.HTTPError) -> NotSent:
     return NotSent(f"{server} refused it ({error.code}): {why}", reached=reached, wait=wait)
 
 
+class _GivesText(smtplib.SMTP):
+    """Waits longer for an answer once the text is being given, and knows that it was."""
+
+    gave_text = False
+
+    def data(self, msg: Any) -> tuple[int, bytes]:
+        self.gave_text = True
+        if self.sock is not None:
+            self.sock.settimeout(TEXT_TIMEOUT)
+        return super().data(msg)
+
+
+class _GivesTextOverTLS(_GivesText, smtplib.SMTP_SSL):
+    pass
+
+
 def _log_in(server: smtplib.SMTP, user: str, password: str) -> None:
     if (user + password).isascii():
         server.login(user, password)
@@ -163,26 +201,27 @@ def _by_email(settings: Mapping[str, Any], mail: Mail) -> None:
     host, how = str(settings["email_server"]), settings["email_encryption"]
     port = int(settings["email_port"] or USUAL_PORTS[how])
     where = f"{host}:{port}"
+    server: _GivesText | None = None
     try:
         checked = ssl.create_default_context()
-        with (
-            smtplib.SMTP_SSL(host, port, HELLO, timeout=TIMEOUT, context=checked)
-            if how == "tls"
-            else smtplib.SMTP(host, port, HELLO, timeout=TIMEOUT)
-        ) as server:
-            if how == "starttls":
-                server.starttls(context=checked)
-            if settings["email_user"] and settings["email_password"]:
-                _log_in(server, settings["email_user"], settings["email_password"])
-            refused = server.send_message(message, from_addr=sender, to_addrs=recipients)
+        if how == "tls":
+            server = _GivesTextOverTLS(host, port, HELLO, timeout=TIMEOUT, context=checked)
+        else:
+            server = _GivesText(host, port, HELLO, timeout=TIMEOUT)
+        if how == "starttls":
+            server.starttls(context=checked)
+        if settings["email_user"] and settings["email_password"]:
+            _log_in(server, settings["email_user"], settings["email_password"])
+        refused = server.send_message(message, from_addr=sender, to_addrs=recipients)
     except smtplib.SMTPAuthenticationError as error:
         raise NotSent(f"{where} refused the user or the password: {_answer(error)}") from None
     except smtplib.SMTPRecipientsRefused as error:
         first = next(iter(error.recipients.items()), ("", (0, b"")))
         said = _one_line(first[1][1].decode(errors="replace"), SAID_MOST)
-        raise NotSent(f"{where} refused {first[0]}: {said}", reached=True) from None
+        final = all(code >= 500 for code, _ in error.recipients.values())
+        raise NotSent(f"{where} refused {first[0]}: {said}", reached=True, final=final) from None
     except smtplib.SMTPResponseException as error:
-        raise NotSent(f"{where} refused it: {_answer(error)}", reached=error.smtp_code >= 500) from None
+        raise NotSent(f"{where} refused it: {_answer(error)}", final=error.smtp_code >= 500) from None
     except smtplib.SMTPNotSupportedError as error:
         raise NotSent(f"{where} doesn't offer what's set here: {_plain(error)}") from None
     except ssl.SSLCertVerificationError as error:
@@ -193,12 +232,29 @@ def _by_email(settings: Mapping[str, Any], mail: Mail) -> None:
         # What smtplib makes of a server that says nothing, too
         silent = isinstance(error.__context__, TimeoutError)
         why = "it didn't answer in time" if silent else "it closed the connection"
-        raise NotSent(f"{where} can't be reached: {why}") from None
+        if server is not None and server.gave_text:
+            raise NotSent(f"{where} got it and didn't say whether it's sent: {why}", unsure=True) from None
+        raise NotSent(f"{where} can't be reached: {why}", away=True) from None
     except (OSError, smtplib.SMTPException, ValueError) as error:
-        raise NotSent(f"{where} can't be reached: {_plain(error)}") from None
+        raise NotSent(f"{where} can't be reached: {_plain(error)}", away=True) from None
+    finally:
+        if server is not None:
+            _say_goodbye(server)
     if refused:
         # Sent to the others: it isn't sent again
         raise SomeRefused(f"{where} refused {', '.join(refused)}. The others got it")
+
+
+def _say_goodbye(server: smtplib.SMTP) -> None:
+    """Whatever comes of this, the message is sent or it isn't."""
+    try:
+        if server.sock is not None:
+            server.sock.settimeout(TIMEOUT)
+            server.quit()
+    except (OSError, smtplib.SMTPException, ValueError):
+        pass
+    finally:
+        server.close()
 
 
 class SomeRefused(Exception):
