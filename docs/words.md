@@ -1,55 +1,57 @@
-# Words
+# Glossary
 
-__Action__: One thing a Function does when its time comes, or an Input with each measurement: switch an output, wait, write in the log. [More](understand/parts.md)
+__Action__: A single thing that's done when a Function runs, or when an Input stores a measurement, such as switching an output, waiting, or writing to the log. [More](understand/parts.md)
 
-__Active__: A device that's been switched on in Mycodo. One that isn't does nothing and keeps its settings.
+__Active__: The state of a device that's been activated. An inactive device does nothing, but keeps its settings.
 
-__Channel__: One of the things an Output switches. A power strip with six outlets is one Output with six channels.
+__Channel__: One of the things an Output can switch. A power strip with six outlets is one Output with six channels.
 
-__Daemon__: The part of Mycodo that runs all the time. It measures, switches and runs Functions, also while no browser is open.
+__Daemon__: The part of Mycodo that's always running in the background. It takes the measurements, switches the outputs, and runs the Functions, whether or not a browser is open.
 
-__Default state__: What an output's channel is at when Mycodo starts, and whenever nothing controls it. It can also be left as it is. [More](understand/outputs.md)
+__Default state__: The state an output is in when Mycodo starts, and whenever nothing controls it. It can also be left as it is. [More](understand/outputs.md)
 
-__Device__: What Mycodo calls every Input, Output and Function you've added.
+__Device__: Any Input, Output, or Function you've added.
 
-__Duty cycle__: How much of the time something is on, from 0 to 100 %. A light at 30 % is on for 30 % of each thousandth of a second, which looks like a dimmed light.
+__Duty cycle__: The percentage of time that something is on. A light at a duty cycle of 30 % is on for 30 % of each cycle, and because there can be a thousand cycles in a second, it appears dimmed instead of flickering.
 
-__Function__: What makes things happen by itself. [More](understand/parts.md)
+__Function__: The part that decides what the Outputs do, and when. [More](understand/parts.md)
 
-__Gain__: How strongly a PID acts: Kp, Ki and Kd. [More](understand/holding.md)
+__Gain__: How strongly each part of a PID controller responds, set by Kp, Ki, and Kd. [More](understand/holding.md)
 
-__GPIO__: The pins of a Raspberry Pi and boards like it, that a program can switch or read. GPIO17 is the pin's name, not its place on the header.
+__GPIO__: General-purpose input/output, the pins of a Raspberry Pi and similar boards that software can read or switch. GPIO17 is the name of a pin, not its position on the header.
 
-__Hold__: Switches an output on or off and keeps it so, whatever asks for something else, until it's released. A PID on hold goes on giving what it gave.
+__Hold__: Keeps an output on or off until it's released, regardless of what's requested of it. A PID that's on hold continues with its last output.
 
-__I2C__: Two wires that several sensors can share. Each has an address, such as `0x40`.
+__Hysteresis__: The distance from the setpoint at which a Bang-Bang Control switches, which keeps it from switching at every small fluctuation. [More](understand/holding.md)
 
-__InfluxDB__: The database that keeps the measurements.
+__I2C__: A bus of two wires that's shared by several sensors, each with an address of its own, such as `0x40`.
 
-__Input__: What reads something and records it. [More](understand/parts.md)
+__InfluxDB__: The time-series database in which measurements are stored.
 
-__Interlock__: Two outputs that are never on together.
+__Input__: The part that acquires measurements and stores them. [More](understand/parts.md)
 
-__Manual override__: When you switch an output that a Function controls. It lasts for a time you choose, and then the Function decides again. [More](understand/outputs.md)
+__Interlock__: Prevents two outputs from being on at the same time.
 
-__Method__: A value that changes over time. It's a schedule or a program. [More](understand/methods.md)
+__Manual override__: Switching an output by hand while a Function controls it. It lasts for the time you choose, after which the Function takes control again. [More](understand/outputs.md)
 
-__Module__: The file that tells Mycodo about one kind of sensor, output, Function or Action. [More](understand/modules.md)
+__Method__: Describes how a value changes over time. It's either a schedule or a program. [More](understand/methods.md)
 
-__MQTT__: A way for devices on a network to send each other values, through a program called a broker.
+__Module__: The file that describes one kind of sensor, output, Function, or Action to Mycodo. [More](understand/modules.md)
 
-__Output__: What switches something. [More](understand/parts.md)
+__MQTT__: A protocol that devices on a network use to publish values and subscribe to them, by way of a server called a broker.
 
-__Period__: How long there is between two measurements of an Input, or two runs of a Function.
+__Output__: The part that acts on the environment, usually by switching something. [More](understand/parts.md)
 
-__PID__: A Function that gives the more the further away it is from the setpoint, and settles there. [More](understand/holding.md)
+__Period__: The time between two measurements of an Input, or between two runs of a Function.
 
-__Program__: A method with steps that run one after the other, once it's started.
+__PID__: Proportional-integral-derivative, a controller that varies its output to bring a measurement to the setpoint and hold it there. [More](understand/holding.md)
 
-__PWM__: Switching so fast that it looks like a part of the power. It's what a duty cycle is made with.
+__Program__: A method that consists of steps, which follow one another from the moment it's started.
 
-__Run__: A program that's under way, at a step and a day of it.
+__PWM__: Pulse-width modulation, which switches a signal so quickly that the connected device responds to the average. It's how a duty cycle is produced.
 
-__Schedule__: A method whose points repeat by the clock.
+__Run__: A program that's in progress, at a particular step and day.
 
-__Setpoint__: The value something is to be held at, such as 24 °C.
+__Schedule__: A method that consists of points in time, which repeat.
+
+__Setpoint__: The value that a measurement should be held at, such as 24 °C.

@@ -1,32 +1,39 @@
 # What Mycodo is
 
-Mycodo watches over a place and keeps it the way you want it: a grow tent at 24 °C, a tank at pH 5.8, lights that follow the time of day, a fridge that ferments a beer. It runs on a small computer such as a Raspberry Pi, next to what it looks after. You set it up and watch it in a browser.
+Mycodo is an open-source environmental monitoring and regulation system, built to run on single-board computers such as the [Raspberry Pi](https://www.raspberrypi.org). It acquires measurements from sensors, stores them, and uses them to control the devices that change the conditions around those sensors: heaters, humidifiers, fans, pumps, valves, and lights. Everything is configured and monitored through a web interface, from any browser on your network.
+
+It was originally developed to cultivate edible mushrooms, a crop that needs high humidity, a steady temperature, and a supply of fresh air, where providing one of them tends to disturb the other two. It has grown to do much more since then. Mycodo has run a [hydroponic system](https://kylegabriel.com/projects/2020/06/automated-hydroponic-system-build.html), kept an underground [artificial bat cave](https://kylegabriel.com/projects/2015/10/artificial-bat-cave.html) humid, regulated a [honey bee apiary](https://kylegabriel.com/projects/2015/12/environmentally-controlled-apiary.html), cooked [sous-vide](https://hackaday.io/project/11997-mycodo-environmental-regulation-system/log/45733-sous-vide-pid-tuning-and-the-unexpected-electrical-fire), and lowered the humidity from 90 % to 50 % over the course of four weeks to acclimatize micropropagated American chestnut plantlets from the laboratory to outdoor conditions. Others use it to age cheese, cure meat, ferment beer, and incubate eggs.
+
+What these have in common is a condition that has to be measured, compared with what it should be, and corrected, again and again, for days or months at a time.
+
+## How it works
 
 ![A sensor is read by an Input, a Function decides, and an Output switches the heater](images/parts.svg)
 
-- An **Input** reads something and records it, such as the temperature of a sensor.
-- An **Output** switches something, such as a relay with a heater on it.
-- A **Function** goes between them. It looks at what the Input measured and asks the Output for what's needed.
+A Mycodo system is made of three kinds of parts.
 
-Nearly everything you do with Mycodo is adding one of these three, setting it up, and activating it.
+An **Input** acquires measurements. They typically come from a sensor, but can also be the state of a GPIO pin, a value published to an MQTT broker, or the readings of a LoRaWAN node on The Things Network. Each measurement is stored with its time in InfluxDB, a time-series database.
 
-## What it can do
+An **Output** acts on the environment. It may switch a relay on a GPIO pin, generate a PWM signal that sets the speed of a fan or the brightness of a light, turn on a smart plug, or publish a value to MQTT.
 
-- __Measure__, and keep every value with its time.
-- __Hold something at a value__: a temperature, a humidity, a level. [How that works](understand/holding.md).
-- __Follow the clock__: lights by day, a colder night, a season. [How that works](understand/methods.md).
-- __Run a program__: the phases of a grow, an incubation, day by day.
-- __Do things in turn__: water for a minute every six hours, one pump after the other.
-- __Be asked by other programs__, through [its API](reference/api.md).
+A **Function** couples the two. A [PID controller](understand/holding.md), for example, is a feedback loop used throughout industry: it reads the temperature from an Input, compares it with the setpoint, and calculates how long the heater has to be on during the next period to close the gap. Other Functions switch at a threshold, run at intervals, or act at sunrise and sunset for any latitude and longitude.
 
-It keeps going without a browser open, and after a power cut it goes on where it should.
+Because the parts are independent of each other, they can be combined in whatever way your project needs. One humidity sensor can serve the PID that runs a humidifier and also the Function that starts an exhaust fan, and if that sensor is later replaced with a better one, you select the new measurement in those Functions and the rest of the setup stays as it is.
+
+The setpoint doesn't have to be constant, either. A [method](understand/methods.md) changes it over time, which is called setpoint tracking. That's how a terrarium gets a cooler night, a fermentation gets a warmer finish, and a grow moves from one phase to the next without anyone being there to change the settings.
+
+## Running unattended
+
+Mycodo consists of a backend (the daemon), which does the measuring and the regulating, and a frontend (the web server), which hosts the web interface. The daemon doesn't need the frontend, so closing the browser, or even restarting the web server, has no effect on what's being regulated.
+
+A system that's left alone for weeks will eventually meet a sensor that stops responding, a power outage, or a plug that has lost its Wi-Fi connection, and what happens then matters as much as how well it regulates on a good day. A Function doesn't regulate by a measurement that has become too old, outputs go to a state of your choosing when Mycodo starts, and an output can be given a longest time it may be on, no matter what asked for it. [Starting, stopping and failing](understand/running.md) describes each of these cases, and it's worth reading before you leave a system on its own for the first time.
 
 ## Where to begin
 
-1. [Install Mycodo](start/install.md).
-2. Look around [the pages](start/pages.md).
-3. Set up [your first sensor](start/first-sensor.md). It needs no hardware.
-4. Switch [your first output](start/first-output.md).
-5. Let the one follow the other: [your first automation](start/first-automation.md).
+[Install Mycodo](start/install.md), then take a look around [the pages](start/pages.md) of the web interface. The three guides after that build on each other:
 
-If you'd rather understand it first, begin with [what the parts are for](understand/parts.md).
+1. [Your first sensor](start/first-sensor.md) records the load of the computer's processor, so it can be done before any hardware arrives.
+2. [Your first output](start/first-output.md) switches a relay.
+3. [Your first automation](start/first-automation.md) couples a temperature sensor with that relay to make a thermostat.
+
+If you'd rather know how the parts work together before you connect anything, begin with [what the parts are for](understand/parts.md). Mycodo can also be controlled by your own programs, through its [REST API](reference/api.md).

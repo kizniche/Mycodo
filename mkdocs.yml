@@ -70,9 +70,9 @@ nav:
     - Measurements and units: understand/measurements.md
     - Who decides about an output: understand/outputs.md
     - Starting, stopping and failing: understand/running.md
-    - Holding something at a value: understand/holding.md
+    - Holding a setpoint: understand/holding.md
     - "Methods: schedules and programs": understand/methods.md
-    - Modules, and whose code runs where: understand/modules.md
+    - Modules, and where their code runs: understand/modules.md
   - Look it up:
     - Inputs: reference/inputs/index.md
     - Outputs: reference/outputs/index.md
@@ -83,7 +83,7 @@ nav:
     - The mycodo-admin command: reference/mycodo-admin.md
     - The settings file: reference/settings-file.md
     - The API: reference/api.md
-    - Words: words.md
+    - Glossary: words.md
 
 # The page of a device is found from the list of its kind
 not_in_nav: |
