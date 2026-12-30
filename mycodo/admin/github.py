@@ -33,7 +33,7 @@ TIMEOUT = 30.0
 ANSWER_MOST, SOURCE_MOST = 32 * 1024 * 1024, 100 * 1024 * 1024
 # Files GitHub lists for a comparison. With this many there may be more.
 FILES_MOST = 300
-# Pages of 100 commits that are read for what's new
+# Pages of 100 commits that are read for what's new: with more, the newest ones
 PAGES_MOST = 5
 COMMIT = re.compile(r"[0-9a-f]{40}")
 # A file that changes the settings database
@@ -62,6 +62,8 @@ class Difference:
     # The pull requests that are new, the newest first: their number and title
     titles: tuple[tuple[int, str], ...] = ()
     commits: int = 0
+    # There are so many that older ones aren't among the titles
+    cut: bool = False
     # Whether the settings are changed for it: "yes", "no" or "maybe"
     settings: str = "maybe"
 
@@ -128,11 +130,14 @@ class GitHub:
         commits = self._list(answer, "commits")
         status, total = str(answer.get("status")), int(answer.get("total_commits") or 0)
         settings = _settings_changed(self._list(answer, "files"))
-        for page in range(2, PAGES_MOST + 1):
-            if len(commits) >= total:
-                break
+        # GitHub gives the oldest first
+        last = -(-total // 100)
+        cut = last > PAGES_MOST
+        if cut:
+            commits = []
+        for page in range(last - PAGES_MOST + 1 if cut else 2, last + 1):
             commits += self._list(self._ask(f"{address}{page}"), "commits")
-        return Difference(status, _titles(commits), total, settings)
+        return Difference(status, _titles(commits), total, cut, settings)
 
     def download(self, commit: Commit, to: Path) -> None:
         """Fetch a commit's source into a folder that isn't there yet."""

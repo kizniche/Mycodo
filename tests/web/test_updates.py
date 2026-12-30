@@ -294,6 +294,16 @@ def test_the_page_before_an_update_says_what_is_new_and_what_happens(client, upd
     assert words in page and "pull/1800" in page and "10 to 40 seconds" in page and "is put back by itself" in page
 
 
+def test_a_long_list_of_changes_is_folded(client, updating):
+    updating.wrote("looked.json", **LOOKED | {"titles": [[number, f"Change {number}"] for number in range(30, 0, -1)]})
+    before, _, folded = client.get("/system/update").text.partition("<summary>and 20 more</summary>")
+    assert "Change 21 " in before and "Change 20 " not in before
+    assert "Change 20 " in folded and "Change 1 " in folded and "too many to list" not in folded
+    updating.wrote("looked.json", **LOOKED | {"cut": True})
+    page = client.get("/system/update").text
+    assert "too many to list" in page and f"compare/{RUNS}...{NEXT}" in page and "<details>" not in page
+
+
 def test_an_update_begins_once_the_page_was_read(client, updating, caplog):
     assert client.get("/system/update").headers["location"] == "/system#updates"
     updating.wrote("looked.json", **LOOKED)
@@ -337,12 +347,13 @@ def test_the_page_follows_how_it_goes(client, updating):
 def test_the_page_says_how_it_ended_and_what_no_longer_runs(client, updating):
     well, ill, off = (add_relays(client, name) for name in ("Well", "Ill", "Off now"))
     client.devices.update(off.id, enabled=False)
-    client.daemon.states = {well.id: {"state": "running"}, ill.id: {"state": "error"}}
+    client.daemon.states = {well.id: {"state": "running"}, ill.id: {"state": "error", "message": "No <answer>"}}
     ran = [well.id, ill.id, off.id, "deleted since"]
     updating.going(state="done", step="starting", ended="2026-12-29T10:01:00+00:00", ran=ran)
     page = client.get("/system/updating").text
-    assert "Mycodo is updated" in page and f'href="/outputs/{ill.id}">Ill</a>.' in page
-    assert "Well</a>" not in page and "Off now</a>" not in page and "data-updating=" not in page
+    assert "Mycodo is updated" in page and f'href="/outputs/{ill.id}">Ill</a>' in page
+    assert "No &lt;answer&gt;" in page and "Still starting" not in page
+    assert "Well</a>" not in page and "Off now</a>" not in page
     updating.going(state="failed", step="starting", reason="It <didn't> start", went_back=True, ran=[], log=["a", "b"])
     page = client.get("/system/updating").text
     assert "the version from before it runs again" in page and "It &lt;didn&#39;t&gt; start" in page and "a\nb" in page
@@ -350,6 +361,38 @@ def test_the_page_says_how_it_ended_and_what_no_longer_runs(client, updating):
     page = client.get("/system/updating").text
     assert "The version before runs again" in page and "Getting the new version" not in page
     assert "The settings are those of before" in page
+
+
+def test_a_device_that_is_still_starting_is_not_one_that_does_not_run(client, updating):
+    """The page goes on asking, and says it when each runs again."""
+    slow, later = (add_relays(client, name) for name in ("Slow", "Later"))
+    updating.going(state="done", step="starting", ran=[slow.id, later.id])
+    # The daemon hasn't come to the second yet
+    client.daemon.states = {slow.id: {"state": "starting"}}
+    page = client.get("/system/updating").text
+    assert "Still starting" in page and "Slow</a>" in page and "Later</a>" in page
+    assert "and don't now" not in page and "data-updating=" in page and "data-waiting" in page
+    # One that failed may work at its next try
+    client.daemon.states = {slow.id: {"state": "running"}, later.id: {"state": "error", "message": "No answer"}}
+    part = client.get("/system/updating/state").text
+    assert "Still starting" not in part and "No answer" in part and "data-waiting" in part
+    client.daemon.states = {one.id: {"state": "running"} for one in (slow, later)}
+    part = client.get("/system/updating/state").text
+    assert "Every active device that ran before is running" in part and "data-waiting" not in part
+    assert "data-updating=" not in client.get("/system/updating").text
+
+
+def test_without_the_daemon_nothing_is_said_to_be_starting(client, updating):
+    well = add_relays(client, "Well")
+    updating.going(state="done", step="starting", ran=[well.id])
+    client.daemon.up = False
+    page = client.get("/system/updating").text
+    assert "daemon isn't running" in page and "Still starting" not in page and "is running." not in page
+    assert "data-updating=" in page and "data-waiting" in page
+    # It answers, and has come to none yet
+    client.daemon.up = True
+    part = client.get("/system/updating/state").text
+    assert "Still starting" in part and "daemon isn't running" not in part
 
 
 def test_going_back_says_what_becomes_of_the_settings(client, updating, database, tmp_path, caplog):

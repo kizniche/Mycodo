@@ -243,10 +243,22 @@
 
   // While Mycodo is updated its page asks how it goes. The web server is started again in the middle, so no answer,
   // or one that says it isn't there, is waited out. The login stays: when it has run out, the page is loaded anew.
+  // Afterwards it goes on asking until each device that ran before runs again: one may only be starting, or work at
+  // its second try.
   document.addEventListener("DOMContentLoaded", function () {
     var part = document.querySelector("[data-updating]");
     if (!part || !window.fetch) { return; }
     var away = document.querySelector("[data-updating-away]");
+    var last = "";
+    var over = !part.querySelector('[data-state="running"]');
+    var began = Date.now();
+    // Afterwards: not while nobody looks at the page, and less often once it has taken a few minutes
+    function askLater() {
+      window.setTimeout(function () {
+        if (!document.hidden) { askHow(); return; }
+        document.addEventListener("visibilitychange", askHow, { once: true });
+      }, Date.now() - began < 180000 ? 3000 : 30000);
+    }
     function askAgain(there) {
       away.hidden = there;
       window.setTimeout(askHow, there ? 1000 : 2000);
@@ -260,6 +272,9 @@
         return answer.text().then(function (page) {
           var fresh = new DOMParser().parseFromString(page, "text/html").querySelector("[data-state]");
           if (!fresh) { throw new Error("something else"); }
+          // Drawn again only when something changed, so that a link in it isn't taken from under the pointer
+          if (over && page === last) { askLater(); return; }
+          last = page;
           var shown = part.querySelector("details");
           var open = shown && shown.open;
           part.replaceChildren(fresh);
@@ -267,7 +282,9 @@
           localTimes(part);
           if (fresh.getAttribute("data-state") === "running") { askAgain(true); return; }
           // Over: the whole page again, from the version that runs now
-          window.location.reload();
+          if (!over) { window.location.reload(); return; }
+          away.hidden = true;
+          if (fresh.hasAttribute("data-waiting")) { askLater(); }
         });
       }).catch(function () { askAgain(false); });
     }

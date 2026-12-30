@@ -231,6 +231,7 @@ def add_pages(app: FastAPI, site: Site, updating: Updating, settings: SettingsSe
             status=status,
             active="system",
             found=found,
+            shown=update.TITLES_SHOWN,
             outputs=await outputs(),
             problem=problem,
         )
@@ -304,15 +305,23 @@ def add_pages(app: FastAPI, site: Site, updating: Updating, settings: SettingsSe
         how = updating.progress()
         if how is None:
             return RedirectResponse("/system", 303)
-        not_running: list[DeviceInfo] = []
-        if how["state"] != "running" and how.get("ran"):
-            states = await site.daemon.devices()
+        # Of those that ran before: the ones the daemon hasn't got running yet, and the ones that don't run, with why
+        starting: list[DeviceInfo] = []
+        not_running: list[tuple[DeviceInfo, str]] = []
+        states = await site.daemon.devices() if how["state"] != "running" else {}
+        # Without it nothing is starting, and nothing will by itself
+        daemon_down = how["state"] != "running" and not states and await site.daemon.status() is None
+        if how["state"] != "running" and how.get("ran") and not daemon_down:
             listed = await run_in_threadpool(lambda: {one.id: one for one in site.devices.all()})
-            not_running = [
-                listed[one]
-                for one in how["ran"]
-                if one in listed and listed[one].enabled and states.get(one, {}).get("state") != "running"
-            ]
+            for one in how["ran"]:
+                if one not in listed or not listed[one].enabled:
+                    continue
+                # One the daemon doesn't name is one it hasn't come to yet: those it can't load are in error
+                now = states.get(one, {"state": "starting"})
+                if now.get("state") == "starting":
+                    starting.append(listed[one])
+                elif now.get("state") != "running":
+                    not_running.append((listed[one], str(now.get("message") or "")))
         steps = update.STEPS if how.get("kind") == "update" else update.STEPS[2:]
         step = how.get("step")
         return site.page(
@@ -323,6 +332,8 @@ def add_pages(app: FastAPI, site: Site, updating: Updating, settings: SettingsSe
             how=how,
             steps=steps,
             at=steps.index(step) if step in steps else 0,
+            daemon_down=daemon_down,
+            starting=starting,
             not_running=not_running,
         )
 
