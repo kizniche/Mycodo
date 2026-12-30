@@ -304,15 +304,20 @@ def add_pages(app: FastAPI, site: Site, updating: Updating, settings: SettingsSe
         how = updating.progress()
         if how is None:
             return RedirectResponse("/system", 303)
-        not_running: list[DeviceInfo] = []
+        # Of those that ran before: the ones the daemon hasn't got running yet, and the ones that don't run, with why
+        starting: list[DeviceInfo] = []
+        not_running: list[tuple[DeviceInfo, str]] = []
         if how["state"] != "running" and how.get("ran"):
             states = await site.daemon.devices()
             listed = await run_in_threadpool(lambda: {one.id: one for one in site.devices.all()})
-            not_running = [
-                listed[one]
-                for one in how["ran"]
-                if one in listed and listed[one].enabled and states.get(one, {}).get("state") != "running"
-            ]
+            for one in how["ran"]:
+                if one not in listed or not listed[one].enabled:
+                    continue
+                now = states.get(one, {"state": "starting"})
+                if now.get("state") == "starting":
+                    starting.append(listed[one])
+                elif now.get("state") != "running":
+                    not_running.append((listed[one], str(now.get("message") or "")))
         steps = update.STEPS if how.get("kind") == "update" else update.STEPS[2:]
         step = how.get("step")
         return site.page(
@@ -323,6 +328,7 @@ def add_pages(app: FastAPI, site: Site, updating: Updating, settings: SettingsSe
             how=how,
             steps=steps,
             at=steps.index(step) if step in steps else 0,
+            starting=starting,
             not_running=not_running,
         )
 

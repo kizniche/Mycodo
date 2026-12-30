@@ -23,7 +23,7 @@ Only an Admin can start an update, or more precisely, someone whose role allows 
 3. Your settings are copied, and changed if the new version needs it.
 4. The new version is started, and each output goes to its **Default state** until a Function controls it again.
 
-Steps 2 to 4 usually take 10 to 40 seconds. The page follows along, and continues by itself after the web interface has been restarted. You can also close it: the update is carried out by a service of its own and doesn't need a browser.
+Steps 2 to 4 usually take 10 to 40 seconds. The page follows along, and continues by itself after the web interface has been restarted. When the update is done, it keeps checking until every device that ran before the update is running again, and shows the reason for any that isn't. You can also close it: the update is carried out by a service of its own and doesn't need a browser.
 
 A light that shouldn't go off for this can be set to **Left as it is** under both **When Mycodo stops** and **Default state**. [More about that](outputs.md#left-as-it-is). If it was switched on for a certain time, it still goes off when that time is over, or as soon as Mycodo runs again if that happens during the update.
 
