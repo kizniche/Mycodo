@@ -92,18 +92,22 @@ def units(system):
     return {file.name: file.read_text(encoding="utf-8") for file in system.path(UNITS).iterdir()}
 
 
-def recovers(system):
-    return "mycodo-recover.service" in units(system)
+# What looks after the installation: it may stay beside a release that doesn't have it, where it does nothing
+CARE = {"mycodo-recover.service", "mycodo-update.service", "mycodo-update.socket"}
+
+
+def cared_for(system):
+    return CARE & set(units(system))
 
 
 def state(system, database):
-    """Everything that belongs together: the release, its unit files and its settings. Not the service that undoes a
-    switch: that one may stay beside a release that doesn't have it, where it does nothing."""
+    """Everything that belongs together: the release, its unit files and its settings."""
     release = switch.current(system)
     wal = database.with_name("mycodo.db-wal")
     return (
         release and release.name,
-        {name: text for name, text in units(system).items() if name != "mycodo-recover.service"},
+        # Nor half of one, under the name it has while it's written
+        {name: text for name, text in units(system).items() if name.removeprefix(".").removesuffix(".new") not in CARE},
         database.read_text(encoding="utf-8") if database.exists() else None,
         wal.read_text(encoding="utf-8") if wal.exists() else None,
     )
@@ -124,7 +128,7 @@ def boots(system, database, power=None, cut=None):
         switch.recover(system, quiet, at_boot=True)
     # systemd starts Mycodo after this: starting or stopping it here would wait for itself
     done = [words for words in system.commands[before:] if words[:2] in (["systemctl", "start"], ["systemctl", "stop"])]
-    assert all(words[1:3] == ["start", "--no-block"] for words in done)
+    assert all(words[2] == "--no-block" for words in done)
     if done:
         # Each that has a unit file: one that was only put back now isn't among what the system starts by itself
         there = {name for name in units(system) if name.endswith((".service", ".socket"))}
@@ -136,9 +140,10 @@ def boots(system, database, power=None, cut=None):
 
 
 def older(system):
-    """Have the release that's installed look older: other unit files, and none for undoing an update."""
+    """Have the release that's installed look older: other unit files, and none for updating or undoing that."""
     folder = system.path(UNITS)
-    (folder / "mycodo-recover.service").unlink()
+    for name in CARE:
+        (folder / name).unlink()
     file = folder / "mycodo-daemon.service"
     file.write_text(file.read_text(encoding="utf-8").replace("Mycodo daemon", "Mycodo daemon, an older one"), "utf-8")
 
@@ -174,7 +179,7 @@ def test_the_power_cut_at_any_moment(system, ready, settings_file, programs, mon
             # Only once the new release had answered: then all of it is the new one's
             finished += 1
             assert after[0] != before[0] and "an older one" not in after[1]["mycodo-daemon.service"]
-            assert recovers(system)
+            assert cared_for(system) == CARE
             assert after[2] == (None if new_database else "settings of v2")
             # From the start again, for the moments that are left
             file = settings_file
@@ -308,7 +313,10 @@ def test_going_back_to_the_release_before(system, ready, settings_file, programs
     now = state(system, settings_file)
     assert now[0] == before[0] and now[1] == before[1] and now[2] == "settings of v2, changed since"
     # Taken away in the end: that release doesn't have it
-    assert not recovers(system)
+    assert not cared_for(system)
+    # The button's socket too, and it's stopped: its service, which may be what did all this, isn't
+    stopped = [words[2:] for words in system.commands if words[:2] == ["systemctl", "stop"]]
+    assert stopped[-1] == ["mycodo-update.socket"] and ["mycodo-update.service"] not in stopped
     assert steps == ["stopping", "settings", "starting"] and system.runs
     assert said[-1] == f"Mycodo {before[0]} runs again"
     # Once: the newer one isn't "before" the older one
@@ -372,6 +380,41 @@ def test_a_release_before_that_doesnt_start_doesnt_take_the_newer_one(system, re
         switch.go_back(system, settings, quiet)
     # Both are still there: the one that runs, and the one that didn't start, to look at
     assert state(system, settings_file) == new and system.runs and len(releases(system)) == 2
+
+
+@linux
+def test_an_older_release_that_doesnt_start_doesnt_cost_the_button(system, ready, settings_file, monkeypatch):
+    """The one that's gone back to doesn't have it, and doesn't come up: nothing of it was touched by then."""
+    options = install.Options(source=ready.source, uv=ready.uv, no_influxdb=True)
+    install.install(system, options, quiet)
+    older(system)
+    install.install(system, options, quiet)
+    new, files = switch.current(system).name, units(system)
+    monkeypatch.setattr(switch, "daemon_status", lambda socket: DAEMON if switch.current(system).name == new else None)
+    monkeypatch.setattr(switch, "HEALTH_TIMEOUT", 0.2)
+    before = len(system.commands)
+    with pytest.raises(AdminError, match="didn't answer"):
+        switch.go_back(system, install.config.load(system.path("/etc/mycodo/mycodo.toml")), quiet)
+    assert units(system) == files and system.runs
+    touched = [words for words in system.commands[before:] if CARE & set(words) and words[1] != "enable"]
+    assert touched == []
+
+
+@linux
+def test_a_button_whose_service_still_runs_from_before(system, ready):
+    """Its socket can't be started then, until that has ended."""
+    options, tried = install.Options(source=ready.source, uv=ready.uv, no_influxdb=True), []
+
+    def refused(words, env):
+        if words[:3] == ["systemctl", "start", "mycodo-update.socket"]:
+            tried.append(words)
+            system.answers["systemctl start mycodo-update.socket"] = Result(int(len(tried) == 1), "", "refusing")
+
+    system.effects.append(refused)
+    said = []
+    install.install(system, options, said.append)
+    assert len(tried) == 2 and ["systemctl", "stop", "mycodo-update.service"] in system.commands
+    assert not any("doesn't work" in line for line in said)
 
 
 @linux

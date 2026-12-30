@@ -232,7 +232,11 @@ def _install_release(
         # The new release runs: tidying up around it doesn't undo that
         say(f"Not everything could be tidied up after the install: {error}")
     if not options.no_start and not system.run(["systemctl", "start", UPDATE_SOCKET_UNIT], check=False).ok:
-        say(f"Updating from the web interface doesn't work: {UPDATE_SOCKET_UNIT} didn't start")
+        # It isn't started while its service still runs, which is so for a minute after going back to a release
+        # without it. That one isn't doing anything: this install wouldn't be running then.
+        system.run(["systemctl", "stop", UPDATE_UNIT], check=False)
+        if not system.run(["systemctl", "start", UPDATE_SOCKET_UNIT], check=False).ok:
+            say(f"Updating from the web interface doesn't work: {UPDATE_SOCKET_UNIT} didn't start")
     unserved = None
     if settings.web_nginx_site:
         try:

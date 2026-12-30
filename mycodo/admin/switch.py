@@ -5,7 +5,8 @@ starts it. Until the new release answers, the one before can be put back as it w
 the middle. For that there's a note on the disk of what's under way, written before the first change and removed
 after the last. While it's there, ``mycodo-recover.service`` undoes the switch at the next start of the system,
 before Mycodo starts, and the next install does it where the system went on running. So that service is there before
-the note is, and until after it, also when one of the two releases doesn't have it.
+the note is, and until after it, also when one of the two releases doesn't have it. The same goes for the one that
+updates Mycodo, which may be what's doing the switch.
 
 What can be put back:
 
@@ -70,6 +71,9 @@ AT_BOOT = (*ALL_UNITS, RECOVER_UNIT, UPDATE_SOCKET_UNIT)
 UNIT_FILES = (*AT_BOOT, MODULES_UNIT, UPDATE_UNIT)
 _ALL_BUT_RECOVER = tuple(name for name in UNIT_FILES if name != RECOVER_UNIT)
 _AFTER_RECOVER = tuple(name for name in AT_BOOT if name != RECOVER_UNIT)
+# What a release may not have, and is only taken away for it once the switch is over. A socket that's listening loses
+# that for good when its unit file goes, also if it comes back; and it can't be started while its service runs.
+_LEFT_FOR_LAST = (RECOVER_UNIT, UPDATE_SOCKET_UNIT, UPDATE_UNIT)
 # How many copies of the settings database are kept
 COPIES = 3
 # The copies made here, by the name of the release each was made for. Any other file is somebody's own.
@@ -225,7 +229,7 @@ def switch(
             )
             write_whole(system.path(BEFORE), json.dumps(asdict(left)), 0o644)
         _done(system)
-        _drop_recover(system, units)
+        _drop_the_last(system, units)
 
 
 def _absolute(system: System, path: Path) -> str:
@@ -253,15 +257,21 @@ def _done(system: System) -> None:
     system.path(UNDOER).unlink(missing_ok=True)
 
 
-def _drop_recover(system: System, units: Mapping[str, str]) -> None:
-    """Take away the service that undoes a switch, once there's nothing to undo, where the release that runs now
-    doesn't have it. It does nothing without a note, so it may as well stay when that fails."""
-    unit = system.path(UNITS) / RECOVER_UNIT
-    if RECOVER_UNIT not in units and unit.exists():
-        system.run(["systemctl", "disable", "--quiet", RECOVER_UNIT], check=False)
+def _drop_the_last(system: System, units: Mapping[str, str], at_boot: bool = False) -> None:
+    """Take away the units that look after the installation, once there's nothing to undo, where the release that runs
+    now doesn't have them. They do no harm, so they may as well stay when that fails."""
+    gone = [name for name in _LEFT_FOR_LAST if name not in units and (system.path(UNITS) / name).exists()]
+    if not gone:
+        return
+    if UPDATE_SOCKET_UNIT in gone:
+        # Not its service: that may be what's doing this. It ends by itself. When the system starts, it's only about
+        # to listen, once this has ended.
+        system.run(["systemctl", "stop", *(["--no-block"] if at_boot else []), UPDATE_SOCKET_UNIT], check=False)
+    system.run(["systemctl", "disable", "--quiet", *gone], check=False)
+    for name in gone:
         with contextlib.suppress(OSError):
-            unit.unlink()
-        system.run(["systemctl", "daemon-reload"], check=False)
+            (system.path(UNITS) / name).unlink()
+    system.run(["systemctl", "daemon-reload"], check=False)
 
 
 def recover(system: System, say: Say, at_boot: bool = False) -> bool:
@@ -307,7 +317,7 @@ def undo(system: System, note: UnderWay, say: Say, at_boot: bool = False) -> Non
             say(f"Its unit files couldn't all be put back: {error}")
         _point_to(system, previous)
         _done(system)
-        _drop_recover(system, units)
+        _drop_the_last(system, units, at_boot)
         if note.built and release != previous:
             shutil.rmtree(release, ignore_errors=True)
         if at_boot:
@@ -349,7 +359,7 @@ def kept_units(release: Path) -> dict[str, str]:
 
 
 def _write_units(system: System, texts: Mapping[str, str], say: Say, only: Sequence[str]) -> None:
-    """Have the unit files as a release has them, and take away the ones it doesn't have.
+    """Have the unit files as a release has them, and take away the ones it doesn't have (but see _LEFT_FOR_LAST).
 
     :param only: the ones that are looked at
     """
@@ -358,7 +368,7 @@ def _write_units(system: System, texts: Mapping[str, str], say: Say, only: Seque
         unit = system.path(UNITS) / name
         unfinished(unit).unlink(missing_ok=True)
         if name not in texts:
-            if unit.exists():
+            if unit.exists() and name not in _LEFT_FOR_LAST:
                 # Its link too, while systemctl still knows from the file where that is
                 system.run(["systemctl", "disable", "--quiet", name], check=False)
                 unit.unlink()
