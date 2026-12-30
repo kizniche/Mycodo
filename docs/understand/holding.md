@@ -34,7 +34,7 @@ At every period, the controller calculates the *error*, which is the difference 
 
 - The __proportional__ part, **Kp**, responds to the present error. With a Kp of 10, a temperature that's 3 °C too low yields 30 %.
 - The __integral__ part, **Ki**, responds to errors of the past by accumulating them. With a Ki of 0.5, a temperature that stays 1 °C too low adds another 5 % over 10 minutes. This is the part that compensates for the heat a system constantly loses. With the proportional part alone, the temperature would settle somewhat below the setpoint and stay there.
-- The __derivative__ part, **Kd**, responds to how fast the error is changing. If the temperature is already rising quickly, it reduces the output, which dampens overshoot. It also amplifies any noise from the sensor, and most systems regulate well without it.
+- The __derivative__ part, **Kd**, responds to how fast the measurement is changing. If the temperature is already rising quickly, it reduces the output, which dampens overshoot. It also amplifies any noise from the sensor, and most systems regulate well without it.
 
 What the percentage does depends on the output. A relay is on for that portion of each period, so 30 % of a 30-second period is 9 seconds. A dimmer is set to a duty cycle of 30 %. A pump dispenses 30 % of the largest amount you allow in one run.
 

@@ -21,7 +21,7 @@ sudo mycodo-admin service restart
 
 The module is now in the list, labeled **added by you**. If a file contains an error, it's shown under **Module files that couldn't be loaded** instead, along with what needs to be corrected.
 
-Files with a name that begins with `_` are ignored, so this is how to name one that contains tests, or code that's shared by several modules.
+Files with a name that begins with `_` are ignored, which is how to name one that contains the tests of a module. A module can't import another file from this directory, so everything it needs has to be in its own file or in a library.
 
 !!! warning "A module is a program"
     The code of a module runs on your computer. Mycodo isolates it as far as it can, but you should still only add modules that you've read, or that come from someone you trust.

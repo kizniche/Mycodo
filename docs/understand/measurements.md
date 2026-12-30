@@ -38,13 +38,13 @@ A **JMESPATH Expression** specifies which of them to record. For most messages t
 | `sensors[?id=='cellar'].t | [0]` | 14.9, from the entry with this name, regardless of its position |
 | `max(sensors[].t)` | 21.4, the highest value in the list |
 
-If a name after a point contains characters other than letters, digits, and underscores, enclose it in double quotes: `air."pm2.5"`. The JMESPath website has a tutorial, and lets you try an expression on a message of your own.
+If a name in a longer expression contains characters other than letters, digits, and underscores, enclose it in double quotes: `air."pm2.5"`, or `"soil-temp".value`. A name that stands alone doesn't need them. The JMESPath website has a tutorial, and lets you try an expression on a message of your own.
 
 ## Preparing a measurement
 
 Some sensors need something to happen before they can measure: a pump has to bring fresh water to the probe, or a fan has to draw air past it. Select that output under **Pre Output** on the page of the Input, and it's turned on before every measurement for as long as you set under **Pre Out Duration**. **Pre During Measure** determines whether it stays on until the measurement has been taken, as a fan should, or is turned off first, which gives the water a moment to become still. It isn't meant for the power of the sensor itself: most sensors are configured once, when the Input starts, and lose that configuration with their power.
 
-Inputs that share the same pump take turns using it. If the output can't be turned on, because it's on hold for example, the Input doesn't measure and gives the reason, since the pH of water that's been sitting in a pipe since yesterday says nothing about your reservoir. If something else had already turned the output on, it remains on afterwards.
+Inputs that share the same pump take turns using it. If the output can't be turned on, because it's held off for example, the Input doesn't measure and gives the reason, since the pH of water that's been sitting in a pipe since yesterday says nothing about your reservoir. If something else had already turned the output on, it remains on afterwards.
 
 ## The age of a measurement
 
@@ -67,7 +67,7 @@ Keep this in mind before you use such a sensor for control. A node that reports 
 
 ## What isn't recorded
 
-- __Values that are physically impossible.__ If a sensor with a range of -40 to 125 °C reports 4095, it has failed to measure, and Mycodo treats this as an error rather than a value.
+- __Values outside of the sensor's range.__ If a sensor with a range of -40 to 125 °C reports 4095, it has failed to measure, and Mycodo treats this as an error rather than a value.
 - __Values without a known time__, such as an old message that was retained by an MQTT broker.
 - __Measurements you've turned off__ under **Recorded**. No other device can use them then, so check **Used by** first.
 

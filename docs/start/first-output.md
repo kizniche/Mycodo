@@ -32,7 +32,7 @@ Every channel has a set of settings below its buttons. The first two are about t
 
 **Limits** protect the device that's connected, and apply no matter who or what switches it:
 
-- **Shortest time on** and **Shortest time off** are for devices that are damaged by rapid cycling. The compressor of a fridge, for instance, needs a few minutes for the pressure to equalize before it starts again, so 300 seconds off is a common choice.
+- **Shortest time on** and **Shortest time off** are for devices that are damaged by rapid cycling. The compressor of a fridge, for instance, needs a few minutes for the pressure to equalize before it starts again, so 300 seconds off is a common choice. The shortest time on isn't waited for when you press **Hold off** or stop Mycodo.
 - **Longest time on** is for anything that causes harm if it's left on, such as a pump that would empty a reservoir onto the floor.
 - **Never on together with** prevents two outputs from being on at the same time, such as a heater and an air conditioner.
 

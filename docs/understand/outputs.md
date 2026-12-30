@@ -25,7 +25,7 @@ The **Default state** can also be **Left as it is**, in which case nothing is sw
 From then on it remains the way you or an Action switched it. The exception is anything that was meant to be temporary, after which the output turns *off*:
 
 - when a duration it was turned on for has passed, or a manual override has ended
-- when a Function that was in control of it is deactivated or fails, or still has no measurement to work with one minute after Mycodo started
+- when a Function that was in control of it is deactivated or fails, or still has nothing to go by one minute after Mycodo started, such as a measurement or the correct time
 
 Without this exception, a heater would remain on because the thermostat that turned it on no longer exists. A GPIO pin only offers this choice if its state can be read back, since pins are reset when the computer starts.
 
@@ -60,11 +60,11 @@ If four lights always turn on and off together, they don't need four Actions. Th
 - An output whose device is activated later, such as a plug you only activate in the evening, is set to whatever a Function or an override still requests. If you switched the linked output by hand, it starts in its own default state.
 - **On for that long**, a timer, and a longest time on turn all of them off when the time is up, including any that were turned on individually in the meantime.
 
-A hold and the limits of a linked output only apply to what goes through it. If "All pumps" is on hold, a schedule that uses one of those pumps directly will still turn it on, so if you're working on a pump, put that pump on hold and not the group. While "All pumps" is held off, or overridden to off, its pumps do remain off when Mycodo starts, whatever their **Default state** is. The exception is a pump with **Invert**: with a hold it starts in its own default state, and with an override it's turned on.
+A hold and the limits of a linked output only apply to what goes through it. If "All pumps" is held off, a schedule that uses one of those pumps directly will still turn it on, so if you're working on a pump, hold off that pump and not the group. While "All pumps" is held off, or overridden to off, its pumps do remain off when Mycodo starts, whatever their **Default state** is. The exception is a pump with **Invert**: with a hold it starts in its own default state, and with an override it's turned on.
 
 If a Function controls the linked output and you switch its lights individually, until the group as a whole counts as the opposite of what the Function requests, all of them are switched back after 30 seconds. To keep them your way for longer, override the linked output, or hold the individual light.
 
-Removing an output from the list leaves it as it is, even if it was turned on for a limited time. Neither activating a linked output nor starting Mycodo switches anything, because each output has its own **Default state**. When you deactivate a linked output, its outputs go to the state selected under **When it's deactivated**. A linked output can contain other linked outputs, as long as they don't form a circle.
+Removing an output from the list leaves it as it is, even if it was turned on for a limited time. Activating a linked output doesn't switch anything, and neither does the linked output when Mycodo starts, because each output in it has a **Default state** of its own. When you deactivate a linked output, its outputs go to the state selected under **When it's deactivated**. A linked output can contain other linked outputs, as long as they don't form a circle.
 
 To toggle a light with a single button, use the Action **Output** with **Toggle: on if it's off, off if it's on**.
 
@@ -79,6 +79,8 @@ These settings of a channel apply to everything that switches it, including you:
 | **Never on together with** | It isn't turned on until the other output is off, plus a wait if you've set one. | heating and cooling, the two directions of a motor |
 
 A request that's delayed by a limit isn't lost. It's carried out as soon as the limit allows it, and the page of the output shows what it's waiting for. Switching by hand is a little different: if you turn an output *on* that no Function controls, and a limit prevents it, the page tells you why, and you'll have to press again later. Turning it *off* is carried out automatically once the shortest time on has passed.
+
+The shortest time on isn't waited for when you press **Hold off**, deactivate the Output, or stop Mycodo. In these cases it's turned off immediately, which is worth keeping in mind for a compressor.
 
 ## Outputs that don't respond
 
