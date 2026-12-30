@@ -337,8 +337,9 @@ async def _averaged(
     """A value that holds until the next, one point per window for each function that's wanted.
 
     What it was on average goes by how long each value held, which InfluxDB doesn't work out. So the changes are read,
-    up to a most: beyond it, what the value was at so many moments, from which the average is off by a few percent.
-    The lowest and the highest are of all values also then.
+    up to a most: beyond it, what the value was at so many moments. That's a few percent off for something that switches
+    in a steady rhythm. For one that switches at random every minute, most averages are within 0.06 of the exact one,
+    and a few are 0.2 to 0.3 off. The lowest and the highest are of all values also then.
     """
     before = await store.before(measurement_id, start)
     counted = await store.aggregate(measurement_id, start, end, timedelta(days=7), Function.COUNT)

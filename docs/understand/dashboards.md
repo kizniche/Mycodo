@@ -51,7 +51,7 @@ Under **Marked values** you can add a line at a value, such as the setpoint of a
 
 A sensor that's read every 15 seconds stores over 40,000 values in a week, and a screen is only a few thousand pixels wide. When there are more values than there's room for, each point of the line is the average of a short period.
 
-A value that's stored when it changes, such as that of a relay, is averaged by how long it lasted: a relay that was on for 6 minutes of an hour is shown as on for 10 % of it.
+A value that's stored when it changes, such as that of a relay, is averaged by how long it lasted: a relay that was on for 6 minutes of an hour is shown as on for 10 % of it. With more than 30,000 changes in the time shown, Mycodo looks at 30,000 moments instead of every change, so these averages are estimates.
 
 An average hides peaks. If a freezer was open for two minutes, that barely moves the average of half an hour. For this reason the line has a band around it, which reaches from the lowest to the highest value in each period. When you see a spike in the band, zoom in, and you'll get the individual values. You can turn it off with **Show the lowest and highest values**, or have a measurement drawn without averages with **Every value**, up to 20,000 of them.
 
