@@ -193,14 +193,14 @@ async def values_of(
     width: int,
 ) -> dict[str, Any]:
     """A graph's values: from ``start`` to ``end`` (seconds since 1970), or up to now for as long as it's set to, or
-    for ``span`` seconds. Raises ValueError for a time that can't be shown, and StoreError."""
+    for ``span`` seconds. Raises NotATime and StoreError."""
     now = datetime.now(UTC)
     try:
         until = now if end is None else datetime.fromtimestamp(end, UTC)
         length = min(span or span_of(info.options), SPAN_MOST)
         since = datetime.fromtimestamp(until.timestamp() - length if start is None else start, UTC)
     except (OverflowError, OSError, ValueError):
-        raise ValueError("That isn't a time a graph can show") from None
+        raise graphs.NotATime from None
     width = min(WIDTH_MOST, max(WIDTH_LEAST, width))
     found = await graphs.graph(store, units, known, info.options, since, until, width, now)
     return found
@@ -262,8 +262,9 @@ def add_pages(
         listed = await run_in_threadpool(dashboards.all)
         ids = [one.id for one in listed]
         for wanted in (to, login.user.landing_page):
-            if wanted in ids:
-                return RedirectResponse(f"{PATH}/{wanted}", 303)
+            for one in ids:
+                if one == wanted:
+                    return RedirectResponse(f"{PATH}/{one}", 303)
         if ids:
             return RedirectResponse(f"{PATH}/{ids[0]}", 303)
         return site.page(request, "dashboards.html", login, **context(login, dashboards=[], ways={}))
@@ -458,7 +459,7 @@ def add_pages(
         except (InvalidOptions, ServiceError) as error:
             raise site.refused(f"It can't be put back: {error}", 400) from None
         removed.pop(token, None)
-        return RedirectResponse(f"{PATH}/{dashboard_id}?edit=1#w-{made.id}", 303)
+        return RedirectResponse(f"{PATH}/{made.dashboard_id}?edit=1#w-{made.id}", 303)
 
     @app.get(PATH + "/widgets/{widget_id}/part", response_class=HTMLResponse)
     async def widget_part(request: Request, widget_id: str) -> Response:
@@ -486,8 +487,8 @@ def add_pages(
         measured = await run_in_threadpool(known)
         try:
             found = await values_of(store, units, measured, info, start, end, span, width)
-        except ValueError as error:
-            return JSONResponse({"problem": str(error), "look": look(info)}, 400)
+        except graphs.NotATime:
+            return JSONResponse({"problem": graphs.NOT_A_TIME, "look": look(info)}, 400)
         except StoreError as error:
             logger.warning("A graph has no values: %s", error)
             return JSONResponse({"problem": "InfluxDB didn't give the values.", "look": look(info)}, 503)
@@ -519,17 +520,17 @@ def add_pages(
     @app.post(PATH + "/{dashboard_id}/rows", response_class=HTMLResponse)
     async def set_rows(request: Request, dashboard_id: str) -> Response:
         _, form = await sent(request)
-        await run_in_threadpool(find, dashboard_id)
+        info = await run_in_threadpool(find, dashboard_id)
         typed = _text(form, "row_height")
         try:
             height = int(typed)
         except ValueError:
             raise site.refused("The height of a row is a whole number of pixels", 400) from None
         try:
-            await run_in_threadpool(lambda: dashboards.update(dashboard_id, row_height=height))
+            await run_in_threadpool(lambda: dashboards.update(info.id, row_height=height))
         except ServiceError as error:
             raise site.refused(f"Not saved. {error}", 400) from None
-        return RedirectResponse(f"{PATH}/{dashboard_id}?edit=1", 303)
+        return RedirectResponse(f"{PATH}/{info.id}?edit=1", 303)
 
     @app.post(PATH + "/{dashboard_id}/places")
     async def set_places(request: Request, dashboard_id: str) -> Response:
@@ -545,7 +546,7 @@ def add_pages(
         try:
             await run_in_threadpool(dashboards.arrange, dashboard_id, wanted)
         except ServiceError as error:
-            return JSONResponse({"problem": str(error)}, 400)
+            raise site.refused(f"Not saved. {error}", 400) from None
         return Response(status_code=204)
 
     @app.get(PATH + "/{dashboard_id}/add", response_class=HTMLResponse)

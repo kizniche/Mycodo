@@ -42,6 +42,13 @@ AROUND = 5
 Pair = list[Any]
 
 
+class NotATime(Exception):
+    """A graph was asked for a time it can't show."""
+
+
+NOT_A_TIME = "A graph can't show that time: it needs a beginning and an end, ten years apart at most"
+
+
 @dataclass(frozen=True)
 class Measured:
     """A measurement and the device it's of."""
@@ -122,12 +129,13 @@ async def graph(
     width: int,
     now: datetime | None = None,
 ) -> dict[str, Any]:
-    """The lines, axes and marked values of a graph from ``start`` up to ``end``. Raises StoreError.
+    """The lines, axes and marked values of a graph from ``start`` up to ``end``. Raises NotATime
+    and StoreError.
 
     Times are in milliseconds since 1970, as a browser counts them.
     """
     if not 0 < (end - start).total_seconds() <= SPAN_MOST * 1.01:
-        raise ValueError("A graph shows a stretch of time that has a beginning and an end, of ten years at most")
+        raise NotATime
     now = now or datetime.now(UTC)
     every = window((end - start).total_seconds(), width)
     turn = asyncio.Semaphore(AT_ONCE)

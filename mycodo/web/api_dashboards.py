@@ -285,8 +285,8 @@ def add_dashboards(
         known = graphs.measured_by_id(await run_in_threadpool(devices.all))
         try:
             found = await values_of(read, registry.units, known, info, start, end, span, width)
-        except ValueError as error:
-            raise refuse(400, str(error)) from None
+        except graphs.NotATime:
+            raise refuse(400, graphs.NOT_A_TIME) from None
         except StoreError as error:
             raise refuse(503, f"InfluxDB didn't give the values: {error}") from None
         return ValuesOut.model_validate(found)

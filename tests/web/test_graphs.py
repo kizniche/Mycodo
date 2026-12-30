@@ -265,7 +265,7 @@ def test_a_measurement_that_is_gone_is_counted(draw, sensor):
 
 @pytest.mark.parametrize("seconds", [0, -5, 11 * 366 * 86400])
 def test_a_time_that_cant_be_drawn_is_refused(draw, sensor, seconds):
-    with pytest.raises(ValueError, match="stretch of time"):
+    with pytest.raises(graphs.NotATime):
         draw({"lines": [line(sensor.measurements[0])]}, seconds=seconds)
 
 
