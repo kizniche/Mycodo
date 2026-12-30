@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from mycodo.config import Config
+from mycodo.db import Role, RolePermission
 from mycodo.measurements import MemoryStore, Point, StoreError
 from mycodo.registry import Registry
 from mycodo.services import DashboardService, DeviceService, UserService
@@ -359,3 +360,33 @@ def test_no_form_of_another_site_changes_a_dashboard(client, board):
     for path in ("/new", f"/{board.id}/delete", f"/{board.id}/copy", f"/{board.id}/add"):
         assert client.post("/dashboards" + path, data={"name": "x", "kind": "text"}).status_code == 403
     assert client.boards.all() == [client.boards.get(board.id)]
+
+
+def test_a_role_that_may_change_settings_but_not_look(client, board, tank, database):
+    """No built-in role is like that. Its graphs would be refused, on a page that opens."""
+    client.boards.add_widget(board.id, "graph", "", {"lines": [chosen(tank.measurements[0])]})
+    with database.write() as session:
+        role = Role(name="Odd", permissions=[RolePermission(permission="edit_settings")])
+        session.add(role)
+        session.flush()
+        role_id = role.id
+    client.users.add("odd", "another password", role_id)
+    log_in(client, "odd", "another password")
+    for path in ("", "/manage", f"/{board.id}", f"/{board.id}?edit=1"):
+        assert client.get("/dashboards" + path).status_code == 403, path
+    assert send(client, "/new", name="More").status_code == 403
+
+
+def test_a_guest_isnt_told_which_dashboards_there_are(client, board):
+    as_role(client, "guest")
+    page = client.get("/account").text
+    assert "Your account" in page and "Cellar" not in page and "After login" not in page
+
+
+def test_the_page_of_a_rescaled_measurement_says_what_is_emptied(client, board, tank):
+    one = tank.measurements[0]
+    path = f"/inputs/{tank.id}/measurements/{one.id}/rescale"
+    assert "these are emptied" not in client.get(path).text
+    client.boards.add_widget(board.id, "graph", "Level", {"lines": [chosen(one, axis_min=1)]})
+    page = text(client.get(path))
+    assert "these are emptied" in page and "Level (dashboard Cellar &amp; co)" in page

@@ -42,7 +42,7 @@
       fetch(places, {
         method: "POST", credentials: "same-origin", keepalive: true, body: JSON.stringify(sent),
         headers: { "Content-Type": "application/json", "X-CSRF-Token": box.getAttribute("data-csrf") }
-      }).then(function (answer) { return answer.ok; }, function () { return false; }).then(function (saved) {
+      }).then(function (answer) { return answer.ok && !answer.redirected; }, function () { return false; }).then(function (saved) {
         document.querySelector("[data-dash-problem]").hidden = saved;
       });
     };
@@ -98,7 +98,10 @@
     this.hidden = {};
     this.got = null;
     this.finer = null;
-    this.asked = 0;
+    // When it last had an answer, whether one is on its way, and whether there was news meanwhile
+    this.answered = 0;
+    this.asking = false;
+    this.again = false;
     this.due = 0;
     this.turn = 0;
     this.pressed = false;
@@ -152,7 +155,7 @@
       query.set("start", String(range[0] / 1000));
       query.set("end", String(range[1] / 1000));
     } else if (this.span) { query.set("span", this.span); }
-    this.asked = Date.now();
+    this.asking = true;
     fetch(this.address + "?" + query, { credentials: "same-origin", cache: "no-store" }).then(function (answer) {
       // The login ran out, or the widget was taken off: the page says so
       if (answer.redirected || answer.status === 404 || answer.status === 403) { window.location.reload(); return null; }
@@ -160,20 +163,29 @@
     }).then(function (got) {
       // Another time was chosen since
       if (!got || turn !== self.turn) { return; }
+      self.failed = !!got.problem;
       if (got.problem) { self.say(got.problem); return; }
       if (zoomed) { self.finer = got; } else { self.got = got; self.finer = null; }
       if (then) { then(); } else if (self.got) { self.draw(); }
     }).catch(function () {
-      if (turn === self.turn) { self.say("Mycodo doesn't answer."); }
+      if (turn === self.turn) { self.failed = true; self.say("Mycodo doesn't answer."); }
+    }).then(function () {
+      if (turn !== self.turn) { return; }
+      self.asking = false;
+      self.answered = Date.now();
+      if (self.again) { self.again = false; self.news(); }
     });
   };
 
-  // What a device has measured is drawn when it would be seen: a pixel of a graph of a week stands for minutes
+  // What a device has measured is drawn when it would be seen: a pixel of a graph of a week stands for minutes. The
+  // time counts from the last answer, and nothing is asked while one is on its way: a busy Raspberry Pi may take
+  // longer to answer than the next measurement takes to come.
   Graph.prototype.news = function () {
     if (this.base || this.window || this.due || document.hidden) { return; }
+    if (this.asking) { this.again = true; return; }
     var self = this;
     var pixel = this.got ? (this.got.to - this.got.from) / Math.max(100, this.width) : 0;
-    var wait = this.asked + Math.min(300000, Math.max(2000, pixel)) - Date.now();
+    var wait = this.answered + Math.min(300000, Math.max(this.failed ? 15000 : 2000, pixel)) - Date.now();
     this.due = window.setTimeout(function () {
       self.due = 0;
       if (!self.base && !self.window && !document.hidden) { self.load(); }
@@ -327,8 +339,10 @@
       now.hidden = !this.base && !this.window;
       this.widget.querySelector("[data-graph-go=\"1\"]").disabled = !this.base && !this.window;
     }
+    var pointed = this.pointed;
     this.names();
-    this.tell(null);
+    // What's under the pointer stays there when new values come
+    if (pointed) { this.point(pointed); } else { this.tell(null); }
     var some = got.lines.some(function (line) { return line.points.length; });
     this.say(some || !got.lines.length ? "" : "No values in this time.");
   };
@@ -344,7 +358,9 @@
     var height = this.plot.clientHeight;
     var below = size + 14 + (look.slider ? SLIDER : 0);
     var stripsHigh = !strips.length ? 0 : axes.length ? strips.length * STRIP + 6 : Math.max(20, height - below - 8);
-    var wide = Math.round(size * 4.8);
+    var title = look.axis_titles ? Math.round(11 * (look.title_font || 1)) : 0;
+    var values = Math.round(size * (title ? 3.8 : 4.8));
+    var wide = values + (title ? title + 8 : 0);
     var left = axes.length ? wide * Math.ceil(axes.length / 2) : 10;
     var right = Math.max(14, wide * Math.floor(axes.length / 2));
     var range = [got.from, got.to];
@@ -372,10 +388,13 @@
           max: axis.max !== null ? axis.max : onOff ? 1 : undefined, interval: onOff ? 1 : undefined,
           axisLine: { show: place > 1, lineStyle: { color: rule } }, axisPointer: { show: false },
           splitLine: { show: place === 0, lineStyle: { color: rule } },
+          name: title ? axis.of.join(", ") + (axis.symbol ? " (" + axis.symbol + ")" : "") : undefined,
+          nameLocation: "middle", nameRotate: place % 2 ? -90 : 90, nameGap: values,
+          nameTextStyle: { color: muted, fontSize: title, overflow: "truncate", width: height - below - stripsHigh - 8 },
           axisLabel: {
             color: muted, fontSize: size, hideOverlap: true,
             formatter: function (value) {
-              return onOff ? (value ? "On" : "Off") : Number(value.toPrecision(6)) + (axis.symbol ? " " + axis.symbol : "");
+              return onOff ? (value ? "On" : "Off") : Number(value.toPrecision(6)) + (axis.symbol && !title ? " " + axis.symbol : "");
             }
           }
         });
@@ -482,7 +501,7 @@
     if (this.legend.hidden) { return; }
     this.legend.style.fontSize = 0.82 * (this.got.look.legend_size || 1) + "rem";
     this.values = {};
-    var focused = this.legend.contains(document.activeElement) && document.activeElement.getAttribute("data-line");
+    var focused = this.legend.contains(document.activeElement) ? document.activeElement.getAttribute("data-line") : null;
     this.at = make("span", { "class": "at" });
     var buttons = this.got.lines.map(function (line) {
       var button = make("button", { type: "button", "data-line": line.id, "aria-pressed": String(!self.hidden[line.id]) });
@@ -503,8 +522,18 @@
       });
       return button;
     });
+    if (buttons.length > 2) {
+      // To pick a few of many lines
+      var some = this.got.lines.some(function (line) { return !self.hidden[line.id]; });
+      var all = make("button", { type: "button", "data-line": "", "class": "all" }, self.legend.getAttribute(some ? "data-hide-all" : "data-show-all"));
+      all.addEventListener("click", function () {
+        self.got.lines.forEach(function (line) { self.hidden[line.id] = some; });
+        self.draw();
+      });
+      buttons.push(all);
+    }
     this.legend.replaceChildren.apply(this.legend, buttons.concat(this.at));
-    if (focused) {
+    if (focused !== null) {
       buttons.forEach(function (button) { if (button.getAttribute("data-line") === focused) { button.focus(); } });
     }
   };
@@ -520,6 +549,7 @@
   // The values at a moment, or without one the newest
   Graph.prototype.tell = function (time) {
     var self = this;
+    this.pointed = time;
     if (!this.got || !this.values || this.legend.hidden) { return; }
     this.got.lines.forEach(function (line) {
       var points = self.valuesOf(line, "points");

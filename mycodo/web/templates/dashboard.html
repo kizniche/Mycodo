@@ -91,7 +91,7 @@
         <div class="w-graph" data-graph="{{ path }}/widgets/{{ info.id }}/values" data-graph-devices="{{ one.devices|join(' ') }}" data-name="{{ one.called }}">
           <div class="w-plot" role="img" aria-label="{{ _('Graph: %(name)s', name=one.called) }}"></div>
           <p class="w-said muted" role="status" hidden></p>
-          <div class="w-legend" hidden></div>
+          <div class="w-legend" data-hide-all="{{ _("Hide all") }}" data-show-all="{{ _("Show all") }}" hidden></div>
         </div>
         {% endif %}
         {% include "partials/widget_values.html" %}

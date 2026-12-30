@@ -10,6 +10,7 @@ import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from functools import lru_cache
 from typing import Any
 
 from mycodo.measurements import Function, MeasurementStore, Point
@@ -20,6 +21,11 @@ from mycodo.widgets import COLORS, SPAN_MOST
 
 # The most values of a line that's asked for value by value
 EVERY_VALUE_MOST = 20_000
+# The most changes of a value that holds until the next that are read one by one. With more, what it was at this many
+# moments stands for them.
+CHANGES_MOST = 30_000
+# Seconds in which something is often switched on and off again
+CYCLES = (60, 120, 300, 600, 900, 1200, 1800, 3600)
 # How many windows a line is cut into: for a small graph, and at most
 WINDOWS = (100, 1500)
 # How long a window is: something a clock shows, so that the windows stay what they are as time goes on
@@ -140,6 +146,7 @@ async def graph(
         if drawn == "auto":
             drawn = "strip" if is_on_off(one.measurement) else "steps" if one.measurement.on_change else "line"
         color, dashed = colors[len(lines)]
+        kind = kind_name(units, one.measurement.kind)
         line: dict[str, Any] = {
             "id": str(item.get("id") or one.measurement.id),
             "name": item.get("name") or named(units, one),
@@ -148,12 +155,12 @@ async def graph(
             "drawn": drawn,
             "color": color,
             "dashed": dashed,
-            "axis": None if drawn == "strip" else _axis(axes, item, unit, symbol, convert),
+            "axis": None if drawn == "strip" else _axis(axes, item, kind, unit, symbol, convert),
             "device": one.device.id,
             "measurement": one.measurement.id,
         }
         lines.append(line)
-        asked.append(_line(turn, store, one, item, options, convert, start, end, every, width, now))
+        asked.append(_line(turn, store, one, item | {"drawn": drawn}, options, convert, start, end, every, width, now))
     for line, values in zip(lines, await asyncio.gather(*asked), strict=True):
         line |= values
         if line["drawn"] == "strip":
@@ -194,16 +201,22 @@ def _colors(items: Sequence[Mapping[str, Any]]) -> list[tuple[str, bool]]:
 def _axis(
     axes: list[dict[str, Any]],
     item: Mapping[str, Any],
+    kind: str,
     unit: str,
     symbol: str,
     convert: Callable[[float], float | None],
 ) -> int:
-    """The number of the axis a line goes by: the one of its unit, or its own."""
+    """The number of the axis a line goes by: the one of its unit, or its own.
+
+    :param kind: the name of what's measured, for the axis' title
+    """
     own = bool(item.get("own_axis"))
     at = next((place for place, axis in enumerate(axes) if axis["unit"] == unit and not axis["own"] and not own), None)
     if at is None:
-        axes.append({"unit": unit, "symbol": symbol, "own": own, "min": None, "max": None})
+        axes.append({"unit": unit, "symbol": symbol, "own": own, "min": None, "max": None, "of": []})
         at = len(axes) - 1
+    if kind not in axes[at]["of"]:
+        axes[at]["of"].append(kind)
     ends = [convert(float(item[end])) if item.get(end) is not None else None for end in ("axis_min", "axis_max")]
     if None not in ends:
         # In a unit that counts the other way round the two change places
@@ -264,7 +277,10 @@ async def _line(
     width: int,
     now: datetime,
 ) -> dict[str, Any]:
-    """The points of one line, and its band where a point of it stands for several values."""
+    """The points of one line, and its band where a point of it stands for several values.
+
+    :param item: what's set for the line, with how it's drawn in place of "auto"
+    """
     measurement, period = one.measurement, one.device.period
     seconds = (end - start).total_seconds()
     most = EVERY_VALUE_MOST if item.get("every_value") else 3 * min(WINDOWS[1], max(WINDOWS[0], width // 2))
@@ -277,23 +293,23 @@ async def _line(
             )
         if points is not None and len(points) <= most:
             if measurement.on_change:
+                if item["drawn"] in ("columns", "points"):
+                    return {"points": _changes(points, convert, start), "band": None}
                 return {"points": _held(points, convert, start, min(end, max(now, start))), "band": None}
             pairs = [[_ms(point.time), convert(point.value)] for point in points]
             return {"points": _broken(pairs, period, 0) if options.get("gaps", True) else pairs, "band": None}
         span = timedelta(seconds=every)
         wanted = [Function.MEAN, *((Function.MIN, Function.MAX) if options.get("band", True) else ())]
         if measurement.on_change:
-            before = await store.before(measurement.id, start)
-            stored = await store.range(measurement.id, start, end)
             until = min(end, max(now, start + timedelta(seconds=1)))
-            found = [held(measurement.id, before, stored, start, until, span, function) for function in wanted]
+            found = await _averaged(store, measurement.id, start, end, until, span, wanted)
         else:
             found = [await store.aggregate(measurement.id, start, end, span, function) for function in wanted]
     # An average of values in a unit that isn't a straight line from the stored one is a little off from the average
     # of the converted ones. The lowest and highest aren't.
     pairs = [[_middle(point, start, every), convert(point.value)] for point in found[0]]
     gaps = options.get("gaps", True) and not measurement.on_change
-    band = None
+    band: list[Pair] | None = None
     if len(found) == 3:
         highest = {point.time: point.value for point in found[2]}
         band = []
@@ -303,7 +319,73 @@ async def _line(
                 low, high = high, low
             band.append([_middle(point, start, every), low, high])
         band = _broken(band, period, every) if gaps else band
+    if measurement.on_change:
+        # Not a missed measurement, which can be left out: a time in which nobody knows what it was
+        return {"points": _unknown(pairs, every), "band": _unknown(band, every) if band is not None else None}
     return {"points": _broken(pairs, period, every) if gaps else pairs, "band": band}
+
+
+async def _averaged(
+    store: MeasurementStore,
+    measurement_id: str,
+    start: datetime,
+    end: datetime,
+    until: datetime,
+    span: timedelta,
+    wanted: Sequence[Function],
+) -> list[list[Point]]:
+    """A value that holds until the next, one point per window for each function that's wanted.
+
+    What it was on average goes by how long each value held, which InfluxDB doesn't work out. So the changes are read,
+    up to a most: beyond it, what the value was at so many moments, from which the average is off by a few percent.
+    The lowest and the highest are of all values also then.
+    """
+    before = await store.before(measurement_id, start)
+    counted = await store.aggregate(measurement_id, start, end, timedelta(days=7), Function.COUNT)
+    many = sum(point.value for point in counted) > CHANGES_MOST
+    if many:
+        moments = timedelta(seconds=moments_apart(math.ceil((end - start).total_seconds() / CHANGES_MOST)))
+        stored = await store.aggregate(measurement_id, start, end, moments, Function.LAST)
+    else:
+        stored = await store.range(measurement_id, start, end)
+
+    def work_out() -> list[list[Point]]:
+        return [held(measurement_id, before, stored, start, until, span, function) for function in wanted]
+
+    found = await asyncio.to_thread(work_out)
+    if many:
+        for place, function in enumerate(wanted):
+            if function not in (Function.MIN, Function.MAX):
+                continue
+            chosen = min if function == Function.MIN else max
+            of_all = {
+                point.time: point.value
+                for point in await store.aggregate(measurement_id, start, end, span, function)
+                # A negative one says that it isn't known
+                if point.value >= 0
+            }
+            found[place] = [
+                Point(measurement_id, point.time, chosen(point.value, of_all.get(point.time, point.value)))
+                for point in found[place]
+            ]
+    return found
+
+
+@lru_cache(maxsize=64)
+def moments_apart(least: int) -> int:
+    """How many seconds to leave between the moments at which a value is looked at, at least so many.
+
+    A relay that switches every ten minutes and is looked at every ten minutes is always on, or always off. Looked at
+    every 607 seconds, it slowly turns from one to the other. So this is a length of which no few make up whole cycles
+    of a length that's usual.
+    """
+
+    def apart(length: int) -> float:
+        turns = ((few, few * length / cycle) for cycle in CYCLES for few in range(1, 13))
+        return min(few * math.fabs(turn - round(turn)) for few, turn in turns)
+
+    room = max(60, least // 3)
+    return max(range(least + 1, least + room, room // 60), key=apart)
 
 
 def _ms(time: datetime) -> int:
@@ -333,6 +415,22 @@ def _held(
         found.append([at, value])
     if found and found[-1][1] is not None and found[-1][0] < _ms(until):
         found.append([_ms(until), found[-1][1]])
+    return found
+
+
+def _changes(points: Sequence[Point], convert: Callable[[float], float | None], start: datetime) -> list[Pair]:
+    """Only the changes themselves, for a drawing that has something for each: none for the value it began with, and
+    none for the one it has now."""
+    return [[_ms(point.time), convert(point.value)] for point in points if point.time >= start and point.value >= 0]
+
+
+def _unknown(points: list[Pair], every: int) -> list[Pair]:
+    """Averages with nothing where windows are missing between two of them."""
+    found = points[:1]
+    for earlier, later in zip(points, points[1:], strict=False):
+        if later[0] - earlier[0] > 1500 * every:
+            found.append([(earlier[0] + later[0]) // 2, *[None] * (len(later) - 1)])
+        found.append(later)
     return found
 
 

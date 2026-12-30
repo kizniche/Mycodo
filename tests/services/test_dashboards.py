@@ -197,3 +197,47 @@ def test_a_widget_can_be_added_when_one_is_at_the_very_bottom(service):
     lowest = service.add_widget(board.id, "text", place=(0, limits.ROWS_MOST, 4, 3))
     assert service.add_widget(board.id, "text").y == limits.ROWS_MOST
     assert service.copy_widget(lowest.id).y == limits.ROWS_MOST
+
+
+def test_a_widget_is_put_back_without_what_was_deleted_since(service, devices, sensor):
+    board = service.add("Tent")
+    other = devices.add("input", "test_sensor", name="Other")
+    lines = [chosen(sensor.measurements[0], color="pink"), chosen(other.measurements[0])]
+    marks = [chosen(sensor.measurements[0], from_value=20, to_value=23)]
+    graph = service.add_widget(board.id, "graph", "Both", {"lines": lines, "marks": marks}, (2, 3, 8, 6))
+    values = service.add_widget(board.id, "measurement", "", {"values": [chosen(sensor.measurements[1])]})
+    was, others = service.delete_widget(graph.id), service.delete_widget(values.id)
+    devices.delete(sensor.id)
+    assert service.put_back(others).options["values"][0]["measurement"] is None
+    back = service.put_back(was)
+    assert (back.name, back.x, back.y, back.width, back.height) == ("Both", 2, 3, 8, 6)
+    assert [one["measurement"] for one in back.options["lines"]] == [None, {"measurement": other.measurements[0].id}]
+    assert back.options["lines"][0]["color"] == "pink"
+
+
+def test_values_set_in_a_unit_are_emptied_when_the_measurement_gets_another(service, devices, sensor):
+    """1.65 °C on the axis of a temperature isn't a pH of 1.65."""
+    first, second = sensor.measurements[:2]
+    board = service.add("Tent")
+    lines = [chosen(first, axis_min=1, axis_max=3, name="Probe"), chosen(second, axis_min=10)]
+    marks = [chosen(first, from_value=1.65, name="Middle"), chosen(second, from_value=50, to_value=60)]
+    graph = service.add_widget(board.id, "graph", "", {"lines": lines, "marks": marks})
+    plain = service.add_widget(board.id, "measurement", "", {"values": [chosen(first)]})
+    assert devices.dashboards_with_its_values(first.id) == ["Graph (dashboard Tent)"]
+
+    linear = {"method": "linear", "kind": "ion_concentration", "unit": "ph"}
+    linear |= {"from_min": 0, "from_max": 3.3, "to_min": 0, "to_max": 14, "invert": False}
+    devices.update_measurements(sensor.id, {first.id: {"rescale": linear}})
+    options = service.widget(graph.id).options
+    assert (options["lines"][0]["axis_min"], options["lines"][0]["axis_max"]) == (None, None)
+    assert options["lines"][0]["name"] == "Probe" and options["lines"][0]["measurement"] == {"measurement": first.id}
+    assert options["marks"][0]["from_value"] is None and options["marks"][0]["name"] == "Middle"
+    # Those of another measurement stay
+    assert options["lines"][1]["axis_min"] == 10
+    assert (options["marks"][1]["from_value"], options["marks"][1]["to_value"]) == (50, 60)
+    assert service.widget(plain.id).options == plain.options
+    assert devices.dashboards_with_its_values(first.id) == []
+    # In the unit it has now, other factors change nothing of what's set
+    service.update_widget(graph.id, options=options | {"marks": [chosen(first, from_value=7)]})
+    devices.update_measurements(sensor.id, {first.id: {"rescale": linear | {"to_max": 13}}})
+    assert service.widget(graph.id).options["marks"][0]["from_value"] == 7

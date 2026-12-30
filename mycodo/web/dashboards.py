@@ -176,7 +176,7 @@ def _value(
 
 def look(info: WidgetInfo) -> dict[str, Any]:
     """What a graph's script needs of its settings, beside the values."""
-    names = ("legend", "buttons", "slider", "axis_size", "legend_size")
+    names = ("legend", "buttons", "slider", "axis_size", "axis_titles", "title_font", "legend_size")
     return {"name": info.name, "title": bool(info.options.get("show_title", True)), "span": span_of(info.options)} | {
         name: info.options.get(name) for name in names
     }
@@ -216,6 +216,8 @@ def add_pages(
         return site.logged_in(request, Permission.VIEW_STATS)
 
     def edits(request: Request) -> LoginInfo:
+        # What's on them is shown while they're changed
+        looks(request)
         return site.logged_in(request, Permission.EDIT_SETTINGS)
 
     async def sent(request: Request) -> tuple[LoginInfo, FormData]:
@@ -451,11 +453,8 @@ def add_pages(
         was = removed.get(token)
         if was is None or was.dashboard_id != dashboard_id:
             raise site.refused("It can't be put back any more: Mycodo was restarted since, or it's back already", 410)
-        place = (was.x, was.y, was.width, was.height)
         try:
-            made = await run_in_threadpool(
-                lambda: dashboards.add_widget(dashboard_id, was.kind, was.name, was.options, place)
-            )
+            made = await run_in_threadpool(dashboards.put_back, was)
         except (InvalidOptions, ServiceError) as error:
             raise site.refused(f"It can't be put back: {error}", 400) from None
         removed.pop(token, None)

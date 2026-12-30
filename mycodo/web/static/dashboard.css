@@ -37,6 +37,7 @@ main:has(> .grid-stack) > :not(.grid-stack) { margin-inline: calc(var(--pad) - 4
 .w-legend { display: flex; flex-wrap: wrap; gap: 0 14px; flex: none; max-height: 40%; overflow: auto; font-size: .82rem; }
 .w-legend button { border: 0; background: none; padding: 0; min-height: 22px; display: inline-flex; gap: 6px; align-items: center; font-size: inherit; text-align: left; }
 .w-legend button[aria-pressed="false"] { opacity: .45; text-decoration: line-through; }
+.w-legend .all { color: var(--muted); text-decoration: underline; }
 .w-legend svg { width: 16px; height: 8px; flex: none; }
 .w-legend b { font-family: var(--mono); font-weight: 600; }
 .w-legend .at { color: var(--muted); font-family: var(--mono); align-self: center; }

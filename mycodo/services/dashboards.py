@@ -211,6 +211,20 @@ class DashboardService:
             session.delete(row)
             return was
 
+    def put_back(self, was: WidgetInfo) -> WidgetInfo:
+        """Add a deleted widget again, as ``delete_widget`` gave it. A measurement that was deleted since is empty in
+        it, as it would be had the widget been there. Raises InvalidOptions."""
+        place = (was.x, was.y, was.width, was.height)
+        try:
+            return self.add_widget(was.dashboard_id, was.kind, was.name, was.options, place)
+        except InvalidOptions as error:
+            declared, options = _declared(was.kind).options, copy.deepcopy(was.options)
+            for path in error.errors:
+                option = option_tools.option_at(declared, path)
+                if option is not None and option["type"] == "measurement":
+                    option_tools.set_path(options, path, None)
+            return self.add_widget(was.dashboard_id, was.kind, was.name, options, place)
+
     def arrange(self, dashboard_id: str, places: Mapping[str, Sequence[int]]) -> DashboardInfo:
         """Give widgets their places and sizes: x, y, width and height, by the widget's ID. One that isn't on the
         dashboard any more is passed over: someone else took it off meanwhile."""

@@ -13,6 +13,7 @@
   </dl>
 </section>
 
+{% if dashboards is not none %}
 <form class="card form" method="post" action="/preferences" id="after-login">
   <h2>{{ _("After login") }}</h2>
   <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -30,6 +31,7 @@
   <div class="bar"><button type="submit" class="primary">{{ _("Save") }}</button></div>
 </form>
 
+{% endif %}
 <form class="card form" method="post" action="/account/password" id="password">
   <h2>{{ _("Password") }}</h2>
   <input type="hidden" name="csrf" value="{{ csrf }}">

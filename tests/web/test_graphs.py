@@ -71,7 +71,9 @@ def test_few_values_are_drawn_as_they_were_stored(draw, store, sensor):
     assert (one["name"], one["drawn"], one["axis"], one["band"]) == ("Climate: Temperature", "line", 0, None)
     assert one["points"] == [[ms(NOON - timedelta(seconds=15 * n)), 23.0 - n] for n in (3, 2, 1)]
     assert (found["from"], found["to"]) == (ms(NOON - timedelta(hours=1)), ms(NOON))
-    assert found["axes"] == [{"unit": "celsius", "symbol": "°C", "own": False, "min": None, "max": None}]
+    assert found["axes"] == [
+        {"unit": "celsius", "symbol": "°C", "own": False, "min": None, "max": None, "of": ["Temperature"]}
+    ]
 
 
 def test_many_values_become_averages_with_the_lowest_and_highest(draw, store, sensor):
@@ -191,6 +193,70 @@ def test_where_a_state_isnt_known_nothing_is_drawn(draw, store, relays):
     ]
 
 
+def test_an_unknown_time_stays_open_among_averages(draw, store, relays):
+    """A relay that switches every five minutes, and of which nothing is known for ten days."""
+    state = state_of(relays)
+    start = NOON - timedelta(days=30)
+    known = [n for n in range(30 * 288) if not 10 * 288 < n < 20 * 288]
+    points = [Point(state.id, start + timedelta(minutes=5 * n), float(n % 2)) for n in known]
+    points.append(Point(state.id, start + timedelta(days=10, minutes=1), -1.0))
+    asyncio.run(store.write(points))
+    # Also with "Leave gaps" off, which is about measurements that were missed
+    for options in ({}, {"gaps": False}):
+        (one,) = draw({"lines": [line(state)]} | options, seconds=30 * 86400)["lines"]
+        nothing = [time for time, value in one["points"] if value is None]
+        assert len(nothing) == 1 and ms(start + timedelta(days=10)) < nothing[0] < ms(start + timedelta(days=20))
+        assert [time for time, low, _ in one["band"] if low is None] == nothing
+
+
+def test_very_many_changes_are_not_read_one_by_one(draw, store, relays, monkeypatch):
+    """What it was at moments stands for them, with the lowest and highest of all."""
+    state = state_of(relays)
+    start = NOON - timedelta(days=60)
+    # On for two of every ten minutes
+    points = [
+        Point(state.id, start + timedelta(minutes=10 * n + later), value)
+        for n in range(60 * 144)
+        for later, value in ((0, 1.0), (2, 0.0))
+    ]
+    asyncio.run(store.write(points))
+    (exact,) = draw({"lines": [line(state)]}, seconds=60 * 86400)["lines"]
+    asked = []
+    whole = store.aggregate
+
+    async def aggregate(measurement_id, start, end, every, function):
+        asked.append(str(function))
+        return await whole(measurement_id, start, end, every, function)
+
+    monkeypatch.setattr(store, "aggregate", aggregate)
+    monkeypatch.setattr(graphs, "CHANGES_MOST", 8000)
+    (one,) = draw({"lines": [line(state)]}, seconds=60 * 86400)["lines"]
+    assert asked == ["count", "last", "min", "max"]
+    assert [time for time, _ in one["points"]] == [time for time, _ in exact["points"]]
+    assert all(abs(value - 0.2) < 0.001 for _, value in exact["points"])
+    # A window has only 17 moments here
+    assert max(abs(value - 0.2) for _, value in one["points"]) < 0.15
+    assert abs(sum(value for _, value in one["points"]) / len(one["points"]) - 0.2) < 0.005
+    assert one["band"] == exact["band"] and one["band"][5][1:] == [0.0, 1.0]
+
+
+@pytest.mark.parametrize("drawn", ["columns", "points"])
+def test_columns_are_only_of_the_changes(draw, store, relays, drawn):
+    state = state_of(relays)
+    hours = lambda n: NOON - timedelta(hours=n)  # noqa: E731
+    values = ((30, 1.0), (6, 0.0), (4, -1.0), (2, 1.0))
+    asyncio.run(store.write([Point(state.id, hours(at), value) for at, value in values]))
+    (one,) = draw({"lines": [line(state, drawn=drawn)]}, seconds=86400)["lines"]
+    assert one["points"] == [[ms(hours(6)), 0.0], [ms(hours(2)), 1.0]]
+
+
+def test_an_axis_says_what_its_lines_measure(draw, sensor, devices):
+    other = devices.add("input", "test_sensor", name="Other")
+    temperature, humidity = sensor.measurements[:2]
+    lines = [line(temperature), line(other.measurements[0]), line(humidity)]
+    assert [axis["of"] for axis in draw({"lines": lines})["axes"]] == [["Temperature"], ["Humidity"]]
+
+
 def test_a_measurement_that_is_gone_is_counted(draw, sensor):
     gone = {"id": "x", "measurement": {"measurement": "gone"}}
     found = draw({"lines": [gone, line(sensor.measurements[0]), {"id": "y"}], "marks": [gone]})
@@ -220,3 +286,13 @@ def test_measurements_alike_are_told_apart_by_their_channel(registry, relays, se
         "Air humidity",
         "Dew point",
     ]
+
+
+@pytest.mark.parametrize("days", [30, 210, 365, 3650])
+@pytest.mark.parametrize("cycle", [300, 600, 900, 3600])
+def test_moments_dont_go_along_with_what_is_switched(days, cycle):
+    """On for a fifth of each cycle: a few percent off, and no slow wave from always on to always off."""
+    apart = graphs.moments_apart(days * 86400 // graphs.CHANGES_MOST)
+    on = [(n * apart) % cycle < cycle / 5 for n in range(graphs.CHANGES_MOST)]
+    parts = [sum(on[at : at + 50]) / 50 for at in range(0, len(on) - 50, 50)]
+    assert all(abs(part - 0.2) < 0.08 for part in parts)

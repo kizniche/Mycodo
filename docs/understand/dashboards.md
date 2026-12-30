@@ -22,7 +22,7 @@ On a phone the widgets are shown one below the other, in the same order. They ca
 
 A graph shows one or more measurements over time. **X-Axis Duration** sets how much time it covers, from a minute to ten years, and it always ends now. New values appear by themselves.
 
-Measurements with the same unit share an axis, and others get their own. The first is on the left, the second on the right, and further ones next to those. A graph with four different units is possible, but two graphs of two units each are usually easier to read.
+Measurements with the same unit share an axis, and others get their own. The first is on the left, the second on the right, and further ones next to those. A graph with four different units is possible, but two graphs of two units each are usually easier to read. Turn on **Axis Titles** to have what's measured written beside each axis.
 
 How a measurement is drawn depends on what it is, unless you decide otherwise with **Drawn as**:
 
@@ -38,7 +38,7 @@ How a measurement is drawn depends on what it is, unless you decide otherwise wi
 | zoom in | Drag across the part you want to see. You can also hold Ctrl and use the mouse wheel, or use two fingers on a touchscreen. |
 | zoom out | Double-click the graph, or press **Back to now**. |
 | go back in time | Press the arrows at the top of the graph. |
-| hide a line | Press its name under the graph. |
+| hide a line | Press its name under the graph. With three lines or more, **Hide all** hides them together, so you can pick the ones you want. |
 | save a picture | Press the button at the top right of the graph. |
 
 **Slider under the graph** adds a small version of the whole graph below it, with two handles for selecting the part that's shown. If a dashboard has graphs, **Graphs show** at the top sets all of them to the same length of time. That only applies to what you're looking at, and isn't saved.
@@ -50,6 +50,8 @@ Under **Marked values** you can add a line at a value, such as the setpoint of a
 ### Averages, and what they hide
 
 A sensor that's read every 15 seconds stores over 40,000 values in a week, and a screen is only a few thousand pixels wide. When there are more values than there's room for, each point of the line is the average of a short period.
+
+A value that's stored when it changes, such as that of a relay, is averaged by how long it lasted: a relay that was on for 6 minutes of an hour is shown as on for 10 % of it.
 
 An average hides peaks. If a freezer was open for two minutes, that barely moves the average of half an hour. For this reason the line has a band around it, which reaches from the lowest to the highest value in each period. When you see a spike in the band, zoom in, and you'll get the individual values. You can turn it off with **Show the lowest and highest values**, or have a measurement drawn without averages with **Every value**, up to 20,000 of them.
 
@@ -73,6 +75,8 @@ On the page of your account, **Opens after login** determines what you see first
 
 A user with the role Kiosk can look at the dashboards, but can't change them, or anything else. That makes it the right one for a tablet on the wall.
 
-## When a device is deleted
+## When a device is deleted or changed
 
 A dashboard doesn't keep you from deleting a device, though you're told beforehand which dashboards show it. Its widgets stay, along with the rest of their settings, and ask you to choose another measurement. If you replaced a broken sensor by adding a new Input, that's all you have to do.
+
+If you rescale a measurement to another unit, such as from volts to pH, its marked values and the ends of its axis are emptied, since 1.65 V isn't a pH of 1.65. The page on which you rescale it lists the widgets this applies to.

@@ -213,6 +213,21 @@ _GRAPH: list[dict[str, Any]] = [
         "advanced": True,
     },
     _SIZE | {"id": "axis_size", "label": "Graph Axis Value Font Size", "default": 1.0},
+    {
+        "id": "axis_titles",
+        "type": "boolean",
+        "label": "Axis Titles",
+        "help": "What's measured, beside each axis. The unit is there then, and not at each value.",
+        "default": False,
+        "advanced": True,
+    },
+    _SIZE
+    | {
+        "id": "title_font",
+        "label": "Graph Axis Title Font Size",
+        "default": 1.0,
+        "show_if": {"option": "axis_titles", "equals": True},
+    },
     _SIZE
     | {
         "id": "legend_size",

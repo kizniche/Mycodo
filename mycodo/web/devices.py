@@ -1381,6 +1381,7 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
             fields=rescale_fields(one, values, errors),
             form_at=here,
             problem=problem,
+            emptied=await run_in_threadpool(devices.dashboards_with_its_values, one.id),
             may_edit=login.user.may(Permission.EDIT_SETTINGS),
         )
         return site.page(request, "rescale.html", login, status=400 if problem else 200, **more)

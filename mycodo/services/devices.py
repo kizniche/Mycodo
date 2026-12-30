@@ -1186,10 +1186,44 @@ class DeviceService:
                     f"It's used by {names}, and what's set there is for values in {was[1]}. Choose another measurement "
                     "there first, rescale this one, and choose it again"
                 )
+            for row, _ in self._set_in_its_unit(session, measurement):
+                self._empty_its_values(row)
             measurement.display_unit = None
         measurement.kind, measurement.source_unit, measurement.transform = kind, unit, changed
         # The daemon runs the device with it
         device.updated_at = utcnow()
+
+    def dashboards_with_its_values(self, measurement_id: str) -> list[str]:
+        """The widgets in which a value of a measurement is set, such as where its axis begins: these are emptied when
+        it's rescaled to another unit, for 1.65 V isn't pH 1.65."""
+        with self._database.read() as session:
+            measurement = session.get(Measurement, measurement_id)
+            if measurement is None:
+                return []
+            return list(dict.fromkeys(name for _, name in self._set_in_its_unit(session, measurement)))
+
+    def _set_in_its_unit(self, session: Session, measurement: Measurement) -> list[tuple[Reference, str]]:
+        """Where a widget has the measurement chosen with a value of it beside, and the widget's name."""
+        names = {
+            (use.owner_id, use.option): use.owner_name
+            for use in self._uses(session, measurement.device, [measurement.id])
+            if use.owner_kind == "widget"
+        }
+        rows = session.scalars(
+            select(Reference).where(
+                Reference.to_measurement_id == measurement.id, Reference.from_widget_id.is_not(None)
+            )
+        )
+        return [(row, names.get((str(row.from_widget_id), row.option), "")) for row in rows if _values_beside(row)]
+
+    @staticmethod
+    def _empty_its_values(row: Reference) -> None:
+        widget = row.from_widget
+        assert widget is not None
+        options = copy.deepcopy(widget.options)
+        for path in _values_beside(row):
+            option_tools.set_path(options, path, None)
+        widget.options = options
 
     def _can_be_rescaled(self, module: LoadedModule | None, measurement: Measurement) -> bool:
         """What a sensor reports, or a Function works out. Not what a channel is set to, or a setpoint in another
@@ -2488,6 +2522,24 @@ def _before(listed: Sequence[Any], one: Any) -> str | None:
     """What comes before an item of a list: None for the first, and for one that isn't in it."""
     at = next((at for at, item in enumerate(listed) if item.id == one.id), 0)
     return str(listed[at - 1].id) if at else None
+
+
+def _values_beside(row: Reference) -> list[str]:
+    """The options of a widget that hold a value of the measurement this line is for, by their paths: those declared
+    as ``of`` its option, in the same item of a list."""
+    widget = row.from_widget
+    kind = WIDGETS.get(widget.module) if widget is not None else None
+    if widget is None or kind is None:
+        return []
+    within, _, chosen = row.option.rpartition(".")
+    item = option_tools.get_path(widget.options, within) if within else widget.options
+    found = []
+    for name, value in (item or {}).items():
+        path = f"{within}.{name}" if within else name
+        declared = option_tools.option_at(kind.options, path)
+        if value is not None and declared and declared["type"] == "measurement_value" and declared.get("of") == chosen:
+            found.append(path)
+    return found
 
 
 def _owner(row: Reference) -> tuple[str, Device | Widget | Method]:
