@@ -62,6 +62,24 @@ def test_widgets_are_added_changed_and_removed(api):  # noqa: F811
     assert api.get(f"/widgets/{graph['id']}").status_code == 404
 
 
+def test_what_a_phone_shows(api):  # noqa: F811
+    tent = api.post("/dashboards", json={"name": "Tent"}).json()
+    here, widgets = f"/dashboards/{tent['id']}", f"/dashboards/{tent['id']}/widgets"
+    a = api.post(widgets, json={"kind": "text"}).json()
+    b = api.post(widgets, json={"kind": "text", "phone": {"height": 200, "hidden": True}}).json()
+    assert a["phone"] == {"height": None, "hidden": False} and b["phone"] == {"height": 200, "hidden": True}
+    assert api.get(here).json()["phone_order"] == [a["id"], b["id"]]
+    # What's given changes, the rest stays
+    assert api.patch(f"/widgets/{b['id']}", json={"phone": {"hidden": False}}).json()["phone"]["height"] == 200
+    assert api.patch(f"/widgets/{b['id']}", json={"phone": {"height": None}}).json()["phone"] == a["phone"]
+    assert api.patch(here, json={"phone_order": [b["id"], a["id"]]}).json()["phone_order"] == [b["id"], a["id"]]
+    assert api.patch(here, json={"name": "Tent 2"}).json()["phone_order"] == [b["id"], a["id"]]
+    assert api.patch(here, json={"phone_order": None}).json()["phone_order"] == [a["id"], b["id"]]
+    for refused in ({"height": 49}, {"height": "90"}, {"position": 3}):
+        assert api.patch(f"/widgets/{a['id']}", json={"phone": refused}).status_code == 400, refused
+        assert api.post(widgets, json={"kind": "text", "phone": refused}).status_code == 400, refused
+
+
 def test_a_graphs_values(api, store):  # noqa: F811
     tank, tent = gauge(api), api.post("/dashboards", json={"name": "Tent"}).json()
     measurement, now = tank["measurements"][0]["id"], datetime.now(UTC)

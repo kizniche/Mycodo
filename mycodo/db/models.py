@@ -335,6 +335,8 @@ class Widget(Base):
     width: Mapped[int]
     height: Mapped[int]
     options: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    # What's its own on a phone: see mycodo.services.dashboards. NULL: all of it is automatic
+    phone: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))
 
     dashboard: Mapped[Dashboard] = relationship(back_populates="widgets")
     references: Mapped[list["Reference"]] = relationship(

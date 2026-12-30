@@ -26,7 +26,7 @@ from mycodo.db import Permission
 from mycodo.measurements import MeasurementStore, StoreError
 from mycodo.registry import InvalidOptions
 from mycodo.services import DashboardInfo, DashboardService, LoginInfo, NotFound, ServiceError, WidgetInfo
-from mycodo.services.dashboards import ROW_HEIGHTS
+from mycodo.services.dashboards import PHONE_HEIGHTS, ROW_HEIGHTS
 from mycodo.units import Units
 from mycodo.web import forms, graphs
 from mycodo.web.ages import age_of, is_old
@@ -48,7 +48,7 @@ SPANS = [
     (365 * 86400, "The last year"),
 ]
 # Widgets that were removed can be put back while the web server runs: the newest this many
-REMOVED_KEPT = 50
+UNDONE_KEPT = 50
 # How wide a graph is taken to be: what a browser says, within reason
 WIDTH_LEAST, WIDTH_MOST, WIDTH = 50, 8000, 1000
 # The lists of a widget's settings that have an empty box to fill in from the start
@@ -212,7 +212,20 @@ def add_pages(
     app: FastAPI, site: Site, dashboards: DashboardService, past_values: Callable[[], MeasurementStore | None]
 ) -> None:
     units = site.registry.units
-    removed: OrderedDict[str, WidgetInfo] = OrderedDict()
+    # What can be undone: a widget that was removed, and what a phone showed of a dashboard before it was automatic
+    undone: OrderedDict[str, WidgetInfo | DashboardInfo] = OrderedDict()
+
+    def undoable(was: WidgetInfo | DashboardInfo) -> str:
+        token = secrets.token_urlsafe(12)
+        undone[token] = was
+        while len(undone) > UNDONE_KEPT:
+            undone.popitem(last=False)
+        return token
+
+    def editing(dashboard_id: str, form: Mapping[str, Any], more: str = "") -> Response:
+        """Back to a dashboard that's being edited, in the view the form came from."""
+        view = "phone" if form.get("edit") == "phone" else "1"
+        return RedirectResponse(f"{PATH}/{dashboard_id}?edit={view}{more}", 303)
 
     def looks(request: Request) -> LoginInfo:
         return site.logged_in(request, Permission.VIEW_STATS)
@@ -339,6 +352,7 @@ def add_pages(
         status: int = 200,
         typed: Mapping[str, Any] | None = None,
         errors: Mapping[str, str] | None = None,
+        view: str = "1",
         **more: Any,
     ) -> Response:
         kind, typed, errors = WIDGETS.get(info.kind), typed or {}, errors or {}
@@ -358,6 +372,9 @@ def add_pages(
             "errors": errors,
             "typed": typed,
             "place": typed.get("place") or [info.x + 1, info.y + 1, info.width, info.height],
+            "phone": typed.get("phone") or {"height": info.phone_height or "", "hidden": info.phone_hidden},
+            "phone_heights": PHONE_HEIGHTS,
+            "view": view,
             "columns": COLUMNS,
             "form_at": f"{PATH}/widgets/{info.id}",
             "note": "",
@@ -369,10 +386,11 @@ def add_pages(
         return measurement_picks(units, site.devices.all())
 
     @app.get(PATH + "/widgets/{widget_id}", response_class=HTMLResponse)
-    async def widget_settings(request: Request, widget_id: str, added: str = "") -> Response:
+    async def widget_settings(request: Request, widget_id: str, added: str = "", edit: str = "") -> Response:
         login = await run_in_threadpool(edits, request)
         info = await run_in_threadpool(find_widget, widget_id)
-        return await widget_page(request, login, info, note="Added. Set it up here and save it." if added else "")
+        note = "Added. Set it up here and save it." if added else ""
+        return await widget_page(request, login, info, view="phone" if edit == "phone" else "1", note=note)
 
     @app.post(PATH + "/widgets/{widget_id}", response_class=HTMLResponse)
     async def save_widget(request: Request, widget_id: str) -> Response:
@@ -390,6 +408,9 @@ def add_pages(
         place = [_text(form, name) for name in ("x", "y", "width", "height")]
         if any(place):
             typed["place"] = place
+        # Not on a form that was made without it: nothing says that it's shown then
+        if _text(form, "phone"):
+            typed["phone"] = {"height": _text(form, "phone_height"), "hidden": bool(_text(form, "phone_hidden"))}
         problem = ""
         if not errors:
 
@@ -400,6 +421,11 @@ def add_pages(
                         raise ServiceError("Its place and size are whole numbers, 1 or more")
                     x, y, width, height = (int(one) for one in place)
                     given["place"] = (x - 1, y - 1, width, height)
+                if "phone" in typed:
+                    high = typed["phone"]["height"]
+                    if high and not (high.isascii() and high.isdigit() and len(high) < 6):
+                        raise ServiceError("Its height on a phone is a whole number of pixels")
+                    given |= {"phone_height": int(high) if high else None, "phone_hidden": typed["phone"]["hidden"]}
                 if "options" in typed:
                     given["options"] = typed["options"]
                 dashboards.update_widget(info.id, **given)
@@ -412,8 +438,9 @@ def add_pages(
                 problem = f"Not saved. {error}"
         if errors or problem:
             problem = problem or "Not saved: see what's marked below."
-            return await widget_page(request, login, info, 400, typed, errors, problem=problem)
-        return RedirectResponse(f"{PATH}/{info.dashboard_id}?edit=1#w-{info.id}", 303)
+            view = "phone" if form.get("edit") == "phone" else "1"
+            return await widget_page(request, login, info, 400, typed, errors, view, problem=problem)
+        return editing(info.dashboard_id, form, f"#w-{info.id}")
 
     @app.post(PATH + "/widgets/{widget_id}/form", response_class=HTMLResponse)
     async def redraw(request: Request, widget_id: str) -> Response:
@@ -432,39 +459,40 @@ def add_pages(
 
     @app.post(PATH + "/widgets/{widget_id}/copy", response_class=HTMLResponse)
     async def copy_widget(request: Request, widget_id: str) -> Response:
-        await sent(request)
+        _, form = await sent(request)
         info = await run_in_threadpool(find_widget, widget_id)
         try:
             made = await run_in_threadpool(dashboards.copy_widget, info.id)
         except ServiceError as error:
             raise site.refused(f"Not copied. {error}", 400) from None
-        return RedirectResponse(f"{PATH}/{info.dashboard_id}?edit=1#w-{made.id}", 303)
+        return editing(info.dashboard_id, form, f"#w-{made.id}")
 
     @app.post(PATH + "/widgets/{widget_id}/remove", response_class=HTMLResponse)
     async def remove_widget(request: Request, widget_id: str) -> Response:
-        await sent(request)
+        _, form = await sent(request)
         await run_in_threadpool(find_widget, widget_id)
         was = await run_in_threadpool(dashboards.delete_widget, widget_id)
-        token = secrets.token_urlsafe(12)
-        removed[token] = was
-        while len(removed) > REMOVED_KEPT:
-            removed.popitem(last=False)
-        return RedirectResponse(f"{PATH}/{was.dashboard_id}?edit=1&removed={token}", 303)
+        return editing(was.dashboard_id, form, f"&undo={undoable(was)}")
 
     @app.post(PATH + "/{dashboard_id}/restore", response_class=HTMLResponse)
-    async def restore_widget(request: Request, dashboard_id: str) -> Response:
+    async def restore(request: Request, dashboard_id: str) -> Response:
+        """A removed widget back in its place, or the order a phone had."""
         _, form = await sent(request)
-        await run_in_threadpool(find, dashboard_id)
-        token = _text(form, "removed")
-        was = removed.get(token)
-        if was is None or was.dashboard_id != dashboard_id:
+        info = await run_in_threadpool(find, dashboard_id)
+        token = _text(form, "undo")
+        was = undone.get(token)
+        if isinstance(was, DashboardInfo) and was.id == info.id:
+            await run_in_threadpool(dashboards.put_back_phone, was)
+            undone.pop(token, None)
+            return editing(info.id, form)
+        if not isinstance(was, WidgetInfo) or was.dashboard_id != info.id:
             raise site.refused("It can't be put back any more: Mycodo was restarted since, or it's back already", 410)
         try:
             made = await run_in_threadpool(dashboards.put_back, was)
         except (InvalidOptions, ServiceError) as error:
             raise site.refused(f"It can't be put back: {error}", 400) from None
-        removed.pop(token, None)
-        return RedirectResponse(f"{PATH}/{made.dashboard_id}?edit=1#w-{made.id}", 303)
+        undone.pop(token, None)
+        return editing(info.id, form, f"#w-{made.id}")
 
     @app.get(PATH + "/widgets/{widget_id}/part", response_class=HTMLResponse)
     async def widget_part(request: Request, widget_id: str) -> Response:
@@ -506,8 +534,12 @@ def add_pages(
         login = await run_in_threadpool(edits if edit else looks, request)
         info = await run_in_threadpool(find, dashboard_id)
         widgets = await shown(info.widgets)
-        token = request.query_params.get("removed", "") if edit else ""
-        gone = removed.get(token)
+        token = request.query_params.get("undo", "") if edit else ""
+        was = undone.get(token)
+        removed = ""
+        if isinstance(was, WidgetInfo) and was.dashboard_id == info.id:
+            removed = was.name or (WIDGETS[was.kind].name if was.kind in WIDGETS else was.kind)
+        may_undo = bool(removed) or (isinstance(was, DashboardInfo) and was.id == info.id)
         details = {
             "dashboard": info,
             "dashboards": await run_in_threadpool(dashboards.all),
@@ -517,8 +549,11 @@ def add_pages(
             "spans": SPANS,
             "columns": COLUMNS,
             "row_heights": ROW_HEIGHTS,
-            "removed": token if gone is not None and gone.dashboard_id == info.id else "",
-            "removed_name": gone.name or WIDGETS[gone.kind].name if gone and gone.kind in WIDGETS else "",
+            "phone_view": edit == "phone",
+            "phone_at": {one: place for place, one in enumerate(info.phone_order)},
+            "phone_heights": PHONE_HEIGHTS,
+            "undo": token if may_undo else "",
+            "removed": removed,
         }
         return site.page(request, "dashboard.html", login, **context(login, **details))
 
@@ -537,9 +572,13 @@ def add_pages(
             raise site.refused(f"Not saved. {error}", 400) from None
         return RedirectResponse(f"{PATH}/{info.id}?edit=1", 303)
 
+    def on_phone(info: DashboardInfo) -> Response:
+        """The order a phone has now, which follows the grid as long as it has none of its own."""
+        return JSONResponse({"order": info.phone_order, "own": info.phone_own})
+
     @app.post(PATH + "/{dashboard_id}/places")
     async def set_places(request: Request, dashboard_id: str) -> Response:
-        """Where the widgets are, as they were just dragged: sent by the page's script."""
+        """Where the widgets are, as they were just dragged: sent by the page's script. Answers with a phone's order."""
         login = await run_in_threadpool(edits, request)
         site.checked(request, login, "")
         try:
@@ -549,17 +588,53 @@ def add_pages(
             return JSONResponse({"problem": "That isn't a place for each widget"}, 400)
         await run_in_threadpool(find, dashboard_id)
         try:
-            await run_in_threadpool(dashboards.arrange, dashboard_id, wanted)
+            info = await run_in_threadpool(dashboards.arrange, dashboard_id, wanted)
         except ServiceError as error:
             raise site.refused(f"Not saved. {error}", 400) from None
-        return Response(status_code=204)
+        return on_phone(info)
+
+    @app.post(PATH + "/{dashboard_id}/phone")
+    async def set_phone(request: Request, dashboard_id: str) -> Response:
+        """What a phone shows, as it was just changed: sent by the page's script. Answers with the order there."""
+        login = await run_in_threadpool(edits, request)
+        site.checked(request, login, "")
+        try:
+            given: dict[str, Any] = {}
+            changes = json.loads(await request.body())
+            if not isinstance(changes, dict):
+                raise TypeError
+            if "order" in changes:
+                given["order"] = [str(one) for one in changes["order"]]
+            if "hidden" in changes:
+                given["hidden"] = {str(one): bool(hidden) for one, hidden in changes["hidden"].items()}
+            if "heights" in changes:
+                heights = changes["heights"].items()
+                given["heights"] = {str(one): None if high is None else int(high) for one, high in heights}
+        except (ValueError, TypeError, AttributeError, OverflowError):
+            return JSONResponse({"problem": "That isn't an order, or a height for each widget"}, 400)
+        await run_in_threadpool(find, dashboard_id)
+        try:
+            info = await run_in_threadpool(lambda: dashboards.arrange_phone(dashboard_id, **given))
+        except ServiceError as error:
+            raise site.refused(f"Not saved. {error}", 400) from None
+        return on_phone(info)
+
+    @app.post(PATH + "/{dashboard_id}/phone/automatic", response_class=HTMLResponse)
+    async def phone_automatic(request: Request, dashboard_id: str) -> Response:
+        _, form = await sent(request)
+        info = await run_in_threadpool(find, dashboard_id)
+        was = await run_in_threadpool(dashboards.phone_automatic, info.id)
+        return editing(info.id, form, f"&undo={undoable(was)}")
 
     @app.get(PATH + "/{dashboard_id}/add", response_class=HTMLResponse)
-    async def add_widget_page(request: Request, dashboard_id: str) -> Response:
+    async def add_widget_page(request: Request, dashboard_id: str, edit: str = "") -> Response:
         login = await run_in_threadpool(edits, request)
         info = await run_in_threadpool(find, dashboard_id)
         return site.page(
-            request, "widget_add.html", login, **context(login, dashboard=info, kinds=list(WIDGETS.values()))
+            request,
+            "widget_add.html",
+            login,
+            **context(login, dashboard=info, kinds=list(WIDGETS.values()), view="phone" if edit == "phone" else "1"),
         )
 
     @app.post(PATH + "/{dashboard_id}/add", response_class=HTMLResponse)
@@ -570,4 +645,5 @@ def add_pages(
             made = await run_in_threadpool(dashboards.add_widget, dashboard_id, _text(form, "kind"))
         except ServiceError as error:
             raise site.refused(f"Not added. {error}", 400) from None
-        return RedirectResponse(f"{PATH}/widgets/{made.id}?added=1", 303)
+        view = "&edit=phone" if form.get("edit") == "phone" else ""
+        return RedirectResponse(f"{PATH}/widgets/{made.id}?added=1{view}", 303)

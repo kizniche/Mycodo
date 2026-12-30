@@ -9,7 +9,7 @@ main:has(> .grid-stack) { padding-inline: 4px; }
 main:has(> .grid-stack) > :not(.grid-stack) { margin-inline: calc(var(--pad) - 4px); }
 .dash-tools .grow { flex: 1; }
 .inline-label { display: inline-flex; align-items: center; gap: 6px; }
-.dash-narrow { display: none; }
+:root:not(.dash-phone) .dash-narrow, :root:not(.dash-phone) .phone-out { display: none; }
 
 .w { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); display: flex; flex-direction: column; overflow: hidden !important; }
 .w.bare-w { background: none; border-color: transparent; }
@@ -71,9 +71,7 @@ main:has(> .grid-stack) > :not(.grid-stack) { margin-inline: calc(var(--pad) - 4
 
 /* What a widget shows follows from the room it has, whatever the height of a row is. The heights here are those of
    the place on the grid, 8 pixels more than the widget's own: 28, 56, 84 and 112 with 1 to 4 rows as they come. */
-@media (min-width: 701px) {
-  .grid-stack[data-ready] > .grid-stack-item { container-type: size; }
-}
+:root:not(.dash-phone) .grid-stack[data-ready] > .grid-stack-item { container-type: size; }
 @container (height < 150px) {
   /* The names and values under a graph would leave no room for the graph */
   .w-legend { display: none; }
@@ -172,20 +170,53 @@ main:has(> .grid-stack) > :not(.grid-stack) { margin-inline: calc(var(--pad) - 4
 .grid-stack:not([data-ready]) > .grid-stack-item { position: static; width: auto; height: auto; }
 .grid-stack:not([data-ready]) > .grid-stack-item > .w { position: static; }
 
-/* On a phone: one column in the order of the wide grid, each widget as high as what's in it */
-@media (max-width: 700px) {
-  .dash-wide, .dash-tools .dash-wide { display: none; }
-  .dash-narrow { display: inline; }
-  .grid-stack, .grid-stack:not([data-ready]) { display: flex; flex-direction: column; gap: 8px; height: auto !important; }
-  .grid-stack > .grid-stack-item { position: static !important; width: 100% !important; height: auto !important; padding: 0; }
-  .grid-stack > .grid-stack-item > .w { position: relative !important; inset: auto !important; height: auto !important; }
-  .w-plot { flex: none; height: 240px; }
-  .w-values { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
-  .grid-stack .ui-resizable-handle { display: none !important; }
-  .editing .w { cursor: default; touch-action: auto; }
-  .w-tools { position: static; justify-content: flex-end; background: none; }
-  .w-tools button, .w-tools a.button { width: 44px; height: 36px; }
-  .w-tools .icon { width: 18px; height: 18px; }
-  .w-head button { min-height: 32px; }
-  .w-legend button { min-height: 32px; }
+/* On a phone, or while it's arranged for one: one column, each widget as high as what's in it or as was chosen. The
+   script says so with dash-phone. */
+.dash-phone .dash-wide { display: none; }
+.dash-phone .dash-narrow { display: inline; }
+.dash-phone .grid-stack { display: flex; flex-direction: column; gap: 8px; height: auto !important; }
+.dash-phone .grid-stack > .grid-stack-item { position: static !important; width: 100% !important; height: auto !important; padding: 0; }
+.dash-phone .grid-stack > .grid-stack-item > .w { position: relative !important; inset: auto !important; height: auto !important; }
+.dash-phone .w-plot { flex: none; height: 240px; }
+.dash-phone .w-values { grid-template-columns: repeat(auto-fit, minmax(min(105px, 100%), 1fr)); }
+.dash-phone .grid-stack .ui-resizable-handle { display: none !important; }
+.dash-phone .w-head button, .dash-phone .w-legend button { min-height: 32px; }
+.dash-phone .grid-stack > .phone-high > .w { height: var(--phone-height) !important; container-type: size; }
+.dash-phone .phone-high .w-plot { flex: 1; height: auto; min-height: 0; }
+.dash-phone [data-phone-hidden] { display: none; }
+
+/* Arranging it for a phone */
+.either { display: inline-flex; }
+.either .button { border-radius: 0; margin: 0; }
+.either .button:first-child { border-radius: var(--radius) 0 0 var(--radius); }
+.either .button:last-child { border-radius: 0 var(--radius) var(--radius) 0; border-left: 0; }
+.either [aria-current] { background: var(--menu-hover); box-shadow: inset 0 -2px 0 var(--accent); }
+.dash-phone form.dash-narrow[hidden] { display: none; }
+.dash-phone .grid-stack[data-phone-view] { max-width: 400px; margin-inline: auto; }
+.dash-phone .editing .w { cursor: default; touch-action: auto; }
+.dash-phone .editing .w-head { padding-right: 8px; }
+.dash-phone .w-tools { position: static; background: none; align-items: center; }
+.dash-phone .w-tools button, .dash-phone .w-tools a.button { width: 32px; height: 30px; flex: none; }
+.dash-phone .w-tools .w-order { display: inline-flex; }
+.dash-phone .w-tools .w-take { flex: 1; min-width: 0; height: 30px; display: inline-flex; align-items: center; gap: 4px; cursor: grab; touch-action: none; user-select: none; color: var(--muted); font-size: .92rem; }
+.w-take > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.w-tools button[aria-disabled="true"] { opacity: .3; cursor: default; }
+.dash-phone .w-pull { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; min-height: 18px; }
+.w-pull [role="slider"] { grid-column: 2; width: 88px; height: 18px; cursor: ns-resize; touch-action: none; display: grid; place-items: center; }
+.w-pull [role="slider"]::before { content: ""; width: 44px; height: 4px; border-radius: 2px; background: var(--muted); }
+.w-pull button { justify-self: end; border: 0; background: none; min-height: 18px; padding: 0 4px; font-size: .82rem; color: var(--muted); text-decoration: underline; }
+.phone-out { margin: 12px 0 0; font-size: 1rem; }
+.dash-phone .editing > [data-phone-hidden] { display: block; border: 1px dashed var(--line); border-radius: var(--radius); padding: 0 8px !important; }
+.dash-phone .editing > [data-phone-hidden] > .w, .dash-phone .editing > [data-phone-hidden] .w-pull { display: none; }
+.dash-phone .editing > [data-phone-hidden] .w-take { cursor: default; touch-action: auto; }
+.dash-phone .editing > [data-phone-hidden] .w-take .icon, [data-phone-hidden] [data-phone-move], [data-phone-hidden] [data-phone-hide], .editing > :not([data-phone-hidden]) [data-phone-show] { display: none !important; }
+.dash-phone .w-tools [data-phone-show] { width: auto; padding: 0 10px; border: 1px solid var(--line); min-height: 24px; height: 24px; }
+@media (pointer: coarse) {
+  .dash-phone .w-tools button, .dash-phone .w-tools a.button { width: 38px; height: 36px; }
+  .dash-phone .w-tools .icon { width: 18px; height: 18px; }
+  .dash-phone .w-tools .w-take { height: 36px; }
+  .dash-phone .w-pull, .w-pull [role="slider"] { min-height: 28px; }
+  .dash-phone .w-tools [data-phone-show] { height: 32px; }
 }
+/* There it's always for a phone */
+@media (max-width: 700px) { .either { display: none; } .dash-phone .grid-stack[data-phone-view] { max-width: none; } }

@@ -18,25 +18,37 @@
 {%- else %}{{ dashboard.name }}{% endif -%}
 {% endblock %}
 {% block content %}
-{% if removed %}
+{% set view = "phone" if phone_view else "1" %}
+{% if undo %}
 <form class="note bar undo" method="post" action="{{ path }}/{{ dashboard.id }}/restore" role="status">
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  <input type="hidden" name="removed" value="{{ removed }}">
-  <span>{{ _("%(name)s was removed.", name=removed_name) }}</span>
+  <input type="hidden" name="edit" value="{{ view }}">
+  <input type="hidden" name="undo" value="{{ undo }}">
+  <span>{% if removed %}{{ _("%(name)s was removed.", name=removed) }}{% else %}{{ _("A phone shows everything in the order of the wide screen again.") }}{% endif %}</span>
   <button type="submit">{{ _("Undo") }}</button>
 </form>
 {% endif %}
 <div class="bar dash-tools">
   {% if editing %}
-  <a class="button primary" href="{{ path }}/{{ dashboard.id }}/add">{{ _("Add widget") }}</a>
+  <a class="button primary" href="{{ path }}/{{ dashboard.id }}/add{% if phone_view %}?edit=phone{% endif %}">{{ _("Add widget") }}</a>
+  <span class="either" role="group" aria-label="{{ _('Which screen to arrange it for') }}">
+    <a class="button" href="{{ path }}/{{ dashboard.id }}?edit=1"{% if not phone_view %} aria-current="true"{% endif %}>{{ _("Wide screen") }}</a>
+    <a class="button" href="{{ path }}/{{ dashboard.id }}?edit=phone"{% if phone_view %} aria-current="true"{% endif %}>{{ _("Phone") }}</a>
+  </span>
   <form method="post" action="{{ path }}/{{ dashboard.id }}/rows" class="inline-field dash-wide">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <label>{{ _("Height of a row") }} <input name="row_height" type="number" min="{{ row_heights[0] }}" max="{{ row_heights[1] }}" value="{{ dashboard.row_height }}" required> {{ _("pixels") }}</label>
     <button type="submit">{{ _("Set") }}</button>
   </form>
   <span class="muted small dash-wide">{{ _("Drag a widget to move it, and a lower corner to resize it. It's saved as you go.") }}</span>
-  <span class="muted small dash-narrow">{{ _("Widgets are moved and resized on a wide screen.") }}</span>
-  <span class="error" role="alert" data-dash-problem hidden>{{ _("Where the widgets are wasn't saved. Load the page again.") }}</span>
+  <span class="muted small dash-narrow">{{ _("This is what a phone shows. Drag a widget by its name or use its arrows, and pull its lower edge to change its height. It's saved as you go.") }}</span>
+  <form method="post" action="{{ path }}/{{ dashboard.id }}/phone/automatic" class="dash-narrow" data-phone-automatic{% if not dashboard.phone_own %} hidden{% endif %}>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="edit" value="{{ view }}">
+    <button type="submit" title="{{ _('In the order of the wide screen, each as high as what it shows, and none left out') }}">{{ _("Back to automatic") }}</button>
+  </form>
+  <span class="error" role="alert" data-dash-problem hidden>{{ _("Your last change isn't saved. It's sent again with the next one. If that doesn't help, load the page again.") }}</span>
+  <span class="unseen" role="status" data-phone-said data-moved="{{ _("%(what)s: %(at)s of %(of)s", what="{what}", at="{at}", of="{of}") }}" data-left-out="{{ _("%(what)s is left out on a phone", what="{what}") }}"></span>
   <span class="grow"></span>
   <a class="button" href="{{ path }}/manage">{{ _("Manage dashboards") }}</a>
   <a class="button" href="{{ path }}/{{ dashboard.id }}">{{ _("Done") }}</a>
@@ -61,17 +73,25 @@
   {% if editing %}<p class="muted">{{ _("Add a widget first: a graph of a measurement, its newest value, or some text.") }}</p>{% endif %}
 </section>
 {% endif %}
-<div class="grid-stack{% if editing %} editing{% endif %}" id="dash" data-live data-columns="{{ columns }}" data-row-height="{{ dashboard.row_height }}"{% if editing %} data-places="{{ path }}/{{ dashboard.id }}/places" data-csrf="{{ csrf }}"{% endif %}>
+<div class="grid-stack{% if editing %} editing{% endif %}" id="dash" data-live data-columns="{{ columns }}" data-row-height="{{ dashboard.row_height }}"{% if editing %} data-places="{{ path }}/{{ dashboard.id }}/places" data-csrf="{{ csrf }}" data-phone="{{ path }}/{{ dashboard.id }}/phone" data-sort-list="widget" data-sort-own{% if phone_view %} data-phone-view{% endif %}{% endif %}>
+  {% if editing %}<h2 class="phone-out" data-phone-out hidden>{{ _("Not shown on a phone") }}</h2>{% endif %}
   {% for one in widgets %}
   {% set info = one.info %}
   {% set is_graph = info.kind == "graph" %}
-  <section class="grid-stack-item" id="w-{{ info.id }}" gs-id="{{ info.id }}" gs-x="{{ info.x }}" gs-y="{{ info.y }}" gs-w="{{ info.width }}" gs-h="{{ info.height }}" aria-label="{{ one.called }}">
+  <section class="grid-stack-item" id="w-{{ info.id }}" gs-id="{{ info.id }}" gs-x="{{ info.x }}" gs-y="{{ info.y }}" gs-w="{{ info.width }}" gs-h="{{ info.height }}" aria-label="{{ one.called }}" data-id="{{ info.id }}" data-phone-at="{{ phone_at[info.id] }}"{% if info.phone_height %} data-phone-height="{{ info.phone_height }}"{% endif %}{% if info.phone_hidden %} data-phone-hidden{% endif %}>
     {% if editing %}
     <div class="w-tools">
+      <span class="w-take dash-narrow" data-sort-handle title="{{ _('Drag to move it') }}">{{ icon("grip") }}<span>{{ one.called }}</span></span>
+      <span class="w-order dash-narrow">
+        <button type="button" data-phone-move="-1" title="{{ _('Move up') }}" aria-label="{{ _('Move %(what)s up', what=one.called) }}">↑</button>
+        <button type="button" data-phone-move="1" title="{{ _('Move down') }}" aria-label="{{ _('Move %(what)s down', what=one.called) }}">↓</button>
+        <button type="button" data-phone-hide title="{{ _('Leave out on a phone') }}" aria-label="{{ _('Leave out %(what)s on a phone', what=one.called) }}">{{ icon("hide") }}</button>
+        <button type="button" data-phone-show aria-label="{{ _('Show %(what)s on a phone', what=one.called) }}">{{ _("Show") }}</button>
+      </span>
       <span class="w-grip dash-wide" title="{{ _('Drag to move it') }}">{{ icon("grip") }}</span>
-      <a class="button" href="{{ path }}/widgets/{{ info.id }}" title="{{ _('Settings') }}" aria-label="{{ _('Settings of %(name)s', name=one.called) }}">{{ icon("gear") }}</a>
-      <form method="post" action="{{ path }}/widgets/{{ info.id }}/copy"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" title="{{ _('Duplicate') }}" aria-label="{{ _('Duplicate %(name)s', name=one.called) }}">{{ icon("copy") }}</button></form>
-      <form method="post" action="{{ path }}/widgets/{{ info.id }}/remove"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" title="{{ _('Remove') }}" aria-label="{{ _('Remove %(name)s', name=one.called) }}">{{ icon("bin") }}</button></form>
+      <a class="button" href="{{ path }}/widgets/{{ info.id }}{% if phone_view %}?edit=phone{% endif %}" title="{{ _('Settings') }}" aria-label="{{ _('Settings of %(name)s', name=one.called) }}">{{ icon("gear") }}</a>
+      <form method="post" action="{{ path }}/widgets/{{ info.id }}/copy"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="edit" value="{{ view }}"><button type="submit" title="{{ _('Duplicate') }}" aria-label="{{ _('Duplicate %(name)s', name=one.called) }}">{{ icon("copy") }}</button></form>
+      <form method="post" action="{{ path }}/widgets/{{ info.id }}/remove"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="edit" value="{{ view }}"><button type="submit" title="{{ _('Remove') }}" aria-label="{{ _('Remove %(name)s', name=one.called) }}">{{ icon("bin") }}</button></form>
     </div>
     {% endif %}
     <div class="grid-stack-item-content w kind-{{ info.kind }}{% if one.options.get("frame") is sameas false %} bare-w{% endif %}">
@@ -105,6 +125,12 @@
         {% endif %}
       </div>
     </div>
+    {% if editing %}
+    <div class="w-pull dash-narrow">
+      <span role="slider" tabindex="0" data-phone-pull data-automatic="{{ _('Automatic') }}" data-pixels="{{ _('%(height)s pixels', height='{height}') }}" aria-orientation="vertical" aria-valuemin="{{ phone_heights[0] }}" aria-valuemax="{{ phone_heights[1] }}" aria-label="{{ _('Height of %(what)s on a phone', what=one.called) }}" title="{{ _('Pull to change its height') }}"></span>
+      <button type="button" data-phone-fit{% if not info.phone_height %} hidden{% endif %}>{{ _("Automatic height") }}</button>
+    </div>
+    {% endif %}
   </section>
   {% endfor %}
 </div>

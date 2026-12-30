@@ -1,11 +1,12 @@
 {% extends "base.html" %}
 {% block title %}{{ _("Add a widget") }} · {{ dashboard.name }} · Mycodo{% endblock %}
-{% block heading %}<a href="{{ path }}/{{ dashboard.id }}?edit=1">{{ dashboard.name }}</a> › {{ _("Add a widget") }}{% endblock %}
+{% block heading %}<a href="{{ path }}/{{ dashboard.id }}?edit={{ view }}">{{ dashboard.name }}</a> › {{ _("Add a widget") }}{% endblock %}
 {% block content %}
 <div class="grid">
   {% for kind in kinds %}
   <form class="card module" method="post" action="{{ path }}/{{ dashboard.id }}/add">
     <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="edit" value="{{ view }}">
     <input type="hidden" name="kind" value="{{ kind.id }}">
     <h2>{{ kind.name }}</h2>
     <p>{{ kind.description }}</p>

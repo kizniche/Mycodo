@@ -16,7 +16,7 @@ from mycodo.db import Permission
 from mycodo.measurements import MeasurementStore, StoreError
 from mycodo.registry import Registry
 from mycodo.services import DashboardInfo, DashboardService, DeviceService, UserInfo, WidgetInfo
-from mycodo.services.dashboards import ROW_HEIGHTS
+from mycodo.services.dashboards import PHONE_HEIGHTS, ROW_HEIGHTS
 from mycodo.services.devices import UNSET
 from mycodo.web import graphs
 from mycodo.web.dashboards import WIDTH, values_of
@@ -38,12 +38,22 @@ class Place(_Taken):
         return self.x, self.y, self.width, self.height
 
 
+class OnPhone(_Taken):
+    """What a phone does with a widget. Its place there is in the dashboard's `phone_order`."""
+
+    height: StrictInt | None = Field(
+        default=None, description=f"{PHONE_HEIGHTS[0]} to {PHONE_HEIGHTS[1]} pixels. null: as high as what it shows"
+    )
+    hidden: bool = Field(default=False, description="Whether it's left out")
+
+
 class WidgetOut(BaseModel):
     id: str
     dashboard: str
     kind: str = Field(description="An id of /widget_kinds")
     name: str
     place: Place
+    phone: OnPhone
     options: dict[str, Any]
 
 
@@ -55,6 +65,9 @@ class DashboardOut(BaseModel):
 
 class DashboardWithWidgets(DashboardOut):
     widgets: list[WidgetOut] = Field(description="From the top, and from left to right")
+    phone_order: list[str] = Field(
+        description="The ids of the widgets in the order a phone shows them, also of those that are left out there"
+    )
 
 
 class WidgetKindOut(BaseModel):
@@ -76,6 +89,11 @@ class DashboardChange(_Taken):
     after: str | None = Field(
         default=None, description="The dashboard to put it after. null: first. Left out: it stays where it is"
     )
+    phone_order: list[str] | None = Field(
+        default=None,
+        description="The ids of its widgets in the order a phone shows them. Those that aren't in it come last. "
+        "null: the order follows the grid. Left out: it stays as it is",
+    )
 
 
 class DashboardCopy(_Taken):
@@ -87,12 +105,14 @@ class WidgetIn(_Taken):
     name: str = ""
     options: dict[str, Any] = Field(default_factory=dict, description="Left out: each has its default")
     place: Place | None = Field(default=None, description="Left out: below the others, as large as its kind is")
+    phone: OnPhone | None = None
 
 
 class WidgetChange(_Taken):
     name: str | None = None
     options: dict[str, Any] | None = Field(default=None, description="Those given change. The rest stay")
     place: Place | None = None
+    phone: OnPhone | None = Field(default=None, description="What's given in it changes. The rest stays")
 
 
 class ValuesOut(BaseModel):
@@ -115,13 +135,18 @@ def _widget(info: WidgetInfo) -> WidgetOut:
         kind=info.kind,
         name=info.name,
         place=Place(x=info.x, y=info.y, width=info.width, height=info.height),
+        phone=OnPhone(height=info.phone_height, hidden=info.phone_hidden),
         options=info.options,
     )
 
 
 def _whole(info: DashboardInfo) -> DashboardWithWidgets:
     return DashboardWithWidgets(
-        id=info.id, name=info.name, row_height=info.row_height, widgets=[_widget(one) for one in info.widgets]
+        id=info.id,
+        name=info.name,
+        row_height=info.row_height,
+        widgets=[_widget(one) for one in info.widgets],
+        phone_order=info.phone_order,
     )
 
 
@@ -172,6 +197,8 @@ def add_dashboards(
                 name=UNSET if change.name is None else change.name,
                 row_height=UNSET if change.row_height is None else change.row_height,
             )
+            if "phone_order" in change.model_fields_set:
+                info = dashboards.arrange_phone(dashboard_id, order=change.phone_order or [])
             return dashboards.move(dashboard_id, change.after).dashboard if "after" in change.model_fields_set else info
 
         return _whole(await run_in_threadpool(apply))
@@ -219,9 +246,10 @@ def add_dashboards(
     async def add_widget(request: Request, dashboard_id: str, wanted: WidgetIn) -> WidgetOut:
         await edits(request)
         place = wanted.place.as_given if wanted.place else None
+        phone = wanted.phone.model_dump() if wanted.phone else None
         return _widget(
             await run_in_threadpool(
-                dashboards.add_widget, dashboard_id, wanted.kind, wanted.name, wanted.options, place
+                dashboards.add_widget, dashboard_id, wanted.kind, wanted.name, wanted.options, place, phone
             )
         )
 
@@ -234,12 +262,16 @@ def add_dashboards(
     async def change_widget(request: Request, widget_id: str, change: WidgetChange) -> WidgetOut:
         await edits(request)
 
+        given = change.phone.model_dump(exclude_unset=True) if change.phone else {}
+
         def apply() -> WidgetInfo:
             return dashboards.update_widget(
                 widget_id,
                 name=UNSET if change.name is None else change.name,
                 options=UNSET if change.options is None else {**dashboards.widget(widget_id).options, **change.options},
                 place=UNSET if change.place is None else change.place.as_given,
+                phone_height=given.get("height", UNSET),
+                phone_hidden=given.get("hidden", UNSET),
             )
 
         return _widget(await run_in_threadpool(apply))

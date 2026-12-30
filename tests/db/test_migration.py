@@ -505,3 +505,31 @@ def test_a_dashboard_keeps_its_widgets_when_it_isnt_locked_any_more(new_database
     with new_database.read() as session:
         assert [tuple(row) for row in session.execute(text("SELECT * FROM dashboard"))] == [("d", "Tent", 0, "{}")]
         assert session.execute(text("SELECT dashboard_id FROM widget")).scalar() == "d"
+
+
+def test_widgets_and_what_they_show_stay_when_a_phone_gets_an_order(new_database):
+    upgrade(new_database, "0011")
+    with new_database.write() as session:
+        session.execute(text("INSERT INTO dashboard (id, name, position, options) VALUES ('d', 'Tent', 0, '{}')"))
+        session.execute(
+            text(
+                "INSERT INTO widget (id, dashboard_id, module, module_options_version, name, x, y, width, height, "
+                "options) VALUES ('w', 'd', 'graph', 1, 'Climate', 3, 4, 9, 5, '{\"lines\": []}')"
+            )
+        )
+        session.execute(
+            text("INSERT INTO method (id, type, name, position, options) VALUES ('m', 'schedule', 'Day', 0, '{}')")
+        )
+        session.execute(
+            text("INSERT INTO reference (id, from_widget_id, option, to_method_id) VALUES (1, 'w', 'lines.0', 'm')")
+        )
+        before = tuple(session.execute(text("SELECT * FROM widget")).one())
+    upgrade(new_database)
+    with new_database.read() as session:
+        assert tuple(session.execute(text("SELECT * FROM widget")).one()) == (*before, None)
+        assert session.execute(text("SELECT from_widget_id, to_method_id FROM reference")).one() == ("w", "m")
+        # And the reference still is to the widget: it goes with it
+    with new_database.write() as session:
+        session.execute(text("DELETE FROM widget"))
+    with new_database.read() as session:
+        assert session.execute(text("SELECT count(*) FROM reference")).scalar() == 0
