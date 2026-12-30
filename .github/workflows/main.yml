@@ -53,7 +53,8 @@ jobs:
   tests:
     name: tests (${{ matrix.python }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # They take 11 to 15 minutes, depending on the computer GitHub gives them
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -180,6 +181,7 @@ jobs:
             -w '%{http_code}' -d '{"module": "system_cpu_load"}' https://127.0.0.1:8443/api/v1/devices)" = 201
           curl -sk -H "Authorization: Bearer $key" https://127.0.0.1:8443/api/v1/devices | grep -q '"module":"system_cpu_load"'
           echo "$second" | sudo mycodo-admin user reset-password ci
+          printf '%s' "$second" > password.txt
           # The browser that was logged in is logged out, the key is nobody's any more, and what the
           # command wrote is the mycodo user's
           test "$(curl -sk -b cookies.txt -o /dev/null -w '%{http_code}' https://127.0.0.1:8443/system)" = 303
@@ -196,6 +198,46 @@ jobs:
           # The ports from the first install are kept
           grep -q "Web interface: https://.*:8443/" status.txt
           test "$(ls /opt/mycodo/releases | wc -l)" = 2
+      - name: Update from the System page, and go back
+        # What's asked of GitHub is played: which commit is newer, and its source. The rest is as on a user's computer
+        run: |
+          mkdir next && git archive HEAD | tar x -C next
+          sed -i 's/^__version__ = .*/__version__ = "9.0.0.dev1000"/' next/mycodo/__init__.py
+          newer="$(printf 'b%.0s' {1..40})"
+          python3 tests/admin/played_github.py --source next --runs "$(git rev-parse HEAD)" --next "$newer" &
+          sudo mkdir -p /etc/systemd/system/mycodo-update.service.d
+          printf '[Service]\nEnvironment=MYCODO_GITHUB_STAND_IN=http://127.0.0.1:8790\n' |
+            sudo tee /etc/systemd/system/mycodo-update.service.d/played.conf
+          sudo systemctl daemon-reload
+          sudo systemctl stop mycodo-update.service
+          web=https://127.0.0.1:8443
+          page() { curl -sk -b cookies.txt -c cookies.txt "$web$1"; }
+          token() { grep -o 'name="csrf" value="[^"]*"' | head -1 | cut -d'"' -f4; }
+          csrf="$(page /login | token)"
+          test "$(curl -sk -b cookies.txt -c cookies.txt -o /dev/null -w '%{http_code}' "$web/login" \
+            --data-urlencode "name=ci" --data-urlencode "password@password.txt" --data-urlencode "csrf=$csrf")" = 303
+          csrf="$(page /system | token)"
+          send() { test "$(curl -sk -b cookies.txt -o /dev/null -w '%{http_code}' "$web$1" --data-urlencode "csrf=$csrf" "${@:2}")" = 303; }
+          ended() {
+            for _ in $(seq 180); do
+              if page /system/updating/state | tee state.html | grep -q 'data-state="\(done\|failed\)"'; then break; fi
+              sleep 1
+            done
+            grep -q 'data-state="done"' state.html
+          }
+          send /system/look
+          page /system/update | grep -q "The next version"
+          send /system/update --data "read=true" --data "commit=$newer"
+          ended
+          sudo mycodo-admin status | tee status.txt
+          grep -q "Daemon: Mycodo 9.0.0.dev1000" status.txt
+          test "$(ls /opt/mycodo/releases | wc -l)" = 2
+          before="$(page /system/back | grep -o 'name="release" value="[^"]*"' | cut -d'"' -f4)"
+          send /system/back --data "read=true" --data-urlencode "release=$before"
+          ended
+          sudo mycodo-admin status | tee status.txt
+          grep -q "Daemon: Mycodo 9.0.0.dev999" status.txt
+          kill %1
       - name: Stop, start and uninstall
         run: |
           sudo mycodo-admin service stop
@@ -209,5 +251,5 @@ jobs:
       - name: The logs, when something failed
         if: failure()
         run: |
-          sudo journalctl -u mycodo-daemon -u mycodo-web --no-pager -n 150
+          sudo journalctl -u mycodo-daemon -u mycodo-web -u mycodo-update --no-pager -n 150
           sudo tail -n 30 /var/log/nginx/error.log || true

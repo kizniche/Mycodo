@@ -52,6 +52,7 @@ from mycodo.daemon.outputs import (
     OutputRunner,
     Refused,
     Step,
+    left_of,
 )
 from mycodo.daemon.runner import reason
 from mycodo.module import About, Answer, ModuleError
@@ -223,7 +224,7 @@ class Sharing:
             kept = state.get(OVERRIDE_KEY + share.channel_id)
             if not isinstance(kept, dict) or share.demand.override is not None:
                 continue
-            by, lasts = str(kept.get("by", "")), _left_of(kept)
+            by, lasts = str(kept.get("by", "")), left_of(kept)
             if lasts is not None and not self._clock_is_right():
                 # How long that was ago isn't known: it stays off until it is
                 share.demand.take_over(WANT_OFF, by, _now(), None)
@@ -246,7 +247,7 @@ class Sharing:
                 continue
             if override is unclear:
                 kept = share.state.get(OVERRIDE_KEY + share.channel_id)
-                lasts = _left_of(kept) if isinstance(kept, dict) else None
+                lasts = left_of(kept) if isinstance(kept, dict) else None
                 if lasts is not None and lasts <= 0:
                     share.demand.give_back()
                     self._forget_ended(share)
@@ -365,8 +366,10 @@ class Sharing:
                     pass
                 elif free:
                     # As good as a switch by hand. Where something controls it, it's switched back.
-                    timed = channel.timer is not None and channel.timer_by == TIMER
-                    lasts = channel.timer.when() - now if timed and channel.timer is not None else None
+                    timed = channel.until is not None and channel.timer_by == TIMER
+                    # Without a timer its time is over just now, and it goes off in a moment
+                    left = channel.timer.when() - now if channel.timer is not None else 0.0
+                    lasts = left if timed else None
                     self._taken(share, channel, Want(bool(channel.on), channel.amount), channel.by, lasts)
                 elif channel.by == MEMBERS and share.carried is not None and share.carried.want.on != channel.on:
                     # Not at once: two that switch the same output, and are asked for different things, would
@@ -826,6 +829,8 @@ class Sharing:
         # Some of the outputs it switches aren't what it is. That's put right by a new request, not by itself:
         # a user can have switched one of them
         anew = channel.partly and _is_new(decision, share.carried)
+        # Also when one of them would go off at an end from before the restart, though it's asked for now
+        anew = anew or (channel.ending and want.on and decision.source in (ASKED, OVERRIDE))
         # One that's sent it each time it's asked for
         anew = anew or (share.force and _request(decision, channel) > share.sent)
         rest = share.tried is not None and not _is_new(decision, share.tried)
@@ -953,19 +958,6 @@ def _in_the_way(share: _Share, decision: Decision) -> str:
     if decision.source == OVERRIDE:
         return f"{share.label} is overridden by {names or 'a user'}"
     return f"{share.label} is {ON if decision.want.on else OFF}: that's what {names or 'something else'} asks for"
-
-
-def _left_of(kept: dict[str, Any]) -> float | None:
-    """The seconds that are left of an override that was saved, or None for one without an end. When the
-    clock was set back meanwhile it's kept for longer, and never for longer than it was given. When it
-    was saved with a clock that wasn't right, how long ago that was isn't known: it's the whole time again."""
-    lasts = kept.get("lasts")
-    if not isinstance(lasts, int | float):
-        return None
-    if kept.get("clock") is False:
-        return float(lasts)
-    gone = (datetime.now(UTC) - datetime.fromisoformat(str(kept["at"]))).total_seconds()
-    return min(float(lasts), float(lasts) - gone)
 
 
 def _now() -> float:

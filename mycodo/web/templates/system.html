@@ -19,10 +19,46 @@
   </dl>
   {% endif %}
 </section>
+<section class="card" id="updates">
+  <h2>{{ _("Updates") }}</h2>
+  {% if not about %}
+  <p>{{ _("This Mycodo wasn't installed with mycodo-admin, so it isn't updated from here.") }}</p>
+  {% else %}
+  {% if going_on %}
+  <p class="notice">{{ _("Mycodo is being updated.") }} <a href="/system/updating">{{ _("See how it goes") }}</a></p>
+  {% elif not looked or not looked.at %}
+  <p>{{ _("It hasn't been looked for a newer version yet.") }}</p>
+  {% elif looked.state == "update" %}
+  <p><b>{{ _("There's an update.") }}</b> {% if looked.titles %}{{ _("What's new:") }}{% elif looked.compared %}{{ ngettext("%(num)d change since this version.", "%(num)d changes since this version.", looked.commits) }}{% endif %}</p>
+  {% if looked.titles %}<ul>{% for number, title in looked.titles[:5] %}<li>{{ title }}</li>{% endfor %}{% if looked.titles|length > 5 %}<li class="muted">{{ _("and %(count)s more", count=looked.titles|length - 5) }}</li>{% endif %}</ul>{% endif %}
+  {% elif looked.state == "current" %}
+  <p>{{ _("Mycodo is up to date.") }}</p>
+  {% else %}
+  <p>{{ _("Whether there's a newer version isn't known for the one that runs now.") }}</p>
+  {% endif %}
+  {% if looked and looked.error %}<p class="error" role="alert">{{ _("It couldn't be looked for a newer version:") }} {{ looked.error }}</p>{% endif %}
+  {% if looked and looked.at %}<p class="muted small">{{ _("Last looked:") }} <time data-with-day datetime="{{ looked.at }}">{{ looked.at }}</time></p>{% endif %}
+  {% if may_update and not going_on %}
+  <div class="bar">
+    {% if looked and looked.state == "update" %}<a class="button primary" href="/system/update">{{ _("Update…") }}</a>{% endif %}
+    <form method="post" action="/system/look"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">{{ _("Look now") }}</button></form>
+    {% if before %}<a class="button" href="/system/back">{{ _("Go back…") }}</a>{% endif %}
+  </div>
+  <form class="apart" method="post" action="/system/look/daily">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label class="check"><input type="checkbox" name="daily" value="true" data-submit-on-change{% if daily %} checked{% endif %}> {{ _("Look for a newer version once a day") }}</label>
+    <span class="muted small">{{ _("GitHub is asked, and so learns which version runs here. Nothing is installed by itself.") }}</span>
+    <noscript><button type="submit" class="primary">{{ _("Save") }}</button></noscript>
+  </form>
+  {% elif not may_update %}
+  <p class="muted small">{{ _("An Admin can update Mycodo from here.") }}</p>
+  {% endif %}
+  {% endif %}
+</section>
 <section class="card">
   <h2>{{ _("This installation") }}</h2>
   <dl class="facts">
-    <dt>Mycodo</dt><dd>{{ version }}</dd>
+    <dt>Mycodo</dt><dd>{{ version }}{% if about.commit %} · {{ about.commit[:9] }}{% endif %}{% if about.committed %} · <time data-with-day datetime="{{ about.committed }}">{{ about.committed }}</time>{% endif %}</dd>
     <dt>Python</dt><dd>{{ python }}</dd>
     <dt>{{ _("Computer") }}</dt><dd>{{ system }}</dd>
     <dt>{{ _("Free space for data") }}</dt><dd>{{ "%.1f"|format(free_gb) }} GB ({{ data_dir }})</dd>

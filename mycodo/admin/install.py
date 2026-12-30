@@ -9,17 +9,16 @@ An installation is laid out so that nothing of the user's is ever inside Mycodo'
 - ``mycodo-daemon.service`` and ``mycodo-web.service``: the daemon and the web server, as the
   mycodo user. nginx is in front of the web server, on ``mycodo-web.socket`` (see mycodo.admin.web).
 
-Installing again builds a new release beside the running one and switches to it. If the daemon
-or the web server doesn't come up healthy on the new one, or anything else goes wrong once they're stopped,
+Installing again builds a new release beside the running one and switches to it (see mycodo.admin.switch). If the
+daemon or the web server doesn't come up healthy on the new one, or anything else goes wrong once they're stopped,
 the release before is put back as it was.
 """
 
 import contextlib
+import copy
 import json
 import os
 import shutil
-import signal
-import time
 import tomllib
 import urllib.parse
 from collections.abc import Callable, Iterator
@@ -28,10 +27,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from mycodo import config
-from mycodo.admin import influxdb, web
+from mycodo import __version__, config
+from mycodo.admin import influxdb, switch, web
 from mycodo.admin import modules as modules_service
-from mycodo.admin.status import daemon_status, web_ready
+from mycodo.admin.services import UNITS_TEXTS
+from mycodo.admin.switch import Step, no_step
 from mycodo.admin.system import (
     ADMIN_CACHE,
     ADMIN_LINK,
@@ -41,6 +41,7 @@ from mycodo.admin.system import (
     DAEMON_UNIT,
     DATA,
     ETC,
+    INFO,
     LOCK,
     MODULES_IDS,
     MODULES_SOCKET_UNIT,
@@ -50,15 +51,22 @@ from mycodo.admin.system import (
     MYCODO_8,
     OPERATOR_TOKEN,
     OPT,
+    RECOVER_UNIT,
     RELEASES,
     RUN,
+    SOURCE_INFO,
     UNITS,
+    UPDATE_LOCK,
+    UPDATE_SOCKET_UNIT,
+    UPDATE_STATE,
+    UPDATE_UNIT,
     USER,
     WEB_RUN,
     WEB_SOCKET_UNIT,
     WEB_UNIT,
     AdminError,
     System,
+    write_whole,
 )
 from mycodo.admin.system import say as say_aloud
 
@@ -69,14 +77,11 @@ BROAD_GROUPS = ("root", "adm", "kmem", "sudo")
 PYTHON = "/usr/bin/python3"
 # Bytes a release needs free, with room to spare
 SPACE_NEEDED = 300 * 1024 * 1024
-# Seconds the daemon gets to answer after it's started
-HEALTH_TIMEOUT = 90.0
-# In the order they're started: the web server asks the daemon
-SERVICES = (DAEMON_UNIT, WEB_UNIT)
-# Every unit of Mycodo's that's there from when the system starts. The web server's socket is one of its own (see
-# mycodo.admin.web). The service that runs users' modules (see mycodo.admin.modules) is started through its
-# socket, when the daemon first needs it.
-ALL_UNITS = (MODULES_SOCKET_UNIT, DAEMON_UNIT, WEB_SOCKET_UNIT, WEB_UNIT)
+# Bytes free for the settings, on top of a copy of them
+SPACE_FOR_DATA = 50 * 1024 * 1024
+# The programs Mycodo needs that Debian may not have installed, each with its package. nginx and openssl aren't
+# here: they're only needed where Mycodo's site goes into nginx, or where there's no certificate yet.
+NEEDED_PROGRAMS: dict[str, str] = {}
 
 DAEMON_SERVICE = f"""\
 [Unit]
@@ -148,6 +153,8 @@ class Options:
     nginx_default_off: bool | None = None
     # The first of the user IDs that users' modules run as. None: the one from before, or the usual one.
     modules_first_id: int | None = None
+    # Told which step begins, for whoever shows how far it is
+    step: Step = no_step
 
 
 Say = Callable[[str], None]
@@ -157,13 +164,17 @@ def install(system: System, options: Options, say: Say = say_aloud) -> None:
     """Install Mycodo from a checkout of its source, or install it again over a running one."""
     os.umask(0o022)
     uv = _check(system, options)
-    with _one_at_a_time(system):
+    with one_at_a_time(system):
+        # One that was cut off, on a system that went on running: this one starts from a whole Mycodo
+        switch.undo_a_cut(system, say)
+        remove_unfinished(system, say)
         _install(system, options, uv, say)
 
 
 def _install(system: System, options: Options, uv: str, say: Say) -> None:
     _user(system, say)
     _modules_user(system, say)
+    _update_folder(system)
     # Before the release is built: what can be wrong here is quick to find and to put right
     settings, web_before, default_off = _settings(system, options, say)
     try:
@@ -177,49 +188,57 @@ def _install(system: System, options: Options, uv: str, say: Say) -> None:
 def _install_release(
     system: System, options: Options, uv: str, settings: config.Config, default_off: bool, say: Say
 ) -> None:
-    previous = _current(system)
+    previous = switch.current(system)
+    options.step("building")
     release = _build_release(system, options.source, uv, say)
-    _units(system, settings, say)
-    was_running = [
-        unit for unit in ALL_UNITS if system.run(["systemctl", "is-active", "--quiet", unit], check=False).ok
-    ]
-    moved = None
-    problem, starting = None, DAEMON_UNIT
-    try:
-        if was_running:
-            say("Stopping the daemon" + (" and the web server" if WEB_UNIT in was_running else ""))
-        # Stopped either way: one that's between two restarts isn't active, and would start in the
-        # middle of this. Inside the try: Ctrl-C while they stop mustn't leave them stopped.
-        _stop(system)
+    database = system.path(settings.database)
+    if options.new_database:
+        # A name of its own: these settings are kept until somebody removes them
+        aside = switch.aside_for(database, release.name, "aside")
+    else:
+        aside = switch.aside_for(database, release.name)
+
+    def change_database(database: Path, aside: Path) -> None:
+        if not database.exists():
+            return
         if options.new_database:
-            moved = _move_database_aside(system, settings, release.name, say)
-        elif system.path(settings.database).exists():
-            database = system.path(settings.database)
-            # Before it's done: cut off right after it, the copy still goes back
-            moved = database, _aside(database, release.name)
-            _upgrade_database(system, release, moved[1], say)
-        _switch(system, release)
-        if not options.no_start:
-            say("Starting the daemon")
-            problem = _start(system, settings)
-            if problem is None:
-                say("Starting the web server")
-                starting = WEB_UNIT
-                problem = _start_web(system, settings)
-    except BaseException:
-        # Whatever it was, also Ctrl-C: the system isn't left with its daemon stopped
-        _put_back(system, release, previous, moved, was_running, say)
-        raise
-    if problem is not None:
-        log = _log(system, starting)
-        _put_back(system, release, previous, moved, was_running, say)
-        raise AdminError(f"{problem}\n{log}")
+            say(f"Moving the settings database aside, to {aside.name}")
+            switch.move_database(database, aside)
+        else:
+            _upgrade_database(system, release, aside, say)
+
+    units = {
+        DAEMON_UNIT: DAEMON_SERVICE,
+        **web.units(system),
+        **modules_service.units(settings.modules_first_id),
+        **UNITS_TEXTS,
+    }
+    switch.switch(
+        system,
+        settings,
+        release,
+        units,
+        change_database,
+        aside=aside,
+        built=True,
+        start=not options.no_start,
+        say=say,
+        step=options.step,
+    )
     try:
         _admin_command(system, say)
         _remove_old_releases(system, release, previous, say)
+        switch.remove_old_copies(system, database, say)
     except OSError as error:
         # The new release runs: tidying up around it doesn't undo that
         say(f"Not everything could be tidied up after the install: {error}")
+    if not options.no_start and not system.run(["systemctl", "start", UPDATE_SOCKET_UNIT], check=False).ok:
+        # It isn't started while its service still runs, which is so for a minute after going back to a release
+        # without it. Unless that one is doing something: it may be what runs this install.
+        if not _is_updating(system):
+            system.run(["systemctl", "stop", UPDATE_UNIT], check=False)
+        if not system.run(["systemctl", "start", UPDATE_SOCKET_UNIT], check=False).ok:
+            say(f"Updating from the web interface doesn't work: {UPDATE_SOCKET_UNIT} didn't start")
     unserved = None
     if settings.web_nginx_site:
         try:
@@ -252,7 +271,7 @@ def _install_release(
 
 
 @contextlib.contextmanager
-def _one_at_a_time(system: System) -> Iterator[None]:
+def one_at_a_time(system: System) -> Iterator[None]:
     """Two installs at once would switch and remove each other's releases."""
     import fcntl
 
@@ -264,6 +283,20 @@ def _one_at_a_time(system: System) -> Iterator[None]:
         except OSError:
             raise AdminError("Another mycodo-admin install or uninstall is running") from None
         yield
+
+
+def _is_updating(system: System) -> bool:
+    """Whether an update is being done (see mycodo.admin.update), which runs an install."""
+    import fcntl
+
+    try:
+        with system.path(UPDATE_LOCK).open("r") as opened:
+            fcntl.flock(opened, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    except OSError:
+        return False
+    return False
 
 
 def _check(system: System, options: Options) -> str:
@@ -281,9 +314,8 @@ def _check(system: System, options: Options) -> str:
         raise AdminError(f"Mycodo needs Python 3.11 or newer at {PYTHON}")
     if options.influxdb_token_file is not None and not options.influxdb_token_file.is_file():
         raise AdminError(f"{options.influxdb_token_file} doesn't exist")
-    free = system.free_space(system.path(OPT))
-    if free < SPACE_NEEDED:
-        raise AdminError(f"A release needs about {SPACE_NEEDED // 2**20} MB in /opt, and {free // 2**20} MB are free")
+    check_space(system)
+    check_programs(system)
     if _wants_site(system, options):
         if system.which("nginx") is None:
             raise AdminError(
@@ -293,6 +325,33 @@ def _check(system: System, options: Options) -> str:
         web.site_files(system)
     modules_service.check_ids(system, _first_id(system, options))
     return _find_uv(system, options.uv)
+
+
+def check_space(system: System) -> None:
+    """Raises AdminError when a release, or a copy of the settings, wouldn't fit."""
+    free = system.free_space(system.path(OPT))
+    if free < SPACE_NEEDED:
+        raise AdminError(f"A release needs about {SPACE_NEEDED // 2**20} MB in /opt, and {free // 2**20} MB are free")
+    data = system.path(_saved(system).get("paths", {}).get("data", DATA))
+    database = data / "mycodo.db"
+    # A copy, and what the new version makes of the settings meanwhile
+    needed = SPACE_FOR_DATA + (2 * database.stat().st_size if database.exists() else 0)
+    free = system.free_space(data)
+    if free < needed:
+        raise AdminError(
+            f"The settings are copied before they're changed, which needs about {needed // 2**20} MB in {DATA}, "
+            f"and {free // 2**20} MB are free"
+        )
+
+
+def check_programs(system: System) -> None:
+    """Raises AdminError, with the command that installs them, when something Mycodo needs from Debian isn't there."""
+    missing = {program: package for program, package in NEEDED_PROGRAMS.items() if system.which(program) is None}
+    if missing:
+        raise AdminError(
+            f"Mycodo needs {' and '.join(missing)}, which isn't installed. Nothing was changed. Install it first: "
+            f"sudo apt install {' '.join(sorted(set(missing.values())))}"
+        )
 
 
 def _first_id(system: System, options: Options) -> int:
@@ -388,6 +447,13 @@ def _modules_user(system: System, say: Say) -> None:
     system.own(folder, MODULES_USER, MODULES_USER, 0o711)
 
 
+def _update_folder(system: System) -> None:
+    """Where an update says how it goes, for the web interface to read: nobody but root can write there."""
+    folder = system.path(UPDATE_STATE)
+    folder.mkdir(parents=True, exist_ok=True)
+    system.own(folder, "root", USER, 0o750)
+
+
 def _user(system: System, say: Say) -> None:
     if not system.user_exists(USER):
         say(f"Creating the {USER} user")
@@ -415,20 +481,35 @@ def _user(system: System, say: Say) -> None:
             system.run(["gpasswd", "--delete", USER, group])
 
 
+# In uv's cache while a release is built, with what this start of the system is called
+BUILDING = "mycodo-builds"
+
+
 def _build_release(system: System, source: Path, uv: str, say: Say) -> Path:
-    name = _release_name(system, source)
+    about = _about_source(system, source)
+    name = _release_name(system, about["commit"])
     release = system.path(RELEASES) / name
     say(f"Building release {name} (this takes a few minutes the first time)")
     release.mkdir(parents=True)
     cache = system.path(ADMIN_CACHE)
+    building = cache / BUILDING
+    if building.exists() and building.read_text(encoding="ascii", errors="replace") != system.boot():
+        # The power was cut in the middle of a build: what uv kept of it can be half written, and it would be
+        # taken for whole
+        say("The last build was cut off: what was fetched for it is fetched again")
+        shutil.rmtree(cache)
     cache.mkdir(parents=True, exist_ok=True)
     cache.chmod(0o700)
+    building.write_text(system.boot(), encoding="ascii")
+    system.sync()
     try:
         system.run(
             [uv, "sync", "--locked", "--no-dev", "--no-editable", "--compile-bytecode", "--python", PYTHON,
              # Mycodo itself is built again every time: uv would take the build it kept from the
              # last install, which is the code from before unless pyproject.toml changed
              "--reinstall-package", "mycodo",
+             # With what's in uv.lock, by its hash: by itself uv takes the newest hatchling there is
+             "--group", "build", "--no-build-isolation-package", "mycodo",
              "--project", source],
             env={
                 "UV_PROJECT_ENVIRONMENT": str(release / "venv"),
@@ -444,11 +525,17 @@ def _build_release(system: System, source: Path, uv: str, say: Say) -> Path:
         # anyone's home. With the release, so each release goes on with the uv it was built with.
         shutil.copyfile(uv, release / "uv")
         (release / "uv").chmod(0o755)
+        written = {"version": __version__, **about, "installed": datetime.now(UTC).isoformat(timespec="seconds")}
+        (release / INFO).write_text(json.dumps(written) + "\n", encoding="utf-8")
         _read_only(release)
     except BaseException:
         # Also when it's interrupted: half a release isn't left to be taken for a whole one
         shutil.rmtree(release, ignore_errors=True)
         raise
+    finally:
+        # What's in the cache is on the disk before it's said to be whole
+        system.sync()
+        building.unlink(missing_ok=True)
     return release
 
 
@@ -461,16 +548,29 @@ def _read_only(release: Path) -> None:
                 file.chmod(file.stat().st_mode & ~0o022)
 
 
-def _release_name(system: System, source: Path) -> str:
-    """dev-<when>-<commit>: a new one every time, so the running release is never changed under the daemon."""
-    name = "dev-" + datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+def _about_source(system: System, source: Path) -> dict[str, str | None]:
+    """Which commit of Mycodo's a source is, and its date. None for each where nothing says so."""
+    try:
+        # Fetched by an update (see mycodo.admin.update)
+        fetched = json.loads((source / SOURCE_INFO).read_text(encoding="utf-8"))
+        return {"commit": str(fetched["commit"]), "committed": str(fetched["committed"])}
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
     # As the user who owns the checkout: git refuses to read someone else's as root
     asked = system.run(
-        ["git", "-C", source, "rev-parse", "--short=9", "HEAD"], user=os.environ.get("SUDO_USER"), check=False
+        ["git", "-C", source, "log", "-1", "--format=%H %cI"], user=os.environ.get("SUDO_USER"), check=False
     )
-    commit = asked.out.strip()
-    if asked.ok and commit.isalnum():
-        name = f"{name}-{commit}"
+    commit, _, committed = asked.out.strip().partition(" ")
+    if not asked.ok or not commit.isalnum():
+        return {"commit": None, "committed": None}
+    return {"commit": commit, "committed": committed or None}
+
+
+def _release_name(system: System, commit: str | None) -> str:
+    """dev-<when>-<commit>: a new one every time, so the running release is never changed under the daemon."""
+    name = "dev-" + datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+    if commit is not None:
+        name = f"{name}-{commit[:9]}"
     releases, number = system.path(RELEASES), 2
     unique = name
     while (releases / unique).exists():
@@ -488,6 +588,7 @@ def _settings(system: System, options: Options, say: Say) -> tuple[config.Config
     folder.mkdir(parents=True, exist_ok=True)
     system.own(folder, "root", USER, 0o750)
     saved = _saved(system)
+    as_it_was = copy.deepcopy(saved)
     database = dict(saved.get("influxdb", {}))
     if options.influxdb_url:
         database["url"] = options.influxdb_url
@@ -496,8 +597,7 @@ def _settings(system: System, options: Options, say: Say) -> tuple[config.Config
         database.update(url=access.url, org=access.org, bucket=access.bucket, token=access.token)
         if access.operator_token is not None:
             kept = system.path(OPERATOR_TOKEN)
-            _write_private(kept, access.operator_token + "\n")
-            system.own(kept, "root", "root", 0o600)
+            write_whole(kept, access.operator_token + "\n", 0o600, lambda new: system.own(new, "root", "root", 0o600))
     if database:
         saved["influxdb"] = database
     web_before = dict(saved["web"]) if "web" in saved else None
@@ -525,10 +625,10 @@ def _settings(system: System, options: Options, say: Say) -> tuple[config.Config
             saved["modules"] = {"first_id": options.modules_first_id}
         if options.modules_first_id != before:
             _say_new_ids(system, options.modules_first_id, say)
-    text = _toml(saved)
-    if not file.exists() or file.read_text(encoding="utf-8") != text:
+    # Not when it says the same already: what somebody wrote beside the settings by hand stays
+    if not file.exists() or saved != as_it_was:
         say(f"Writing {CONFIG}")
-        _write_private(file, text)
+        _write_config(system, saved)
     system.own(file, "root", USER, 0o640)
     if "nginx_site" not in served:
         # Before the release is built: a system without openssl is told now
@@ -592,7 +692,7 @@ def _web_settings_back(system: System, before: dict[str, Any] | None) -> None:
     """Put the [web] section of the settings back as it was. The rest stays: an InfluxDB token
     that was made by this install is still the way in."""
     file = system.path(CONFIG)
-    with contextlib.suppress(OSError, tomllib.TOMLDecodeError), _uninterrupted():
+    with contextlib.suppress(OSError, tomllib.TOMLDecodeError), switch.uninterrupted():
         with file.open("rb") as opened:
             saved = tomllib.load(opened)
         if saved.get("web") == before:
@@ -601,8 +701,7 @@ def _web_settings_back(system: System, before: dict[str, Any] | None) -> None:
             saved.pop("web", None)
         else:
             saved["web"] = before
-        _write_private(file, _toml(saved))
-        system.own(file, "root", USER, 0o640)
+        _write_config(system, saved)
 
 
 def _influxdb_access(system: System, options: Options, url: str, say: Say) -> influxdb.Access:
@@ -655,54 +754,9 @@ def _toml(values: dict[str, dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
-def _write_private(file: Path, text: str) -> None:
-    """Write a file that holds a token: nobody else can read it at any moment."""
-    descriptor = os.open(file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(descriptor, "w", encoding="utf-8") as opened:
-        opened.write(text)
-
-
-def _units(system: System, settings: config.Config, say: Say) -> None:
-    changed = False
-    texts = {DAEMON_UNIT: DAEMON_SERVICE, **web.units(system), **modules_service.units(settings.modules_first_id)}
-    for name, text in texts.items():
-        unit = system.path(UNITS) / name
-        if not unit.exists() or unit.read_text(encoding="utf-8") != text:
-            say(f"Writing {UNITS}/{name}")
-            unit.parent.mkdir(parents=True, exist_ok=True)
-            unit.write_text(text, encoding="utf-8")
-            changed = True
-    if changed:
-        system.run(["systemctl", "daemon-reload"])
-    system.run(["systemctl", "enable", "--quiet", *ALL_UNITS])
-
-
-def _stop(system: System) -> None:
-    """Stop Mycodo: the web server, which asks the daemon, first. With its socket: a request that
-    arrives on that would start the web server again."""
-    system.run(["systemctl", "stop", WEB_SOCKET_UNIT, WEB_UNIT], check=False)
-    system.run(["systemctl", "stop", DAEMON_UNIT], check=False)
-    # After the daemon, which has the users' Outputs set to what they stop as through it. Its socket too: the
-    # next daemon starts it as its unit file is now, and with the release that runs then.
-    system.run(["systemctl", "stop", MODULES_SOCKET_UNIT, MODULES_UNIT], check=False)
-
-
-def _current(system: System) -> Path | None:
-    """The release that runs now, if there is one."""
-    link = system.path(CURRENT)
-    if not link.is_symlink():
-        return None
-    release = system.path(RELEASES) / Path(os.readlink(link)).name
-    return release if release.is_dir() else None
-
-
-def _switch(system: System, release: Path) -> None:
-    """Point ``current`` at a release, in one step: there's never a moment without one."""
-    link = system.path(CURRENT)
-    new = link.with_name("current.new")
-    new.unlink(missing_ok=True)
-    new.symlink_to(Path("releases") / release.name)
-    new.replace(link)
+def _write_config(system: System, values: dict[str, dict[str, Any]]) -> None:
+    """Write the settings file. It holds a token: nobody else can read it at any moment, and it's never half a file."""
+    write_whole(system.path(CONFIG), _toml(values), 0o600, lambda new: system.own(new, "root", USER, 0o640))
 
 
 def _admin_command(system: System, say: Say) -> None:
@@ -717,156 +771,12 @@ def _admin_command(system: System, say: Say) -> None:
     command.symlink_to(target)
 
 
-def _aside(database: Path, release: str) -> Path:
-    """Where a database goes, or is copied to, before a release changes it. It isn't there yet: going
-    back takes what's there for the database as it was."""
-    aside = database.with_name(f"{database.name}.before-{release}")
-    if aside.exists():
-        raise AdminError(f"{aside} is there already, from an install before. Move it somewhere else first")
-    return aside
-
-
 def _upgrade_database(system: System, release: Path, copy: Path, say: Say) -> None:
     """Bring the settings database to the new release's version, by the new release itself. There's a
-    copy of it afterwards when something was changed."""
+    copy of it as it was afterwards."""
     system.run([release / "venv/bin/mycodo-daemon", "--upgrade-database", "--copy-to", copy], user=USER)
     if copy.exists():
-        say(f"The settings database was upgraded. As it was before: {copy.name}")
-
-
-def _move_database_aside(system: System, settings: config.Config, release: str, say: Say) -> tuple[Path, Path] | None:
-    """Returns the database and where it went, when there was one."""
-    database = system.path(settings.database)
-    if not database.exists():
-        return None
-    aside = _aside(database, release)
-    say(f"Moving the settings database aside, to {aside.name}")
-    _move_database(database, aside)
-    return database, aside
-
-
-# A database is up to three files: after a daemon that was killed, its last changes are in the second
-_DATABASE_FILES = ("", "-wal", "-shm")
-
-
-def _move_database(database: Path, to: Path) -> None:
-    for extra in _DATABASE_FILES:
-        file = database.with_name(database.name + extra)
-        if file.exists():
-            file.rename(to.with_name(to.name + extra))
-
-
-def _remove_database(database: Path) -> None:
-    for extra in _DATABASE_FILES:
-        database.with_name(database.name + extra).unlink(missing_ok=True)
-
-
-def _start(system: System, settings: config.Config) -> str | None:
-    """Start the daemon and wait until it answers. Returns what's wrong when it doesn't."""
-    started = system.run(["systemctl", "start", DAEMON_UNIT], check=False)
-    if not started.ok:
-        return f"The daemon didn't start: {started.err.strip() or started.out.strip()}"
-    socket = system.path(settings.daemon_socket)
-    until = time.monotonic() + HEALTH_TIMEOUT
-    while time.monotonic() < until:
-        if daemon_status(socket) is not None:
-            return None
-        if not system.run(["systemctl", "is-active", "--quiet", DAEMON_UNIT], check=False).ok:
-            return "The daemon stopped right after it was started"
-        time.sleep(0.5)
-    return f"The daemon didn't answer on {settings.daemon_socket} within {HEALTH_TIMEOUT:g} seconds"
-
-
-def _start_web(system: System, settings: config.Config) -> str | None:
-    """Start the web server and wait until it answers on its socket. Returns what's wrong when it doesn't."""
-    started = system.run(["systemctl", "start", WEB_UNIT], check=False)
-    if not started.ok:
-        return f"The web server didn't start: {started.err.strip() or started.out.strip()}"
-    socket = system.path(settings.web_socket)
-    until = time.monotonic() + HEALTH_TIMEOUT
-    while time.monotonic() < until:
-        if web_ready(socket):
-            return None
-        if not system.run(["systemctl", "is-active", "--quiet", WEB_UNIT], check=False).ok:
-            return "The web server stopped right after it was started"
-        time.sleep(0.5)
-    return f"The web server didn't answer on {settings.web_socket} within {HEALTH_TIMEOUT:g} seconds"
-
-
-def _log(system: System, unit: str) -> str:
-    """A service's last lines, which say why it didn't start."""
-    asked = system.run(["journalctl", "-u", unit, "-n", "12", "--no-pager", "-o", "cat"], check=False)
-    lines = asked.out.strip()
-    if not asked.ok or not lines:
-        return f"Its log: journalctl -u {unit} -n 50"
-    return f"The last lines of its log (journalctl -u {unit}):\n{lines}"
-
-
-def _put_back(
-    system: System,
-    release: Path,
-    previous: Path | None,
-    moved: tuple[Path, Path] | None,
-    was_running: list[str],
-    say: Say,
-) -> None:
-    """Undo a switch that didn't work: the release before runs again, with the settings it had."""
-    # A second Ctrl-C would stop this halfway, which is the worst place to stop
-    with _uninterrupted():
-        _stop(system)
-        if moved is not None and moved[1].exists():
-            database, aside = moved
-            # What the new release made of it is no use to the one before
-            _remove_database(database)
-            _move_database(aside, database)
-        if previous is None:
-            # A first install: there's nothing to go back to. Mycodo is left stopped and isn't
-            # started at the next boot either, and the release stays to be looked at.
-            system.run(["systemctl", "disable", "--quiet", *ALL_UNITS], check=False)
-            say("Mycodo is left stopped")
-            return
-        say(f"Putting the release before back: {previous.name}")
-        _switch(system, previous)
-        shutil.rmtree(release, ignore_errors=True)
-        if not (previous / "venv/bin/mycodo-web").exists():
-            # A release from before the web interface: its service has nothing to run
-            system.run(["systemctl", "disable", "--quiet", WEB_SOCKET_UNIT, WEB_UNIT], check=False)
-            was_running = [unit for unit in was_running if unit in (DAEMON_UNIT, MODULES_SOCKET_UNIT)]
-        if not (previous / "venv/bin/mycodo-modules").exists():
-            # And one from before users' modules ran apart. Its unit files go: the daemon's unit wants the socket,
-            # so only disabled it would listen again, for a service that has nothing to run.
-            system.run(["systemctl", "disable", "--quiet", MODULES_SOCKET_UNIT], check=False)
-            for unit in (MODULES_SOCKET_UNIT, MODULES_UNIT):
-                (system.path(UNITS) / unit).unlink(missing_ok=True)
-            system.run(["systemctl", "daemon-reload"], check=False)
-            was_running = [unit for unit in was_running if unit != MODULES_SOCKET_UNIT]
-        # The socket of the users' modules, the daemon, then the web server with its socket: each as it
-        # was. A socket that listened while its service was stopped listens again.
-        web_units = [unit for unit in (WEB_SOCKET_UNIT, WEB_UNIT) if unit in was_running]
-        for units in (
-            [MODULES_SOCKET_UNIT] if MODULES_SOCKET_UNIT in was_running else [],
-            [DAEMON_UNIT] if DAEMON_UNIT in was_running else [],
-            web_units,
-        ):
-            if units and not system.run(["systemctl", "start", *units], check=False).ok:
-                say(f"{units[-1]} didn't start either. Its log: journalctl -u {units[-1]} -n 50")
-
-
-@contextlib.contextmanager
-def _uninterrupted() -> Iterator[None]:
-    """Ctrl-C, a hangup and a kill wait until this is done."""
-    held = {}
-    for name in ("SIGINT", "SIGHUP", "SIGTERM"):
-        number = getattr(signal, name, None)
-        if number is not None:
-            with contextlib.suppress(ValueError, OSError):
-                # ValueError: not the main thread, where signals don't arrive anyway
-                held[number] = signal.signal(number, signal.SIG_IGN)
-    try:
-        yield
-    finally:
-        for number, before in held.items():
-            signal.signal(number, before)
+        say(f"The settings as they were are in {copy.name}")
 
 
 def _remove_old_releases(system: System, current: Path, previous: Path | None, say: Say) -> None:
@@ -878,15 +788,29 @@ def _remove_old_releases(system: System, current: Path, previous: Path | None, s
             shutil.rmtree(folder, ignore_errors=True)
 
 
+def remove_unfinished(system: System, say: Say = say_aloud) -> None:
+    """Remove what an install left that was cut off while it built its release: more than 100 MB each time."""
+    current, before = switch.current(system), switch.before(system)
+    # Without a note of which one ran before, the folders don't say which of them never ran
+    if current is not None and before is not None:
+        _remove_old_releases(system, current, switch.release_of(system, before.release), say)
+
+
 def uninstall(system: System, purge: bool = False, say: Say = say_aloud) -> None:
     """Remove Mycodo. The user's data and settings stay unless ``purge`` is given."""
     if not system.is_root():
         raise AdminError("Uninstalling needs root: run it with sudo")
-    with _one_at_a_time(system):
+    with one_at_a_time(system):
         # A socket in one command with its service: stopped alone, the service is started again by what arrives
         # on the socket, and then runs on without its unit file. The daemon before the service that runs users'
         # modules: it stops their Outputs through it.
-        together = ((WEB_UNIT, WEB_SOCKET_UNIT), (DAEMON_UNIT,), (MODULES_SOCKET_UNIT, MODULES_UNIT))
+        together = (
+            (UPDATE_SOCKET_UNIT, UPDATE_UNIT),
+            (WEB_UNIT, WEB_SOCKET_UNIT),
+            (DAEMON_UNIT,),
+            (MODULES_SOCKET_UNIT, MODULES_UNIT),
+            (RECOVER_UNIT,),
+        )
         groups = [[unit for unit in group if (system.path(UNITS) / unit).exists()] for group in together]
         if any(groups):
             say("Stopping and removing Mycodo's services")
@@ -902,7 +826,7 @@ def uninstall(system: System, purge: bool = False, say: Say = say_aloud) -> None
             command.unlink()
         say("Removing /opt/mycodo")
         shutil.rmtree(system.path(OPT), ignore_errors=True)
-        for folder in (RUN, WEB_RUN, ADMIN_CACHE):
+        for folder in (RUN, WEB_RUN, ADMIN_CACHE, UPDATE_STATE):
             shutil.rmtree(system.path(folder), ignore_errors=True)
         if not purge:
             # With what users' modules kept for themselves, where there is any

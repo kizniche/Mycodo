@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Go back") }} · Mycodo{% endblock %}
+{% block heading %}<a href="/system">{{ _("System") }}</a> › {{ _("Go back") }}{% endblock %}
+{% block content %}
+<form class="card" method="post" action="/system/back">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="release" value="{{ before.release }}">
+  <h2>{{ _("Go back to the version before?") }}</h2>
+  {% if problem %}<p class="error" role="alert">{{ _(problem) }}</p>{% endif %}
+  <p>{% if about.committed %}{{ _("The version of") }} <time data-with-day datetime="{{ about.committed }}">{{ about.committed }}</time> (<code>{{ about.commit[:9] }}</code>){% else %}<code>{{ before.release }}</code>{% endif %}, {{ _("which ran until") }} <time data-with-day datetime="{{ before.at }}">{{ before.at }}</time>.</p>
+  <ul>
+    <li>{{ _("Mycodo is stopped, changed and started again: usually 10 to 40 seconds, in which nothing is measured and no Function runs.") }}</li>
+    {% if changed is none %}
+    <li>{{ _("Whether the settings were changed for the version that runs now can't be told: the copy from before it can't be read. If they were, the version before can't go on with them, and it isn't gone back.") }}</li>
+    {% elif changed %}
+    <li><b class="warn-text">{{ _("The settings were changed for the version that runs now, so they go back too: they're again as they were at that time, and everything you changed since is undone.") }}</b> {{ _("As they are now is kept in a copy. What was measured stays.") }}</li>
+    {% else %}
+    <li>{{ _("Your settings stay as they are now: they weren't changed for the version that runs now.") }}</li>
+    {% endif %}
+    <li>{{ _("If the version before doesn't start, the one that runs now is put back by itself.") }}</li>
+  </ul>
+  {% include "partials/meanwhile.html" %}
+  {% if changed or changed is none %}<p class="notice">{{ _("If the settings go back, those of the outputs do too: what each one goes to once Mycodo runs again is what it was set to at that time.") }}</p>{% endif %}
+  <label class="check apart"><input type="checkbox" name="read" value="true" required> {{ _("I've read this") }}</label>
+  <div class="bar">
+    <button type="submit" class="primary">{{ _("Go back") }}</button>
+    <a class="button" href="/system">{{ _("Not now") }}</a>
+  </div>
+</form>
+{% endblock %}

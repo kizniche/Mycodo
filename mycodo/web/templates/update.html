@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Update") }} · Mycodo{% endblock %}
+{% block heading %}<a href="/system">{{ _("System") }}</a> › {{ _("Update") }}{% endblock %}
+{% block content %}
+<section class="card">
+  <h2>{{ _("What's new") }}</h2>
+  <p class="muted small">{{ _("The version of") }} <time data-with-day datetime="{{ found.committed }}">{{ found.committed }}</time> (<code>{{ found.commit[:9] }}</code>), {{ _("the newest one that passed all of Mycodo's tests.") }}</p>
+  {% if found.titles %}
+  <ul>{% for number, title in found.titles %}<li>{{ title }} <a class="small" href="https://github.com/kizniche/Mycodo/pull/{{ number }}" rel="noreferrer" target="_blank">#{{ number }}</a></li>{% endfor %}</ul>
+  {% elif found.compared %}
+  <p>{{ ngettext("%(num)d change.", "%(num)d changes.", found.commits) }}</p>
+  {% else %}
+  <p>{{ _("The version that runs now isn't one GitHub knows, so it can't be told what's new. If somebody changed Mycodo's own code here, those changes aren't in the new version.") }}</p>
+  {% endif %}
+</section>
+<form class="card" method="post" action="/system/update">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="commit" value="{{ found.commit }}">
+  <h2>{{ _("What happens") }}</h2>
+  {% if problem %}<p class="error" role="alert">{{ _(problem) }}</p>{% endif %}
+  <ul>
+    <li>{{ _("The new version is fetched and built while Mycodo works as usual. That takes a minute or a few.") }}</li>
+    <li>{{ _("Then Mycodo is stopped, changed and started again: usually 10 to 40 seconds, in which nothing is measured and no Function runs.") }}</li>
+    <li>{% if found.settings == "yes" %}{{ _("The settings are changed for the new version. A copy is made first.") }}{% elif found.settings == "no" %}{{ _("The settings stay as they are. A copy is made all the same.") }}{% else %}{{ _("The settings may be changed for the new version. A copy is made first.") }}{% endif %}</li>
+    <li>{{ _("If the new version doesn't start, the one that runs now is put back by itself, with its settings. The same after a power cut in the middle.") }}</li>
+  </ul>
+  {% include "partials/meanwhile.html" %}
+  <label class="check apart"><input type="checkbox" name="read" value="true" required> {{ _("I've read this") }}</label>
+  <div class="bar">
+    <button type="submit" class="primary">{{ _("Update Mycodo") }}</button>
+    <a class="button" href="/system">{{ _("Not now") }}</a>
+  </div>
+</form>
+{% endblock %}

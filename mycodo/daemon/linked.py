@@ -10,7 +10,7 @@ only those that weren't switched are tried again: the others may have been switc
 """
 
 import asyncio
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -19,6 +19,7 @@ from mycodo.daemon import outputs
 from mycodo.daemon.context import OUTPUT_TIMEOUT
 from mycodo.daemon.outputs import (
     HOLD_KEY,
+    LEFT,
     LONGEST,
     MEMBERS,
     OFF,
@@ -29,6 +30,7 @@ from mycodo.daemon.outputs import (
     NotSwitched,
     OutputRunner,
     Refused,
+    is_held_off,
 )
 from mycodo.daemon.runner import reason
 from mycodo.services.linked import ALL, ANY, FIRST, Link, links
@@ -57,6 +59,8 @@ class Others:
     starting: Callable[[str], bool]
     # Has what's asked of a channel looked at once more, also soon after it couldn't be done
     look_again: Callable[[str], None]
+    # Has a channel keep when it goes off, over a restart: this one's time ends for it too
+    note_end: Callable[[str], None]
 
 
 @dataclass(frozen=True)
@@ -67,11 +71,6 @@ class _Wrong:
     wait: float | None
     # Kept as it is by a hold, a limit, or something it's never on together with: nothing failed
     refused: bool
-
-
-def is_held_off(hold: Any) -> bool:
-    """Whether what's saved of a channel's hold is that it's held off."""
-    return isinstance(hold, Mapping) and hold.get("hold") == OFF
 
 
 class LinkedRunner(OutputRunner):
@@ -146,6 +145,11 @@ class LinkedRunner(OutputRunner):
         states = [self._others.state(link.channel_id) for link in self.links]
         inner = any(state is not None and state.partly for state in states)
         channel.partly = on is not None and (inner or any(one != on for one in at.values()))
+        channel.ending = any(
+            state is not None and (state.ending or state.on and state.by == LEFT and state.until is not None)
+            for link, state in zip(self.links, states, strict=True)
+            if not link.invert
+        )
         self._not_done = {one: why for one, why in self._not_done.items() if at.get(one) != self._last}
         channel.problem = ". ".join(self._not_done.values())
         before, channel.lingers = channel.lingers, self._any_on()
@@ -200,7 +204,9 @@ class LinkedRunner(OutputRunner):
             if link.channel_id not in came or state is None or not state.by.startswith(STARTUP):
                 continue
             # A hold switches nothing on by itself: an inverted one is what it's set to start as
-            if self._at(link) != wanted and not (channel.hold == OFF and link.invert):
+            ends = wanted and not link.invert and state.until is not None and state.by == LEFT
+            if (self._at(link) != wanted or ends) and not (channel.hold == OFF and link.invert):
+                # Also one that's on for what was left of a time: it's asked for without that now
                 late.append(link)
         if late:
             self._last = wanted
@@ -345,6 +351,17 @@ class LinkedRunner(OutputRunner):
         self._no_rest_later()
         if not self._others.stopping():
             await super()._shut_down()
+
+    def ends_at(self) -> float | None:
+        """When it goes off by itself, by the loop's clock, and its outputs with it. None when it doesn't."""
+        ends = [one.timer.when() for one in self.channels.values() if one.timer is not None]
+        return min(ends, default=None)
+
+    def _note_end(self, channel: ChannelState) -> None:
+        """Each of them keeps that itself: which of them are left as they are at the start, and which of them is
+        there then, is its own matter. This one starts without it, and follows them."""
+        for link in self.links:
+            self._others.note_end(link.channel_id)
 
     def _not_as_it_stops(self, channel: ChannelState) -> None:
         """Each of them that couldn't be switched is looked after by its own Output."""

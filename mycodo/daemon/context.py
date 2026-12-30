@@ -47,8 +47,8 @@ logger = logging.getLogger(__name__)
 # Seconds a module waits for past values before it's told the store didn't answer
 HISTORY_TIMEOUT = 30.0
 # How the keys begin that Mycodo itself keeps in a device's saved state: what a Function's run is in the
-# middle of, a channel that's held, a manual override, and that a method's values were recorded
-OWN_KEYS = (RUN_KEY, "hold:", "override:", "recorded:")
+# middle of, a channel that's held, a manual override, when it goes off, and that a method's values were recorded
+OWN_KEYS = (RUN_KEY, "hold:", "override:", "ends:", "recorded:")
 I2C_ON_THE_LOOP = (
     "self.bus.i2c() is for a plain def method: talking to a bus waits for the device, "
     "which holds up every other device from an async def one"

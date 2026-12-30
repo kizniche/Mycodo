@@ -371,3 +371,12 @@ details.copy-day[open] { flex-basis: 100%; }
   tr:has([name$=".does"] [value="nothing"]:checked) .if-value, tr:has([name$=".does"] [value="follow"]:checked) .if-value { display: none; }
   tr:has([name$=".does"] [value="follow"]:checked) .if-follow { display: inline; }
 }
+/* How an update goes: its steps, the one it's at marked */
+.progress { list-style: none; margin: var(--gap) 0; padding: 0; display: grid; gap: 6px; }
+.progress li { padding-left: 28px; position: relative; color: var(--muted); }
+.progress li::before { content: "○"; position: absolute; left: 4px; }
+.progress .done { color: var(--text); } .progress .done::before { content: "✓"; color: var(--good); }
+.progress .now { color: var(--text); font-weight: 600; } .progress .now::before { content: "●"; color: var(--accent); }
+.progress .bad { color: var(--text); } .progress .bad::before { content: "✕"; color: var(--bad); }
+.notice[hidden] { display: none; }
+.apart { margin: var(--gap) 0; }

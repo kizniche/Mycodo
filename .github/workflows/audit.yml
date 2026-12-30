@@ -58,7 +58,7 @@ jobs:
         run: pip install "uv==0.14.0" pip-audit==2.10.1
       - name: Audit Mycodo 9's locked packages (uv.lock, without the development tools)
         run: |
-          uv export --locked --no-dev --no-emit-project --no-hashes --format requirements-txt > requirements.txt
+          uv export --locked --no-dev --group build --no-emit-project --no-hashes --format requirements-txt > requirements.txt
           if grep -q -v -E '^\s*(#|$)' requirements.txt; then
             pip-audit --no-deps --disable-pip -r requirements.txt
           else

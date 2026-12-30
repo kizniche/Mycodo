@@ -72,13 +72,7 @@ The web interface uses ports 80 and 443, or 8080 and 8443 if Mycodo 8 or another
 
 ### Updating
 
-```bash
-cd ~/mycodo-source
-git pull
-sudo python3 -B -m mycodo.admin install --from-source . --uv ~/mycodo-uv/bin/uv
-```
-
-The new version is built next to the one that's running, which continues to work in the meantime. If the new one doesn't start, the installer switches back to the old one.
+From then on, Mycodo is updated from its **System** page, or with `sudo mycodo-admin update`. You no longer need the source from step 2 for that. [What happens during an update](../understand/updating.md).
 
 ### Uninstalling
 

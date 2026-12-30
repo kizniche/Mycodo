@@ -1,6 +1,8 @@
 """mycodo-admin install, uninstall, status and service, on a stand-in system."""
 
+import dataclasses
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -9,66 +11,28 @@ from pathlib import Path
 
 import pytest
 
-from mycodo.admin import install, status
+from mycodo.admin import install, status, switch
 from mycodo.admin.cli import main
 from mycodo.admin.system import AdminError, Result
+from tests.admin.conftest import COMMIT, DAEMON, linux
 
-linux = pytest.mark.skipif(sys.platform == "win32", reason="An installation is made of links and Unix sockets")
-
-DAEMON = {
-    "version": "9.0.0.dev0",
-    "started_at": "2026-12-19T16:00:00+00:00",
-    "devices": {"running": 2},
-    "measurements": {"waiting": 0, "store_reachable": True},
-}
+HERE = Path(__file__).parents[2]
 STOP, START = "systemctl stop mycodo-daemon.service", "systemctl start mycodo-daemon.service"
 # The web server is stopped with its socket: a request on that would start it again
 STOP_WEB, START_WEB = "systemctl stop mycodo-web.socket mycodo-web.service", "systemctl start mycodo-web.service"
 # On the way back, the web server and its socket are started as they were
 WEB_BACK = "systemctl start mycodo-web.socket mycodo-web.service"
+UNITS = (
+    "mycodo-modules.socket mycodo-daemon.service mycodo-web.socket mycodo-web.service mycodo-recover.service "
+    "mycodo-update.socket"
+)
+# The one that undoes a cut is enabled before the others
+ENABLE = f"systemctl enable --quiet {UNITS.replace(' mycodo-recover.service', '')}"
 # After the daemon, which stops the users' Outputs through it: the service that runs users' modules
 STOP_MODULES = "systemctl stop mycodo-modules.socket mycodo-modules.service"
 MODULES_USER = (
     "useradd --system --user-group --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin mycodo-modules"
 )
-
-
-@pytest.fixture
-def source(tmp_path):
-    """A folder that looks like a checkout of Mycodo."""
-    folder = tmp_path / "checkout"
-    (folder / "mycodo").mkdir(parents=True)
-    for name in ("pyproject.toml", "uv.lock", "mycodo/__init__.py"):
-        (folder / name).write_text("", encoding="utf-8")
-    return folder
-
-
-@pytest.fixture
-def ready(system, source, tmp_path, monkeypatch):
-    """A system an install works on: uv builds a release, Python is new enough, and Mycodo answers once it runs."""
-    uv = tmp_path / "uv"
-    uv.write_text("", encoding="utf-8")
-
-    def build(words, env):
-        if words[:2] == [str(uv), "sync"]:
-            venv = Path(env["UV_PROJECT_ENVIRONMENT"])
-            (venv / "bin").mkdir(parents=True)
-            (venv / "bin/mycodo-daemon").write_text("", encoding="utf-8")
-            (venv / "bin/mycodo-web").write_text("", encoding="utf-8")
-            (venv / "bin/mycodo-modules").write_text("", encoding="utf-8")
-            # uv leaves a lock file anyone can write
-            (venv / ".lock").write_text("", encoding="utf-8")
-            (venv / ".lock").chmod(0o666)
-
-    system.effects.append(build)
-    system.answers["/usr/bin/python3 -c"] = Result(0, "True\n", "")
-    system.answers["git -C"] = Result(0, "616174814\n", "")
-    monkeypatch.setattr(install, "daemon_status", lambda socket: DAEMON if system.active else None)
-    monkeypatch.setattr(status, "daemon_status", lambda socket: DAEMON if system.active else None)
-    monkeypatch.setattr(install, "web_ready", lambda socket: "mycodo-web.service" in system.running)
-    monkeypatch.setattr(status, "web_ready", lambda socket: "mycodo-web.service" in system.running)
-    monkeypatch.delenv("SUDO_USER", raising=False)
-    return install.Options(source=source, uv=str(uv))
 
 
 def releases(system):
@@ -109,6 +73,8 @@ def test_a_first_install_lays_out_the_installation(system, ready, influx):
         "sync", "--locked", "--no-dev", "--no-editable", "--compile-bytecode", "--python", "/usr/bin/python3",
         # Without this uv installs the build it kept from the last install: the code from before
         "--reinstall-package", "mycodo",
+        # And hatchling, which builds it, comes from the lock file too
+        "--group", "build", "--no-build-isolation-package", "mycodo",
         "--project", str(ready.source),
     ]  # fmt: skip
     venv = system.path(f"/opt/mycodo/releases/{release}/venv")
@@ -145,19 +111,23 @@ def test_a_first_install_lays_out_the_installation(system, ready, influx):
     assert "Type=notify\n" in unit and "WatchdogSec=30\n" in unit and "StateDirectory=mycodo\n" in unit
     # /var/log/mycodo is Mycodo 8's: the service isn't given it
     assert "LogsDirectory" not in unit
-    assert system.ran("systemctl")[-14:] == [
-        "systemctl daemon-reload",
-        "systemctl enable --quiet mycodo-modules.socket mycodo-daemon.service mycodo-web.socket mycodo-web.service",
+    assert system.ran("systemctl")[-17:] == [
         "systemctl is-active --quiet mycodo-modules.socket",
         "systemctl is-active --quiet mycodo-daemon.service",
         "systemctl is-active --quiet mycodo-web.socket",
         "systemctl is-active --quiet mycodo-web.service",
+        # What undoes a cut comes first, before there's anything to undo
+        "systemctl daemon-reload",
+        "systemctl enable --quiet mycodo-recover.service",
+        "systemctl daemon-reload",
+        ENABLE,
         # The web server asks the daemon: it's stopped first and started last
         STOP_WEB,
         STOP,
         STOP_MODULES,
         START,
         START_WEB,
+        "systemctl start mycodo-update.socket",
         "systemctl is-active --quiet nginx",
         "systemctl is-enabled --quiet nginx",
         "systemctl reload nginx",
@@ -192,13 +162,97 @@ def test_installing_again_switches_to_a_new_release_and_keeps_the_one_before(sys
     assert f"Removing the old release {first}" in said
 
 
+def test_the_lock_file_has_what_builds_mycodo():
+    with (HERE / "pyproject.toml").open("rb") as opened:
+        project = tomllib.load(opened)
+    assert [re.match(r"[\w-]+", one).group() for one in project["dependency-groups"]["build"]] == project[
+        "build-system"
+    ]["requires"]
+    with (HERE / "uv.lock").open("rb") as opened:
+        locked = {one["name"]: one for one in tomllib.load(opened)["package"]}
+    waiting, seen = ["hatchling"], set()
+    while waiting:
+        name = waiting.pop()
+        seen.add(name)
+        assert all(wheel["hash"].startswith("sha256:") for wheel in locked[name]["wheels"])
+        waiting += [one["name"] for one in locked[name].get("dependencies", ()) if one["name"] not in seen]
+    assert "pluggy" in seen
+
+
 @linux
+def test_the_settings_file_is_only_written_when_something_changes(system, ready, monkeypatch):
+    options = install.Options(source=ready.source, uv=ready.uv, no_influxdb=True)
+    install.install(system, options, quiet)
+    file = system.path("/etc/mycodo/mycodo.toml")
+    # Edited by hand, with a remark, and in an order of its own
+    file.write_text("# The one in the shed\n" + file.read_text(encoding="utf-8") + "\n\n", encoding="utf-8")
+    text = file.read_text(encoding="utf-8")
+    install.install(system, options, quiet)
+    assert file.read_text(encoding="utf-8") == text
+
+    # And a disk that's full while it's written doesn't cost what was in it
+    def full(*arguments):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(os, "fsync", full)
+    with pytest.raises(OSError, match="No space left"):
+        install.install(system, dataclasses.replace(options, https_port=9443), quiet)
+    monkeypatch.undo()
+    assert file.read_text(encoding="utf-8") == text and system.owned["etc/mycodo/mycodo.toml"][2] == 0o640
+
+
+@linux
+def test_what_a_build_fetched_isnt_used_again_after_a_power_cut(system, ready, influx, monkeypatch):
+    """uv puts a file under its name when it's written, and not when it's on the disk: a cut leaves it empty."""
+    options = install.Options(source=ready.source, uv=ready.uv, influxdb_url=influx.url)
+    install.install(system, options, quiet)
+    cache = system.path("/var/cache/mycodo-admin")
+    mark, fetched = cache / install.BUILDING, cache / "a wheel"
+    assert not mark.exists()
+    fetched.write_text("half", encoding="utf-8")
+    run, marked = system.run, []
+
+    def look(command, **more):
+        if "sync" in command[1:2]:
+            marked.append((mark.read_text(encoding="ascii"), system.commands[-1], fetched.exists()))
+        return run(command, **more)
+
+    monkeypatch.setattr(system, "run", look)
+    # Killed in the middle, on a system that went on running: what's there is whole
+    mark.write_text(system.boot(), encoding="ascii")
+    install.install(system, options, quiet)
+    # The mark is on the disk before anything is fetched
+    assert marked == [(system.boot(), ["sync"], True)] and not mark.exists()
+    mark.write_text("the start before", encoding="ascii")
+    said = []
+    install.install(system, options, said.append)
+    assert marked[1] == (system.boot(), ["sync"], False) and not mark.exists()
+    assert any("cut off" in line for line in said)
+
+
+@linux
+def test_a_release_that_was_never_finished_is_removed(system, ready, influx):
+    options = install.Options(source=ready.source, uv=ready.uv, influxdb_url=influx.url)
+    install.install(system, options, quiet)
+    unfinished = system.path("/opt/mycodo/releases/dev-cut-off")
+    unfinished.mkdir()
+    # Nothing says yet which release ran before: it could be this one
+    install.remove_unfinished(system, quiet)
+    assert unfinished.exists()
+    install.install(system, options, quiet)
+    install.install(system, options, quiet)
+    kept = releases(system)
+    unfinished.mkdir(exist_ok=True)
+    install.remove_unfinished(system, quiet)
+    assert releases(system) == kept and len(kept) == 2 and not unfinished.exists()
+
+
 def test_a_daemon_that_doesnt_come_up_puts_the_release_before_back(system, ready, influx, monkeypatch):
     options = install.Options(source=ready.source, uv=ready.uv, influxdb_url=influx.url)
     install.install(system, options, quiet)
     (first,) = releases(system)
-    monkeypatch.setattr(install, "daemon_status", lambda socket: None)
-    monkeypatch.setattr(install, "HEALTH_TIMEOUT", 0.2)
+    monkeypatch.setattr(switch, "daemon_status", lambda socket: None)
+    monkeypatch.setattr(switch, "HEALTH_TIMEOUT", 0.2)
     system.answers["journalctl -u mycodo-daemon.service"] = Result(0, "ERROR The settings database is at 0002\n", "")
     said = []
     with pytest.raises(AdminError, match="didn't answer on /run/mycodo/daemon.sock within 0.2 seconds") as error:
@@ -228,8 +282,8 @@ def test_going_back_also_puts_the_settings_back(system, ready, monkeypatch):
             database.with_name("mycodo.db-wal").write_text("", encoding="utf-8")
 
     system.effects.append(new_daemon_makes_its_database)
-    monkeypatch.setattr(install, "daemon_status", lambda socket: None)
-    monkeypatch.setattr(install, "HEALTH_TIMEOUT", 0.2)
+    monkeypatch.setattr(switch, "daemon_status", lambda socket: None)
+    monkeypatch.setattr(switch, "HEALTH_TIMEOUT", 0.2)
     with pytest.raises(AdminError, match="didn't answer"):
         install.install(
             system, install.Options(source=ready.source, uv=ready.uv, no_influxdb=True, new_database=True), quiet
@@ -251,40 +305,40 @@ def test_an_install_brings_the_database_to_the_new_release(system, ready, monkey
     assert not any("--upgrade-database" in words for words in system.commands)
     database.parent.mkdir(parents=True)
     database.write_text("as before", encoding="utf-8")
-    needed = True
 
     def new_release_upgrades(words, env):
         if "--upgrade-database" in words:
             # By the new release itself, while Mycodo is stopped, before it's the one that runs
             assert not system.active and f"/{current(system)}/" not in words[0]
-            if needed:
-                Path(words[words.index("--copy-to") + 1]).write_text(database.read_text("utf-8"), encoding="utf-8")
-                database.write_text("upgraded", encoding="utf-8")
+            Path(words[words.index("--copy-to") + 1]).write_text(database.read_text("utf-8"), encoding="utf-8")
+            database.write_text("upgraded", encoding="utf-8")
 
     system.effects.append(new_release_upgrades)
     # It doesn't come up: the release before has the database it can read
-    answers = install.daemon_status
-    monkeypatch.setattr(install, "daemon_status", lambda socket: None)
-    monkeypatch.setattr(install, "HEALTH_TIMEOUT", 0.2)
+    answers = switch.daemon_status
+    monkeypatch.setattr(switch, "daemon_status", lambda socket: None)
+    monkeypatch.setattr(switch, "HEALTH_TIMEOUT", 0.2)
     with pytest.raises(AdminError, match="didn't answer"):
         install.install(system, options, quiet)
     assert current(system) == first and system.runs and database.read_text(encoding="utf-8") == "as before"
     assert [file.name for file in database.parent.iterdir()] == ["mycodo.db"]
     # It does: a copy of the database as it was stays
-    monkeypatch.setattr(install, "daemon_status", answers)
+    monkeypatch.setattr(switch, "daemon_status", answers)
     said = []
     install.install(system, options, said.append)
     assert database.read_text(encoding="utf-8") == "upgraded"
     (copy,) = [file for file in database.parent.iterdir() if file != database]
     assert copy.name == f"mycodo.db.before-{current(system)}" and copy.read_text(encoding="utf-8") == "as before"
-    assert f"The settings database was upgraded. As it was before: {copy.name}" in said
+    assert f"The settings as they were are in {copy.name}" in said
     assert any(words[0] == "as:mycodo" and "--upgrade-database" in words for words in system.commands)
-    # Nothing to upgrade: nothing is copied, and nothing goes back when that release doesn't come up
-    needed = False
-    monkeypatch.setattr(install, "daemon_status", lambda socket: None)
-    with pytest.raises(AdminError, match="didn't answer"):
-        install.install(system, options, quiet)
-    assert database.read_text(encoding="utf-8") == "upgraded" and len(list(database.parent.iterdir())) == 2
+    # The newest three copies are kept, and every file that somebody named
+    own = database.with_name("mycodo.db.before-I-moved-it")
+    own.write_text("mine", encoding="utf-8")
+    for _ in range(4):
+        install.install(system, options, said.append)
+    copies = sorted(file.name for file in database.parent.iterdir() if file not in (database, own))
+    assert len(copies) == 3 and copies[-1] == f"mycodo.db.before-{current(system)}" and own.exists()
+    assert f"Removing the old copy of the settings {copy.name}" in said
 
 
 @linux
@@ -339,19 +393,19 @@ def test_whatever_goes_wrong_after_the_daemon_is_stopped_it_runs_again(system, r
     options = install.Options(source=ready.source, uv=ready.uv, no_influxdb=True)
     install.install(system, options, quiet)
     (first,) = releases(system)
-    switch = install._switch
+    points_to = switch._point_to
 
     def fails_once(system, release):
         if release.name != first:
             raise OSError("No space left on device")
-        switch(system, release)
+        points_to(system, release)
 
-    monkeypatch.setattr(install, "_switch", fails_once)
+    monkeypatch.setattr(switch, "_point_to", fails_once)
     with pytest.raises(OSError, match="No space left"):
         install.install(system, options, quiet)
     assert current(system) == first and releases(system) == [first]
     assert system.ran("systemctl")[-2:] == [START, WEB_BACK] and system.runs
-    monkeypatch.setattr(install, "_switch", switch)
+    monkeypatch.setattr(switch, "_point_to", points_to)
 
     # Something else where mycodo-admin's link goes doesn't stop an install
     command = system.path("/usr/local/bin/mycodo-admin")
@@ -373,8 +427,8 @@ def test_a_terminal_that_has_gone_away_doesnt_stop_the_way_back(system, ready, m
     options = install.Options(source=ready.source, uv=ready.uv, no_influxdb=True)
     install.install(system, options, quiet)
     (first,) = releases(system)
-    monkeypatch.setattr(install, "daemon_status", lambda socket: None)
-    monkeypatch.setattr(install, "HEALTH_TIMEOUT", 0.2)
+    monkeypatch.setattr(switch, "daemon_status", lambda socket: None)
+    monkeypatch.setattr(switch, "HEALTH_TIMEOUT", 0.2)
 
     def no_terminal(*arguments, **more):
         raise OSError(5, "Input/output error")
@@ -435,7 +489,7 @@ def test_a_first_install_that_doesnt_start_is_left_stopped_with_the_reason(syste
         STOP_WEB,
         STOP,
         STOP_MODULES,
-        "systemctl disable --quiet mycodo-modules.socket mycodo-daemon.service mycodo-web.socket mycodo-web.service",
+        f"systemctl disable --quiet {UNITS}",
     ]
     assert said[-1] == "Mycodo is left stopped"
     assert len(releases(system)) == 1
@@ -589,9 +643,10 @@ def test_influxdb_can_be_left_for_later_and_the_settings_started_over(system, re
         system, install.Options(source=ready.source, uv=ready.uv, no_influxdb=True, new_database=True), said.append
     )
     (aside,) = [file.name for file in database.parent.iterdir()]
-    assert aside.startswith("mycodo.db.before-dev-") and not database.exists()
+    # By another name than a copy's: nothing removes it by itself
+    assert aside.startswith("mycodo.db.aside-dev-") and not database.exists()
     # It was moved while Mycodo was stopped
-    assert system.ran("systemctl st")[-5:] == [STOP_WEB, STOP, STOP_MODULES, START, START_WEB]
+    assert system.ran("systemctl st")[-6:-1] == [STOP_WEB, STOP, STOP_MODULES, START, START_WEB]
     # Without starting: Mycodo is stopped, and that's said. Its site is in nginx for when it's started.
     install.install(
         system, install.Options(source=ready.source, uv=ready.uv, no_influxdb=True, no_start=True), said.append
@@ -694,10 +749,13 @@ def test_uninstalling_keeps_what_the_user_made_unless_told(system, ready, influx
     # again, which then runs on without its unit file. The daemon before the service it stops the users' Outputs
     # through.
     assert system.ran("systemctl disable --now") == [
+        "systemctl disable --now --quiet mycodo-update.socket mycodo-update.service",
         "systemctl disable --now --quiet mycodo-web.service mycodo-web.socket",
         "systemctl disable --now --quiet mycodo-daemon.service",
         "systemctl disable --now --quiet mycodo-modules.socket mycodo-modules.service",
+        "systemctl disable --now --quiet mycodo-recover.service",
     ]
+    assert not system.path("/var/lib/mycodo-update").exists()
     assert not list(system.path("/etc/systemd/system").iterdir())
     # Its site is out of nginx, which is told so. The folders of sites are nginx's own and stay.
     assert sorted(file.name for file in system.path("/etc/nginx").rglob("*")) == ["sites-available", "sites-enabled"]
@@ -732,8 +790,9 @@ def test_status_says_how_the_installation_is_doing(system, ready, influx, monkey
     said.clear()
     assert status.status(system, said.append) == 0
     (release,) = releases(system)
-    assert said[:7] == [
+    assert said[:8] == [
         f"Release: {release}",
+        f"Commit: {COMMIT} of 2026-12-29T20:14:12Z",
         "Daemon service: active, enabled at boot",
         "Web service: active, enabled at boot",
         # Started when the daemon first has a module of a user's to run
@@ -749,7 +808,7 @@ def test_status_says_how_the_installation_is_doing(system, ready, influx, monkey
     assert status.status(system, again.append) == 1
     assert "Service for users' modules: its socket is inactive, so users' own modules can't run" in again
     system.running.add("mycodo-modules.socket")
-    assert said[7:9] == [f"InfluxDB: answers at {influx.url}, bucket mycodo", "Web interface: https://growbox/"]
+    assert said[8:10] == [f"InfluxDB: answers at {influx.url}, bucket mycodo", "Web interface: https://growbox/"]
     assert settings(system)["influxdb"]["token"] not in "\n".join(said)
 
     # What needs looking at makes it fail: a device in error, InfluxDB down, the daemon stopped
@@ -771,7 +830,7 @@ def test_status_says_how_the_installation_is_doing(system, ready, influx, monkey
     assert said[-1] == "Mycodo is stopped" and not system.active and not system.runs
     said.clear()
     assert status.status(system, said.append) == 1
-    assert said[1:3] == ["Daemon service: inactive, enabled at boot", "Web service: inactive, enabled at boot"]
+    assert said[2:4] == ["Daemon service: inactive, enabled at boot", "Web service: inactive, enabled at boot"]
     assert "Daemon: doesn't answer on /run/mycodo/daemon.sock" in said
     # Starting waits until both answer, and says which doesn't
     status.service(system, "start", said.append)
@@ -1240,8 +1299,8 @@ def test_a_system_without_openssl_is_told_before_the_release_is_built(system, re
 def test_a_web_server_that_doesnt_come_up_puts_the_release_before_back(system, ready, monkeypatch):
     install.install(system, options(ready), quiet)
     (first,) = releases(system)
-    monkeypatch.setattr(install, "web_ready", lambda socket: False)
-    monkeypatch.setattr(install, "HEALTH_TIMEOUT", 0.2)
+    monkeypatch.setattr(switch, "web_ready", lambda socket: False)
+    monkeypatch.setattr(switch, "HEALTH_TIMEOUT", 0.2)
     log = "ERROR mycodo.web: The web server couldn't start\n"
     system.answers["journalctl -u mycodo-web.service"] = Result(0, log, "")
     said = []
@@ -1258,14 +1317,18 @@ def test_going_back_to_a_release_from_before_the_web_interface(system, ready, mo
     (first,) = releases(system)
     # As a release from before this one: no web server in it, and only the daemon ran
     system.path(f"/opt/mycodo/releases/{first}/venv/bin/mycodo-web").unlink()
-    system.running.discard("mycodo-web.service")
-    monkeypatch.setattr(install, "daemon_status", lambda socket: None)
-    monkeypatch.setattr(install, "HEALTH_TIMEOUT", 0.2)
+    units = system.path("/etc/systemd/system")
+    for unit in ("mycodo-web.service", "mycodo-web.socket"):
+        system.running.discard(unit)
+        (units / unit).unlink()
+    monkeypatch.setattr(switch, "daemon_status", lambda socket: None)
+    monkeypatch.setattr(switch, "HEALTH_TIMEOUT", 0.2)
     with pytest.raises(AdminError, match="didn't answer"):
         install.install(system, options(ready), quiet)
-    # The daemon runs again. The web service has nothing to run there, so it isn't started at boot either.
-    assert system.ran("systemctl")[-3:] == [
-        "systemctl disable --quiet mycodo-web.socket mycodo-web.service",
+    # The daemon runs again. The web service has nothing to run there, so its unit files are gone again.
+    assert not (units / "mycodo-web.service").exists() and not (units / "mycodo-web.socket").exists()
+    assert "systemctl disable --quiet mycodo-web.socket" in system.ran("systemctl disable")
+    assert system.ran("systemctl")[-2:] == [
         # The socket of the users' modules listened before, and does again
         "systemctl start mycodo-modules.socket",
         START,
@@ -1317,8 +1380,8 @@ def test_a_socket_that_listened_while_the_web_server_was_stopped_listens_again(s
     # The web server isn't running at this moment (stopped by hand, or between two restarts): a
     # request on its socket would start it
     system.running.discard("mycodo-web.service")
-    monkeypatch.setattr(install, "daemon_status", lambda socket: None)
-    monkeypatch.setattr(install, "HEALTH_TIMEOUT", 0.2)
+    monkeypatch.setattr(switch, "daemon_status", lambda socket: None)
+    monkeypatch.setattr(switch, "HEALTH_TIMEOUT", 0.2)
     with pytest.raises(AdminError, match="didn't answer"):
         install.install(system, options(ready), quiet)
     assert system.ran("systemctl")[-2:] == [START, "systemctl start mycodo-web.socket"]
@@ -1566,6 +1629,9 @@ def test_going_back_to_a_release_from_before_users_modules_ran_apart(system, rea
     install.install(system, install.Options(source=ready.source, uv=ready.uv, no_influxdb=True), quiet)
     (first,) = releases(system)
     system.path(f"/opt/mycodo/releases/{first}/venv/bin/mycodo-modules").unlink()
+    for unit in ("mycodo-modules.socket", "mycodo-modules.service"):
+        system.running.discard(unit)
+        (system.path("/etc/systemd/system") / unit).unlink()
     system.answers["git -C"] = Result(0, "aaaaaaaaa\n", "")
     system.answers[START] = Result(1, "", "Job for mycodo-daemon.service failed")
     with pytest.raises(AdminError, match="The daemon didn't start"):

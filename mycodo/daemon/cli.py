@@ -22,7 +22,7 @@ from mycodo import __version__
 from mycodo.config import Config, ConfigError, load
 from mycodo.daemon.api import create_app
 from mycodo.daemon.daemon import UNSET_FILE, Daemon, DaemonError
-from mycodo.db import Database, MigrationError, copy_to, current_revision, head_revision, upgrade
+from mycodo.db import Database, MigrationError, changed_since, copy_to, current_revision, head_revision, upgrade
 
 logger = logging.getLogger("mycodo.daemon")
 
@@ -133,7 +133,8 @@ def upgrade_database(config: Config, copy: Path | None) -> bool:
     """Bring the settings database to this version of Mycodo, for the installer: the daemon and the web
     server are stopped then. Nothing is changed when it can't be done.
 
-    :param copy: where the database is copied to first, when there's something to change
+    :param copy: where the database is copied to first, also when there's nothing to change: the new version may
+        still change a device's options when it starts
     """
     if _answers(config.daemon_socket):
         logger.error("The daemon is running: stop Mycodo first (mycodo-admin service stop)")
@@ -141,13 +142,29 @@ def upgrade_database(config: Config, copy: Path | None) -> bool:
     database = Database(config.database)
     try:
         before, needed = current_revision(database), head_revision()
-        if before not in (None, needed) and copy is not None:
+        if before is not None and copy is not None:
             copy_to(database, copy)
         upgrade(database)
         if before != needed:
             logger.info("The settings database went from revision %s to %s", before, needed)
     except (MigrationError, OSError, sqlite3.Error, SQLAlchemyError) as error:
         logger.error("The settings database couldn't be upgraded, and is as it was: %s", error)
+        return False
+    finally:
+        database.close()
+    return True
+
+
+def copy_database(file: Path, copy: Path) -> bool:
+    """Copy a settings database, for mycodo-admin: it's root, and writes nothing where the mycodo user may."""
+    if not file.is_file():
+        logger.error("%s doesn't exist", file)
+        return False
+    database = Database(file)
+    try:
+        copy_to(database, copy)
+    except (MigrationError, OSError, sqlite3.Error) as error:
+        logger.error("%s couldn't be copied: %s", file, error)
         return False
     finally:
         database.close()
@@ -211,7 +228,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         "while Mycodo is stopped",
     )
     parser.add_argument(
+        "--copy-database", type=Path, metavar="FILE", help="copy this settings database to --copy-to, and leave"
+    )
+    parser.add_argument(
         "--copy-to", type=Path, metavar="FILE", help="with --upgrade-database: copy the database here before a change"
+    )
+    parser.add_argument(
+        "--settings-changed-since",
+        type=Path,
+        metavar="FILE",
+        help="say yes or no: whether a newer version of Mycodo changed the settings since this copy of them was made",
     )
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s", stream=sys.stderr)
@@ -226,13 +252,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if args.stop_outputs:
             return _leave(0 if asyncio.run(stop_outputs(load(args.config))) else 1)
+        if args.settings_changed_since:
+            print("yes" if changed_since(load(args.config).database, args.settings_changed_since) else "no")
+            return 0
+        if args.copy_database:
+            if args.copy_to is None:
+                parser.error("--copy-database needs --copy-to")
+            return 0 if copy_database(args.copy_database, args.copy_to) else 1
         if args.upgrade_database:
             return _leave(0 if upgrade_database(load(args.config), args.copy_to) else 1)
         asyncio.run(run(load(args.config)))
     except (ConfigError, DaemonError) as error:
         logger.error("%s", error)
         return _leave(1)
-    except (OSError, SQLAlchemyError) as error:
+    except (OSError, sqlite3.Error, SQLAlchemyError) as error:
         # A folder the daemon may not use, a database that can't be opened: said in a line, not a traceback
         logger.error("The daemon couldn't start: %s", error)
         return _leave(1)

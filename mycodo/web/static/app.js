@@ -234,12 +234,45 @@
       var when = new Date(time.getAttribute("datetime"));
       if (isNaN(when)) { return; }
       var today = when.toDateString() === new Date().toDateString();
-      time.textContent = today ? when.toLocaleTimeString() : when.toLocaleString();
+      time.textContent = today && !time.hasAttribute("data-with-day") ? when.toLocaleTimeString() : when.toLocaleString();
       time.title = when.toLocaleString();
     });
   }
   document.addEventListener("DOMContentLoaded", function () { localTimes(document); });
   document.addEventListener("htmx:after:swap", function (event) { localTimes(event.target || document); });
+
+  // While Mycodo is updated its page asks how it goes. The web server is started again in the middle, so no answer,
+  // or one that says it isn't there, is waited out. The login stays: when it has run out, the page is loaded anew.
+  document.addEventListener("DOMContentLoaded", function () {
+    var part = document.querySelector("[data-updating]");
+    if (!part || !window.fetch) { return; }
+    var away = document.querySelector("[data-updating-away]");
+    function askAgain(there) {
+      away.hidden = there;
+      window.setTimeout(askHow, there ? 1000 : 2000);
+    }
+    function askHow() {
+      fetch(part.getAttribute("data-updating"), { credentials: "same-origin", cache: "no-store" }).then(function (answer) {
+        if (answer.redirected || answer.status === 401) { window.location.reload(); return null; }
+        // It went back to a version that doesn't have this page
+        if (answer.status === 404) { window.location.assign("/system"); return null; }
+        if (!answer.ok) { throw new Error("not there"); }
+        return answer.text().then(function (page) {
+          var fresh = new DOMParser().parseFromString(page, "text/html").querySelector("[data-state]");
+          if (!fresh) { throw new Error("something else"); }
+          var shown = part.querySelector("details");
+          var open = shown && shown.open;
+          part.replaceChildren(fresh);
+          if (open && part.querySelector("details")) { part.querySelector("details").open = true; }
+          localTimes(part);
+          if (fresh.getAttribute("data-state") === "running") { askAgain(true); return; }
+          // Over: the whole page again, from the version that runs now
+          window.location.reload();
+        });
+      }).catch(function () { askAgain(false); });
+    }
+    window.setTimeout(askHow, 1000);
+  });
 
   // A method's table and its settings are each saved by a button of their own. Leaving the page with one of
   // them changed, also by saving the other, asks first.
