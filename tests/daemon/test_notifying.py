@@ -847,6 +847,37 @@ async def test_that_mycodo_ended_is_told_however_long_it_takes(told):
     assert told.titles == ["Mycodo ended unexpectedly"]
 
 
+@pytest.mark.parametrize("settings_put_right", [False, True])
+async def test_that_mycodo_ended_isnt_lost_when_its_refused(told, settings_put_right):
+    await told.begun()
+    told.fails = NotSent("550 no such user", final=True)
+    await told.again(stops=False)
+    await told.after(1000)
+    told.fails = None
+    assert not told.sent
+    if settings_put_right:
+        await told.notifier.settings_changed()
+        await told.after(5)
+    else:
+        await told.after(25 * HOUR, step=30)
+    assert told.titles == ["Mycodo ended unexpectedly"] and not told.notifier._queue
+
+
+async def test_one_that_may_have_been_sent_is_tried_once_another_is_sent(told):
+    """The third try comes an hour after the second. The server answers long before that."""
+    await told.begun()
+    told.fails = NotSent("got it and didn't say whether it's sent", unsure=True)
+    told.is_now(HEATER, "error", "Stuck")
+    await told.after(700)
+    assert told.notifier._queue[0].refused == 2
+    told.fails = None
+    await told.after(100)
+    assert not told.sent
+    told.is_now(FAN, "error", "No answer")
+    await told.after(320)
+    assert told.titles == ["Fan has a problem", "Heater has a problem"]
+
+
 async def test_whats_told_of_a_device_arrives_in_order(told):
     """A server that takes a message only later: the one after it waits, and another device's doesn't."""
     await told.begun()

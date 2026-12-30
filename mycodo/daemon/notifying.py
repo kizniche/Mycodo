@@ -132,6 +132,8 @@ class Waiting:
     tries: int = 0
     # How often it was refused for good, or may have been sent
     refused: int = 0
+    # The last try may have sent it
+    unsure: bool = False
     next_at: float = 0.0
     # The ID and the name of the device whose Action wants it sent: how it went is a line of its log
     device: tuple[str, str] | None = None
@@ -684,12 +686,18 @@ class Notifier:
                 said = without_addresses(str(error))
                 one.tries += 1
                 one.refused += error.final or error.unsure
+                one.unsure = error.unsure
                 self._changed = True
                 if one.refused >= FEW and error.unsure:
                     log.error("It isn't known whether a message was sent (%s): %s", one.mail.title, said)
                     # More often than not it was
                     self._know(one.about)
                     self._drop(one)
+                    continue
+                if one.refused >= FEW and one.about.ended and not one.about.sent:
+                    # Nothing would tell of it anew: it's kept for a day, or until the settings are changed
+                    log.error("It's refused, and tried again in a day (%s): %s", one.mail.title, said)
+                    one.refused, one.next_at = 0, self._now() + GIVEN_UP
                     continue
                 if one.refused >= FEW:
                     log.error("A message is given up, since it's refused (%s): %s", one.mail.title, said)
@@ -722,6 +730,10 @@ class Notifier:
     def _was_sent(self, one: Waiting) -> None:
         self._went(one.way)
         self._know(one.about)
+        # The server answers again: one it didn't answer before needn't wait for its time
+        for other in self._queue:
+            if other.way == one.way and other.unsure and other is not one:
+                other.unsure, other.next_at = False, 0.0
 
     def _know(self, about: About) -> None:
         """The user knows of what a message tells."""
