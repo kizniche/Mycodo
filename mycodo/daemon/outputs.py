@@ -286,6 +286,7 @@ class OutputRunner(Runner):
         wants_off: Callable[[str, bool], str | None] | None = None,
         kept_off: Callable[[str], str | None] | None = None,
         stays_off: Callable[[str], bool] | None = None,
+        ends_with: Callable[[str], float | None] | None = None,
         on_longest: Callable[[str, bool], None] | None = None,
         setup_timeout: float = SETUP_TIMEOUT,
         stop_timeout: float = STOP_TIMEOUT,
@@ -310,6 +311,8 @@ class OutputRunner(Runner):
             was, or None
         :param stays_off: whether a user keeps a channel off by its ID, other than by a hold on itself: it isn't
             switched on when it stops
+        :param ends_with: when an Output that switches a channel goes off by itself, and the channel with it, by the
+            loop's clock, or None
         :param on_longest: told a channel's ID when its longest time on is over, and once more when it's
             off only later: then with True
         """
@@ -317,7 +320,7 @@ class OutputRunner(Runner):
         self._on_channel, self._blocked = on_channel, blocked
         self._resume = resume
         self._starts_off, self._wants_off, self._on_longest = starts_off, wants_off, on_longest
-        self._kept_off, self._stays_off = kept_off, stays_off
+        self._kept_off, self._stays_off, self._ends_with = kept_off, stays_off, ends_with
         self._retry_interval, self._check_interval = retry_interval, check_interval
         self._closing = False
         # Channels that couldn't be set to what they stop as
@@ -334,6 +337,10 @@ class OutputRunner(Runner):
         # one before it started, while it isn't known what time it is
         self._noted: dict[int, tuple[float, str]] = {}
         self._unclear: dict[int, dict[str, Any]] = {}
+        # Whether Mycodo stops, and this one in a moment
+        self.stops = False
+        # Since when one was on that was left as it was, by the loop's clock
+        self._on_since: dict[int, float] = {}
         # Set while its module's process has ended and there isn't another, and set when a channel has to
         # go off now, though the next process isn't due yet
         self._gone, self._wake = asyncio.Event(), asyncio.Event()
@@ -838,30 +845,54 @@ class OutputRunner(Runner):
 
     def _goes_on_ending(self, channel: ChannelState, kept: dict[str, Any]) -> None:
         """It goes off when it would have if Mycodo had gone on running."""
-        by = str(kept.get("by", TIMER))
-        self._off_later(channel, max(self._left_of(kept), 0.0), by, by not in (TIMER, LONGEST))
+        by, left = str(kept.get("by", TIMER)), max(self._left_of(kept), 0.0)
+        self._off_later(channel, left, by, by not in (TIMER, LONGEST))
+        if isinstance(was_on := kept.get("on"), int | float):
+            # Its longest time on goes on counting
+            self._on_since[channel.number] = asyncio.get_running_loop().time() - was_on - (kept["lasts"] - left)
         if not self._context.clock_right:
             self._unclear[channel.number] = kept
 
     def _note_end(self, channel: ChannelState) -> None:
         """Keep when a channel goes off, for one that would be left on by the next start. Saved when it changes, not
         when it stops: the power can be cut."""
-        if channel.overdue or channel.number in self._unclear or not self._started and channel.timer is None:
-            # Its off is still to be done, or what was saved before it started still counts
+        if channel.number in self._unclear:
+            # What was saved still counts
             return
-        key, saved = ENDS_KEY + channel.id, self._context.state
-        kept = channel.follows or channel.settings.get("default", OFF) == KEEP
-        if channel.timer is not None and kept and not channel.dose:
-            now, (when, by) = asyncio.get_running_loop().time(), (channel.timer.when(), channel.timer_by)
+        now, key, saved = asyncio.get_running_loop().time(), ENDS_KEY + channel.id, self._context.state
+        kept = channel.settings.get("default", OFF) == KEEP and not channel.dose
+        ends: list[tuple[float, str]] = []
+        if channel.overdue:
+            # Its off was asked for and couldn't be done: the next start does it
+            ends.append((0.0, channel.timer_by))
+        elif not self._started and channel.timer is None:
+            return
+        elif self._closing or self.stops:
+            # As it was before it stops, unless that switched it off
+            if channel.on is False:
+                saved.pop(key, None)
+            return
+        elif channel.timer is not None:
+            ends.append((channel.timer.when(), channel.timer_by))
+        if channel.on and self._ends_with is not None and (with_it := self._ends_with(channel.id)) is not None:
+            ends.append((with_it, TIMER))
+        if ends and kept:
+            when, by = min(ends)
             before = self._noted.get(channel.number)
             if before is None or before[1] != by or abs(before[0] - when) > 1.0:
                 self._noted[channel.number] = when, by
-                at, right = datetime.now(UTC).isoformat(), self._context.clock_right
-                saved[key] = {"by": by, "at": at, "lasts": max(when - now, 0.0), "clock": right}
+                noted = {"by": by, "at": datetime.now(UTC).isoformat(), "clock": self._context.clock_right}
+                was_on = now - channel.on_at if channel.on and channel.on_at is not None else 0.0
+                saved[key] = noted | {"lasts": max(when - now, 0.0), "on": max(was_on, 0.0)}
         elif channel.until is None or not kept:
             # Not one whose time is over just now: that's gone once it's off
             self._noted.pop(channel.number, None)
             saved.pop(key, None)
+
+    def note_end(self, number: int) -> None:
+        """An Output that switches one goes off at another time now, or not by itself any more."""
+        if not self._stopped:
+            self._note_end(self.channels[number])
 
     def clock_was_moved(self, seconds: float, was_right: bool) -> None:
         super().clock_was_moved(seconds, was_right)
@@ -1722,8 +1753,9 @@ class OutputRunner(Runner):
         if channel.type != "on_off":
             channel.amount = None if isinstance(reported, bool) else reported
         now = asyncio.get_running_loop().time()
+        since = self._on_since.pop(channel.number, now)
         if channel.on:
-            channel.on_at = now
+            channel.on_at = since if by == LEFT else now
         else:
             channel.off_at = channel.last_on_at = now
         channel.by, channel.since, channel.problem = by, datetime.now(UTC), ""

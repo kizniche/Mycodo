@@ -270,6 +270,15 @@ def test_an_output_that_is_kept_off_or_on_for_a_time(client, updating):
     timed = {"override": {"state": "on", "until": "2026-12-29T11:00:00+00:00"}}
     states[relay.id] = {"channel": relay.id, "state": "on", "wanted": timed}
     assert said()[one] == ("on", "on", "on", True)
+    # Or for a time of an output that switches it. An inverted one goes on then.
+    client.devices.update_channel(dimmer.id, settings={"shutdown": "keep", "default": "keep"})
+    states.clear()
+    states.update({channel.id: {"channel": channel.id, "state": "on"} for channel in (relay, dimmer)})
+    states[both.id] = {"channel": both.id, "state": "on", "until": "2026-12-29T11:00:00+00:00"}
+    assert said() == {one: ("on", "on", "on", True), two: ("on", "on", "on", False)}
+    states.pop(both.id)
+    states.pop(dimmer.id)
+    states[relay.id] = {"channel": relay.id, "state": "on", "wanted": timed}
     timed["override"]["until"] = None
     assert said()[one] == ("on", "on", "on", False)
     assert "as soon as Mycodo runs again" not in client.get("/system/update").text

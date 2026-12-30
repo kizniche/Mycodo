@@ -23,7 +23,7 @@ from mycodo.admin.system import UPDATE_SOCKET, UPDATE_STATE, AdminError, System
 from mycodo.db import DeviceKind, Permission, changed_since
 from mycodo.services import DeviceInfo
 from mycodo.services.linked import MODULE_ID as LINKED
-from mycodo.services.linked import links
+from mycodo.services.linked import Link, links
 from mycodo.services.settings import LOOK_FOR_UPDATES, SettingsService
 from mycodo.web.devices import Site
 
@@ -93,6 +93,34 @@ class Meanwhile:
     ends: bool = False
 
 
+def _switched(outputs: Sequence[DeviceInfo]) -> dict[str, list[Link]]:
+    """What each channel of an Output that switches others switches."""
+    return {
+        channel.id: links(device.options)
+        for device in outputs
+        if device.module == LINKED and device.enabled
+        for channel in device.channels
+    }
+
+
+def _ending(outputs: Sequence[DeviceInfo], live: dict[str, dict[str, Any]]) -> set[str]:
+    """The channels that go off when a time ends, their own or that of an Output that switches them."""
+    switched = _switched(outputs)
+    waiting = [(channel_id, False) for channel_id, said in live.items() if _until(said) is not None]
+    seen = set()
+    while waiting:
+        one, inverted = waiting.pop()
+        if (one, inverted) in seen:
+            continue
+        seen.add((one, inverted))
+        waiting += [(link.channel_id, link.invert != inverted) for link in switched.get(one, ())]
+    return {one for one, inverted in seen if not inverted}
+
+
+def _until(said: dict[str, Any]) -> Any:
+    return said.get("until") or ((said.get("wanted") or {}).get("override") or {}).get("until")
+
+
 def _kept(outputs: Sequence[DeviceInfo], live: dict[str, dict[str, Any]]) -> tuple[set[str], set[str]]:
     """The channels that a hold or an override keeps off, which lasts over a restart. Also by way of an Output that
     switches them, as the daemon has it when they start and stop. And those that an override switches on once Mycodo
@@ -105,12 +133,7 @@ def _kept(outputs: Sequence[DeviceInfo], live: dict[str, dict[str, Any]]) -> tup
         elif override.get("state") == "off":
             found.add(channel_id)
             overridden.add(channel_id)
-    switched = {
-        channel.id: links(device.options)
-        for device in outputs
-        if device.module == LINKED and device.enabled
-        for channel in device.channels
-    }
+    switched = _switched(outputs)
     waiting = [(link.channel_id, link.invert, one in overridden) for one in found for link in switched.get(one, ())]
     seen, goes_on = set(), set()
     while waiting:
@@ -134,7 +157,7 @@ def meanwhile(outputs: Sequence[DeviceInfo], live: dict[str, dict[str, Any]]) ->
             return str(state)
         return f"{round(state, 1):g} %" if state else "off"
 
-    found, (kept_off, goes_on) = [], _kept(outputs, live)
+    found, (kept_off, goes_on), ending = [], _kept(outputs, live), _ending(outputs, live)
     for device in outputs:
         if device.module == LINKED or not device.enabled:
             # One that's linked switches others, and each of those does what it's set to itself
@@ -154,9 +177,7 @@ def meanwhile(outputs: Sequence[DeviceInfo], live: dict[str, dict[str, Any]]) ->
             if {now, stopped, after} == {"off"}:
                 continue
             name = device.name if len(device.channels) == 1 else f"{device.name}, {channel.name or channel.number}"
-            override = ((said or {}).get("wanted") or {}).get("override") or {}
-            until = (said or {}).get("until") or override.get("until")
-            timed = until is not None and channel.id not in kept_off and now not in ("off", "unknown")
+            timed = channel.id in ending and channel.id not in kept_off and now not in ("off", "unknown")
             found.append(Meanwhile(name, now, stopped, after, now == stopped == after, left and timed))
     return found
 

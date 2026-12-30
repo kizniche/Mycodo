@@ -38,6 +38,7 @@ from mycodo.daemon.libraries import TYPED, Libraries, NoLibraries
 from mycodo.daemon.linked import LinkedRunner, Others
 from mycodo.daemon.methods import CLOCK_JUMP, Methods, Picked, RunAsKept, Seen
 from mycodo.daemon.outputs import (
+    ENDS_KEY,
     HOLD_KEY,
     OFF,
     ON,
@@ -249,12 +250,11 @@ class Daemon:
             self._wanted_of,
             self._is_starting,
             self.sharing.look_again,
+            self._note_end,
         )
         # The Outputs that switch others and aren't started yet: their channel, what it switches, and whether
         # it's held off
         self._linked_yet: dict[str, tuple[str, list[Link], bool]] = {}
-        # The devices that are still to be started, as Mycodo starts
-        self._to_start: set[str] = set()
         # The devices whose settings are being taken up: one that runs is stopped and started again
         self._reloading: set[str] = set()
         # Why options that an older version of a module saved couldn't be converted
@@ -493,13 +493,8 @@ class Daemon:
         for device_id, state in saved.items():
             # Before the first Output starts, which can be one of theirs
             self.sharing.restore(device_id, state)
-        self._to_start = {device.id for device in active}
         for device in sorted(active, key=lambda one: _ORDER.index(DeviceKind(one.kind))):
             await self._start(device)
-            self._to_start.discard(device.id)
-            if device.kind == DeviceKind.OUTPUT and device.id not in self._runners:
-                # It can't run: those that switch it don't wait for it any longer
-                self._tell_linked(device.id)
         self._linked_yet = {}
         for parent_id in list(self._lists):
             await self._take_up_actions(parent_id)
@@ -546,6 +541,9 @@ class Daemon:
         await self.sharing.stop()
         # Those that are held off count for as long as others stop
         self._linked_yet = self._all_linked()
+        for runner in self._runners.values():
+            if isinstance(runner, OutputRunner):
+                runner.stops = True
         runners, self._runners = self._runners, {}
         held, self._held, self._holding = self._held, {}, frozenset()
         results = await asyncio.gather(*(runner.stop() for runner in runners.values()), return_exceptions=True)
@@ -624,10 +622,14 @@ class Daemon:
             await self._take_up_actions(parent_id, again=(device_id,))
             return self.status_of(device_id)
         self._reloading.add(device_id)
+        switched = self._switched_by(device_id)
         try:
             return await self._reload(device_id)
         finally:
             self._reloading.discard(device_id)
+            for channel_id in switched - self._switched_by(device_id):
+                # It doesn't go off with that one any more
+                self._note_end(channel_id)
             if device_id in self.methods.runs:
                 await self._look_at_runs((device_id,))
             self._tell_linked(device_id)
@@ -1210,6 +1212,7 @@ class Daemon:
             if other:
                 # Another pin or address now: what the one before was left at says nothing about it
                 del self._left[device_id]
+                await self._in_database(self._forget_ends, device_id)
             if self._give_up(device_id, device, self._pins_in_use(), other) or noted:
                 await asyncio.to_thread(self._keep_unset)
             self._changed_at[device_id] = device.updated_at
@@ -1507,12 +1510,46 @@ class Daemon:
                 waiting += [(link.channel_id, link.invert != goes_on) for link in switched.get(one, ())]
         return None
 
+    def _ends_with(self, channel_id: str) -> float | None:
+        """When an Output that switches a channel goes off by itself, also by way of another: the first of them. One
+        that's inverted there goes on then."""
+        linked = [one for one in self._runners.values() if isinstance(one, LinkedRunner)]
+        switched = {channel.id: one.links for one in linked for channel in one.channels.values()}
+        found = []
+        for one in linked:
+            if (when := one.ends_at()) is None:
+                continue
+            waiting, seen = [(link.channel_id, link.invert) for link in one.links], set()
+            while waiting:
+                which = waiting.pop()
+                if which in seen:
+                    continue
+                seen.add(which)
+                waiting += [(link.channel_id, link.invert != which[1]) for link in switched.get(which[0], ())]
+            if (channel_id, False) in seen:
+                found.append(when)
+        return min(found, default=None)
+
+    def _switched_by(self, device_id: str) -> set[str]:
+        """The channels that an Output switches by itself, if it's one that does."""
+        runner = self._runners.get(device_id)
+        return {link.channel_id for link in runner.links} if isinstance(runner, LinkedRunner) else set()
+
+    def _note_end(self, channel_id: str) -> None:
+        found = self._running_channel(channel_id)
+        if found is not None:
+            found[0].note_end(found[1])
+
+    def _forget_ends(self, device_id: str) -> None:
+        """What was saved of when an Output's channels go off was for something else."""
+        saved = SavedState(self.database, device_id)
+        for key in [key for key in saved if key.startswith(ENDS_KEY)]:
+            del saved[key]
+
     def _is_starting(self, channel_id: str) -> bool:
         device_id = self.sharing.device_of(channel_id) or ""
         runner = self._runners.get(device_id)
-        if device_id in self._reloading or device_id in self._to_start:
-            return True
-        return isinstance(runner, OutputRunner) and runner.is_starting
+        return device_id in self._reloading or (isinstance(runner, OutputRunner) and runner.is_starting)
 
     def _tell_linked(self, device_id: str) -> None:
         """An Output runs now, or doesn't any more: those that switch others look whether it's one of theirs."""
@@ -1869,6 +1906,7 @@ class Daemon:
                 wants_off=self.sharing.wants_off,
                 kept_off=self._kept_off,
                 stays_off=self._stays_off,
+                ends_with=self._ends_with,
                 on_longest=self.sharing.ran_out,
                 stop_timeout=self._stop_timeout,
                 calls=apart,

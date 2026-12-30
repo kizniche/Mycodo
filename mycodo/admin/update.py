@@ -407,10 +407,13 @@ class Service:
     def _after_a_cut(self) -> None:
         """Clean up after this service itself was killed in the middle of an update."""
         system = self._updates.system
-        with contextlib.suppress(AdminError), one_update(system), install.one_at_a_time(system):
-            went_back = switch.undo_a_cut(system, logger.warning)
-            install.remove_unfinished(system, logger.info)
-            cut_off(system, went_back, "It was ended in the middle of it")
+        try:
+            with one_update(system), install.one_at_a_time(system):
+                went_back = switch.undo_a_cut(system, logger.warning)
+                install.remove_unfinished(system, logger.info)
+                cut_off(system, went_back, "It was ended in the middle of it")
+        except AdminError as error:
+            logger.warning("%s", error)
 
     def _answer(self, connection: socket.socket) -> None:
         connection.settimeout(REQUEST_TIMEOUT)

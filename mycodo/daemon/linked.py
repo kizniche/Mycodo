@@ -18,8 +18,8 @@ from typing import Any
 from mycodo.daemon import outputs
 from mycodo.daemon.context import OUTPUT_TIMEOUT
 from mycodo.daemon.outputs import (
-    ENDS_KEY,
     HOLD_KEY,
+    LEFT,
     LONGEST,
     MEMBERS,
     OFF,
@@ -59,6 +59,8 @@ class Others:
     starting: Callable[[str], bool]
     # Has what's asked of a channel looked at once more, also soon after it couldn't be done
     look_again: Callable[[str], None]
+    # Has a channel keep when it goes off, over a restart: this one's time ends for it too
+    note_end: Callable[[str], None]
 
 
 @dataclass(frozen=True)
@@ -170,8 +172,6 @@ class LinkedRunner(OutputRunner):
                     # What it was at counts until it's there again: it isn't off meanwhile
                     self._unknown |= {link.channel_id for link in self.links if self._at(link) is None}
                     return
-                if not self._is_ending(channel):
-                    return
                 await self._switch_late(channel)
                 self._follow(channel)
 
@@ -199,7 +199,9 @@ class LinkedRunner(OutputRunner):
             if link.channel_id not in came or state is None or not state.by.startswith(STARTUP):
                 continue
             # A hold switches nothing on by itself: an inverted one is what it's set to start as
-            if self._at(link) != wanted and not (channel.hold == OFF and link.invert):
+            ends = wanted and not link.invert and state.until is not None and state.by == LEFT
+            if (self._at(link) != wanted or ends) and not (channel.hold == OFF and link.invert):
+                # Also one that's on for what was left of a time: it's asked for without that now
                 late.append(link)
         if late:
             self._last = wanted
@@ -335,11 +337,7 @@ class LinkedRunner(OutputRunner):
                     await self._switch_late(channel)
                 else:
                     self._context.state.pop(HOLD_KEY + channel.id, None)
-            if was is None and isinstance(kept := self._context.state.get(ENDS_KEY + channel.id), dict):
-                # They were on for a time as Mycodo stopped. Where they're left as they are, that goes on.
-                self._unclear[channel.number] = kept
-            if self._is_ending(channel):
-                self._follow(channel)
+            self._follow(channel)
             self._tell(channel)
 
         return False, channel, start
@@ -348,25 +346,17 @@ class LinkedRunner(OutputRunner):
         self._no_rest_later()
         if not self._others.stopping():
             await super()._shut_down()
-            # Each of them is what somebody makes of it from here on: activating this one again switches nothing
-            for channel in self.channels.values():
-                self._context.state.pop(ENDS_KEY + channel.id, None)
 
-    def _is_ending(self, channel: ChannelState) -> bool:
-        """Has it go off when a time ends that was saved, once all of them have started: it can be over already, and
-        they couldn't be switched before. False until then. What it's at isn't said either: on without an end would
-        be as good as switched on by hand for good."""
-        if channel.timer is None and (kept := self._unclear.get(channel.number)) is not None:
-            self._goes_on_ending(channel, kept)
-            return channel.timer is not None
-        return True
+    def ends_at(self) -> float | None:
+        """When it goes off by itself, by the loop's clock, and its outputs with it. None when it doesn't."""
+        ends = [one.timer.when() for one in self.channels.values() if one.timer is not None]
+        return min(ends, default=None)
 
-    def _goes_on_ending(self, channel: ChannelState, kept: dict[str, Any]) -> None:
-        if any(self._comes(link) for link in self.links):
-            self._no_timer(channel)
-            self._unclear[channel.number] = kept
-        else:
-            super()._goes_on_ending(channel, kept)
+    def _note_end(self, channel: ChannelState) -> None:
+        """Each of them keeps that itself: which of them are left as they are at the start, and which of them is
+        there then, is its own matter. This one starts without it, and follows them."""
+        for link in self.links:
+            self._others.note_end(link.channel_id)
 
     def _not_as_it_stops(self, channel: ChannelState) -> None:
         """Each of them that couldn't be switched is looked after by its own Output."""

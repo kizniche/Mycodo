@@ -261,74 +261,254 @@ async def test_an_off_that_fails_after_the_restart_is_tried_again(daemon, again,
     assert sets(valves, 0) == [(0, "off", None, None)] and state_of(last, pump).state == "off"
 
 
-@pytest.mark.parametrize("over", [False, True])
-async def test_linked_outputs_that_are_on_for_a_time(daemon, again, devices, valves, database, linked, over):
+# Linked outputs: each keeps by itself when it goes off
+
+
+async def linked_on(daemon, devices, valves, database, seconds=60, settings=(LEFT, LEFT), **how):
+    """Two outputs that are on for a time by way of one that switches both, once that's saved of each that's left."""
     valves.hardware = {0: False, 1: False}
-    tank = add(devices, "Tank", settings={0: LEFT, 1: LEFT})
-    both = link(devices, *tank.channels[:2])
+    tank = add(devices, "Tank", settings=dict(enumerate(settings)))
+    both = link(devices, *tank.channels[:2], **how)
     await daemon.start()
-    await at(daemon, both, "off")
-    await daemon.switch(both.channels[0].id, "on", duration=60, by=KYLE)
-    await is_saved(database, both)
+    await running(daemon, tank)
+    await running(daemon, both)
+    await daemon.switch(both.channels[0].id, "on", duration=seconds, by=KYLE)
+    for number, each in enumerate(settings):
+        if each.get("default") == "keep" and not (number == 1 and how.get("invert")):
+            await eventually(lambda number=number: saved(database, tank, number) is not None)
+    return tank, both
+
+
+def was_saved(database, device, seconds, lasts=60, numbers=(0, 1)):
+    for number in numbers:
+        kept = SavedState(database, device.id)
+        key = outputs.ENDS_KEY + device.channels[number].id
+        kept[key] = kept[key] | {"at": ago(seconds), "lasts": lasts}
+
+
+@pytest.mark.parametrize("over", [False, True])
+@pytest.mark.parametrize("reads", [False, True])
+async def test_linked_outputs_that_are_on_for_a_time(
+    daemon, again, devices, valves, database, linked, monkeypatch, over, reads
+):
+    """Also those that can't say what they're at."""
+    tank, both = await linked_on(daemon, devices, valves, database)
+    monkeypatch.setattr(valves, "reads", reads)
     await daemon.stop()
     assert valves.hardware[0] is True and valves.hardware[1] is True
-    pretend(database, both, at=ago(100 if over else 59), lasts=60)
+    was_saved(database, tank, 100 if over else 59)
     after = await again(tank)
     if not over:
-        await eventually(lambda: state_of(after, both).state == "on" and state_of(after, both).until is not None)
+        assert state_of(after, tank).until is not None and valves.hardware[0] is True
     await eventually(lambda: valves.hardware[0] is False and valves.hardware[1] is False)
-    await eventually(lambda: saved(database, both) is None)
+    await at(after, both, "off")
+    await eventually(lambda: saved(database, tank) is None and saved(database, tank, 1) is None)
+    # It stays so
+    await asyncio.sleep(0.1)
+    assert valves.hardware[0] is False and valves.hardware[1] is False
 
 
-async def test_linked_outputs_that_start_before_what_they_switch(
-    daemon, again, devices, valves, database, linked, monkeypatch
-):
-    """And one of them doesn't come up at all."""
-    valves.hardware = {0: False, 1: False}
-    tank = add(devices, "Tank", settings={0: LEFT, 1: LEFT})
-    other = add(devices, "Other", settings={0: LEFT})
-    both = link(devices, *tank.channels[:2], other.channels[0])
-    await daemon.start()
-    await at(daemon, both, "off")
-    await daemon.switch(both.channels[0].id, "on", duration=60, by=KYLE)
-    await is_saved(database, both)
+async def test_what_was_switched_by_itself_meanwhile(daemon, again, devices, valves, database, linked, monkeypatch):
+    """One of them that a user switched off stays off, also when the clock is only right later."""
+    tank, both = await linked_on(daemon, devices, valves, database)
+    await daemon.switch(tank.channels[1].id, "off", by=KYLE)
+    await eventually(lambda: saved(database, tank, 1) is None)
+    assert saved(database, tank) is not None
     await daemon.stop()
-    pretend(database, both, at=ago(100), lasts=60)
-    devices.move(both.id, after=None)
-    slow, begin = asyncio.Event(), outputs.OutputRunner._set_up
+    was_saved(database, tank, 30, numbers=(0,))
+    right = False
+    monkeypatch.setattr(outputs.DeviceContext, "clock_right", property(lambda self: right))
+    after = await again(tank)
+    await at(after, both, "on")
+    valves.calls.clear()
+    right = True
+    for runner in after._runners.values():
+        runner.clock_was_moved(0.0, False)
+    await asyncio.sleep(0.1)
+    assert sets(valves) == []
+    left = (state_of(after, tank).until - datetime.now(UTC)).total_seconds()
+    assert 25 < left <= 30
+
+
+async def test_one_that_comes_later(daemon, again, devices, valves, database, linked, monkeypatch):
+    """A plug on Wi-Fi after a power cut: the router takes longer than the Pi."""
+    tank, both = await linked_on(daemon, devices, valves, database)
+    await daemon.stop()
+    was_saved(database, tank, 100)
+    monkeypatch.setattr(outputs, "RETRY_INTERVAL", 0.05)
+    there, begin, made = False, outputs.OutputRunner._set_up, outputs.OutputRunner.__init__
 
     async def set_up(self):
-        if self.device.id == tank.id:
-            await slow.wait()
-        if self.device.id == other.id:
+        if self.device.id == tank.id and not there:
             raise ModuleError("It isn't there")
         await begin(self)
 
+    def quick(self, *arguments, **more):
+        made(self, *arguments, **more)
+        self._retry_interval = 0.05
+
     monkeypatch.setattr(outputs.OutputRunner, "_set_up", set_up)
+    monkeypatch.setattr(outputs.OutputRunner, "__init__", quick)
     after = await again()
-    await eventually(lambda: other.id in after._runners and after._runners[other.id].status.state == "error")
-    await asyncio.sleep(0.05)
-    # Nothing is said of it yet, and the end isn't forgotten
-    assert state_of(after, both).state == "unknown" and saved(database, both) is not None
-    slow.set()
+    await eventually(lambda: after._runners[tank.id].status.state == "error")
+    await asyncio.sleep(0.1)
+    assert valves.hardware[0] is True and saved(database, tank) is not None
+    there = True
     await eventually(lambda: valves.hardware[0] is False and valves.hardware[1] is False)
-    await eventually(lambda: saved(database, both) is None)
-    assert state_of(after, both).state == "off"
+    await at(after, both, "off")
 
 
-async def test_linked_outputs_that_are_deactivated_meanwhile(daemon, devices, valves, database, linked):
-    """Activated again later, that switches nothing."""
-    valves.hardware = {0: False, 1: False}
-    tank = add(devices, "Tank", settings={0: LEFT, 1: LEFT})
-    both = link(devices, *tank.channels[:2], settings={"shutdown": "keep"})
-    await daemon.start()
-    await at(daemon, both, "off")
-    await daemon.switch(both.channels[0].id, "on", duration=60, by=KYLE)
-    await is_saved(database, both)
-    devices.update(both.id, enabled=False)
+@pytest.mark.parametrize("invert", [(), (1,)])
+async def test_those_that_have_a_default_state_go_by_that(daemon, again, devices, valves, database, linked, invert):
+    settings = ({"default": "on"}, {"default": "off"})
+    tank, both = await linked_on(daemon, devices, valves, database, seconds=0.5, settings=settings, invert=invert)
+    assert saved(database, tank) is None and saved(database, tank, 1) is None
+    await daemon.stop()
+    await asyncio.sleep(0.5)
+    valves.calls.clear()
+    after = await again(tank)
+    await asyncio.sleep(0.2)
+    assert sets(valves, 0) == [(0, "on", None, None)] and sets(valves, 1) == [(1, "off", None, None)]
+    assert state_of(after, both).state == "on"
+
+
+async def test_an_inverted_one_stays_as_it_was_left(daemon, again, devices, valves, database, linked):
+    tank, both = await linked_on(daemon, devices, valves, database, invert=(1,))
+    assert valves.hardware[1] is False and saved(database, tank, 1) is None
+    await daemon.stop()
+    was_saved(database, tank, 100, numbers=(0,))
+    await again(tank)
+    await eventually(lambda: valves.hardware[0] is False)
+    await asyncio.sleep(0.1)
+    assert valves.hardware[1] is False
+
+
+async def test_a_function_wants_them_on_after_the_restart(daemon, again, devices, valves, database, linked):
+    tank, both = await linked_on(daemon, devices, valves, database)
+    await daemon.stop()
+    was_saved(database, tank, 59.2)
+    after = await again(tank)
+    after.sharing.control(both.channels[0].id, "h", "Humidity")
+    after.sharing.ask(both.channels[0].id, "h", "Humidity", True, holds=True)
+    await eventually(lambda: state_of(after, tank).until is None and state_of(after, tank, 1).until is None)
+    assert state_of(after, tank).state == "on"
+    valves.calls.clear()
+    await asyncio.sleep(0.9)
+    assert "off" not in [one[1] for one in sets(valves)] and state_of(after, both).state == "on"
+    await eventually(lambda: saved(database, tank) is None and saved(database, tank, 1) is None)
+
+
+@pytest.mark.parametrize("how", ["deactivated", "taken out", "for good"])
+async def test_they_dont_end_with_it_any_more(daemon, devices, valves, database, linked, how):
+    tank, both = await linked_on(daemon, devices, valves, database, settings=(LEFT, LEFT))
+    devices.update_channel(both.channels[0].id, settings={"shutdown": "keep"})
     await daemon.reload(both.id)
-    await eventually(lambda: saved(database, both) is None)
-    assert state_of(daemon, tank).state == "on"
+    await running(daemon, both)
+    await eventually(lambda: saved(database, tank) is not None)
+    if how == "deactivated":
+        devices.update(both.id, enabled=False)
+        await daemon.reload(both.id)
+    elif how == "taken out":
+        chosen = devices.get(both.id).options
+        devices.update(both.id, options={**chosen, "outputs": chosen["outputs"][:1]})
+        await daemon.reload(both.id)
+        await running(daemon, both)
+    else:
+        await daemon.switch(both.channels[0].id, "on", by=KYLE)
+    await eventually(lambda: saved(database, tank, 1) is None)
+    await eventually(lambda: (saved(database, tank) is None) == (how != "taken out"))
+    assert valves.hardware[0] is True and valves.hardware[1] is True
+
+
+async def test_by_way_of_two(daemon, devices, valves, database, linked):
+    tank, both = await linked_on(daemon, devices, valves, database)
+    await daemon.switch(both.channels[0].id, "off", by=KYLE)
+    await eventually(lambda: saved(database, tank) is None and saved(database, tank, 1) is None)
+    outer = link(devices, both.channels[0], name="Outer")
+    await daemon.reload(outer.id)
+    await running(daemon, outer)
+    await daemon.switch(outer.channels[0].id, "on", duration=30, by=KYLE)
+    await eventually(lambda: (saved(database, tank) or {"lasts": 0})["lasts"] > 20)
+
+
+# Other ends
+
+
+async def test_one_that_a_stop_switches_on(daemon, again, devices, valves, database):
+    """It still goes off when its time is over."""
+    pump = add(devices, "Pump", settings={0: {"default": "keep", "shutdown": "on"}})
+    await daemon.start()
+    await running(daemon, pump)
+    await daemon.switch(pump.channels[0].id, "on", duration=0.5, by=KYLE)
+    await is_saved(database, pump)
+    await daemon.stop()
+    assert valves.hardware[0] is True and saved(database, pump) is not None
+    after = await again(pump)
+    await eventually(lambda: valves.hardware[0] is False)
+    assert state_of(after, pump).state == "off"
+
+
+async def test_an_off_that_couldnt_be_done_before_the_restart(daemon, again, devices, valves, database):
+    pump = add(devices, "Pump", settings={0: LEFT})
+    await daemon.start()
+    await running(daemon, pump)
+    await daemon.switch(pump.channels[0].id, "on", by=KYLE)
+    assert saved(database, pump) is None
+    valves.fail = ModuleError("The plug doesn't answer")
+    with pytest.raises(ModuleError):
+        await daemon.switch(pump.channels[0].id, "off", by=KYLE)
+    await is_saved(database, pump, KYLE)
+    await daemon.stop()
+    valves.fail = None
+    after = await again(pump)
+    await eventually(lambda: valves.hardware[0] is False)
+    assert state_of(after, pump).by == KYLE
+
+
+async def test_a_stop_that_switches_it_off(daemon, again, devices, valves, database, monkeypatch):
+    """There's no end any more then. One it couldn't switch off is switched off by the start."""
+    pump = add(devices, "Pump", settings={0: {"default": "keep", "shutdown": "off"}})
+    await daemon.start()
+    await running(daemon, pump)
+    await daemon.switch(pump.channels[0].id, "on", duration=60, by=KYLE)
+    await is_saved(database, pump)
+    await daemon.stop()
+    assert valves.hardware[0] is False and saved(database, pump) is None
+    after = await again(pump)
+    await after.switch(pump.channels[0].id, "on", by=KYLE)
+    valves.fail = ModuleError("The plug doesn't answer")
+    await after.stop()
+    valves.fail = None
+    assert valves.hardware[0] is True and saved(database, pump)["lasts"] == 0
+    last = await again(pump)
+    assert valves.hardware[0] is False and state_of(last, pump).state == "off"
+
+
+async def test_the_longest_time_on_goes_on_counting(daemon, again, devices, valves, database):
+    pump = add(devices, "Pump", settings={0: LEFT | {"max_on": 60}})
+    await daemon.start()
+    await running(daemon, pump)
+    await daemon.switch(pump.channels[0].id, "on", by=KYLE)
+    await is_saved(database, pump, "its longest time on")
+    await daemon.stop()
+    pretend(database, pump, at=ago(50), lasts=60)
+    after = await again(pump)
+    await after.switch(pump.channels[0].id, "on", by=KYLE)
+    assert 5 < (state_of(after, pump).until - datetime.now(UTC)).total_seconds() < 11
+
+
+async def test_another_address(daemon, devices, valves, database, monkeypatch):
+    """What was saved was for what it switched before."""
+    pump = add(devices, "Pump", settings={0: LEFT})
+    await daemon.start()
+    await running(daemon, pump)
+    await daemon.switch(pump.channels[0].id, "on", duration=60, by=KYLE)
+    await is_saved(database, pump)
+    monkeypatch.setattr(outputs.OutputRunner, "drives_same", lambda self, device: False)
+    devices.update(pump.id, options={"address": "7"})
+    await daemon.reload(pump.id)
+    await running(daemon, pump)
+    assert state_of(daemon, pump).until is None and saved(database, pump) is None
 
 
 # Kept off
