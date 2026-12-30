@@ -68,15 +68,9 @@ Mycodo gets a bucket of its own, and a token that opens only that one.
 
 Mycodo takes ports 80 and 443, or 8080 and 8443 when Mycodo 8 or another program has those. `--http-port` and `--https-port` choose others.
 
-### Installing a newer state
+### Updating
 
-```bash
-cd ~/mycodo-source
-git pull
-sudo python3 -B -m mycodo.admin install --from-source . --uv ~/mycodo-uv/bin/uv
-```
-
-The new one is built beside the one that runs. If it doesn't come up, the old one is put back.
+From then on, Mycodo is updated from its **System** page, or with `sudo mycodo-admin update`. The source from step 2 isn't needed for that. [What happens during an update](../understand/updating.md).
 
 ### Removing it
 

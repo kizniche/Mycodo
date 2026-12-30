@@ -70,6 +70,7 @@ nav:
     - Measurements and units: understand/measurements.md
     - Who decides about an output: understand/outputs.md
     - Starting, stopping and failing: understand/running.md
+    - Updating Mycodo, and going back: understand/updating.md
     - Holding something at a value: understand/holding.md
     - "Methods: schedules and programs": understand/methods.md
     - Modules, and whose code runs where: understand/modules.md

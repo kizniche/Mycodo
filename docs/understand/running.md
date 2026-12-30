@@ -55,7 +55,7 @@ If one run fails, it's tried again within a minute. What it asked for may end un
 
 ## When you stop or update Mycodo
 
-The Functions stop first, without switching anything. Then each output goes to what you chose under **When Mycodo stops**: off, on, or left as it is.
+The Functions stop first, without switching anything. Then each output goes to what you chose under **When Mycodo stops**: off, on, or left as it is. [What happens during an update](updating.md).
 
 ## When Mycodo itself crashes
 
