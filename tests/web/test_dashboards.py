@@ -325,12 +325,12 @@ def test_a_removed_widget_only_goes_back_to_its_own_dashboard(client, board, tan
     assert client.boards.get(board.id).widgets == ()
     page = client.get(gone.headers["location"])
     assert "Climate was removed" in page.text
-    token = re.search(r'name="removed" value="([^"]+)"', page.text).group(1)
+    token = re.search(r'name="undo" value="([^"]+)"', page.text).group(1)
     other = client.boards.add("Other")
     # Not on another dashboard than the one it was on
-    assert send(client, f"/{other.id}/restore", removed=token).status_code == 410
+    assert send(client, f"/{other.id}/restore", undo=token).status_code == 410
     assert client.boards.get(other.id).widgets == ()
-    assert send(client, f"/{board.id}/restore", removed=token).status_code == 303
+    assert send(client, f"/{board.id}/restore", undo=token).status_code == 303
 
 
 def test_undo_brings_a_widget_back_as_it_was(client, board, tank):
@@ -338,16 +338,99 @@ def test_undo_brings_a_widget_back_as_it_was(client, board, tank):
         board.id, "graph", "Climate", {"lines": [chosen(tank.measurements[0])]}, (3, 4, 9, 5)
     )
     page = client.get(send(client, f"/widgets/{widget.id}/remove").headers["location"])
-    token = re.search(r'name="removed" value="([^"]+)"', page.text).group(1)
-    assert send(client, f"/{board.id}/restore", removed=token).status_code == 303
+    token = re.search(r'name="undo" value="([^"]+)"', page.text).group(1)
+    assert send(client, f"/{board.id}/restore", undo=token).status_code == 303
     (back,) = client.boards.get(board.id).widgets
     assert (back.name, back.x, back.y, back.width, back.height) == ("Climate", 3, 4, 9, 5)
     # Each line has an ID of its own again, and the rest is the same
     assert [one | {"id": ""} for one in back.options["lines"]] == [one | {"id": ""} for one in widget.options["lines"]]
-    assert send(client, f"/{board.id}/restore", removed=token).status_code == 410
+    assert send(client, f"/{board.id}/restore", undo=token).status_code == 410
     # A copy is below
     assert send(client, f"/widgets/{back.id}/copy").status_code == 303
     assert [one.y for one in client.boards.get(board.id).widgets] == [4, 9]
+
+
+def on_phone(page):
+    """The widgets of a page as its script puts them on a phone, a left out one with a star."""
+    tags = re.findall(r'<section class="grid-stack-item"[^>]*>', page.text)
+    placed = sorted((int(re.search(r'data-phone-at="(\d+)"', one).group(1)), one) for one in tags)
+    return [
+        re.search(r'aria-label="([^"]*)"', one).group(1) + ("*" if "data-phone-hidden" in one else "")
+        for _, one in placed
+    ]
+
+
+def test_a_phone_has_an_order_of_its_own(client, board):
+    a, b, c = (client.boards.add_widget(board.id, "text", name) for name in "ABC")
+    path, headers = f"/dashboards/{board.id}/phone", {"X-CSRF-Token": client.csrf}
+    here = f"/dashboards/{board.id}"
+    assert on_phone(client.get(here)) == ["A", "B", "C"]
+    # Arranged on a page of its own while editing, with nothing to go back from yet
+    page = client.get(here + "?edit=phone").text
+    assert "data-phone-view" in page and re.search(r"data-phone-automatic hidden", page)
+    assert "data-phone-view" not in client.get(here + "?edit=1").text and "data-phone=" not in client.get(here).text
+    moved = client.post(path, json={"order": [c.id, a.id, b.id]}, headers=headers)
+    assert moved.json() == {"order": [c.id, a.id, b.id], "own": True}
+    assert client.post(path, json={"hidden": {a.id: True}}, headers=headers).status_code == 200
+    assert client.post(path, json={"heights": {c.id: 200}}, headers=headers).status_code == 200
+    page = client.get(here)
+    assert on_phone(page) == ["C", "A*", "B"] and 'data-phone-height="200"' in page.text
+    # The wide screen has them where they were
+    assert [one.name for one in client.boards.get(board.id).widgets] == ["A", "B", "C"]
+    # A page of another site, and what isn't an order or a height
+    assert client.post(path, json={"order": []}).status_code == 403
+    for wrong in ([], 3, {"order": 3}, {"hidden": [a.id]}, {"heights": {a.id: "high"}}, {"heights": {a.id: 3}}):
+        assert client.post(path, json=wrong, headers=headers).status_code == 400, wrong
+    assert client.post(path, content=b"{", headers=headers).status_code == 400
+    assert on_phone(client.get(here)) == ["C", "A*", "B"]
+
+    # All automatic again, and back
+    gone = send(client, f"/{board.id}/phone/automatic", edit="phone")
+    page = client.get(gone.headers["location"])
+    assert on_phone(page) == ["A", "B", "C"] and "data-phone-view" in page.text
+    token = re.search(r'name="undo" value="([^"]+)"', page.text).group(1)
+    assert send(client, f"/{client.boards.add('Other').id}/restore", undo=token).status_code == 410
+    back = send(client, f"/{board.id}/restore", undo=token, edit="phone")
+    assert back.headers["location"] == here + "?edit=phone"
+    assert on_phone(client.get(here)) == ["C", "A*", "B"]
+
+
+def test_a_widgets_page_sets_what_a_phone_shows_of_it(client, board):
+    widget = client.boards.add_widget(board.id, "text", "Notes")
+    page = client.get(f"/dashboards/widgets/{widget.id}?edit=phone").text
+    assert f'href="/dashboards/{board.id}?edit=phone#w-{widget.id}"' in page
+    form = {"name": "Notes", "edit": "phone", "phone": "1", "phone_height": "300", "phone_hidden": "1"}
+    saved = send(client, f"/widgets/{widget.id}", **form)
+    assert saved.headers["location"] == f"/dashboards/{board.id}?edit=phone#w-{widget.id}"
+    now = client.boards.widget(widget.id)
+    assert (now.phone_height, now.phone_hidden) == (300, True)
+    page = client.get(f"/dashboards/widgets/{widget.id}").text
+    assert 'name="phone_height" value="300"' in page and re.search(r'name="phone_hidden" value="1" checked', page)
+    for wrong in ("49", "2001", "high", "-60", "²"):
+        refused = send(client, f"/widgets/{widget.id}", **form | {"phone_height": wrong})
+        assert refused.status_code == 400 and f'name="phone_height" value="{wrong}"' in refused.text
+    # A form without these fields leaves them, and an emptied height is automatic
+    assert send(client, f"/widgets/{widget.id}", name="Notes").status_code == 303
+    assert client.boards.widget(widget.id).phone_height == 300
+    assert send(client, f"/widgets/{widget.id}", name="Notes", phone="1", phone_height="").status_code == 303
+    now = client.boards.widget(widget.id)
+    assert (now.phone_height, now.phone_hidden) == (None, False)
+
+
+def test_the_view_that_is_edited_stays_the_one(client, board):
+    """Each thing done in the phone view leads back to it."""
+    add = client.get(f"/dashboards/{board.id}/add?edit=phone").text
+    assert 'name="edit" value="phone"' in add
+    made = send(client, f"/{board.id}/add", kind="text", edit="phone")
+    assert made.headers["location"].endswith("?added=1&edit=phone")
+    (widget,) = client.boards.get(board.id).widgets
+    here = f"/dashboards/{board.id}?edit="
+    copied = send(client, f"/widgets/{widget.id}/copy", edit="phone")
+    assert copied.headers["location"].startswith(here + "phone#w-")
+    assert send(client, f"/widgets/{widget.id}/remove", edit="phone").headers["location"].startswith(here + "phone&")
+    # And nothing else is taken for one
+    (copy,) = client.boards.get(board.id).widgets
+    assert send(client, f"/widgets/{copy.id}/copy", edit="x&y").headers["location"].startswith(here + "1#w-")
 
 
 def test_places_are_sent_by_the_page(client, board):
@@ -443,6 +526,9 @@ def test_a_role_that_may_only_look_changes_nothing(client, board, tank):
         f"/widgets/{widget.id}/copy", f"/widgets/{widget.id}/remove",
     ):  # fmt: skip
         assert send(client, path, name="x").status_code == 403, path
+    assert (
+        client.post(f"/dashboards/{board.id}/phone", json={}, headers={"X-CSRF-Token": client.csrf}).status_code == 403
+    )
     assert (
         client.post(f"/dashboards/{board.id}/places", json={}, headers={"X-CSRF-Token": client.csrf}).status_code == 403
     )

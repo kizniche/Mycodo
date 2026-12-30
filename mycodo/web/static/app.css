@@ -199,6 +199,7 @@ fieldset { border: 0; margin: 0; padding: 0; min-width: 0; display: grid; gap: v
 .needed { color: var(--bad); }
 .parts { display: flex; flex-wrap: wrap; gap: var(--gap); }
 .parts label { flex: 1; min-width: 140px; }
+.parts + p, .parts + .check { margin-top: var(--gap); }
 .with-unit { display: flex; align-items: center; gap: 6px; }
 .with-unit input { flex: 1; min-width: 0; }
 label.check { display: flex; align-items: center; gap: 8px; color: var(--text); font-size: 1rem; }

@@ -1,7 +1,7 @@
 """The dashboard service: dashboards, their order, and the widgets on them."""
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from mycodo.db import Reference
 from mycodo.registry import InvalidOptions
@@ -153,6 +153,63 @@ def test_widgets_are_arranged_together(service):
     with pytest.raises(ServiceError):
         service.update_widget(first.id, name="New", options={"text": "New"}, place=(30, 0, 1, 1))
     assert service.widget(first.id).name == ""
+
+
+def test_a_phone_shows_them_in_an_order_of_its_own(service, database):
+    made = service.add("Tent")
+    # On the grid: A and B beside each other, C below
+    places = {"A": (0, 0, 8, 4), "B": (8, 0, 8, 4), "C": (0, 4, 8, 4)}
+    a, b, c = (service.add_widget(made.id, "text", name, place=place) for name, place in places.items())
+    now = service.get(made.id)
+    assert now.phone_order == [a.id, b.id, c.id] and not now.phone_own
+    # Without one of its own it follows the grid
+    service.arrange(made.id, {b.id: (0, 8, 8, 4)})
+    assert service.get(made.id).phone_order == [a.id, c.id, b.id]
+    # With one it stays. The first place is a place too, and what isn't there is passed over.
+    now = service.arrange_phone(made.id, order=[b.id, "gone", a.id, c.id])
+    assert now.phone_order == [b.id, a.id, c.id] and now.phone_own
+    service.arrange(made.id, {b.id: (0, 0, 8, 4), a.id: (0, 9, 8, 4)})
+    assert service.get(made.id).phone_order == [b.id, a.id, c.id]
+    # A new one is last, and shown
+    d = service.add_widget(made.id, "text", "D")
+    assert service.get(made.id).phone_order == [b.id, a.id, c.id, d.id]
+
+    now = service.arrange_phone(made.id, hidden={a.id: True}, heights={b.id: 300, c.id: 50})
+    found = {one.name: (one.phone_height, one.phone_hidden) for one in now.widgets}
+    assert found == {"A": (None, True), "B": (300, False), "C": (50, False), "D": (None, False)}
+    assert now.phone_order == [b.id, a.id, c.id, d.id]
+    for height in (49, 2001, 60.5, True, "60"):
+        with pytest.raises(ServiceError, match="50 to 2000 pixels"):
+            service.arrange_phone(made.id, hidden={b.id: True}, heights={c.id: height})
+    assert service.get(made.id) == now
+
+    # One that's removed and put back is where it was, as it was
+    was = service.delete_widget(b.id)
+    back = service.put_back(was)
+    assert (back.phone_position, back.phone_height) == (0, 300)
+    assert service.get(made.id).phone_order == [back.id, a.id, c.id, d.id]
+    # A copy of a dashboard has it all. That of a widget has its height, and is shown at the end.
+    copied = service.copy(made.id)
+    names = {one.id: one.name for one in copied.widgets}
+    assert [names[one] for one in copied.phone_order] == ["B", "A", "C", "D"]
+    assert [one.name for one in copied.widgets if one.phone_hidden] == ["A"]
+    service.arrange_phone(made.id, hidden={back.id: True})
+    twin = service.copy_widget(back.id)
+    assert (twin.phone_position, twin.phone_height, twin.phone_hidden) == (None, 300, False)
+    assert service.get(made.id).phone_order[-1] == twin.id
+
+    # All automatic, and back to what it was. One that was added since stays, one that's gone is no trouble.
+    was = service.phone_automatic(made.id)
+    now = service.get(made.id)
+    assert was.phone_own and not now.phone_own and now.phone_order == [one.id for one in now.widgets]
+    with database.read() as session:
+        # Nothing is kept of what's automatic: in the copy that's D
+        assert session.execute(text("SELECT count(*) FROM widget WHERE phone IS NOT NULL")).scalar() == 3
+    service.delete_widget(c.id)
+    new = service.add_widget(made.id, "text", "New")
+    now = service.put_back_phone(was)
+    assert now.phone_order == [back.id, a.id, d.id, twin.id, new.id]
+    assert next(one for one in now.widgets if one.id == back.id).phone_height == 300
 
 
 def test_copies_are_their_own(service, sensor, database):

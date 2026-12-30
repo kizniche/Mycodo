@@ -17,42 +17,217 @@
   sizes(document);
   document.addEventListener("htmx:after:swap", function (event) { sizes(event.target || document); });
 
-  // The grid. It's always there, so that what's looked at is what was arranged, and only moves while editing.
+  // The grid of a wide screen, there also while nothing is moved: what's looked at is what was arranged. A phone has
+  // none, since the grid puts the widgets in its own order in the page.
   var places = box.getAttribute("data-places");
-  var columns = Number(box.getAttribute("data-columns"));
+  var simulated = box.hasAttribute("data-phone-view");
+  function isPhone() { return simulated || narrow.matches; }
+  var widgets = Array.prototype.slice.call(box.querySelectorAll(".grid-stack-item"));
   var grid = null;
-  if (window.GridStack) {
+  var moved = false;
+  var saving = 0;
+  function save() {
+    window.clearTimeout(saving);
+    saving = 0;
+    if (!moved || !grid) { return; }
+    var sent = {};
+    grid.engine.nodes.forEach(function (one) { sent[one.id] = [one.x, one.y, one.w || 1, one.h || 1]; });
+    fetch(places, {
+      method: "POST", credentials: "same-origin", keepalive: true, body: JSON.stringify(sent),
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": box.getAttribute("data-csrf") }
+    }).then(function (answer) { return answer.ok && !answer.redirected; }, function () { return false; }).then(function (saved) {
+      document.querySelector("[data-dash-problem]").hidden = saved;
+    });
+  }
+  function startGrid() {
+    if (grid || !window.GridStack) { return; }
     grid = window.GridStack.init({
-      column: columns, cellHeight: Number(box.getAttribute("data-row-height")), margin: 4,
+      column: Number(box.getAttribute("data-columns")), cellHeight: Number(box.getAttribute("data-row-height")), margin: 4,
       // With a finger by the grip only: on the rest of a widget it scrolls the page
       draggable: { handle: window.matchMedia("(pointer: fine)").matches ? ".w" : ".w-grip", cancel: "a, button, input" }, resizable: { handles: "se, sw" },
-      staticGrid: !places || narrow.matches, animate: false, float: false, alwaysShowResizeHandle: "mobile",
-      columnOpts: { columnMax: columns, breakpointForWindow: true, breakpoints: [{ w: 700, c: 1, layout: "list" }] }
+      staticGrid: !places, animate: false, float: false, alwaysShowResizeHandle: "mobile"
     }, box);
-    box.setAttribute("data-ready", "");
-    narrow.addEventListener("change", function () { grid.setStatic(!places || narrow.matches); });
-  }
-  if (grid && places) {
-    // Saved after each move, and only then: a page that got narrower puts them one under the other by itself
-    var moved = false;
-    var saving = 0;
-    var save = function () {
-      if (!moved || grid.getColumn() !== columns) { return; }
-      var sent = {};
-      grid.engine.nodes.forEach(function (one) { sent[one.id] = [one.x, one.y, one.w || 1, one.h || 1]; });
-      fetch(places, {
-        method: "POST", credentials: "same-origin", keepalive: true, body: JSON.stringify(sent),
-        headers: { "Content-Type": "application/json", "X-CSRF-Token": box.getAttribute("data-csrf") }
-      }).then(function (answer) { return answer.ok && !answer.redirected; }, function () { return false; }).then(function (saved) {
-        document.querySelector("[data-dash-problem]").hidden = saved;
-      });
-    };
+    if (!places) { return; }
+    // Saved after each move, and only then
     grid.on("dragstart resizestart", function () { moved = true; });
     grid.on("change", function () {
       window.clearTimeout(saving);
       saving = window.setTimeout(save, 200);
     });
-    // On a phone each widget stands where the wide grid has it: in its order, and not moved
+  }
+  function endGrid() {
+    if (!grid) { return; }
+    if (saving) { save(); }
+    // Where each is, for when the window is wide again: the grid takes that with it
+    var were = grid.engine.nodes.map(function (one) { return [one.el, { x: one.x, y: one.y, w: one.w || 1, h: one.h || 1 }]; });
+    grid.destroy(false);
+    grid = null;
+    were.forEach(function (one) {
+      Object.keys(one[1]).forEach(function (key) { one[0].setAttribute("gs-" + key, one[1][key]); });
+      one[0].setAttribute("gs-id", one[0].getAttribute("data-id"));
+    });
+  }
+
+  // On a phone the widgets are one below the other: in the order that was chosen for it, and those left out are gone,
+  // or while editing at the end. They're moved in the page itself, so that the keyboard goes the same way.
+  var leftOut = box.querySelector("[data-phone-out]");
+  var phoneAt = box.getAttribute("data-phone");
+  function isOut(one) { return one.hasAttribute("data-phone-hidden"); }
+  function placeOf(one) { return Number(one.getAttribute("data-phone-at")); }
+  function heightOf(one) { return Number(one.getAttribute("data-phone-height")) || 0; }
+  function showHeight(one, height) {
+    one.classList.toggle("phone-high", height > 0);
+    if (height) { one.style.setProperty("--phone-height", height + "px"); }
+  }
+  function layOut() {
+    var phone = isPhone();
+    if (phone) { endGrid(); }
+    root.classList.toggle("dash-phone", phone);
+    var next = widgets.slice();
+    if (phone) {
+      next.sort(function (a, b) { return placeOf(a) - placeOf(b); });
+      var out = next.filter(isOut);
+      next = next.filter(function (one) { return !isOut(one); });
+      if (leftOut) {
+        leftOut.hidden = !out.length;
+        next.push(leftOut);
+      }
+      next = next.concat(out);
+    }
+    var focused = document.activeElement;
+    next.forEach(function (one, at) {
+      if (box.children[at] !== one) { box.insertBefore(one, box.children[at] || null); }
+    });
+    if (focused && focused !== document.activeElement && box.contains(focused)) { focused.focus({ preventScroll: true }); }
+    var shown = next.filter(function (one) { return one !== leftOut && !isOut(one); });
+    widgets.forEach(function (one) {
+      showHeight(one, heightOf(one));
+      if (!phoneAt) { return; }
+      // One that's left out has no place to be dragged to
+      if (isOut(one)) { one.removeAttribute("data-sort-item"); } else { one.setAttribute("data-sort-item", "widget"); }
+      one.querySelector('[data-phone-move="-1"]').disabled = one === shown[0];
+      one.querySelector('[data-phone-move="1"]').disabled = one === shown[shown.length - 1];
+      one.querySelector("[data-phone-fit]").hidden = !heightOf(one);
+      one.querySelector("[data-phone-pull]").setAttribute("aria-valuenow", heightOf(one) || one.querySelector(".w").offsetHeight);
+    });
+    if (!phone) { startGrid(); }
+  }
+  layOut();
+  box.setAttribute("data-ready", "");
+  narrow.addEventListener("change", function () { layOut(); drawGraphs(); });
+
+  // What's changed for a phone is saved as it's done, one change after the other. The answer says the order.
+  if (phoneAt) {
+    var asked = 0;
+    var before = Promise.resolve();
+    var tell = function (change) {
+      var turn = ++asked;
+      before = before.then(function () {
+        return fetch(phoneAt, {
+          method: "POST", credentials: "same-origin", keepalive: true, body: JSON.stringify(change),
+          headers: { "Content-Type": "application/json", "X-CSRF-Token": box.getAttribute("data-csrf") }
+        });
+      }).then(function (answer) {
+        if (!answer.ok || answer.redirected) { throw new Error("not saved"); }
+        return answer.json();
+      }).then(function (got) {
+        document.querySelector("[data-dash-problem]").hidden = true;
+        document.querySelector("[data-phone-automatic]").hidden = !got.own;
+        if (turn !== asked) { return; }
+        widgets.forEach(function (one) {
+          var at = got.order.indexOf(one.getAttribute("data-id"));
+          one.setAttribute("data-phone-at", at < 0 ? got.order.length : at);
+        });
+        layOut();
+      }).catch(function () { document.querySelector("[data-dash-problem]").hidden = false; });
+    };
+    var shownNow = function () {
+      return Array.prototype.filter.call(box.children, function (one) { return one !== leftOut && !isOut(one); });
+    };
+    var ordered = function (next) {
+      next.forEach(function (one, at) { one.setAttribute("data-phone-at", at); });
+      widgets.filter(isOut).forEach(function (one) { one.setAttribute("data-phone-at", next.length); });
+      layOut();
+      tell({ order: next.map(function (one) { return one.getAttribute("data-id"); }) });
+    };
+    box.addEventListener("mycodo:sorted", function () { ordered(shownNow()); });
+    var resized = function (one, height) {
+      if (height) { one.setAttribute("data-phone-height", height); } else { one.removeAttribute("data-phone-height"); }
+      layOut();
+      var heights = {};
+      heights[one.getAttribute("data-id")] = height || null;
+      tell({ heights: heights });
+    };
+    box.addEventListener("click", function (event) {
+      var button = event.target.closest("[data-phone-move], [data-phone-hide], [data-phone-show], [data-phone-fit]");
+      if (!button) { return; }
+      var one = button.closest(".grid-stack-item");
+      if (button.hasAttribute("data-phone-move")) {
+        var next = shownNow();
+        var at = next.indexOf(one);
+        next.splice(at, 1);
+        next.splice(at + Number(button.getAttribute("data-phone-move")), 0, one);
+        ordered(next);
+        // At an end now: the other arrow is the one that still does something
+        if (button.disabled) { button = one.querySelector("[data-phone-move]:not(:disabled)") || button; }
+        button.focus({ preventScroll: true });
+        one.scrollIntoView({ block: "nearest" });
+      } else if (button.hasAttribute("data-phone-fit")) {
+        resized(one, 0);
+        one.querySelector("[data-phone-pull]").focus({ preventScroll: true });
+      } else {
+        var out = button.hasAttribute("data-phone-hide");
+        one.toggleAttribute("data-phone-hidden", out);
+        layOut();
+        drawGraphs();
+        one.querySelector(out ? "[data-phone-show]" : "[data-phone-hide]").focus({ preventScroll: true });
+        var hidden = {};
+        hidden[one.getAttribute("data-id")] = out;
+        tell({ hidden: hidden });
+      }
+    });
+    // Its lower edge is pulled, or moved with the arrow keys, by 10 pixels at a time
+    var limited = function (pull, height) {
+      var least = Number(pull.getAttribute("aria-valuemin"));
+      return Math.max(least, Math.min(Number(pull.getAttribute("aria-valuemax")), Math.round(height / 10) * 10));
+    };
+    var pulled = null;
+    box.addEventListener("pointerdown", function (event) {
+      var pull = event.target.closest("[data-phone-pull]");
+      if (!pull || event.button > 0) { return; }
+      var one = pull.closest(".grid-stack-item");
+      pulled = { one: one, pull: pull, from: event.pageY, was: one.querySelector(".w").offsetHeight, height: 0 };
+      pull.setPointerCapture(event.pointerId);
+    });
+    box.addEventListener("pointermove", function (event) {
+      if (!pulled) { return; }
+      var height = limited(pulled.pull, pulled.was + event.pageY - pulled.from);
+      if (!pulled.height && Math.abs(event.pageY - pulled.from) < 4) { return; }
+      pulled.height = height;
+      showHeight(pulled.one, height);
+    });
+    box.addEventListener("pointerup", function () {
+      var done = pulled;
+      pulled = null;
+      if (done && done.height) { resized(done.one, done.height); }
+    });
+    box.addEventListener("pointercancel", function () {
+      if (pulled) { showHeight(pulled.one, heightOf(pulled.one)); }
+      pulled = null;
+    });
+    var pressing = 0;
+    box.addEventListener("keydown", function (event) {
+      var pull = event.target.closest("[data-phone-pull]");
+      var by = { ArrowDown: 10, ArrowRight: 10, ArrowUp: -10, ArrowLeft: -10, PageDown: 100, PageUp: -100 }[event.key];
+      if (!pull || !by) { return; }
+      event.preventDefault();
+      var one = pull.closest(".grid-stack-item");
+      var height = limited(pull, one.querySelector(".w").offsetHeight + by);
+      one.setAttribute("data-phone-height", height);
+      layOut();
+      window.clearTimeout(pressing);
+      pressing = window.setTimeout(function () { resized(one, height); }, 400);
+    });
   }
 
   // A number as the pages write it: more digits after the point the smaller it is
@@ -643,9 +818,15 @@
     place.remove();
   };
 
-  if (window.echarts) {
-    document.querySelectorAll("[data-graph]").forEach(function (part) { graphs.push(new Graph(part)); });
+  // One that's left out on a phone asks for no values
+  function drawGraphs() {
+    if (!window.echarts) { return; }
+    document.querySelectorAll("[data-graph]").forEach(function (part) {
+      if (isPhone() && isOut(part.closest(".grid-stack-item"))) { return; }
+      if (!graphs.some(function (one) { return one.part === part; })) { graphs.push(new Graph(part)); }
+    });
   }
+  drawGraphs();
   document.addEventListener("pointerup", function () { graphs.forEach(function (one) { one.pressed = false; }); });
   document.addEventListener("pointercancel", function () { graphs.forEach(function (one) { one.pressed = false; }); });
   // A device has measured, which app.js hears of

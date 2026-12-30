@@ -159,7 +159,7 @@
   // group among the groups). Markup says what can go where: an item (data-sort-item, with data-id
   // and data-move: where to send its new place) is dragged by its handle (data-sort-handle) within
   // and between the lists of its kind (data-sort-list). A group (data-sort-holder) takes what's
-  // dropped anywhere on it. While it's dragged nothing moves: a line shows where it will land, so
+  // dropped anywhere on it. A list that saves itself (data-sort-own) is told with mycodo:sorted. While it's dragged nothing moves: a line shows where it will land, so
   // what's under the pointer stays what it was. The arrows beside each do the same without a mouse.
   var dragged = null;
   var landing = null;
@@ -186,17 +186,38 @@
   });
   document.addEventListener("pointermove", function (event) {
     if (!dragged) { return; }
-    var under = document.elementFromPoint(event.clientX, event.clientY);
+    dragged.x = event.clientX;
+    dragged.y = event.clientY;
+    if (!dragged.scrolls) { dragged.scrolls = true; window.requestAnimationFrame(scrollAlong); }
+    aim();
+  });
+  // Near the top or the bottom of the window the page goes on under what's dragged, the faster the nearer. By the
+  // time that went by, since not every screen draws as often.
+  function scrollAlong(now) {
+    if (!dragged) { return; }
+    var went = Math.min(50, now - (dragged.drawn || now)) / 1000;
+    dragged.drawn = now;
+    var over = Math.min(0, dragged.y - 90) || Math.max(0, dragged.y - window.innerHeight + 60);
+    if (over && went) {
+      window.scrollBy(0, over * 12 * went);
+      aim();
+    }
+    window.requestAnimationFrame(scrollAlong);
+  }
+  function aim() {
+    var under = document.elementFromPoint(dragged.x, dragged.y);
     if (!under || dragged.item.contains(under)) { land(null); return; }
     var over = under.closest("[data-sort-item=\"" + dragged.kind + "\"]");
     if (over) {
       var box = over.getBoundingClientRect();
-      var below = event.clientY > box.top + box.height / 2;
+      var below = dragged.y > box.top + box.height / 2;
       land({ shown: over, how: below ? "drop-below" : "drop-above", beside: over });
       return;
     }
     // Nothing of its kind under the pointer: the list itself, or the group that holds one
     var list = under.closest("[data-sort-list=\"" + dragged.kind + "\"]");
+    // The room between two of a list that's always there: where it would land stays as it was
+    if (list && list.hasAttribute("data-sort-own")) { return; }
     var holder = under.closest("[data-sort-holder]");
     if (!list && holder) { list = holder.querySelector("[data-sort-list=\"" + dragged.kind + "\"]"); }
     if (!list || list.contains(dragged.item) && itemsOf(list, dragged.kind).length === 1) { land(null); return; }
@@ -206,7 +227,7 @@
     } else {
       land({ shown: holder || list, how: "drop-into", into: list });
     }
-  });
+  }
   function dropped() {
     if (!dragged) { return; }
     var moved = dragged;
@@ -224,6 +245,11 @@
     var items = itemsOf(list, moved.kind);
     var to = items.indexOf(moved.item);
     if (list === moved.list && to === moved.at) { return; }
+    // A page with a script of its own saves it itself
+    if (list.hasAttribute("data-sort-own")) {
+      list.dispatchEvent(new CustomEvent("mycodo:sorted", { detail: { item: moved.item } }));
+      return;
+    }
     var token = document.querySelector("input[name=csrf]");
     var page = document.querySelector("[data-arrangement]");
     var sent = new URLSearchParams();

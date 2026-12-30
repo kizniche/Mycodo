@@ -18,7 +18,20 @@ The grid is 24 columns wide. If you need more precision than the mouse allows, a
 
 Your arrangement stays as it is on every screen. On a narrower one the widgets keep their places and get narrower along with it.
 
-On a phone, or in a window less than 700 pixels wide, the widgets are shown one below the other, in the same order. They can be added, set up, and removed there, but moving and resizing them requires a wider screen.
+On a phone, or in a window less than 700 pixels wide, the widgets are shown one below the other, each as high as what it shows. The order is that of the wide screen, from top to bottom, and from left to right where several are side by side.
+
+### An order for phones
+
+What you want to see first on a phone may not be at the top of your wide arrangement. You can therefore give a dashboard an order of its own for phones, without changing how it looks elsewhere:
+
+1. Press **Edit**, and then **Phone**. The widgets are shown the way a phone shows them. On a phone, **Edit** opens this view directly.
+2. Drag a widget by its name, or use the arrows beside it, to move it.
+3. Pull the bar under a widget to change its height, which is mostly useful for graphs. **Automatic height** makes it as high as what it shows again.
+4. Press the crossed-out eye to leave a widget out on phones. It's then listed at the end, where **Show** brings it back.
+
+It's saved as you go. As long as you haven't moved anything, the order keeps following the wide screen. Once you have, it stays as you set it, and a widget you add later is shown at the end. **Back to automatic** undoes all of it.
+
+A widget's own settings are the same everywhere. Its height on a phone, and whether it's left out there, can also be set on its settings page under **Place and size**.
 
 ## Graph
 
