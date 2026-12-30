@@ -514,6 +514,8 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
       
         
       
+        
+      
     
     
     
@@ -673,6 +675,34 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   
   
     <li class="md-nav__item">
+      <a href="../../../understand/updating/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Updating Mycodo, and going back
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../../understand/holding/" class="md-nav__link">
         
   
@@ -680,7 +710,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   <span class="md-ellipsis">
     
   
-    Holding something at a value
+    Holding a setpoint
   
 
     
@@ -736,7 +766,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   <span class="md-ellipsis">
     
   
-    Modules, and whose code runs where
+    Modules, and where their code runs
   
 
     
@@ -1075,7 +1105,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   <span class="md-ellipsis">
     
   
-    Words
+    Glossary
   
 
     
@@ -1154,7 +1184,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 
 
 <h1 id="output">Output<a class="headerlink" href="#output" title="Permanent link">&para;</a></h1>
-<p>Switches an output channel on or off, sets its duty cycle, or has it give an amount.</p>
+<p>Switches an output channel on, off or the other way round, sets its duty cycle, or has it give an amount.</p>
 <ul>
 <li>For: Functions and Inputs</li>
 </ul>
@@ -1175,8 +1205,8 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </tr>
 <tr>
 <td><strong>Set it</strong> (needed)</td>
-<td>• On<br>• Off<br>• To a duty cycle<br>• To give an amount</td>
-<td>Off ends what this Function asked for, also for a time. Of what Actions ask for until something switches it, the last one counts, also another Function's. A PID, a schedule or another Function's Action that asks for on for a time keeps it on. To let one decide alone, set an order on the output's page.</td>
+<td>• On<br>• Off<br>• Toggle: on if it's off, off if it's on<br>• To a duty cycle<br>• To give an amount</td>
+<td>Toggle is for a button. When it isn't known whether the output is on, it switches it off. Off ends what this Function asked for, also for a time. Of what Actions ask for until something switches it, the last one counts, also another Function's. A PID, a schedule or another Function's Action that asks for on for a time keeps it on. To let one decide alone, set an order on the output's page.</td>
 </tr>
 <tr>
 <td><strong>Duty cycle</strong> (needed)</td>
@@ -1191,7 +1221,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <tr>
 <td><strong>For how long</strong> (needed)</td>
 <td>• For a time<br>• Until something switches it</td>
-<td>Without a time it stays so until the next Action, a switch by hand, or until its Function is deactivated. After a restart of Mycodo it's over. <em>Shown when "Set it" is "On" or "To a duty cycle".</em></td>
+<td>For what it switches on. Without a time it stays so until the next Action, a switch by hand, or until its Function is deactivated. After a restart of Mycodo it's over. <em>Shown when "Set it" is "On" or "Toggle: on if it's off, off if it's on" or "To a duty cycle".</em></td>
 </tr>
 <tr>
 <td><strong>Time</strong> (needed)</td>

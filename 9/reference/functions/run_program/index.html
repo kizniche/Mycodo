@@ -514,6 +514,8 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
       
         
       
+        
+      
     
     
     
@@ -673,6 +675,34 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   
   
     <li class="md-nav__item">
+      <a href="../../../understand/updating/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Updating Mycodo, and going back
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../../understand/holding/" class="md-nav__link">
         
   
@@ -680,7 +710,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   <span class="md-ellipsis">
     
   
-    Holding something at a value
+    Holding a setpoint
   
 
     
@@ -736,7 +766,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   <span class="md-ellipsis">
     
   
-    Modules, and whose code runs where
+    Modules, and where their code runs
   
 
     
@@ -1075,7 +1105,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   <span class="md-ellipsis">
     
   
-    Words
+    Glossary
   
 
     
@@ -1284,7 +1314,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <p>Starts a program and takes it through its steps: the phases of a grow, an incubation, a mash. It counts the days, and runs Actions as each step begins and ends.</p>
 <p>A program is a list of steps that you make under Methods, such as 14 days at 24 °C and then 60 days at 26 °C. It only says what should happen. This Function runs it: it starts it, knows which step and day it's at, and goes on to the next step when it's time.</p>
 <p>By itself this switches nothing. What the program does is up to you: add Actions that run when a step begins or ends, to switch the lights or write in the log.</p>
-<p>Other Functions can go by it, so all of them are at the same day of the grow: choose this Function under "Goes by the run" of a PID, an On/Off Control or a Follow Function. Freeze it, or put it on another day, and they follow.</p>
+<p>Other Functions can go by it, so all of them are at the same day of the grow: choose this Function under "Goes by the run" of a PID, a Bang-Bang Control or a Follow Function. Freeze it, or put it on another day, and they follow.</p>
 <p>To set it up: make a program under Methods, pick it on this Function's page under Program, and save. Add the Actions you want and activate each of them. Activate this Function last: it begins at once, or on the date you set, and an Action for the first step's beginning that's added later has missed it.</p>
 <h2 id="how-often-it-runs">How often it runs<a class="headerlink" href="#how-often-it-runs" title="Permanent link">&para;</a></h2>
 <p>Every 1 minute, unless you change its period. How often it records the day, the step and the value. A step begins on time whatever this is.</p>

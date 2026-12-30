@@ -445,10 +445,10 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#a-devices-page" class="md-nav__link">
+  <a href="#the-page-of-a-device" class="md-nav__link">
     <span class="md-ellipsis">
       
-        A device's page
+        The page of a device
       
     </span>
   </a>
@@ -585,6 +585,8 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   
     
     
+      
+        
       
         
       
@@ -759,6 +761,34 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   
   
     <li class="md-nav__item">
+      <a href="../../understand/updating/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Updating Mycodo, and going back
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../understand/holding/" class="md-nav__link">
         
   
@@ -766,7 +796,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   <span class="md-ellipsis">
     
   
-    Holding something at a value
+    Holding a setpoint
   
 
     
@@ -822,7 +852,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   <span class="md-ellipsis">
     
   
-    Modules, and whose code runs where
+    Modules, and where their code runs
   
 
     
@@ -1161,7 +1191,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   <span class="md-ellipsis">
     
   
-    Words
+    Glossary
   
 
     
@@ -1209,10 +1239,10 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#a-devices-page" class="md-nav__link">
+  <a href="#the-page-of-a-device" class="md-nav__link">
     <span class="md-ellipsis">
       
-        A device's page
+        The page of a device
       
     </span>
   </a>
@@ -1262,74 +1292,74 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 
 
 <h1 id="the-pages">The pages<a class="headerlink" href="#the-pages" title="Permanent link">&para;</a></h1>
-<p>The menu is at the side. On a phone it opens from the button at the top left.</p>
+<p>The web interface has a menu at the side, which on a phone is opened with the button at the top left.</p>
 <table>
 <thead>
 <tr>
 <th>Page</th>
-<th>What it's for</th>
+<th>What's on it</th>
 </tr>
 </thead>
 <tbody>
 <tr>
 <td><strong>Overview</strong></td>
-<td>Everything you've set up, in your groups: what each is doing now, and its newest values.</td>
+<td>All your devices in their groups, with the state of each and its latest measurements.</td>
 </tr>
 <tr>
 <td><strong>Inputs</strong>, <strong>Outputs</strong>, <strong>Functions</strong></td>
-<td>The same, one kind at a time.</td>
+<td>The same, for one kind of device at a time.</td>
 </tr>
 <tr>
 <td><strong>Methods</strong></td>
-<td>Values that change over time, for a Function to follow: schedules and programs.</td>
+<td>Schedules and programs, which change a value over time for a Function to follow.</td>
 </tr>
 <tr>
 <td><strong>System</strong></td>
-<td>How Mycodo and the computer are doing.</td>
+<td>The state of Mycodo and of the computer it runs on.</td>
 </tr>
 </tbody>
 </table>
-<p>At the top right you see whether the daemon runs, and your name. Under your name are the theme, how close together things stand, where the menu is, and <strong>Your account</strong>.</p>
-<h2 id="a-devices-page">A device's page<a class="headerlink" href="#a-devices-page" title="Permanent link">&para;</a></h2>
-<p>Mycodo calls each Input, Output and Function you add a <em>device</em>, though it may be a sensor, a pin or only a rule. Every device has a page of its own, built the same way:</p>
+<p>The top right shows whether the daemon is running, which is the part of Mycodo that measures and regulates, and your username. Open the menu under your username to change the theme, the spacing, and the position of the menu, or to go to <strong>Your account</strong>.</p>
+<h2 id="the-page-of-a-device">The page of a device<a class="headerlink" href="#the-page-of-a-device" title="Permanent link">&para;</a></h2>
+<p>Every Input, Output, and Function you add is called a <em>device</em>, even though it may stand for a sensor, a pin, or nothing more than a rule. All of them have a page that's arranged in the same way, so once you've configured one you'll find your way around the others:</p>
 <ol>
-<li><strong>What it does</strong> explains it. It's open until the device is active.</li>
-<li><strong>Settings</strong> are what it needs to know. A <code>*</code> marks what it can't do without.</li>
-<li><strong>Measurements</strong> are what it records. For each you can choose whether it's <strong>Recorded</strong>, a <strong>Name</strong>, and the unit it's <strong>Shown in</strong>.</li>
-<li><strong>Used by</strong> lists what else depends on it. Look here before you delete it.</li>
-<li><strong>Log</strong> says what it did last, and what went wrong.</li>
+<li><strong>What it does</strong> describes the device and how to configure it. It's shown open until the device is active.</li>
+<li><strong>Settings</strong> are specific to the kind of device. The ones marked with a <code>*</code> are required.</li>
+<li><strong>Measurements</strong> lists everything the device can record. Each can be turned on or off under <strong>Recorded</strong>, given a <strong>Name</strong>, and displayed in the unit you select under <strong>Shown in</strong>.</li>
+<li><strong>Used by</strong> lists the other devices that depend on this one, which is worth checking before you delete it.</li>
+<li><strong>Log</strong> contains the most recent messages, including any errors.</li>
 </ol>
-<p>An Output's page has its <strong>Channels</strong> at the top, with the buttons that switch them. A Function's page can have <strong>Commands</strong> and <strong>Actions</strong>.</p>
+<p>An Output has its <strong>Channels</strong> at the top of the page, with the buttons to switch them. A Function may also have <strong>Commands</strong>, which can be used while it's running, and <strong>Actions</strong>, which it executes.</p>
 <h2 id="active-and-inactive">Active and inactive<a class="headerlink" href="#active-and-inactive" title="Permanent link">&para;</a></h2>
-<p>A device you add is inactive: it does nothing until you've set it up and activated it. <strong>Save and activate</strong> does both at once. <strong>Deactivate</strong> stops it and keeps its settings.</p>
+<p>A device is inactive when it's added, and does nothing until it's activated. This is deliberate: a misconfigured output that starts working the moment it's added can do real damage. <strong>Save and activate</strong> does both in one step once the settings are right, and <strong>Deactivate</strong> stops a device without losing its settings.</p>
 <table>
 <thead>
 <tr>
 <th>State</th>
-<th>What it means</th>
+<th>Meaning</th>
 </tr>
 </thead>
 <tbody>
 <tr>
 <td><strong>Inactive</strong></td>
-<td>It does nothing.</td>
+<td>It isn't doing anything.</td>
 </tr>
 <tr>
 <td><strong>Starting</strong></td>
-<td>It's getting ready, such as connecting to a plug.</td>
+<td>It's being set up, for example by connecting to a plug on the network.</td>
 </tr>
 <tr>
 <td><strong>Running</strong></td>
-<td>All is well.</td>
+<td>It's working.</td>
 </tr>
 <tr>
 <td><strong>Error</strong></td>
-<td>Something went wrong. The line below says what, and Mycodo keeps trying.</td>
+<td>Something went wrong. The line below the state says what, and Mycodo keeps trying.</td>
 </tr>
 </tbody>
 </table>
 <h2 id="groups-and-order">Groups and order<a class="headerlink" href="#groups-and-order" title="Permanent link">&para;</a></h2>
-<p><strong>Arrange</strong>, on any of the lists, lets you put devices in groups and in order, such as one group for each tent. It's one arrangement for every page, and changes nothing in what the devices do.</p>
+<p><strong>Arrange</strong>, which is on every list of devices, sorts them into groups, such as one for each tent, and changes their order. The arrangement is shared by all the pages and has no effect on what the devices do.</p>
 <p>Next: <a href="../first-sensor/">your first sensor</a>.</p>
 
 

@@ -473,10 +473,10 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#1-add-it" class="md-nav__link">
+  <a href="#1-add-an-input" class="md-nav__link">
     <span class="md-ellipsis">
       
-        1. Add it
+        1. Add an Input
       
     </span>
   </a>
@@ -495,10 +495,10 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </li>
       
         <li class="md-nav__item">
-  <a href="#3-change-something" class="md-nav__link">
+  <a href="#3-change-a-setting" class="md-nav__link">
     <span class="md-ellipsis">
       
-        3. Change something
+        3. Change a setting
       
     </span>
   </a>
@@ -506,10 +506,10 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </li>
       
         <li class="md-nav__item">
-  <a href="#a-real-sensor" class="md-nav__link">
+  <a href="#a-sensor-on-the-i2c-bus" class="md-nav__link">
     <span class="md-ellipsis">
       
-        A real sensor
+        A sensor on the I2C bus
       
     </span>
   </a>
@@ -607,6 +607,8 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   
     
     
+      
+        
       
         
       
@@ -781,6 +783,34 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   
   
     <li class="md-nav__item">
+      <a href="../../understand/updating/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Updating Mycodo, and going back
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../understand/holding/" class="md-nav__link">
         
   
@@ -788,7 +818,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   <span class="md-ellipsis">
     
   
-    Holding something at a value
+    Holding a setpoint
   
 
     
@@ -844,7 +874,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   <span class="md-ellipsis">
     
   
-    Modules, and whose code runs where
+    Modules, and where their code runs
   
 
     
@@ -1183,7 +1213,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   <span class="md-ellipsis">
     
   
-    Words
+    Glossary
   
 
     
@@ -1231,10 +1261,10 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#1-add-it" class="md-nav__link">
+  <a href="#1-add-an-input" class="md-nav__link">
     <span class="md-ellipsis">
       
-        1. Add it
+        1. Add an Input
       
     </span>
   </a>
@@ -1253,10 +1283,10 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </li>
       
         <li class="md-nav__item">
-  <a href="#3-change-something" class="md-nav__link">
+  <a href="#3-change-a-setting" class="md-nav__link">
     <span class="md-ellipsis">
       
-        3. Change something
+        3. Change a setting
       
     </span>
   </a>
@@ -1264,10 +1294,10 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </li>
       
         <li class="md-nav__item">
-  <a href="#a-real-sensor" class="md-nav__link">
+  <a href="#a-sensor-on-the-i2c-bus" class="md-nav__link">
     <span class="md-ellipsis">
       
-        A real sensor
+        A sensor on the I2C bus
       
     </span>
   </a>
@@ -1306,36 +1336,35 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 
 
 <h1 id="your-first-sensor">Your first sensor<a class="headerlink" href="#your-first-sensor" title="Permanent link">&para;</a></h1>
-<p>You'll add an Input, see it measure, and learn where to look when one doesn't. The first part needs no hardware: Mycodo measures how busy its own computer is.</p>
-<h2 id="1-add-it">1. Add it<a class="headerlink" href="#1-add-it" title="Permanent link">&para;</a></h2>
+<p>This guide adds an Input, shows it measuring, and covers where to look when one doesn't. The first half needs no hardware at all, since the computer Mycodo runs on can report how busy it is. The second half does the same with a real temperature and humidity sensor.</p>
+<h2 id="1-add-an-input">1. Add an Input<a class="headerlink" href="#1-add-an-input" title="Permanent link">&para;</a></h2>
 <ol>
 <li>Open <strong>Inputs</strong> in the menu and press <strong>Add</strong>.</li>
 <li>Find <strong>CPU load</strong> in the list and press its <strong>Add</strong> button.</li>
 </ol>
-<p>You're on its page now. It's <strong>Inactive</strong>.</p>
+<p>This takes you to the page of the new Input. It's <strong>Inactive</strong>, as every device is when it's added, so that nothing runs before it has been configured.</p>
 <h2 id="2-activate-it">2. Activate it<a class="headerlink" href="#2-activate-it" title="Permanent link">&para;</a></h2>
-<p>It has no settings that you'd have to make. Press <strong>Activate</strong>.</p>
-<p>After a few seconds it says <strong>Running</strong>, and its newest values are there. From now on it measures every 30 seconds.</p>
-<h2 id="3-change-something">3. Change something<a class="headerlink" href="#3-change-something" title="Permanent link">&para;</a></h2>
-<p>Under <strong>Settings</strong>, set <strong>Period</strong> to 10 and press <strong>Save</strong>. It measures every 10 seconds now. You don't have to stop it first.</p>
-<p><strong>Measure now</strong> measures at once, without waiting for the period. That's the quickest way to see whether a sensor works.</p>
-<h2 id="a-real-sensor">A real sensor<a class="headerlink" href="#a-real-sensor" title="Permanent link">&para;</a></h2>
-<p>A sensor on wires has a setting more: where it's connected. For an HTU21D, a small board that measures temperature and humidity:</p>
+<p>The CPU load Input has no settings that need to be made, so press <strong>Activate</strong>. After a few seconds its state changes to <strong>Running</strong> and the first measurements appear. From now on it measures every 30 seconds and stores each value in the database.</p>
+<h2 id="3-change-a-setting">3. Change a setting<a class="headerlink" href="#3-change-a-setting" title="Permanent link">&para;</a></h2>
+<p>Under <strong>Settings</strong>, change the <strong>Period</strong> to 10 and press <strong>Save</strong>. The Input now measures every 10 seconds, and it didn't have to be deactivated for the change.</p>
+<p><strong>Measure now</strong> takes a measurement immediately instead of waiting for the period to pass, which makes it the quickest way to find out whether a sensor works.</p>
+<h2 id="a-sensor-on-the-i2c-bus">A sensor on the I2C bus<a class="headerlink" href="#a-sensor-on-the-i2c-bus" title="Permanent link">&para;</a></h2>
+<p>A sensor that's wired to the computer has at least one more setting, which is where it's connected. The HTU21D is an inexpensive temperature and humidity sensor that communicates over I2C, a bus of two wires that several devices can share, each with an address of its own.</p>
 <ol>
-<li>Turn I2C on, if it isn't yet: <code>sudo raspi-config</code>, then "Interface Options", then "I2C".</li>
-<li>Connect the sensor to the pins for 3.3 V, ground, GPIO2 (SDA) and GPIO3 (SCL). <a href="../../reference/boards/">Where they are</a>.</li>
+<li>If you haven't used I2C on this computer before, enable it with <code>sudo raspi-config</code>, under "Interface Options", "I2C".</li>
+<li>Connect the sensor to 3.3 V, ground, GPIO2 (SDA), and GPIO3 (SCL). The <a href="../../reference/boards/">pins of each board</a> show where these are on the header.</li>
 <li>Add the Input <strong>HTU21D</strong>.</li>
-<li>On its page, choose the bus. <strong>See what answers</strong> asks every address on the bus, and shows whether the sensor is there: the HTU21D answers at <code>0x40</code>.</li>
+<li>Select the bus on the Input's page. <strong>See what answers</strong> queries every address on that bus and lists the devices that respond. The HTU21D should be found at <code>0x40</code>.</li>
 <li>Press <strong>Save and activate</strong>.</li>
 </ol>
-<p>You now have four measurements: temperature, humidity, and the dew point and vapor pressure deficit that Mycodo works out from them. If you like Fahrenheit better, choose it under <strong>Shown in</strong>. What's stored stays the same.</p>
+<p>This Input has four measurements. The sensor itself reports temperature and humidity, and Mycodo calculates the dew point and the vapor pressure deficit (VPD) from the two. If you'd rather see the temperature in Fahrenheit, select it under <strong>Shown in</strong>. This only changes how it's displayed, not what's stored, so it can be changed back at any time.</p>
 <h2 id="when-it-doesnt-work">When it doesn't work<a class="headerlink" href="#when-it-doesnt-work" title="Permanent link">&para;</a></h2>
-<p>The state is <strong>Error</strong>, and the line with it says why. The common ones:</p>
+<p>If the state is <strong>Error</strong>, the line beside it gives the reason. With an I2C sensor, it's usually one of these:</p>
 <ul>
-<li><strong>Nothing answers at the address:</strong> a wire is loose or swapped, or the sensor has another address. <strong>See what answers</strong> tells which.</li>
-<li><strong>There's no I2C bus:</strong> I2C isn't turned on. Do step 1 and restart the computer.</li>
+<li><strong>Nothing answers at the address.</strong> A wire is loose or two are swapped, or the sensor uses a different address than the one selected. <strong>See what answers</strong> will tell you which: if the sensor appears at another address, select that one, and if nothing appears at all, check the wiring.</li>
+<li><strong>There's no I2C bus.</strong> I2C hasn't been enabled yet. Do the first step above, then restart the computer.</li>
 </ul>
-<p>Mycodo tries again at the next period by itself, so once the wire is right, the error goes away.</p>
+<p>You don't have to reactivate the Input after correcting the problem. It tries again at every period, and the error clears with the first measurement that succeeds.</p>
 <p>Next: <a href="../first-output/">your first output</a>.</p>
 
 

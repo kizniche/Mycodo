@@ -514,6 +514,8 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
       
         
       
+        
+      
     
     
     
@@ -673,6 +675,34 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   
   
     <li class="md-nav__item">
+      <a href="../../../understand/updating/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Updating Mycodo, and going back
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../../understand/holding/" class="md-nav__link">
         
   
@@ -680,7 +710,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   <span class="md-ellipsis">
     
   
-    Holding something at a value
+    Holding a setpoint
   
 
     
@@ -736,7 +766,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   <span class="md-ellipsis">
     
   
-    Modules, and whose code runs where
+    Modules, and where their code runs
   
 
     
@@ -1075,7 +1105,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   <span class="md-ellipsis">
     
   
-    Words
+    Glossary
   
 
     
@@ -1154,7 +1184,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 
 
 <h1 id="ramp">Ramp<a class="headerlink" href="#ramp" title="Permanent link">&para;</a></h1>
-<p>Brings a channel's duty cycle from what it is to another value, little by little over a time: a light that comes up like a sunrise, a fan that speeds up slowly.</p>
+<p>Brings a channel's duty cycle from what it is, or from a value you set, to another one, little by little over a time: a light that comes up like a sunrise, a fan that speeds up slowly.</p>
 <ul>
 <li>For: Functions</li>
 </ul>
@@ -1172,6 +1202,11 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td><strong>Channel</strong> (needed)</td>
 <td>A channel of an Output</td>
 <td></td>
+</tr>
+<tr>
+<td><strong>From</strong></td>
+<td>A number (%). From 0 to 100</td>
+<td>It's set to this at once when the ramp begins. Empty: from what it's at by then.</td>
 </tr>
 <tr>
 <td><strong>To</strong> (needed)</td>

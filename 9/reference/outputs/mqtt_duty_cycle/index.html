@@ -514,6 +514,8 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
       
         
       
+        
+      
     
     
     
@@ -673,6 +675,34 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   
   
     <li class="md-nav__item">
+      <a href="../../../understand/updating/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Updating Mycodo, and going back
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../../understand/holding/" class="md-nav__link">
         
   
@@ -680,7 +710,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   <span class="md-ellipsis">
     
   
-    Holding something at a value
+    Holding a setpoint
   
 
     
@@ -736,7 +766,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   <span class="md-ellipsis">
     
   
-    Modules, and whose code runs where
+    Modules, and where their code runs
   
 
     
@@ -1075,7 +1105,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   <span class="md-ellipsis">
     
   
-    Words
+    Glossary
   
 
     
@@ -1156,6 +1186,17 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#connection" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Connection
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -1219,7 +1260,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <tr>
 <td><strong>Port</strong> (needed)</td>
 <td>A whole number. From 1 to 65535. At first 1883</td>
-<td>1883 unless the broker was set up with another.</td>
+<td>1883 unless the broker was set up with another. With TLS it's mostly 8883.</td>
 </tr>
 <tr>
 <td><strong>Topic</strong> (needed)</td>
@@ -1230,6 +1271,16 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td><strong>Payload</strong> (needed)</td>
 <td>Text. At first {duty}</td>
 <td>{duty} is the duty cycle, from 0 to 100, and {seconds} the time it's on for, if any: such as {"brightness": {duty}}.</td>
+</tr>
+<tr>
+<td><strong>Round to a whole number</strong></td>
+<td>• No <em>(at first)</em><br>• To the nearest<br>• Up<br>• Down</td>
+<td>For a device that takes no 33.3.</td>
+</tr>
+<tr>
+<td><strong>Inverted</strong></td>
+<td>Yes or no. At first no</td>
+<td>Publishes 100 minus the duty cycle, for a device that's fully on at 0.</td>
 </tr>
 <tr>
 <td><strong>State topic</strong></td>
@@ -1267,6 +1318,53 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td><strong>Password</strong></td>
 <td>Text that isn't shown again</td>
 <td></td>
+</tr>
+</tbody>
+</table>
+<h3 id="connection">Connection<a class="headerlink" href="#connection" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Takes</th>
+<th>What it's for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Use TLS</strong></td>
+<td>Yes or no. At first no</td>
+<td>Encrypts the connection, the login included. The broker has to be set up for it.</td>
+</tr>
+<tr>
+<td><strong>Check the broker's certificate</strong></td>
+<td>Yes or no. At first yes</td>
+<td>Without it the connection is encrypted, but something else on the network could pose as the broker. <em>Shown when "Use TLS" is on.</em></td>
+</tr>
+<tr>
+<td><strong>CA certificate</strong></td>
+<td>Text</td>
+<td>For a broker with a certificate of your own: the CA's file on this computer (PEM), such as /etc/mosquitto/certs/ca.crt. Empty: the CAs this computer trusts. <em>Shown when "Use TLS" is on.</em></td>
+</tr>
+<tr>
+<td><strong>Use WebSockets</strong></td>
+<td>Yes or no. At first no</td>
+<td>For a broker that's reached over WebSockets, such as one behind a web server. Its port is another one then.</td>
+</tr>
+<tr>
+<td><strong>WebSocket path</strong></td>
+<td>Text. At first /mqtt</td>
+<td><em>Shown when "Use WebSockets" is on.</em></td>
+</tr>
+<tr>
+<td><strong>Client ID</strong></td>
+<td>Text</td>
+<td>What it's called at the broker, for one that only lets certain clients in. Two clients with the same one keep throwing each other out. Empty: a new one is made up each time.</td>
+</tr>
+<tr>
+<td><strong>Keep Alive</strong> (needed)</td>
+<td>A whole number (second). From 0 to 65535. At first 60</td>
+<td>The longest the connection is silent. A broker that's gone is noticed after about that long. 0 turns it off.</td>
 </tr>
 </tbody>
 </table>

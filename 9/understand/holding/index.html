@@ -15,7 +15,7 @@
         <link rel="canonical" href="https://kizniche.github.io/Mycodo/9/understand/holding/">
       
       
-        <link rel="prev" href="../running/">
+        <link rel="prev" href="../updating/">
       
       
         <link rel="next" href="../methods/">
@@ -29,7 +29,7 @@
     
     
       
-        <title>Holding something at a value - Mycodo</title>
+        <title>Holding a setpoint - Mycodo</title>
       
     
     
@@ -74,7 +74,7 @@
     <div data-md-component="skip">
       
         
-        <a href="#holding-something-at-a-value" class="md-skip">
+        <a href="#holding-a-setpoint" class="md-skip">
           Skip to content
         </a>
       
@@ -124,7 +124,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
         <div class="md-header__topic" data-md-component="header-topic">
           <span class="md-ellipsis">
             
-              Holding something at a value
+              Holding a setpoint
             
           </span>
         </div>
@@ -520,6 +520,8 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
       
         
       
+        
+      
     
     
     
@@ -676,6 +678,34 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
                 
   
   
+  
+  
+    <li class="md-nav__item">
+      <a href="../updating/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Updating Mycodo, and going back
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
     
   
   
@@ -695,7 +725,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   <span class="md-ellipsis">
     
   
-    Holding something at a value
+    Holding a setpoint
   
 
     
@@ -713,7 +743,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   <span class="md-ellipsis">
     
   
-    Holding something at a value
+    Holding a setpoint
   
 
     
@@ -739,10 +769,38 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#onoff-control-or-a-pid" class="md-nav__link">
+  <a href="#bang-bang-control-or-pid" class="md-nav__link">
     <span class="md-ellipsis">
       
-        On/Off Control, or a PID?
+        Bang-bang control or PID?
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Bang-bang control or PID?">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#one-output-that-works-in-both-directions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        One output that works in both directions
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-a-pid-controller-works" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How a PID controller works
       
     </span>
   </a>
@@ -750,10 +808,10 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </li>
       
         <li class="md-nav__item">
-  <a href="#how-a-pid-works-it-out" class="md-nav__link">
+  <a href="#tuning-the-gains" class="md-nav__link">
     <span class="md-ellipsis">
       
-        How a PID works it out
+        Tuning the gains
       
     </span>
   </a>
@@ -761,10 +819,10 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </li>
       
         <li class="md-nav__item">
-  <a href="#finding-the-right-gains" class="md-nav__link">
+  <a href="#heating-and-cooling" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Finding the right gains
+        Heating and cooling
       
     </span>
   </a>
@@ -772,10 +830,10 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </li>
       
         <li class="md-nav__item">
-  <a href="#with-two-outputs" class="md-nav__link">
+  <a href="#dosing-pumps" class="md-nav__link">
     <span class="md-ellipsis">
       
-        With two outputs
+        Dosing pumps
       
     </span>
   </a>
@@ -783,21 +841,10 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </li>
       
         <li class="md-nav__item">
-  <a href="#a-pump-that-doses" class="md-nav__link">
+  <a href="#when-theres-no-measurement" class="md-nav__link">
     <span class="md-ellipsis">
       
-        A pump that doses
-      
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#when-theres-nothing-to-go-by" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        When there's nothing to go by
+        When there's no measurement
       
     </span>
   </a>
@@ -855,7 +902,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   <span class="md-ellipsis">
     
   
-    Modules, and whose code runs where
+    Modules, and where their code runs
   
 
     
@@ -1194,7 +1241,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   <span class="md-ellipsis">
     
   
-    Words
+    Glossary
   
 
     
@@ -1242,10 +1289,38 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#onoff-control-or-a-pid" class="md-nav__link">
+  <a href="#bang-bang-control-or-pid" class="md-nav__link">
     <span class="md-ellipsis">
       
-        On/Off Control, or a PID?
+        Bang-bang control or PID?
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Bang-bang control or PID?">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#one-output-that-works-in-both-directions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        One output that works in both directions
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-a-pid-controller-works" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How a PID controller works
       
     </span>
   </a>
@@ -1253,10 +1328,10 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </li>
       
         <li class="md-nav__item">
-  <a href="#how-a-pid-works-it-out" class="md-nav__link">
+  <a href="#tuning-the-gains" class="md-nav__link">
     <span class="md-ellipsis">
       
-        How a PID works it out
+        Tuning the gains
       
     </span>
   </a>
@@ -1264,10 +1339,10 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </li>
       
         <li class="md-nav__item">
-  <a href="#finding-the-right-gains" class="md-nav__link">
+  <a href="#heating-and-cooling" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Finding the right gains
+        Heating and cooling
       
     </span>
   </a>
@@ -1275,10 +1350,10 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </li>
       
         <li class="md-nav__item">
-  <a href="#with-two-outputs" class="md-nav__link">
+  <a href="#dosing-pumps" class="md-nav__link">
     <span class="md-ellipsis">
       
-        With two outputs
+        Dosing pumps
       
     </span>
   </a>
@@ -1286,21 +1361,10 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </li>
       
         <li class="md-nav__item">
-  <a href="#a-pump-that-doses" class="md-nav__link">
+  <a href="#when-theres-no-measurement" class="md-nav__link">
     <span class="md-ellipsis">
       
-        A pump that doses
-      
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#when-theres-nothing-to-go-by" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        When there's nothing to go by
+        When there's no measurement
       
     </span>
   </a>
@@ -1327,49 +1391,78 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   
 
 
-<h1 id="holding-something-at-a-value">Holding something at a value<a class="headerlink" href="#holding-something-at-a-value" title="Permanent link">&para;</a></h1>
-<p>You have something that measures and something that changes it, and want to stay at a <em>setpoint</em>: 24 °C, 60 % humidity, pH 5.8. Two Functions do that.</p>
-<h2 id="onoff-control-or-a-pid">On/Off Control, or a PID?<a class="headerlink" href="#onoff-control-or-a-pid" title="Permanent link">&para;</a></h2>
-<p>An <strong>On/Off Control</strong> is a thermostat. It switches the heater on when it's too cold and off when it's warm enough. The temperature goes up and down between two limits. It's simple, it works at once, and it switches seldom.</p>
-<p>A <strong>PID</strong> gives a part. The closer it gets to the setpoint, the less it gives, until it gives just what's lost. The temperature settles, instead of going up and down. But it has to be set up for its place, and a relay is switched in every period.</p>
+<h1 id="holding-a-setpoint">Holding a setpoint<a class="headerlink" href="#holding-a-setpoint" title="Permanent link">&para;</a></h1>
+<p>Most of what Mycodo is used for comes down to regulation: something is measured, something else can change it, and the measurement should stay at a <em>setpoint</em>, whether that's 24 °C, 60 % humidity, or a pH of 5.8. There are two Functions for this, and they go about it very differently.</p>
+<h2 id="bang-bang-control-or-pid">Bang-bang control or PID?<a class="headerlink" href="#bang-bang-control-or-pid" title="Permanent link">&para;</a></h2>
+<p>A <strong>Bang-Bang Control</strong> works like a thermostat. It turns the heater fully on when the temperature falls below the lower limit, and fully off when it rises above the upper one. The distance from the setpoint to each limit is the <em>hysteresis</em>. The temperature is always on its way from one limit to the other, never at rest, but the controller is simple to configure, works right away, and doesn't switch more often than it needs to.</p>
+<p>A <a href="https://en.wikipedia.org/wiki/PID_controller">PID controller</a> varies how much it heats. The closer the temperature gets to the setpoint, the less heat it applies, until it's applying exactly as much as is being lost. A well-tuned PID raises the temperature to the setpoint quickly, with little overshoot, and then holds it there with little oscillation. This precision comes at a price: it has to be tuned for the system it's controlling, and if it controls a relay, that relay switches in every period.</p>
 <table>
 <thead>
 <tr>
-<th>Take an On/Off Control for</th>
-<th>Take a PID for</th>
+<th>Use a Bang-Bang Control for</th>
+<th>Use a PID for</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>a fridge, a freezer, anything with a compressor</td>
-<td>a tent, an incubator, a mash</td>
+<td>a fridge, a freezer, or anything else with a compressor</td>
+<td>a grow tent, an incubator, a sous-vide bath, a mash</td>
 </tr>
 <tr>
-<td>a room where a degree doesn't matter</td>
-<td>anything that has to stay within a few tenths</td>
+<td>a room in which a degree more or less doesn't matter</td>
+<td>anything that has to stay within a few tenths of a degree</td>
 </tr>
 <tr>
-<td>the first try at anything</td>
-<td>a heater or fan with a duty cycle</td>
+<td>a first attempt at regulating something new</td>
+<td>a heater or a fan that's controlled by a duty cycle</td>
 </tr>
 </tbody>
 </table>
-<p>Begin with an On/Off Control. If it's good enough, you're done.</p>
-<h2 id="how-a-pid-works-it-out">How a PID works it out<a class="headerlink" href="#how-a-pid-works-it-out" title="Permanent link">&para;</a></h2>
-<p>Every period it asks three questions, and adds up the answers. What comes out is a percentage, 0 to 100 %.</p>
+<p>If you're undecided, start with bang-bang control. It takes a few minutes to set up, and it may turn out to be all you need.</p>
+<h3 id="one-output-that-works-in-both-directions">One output that works in both directions<a class="headerlink" href="#one-output-that-works-in-both-directions" title="Permanent link">&para;</a></h3>
+<p>Some outputs can both raise and lower a condition, depending on how far they're open. A valve that mixes warm and cold water is one. For these, select <strong>Do both, with one output</strong> under <strong>It can</strong>. The output has to be one with a duty cycle, and there are three of them to configure:</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Used when the measurement is</th>
+<th>Initially</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Duty cycle to increase it</strong></td>
+<td>below the setpoint by more than the hysteresis</td>
+<td>90 %</td>
+</tr>
+<tr>
+<td><strong>Duty cycle to maintain it</strong></td>
+<td>between the two limits</td>
+<td>55 %</td>
+</tr>
+<tr>
+<td><strong>Duty cycle to decrease it</strong></td>
+<td>above the setpoint by more than the hysteresis</td>
+<td>20 %</td>
+</tr>
+</tbody>
+</table>
+<p>If a higher duty cycle makes it colder, as with a fan that brings in air from outside, enter them the other way around.</p>
+<h2 id="how-a-pid-controller-works">How a PID controller works<a class="headerlink" href="#how-a-pid-controller-works" title="Permanent link">&para;</a></h2>
+<p>At every period, the controller calculates the <em>error</em>, which is the difference between the setpoint and the measurement, and derives an output from it in three ways. The sum of the three is a percentage between 0 and 100 %. How much each one contributes is set by its gain.</p>
 <ul>
-<li><strong>P: how far away is it?</strong> With <strong>Kp</strong> at 10 and 3 °C too cold, that's 30 %.</li>
-<li><strong>I: how long has it been away?</strong> With <strong>Ki</strong> at 0.5 and 1 °C too cold, it adds 5 % more in 10 minutes. That's what makes up for the heat a tent always loses: without it, the temperature would settle a little below the setpoint and stay there.</li>
-<li><strong>D: how fast is it coming?</strong> With <strong>Kd</strong> above 0 it gives less when the temperature is already rising quickly. Most setups do well without.</li>
+<li>The <strong>proportional</strong> part, <strong>Kp</strong>, responds to the present error. With a Kp of 10, a temperature that's 3 °C too low yields 30 %.</li>
+<li>The <strong>integral</strong> part, <strong>Ki</strong>, responds to errors of the past by accumulating them. With a Ki of 0.5, a temperature that stays 1 °C too low adds another 5 % over 10 minutes. This is the part that compensates for the heat a system constantly loses. With the proportional part alone, the temperature would settle somewhat below the setpoint and stay there.</li>
+<li>The <strong>derivative</strong> part, <strong>Kd</strong>, responds to how fast the measurement is changing. If the temperature is already rising quickly, it reduces the output, which dampens overshoot. It also amplifies any noise from the sensor, and most systems regulate well without it.</li>
 </ul>
-<p>What the percentage means depends on the output. A relay is on for that part of each period: 30 % of 30 seconds is 9 seconds. A dimmer is set to 30 %. A pump gives 30 % of the most you let it give in one run.</p>
-<h2 id="finding-the-right-gains">Finding the right gains<a class="headerlink" href="#finding-the-right-gains" title="Permanent link">&para;</a></h2>
-<p>There's no table for this, since it depends on the heater, the size, the insulation and the place. But there's a way:</p>
+<p>What the percentage does depends on the output. A relay is on for that portion of each period, so 30 % of a 30-second period is 9 seconds. A dimmer is set to a duty cycle of 30 %. A pump dispenses 30 % of the largest amount you allow in one run.</p>
+<h2 id="tuning-the-gains">Tuning the gains<a class="headerlink" href="#tuning-the-gains" title="Permanent link">&para;</a></h2>
+<p>There are no values that work for every system, because they depend on the power of the heater, the volume it heats, the insulation, and the surroundings. That's why tuning has a reputation for being difficult, and it does take patience, but it doesn't require any mathematics:</p>
 <ol>
-<li><strong>See what it does</strong>: tick <strong>P</strong> and <strong>I</strong> under <strong>Measurements</strong>, so they're recorded. <strong>Raising</strong>, the sum of them, is from the beginning.</li>
-<li><strong>Begin with the values that are there</strong>, for a temperature. For anything else: how far off is the most you'd ever accept? <strong>Kp</strong> is 25 divided by that, and <strong>Ki</strong> a twentieth of <strong>Kp</strong>. For a humidity that may be 10 % off that's 2.5 and 0.125.</li>
-<li><strong>Watch it for some hours</strong>, and longer for a tank or a room.</li>
-<li><strong>Change one thing at a time</strong>, and wait again.</li>
+<li><strong>Record the parts of the output.</strong> Turn on <strong>P</strong> and <strong>I</strong> under <strong>Measurements</strong> so you can see what each contributes. Their sum, <strong>Raising</strong>, is recorded from the start.</li>
+<li><strong>Start with reasonable values.</strong> For a temperature, use the ones that are already entered. For anything else, consider the largest error you'd ever tolerate: <strong>Kp</strong> is 25 divided by that, and <strong>Ki</strong> is a twentieth of <strong>Kp</strong>. For a humidity that may be off by 10 %, this gives 2.5 and 0.125.</li>
+<li><strong>Observe it for several hours</strong>, or longer if it's an aquarium or a room, which respond slowly.</li>
+<li><strong>Change one gain at a time</strong>, and observe it again before you change another.</li>
 </ol>
 <table>
 <thead>
@@ -1380,44 +1473,44 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </thead>
 <tbody>
 <tr>
-<td>It goes above and below again and again</td>
+<td>It oscillates above and below the setpoint without settling</td>
 <td>Halve <strong>Ki</strong>. If that isn't enough, halve <strong>Kp</strong>.</td>
 </tr>
 <tr>
-<td>It shoots past the setpoint once and then settles</td>
-<td>That may be fine. Otherwise lower <strong>Ki</strong> a little.</td>
+<td>It overshoots once and then settles</td>
+<td>This may be perfectly acceptable. If not, lower <strong>Ki</strong> a little.</td>
 </tr>
 <tr>
-<td>It stays below the setpoint, and what it gives hardly grows</td>
+<td>It remains below the setpoint, and the output hardly increases</td>
 <td>Raise <strong>Ki</strong>.</td>
 </tr>
 <tr>
-<td>It takes very long to get there</td>
+<td>It takes a very long time to reach the setpoint</td>
 <td>Raise <strong>Kp</strong>.</td>
 </tr>
 <tr>
-<td>It's at 100 % and still doesn't get there</td>
-<td>The heater is too weak. No gain helps.</td>
+<td>The output is at 100 %, and it still doesn't reach the setpoint</td>
+<td>The heater isn't powerful enough, and no gain will change that.</td>
 </tr>
 <tr>
-<td>The output jumps about with every measurement</td>
-<td>The sensor's value jumps. Set <strong>Kd</strong> to 0. If it is already, lower <strong>Kp</strong>.</td>
+<td>The output jumps with every measurement</td>
+<td>The sensor is noisy. Set <strong>Kd</strong> to 0, and if it already is, lower <strong>Kp</strong>.</td>
 </tr>
 </tbody>
 </table>
-<p>You can change the gains while it runs. It doesn't begin anew.</p>
-<p>Where you have gains from Mycodo 8, the command <strong>Convert gains of Mycodo 8</strong> works out what they are here.</p>
-<h2 id="with-two-outputs">With two outputs<a class="headerlink" href="#with-two-outputs" title="Permanent link">&para;</a></h2>
-<p>Choose <strong>Do both, with an output for each</strong> when something heats and something else cools. Then set a <strong>Band</strong>: within that distance of the setpoint neither does anything. Without it they'd take turns, and you'd pay for both.</p>
-<h2 id="a-pump-that-doses">A pump that doses<a class="headerlink" href="#a-pump-that-doses" title="Permanent link">&para;</a></h2>
-<p>A tank isn't a tent. When you've added acid, the pH stays down: it doesn't drift back in minutes. So:</p>
+<p>The gains can be changed while the PID is running, without starting it over.</p>
+<p>If you have a tuned PID in Mycodo 8, its gains can't be copied as they are. There they yielded the number of seconds an output was on in each period, and here they yield a percentage. The command <strong>Convert gains of Mycodo 8</strong> converts them for you.</p>
+<h2 id="heating-and-cooling">Heating and cooling<a class="headerlink" href="#heating-and-cooling" title="Permanent link">&para;</a></h2>
+<p>When there's one output that raises and another that lowers, select <strong>Do both, with an output for each</strong>, and set a <strong>Band</strong>. As long as the measurement is within that distance of the setpoint, neither output is used. Without a band, a small overshoot from the heater would turn on the air conditioner, whose own overshoot would turn on the heater, and you'd be paying for both of them to fight each other.</p>
+<h2 id="dosing-pumps">Dosing pumps<a class="headerlink" href="#dosing-pumps" title="Permanent link">&para;</a></h2>
+<p>Regulating the pH or the nutrients of a reservoir differs from regulating a temperature in one important respect: a tent cools down again on its own, but acid that's been added to a reservoir stays there. A PID that isn't configured for this will overdose. Therefore:</p>
 <ul>
-<li>Set <strong>Ki</strong> to 0. It would go on adding for what was already dosed.</li>
-<li>Make the <strong>Period</strong> long enough for a dose to mix, such as 10 minutes.</li>
-<li>Set <strong>Most per run</strong> low. Several small doses are safer than one large one.</li>
+<li>Set <strong>Ki</strong> to 0. The integral part would keep adding acid to make up for errors that have already been corrected.</li>
+<li>Set a <strong>Period</strong> long enough for each dose to mix before the next measurement is taken, such as 10 minutes.</li>
+<li>Set <strong>Most per run</strong> to a small amount. Several small doses that approach the setpoint are far safer than one that passes it.</li>
 </ul>
-<h2 id="when-theres-nothing-to-go-by">When there's nothing to go by<a class="headerlink" href="#when-theres-nothing-to-go-by" title="Permanent link">&para;</a></h2>
-<p>If the sensor stops, the Function can't know what's needed. Under <strong>Without a measurement</strong> you choose what happens then. The default state, which is mostly off, is right for a heater. For a fan that keeps a tent from overheating, a fixed percentage can be the safer choice.</p>
+<h2 id="when-theres-no-measurement">When there's no measurement<a class="headerlink" href="#when-theres-no-measurement" title="Permanent link">&para;</a></h2>
+<p>A controller can't regulate without a measurement, and at some point a sensor will fail. <strong>Without a measurement</strong> determines what the output does then. The default state, which is usually off, is the right choice for a heater. For a fan that prevents a tent from overheating, running it at a fixed percentage may be much safer than turning it off.</p>
 
 
 
@@ -1453,7 +1546,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
       <nav class="md-footer__inner md-grid" aria-label="Footer" >
         
           
-          <a href="../running/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Starting, stopping and failing">
+          <a href="../updating/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Updating Mycodo, and going back">
             <div class="md-footer__button md-icon">
               
               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
@@ -1463,7 +1556,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
                 Previous
               </span>
               <div class="md-ellipsis">
-                Starting, stopping and failing
+                Updating Mycodo, and going back
               </div>
             </div>
           </a>

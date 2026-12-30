@@ -514,6 +514,8 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
       
         
       
+        
+      
     
     
     
@@ -673,6 +675,34 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   
   
     <li class="md-nav__item">
+      <a href="../../../understand/updating/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Updating Mycodo, and going back
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../../understand/holding/" class="md-nav__link">
         
   
@@ -680,7 +710,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   <span class="md-ellipsis">
     
   
-    Holding something at a value
+    Holding a setpoint
   
 
     
@@ -736,7 +766,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   <span class="md-ellipsis">
     
   
-    Modules, and whose code runs where
+    Modules, and where their code runs
   
 
     
@@ -1075,7 +1105,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   <span class="md-ellipsis">
     
   
-    Words
+    Glossary
   
 
     
@@ -1268,7 +1298,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <p>Sets an output to what a schedule, a program or a measurement says: a light by the time of day, a fan that turns faster the warmer it gets.</p>
 <p>With a schedule or a program, which you make under Methods, the output does what that says: on and off for a relay, or a percentage for one with a duty cycle. A pump that gives an amount gives that percentage of the most per run, once every period.</p>
 <p>With a measurement you say at which value it gives how much, for two values. In between it gives a part of it: a fan with 20 % at 22 °C and 100 % at 30 °C turns at 60 % at 26 °C. Below the lower and above the higher value it stays at what you set for them.</p>
-<p>This doesn't try to reach anything. To hold a temperature or a pH at a value, use a PID or an On/Off Control.</p>
+<p>This doesn't try to reach anything. To hold a temperature or a pH at a value, use a PID or a Bang-Bang Control.</p>
 <p>To set it up: choose what it follows and the output, save, and activate it.</p>
 <h2 id="how-often-it-runs">How often it runs<a class="headerlink" href="#how-often-it-runs" title="Permanent link">&para;</a></h2>
 <p>Every 1 minute, unless you change its period. How often it looks besides at each change of what it follows. An output that gives an amount gives it this often.</p>

@@ -27,7 +27,7 @@
     
     
       
-        <title>Words - Mycodo</title>
+        <title>Glossary - Mycodo</title>
       
     
     
@@ -72,7 +72,7 @@
     <div data-md-component="skip">
       
         
-        <a href="#words" class="md-skip">
+        <a href="#glossary" class="md-skip">
           Skip to content
         </a>
       
@@ -122,7 +122,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
         <div class="md-header__topic" data-md-component="header-topic">
           <span class="md-ellipsis">
             
-              Words
+              Glossary
             
           </span>
         </div>
@@ -516,6 +516,8 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
       
         
       
+        
+      
     
     
     
@@ -675,6 +677,34 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   
   
     <li class="md-nav__item">
+      <a href="../understand/updating/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Updating Mycodo, and going back
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../understand/holding/" class="md-nav__link">
         
   
@@ -682,7 +712,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   <span class="md-ellipsis">
     
   
-    Holding something at a value
+    Holding a setpoint
   
 
     
@@ -738,7 +768,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   <span class="md-ellipsis">
     
   
-    Modules, and whose code runs where
+    Modules, and where their code runs
   
 
     
@@ -1088,7 +1118,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   <span class="md-ellipsis">
     
   
-    Words
+    Glossary
   
 
     
@@ -1148,34 +1178,35 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   
 
 
-<h1 id="words">Words<a class="headerlink" href="#words" title="Permanent link">&para;</a></h1>
-<p><strong>Action</strong>: One thing a Function does when its time comes, or an Input with each measurement: switch an output, wait, write in the log. <a href="../understand/parts/">More</a></p>
-<p><strong>Active</strong>: A device that's been switched on in Mycodo. One that isn't does nothing and keeps its settings.</p>
-<p><strong>Channel</strong>: One of the things an Output switches. A power strip with six outlets is one Output with six channels.</p>
-<p><strong>Daemon</strong>: The part of Mycodo that runs all the time. It measures, switches and runs Functions, also while no browser is open.</p>
-<p><strong>Default state</strong>: What an output's channel is at when Mycodo starts, and whenever nothing controls it. <a href="../understand/outputs/">More</a></p>
-<p><strong>Device</strong>: What Mycodo calls every Input, Output and Function you've added.</p>
-<p><strong>Duty cycle</strong>: How much of the time something is on, from 0 to 100 %. A light at 30 % is on for 30 % of each thousandth of a second, which looks like a dimmed light.</p>
-<p><strong>Function</strong>: What makes things happen by itself. <a href="../understand/parts/">More</a></p>
-<p><strong>Gain</strong>: How strongly a PID acts: Kp, Ki and Kd. <a href="../understand/holding/">More</a></p>
-<p><strong>GPIO</strong>: The pins of a Raspberry Pi and boards like it, that a program can switch or read. GPIO17 is the pin's name, not its place on the header.</p>
-<p><strong>Hold</strong>: Switches an output on or off and keeps it so, whatever asks for something else, until it's released. A PID on hold goes on giving what it gave.</p>
-<p><strong>I2C</strong>: Two wires that several sensors can share. Each has an address, such as <code>0x40</code>.</p>
-<p><strong>InfluxDB</strong>: The database that keeps the measurements.</p>
-<p><strong>Input</strong>: What reads something and records it. <a href="../understand/parts/">More</a></p>
-<p><strong>Interlock</strong>: Two outputs that are never on together.</p>
-<p><strong>Manual override</strong>: When you switch an output that a Function controls. It lasts for a time you choose, and then the Function decides again. <a href="../understand/outputs/">More</a></p>
-<p><strong>Method</strong>: A value that changes over time. It's a schedule or a program. <a href="../understand/methods/">More</a></p>
-<p><strong>Module</strong>: The file that tells Mycodo about one kind of sensor, output, Function or Action. <a href="../understand/modules/">More</a></p>
-<p><strong>MQTT</strong>: A way for devices on a network to send each other values, through a program called a broker.</p>
-<p><strong>Output</strong>: What switches something. <a href="../understand/parts/">More</a></p>
-<p><strong>Period</strong>: How long there is between two measurements of an Input, or two runs of a Function.</p>
-<p><strong>PID</strong>: A Function that gives the more the further away it is from the setpoint, and settles there. <a href="../understand/holding/">More</a></p>
-<p><strong>Program</strong>: A method with steps that run one after the other, once it's started.</p>
-<p><strong>PWM</strong>: Switching so fast that it looks like a part of the power. It's what a duty cycle is made with.</p>
-<p><strong>Run</strong>: A program that's under way, at a step and a day of it.</p>
-<p><strong>Schedule</strong>: A method whose points repeat by the clock.</p>
-<p><strong>Setpoint</strong>: The value something is to be held at, such as 24 °C.</p>
+<h1 id="glossary">Glossary<a class="headerlink" href="#glossary" title="Permanent link">&para;</a></h1>
+<p><strong>Action</strong>: A single thing that's done when a Function runs, or when an Input stores a measurement, such as switching an output, waiting, or writing to the log. <a href="../understand/parts/">More</a></p>
+<p><strong>Active</strong>: The state of a device that's been activated. An inactive device does nothing, but keeps its settings.</p>
+<p><strong>Channel</strong>: One of the things an Output can switch. A power strip with six outlets is one Output with six channels.</p>
+<p><strong>Daemon</strong>: The part of Mycodo that's always running in the background. It takes the measurements, switches the outputs, and runs the Functions, whether or not a browser is open.</p>
+<p><strong>Default state</strong>: The state an output is in when Mycodo starts, and whenever nothing controls it. It can also be left as it is. <a href="../understand/outputs/">More</a></p>
+<p><strong>Device</strong>: Any Input, Output, or Function you've added.</p>
+<p><strong>Duty cycle</strong>: The percentage of time that something is on. A light at a duty cycle of 30 % is on for 30 % of each cycle, and because there can be a thousand cycles in a second, it appears dimmed instead of flickering.</p>
+<p><strong>Function</strong>: The part that decides what the Outputs do, and when. <a href="../understand/parts/">More</a></p>
+<p><strong>Gain</strong>: How strongly each part of a PID controller responds, set by Kp, Ki, and Kd. <a href="../understand/holding/">More</a></p>
+<p><strong>GPIO</strong>: General-purpose input/output, the pins of a Raspberry Pi and similar boards that software can read or switch. GPIO17 is the name of a pin, not its position on the header.</p>
+<p><strong>Hold</strong>: Keeps an output on or off until it's released, regardless of what's requested of it. A PID that's on hold continues with its last output.</p>
+<p><strong>Hysteresis</strong>: The distance from the setpoint at which a Bang-Bang Control switches, which keeps it from switching at every small fluctuation. <a href="../understand/holding/">More</a></p>
+<p><strong>I2C</strong>: A bus of two wires that's shared by several sensors, each with an address of its own, such as <code>0x40</code>.</p>
+<p><strong>InfluxDB</strong>: The time-series database in which measurements are stored.</p>
+<p><strong>Input</strong>: The part that acquires measurements and stores them. <a href="../understand/parts/">More</a></p>
+<p><strong>Interlock</strong>: Prevents two outputs from being on at the same time.</p>
+<p><strong>Manual override</strong>: Switching an output by hand while a Function controls it. It lasts for the time you choose, after which the Function takes control again. <a href="../understand/outputs/">More</a></p>
+<p><strong>Method</strong>: Describes how a value changes over time. It's either a schedule or a program. <a href="../understand/methods/">More</a></p>
+<p><strong>Module</strong>: The file that describes one kind of sensor, output, Function, or Action to Mycodo. <a href="../understand/modules/">More</a></p>
+<p><strong>MQTT</strong>: A protocol that devices on a network use to publish values and subscribe to them, by way of a server called a broker.</p>
+<p><strong>Output</strong>: The part that acts on the environment, usually by switching something. <a href="../understand/parts/">More</a></p>
+<p><strong>Period</strong>: The time between two measurements of an Input, or between two runs of a Function.</p>
+<p><strong>PID</strong>: Proportional-integral-derivative, a controller that varies its output to bring a measurement to the setpoint and hold it there. <a href="../understand/holding/">More</a></p>
+<p><strong>Program</strong>: A method that consists of steps, which follow one another from the moment it's started.</p>
+<p><strong>PWM</strong>: Pulse-width modulation, which switches a signal so quickly that the connected device responds to the average. It's how a duty cycle is produced.</p>
+<p><strong>Run</strong>: A program that's in progress, at a particular step and day.</p>
+<p><strong>Schedule</strong>: A method that consists of points in time, which repeat.</p>
+<p><strong>Setpoint</strong>: The value that a measurement should be held at, such as 24 °C.</p>
 
 
 

@@ -501,10 +501,10 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#1-add-it" class="md-nav__link">
+  <a href="#1-add-an-output" class="md-nav__link">
     <span class="md-ellipsis">
       
-        1. Add it
+        1. Add an Output
       
     </span>
   </a>
@@ -512,10 +512,10 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </li>
       
         <li class="md-nav__item">
-  <a href="#2-say-where-it-is" class="md-nav__link">
+  <a href="#2-select-the-pin" class="md-nav__link">
     <span class="md-ellipsis">
       
-        2. Say where it is
+        2. Select the pin
       
     </span>
   </a>
@@ -534,10 +534,10 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </li>
       
         <li class="md-nav__item">
-  <a href="#4-what-its-at-otherwise" class="md-nav__link">
+  <a href="#4-decide-what-it-does-by-default" class="md-nav__link">
     <span class="md-ellipsis">
       
-        4. What it's at otherwise
+        4. Decide what it does by default
       
     </span>
   </a>
@@ -596,6 +596,8 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   
     
     
+      
+        
       
         
       
@@ -770,6 +772,34 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   
   
     <li class="md-nav__item">
+      <a href="../../understand/updating/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Updating Mycodo, and going back
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../understand/holding/" class="md-nav__link">
         
   
@@ -777,7 +807,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   <span class="md-ellipsis">
     
   
-    Holding something at a value
+    Holding a setpoint
   
 
     
@@ -833,7 +863,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   <span class="md-ellipsis">
     
   
-    Modules, and whose code runs where
+    Modules, and where their code runs
   
 
     
@@ -1172,7 +1202,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   <span class="md-ellipsis">
     
   
-    Words
+    Glossary
   
 
     
@@ -1220,10 +1250,10 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#1-add-it" class="md-nav__link">
+  <a href="#1-add-an-output" class="md-nav__link">
     <span class="md-ellipsis">
       
-        1. Add it
+        1. Add an Output
       
     </span>
   </a>
@@ -1231,10 +1261,10 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </li>
       
         <li class="md-nav__item">
-  <a href="#2-say-where-it-is" class="md-nav__link">
+  <a href="#2-select-the-pin" class="md-nav__link">
     <span class="md-ellipsis">
       
-        2. Say where it is
+        2. Select the pin
       
     </span>
   </a>
@@ -1253,10 +1283,10 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </li>
       
         <li class="md-nav__item">
-  <a href="#4-what-its-at-otherwise" class="md-nav__link">
+  <a href="#4-decide-what-it-does-by-default" class="md-nav__link">
     <span class="md-ellipsis">
       
-        4. What it's at otherwise
+        4. Decide what it does by default
       
     </span>
   </a>
@@ -1284,38 +1314,38 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 
 
 <h1 id="your-first-output">Your first output<a class="headerlink" href="#your-first-output" title="Permanent link">&para;</a></h1>
-<p>You'll switch something by hand, and decide what it does when nothing tells it otherwise. A relay on a pin is the example. A <a href="../../reference/outputs/kasa_plug/">Kasa plug</a> or a device that listens to <a href="../../reference/outputs/mqtt_on_off/">MQTT</a> goes the same way, with its address in place of the pin.</p>
-<h2 id="1-add-it">1. Add it<a class="headerlink" href="#1-add-it" title="Permanent link">&para;</a></h2>
+<p>This guide switches a relay by hand and then decides what state it's in when nothing controls it, which deserves more thought than it usually gets. A relay on a GPIO pin serves as the example. A <a href="../../reference/outputs/kasa_plug/">Kasa plug</a> or a device that subscribes to <a href="../../reference/outputs/mqtt_on_off/">MQTT</a> is set up the same way, except that it has an address instead of a pin.</p>
+<h2 id="1-add-an-output">1. Add an Output<a class="headerlink" href="#1-add-an-output" title="Permanent link">&para;</a></h2>
 <ol>
 <li>Open <strong>Outputs</strong> and press <strong>Add</strong>.</li>
 <li>Find <strong>GPIO pin: on and off</strong> and press its <strong>Add</strong> button.</li>
 </ol>
-<h2 id="2-say-where-it-is">2. Say where it is<a class="headerlink" href="#2-say-where-it-is" title="Permanent link">&para;</a></h2>
+<h2 id="2-select-the-pin">2. Select the pin<a class="headerlink" href="#2-select-the-pin" title="Permanent link">&para;</a></h2>
 <ul>
-<li><strong>Pin:</strong> the one the relay's input is on. Mycodo goes by the pin's GPIO number: GPIO17 is pin 11 on the header. The list shows both, and what else a pin is for.</li>
-<li><strong>On is:</strong> many relay boards switch on when the pin is <code>low</code>. If yours does the opposite of what you press, change this.</li>
+<li><strong>Pin</strong> is the one connected to the relay's input. Mycodo uses GPIO numbers, which aren't the same as the position on the header: GPIO17 is pin 11, for example. The list shows both, along with any other purpose a pin has.</li>
+<li><strong>On is</strong> determines whether the relay is switched on by a <code>high</code> or a <code>low</code> signal. Many relay boards are active low. If yours turns off when you press on, this is the setting to change.</li>
 </ul>
 <p>Press <strong>Save and activate</strong>.</p>
 <h2 id="3-switch-it">3. Switch it<a class="headerlink" href="#3-switch-it" title="Permanent link">&para;</a></h2>
-<p>Under <strong>Channels</strong> press <strong>On</strong>. The relay clicks. Press <strong>Off</strong>.</p>
+<p>Under <strong>Channels</strong>, press <strong>On</strong>, and you should hear the relay click. <strong>Off</strong> releases it. An Output can have more than one channel, such as a power strip that has one for each of its outlets.</p>
+<p>There are two more ways to switch it:</p>
 <ul>
-<li><strong>On for that long</strong> switches it off again by itself, after the seconds you type.</li>
-<li><strong>Hold off</strong> keeps it off whatever asks for it, until you press <strong>Release</strong>. That's the one for working on a pump, and it even lasts over a restart of Mycodo.</li>
+<li><strong>On for that long</strong> turns it off again after the number of seconds you enter.</li>
+<li><strong>Hold off</strong> keeps it off until you press <strong>Release</strong>, regardless of what asks for it to be on, and even if Mycodo is restarted in the meantime. Use it when you're working on a pump and don't want a Function to start it.</li>
 </ul>
-<p>An Output can have several channels: a power strip has one for each outlet.</p>
-<h2 id="4-what-its-at-otherwise">4. What it's at otherwise<a class="headerlink" href="#4-what-its-at-otherwise" title="Permanent link">&para;</a></h2>
-<p>Below are settings that every channel has.</p>
+<h2 id="4-decide-what-it-does-by-default">4. Decide what it does by default<a class="headerlink" href="#4-decide-what-it-does-by-default" title="Permanent link">&para;</a></h2>
+<p>Every channel has a set of settings below its buttons. The first two are about the times when nobody is deciding:</p>
 <ul>
-<li><strong>Default state</strong> is what it's at when Mycodo starts, and whenever nothing controls it. <strong>Off</strong> suits nearly everything. A fan that must never stand still is a case for <strong>On</strong>.</li>
-<li><strong>When Mycodo stops</strong> is what it's left at when you stop or update Mycodo.</li>
+<li><strong>Default state</strong> is the state the output is in when Mycodo starts, and whenever nothing controls it. <strong>Off</strong> is right for nearly everything. A fan that must never stop is a reason to choose <strong>On</strong>, and a light that shouldn't turn off each time Mycodo is updated is a reason to choose <a href="../../understand/outputs/#left-as-it-is">Left as it is</a>.</li>
+<li><strong>When Mycodo stops</strong> is the state it's left in when Mycodo is stopped or updated.</li>
 </ul>
-<p>Under <strong>Limits</strong> you can say how it's to be treated, whoever asks:</p>
+<p><strong>Limits</strong> protect the device that's connected, and apply no matter who or what switches it:</p>
 <ul>
-<li><strong>Shortest time on</strong> and <strong>Shortest time off</strong> protect what doesn't like to be switched often. A fridge's compressor wants some minutes of rest: 300 seconds off.</li>
-<li><strong>Longest time on</strong> is for what does harm when it stays on, such as a pump.</li>
-<li><strong>Never on together with</strong> keeps two outputs apart, such as a heater and a cooler.</li>
+<li><strong>Shortest time on</strong> and <strong>Shortest time off</strong> are for devices that are damaged by rapid cycling. The compressor of a fridge, for instance, needs a few minutes for the pressure to equalize before it starts again, so 300 seconds off is a common choice. The shortest time on isn't waited for when you press <strong>Hold off</strong> or stop Mycodo.</li>
+<li><strong>Longest time on</strong> is for anything that causes harm if it's left on, such as a pump that would empty a reservoir onto the floor.</li>
+<li><strong>Never on together with</strong> prevents two outputs from being on at the same time, such as a heater and an air conditioner.</li>
 </ul>
-<p><a href="../../understand/outputs/">Who decides about an output</a> has the whole story.</p>
+<p><a href="../../understand/outputs/">Who decides about an output</a> explains what happens when several Functions use the same one.</p>
 <p>Next: <a href="../first-automation/">your first automation</a>.</p>
 
 

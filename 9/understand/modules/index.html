@@ -29,7 +29,7 @@
     
     
       
-        <title>Modules, and whose code runs where - Mycodo</title>
+        <title>Modules, and where their code runs - Mycodo</title>
       
     
     
@@ -74,7 +74,7 @@
     <div data-md-component="skip">
       
         
-        <a href="#modules-and-whose-code-runs-where" class="md-skip">
+        <a href="#modules-and-where-their-code-runs" class="md-skip">
           Skip to content
         </a>
       
@@ -124,7 +124,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
         <div class="md-header__topic" data-md-component="header-topic">
           <span class="md-ellipsis">
             
-              Modules, and whose code runs where
+              Modules, and where their code runs
             
           </span>
         </div>
@@ -520,6 +520,8 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
       
         
       
+        
+      
     
     
     
@@ -679,6 +681,34 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   
   
     <li class="md-nav__item">
+      <a href="../updating/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Updating Mycodo, and going back
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../holding/" class="md-nav__link">
         
   
@@ -686,7 +716,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   <span class="md-ellipsis">
     
   
-    Holding something at a value
+    Holding a setpoint
   
 
     
@@ -751,7 +781,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   <span class="md-ellipsis">
     
   
-    Modules, and whose code runs where
+    Modules, and where their code runs
   
 
     
@@ -769,7 +799,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   <span class="md-ellipsis">
     
   
-    Modules, and whose code runs where
+    Modules, and where their code runs
   
 
     
@@ -806,10 +836,21 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </li>
       
         <li class="md-nav__item">
-  <a href="#why-your-modules-run-apart" class="md-nav__link">
+  <a href="#when-a-module-changes" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Why your modules run apart
+        When a module changes
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#why-custom-modules-are-isolated" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Why custom modules are isolated
       
     </span>
   </a>
@@ -1150,7 +1191,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   <span class="md-ellipsis">
     
   
-    Words
+    Glossary
   
 
     
@@ -1209,10 +1250,21 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </li>
       
         <li class="md-nav__item">
-  <a href="#why-your-modules-run-apart" class="md-nav__link">
+  <a href="#when-a-module-changes" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Why your modules run apart
+        When a module changes
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#why-custom-modules-are-isolated" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Why custom modules are isolated
       
     </span>
   </a>
@@ -1239,31 +1291,35 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   
 
 
-<h1 id="modules-and-whose-code-runs-where">Modules, and whose code runs where<a class="headerlink" href="#modules-and-whose-code-runs-where" title="Permanent link">&para;</a></h1>
-<p>Mycodo doesn't know any sensor by itself. What it knows about an HTU21D is in a <em>module</em>: one file that says what the sensor measures, what settings it has, and how it's read. Each entry in the list where you add a device is a module.</p>
-<p>You can add your own, for a sensor Mycodo doesn't have, or for a rule that only you need.</p>
+<h1 id="modules-and-where-their-code-runs">Modules, and where their code runs<a class="headerlink" href="#modules-and-where-their-code-runs" title="Permanent link">&para;</a></h1>
+<p>Mycodo has no built-in knowledge of any particular sensor. What it knows about the HTU21D comes from a <em>module</em>, a single file that describes what the sensor measures, which settings it has, and how it's read. The same is true of every Output, Function, and Action. Each entry in the list from which you add a device is a module.</p>
+<p>You can also add modules of your own, whether it's for a sensor that Mycodo doesn't support or for a rule that nobody but you would ever need.</p>
 <h2 id="adding-a-module">Adding a module<a class="headerlink" href="#adding-a-module" title="Permanent link">&para;</a></h2>
-<p>On the computer Mycodo runs on, check its file first, here one called <code>my_sensor.py</code>. This one goes without <code>sudo</code>:</p>
+<p>First, check the file on the computer that runs Mycodo. In this example it's called <code>my_sensor.py</code>. This command doesn't need <code>sudo</code>:</p>
 <div class="highlight"><pre><span></span><code>mycodo-admin<span class="w"> </span>module<span class="w"> </span>check<span class="w"> </span>my_sensor.py
 </code></pre></div>
-<p>Then put it into Mycodo's folder for them, and restart Mycodo:</p>
+<p>If no problems are found, copy it to the directory for custom modules and restart Mycodo:</p>
 <div class="highlight"><pre><span></span><code>sudo<span class="w"> </span>install<span class="w"> </span>-D<span class="w"> </span>-m<span class="w"> </span><span class="m">644</span><span class="w"> </span>my_sensor.py<span class="w"> </span>/var/lib/mycodo/custom/my_sensor.py
 sudo<span class="w"> </span>mycodo-admin<span class="w"> </span>service<span class="w"> </span>restart
 </code></pre></div>
-<p>It's in the list then, marked as <strong>added by you</strong>. A file with a mistake in it is listed under <strong>Module files that couldn't be loaded</strong>, with what to change.</p>
-<p>A file whose name begins with <code>_</code> isn't taken for a module. Give such a name to one that only holds tests or helps another.</p>
+<p>The module is now in the list, labeled <strong>added by you</strong>. If a file contains an error, it's shown under <strong>Module files that couldn't be loaded</strong> instead, along with what needs to be corrected.</p>
+<p>Files with a name that begins with <code>_</code> are ignored, which is how to name one that contains the tests of a module. A module can't import another file from this directory, so everything it needs has to be in its own file or in a library.</p>
 <div class="admonition warning">
 <p class="admonition-title">A module is a program</p>
-<p>A module's code runs on your computer. Mycodo keeps it apart from everything it can, but only add one from someone you trust, or that you've read.</p>
+<p>The code of a module runs on your computer. Mycodo isolates it as far as it can, but you should still only add modules that you've read, or that come from someone you trust.</p>
 </div>
-<h2 id="why-your-modules-run-apart">Why your modules run apart<a class="headerlink" href="#why-your-modules-run-apart" title="Permanent link">&para;</a></h2>
-<p>Mycodo itself, and the modules that come with it, run in the daemon. A module of yours runs in a process of its own, one for each device, as a user that may do little. That's for your sake:</p>
+<h2 id="when-a-module-changes">When a module changes<a class="headerlink" href="#when-a-module-changes" title="Permanent link">&para;</a></h2>
+<p>A module can gain measurements, either through an update of Mycodo or because you've edited one of your own. Devices that already exist receive the new measurement the next time Mycodo starts, and there's no need to add them again. The measurements they already had keep their names, their settings, and their history.</p>
+<p>If you're editing your own module, give anything new a channel number that hasn't been used before. The kind and unit of an existing channel can't change, because its history was recorded in them. If a channel has measured °F and your module starts to report °C, the new values would be mistaken for °F. Mycodo writes a warning to the log when it notices this.</p>
+<p>If a module no longer measures something, the measurement and its history remain, but no new values are added.</p>
+<h2 id="why-custom-modules-are-isolated">Why custom modules are isolated<a class="headerlink" href="#why-custom-modules-are-isolated" title="Permanent link">&para;</a></h2>
+<p>Mycodo itself and the modules that come with it run in the daemon. Custom modules don't. Each device that uses one runs in a process of its own, as a user with very few permissions, for three reasons:</p>
 <ul>
-<li><strong>A mistake stays where it is.</strong> If a module crashes or never comes back, its device shows an error and is started again. The heater's PID doesn't notice.</li>
-<li><strong>Libraries can't get in each other's way.</strong> What a module needs is installed apart from Mycodo's own, so it can't replace a version that something else depends on.</li>
-<li><strong>It can't read what isn't its business</strong>, such as Mycodo's passwords and settings.</li>
+<li><strong>An error can't spread.</strong> If a module crashes or gets stuck, its device shows an error and is started again, while the PID that controls your heater continues undisturbed.</li>
+<li><strong>Libraries can't conflict.</strong> Whatever a module needs is installed separately from Mycodo's own libraries, so it can't replace a version that something else depends on.</li>
+<li><strong>Private data stays private.</strong> A module can't read Mycodo's passwords or configuration.</li>
 </ul>
-<p>You don't have to do anything for that, and for you such a device looks like any other.</p>
+<p>None of this requires anything from you, and in the web interface a device with a custom module looks and works like any other.</p>
 
 
 

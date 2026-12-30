@@ -518,6 +518,8 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
       
         
       
+        
+      
     
     
     
@@ -677,6 +679,34 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   
   
     <li class="md-nav__item">
+      <a href="../../understand/updating/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Updating Mycodo, and going back
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../understand/holding/" class="md-nav__link">
         
   
@@ -684,7 +714,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   <span class="md-ellipsis">
     
   
-    Holding something at a value
+    Holding a setpoint
   
 
     
@@ -740,7 +770,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   <span class="md-ellipsis">
     
   
-    Modules, and whose code runs where
+    Modules, and where their code runs
   
 
     
@@ -1081,7 +1111,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   <span class="md-ellipsis">
     
   
-    Words
+    Glossary
   
 
     
@@ -1122,6 +1152,42 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
     
   
   
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#settings-that-every-input-has" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Settings that every Input has
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Settings that every Input has">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#pre-output" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Pre Output
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
 </nav>
                   </div>
                 </div>
@@ -1153,8 +1219,23 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <tbody>
 <tr>
 <td><a href="system_cpu_load/">CPU load</a></td>
-<td>How busy the computer Mycodo runs on has been over the last 1, 5 and 15 minutes.</td>
-<td>CPU load (1 minute), CPU load (15 minutes), CPU load (5 minutes)</td>
+<td>How busy the computer Mycodo runs on is: how many programs wanted its processor over the last 1, 5 and 15 minutes, and how much of the processor's time was used, in percent.</td>
+<td>CPU load (1 minute), CPU load (15 minutes), CPU load (5 minutes), CPU use</td>
+</tr>
+<tr>
+<td><a href="system_temperature/">CPU temperature</a></td>
+<td>The temperature of the processor in the computer Mycodo runs on. A Raspberry Pi slows itself down from 80 °C.</td>
+<td>Temperature</td>
+</tr>
+<tr>
+<td><a href="system_disk/">Disk space</a></td>
+<td>How much space is free on a disk or memory card, and how much is used.</td>
+<td>Disk space</td>
+</tr>
+<tr>
+<td><a href="fan_speed/">Fan speed</a></td>
+<td>How fast a fan of the computer Mycodo runs on turns, how fast it should, and an error when it stands still or has become slow. For any computer that reads the speed of its fan, such as a PC or a Raspberry Pi 5.</td>
+<td>Duty cycle, Revolutions</td>
 </tr>
 <tr>
 <td><a href="pulse_counter/">GPIO pin: pulses</a></td>
@@ -1172,14 +1253,63 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td>Dew point, Humidity, Temperature, Vapor pressure deficit</td>
 </tr>
 <tr>
+<td><a href="system_memory/">Memory</a></td>
+<td>How much memory (RAM) the computer Mycodo runs on has left, and how much Mycodo itself takes: its daemon and its web server.</td>
+<td>Memory</td>
+</tr>
+<tr>
 <td><a href="mqtt_subscribe/">MQTT: values from topics</a></td>
-<td>Records values published to MQTT topics, by a sensor that publishes them (Tasmota, ESPHome, Zigbee2MQTT, Shelly) or anything else. Each value is a measurement of its own: the whole payload, or a place in the JSON it holds.</td>
+<td>Records values published to MQTT topics, by a sensor that publishes them (Tasmota, ESPHome, Zigbee2MQTT, Shelly) or anything else. Each value is a measurement of its own: the whole payload, or what a JMESPATH expression finds in the JSON it holds.</td>
 <td>What you choose</td>
+</tr>
+<tr>
+<td><a href="raspberry_pi_power/">Raspberry Pi: power supply</a></td>
+<td>Records when the voltage a Raspberry Pi gets is too low: 1 from when it drops, 0 when it's right again. A Pi with too little voltage slows down, loses USB devices or restarts, often without a word about why.</td>
+<td>Boolean</td>
+</tr>
+<tr>
+<td><a href="ttn_storage/">The Things Network: values of a device</a></td>
+<td>Records what a LoRaWAN device sends over The Things Network, from the messages its Storage Integration keeps. What was sent while Mycodo was off is recorded afterwards, each value at the time its message arrived.</td>
+<td>Signal strength, Signal-to-noise ratio</td>
 </tr>
 <tr>
 <td><a href="tmp006/">TMP006</a></td>
 <td>The temperature of an object in front of the sensor, without touching it, and the temperature of the sensor itself.</td>
 <td>Temperature</td>
+</tr>
+<tr>
+<td><a href="system_uptime/">Uptime</a></td>
+<td>How long ago the computer Mycodo runs on was started. A graph of it shows every restart, also one nobody asked for, such as after a power cut.</td>
+<td>Duration</td>
+</tr>
+</tbody>
+</table>
+<h2 id="settings-that-every-input-has">Settings that every Input has<a class="headerlink" href="#settings-that-every-input-has" title="Permanent link">&para;</a></h2>
+<p>An Input that measures by itself, every so often, has these beside its own. One that listens hasn't.</p>
+<h3 id="pre-output">Pre Output<a class="headerlink" href="#pre-output" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Takes</th>
+<th>What it's for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Pre Output</strong></td>
+<td>A channel of an Output</td>
+<td>Switched on before each measurement: a pump that brings the sample, or a fan that moves the air past the sensor. Not for the sensor's own power: it's set up once, when the Input starts. Inputs with the same one take turns.</td>
+</tr>
+<tr>
+<td><strong>Pre Out Duration</strong> (needed)</td>
+<td>Seconds. From 0.1 to 86400</td>
+<td>How long it's on before the measurement. Keep it shorter than the period: otherwise measurements are left out. <em>Shown when the channel under "Pre Output" is one for: on and off.</em></td>
+</tr>
+<tr>
+<td><strong>Pre During Measure</strong></td>
+<td>Yes or no. At first no</td>
+<td>It stays on until the measurement is done. Otherwise it goes off before. <em>Shown when the channel under "Pre Output" is one for: on and off.</em></td>
 </tr>
 </tbody>
 </table>
@@ -1218,7 +1348,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
       <nav class="md-footer__inner md-grid" aria-label="Footer" >
         
           
-          <a href="../../understand/modules/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Modules, and whose code runs where">
+          <a href="../../understand/modules/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Modules, and where their code runs">
             <div class="md-footer__button md-icon">
               
               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
@@ -1228,7 +1358,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
                 Previous
               </span>
               <div class="md-ellipsis">
-                Modules, and whose code runs where
+                Modules, and where their code runs
               </div>
             </div>
           </a>

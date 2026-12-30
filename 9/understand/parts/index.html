@@ -520,6 +520,8 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
       
         
       
+        
+      
     
     
     
@@ -627,10 +629,10 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#why-its-split-up-like-this" class="md-nav__link">
+  <a href="#why-theyre-separate" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Why it's split up like this
+        Why they're separate
       
     </span>
   </a>
@@ -638,10 +640,10 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </li>
       
         <li class="md-nav__item">
-  <a href="#which-function-for-what" class="md-nav__link">
+  <a href="#selecting-a-function" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Which Function for what
+        Selecting a Function
       
     </span>
   </a>
@@ -759,6 +761,34 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   
   
     <li class="md-nav__item">
+      <a href="../updating/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Updating Mycodo, and going back
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../holding/" class="md-nav__link">
         
   
@@ -766,7 +796,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   <span class="md-ellipsis">
     
   
-    Holding something at a value
+    Holding a setpoint
   
 
     
@@ -822,7 +852,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   <span class="md-ellipsis">
     
   
-    Modules, and whose code runs where
+    Modules, and where their code runs
   
 
     
@@ -1161,7 +1191,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   <span class="md-ellipsis">
     
   
-    Words
+    Glossary
   
 
     
@@ -1209,10 +1239,10 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#why-its-split-up-like-this" class="md-nav__link">
+  <a href="#why-theyre-separate" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Why it's split up like this
+        Why they're separate
       
     </span>
   </a>
@@ -1220,10 +1250,10 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </li>
       
         <li class="md-nav__item">
-  <a href="#which-function-for-what" class="md-nav__link">
+  <a href="#selecting-a-function" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Which Function for what
+        Selecting a Function
       
     </span>
   </a>
@@ -1262,94 +1292,98 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 
 
 <h1 id="what-the-parts-are-for">What the parts are for<a class="headerlink" href="#what-the-parts-are-for" title="Permanent link">&para;</a></h1>
-<p>Everything you set up in Mycodo is one of three kinds of device. Two more things belong to them.</p>
+<p>Everything you add to Mycodo is an Input, an Output, or a Function. Actions and methods aren't devices of their own, but belong to the devices that use them.</p>
 <table>
 <thead>
 <tr>
 <th></th>
-<th>What it does</th>
+<th>Purpose</th>
 <th>Examples</th>
 </tr>
 </thead>
 <tbody>
 <tr>
 <td><strong>Input</strong></td>
-<td>Reads something and records it</td>
+<td>Acquires measurements and stores them</td>
 <td>a temperature sensor, a door contact, a value from MQTT</td>
 </tr>
 <tr>
 <td><strong>Output</strong></td>
-<td>Switches something</td>
+<td>Acts on the environment</td>
 <td>a relay, a dimmer, a smart plug, a pump</td>
 </tr>
 <tr>
 <td><strong>Function</strong></td>
-<td>Makes things happen by itself</td>
-<td>hold a temperature, follow the time of day, water every six hours</td>
+<td>Decides what the Outputs do, and when</td>
+<td>regulate a temperature, follow the time of day, water every six hours</td>
 </tr>
 <tr>
 <td><strong>Action</strong></td>
-<td>One thing a Function does when its time comes</td>
-<td>switch an output, wait, write in the log</td>
+<td>A single thing that's done when a Function runs</td>
+<td>switch an output, wait, write to the log</td>
 </tr>
 <tr>
 <td><strong>Method</strong></td>
 <td>A value that changes over time, for a Function to follow</td>
-<td>day and night temperature, the phases of a grow</td>
+<td>a day and night temperature, the phases of a grow</td>
 </tr>
 </tbody>
 </table>
-<h2 id="why-its-split-up-like-this">Why it's split up like this<a class="headerlink" href="#why-its-split-up-like-this" title="Permanent link">&para;</a></h2>
-<p>A sensor doesn't know about the heater, and the heater doesn't know about the sensor. Only the Function knows both. That's what makes it easy to change one thing at a time:</p>
+<h2 id="why-theyre-separate">Why they're separate<a class="headerlink" href="#why-theyre-separate" title="Permanent link">&para;</a></h2>
+<p>A sensor has no knowledge of the heater, and the heater has none of the sensor. Only the Function that couples them knows about both, which has a few practical consequences:</p>
 <ul>
-<li>The sensor breaks, and you put in another make. You add its Input, choose its temperature in the Function, and leave the rest as it is.</li>
-<li>Two Functions can use one sensor. One heats by it, another writes in the log when it's too warm.</li>
-<li>Two Functions can use one output. A fan runs when it's too warm <em>or</em> too humid. <a href="../outputs/">What happens when they disagree</a>.</li>
+<li>If a sensor fails and you replace it with a different model, you add an Input for the new one and select its temperature in the Function. Everything else in your configuration remains as it was.</li>
+<li>One sensor can be used by any number of Functions. While one uses the temperature to control a heater, another can use it to write to the log when it gets too hot.</li>
+<li>One output can also be used by several Functions, such as an exhaust fan that has to run when it's too hot <em>or</em> too humid. Mycodo has rules for the case that <a href="../outputs/">they don't agree</a>.</li>
 </ul>
-<h2 id="which-function-for-what">Which Function for what<a class="headerlink" href="#which-function-for-what" title="Permanent link">&para;</a></h2>
+<h2 id="selecting-a-function">Selecting a Function<a class="headerlink" href="#selecting-a-function" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
 <tr>
-<th>You want to</th>
-<th>Use</th>
+<th>What you want to do</th>
+<th>Function</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>Hold something roughly, with something that shouldn't switch often: a fridge, a room</td>
-<td><a href="../../reference/functions/on_off_control/">On/Off Control</a></td>
+<td>Regulate within a couple of degrees, with a device that shouldn't switch often, such as a fridge or the heating of a room</td>
+<td><a href="../../reference/functions/bang_bang/">Bang-Bang Control</a></td>
 </tr>
 <tr>
-<td>Hold something closely: a tent, a tank</td>
+<td>Regulate closely, such as a grow tent or a sous-vide bath</td>
 <td><a href="../../reference/functions/pid/">PID</a></td>
 </tr>
 <tr>
-<td>Have a light, a fan or a pump follow the clock</td>
+<td>Run a light, a fan, or a pump by the time of day</td>
 <td><a href="../../reference/functions/follow/">Follow</a>, with a schedule</td>
 </tr>
 <tr>
-<td>Have a fan turn faster the warmer it gets</td>
+<td>Set the speed of a fan according to the temperature</td>
 <td><a href="../../reference/functions/follow/">Follow</a>, with a measurement</td>
 </tr>
 <tr>
-<td>Do something every so often</td>
+<td>Do something at 8:00, or half an hour before sunset</td>
+<td><a href="../../reference/functions/at_time/">At Set Times</a>, with Actions</td>
+</tr>
+<tr>
+<td>Do something at an interval</td>
 <td><a href="../../reference/functions/timer/">Timer</a>, with Actions</td>
 </tr>
 <tr>
-<td>Do several things in turn when you press a button</td>
+<td>Do several things in sequence at the press of a button</td>
 <td><a href="../../reference/functions/run_actions/">Run Actions</a></td>
 </tr>
 <tr>
-<td>Go through phases, day by day</td>
+<td>Progress through phases that last days or weeks</td>
 <td><a href="../../reference/functions/run_program/">Run a Program</a></td>
 </tr>
 </tbody>
 </table>
-<p>On/Off Control, PID and Follow <em>keep</em> something as it should be. They look again and again, and put right what changed. Timer, Run Actions and Run a Program <em>do</em> something at a moment, and then they're done with it until the next time. When you can choose, take one that keeps: after a power cut, or when someone has switched the light by hand, it puts itself right.</p>
+<p>There's a difference among these that's easy to overlook. Bang-Bang Control, PID, and Follow continuously maintain a state: they check it over and over, and correct whatever has changed. At Set Times, Timer, Run Actions, and Run a Program do something at a particular moment and are then finished until the next one. If your light could be controlled either way, choose the kind that maintains it. After a power outage at noon, a Follow Function turns the light back on because it's daytime, whereas an Action that ran at 6:00 won't run again until tomorrow.</p>
 <h2 id="actions">Actions<a class="headerlink" href="#actions" title="Permanent link">&para;</a></h2>
-<p>A Timer, Run Actions and Run a Program do nothing by themselves: you add Actions to them, and they run one after the other. Each waits for the one before it, so "pump on for 60 seconds", "wait 300 seconds", "second pump on for 60 seconds" is a list of three.</p>
-<p>An Action is inactive when you add it, like a device, so that it can't run before it's set up. Activate each one, and then its Function.</p>
-<p>An Input can have Actions too. They run with every measurement it stores.</p>
+<p>At Set Times, Timer, Run Actions, and Run a Program determine <em>when</em> something happens, and the Actions you add to them determine <em>what</em>. They run in order, each one waiting for the one before it to finish. To run two pumps with a pause in between, you'd add three Actions: turn on the first pump for 60 seconds, wait 300 seconds, and turn on the second pump for 60 seconds.</p>
+<p>An Action is inactive when it's added, just like a device, so that it can't run before it's been configured. Activate each of the Actions, and then the Function they belong to.</p>
+<p>Inputs can have Actions as well, which run each time a measurement is stored.</p>
 
 
 

@@ -518,6 +518,8 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
       
         
       
+        
+      
     
     
     
@@ -677,6 +679,34 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   
   
     <li class="md-nav__item">
+      <a href="../../understand/updating/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Updating Mycodo, and going back
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../understand/holding/" class="md-nav__link">
         
   
@@ -684,7 +714,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   <span class="md-ellipsis">
     
   
-    Holding something at a value
+    Holding a setpoint
   
 
     
@@ -740,7 +770,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   <span class="md-ellipsis">
     
   
-    Modules, and whose code runs where
+    Modules, and where their code runs
   
 
     
@@ -1083,6 +1113,28 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </li>
       
         <li class="md-nav__item">
+  <a href="#mycodo-admin-update" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        mycodo-admin update
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#mycodo-admin-recover" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        mycodo-admin recover
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#mycodo-admin-uninstall" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1249,7 +1301,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   <span class="md-ellipsis">
     
   
-    Words
+    Glossary
   
 
     
@@ -1323,6 +1375,28 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
     <span class="md-ellipsis">
       
         mycodo-admin install
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#mycodo-admin-update" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        mycodo-admin update
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#mycodo-admin-recover" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        mycodo-admin recover
       
     </span>
   </a>
@@ -1526,6 +1600,54 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <tr>
 <td><code>--keep-nginx-default</code></td>
 <td>Keep that site, and don't ask</td>
+</tr>
+<tr>
+<td><code>--steps</code></td>
+<td>\=\=SUPPRESS\=\=</td>
+</tr>
+</tbody>
+</table>
+<h2 id="mycodo-admin-update">mycodo-admin update<a class="headerlink" href="#mycodo-admin-update" title="Permanent link">&para;</a></h2>
+<p>Asks GitHub for the newest version of Mycodo that passed its tests, says what's new in it, and installs it after asking. When it doesn't start, the version before runs again. The System page of the web interface does the same.</p>
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>What it's for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--back</code></td>
+<td>Have the version from before the last update run again. If the settings were changed for the newer one, they're again as they were before that update</td>
+</tr>
+<tr>
+<td><code>--yes</code></td>
+<td>Don't ask: for a script</td>
+</tr>
+<tr>
+<td><code>--serve</code></td>
+<td>\=\=SUPPRESS\=\=</td>
+</tr>
+</tbody>
+</table>
+<h2 id="mycodo-admin-recover">mycodo-admin recover<a class="headerlink" href="#mycodo-admin-recover" title="Permanent link">&para;</a></h2>
+<p>Has the release from before run again, with the settings it had. The system does this by itself when it starts, and so does the next install.</p>
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>What it's for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--at-boot</code></td>
+<td>\=\=SUPPRESS\=\=</td>
+</tr>
+<tr>
+<td><code>--for-another</code></td>
+<td>\=\=SUPPRESS\=\=</td>
 </tr>
 </tbody>
 </table>

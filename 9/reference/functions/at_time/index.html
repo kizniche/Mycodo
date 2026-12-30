@@ -12,7 +12,7 @@
         <meta name="author" content="Kyle T. Gabriel">
       
       
-        <link rel="canonical" href="https://kizniche.github.io/Mycodo/9/reference/functions/on_off_control/">
+        <link rel="canonical" href="https://kizniche.github.io/Mycodo/9/reference/functions/at_time/">
       
       
       
@@ -25,7 +25,7 @@
     
     
       
-        <title>On/Off Control - Mycodo</title>
+        <title>At Set Times - Mycodo</title>
       
     
     
@@ -70,7 +70,7 @@
     <div data-md-component="skip">
       
         
-        <a href="#onoff-control" class="md-skip">
+        <a href="#at-set-times" class="md-skip">
           Skip to content
         </a>
       
@@ -120,7 +120,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
         <div class="md-header__topic" data-md-component="header-topic">
           <span class="md-ellipsis">
             
-              On/Off Control
+              At Set Times
             
           </span>
         </div>
@@ -514,6 +514,8 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
       
         
       
+        
+      
     
     
     
@@ -673,6 +675,34 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   
   
     <li class="md-nav__item">
+      <a href="../../../understand/updating/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Updating Mycodo, and going back
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../../understand/holding/" class="md-nav__link">
         
   
@@ -680,7 +710,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   <span class="md-ellipsis">
     
   
-    Holding something at a value
+    Holding a setpoint
   
 
     
@@ -736,7 +766,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   <span class="md-ellipsis">
     
   
-    Modules, and whose code runs where
+    Modules, and where their code runs
   
 
     
@@ -1075,7 +1105,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   <span class="md-ellipsis">
     
   
-    Words
+    Glossary
   
 
     
@@ -1123,28 +1153,6 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#how-often-it-runs" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        How often it runs
-      
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#what-it-records" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        What it records
-      
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
   <a href="#settings" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1153,149 +1161,16 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="Settings">
-      <ul class="md-nav__list">
-        
-          <li class="md-nav__item">
-  <a href="#setpoint" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Setpoint
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#outputs" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Outputs
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#when-it-switches" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        When it switches
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#without-a-measurement" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Without a measurement
-      
-    </span>
-  </a>
-  
-</li>
-        
-      </ul>
-    </nav>
-  
 </li>
       
         <li class="md-nav__item">
-  <a href="#commands" class="md-nav__link">
+  <a href="#its-actions" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Commands
+        Its Actions
       
     </span>
   </a>
-  
-    <nav class="md-nav" aria-label="Commands">
-      <ul class="md-nav__list">
-        
-          <li class="md-nav__item">
-  <a href="#set-the-setpoint" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Set the setpoint
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#change-the-setpoint" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Change the setpoint
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#follow-this-method" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Follow this method
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#hold" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Hold
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#pause" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Pause
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#resume" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Resume
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#start-over" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Start over
-      
-    </span>
-  </a>
-  
-</li>
-        
-      </ul>
-    </nav>
   
 </li>
       
@@ -1319,45 +1194,11 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   
 
 
-<h1 id="onoff-control">On/Off Control<a class="headerlink" href="#onoff-control" title="Permanent link">&para;</a></h1>
-<p>Works like a thermostat: heats when it's too cold and stops when it's warm enough. For anything that can be measured, and for lowering it too.</p>
-<p>It switches an output on when the measurement is further from the setpoint than you allow, and off again when it's far enough on the other side. With 24 °C as the setpoint and 0.5 °C below and above, a heater goes on below 23.5 °C and off above 24.5 °C.</p>
-<p>Use this for something that doesn't need to be exact, or that shouldn't be switched often, such as a fridge or a compressor. For something that's to be held closer, use a PID.</p>
-<p>To set it up: choose the measurement, the setpoint, the output and the two distances, save, and activate it. The setpoint can be a number, or follow a schedule or a program that you make under Methods, or another measurement.</p>
-<p>With an output for each direction, heating goes on until the setpoint and not further, since cooling would begin above it. Cooling likewise.</p>
-<h2 id="how-often-it-runs">How often it runs<a class="headerlink" href="#how-often-it-runs" title="Permanent link">&para;</a></h2>
-<p>Every 1 minute, unless you change its period. It looks at every new measurement at once, whatever this is. This is how often it looks besides, for a sensor that has stopped.</p>
-<h2 id="what-it-records">What it records<a class="headerlink" href="#what-it-records" title="Permanent link">&para;</a></h2>
-<table>
-<thead>
-<tr>
-<th>Measurement</th>
-<th>Kind</th>
-<th>Given in</th>
-<th>What it is</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>Setpoint</td>
-<td>Setpoint</td>
-<td>Unitless</td>
-<td>What it goes by now, in the unit of the measurement.</td>
-</tr>
-<tr>
-<td>Raising</td>
-<td>Duty cycle</td>
-<td>%</td>
-<td>How much it asks of the output that raises the measurement: 0 % is off. Nothing without one.</td>
-</tr>
-<tr>
-<td>Lowering</td>
-<td>Duty cycle</td>
-<td>%</td>
-<td>How much it asks of the output that lowers the measurement: 0 % is off. Nothing without one.</td>
-</tr>
-</tbody>
-</table>
+<h1 id="at-set-times">At Set Times<a class="headerlink" href="#at-set-times" title="Permanent link">&para;</a></h1>
+<p>Runs its Actions at times of day, at sunrise or at sunset, on the days you choose: lights on half an hour before sunset, a feeding at 8:00 and 18:00.</p>
+<p>Add a time, then the Actions it's to run, activate each of them, and activate this Function. All its times run the same Actions: lights that go on at sunset and off at 2:00 are two of these Functions.</p>
+<p>Sunrise and sunset are worked out for the latitude and longitude you enter with each of them, without the internet. Two of these Functions can go by the sun of two different places.</p>
+<p>What an Action switched without a time stays so until something else switches it. When Mycodo starts again, the output goes to its default state, and this Function does nothing until its next time.</p>
 <h2 id="settings">Settings<a class="headerlink" href="#settings" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -1369,230 +1210,70 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </thead>
 <tbody>
 <tr>
-<td><strong>Measurement</strong> (needed)</td>
-<td>A measurement of another device</td>
-<td>What is to be held at the setpoint, such as the temperature of one of your sensors.</td>
-</tr>
-</tbody>
-</table>
-<h3 id="setpoint">Setpoint<a class="headerlink" href="#setpoint" title="Permanent link">&para;</a></h3>
-<table>
-<thead>
-<tr>
-<th>Setting</th>
-<th>Takes</th>
-<th>What it's for</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><strong>Setpoint from</strong></td>
-<td>• A number <em>(at first)</em><br>• A method: a schedule or a program<br>• Another measurement</td>
+<td><strong>Times</strong></td>
+<td>A list</td>
 <td></td>
 </tr>
 <tr>
-<td><strong>Setpoint</strong> (needed)</td>
-<td>A value of the measurement, in its unit</td>
-<td><em>Shown when "Setpoint from" is "A number".</em></td>
+<td>Times › <strong>At</strong> (needed)</td>
+<td>• A time of day <em>(at first)</em><br>• Sunrise<br>• Sunset</td>
+<td></td>
 </tr>
 <tr>
-<td><strong>Method</strong> (needed)</td>
-<td>A method</td>
-<td><em>Shown when "Setpoint from" is "A method: a schedule or a program".</em></td>
+<td>Times › <strong>Time</strong> (needed)</td>
+<td>A time of day</td>
+<td><em>Shown when "At" is "A time of day".</em></td>
 </tr>
 <tr>
-<td><strong>Goes by the run</strong></td>
-<td>Another device</td>
-<td>A Function that runs a program, such as the phases of a grow. The method is then where that is: frozen with it, and moved with it. Without one it begins when this is activated. <em>Shown when "Setpoint from" is "A method: a schedule or a program".</em></td>
+<td>Times › <strong>Latitude</strong> (needed)</td>
+<td>A number (°). From -90 to 90</td>
+<td>Of the place whose sun it goes by, in degrees as a map shows it, such as 51.48. South of the equator it has a minus. Two digits after the point are enough. <em>Shown when "At" is "Sunrise" or "Sunset".</em></td>
+</tr>
+<tr>
+<td>Times › <strong>Longitude</strong> (needed)</td>
+<td>A number (°). From -180 to 180</td>
+<td>In degrees, such as -0.01. West of Greenwich it has a minus: all of the Americas do. <em>Shown when "At" is "Sunrise" or "Sunset".</em></td>
+</tr>
+<tr>
+<td>Times › <strong>Time offset</strong></td>
+<td>A whole number (min). From -720 to 720. At first 0</td>
+<td>-30 is half an hour before it, 30 half an hour after it. <em>Shown when "At" is "Sunrise" or "Sunset".</em></td>
+</tr>
+<tr>
+<td>Times › <strong>Date offset</strong></td>
+<td>A whole number (days). From -366 to 366. At first 0</td>
+<td>Goes by the sun of another day of the year: 30 is the sunset as it is 30 days later, 182 the one of the opposite season. <em>Shown when "At" is "Sunrise" or "Sunset".</em></td>
+</tr>
+<tr>
+<td>Times › <strong>Zenith</strong> (needed)</td>
+<td>• 90.8°: sunrise and sunset <em>(at first)</em><br>• 96°: civil dawn and dusk<br>• 102°: nautical dawn and dusk<br>• 108°: astronomical dawn and dusk<br>• Another</td>
+<td>How low the sun is when it counts as risen or set: its angle from straight up, so 90 is the horizon. A larger one is later in the evening and earlier in the morning. 90.8° is the sunrise and sunset you know, and at 108° the sky is dark. <em>Shown when "At" is "Sunrise" or "Sunset".</em></td>
+</tr>
+<tr>
+<td>Times › <strong>Zenith angle</strong> (needed)</td>
+<td>A number (°). From 0 to 180. At first 94</td>
+<td>84 is while the sun is still up, a little above the horizon. 94 is once it's below it. <em>Shown when "Zenith" is "Another".</em></td>
+</tr>
+<tr>
+<td><strong>On these days</strong></td>
+<td>• Monday<br>• Tuesday<br>• Wednesday<br>• Thursday<br>• Friday<br>• Saturday<br>• Sunday</td>
+<td>A sunset belongs to the day it ends, also with minutes after it that go past midnight.</td>
+</tr>
+<tr>
+<td><strong>Runs late by up to</strong></td>
+<td>Seconds. From 0 to 43200. At first 300</td>
+<td>For a time that came while Mycodo was off or starting. One that's longer ago is left out. 0 leaves out every one.</td>
 </tr>
 <tr>
 <td><strong>Wait until the clock is right</strong></td>
 <td>Yes or no. At first yes</td>
-<td>A computer without a clock of its own doesn't know the time until it has it from the network. <em>Shown when "Setpoint from" is "A method: a schedule or a program".</em></td>
-</tr>
-<tr>
-<td><strong>Measurement to follow</strong> (needed)</td>
-<td>A measurement of another device</td>
-<td><em>Shown when "Setpoint from" is "Another measurement".</em></td>
-</tr>
-<tr>
-<td><strong>Offset</strong></td>
-<td>A difference, in the measurement's unit. At first 0</td>
-<td>Added to the measurement: 2 is two above it, -2 two below. <em>Shown when "Setpoint from" is "Another measurement".</em></td>
-</tr>
-<tr>
-<td><strong>Maximum age</strong></td>
-<td>Seconds. At least 1. At first 120</td>
-<td>An older measurement isn't followed: there's no value then. <em>Shown when "Setpoint from" is "Another measurement".</em></td>
+<td>A computer without a clock of its own doesn't know the time until it has it from the network.</td>
 </tr>
 </tbody>
 </table>
-<h3 id="outputs">Outputs<a class="headerlink" href="#outputs" title="Permanent link">&para;</a></h3>
-<table>
-<thead>
-<tr>
-<th>Setting</th>
-<th>Takes</th>
-<th>What it's for</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><strong>It can</strong></td>
-<td>• Raise it: heat, humidify, add <em>(at first)</em><br>• Lower it: cool, dry, take away<br>• Do both, with an output for each</td>
-<td></td>
-</tr>
-<tr>
-<td><strong>Output that raises it</strong> (needed)</td>
-<td>A channel of an Output</td>
-<td>A heater, a humidifier, a valve that fills a tank. <em>Shown when "It can" is "Raise it: heat, humidify, add" or "Do both, with an output for each".</em></td>
-</tr>
-<tr>
-<td><strong>Duty cycle when it's on</strong></td>
-<td>A number (%). From 0 to 100. At first 100</td>
-<td><em>Shown when the channel under "Output that raises it" is one for: duty cycle.</em></td>
-</tr>
-<tr>
-<td><strong>Duty cycle when it isn't</strong></td>
-<td>A number (%). From 0 to 100. At first 0</td>
-<td>0 is off. A fan that's to keep the air moving can go on at 20 %. <em>Shown when the channel under "Output that raises it" is one for: duty cycle.</em></td>
-</tr>
-<tr>
-<td><strong>Output that lowers it</strong> (needed)</td>
-<td>A channel of an Output</td>
-<td>A fan, a cooler, a dehumidifier. <em>Shown when "It can" is "Lower it: cool, dry, take away" or "Do both, with an output for each".</em></td>
-</tr>
-<tr>
-<td><strong>Duty cycle when it's on</strong></td>
-<td>A number (%). From 0 to 100. At first 100</td>
-<td><em>Shown when the channel under "Output that lowers it" is one for: duty cycle.</em></td>
-</tr>
-<tr>
-<td><strong>Duty cycle when it isn't</strong></td>
-<td>A number (%). From 0 to 100. At first 0</td>
-<td>0 is off. A fan that's to keep the air moving can go on at 20 %. <em>Shown when the channel under "Output that lowers it" is one for: duty cycle.</em></td>
-</tr>
-</tbody>
-</table>
-<h3 id="when-it-switches">When it switches<a class="headerlink" href="#when-it-switches" title="Permanent link">&para;</a></h3>
-<table>
-<thead>
-<tr>
-<th>Setting</th>
-<th>Takes</th>
-<th>What it's for</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><strong>Below the setpoint by</strong> (needed)</td>
-<td>A difference, in the measurement's unit. At least 0</td>
-<td>What raises it goes on when the measurement is lower than that, and what lowers it goes off. Too small, and the output is switched often: more than the sensor's value jumps by itself.</td>
-</tr>
-<tr>
-<td><strong>Above the setpoint by</strong> (needed)</td>
-<td>A difference, in the measurement's unit. At least 0</td>
-<td>What raises it goes off when the measurement is higher than that, and what lowers it goes on.</td>
-</tr>
-</tbody>
-</table>
-<h3 id="without-a-measurement">Without a measurement<a class="headerlink" href="#without-a-measurement" title="Permanent link">&para;</a></h3>
-<table>
-<thead>
-<tr>
-<th>Setting</th>
-<th>Takes</th>
-<th>What it's for</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><strong>A measurement counts for</strong></td>
-<td>Seconds. At least 1. At first 120</td>
-<td>One that's older isn't used: a sensor that has stopped would otherwise leave a heater on. More than the Input's period.</td>
-</tr>
-<tr>
-<td><strong>Without one, the outputs</strong></td>
-<td>• Go to their default state <em>(at first)</em><br>• Are set to a percentage</td>
-<td>What they do while there's no measurement that's new enough. The default state is set on the output's page: off, if you didn't change it.</td>
-</tr>
-<tr>
-<td><strong>The one that raises it</strong></td>
-<td>A number (%). From 0 to 100. At first 0</td>
-<td>Only counts if there is one. 20 % keeps the frost out of a greenhouse, for example. <em>Shown when "Without one, the outputs" is "Are set to a percentage".</em></td>
-</tr>
-<tr>
-<td><strong>The one that lowers it</strong></td>
-<td>A number (%). From 0 to 100. At first 0</td>
-<td>Only counts if there is one. <em>Shown when "Without one, the outputs" is "Are set to a percentage".</em></td>
-</tr>
-</tbody>
-</table>
-<h2 id="commands">Commands<a class="headerlink" href="#commands" title="Permanent link">&para;</a></h2>
-<p>They're on its page while it's active.</p>
-<h3 id="set-the-setpoint">Set the setpoint<a class="headerlink" href="#set-the-setpoint" title="Permanent link">&para;</a></h3>
-<p>Saves another setpoint, and goes by it at once. <em>Shown when "Setpoint from" is "A number".</em></p>
-<table>
-<thead>
-<tr>
-<th>Setting</th>
-<th>Takes</th>
-<th>What it's for</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><strong>Setpoint</strong> (needed)</td>
-<td>A value of the measurement, in its unit</td>
-<td></td>
-</tr>
-</tbody>
-</table>
-<h3 id="change-the-setpoint">Change the setpoint<a class="headerlink" href="#change-the-setpoint" title="Permanent link">&para;</a></h3>
-<p>Raises the setpoint by so much, or lowers it with a minus: -1. <em>Shown when "Setpoint from" is "A number".</em></p>
-<table>
-<thead>
-<tr>
-<th>Setting</th>
-<th>Takes</th>
-<th>What it's for</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><strong>Change it by</strong> (needed)</td>
-<td>A difference, in the measurement's unit</td>
-<td></td>
-</tr>
-</tbody>
-</table>
-<h3 id="follow-this-method">Follow this method<a class="headerlink" href="#follow-this-method" title="Permanent link">&para;</a></h3>
-<p>The setpoint then comes from this schedule or program. A program begins now, at its first step.</p>
-<table>
-<thead>
-<tr>
-<th>Setting</th>
-<th>Takes</th>
-<th>What it's for</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><strong>Method</strong> (needed)</td>
-<td>A method</td>
-<td></td>
-</tr>
-</tbody>
-</table>
-<h3 id="hold">Hold<a class="headerlink" href="#hold" title="Permanent link">&para;</a></h3>
-<p>Goes on giving what it gives now, whatever is measured, until it's resumed. A restart of Mycodo ends it.</p>
-<h3 id="pause">Pause<a class="headerlink" href="#pause" title="Permanent link">&para;</a></h3>
-<p>Gives the output back: it goes to its default state, or to another Function that controls it, and you can switch it by hand. It stays paused, also after a restart, until it's resumed.</p>
-<h3 id="resume">Resume<a class="headerlink" href="#resume" title="Permanent link">&para;</a></h3>
-<p>Goes on after Hold or Pause.</p>
-<h3 id="start-over">Start over<a class="headerlink" href="#start-over" title="Permanent link">&para;</a></h3>
-<p>Begins the method again from its start, as if this had been activated now.</p>
-<p>Its ID, for the API and for modules: <code>on_off_control</code>.</p>
+<h2 id="its-actions">Its Actions<a class="headerlink" href="#its-actions" title="Permanent link">&para;</a></h2>
+<p>It runs the <a href="../../actions/">Actions</a> you add to it, in their order.</p>
+<p>Its ID, for the API and for modules: <code>at_time</code>.</p>
 
 
 

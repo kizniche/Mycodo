@@ -518,6 +518,8 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
       
         
       
+        
+      
     
     
     
@@ -677,6 +679,34 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   
   
     <li class="md-nav__item">
+      <a href="../../understand/updating/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Updating Mycodo, and going back
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../understand/holding/" class="md-nav__link">
         
   
@@ -684,7 +714,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   <span class="md-ellipsis">
     
   
-    Holding something at a value
+    Holding a setpoint
   
 
     
@@ -740,7 +770,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   <span class="md-ellipsis">
     
   
-    Modules, and whose code runs where
+    Modules, and where their code runs
   
 
     
@@ -1786,7 +1816,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   <span class="md-ellipsis">
     
   
-    Words
+    Glossary
   
 
     
@@ -3537,7 +3567,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </table>
 <h3 id="get-devicesdevice_idcommands">GET /devices/{device_id}/commands<a class="headerlink" href="#get-devicesdevice_idcommands" title="Permanent link">&para;</a></h3>
 <p>The commands a device has.</p>
-<p>What its module declares, "start_over" for one that can follow a method, and for an Input "measure", which every one has.</p>
+<p>What its module declares, "start_over" for one that can follow a method, and for an Input "measure", unless it records values as they come.</p>
 <p>In the address:</p>
 <table>
 <thead>
@@ -4100,7 +4130,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </table>
 <h2 id="measurements">Measurements<a class="headerlink" href="#measurements" title="Permanent link">&para;</a></h2>
 <h3 id="patch-measurementsmeasurement_id">PATCH /measurements/{measurement_id}<a class="headerlink" href="#patch-measurementsmeasurement_id" title="Permanent link">&para;</a></h3>
-<p>Change a measurement's name, unit shown, or whether it's recorded.</p>
+<p>Change a measurement's name, unit shown, rescaling, or whether it's recorded.</p>
 <p>In the address:</p>
 <table>
 <thead>
@@ -4142,6 +4172,11 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td><code>display_unit</code></td>
 <td>string or null</td>
 <td>null shows it in its storage unit</td>
+</tr>
+<tr>
+<td><code>rescale</code></td>
+<td>object or null</td>
+<td>method: none, linear (with from_min, from_max, to_min, to_max and invert) or equation (with equation, in which x is the value). For the last two also the kind and unit of the rescaled values</td>
 </tr>
 </tbody>
 </table>
@@ -4514,6 +4549,11 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td>It should be off by now, and is tried again until it is</td>
 </tr>
 <tr>
+<td><code>partly</code></td>
+<td>boolean</td>
+<td>For an Output that switches others: some of them are at something else, or it isn't known at what</td>
+</tr>
+<tr>
 <td><code>reported</code> (needed)</td>
 <td>boolean or number or null</td>
 <td>What the hardware says, where it can be asked</td>
@@ -4623,6 +4663,11 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td><code>overdue</code></td>
 <td>boolean</td>
 <td>It should be off by now, and is tried again until it is</td>
+</tr>
+<tr>
+<td><code>partly</code></td>
+<td>boolean</td>
+<td>For an Output that switches others: some of them are at something else, or it isn't known at what</td>
 </tr>
 <tr>
 <td><code>reported</code> (needed)</td>
@@ -4963,6 +5008,11 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td>It should be off by now, and is tried again until it is</td>
 </tr>
 <tr>
+<td><code>partly</code></td>
+<td>boolean</td>
+<td>For an Output that switches others: some of them are at something else, or it isn't known at what</td>
+</tr>
+<tr>
 <td><code>reported</code> (needed)</td>
 <td>boolean or number or null</td>
 <td>What the hardware says, where it can be asked</td>
@@ -5090,6 +5140,11 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td><code>overdue</code></td>
 <td>boolean</td>
 <td>It should be off by now, and is tried again until it is</td>
+</tr>
+<tr>
+<td><code>partly</code></td>
+<td>boolean</td>
+<td>For an Output that switches others: some of them are at something else, or it isn't known at what</td>
 </tr>
 <tr>
 <td><code>reported</code> (needed)</td>
@@ -5236,6 +5291,11 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td>It should be off by now, and is tried again until it is</td>
 </tr>
 <tr>
+<td><code>partly</code></td>
+<td>boolean</td>
+<td>For an Output that switches others: some of them are at something else, or it isn't known at what</td>
+</tr>
+<tr>
 <td><code>reported</code> (needed)</td>
 <td>boolean or number or null</td>
 <td>What the hardware says, where it can be asked</td>
@@ -5348,6 +5408,11 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td>It should be off by now, and is tried again until it is</td>
 </tr>
 <tr>
+<td><code>partly</code></td>
+<td>boolean</td>
+<td>For an Output that switches others: some of them are at something else, or it isn't known at what</td>
+</tr>
+<tr>
 <td><code>reported</code> (needed)</td>
 <td>boolean or number or null</td>
 <td>What the hardware says, where it can be asked</td>
@@ -5458,6 +5523,11 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td><code>overdue</code></td>
 <td>boolean</td>
 <td>It should be off by now, and is tried again until it is</td>
+</tr>
+<tr>
+<td><code>partly</code></td>
+<td>boolean</td>
+<td>For an Output that switches others: some of them are at something else, or it isn't known at what</td>
 </tr>
 <tr>
 <td><code>reported</code> (needed)</td>
@@ -6825,13 +6895,13 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
         
         
           
-          <a href="../../words/" class="md-footer__link md-footer__link--next" aria-label="Next: Words">
+          <a href="../../words/" class="md-footer__link md-footer__link--next" aria-label="Next: Glossary">
             <div class="md-footer__title">
               <span class="md-footer__direction">
                 Next
               </span>
               <div class="md-ellipsis">
-                Words
+                Glossary
               </div>
             </div>
             <div class="md-footer__button md-icon">
