@@ -1498,7 +1498,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <p>A program is a list of steps that you make under Methods, such as 14 days at 24 °C and then 60 days at 26 °C. It only says what should happen. This Function runs it: it starts it, knows which step and day it's at, and goes on to the next step when it's time.</p>
 <p>By itself this switches nothing. What the program does is up to you: add Actions that run when a step begins or ends, to switch the lights or write in the log.</p>
 <p>Other Functions can go by it, so all of them are at the same day of the grow: choose this Function under "Goes by the run" of a PID, a Bang-Bang Control or a Follow Function. Freeze it, or put it on another day, and they follow.</p>
-<p>A step can wait for a measurement: 60 minutes at 66 °C, counted from when it's 66 °C, however long the heating takes. You set that in the step, under "Its time counts". This Function then needs to know what measures it: choose it under Measurement.</p>
+<p>A step can wait for a measurement: 60 minutes at 66 °C, counted from when it's 66 °C, however long the heating takes. You set that in the step, under "Its time counts". This Function then needs to know what measures it: choose it under Measurement. A program can have more values than one, and wait for any of them, such as a switch that says that a tank is full: those are measured by what you add under Measurements for its other values.</p>
 <p>What you have to do yourself, such as adding the grain, can be part of a step too. It's shown here and on a dashboard when it comes, "Done" ticks it off, and Actions under "When there's something to do" can send you a message.</p>
 <p>To set it up: make a program under Methods, pick it on this Function's page under Program, and save. Add the Actions you want and activate each of them. Activate this Function last: it begins at once, or on the date you set, and an Action for the first step's beginning that's added later has missed it.</p>
 <h2 id="how-often-it-runs">How often it runs<a class="headerlink" href="#how-often-it-runs" title="Permanent link">&para;</a></h2>
@@ -1567,6 +1567,21 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td>What the steps of the program wait for, such as the temperature of the kettle. Only needed for a program with a step whose time counts while the measurement is there. Choose the one that the PID holds too, if one goes by this.</td>
 </tr>
 <tr>
+<td><strong>Measurements for its other values</strong></td>
+<td>A list</td>
+<td>For a program with a step that waits for another value than its own, such as the hot water beside the mash, or a switch.</td>
+</tr>
+<tr>
+<td>Measurements for its other values › <strong>Value of the program</strong> (needed)</td>
+<td>One of the program's values</td>
+<td></td>
+</tr>
+<tr>
+<td>Measurements for its other values › <strong>Measurement</strong> (needed)</td>
+<td>A measurement of another device</td>
+<td></td>
+</tr>
+<tr>
 <td><strong>A measurement counts for</strong></td>
 <td>Seconds. At least 1. At first 120</td>
 <td>When the newest value is older than this, the step waits. Set it to more than twice the time between two values of the sensor.</td>
@@ -1589,7 +1604,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <tr>
 <td><strong>Goes on by itself if Mycodo was off for less than</strong></td>
 <td>Seconds. At least 0. At first 3600</td>
-<td>For a program with a step that waits for the measurement. After a short power cut a mash goes on with the time it had left. After a longer one it waits, and what goes by it is off, until you press "Resume": nobody may be there any more. 0 to always wait.</td>
+<td>For a program with a step that waits for the measurement. After a short power cut a mash goes on with the time it had left. After a longer one it waits, and what goes by it is off, until you press "Resume": nobody may be there any more. 0 to always wait. In a step with "Somebody should be there" it always waits.</td>
 </tr>
 <tr>
 <td><strong>Wait until the clock is right</strong></td>
@@ -1617,7 +1632,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </tr>
 <tr>
 <td><strong>When a step isn't reached in time</strong></td>
-<td>After the time that's set in the step under "Should be reached within". Once each time the step begins. It goes on waiting.</td>
+<td>After the time that's set in the step under "Should be reached within", and it goes on waiting. Also when a step that went on to the next after its longest time wasn't through. Once each time the step begins.</td>
 </tr>
 <tr>
 <td><strong>When there's something to do</strong></td>
@@ -1632,8 +1647,8 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td></td>
 </tr>
 <tr>
-<td><strong>When it waits after Mycodo was off</strong></td>
-<td>It gives nothing then, so what goes by it is off, until you press "Resume". Only for a program with steps that wait for the measurement.</td>
+<td><strong>When it stops and waits for you</strong></td>
+<td>After Mycodo was off, or since a step lasted the longest it can. It gives nothing then, so what goes by it is off, until you press "Resume". {message} says why.</td>
 </tr>
 </tbody>
 </table>
@@ -1642,7 +1657,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <h3 id="freeze">Freeze<a class="headerlink" href="#freeze" title="Permanent link">&para;</a></h3>
 <p>Stops its time. It stays at this step and day until it's resumed.</p>
 <h3 id="resume">Resume<a class="headerlink" href="#resume" title="Permanent link">&para;</a></h3>
-<p>Lets its time go on after a freeze, or after Mycodo was off, from where it stopped. A value that goes in a line goes on from what's measured by then, if the step waits for the measurement.</p>
+<p>Lets its time go on after a freeze, after Mycodo was off, or after a step lasted the longest it can, from where it stopped. A value that goes in a line goes on from what's measured by then, if the step waits for the measurement.</p>
 <h3 id="more-time">More time<a class="headerlink" href="#more-time" title="Permanent link">&para;</a></h3>
 <p>Gives the step it's in more time, this time only: the program stays as it is.</p>
 <table>
@@ -1808,6 +1823,21 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </tr>
 <tr>
 <td>Measurement</td>
+<td><code>measurement</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Measurements for its other values</td>
+<td><code>others</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Measurements for its other values › Value of the program</td>
+<td><code>value</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Measurements for its other values › Measurement</td>
 <td><code>measurement</code></td>
 <td></td>
 </tr>

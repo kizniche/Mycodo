@@ -1682,6 +1682,16 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td>A Function that runs a program, such as the phases of a grow. The method is then where that is: frozen with it, and moved with it. Without one it begins when this is activated. <em>Shown when "Setpoint from" is "A method: a schedule or a program".</em></td>
 </tr>
 <tr>
+<td><strong>Which value of the program</strong></td>
+<td>One of the program's values</td>
+<td>For a program with more values than one, such as the hot water beside the mash. In a step that has none for it, it's off. <em>Shown when "Setpoint from" is "A method: a schedule or a program".</em></td>
+</tr>
+<tr>
+<td><strong>Where a step has none, go by the program's own value</strong></td>
+<td>Yes or no. At first no</td>
+<td><em>Shown when something is chosen under "Which value of the program".</em></td>
+</tr>
+<tr>
 <td><strong>Wait until the clock is right</strong></td>
 <td>Yes or no. At first yes</td>
 <td>A computer without a clock of its own doesn't know the time until it has it from the network. <em>Shown when "Setpoint from" is "A method: a schedule or a program".</em></td>
@@ -1694,12 +1704,17 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <tr>
 <td><strong>Offset</strong></td>
 <td>A difference, in the measurement's unit. At first 0</td>
-<td>Added to the measurement: 2 is two above it, -2 two below. <em>Shown when "Setpoint from" is "Another measurement".</em></td>
+<td>Added to it: 2 is two above it, -2 two below. Of a program, only to its own value. <em>Shown when "Setpoint from" is "Another measurement" or "A method: a schedule or a program".</em></td>
 </tr>
 <tr>
 <td><strong>Maximum age</strong></td>
 <td>Seconds. At least 1. At first 120</td>
 <td>An older measurement isn't followed: there's no value then. <em>Shown when "Setpoint from" is "Another measurement".</em></td>
+</tr>
+<tr>
+<td><strong>Power from the program</strong></td>
+<td>One of the program's values</td>
+<td>One of the program's values that says how much the output gives, such as 75 % to keep a kettle boiling. In a step that has one, the output has that, whatever the setpoint is. In the others the setpoint is held. <em>Shown when "Setpoint from" is "A method: a schedule or a program".</em></td>
 </tr>
 </tbody>
 </table>
@@ -2087,6 +2102,16 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td></td>
 </tr>
 <tr>
+<td>Which value of the program</td>
+<td><code>setpoint_value</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Where a step has none, go by the program's own value</td>
+<td><code>setpoint_or_own</code></td>
+<td></td>
+</tr>
+<tr>
 <td>Wait until the clock is right</td>
 <td><code>setpoint_wait_for_clock</code></td>
 <td></td>
@@ -2104,6 +2129,11 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <tr>
 <td>Maximum age</td>
 <td><code>setpoint_max_age</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Power from the program</td>
+<td><code>power_value</code></td>
 <td></td>
 </tr>
 <tr>
