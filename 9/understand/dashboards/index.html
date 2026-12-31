@@ -856,6 +856,61 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </li>
       
         <li class="md-nav__item">
+  <a href="#gauge" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Gauge
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#indicator" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Indicator
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#output" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Output
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#pid" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        PID
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#device" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Device
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#text" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -871,6 +926,17 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
     <span class="md-ellipsis">
       
         Switching between them
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#on-a-display-on-the-wall" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        On a display on the wall
       
     </span>
   </a>
@@ -1521,6 +1587,61 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </li>
       
         <li class="md-nav__item">
+  <a href="#gauge" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Gauge
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#indicator" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Indicator
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#output" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Output
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#pid" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        PID
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#device" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Device
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#text" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1536,6 +1657,17 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
     <span class="md-ellipsis">
       
         Switching between them
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#on-a-display-on-the-wall" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        On a display on the wall
       
     </span>
   </a>
@@ -1574,13 +1706,13 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 
 
 <h1 id="dashboards">Dashboards<a class="headerlink" href="#dashboards" title="Permanent link">&para;</a></h1>
-<p>A device's page tells you everything about one device. A dashboard shows you what you want to see at a glance, from as many devices as you like: the temperature of the tent over the last day, whether the lights came on, and the humidity in large digits you can read from across the room.</p>
+<p>A device's page tells you everything about one device. A dashboard shows you what you want to see at a glance, from as many devices as you like: the temperature of the tent over the last day, whether the lights came on, and the humidity in large digits you can read from across the room. It can also have the buttons to switch your outputs and to change the setpoint of a PID.</p>
 <p>You can create as many as you need, such as one for each tent and another one for the computer itself. All users share the same dashboards, but each user decides which one opens after logging in.</p>
 <h2 id="creating-one">Creating one<a class="headerlink" href="#creating-one" title="Permanent link">&para;</a></h2>
 <ol>
 <li>Open <strong>Dashboards</strong> in the menu, and <strong>Manage dashboards</strong> if you already have one. Enter a name, and press <strong>Add dashboard</strong>.</li>
 <li>Press <strong>Add widget</strong> and select what to add. A widget is one of the boxes on a dashboard.</li>
-<li>Choose the measurement it should show. Press <strong>Add measurement</strong> for each further one, and then <strong>Save</strong>.</li>
+<li>Choose what it should show, such as a measurement or an Output, and then press <strong>Save</strong>. A graph can have several measurements: press <strong>Add measurement</strong> for each further one.</li>
 <li>Drag the widget to where you want it, and drag one of its lower corners to change its size. It's saved as you go.</li>
 <li>Press <strong>Done</strong>.</li>
 </ol>
@@ -1656,16 +1788,40 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <h2 id="measurement">Measurement<a class="headerlink" href="#measurement" title="Permanent link">&para;</a></h2>
 <p>This widget shows the newest value of one or more measurements, as large as you like. A value that's gray and marked as old hasn't been updated when it should have been, because the sensor stopped responding, for example. Mycodo derives when that is from how often the sensor is read. Set <strong>Max Age</strong> if you want to decide it yourself.</p>
 <p>In a low widget the values are written on one line, with their names in front of them. If it's too narrow for both, the names are shortened or left out, since the values matter more.</p>
+<h2 id="gauge">Gauge<a class="headerlink" href="#gauge" title="Permanent link">&para;</a></h2>
+<p>A gauge shows one value on a scale, so you can tell from a distance whether it's low or high without reading the number. <strong>Style</strong> decides how: <strong>A needle</strong> that points at the value, or <strong>An arc that fills</strong>.</p>
+<p><strong>Minimum</strong> and <strong>Maximum</strong> are the ends of the scale. If you leave them empty, Mycodo picks ends that suit what's measured, such as 0 to 100 for a humidity in percent.</p>
+<p>Under <strong>Color ranges</strong> you define which values are good and which aren't, with as many ranges as you need. For a tent, that could be blue up to 18 °C, green from 18 to 26 °C, and red from 26 °C. If you give a range a name, such as "Too warm", it's shown whenever the value is in that range. Where two ranges meet, the value belongs to the later one in the list.</p>
+<h2 id="indicator">Indicator<a class="headerlink" href="#indicator" title="Permanent link">&para;</a></h2>
+<p>An indicator is a light that's on or off, or a whole panel of them if you add several. What a light goes by is up to you:</p>
+<ul>
+<li><strong>The value of a measurement</strong>. With <strong>On from</strong> and <strong>On up to</strong> you set for which values the light is on, such as from 26 °C. If both are empty, it's on for anything but 0, which is right for a float switch, or for the measurement of an Output that records whether it's on.</li>
+<li><strong>Whether a device is running</strong>. The light is on while the device is running, off while it's inactive, and always red if it has an error.</li>
+</ul>
+<p>A light that's on is filled, and one that's off is a ring, so you don't have to rely on the colors. You can choose both of them: green and red are the default, but gray is often better for something that's off most of the time, like a pump. <strong>Invert Colors</strong> swaps them for a single light. Use it when off is the good state, such as for a leak sensor.</p>
+<p>A yellow light means that Mycodo doesn't know, because the newest value is too old or there isn't any.</p>
+<h2 id="output">Output<a class="headerlink" href="#output" title="Permanent link">&para;</a></h2>
+<p>This widget shows what an Output is at, since when, and what switched it. It has the buttons to switch it, too: <strong>On</strong> and <strong>Off</strong>, a field for how many seconds it should stay on, and a slider if it has a duty cycle. The duty cycle is set when you let go of the slider, not while you're dragging it.</p>
+<p>If a Function controls the Output, the buttons are a manual override, just like on the Output's own page: you decide for how long yours applies, and then the Function takes over again. If something keeps the Output off, you're asked before it's switched on anyway.</p>
+<p>To only see the state, turn off <strong>Enable Output Controls</strong>. If you make the widget very small, only what fits stays: the slider and the fields are the first to go.</p>
+<h2 id="pid">PID<a class="headerlink" href="#pid" title="Permanent link">&para;</a></h2>
+<p>The setpoint and the current value of a PID, side by side, with what it's doing at the moment. <strong>Show PID Info</strong> adds how much it asks of its outputs. If you've turned on the recording of its P, I, and D values, these are shown as well.</p>
+<p>You can change the setpoint right there, as long as it's a number and not a method. The buttons activate and deactivate the PID, or let you hold, pause, and resume it. A Bang-Bang Control Function can be shown the same way.</p>
+<h2 id="device">Device<a class="headerlink" href="#device" title="Permanent link">&para;</a></h2>
+<p>This one tells you how any Input, Output, or Function is doing: whether it's running, what it's doing, and what's wrong if it has an error. The button beside it activates or deactivates it. Turn on <strong>Show its values</strong> to list the newest value of each of its measurements.</p>
 <h2 id="text">Text<a class="headerlink" href="#text" title="Permanent link">&para;</a></h2>
 <p>Text can be a heading for a group of widgets, or a note about what to do when the reservoir is empty. Turn off <strong>Frame and background</strong> to have it stand on its own, and leave the text empty to use it as a spacer. <strong>Where it stands</strong> and <strong>At what height</strong> determine its place in the widget.</p>
 <h2 id="switching-between-them">Switching between them<a class="headerlink" href="#switching-between-them" title="Permanent link">&para;</a></h2>
 <p>Press <strong>Dashboards</strong> in the menu to see a list of your dashboards, on whichever page you are, and select the one you want to open. You'll find the same list by pressing the name at the top of a dashboard.</p>
 <p>At the end of the list, <strong>Manage dashboards</strong> opens the page where you can add, rename, duplicate, and delete dashboards, and drag them into the order you want them listed in.</p>
 <p>On the page of your account, <strong>Opens after login</strong> determines what you see first: a certain dashboard, the first one in the list, or the <strong>Overview</strong>. Each user has their own setting.</p>
-<p>A user with the role Kiosk can look at the dashboards, but can't change them, or anything else. That makes it the right one for a tablet on the wall.</p>
+<h2 id="on-a-display-on-the-wall">On a display on the wall<a class="headerlink" href="#on-a-display-on-the-wall" title="Permanent link">&para;</a></h2>
+<p>Press <strong>Full screen</strong> at the top of a dashboard to see only its widgets, without the menu and the bar. Move the mouse or touch the screen to bring up <strong>Leave full screen</strong>, or press Escape. As long as it's shown this way, the display stays on, if the browser is able to do that. Browsers only allow this over HTTPS.</p>
+<p>The address of the page then ends with <code>?full=1</code>. If you set that address as the start page of the browser on your display, the dashboard opens this way by itself.</p>
+<p>Log in there as a user with the role Kiosk. That user can look at the dashboards, but can't change them, or anything else: the widgets have no buttons then, and say "by a user" in place of the name of whoever switched something. If you do want to switch your lights at that display, it takes the role Editor, which can change the settings as well.</p>
 <h2 id="when-a-device-is-deleted-or-changed">When a device is deleted or changed<a class="headerlink" href="#when-a-device-is-deleted-or-changed" title="Permanent link">&para;</a></h2>
-<p>A dashboard doesn't keep you from deleting a device, though you're told beforehand which dashboards show it. Its widgets stay, along with the rest of their settings, and ask you to choose another measurement. If you replaced a broken sensor by adding a new Input, that's all you have to do.</p>
-<p>If you rescale a measurement to another unit, such as from volts to pH, its marked values and the ends of its axis are emptied, since 1.65 V isn't a pH of 1.65. The page on which you rescale it lists the widgets this applies to.</p>
+<p>A dashboard doesn't keep you from deleting a device, though you're told beforehand which dashboards show it. Its widgets stay, along with the rest of their settings, and ask you to choose another one. If you replaced a broken sensor by adding a new Input, that's all you have to do.</p>
+<p>If you rescale a measurement to another unit, such as from volts to pH, its marked values, its color ranges, and the ends of its axis or gauge are emptied, since 1.65 V isn't a pH of 1.65. The page on which you rescale it lists the widgets this applies to.</p>
 
 
 
