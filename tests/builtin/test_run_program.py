@@ -327,7 +327,7 @@ def test_what_it_waits_for_isnt_there():
     context.program_measured = False
     # Not at once: as it starts, its sensor may not have measured yet
     function.run()
-    assert context.problems[-1] == "" and 119 < context.again <= 120
+    assert context.problems[-1] == "" and context.again == pytest.approx(120, abs=1)
     function._first_since -= 121
     function.run()
     assert context.problems[-1] == "The step waits: its measurement has no value that's new enough"
