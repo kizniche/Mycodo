@@ -1,7 +1,7 @@
 {# Having the program's values be something else in the step it's in.
    Needs run (a ShownProgram), set_at (where it's sent) and set_target (what the answer takes the place of) #}
 <form class="set-values" method="post" action="{{ set_at }}" hx-post="{{ set_at }}" hx-target="{{ set_target }}" hx-swap="innerHTML">
-  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="step" value="{{ run.number }}"><input type="hidden" name="round" value="{{ run.round }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="method" value="{{ run.method_id }}"><input type="hidden" name="step" value="{{ run.number }}"><input type="hidden" name="round" value="{{ run.round }}">
   {# What Enter in a field does: every number that was typed #}
   <button type="submit" class="unseen" name="set" value="number" tabindex="-1" aria-hidden="true">{{ _("Set") }}</button>
   {% if run.not_settable %}<p class="muted small">{{ run.not_settable }}</p>{% endif %}

@@ -103,14 +103,16 @@ def _ticked(
     if found.what is not Is.VALUE or found.frozen or found.cut or found.behind:
         return found
     newest = measured if isinstance(measured, Mapping) else {"": measured} if measured is not None else {}
-    due, step = {one.task for one in found.to_do if one.due and not one.done}, found.record.step
+    due = {one.task for one in found.to_do if one.due and not one.done}
+    here = found.record.step, found.record.round
     for task in program.steps[found.index].tasks:
         its = newest.get(task.by) if task.by is not None else None
         if task.id not in due or its is None or not _says_done(task, its.value):
             continue
         after = done(program, found.record, task.id, at, day_begins)
         found = dataclasses.replace(after, passed=(*found.passed, *after.passed))
-        if found.what is not Is.VALUE or found.record.step != step:
+        # In a program that repeats, the same step can begin again by that
+        if found.what is not Is.VALUE or (found.record.step, found.record.round) != here:
             break
     return found
 

@@ -492,6 +492,77 @@ def test_it_stands_at_its_beginning_when_that_came_meanwhile(boot):
     assert not stands_in(attended(near=True), was, midnight + timedelta(minutes=10)).cut
 
 
+ITS = """
+from mycodo.module import Function, tracking
+
+MODULE = {
+    "kind": "function", "id": "its_NUMBER", "name": "Its NUMBER", "period": 60, "clock": "setpoint_wait_for_clock",
+    "options": [
+        {"id": "measurement", "type": "measurement", "label": "Measurement", "required": True},
+        *tracking.options("setpoint", of="measurement"),
+    ],
+}
+
+
+class Its(Function):
+    @classmethod
+    def validate(cls, options):
+        pass
+
+    def run(self):
+        pass
+"""
+
+
+def test_all_that_goes_by_a_run_goes_along_with_another_program(database, registry, write_module, methods, kettle):
+    """Also when users' modules look at each one's options themselves, in a process of their own."""
+    looked = []
+
+    class Checks:
+        def validate(self, module, options):
+            looked.append(module.name)
+
+    first, second = plain(methods, "First"), plain(methods, "Second")
+    devices = DeviceService(database, registry, checks=Checks())
+    run = devices.add("function", "run_program", options={"program": {"method": first.id}})
+    readers = []
+    for number in "123":
+        registry.add_file(write_module(ITS.replace("NUMBER", number), f"its_{number}.py"), "builtin")
+        # As one that isn't Mycodo's own
+        object.__setattr__(registry.find("function", f"its_{number}"), "cls", None)
+        options = {"measurement": kettle[0], "setpoint_source": "method", "setpoint_method": {"method": first.id}}
+        readers.append(devices.add("function", f"its_{number}", options=options | {"setpoint_run": {"device": run.id}}))
+    for change, to in ((devices.update, second), (devices.change_options, first)):
+        looked.clear()
+        if change == devices.update:
+            change(run.id, options={"program": {"method": to.id}})
+        else:
+            change(run.id, {"program": {"method": to.id}})
+        assert [devices.get(one.id).options["setpoint_method"] for one in readers] == [{"method": to.id}] * 3
+        assert sorted(looked) == ["Its 1", "Its 2", "Its 3"]
+
+
+def test_the_value_of_the_same_name_is_gone_by_in_another_program(devices, methods, kettle):
+    def made(name, *values):
+        others = [{"name": value, "kind": "temperature"} for value in values]
+        found = methods.add("program", name, {"kind": "temperature", "others": others})
+        return methods.set_rows(found.id, [{"name": "Mash", "length": 3600, "value": 66}])
+
+    # One that was renamed still has the ID of its first name
+    first, second = made("First", "Hot water"), made("Second", "HLT")
+    others = [dict(one) | {"name": "Hot water"} for one in second.settings["others"]]
+    second = methods.change(second.id, settings={"others": others})
+    assert second.settings["others"][0]["id"] == "hlt"
+    run = devices.add("function", "run_program", options={"program": {"method": first.id}})
+    options = {"measurement": kettle[0], "setpoint_source": "method", "setpoint_method": {"method": first.id}}
+    options |= {"setpoint_run": {"device": run.id}, "setpoint_value": "hot_water", "below": 0.5}
+    control = devices.add("function", "bang_bang", options=options)
+    for to, value in ((second, "hlt"), (first, "hot_water")):
+        devices.update(run.id, options={"program": {"method": to.id}})
+        has = devices.get(control.id).options
+        assert (has["setpoint_method"], has["setpoint_value"]) == ({"method": to.id}, value)
+
+
 def test_it_stands_when_it_came_to_such_a_step_meanwhile(boot):
     was, program = kept(), attended("c")
     boot |= {"id": "two", "seconds": 30.0}

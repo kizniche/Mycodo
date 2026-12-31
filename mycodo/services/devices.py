@@ -517,7 +517,7 @@ class DeviceService:
         group_id: str | None,
         new_group: str | None,
         action_list: str,
-        checked: str | None,
+        checked: Collection[str],
     ) -> DeviceInfo:
         module = self._module(kind, module_id)
         declaration = module.declaration
@@ -832,7 +832,7 @@ class DeviceService:
         options: Mapping[str, Any] | _Unset,
         edit_code: bool,
         ran: tuple[str | _Unset, bool | _Unset, str | _Unset],
-        checked: str | None,
+        checked: Collection[str],
         some: bool = False,
     ) -> DeviceInfo:
         """
@@ -1693,7 +1693,7 @@ class DeviceService:
         raise CantCheck("Someone else is saving this device's options too")
 
     def _save_upgraded(
-        self, device_id: str, module: LoadedModule, before: dict[str, Any], upgraded: Any, checked: str | None
+        self, device_id: str, module: LoadedModule, before: dict[str, Any], upgraded: Any, checked: Collection[str]
     ) -> bool:
         """Returns False when its options aren't any more what was converted."""
         with self._database.write() as session:
@@ -1705,14 +1705,15 @@ class DeviceService:
             session.flush()
         return True
 
-    def _with_checks(self, write: Callable[[str | None], T]) -> T:
+    def _with_checks(self, write: Callable[[Collection[str]], T]) -> T:
         """Do a write in which a module that isn't Mycodo's own may have to check options. It does so between two
         tries: what's checked is compared in the write, so nothing is saved that it hasn't seen."""
         if self._database.is_together:
             # The database would be locked while a module looks at them: together() has that done, and begins anew
-            return write(None)
-        checked = None
-        for _ in range(CHECKS_MOST + 1):
+            return write(())
+        # What goes by a run is saved with it, and each of those can be of such a module
+        checked: set[str] = set()
+        for _ in range(CHECKS_TOGETHER_MOST + 1):
             try:
                 return write(checked)
             except _ToCheck as wanted:
@@ -1720,8 +1721,9 @@ class DeviceService:
                     raise CantCheck(
                         f"{wanted.module.name} checks its options itself, which can't be done here"
                     ) from None
-                module, options, checked = wanted.module, wanted.options, wanted.key
+                module, options, key = wanted.module, wanted.options, wanted.key
             self._checks.validate(module, options)
+            checked.add(key)
         raise ServiceError("Someone else is saving this device's options too: try again")
 
     def as_added(self, kind: str, module_id: str, options: Mapping[str, Any]) -> DeviceInfo:
@@ -1783,7 +1785,7 @@ class DeviceService:
         module: LoadedModule,
         values: Mapping[str, Any],
         edit_code: bool,
-        checked: str | None,
+        checked: Collection[str],
         keep_secrets: bool = True,
         by_itself: bool = False,
     ) -> None:
@@ -1849,7 +1851,7 @@ class DeviceService:
         seen = _seen.get() or {}
         if (refused := seen.get(key)) is not None:
             raise refused
-        if module.cls is None and "validate" in module.methods and key != checked and key not in seen:
+        if module.cls is None and "validate" in module.methods and key not in checked and key not in seen:
             # Only now: a user's code isn't run for what can't be saved anyway
             raise _ToCheck(module, validated, key)
         if not by_itself:
@@ -1864,7 +1866,7 @@ class DeviceService:
         index_uses(device, found)
 
     def _take_along(
-        self, session: Session, run: Device, module: LoadedModule, was: Mapping[str, Any], checked: str | None
+        self, session: Session, run: Device, module: LoadedModule, was: Mapping[str, Any], checked: Collection[str]
     ) -> None:
         """Another program was picked for a run: what goes by that with the run's own program gets the new one too, or
         it would go through the one before at the times of this one. Refused when that has no use for it, with why.
@@ -1876,9 +1878,13 @@ class DeviceService:
         had, has = waiting.its_program(module, was), waiting.its_program(module, run.options or {})
         if not had or not has or had == has:
             return
+        before, after = _method_of(session, had), _method_of(session, has)
         # All of them before the first is changed: that's looked up by what they have
         for reader, path, (reads, _) in list(waiting.read_by(session, self._registry, run, had)):
             options = copy.deepcopy(reader.options or {})
+            if isinstance(before, methods.Program) and isinstance(after, methods.Program):
+                for beside, value in waiting.same_values(reads, options, path, before, after).items():
+                    option_tools.set_path(options, option_tools.by_its_place(options, beside), value)
             option_tools.set_path(options, option_tools.by_its_place(options, path), {"method": has})
             try:
                 self._set_options(session, reader, reads, options, True, checked)

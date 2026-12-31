@@ -137,7 +137,8 @@ def other_of(program: Program, id: str) -> Other | None:
 
 
 def set_by_hand(record: Record, now: datetime.datetime) -> tuple[Own, ...]:
-    """The values a user set for the step a record is in, this time only: those that count at a moment."""
+    """The values a user set for the step a record is in, this time only: those that count at a moment. One that's set
+    for some time comes after what was set for the rest of the step, and counts before it."""
     if record.finished is not None:
         return ()
     own, at = Soak.of_more(record.more).own, now.timestamp()
@@ -1121,7 +1122,7 @@ def _stands(program: Program, record: Record, passed: tuple[Passed, ...], now: d
         off=soak.off if runs else None,
         too_long=soak.cut and soak.too_long and runs,
         stopped=soak.cut and soak.stopped and runs,
-        own=tuple(one.id for one in set_by_hand(record, now)),
+        own=tuple(dict.fromkeys(one.id for one in set_by_hand(record, now))),
         longest_at=longest_at,
         longest_left=None if longest is None else max(longest - spent(record, now), 0.0),
         attended=step.attended and runs,
@@ -1284,7 +1285,10 @@ def set_value(
         raise MethodError("The program has no such value")
     name = f'"{about.name}"' if id else "It"
     soak = Soak.of_more(found.record.more)
-    kept = tuple(one for one in soak.own if one.id != id and (one.until is None or now.timestamp() < one.until))
+    kept = tuple(one for one in soak.own if one.until is None or now.timestamp() < one.until)
+    # One for some time is over then, and what was set for the rest of the step counts again
+    lasts = not back and seconds is not None
+    kept = tuple(one for one in kept if one.id != id or (lasts and one.until is None))
     if not back:
         if not id and step.does is not Does.STAY:
             how = "changes in a line" if step.does is Does.LINE else "follows a schedule"

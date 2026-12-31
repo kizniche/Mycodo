@@ -506,6 +506,10 @@ class RunProgram(Function):
     def stop(self) -> str:
         # What its Actions are at, now and not once a list has had its turn
         self.end_actions()
+        look = self._look()
+        self._follow(look)
+        if look.answer.stands is not None and look.answer.stands.finished:
+            return "It's finished already, and what its Actions were at was ended"
         return self._changed(lambda run: run.stop())
 
     def resume(self) -> str:
@@ -529,7 +533,8 @@ class RunProgram(Function):
         return self._changed(lambda run: run.set_value(named, to, seconds or None, step, round))
 
     def begin(self, program: Any) -> str:
-        stands = self._look().answer.stands
+        look = self._look()
+        stands = look.answer.stands
         # What goes by it gets the other program a moment later: until then it gives nothing
         stops = stands is not None and not (stands.finished or stands.frozen or stands.cut)
         if stops:
@@ -539,6 +544,8 @@ class RunProgram(Function):
         except ModuleError:
             if stops:
                 self.program(self.options.program).resume()
+            # It goes on as if nothing was: with what a step that ended just now has to run
+            self._follow(look)
             raise
         self.end_actions()
         self.program(self.options.program).start_over()

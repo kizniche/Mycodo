@@ -717,7 +717,8 @@ def test_a_value_is_set_for_the_step(client, board, brew, daemon):
     brew.put(1, 60)
     at, part = f"/widgets/{made['program'].id}/set", f"/dashboards/widgets/{made['program'].id}/part"
     assert 'name="number." value="150.8"' in client.get(part).text
-    form = {"step": "2", "round": "1", "was.": "150.8", "symbol.": "°F", "for": "300"}
+    assert f'name="method" value="{brew.method.id}"' in client.get(part).text
+    form = {"method": brew.method.id, "step": "2", "round": "1", "was.": "150.8", "symbol.": "°F", "for": "300"}
     assert send(client, at, **form, **{"set": "number:", "number.": "158"}).status_code in (200, 303)
     what = {"value": "", "how": "number", "number": pytest.approx(70), "step": 2, "round": 1, "seconds": 300.0}
     assert daemon.asked_for[-1][1:4] == (brew.device.id, "set_value", what)
@@ -736,6 +737,7 @@ def test_a_value_is_set_for_the_step(client, board, brew, daemon):
         ({"set": "number:", "number.": "70", "symbol.": "°C"}, "It's shown in another unit now"),
         ({"set": "on:pump"}, "The program was changed meanwhile"),
         ({"set": "explode:"}, "The program was changed meanwhile"),
+        ({"set": "nothing:", "method": "another"}, "Another program was begun meanwhile"),
     ):
         answer = client.post(f"/dashboards{at}", data={"csrf": client.csrf, **form, **wrong}, headers=headers)
         assert why in seen(answer), wrong

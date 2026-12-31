@@ -136,6 +136,25 @@ def test_a_value_for_some_seconds():
     assert run.answer().other("pump").value is False
 
 
+def test_after_some_seconds_its_back_at_what_a_user_set_before():
+    run = Run(program(step("rest", 10, {"pump": False}), LAST))
+    set_(run, "pump", True)
+    set_(run, "pump", False, seconds=30)
+    assert run.answer().other("pump").value is False and run.answer().stands.own == ("pump",)
+    # Another one for some time takes the place of that
+    set_(run, "pump", None, seconds=5)
+    run.at += timedelta(seconds=5)
+    assert run.answer().other("pump").value is True and run.answer().stands.own == ("pump",)
+    set_(run, "pump", False, seconds=30)
+    set_(run, "pump", None, back=True)
+    assert run.answer().other("pump").value is False and run.answer().stands.own == ()
+    # One for the rest of the step ends one for some time
+    set_(run, "pump", True, seconds=30)
+    set_(run, "pump", False)
+    run.at += timedelta(seconds=31)
+    assert run.answer().other("pump").value is False
+
+
 def test_a_step_waits_for_the_value_it_has_now():
     run = Run(program(MASH, LAST))
     run.for_(600, own=66.0)
@@ -235,6 +254,16 @@ def test_only_what_has_come_is_ticked_off():
     below = Task("cold", "Let it cool", by="hot", to=20.0, side=Side.BELOW)
     run = Run(program(step("rest", 60, tasks=(below,)), LAST))
     assert not run.told(hot=20.5).to_do[0].done and run.told(hot=20.0).to_do[0].done
+
+
+def test_what_ends_a_step_that_repeats_ticks_off_nothing_in_the_next_round():
+    ends = dataclasses.replace(IN, ends=True)
+    later = Task("lid", "Close the lid", after=5 * MINUTE, by="full", to=True)
+    run = Run(program(step("fill", 60, tasks=(ends, later)), repeat=calc.Repeat.TIMES, times=5))
+    run.for_(600, full=0.0)
+    run.told(full=1.0)
+    assert run.record.round == 1
+    assert [one.done for one in run.answer().stands.to_do] == [False, False]
 
 
 def test_nothing_is_ticked_off_while_it_stands():

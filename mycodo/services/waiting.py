@@ -165,6 +165,22 @@ def read_by(
                 yield device, path, (module, device.options or {})
 
 
+def same_values(
+    module: LoadedModule, options: Mapping[str, Any], path: str, before: Program, after: Program
+) -> dict[str, str]:
+    """What the options beside a program that say which of its values are gone by are with another program there: the
+    ID of the value that has the same name in that, or the same ID when none has. By the path of each option.
+
+    A value that was renamed still has the ID of its first name, so two can be called the same and have other IDs.
+    """
+    found = {}
+    for option, value in option_tools.methods_chosen(module.options, options)[path].values:
+        had = methods.other_of(before, value)
+        alike = [one.id for one in after.others if had is not None and one.name.casefold() == had.name.casefold()]
+        found[_beside(path, option)] = alike[0] if alike else value
+    return found
+
+
 def _of_another_kind(session: Session, registry: Registry, measurement_id: str, program: Program | Other) -> str:
     measurement, units = session.get(Measurement, measurement_id), registry.units
     if measurement is None:

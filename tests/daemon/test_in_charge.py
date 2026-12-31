@@ -3,6 +3,7 @@
 """What a user does with a program that runs, in the daemon: Stop, a value for this step, a sensor that ticks off, and
 another program."""
 
+import threading
 from datetime import timedelta
 from types import SimpleNamespace
 
@@ -103,6 +104,61 @@ async def test_what_an_action_is_in_the_middle_of_is_ended(daemon, devices, buil
     await at(daemon, tank, "off")
 
 
+@pytest.mark.parametrize("then", ["nothing", "run", "fails"])
+@pytest.mark.parametrize("command", ["stop", "begin"])
+async def test_what_comes_after_an_action_that_takes_a_moment_to_end_isnt_lost(
+    daemon, devices, builtin, valves, notes, clock, service, monkeypatch, command, then
+):
+    tank = add(devices)
+    method = brew_day(service, BOIL, COOL)
+    clean = service.copy(method.id, "Clean")
+    service.set_rows(clean.id, [{"name": "Rinse", "value": 50, "length": 6000}])
+    device = brew(devices, method, NOTHING)
+    switches(devices, device, "begins", tank.channels[0], name="Pump on")
+    hold, returns = notes.hold, notes.returns = threading.Event(), threading.Event()
+    await daemon.start()
+    await eventually(lambda: notes.ran)
+    await daemon.command(device.id, command, {"program": {"method": clean.id}} if command == "begin" else {})
+    await eventually(lambda: ("Step 1, Boil, begins", "stopped") in notes.ran)
+    notes.ran.clear()
+    # It's run meanwhile, by its time or for something else, and that can fail too
+    runner = daemon._runners[device.id]
+    if then == "fails":
+        with monkeypatch.context() as broken:
+            broken.setattr(builtin.find("function", "run_program").cls, "run", lambda self: 1 / 0)
+            for failures in (1, 2):
+                runner.look_again()
+                await eventually(lambda wanted=failures: runner._failures >= wanted)
+            assert runner.outputs.failing
+    if then != "nothing":
+        runs = runner.status.last_run_at
+        runner.look_again()
+        await eventually(lambda: runner.status.last_run_at != runs)
+    assert runner.outputs.ending and not notes.ran
+    hold.set()
+    returns.set()
+    if command == "stop":
+        await noted(notes, 'It was stopped. "Resume" goes on with step 1, Boil')
+        await at(daemon, tank, "off")
+    else:
+        await noted(notes, "Step 1, Rinse, begins")
+        await at(daemon, tank, "on", by="Brew")
+
+
+async def test_stop_ends_what_the_actions_of_a_finished_one_switched(
+    daemon, devices, builtin, valves, notes, clock, service
+):
+    tank = add(devices)
+    device = brew(devices, brew_day(service, COOL), NOTHING)
+    switches(devices, device, "finished", tank.channels[0], name="Fan on")
+    await daemon.start()
+    await on(daemon, device, clock, minutes=61)
+    await at(daemon, tank, "on", by="Brew")
+    said = await daemon.command(device.id, "stop", {})
+    assert said == "It's finished already, and what its Actions were at was ended"
+    await at(daemon, tank, "off")
+
+
 async def test_a_value_for_this_step(daemon, devices, notes, clock, service, kettle, tracks):
     method = brew_day(service, BOIL | {"others": {"hot_water": 78}}, COOL | {"others": {"hot_water": 40}})
     device = brew(devices, method, NOTHING)
@@ -114,9 +170,8 @@ async def test_a_value_for_this_step(daemon, devices, notes, clock, service, ket
     await eventually(lambda: tracks.answers[-1].value == 70.0)
     await daemon.command(device.id, "set_value", {"value": "hot_water", "how": "nothing", "seconds": 60})
     await eventually(lambda: tracks.answers[-1].what is calc.Is.NOTHING)
+    # After that time it's what the user set before
     await on(daemon, device, clock, seconds=61)
-    await eventually(lambda: tracks.answers[-1].value == 78.0)
-    await daemon.command(device.id, "set_value", {"value": "hot_water", "how": "number", "number": 70})
     await eventually(lambda: tracks.answers[-1].value == 70.0)
     await daemon.command(device.id, "set_value", {"value": "hot_water", "how": "program"})
     await eventually(lambda: tracks.answers[-1].value == 78.0)
@@ -187,9 +242,12 @@ async def test_one_that_cant_be_begun_changes_nothing(daemon, devices, notes, cl
     await daemon.start()
     await shows(daemon, device, "Boil, until")
     with pytest.raises(ModuleError, match="goes by this run, and can't go by that program. The program has no such"):
+        # The step before it was over in that moment: what comes with that isn't lost by it
+        await noted(notes, "Step 1, Boil, begins")
+        clock.on(minutes=61)
         await daemon.command(device.id, "begin", {"program": {"method": bare.id}})
-    await shows(daemon, device, "Boil, until")
-    await eventually(lambda: tracks.answers[-1].value == 78.0)
+    await noted(notes, "Step 1, Boil, ends", "Step 2, Cool, begins")
+    await shows(daemon, device, "Cool, until")
     assert devices.get(device.id).options["program"] == {"method": method.id}
 
 

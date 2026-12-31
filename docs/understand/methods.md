@@ -182,10 +182,10 @@ If a device already goes by a value, it goes on doing so when you rename the val
 
 A program is a plan, and plans meet reality: a hose comes off, the malt needs longer, the pump has to run for a moment to clear the pipe. You can step in at any time, on the page of Run a Program or in the [Program widget](dashboards.md#a-program-and-its-steps), without changing the program itself.
 
-- **Stop** is for when something is wrong. Everything that goes by the run is off at once, and so is whatever its Actions turned on, including outputs that are otherwise left as they are. An Action that's in the middle of something, such as waiting, is ended. The program keeps its place. You aren't asked whether you're sure, because the question would cost time when there is none.
+- **Stop** is for when something is wrong. Everything that goes by the run is off at once, and so is whatever its Actions turned on, including outputs that are otherwise left as they are. An Action that's in the middle of something, such as waiting, is ended. A Function that an Action activated stays active, so if one of them heats something, have it go by the run instead, or deactivate it yourself. The program keeps its place. You aren't asked whether you're sure, because the question would cost time when there is none.
 - **Freeze** is for when you need a moment. The time stops, and a temperature is still held.
 - **Resume** goes on from there, after either of them. If something is about to come on, you're told what, and asked first. What the Actions turned on doesn't come on again by itself, since only you know whether it should: add Actions for that to the list **When it goes on after that**.
-- **Set a value** changes one of the program's values for the rest of the step, or for a few seconds: the mash at 68 °C instead of 66 °C, or the pump on for 5 seconds. The next step has its own values again. A value that changes in a line or follows a schedule in this step can't be changed.
+- **Set a value** changes one of the program's values for the rest of the step, or for a few seconds: the mash at 68 °C instead of 66 °C, or the pump on for 5 seconds. After those seconds it's back to what it was before. The next step has its own values again. A value that changes in a line or follows a schedule in this step can't be changed.
 - **Next step**, **Previous step**, and **More time** move it along, back, or keep it where it is.
 
 These only reach what goes by the run and what its Actions switched. If you turned on an output yourself, or another Function did, it stays on.

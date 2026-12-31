@@ -192,6 +192,8 @@ class ShownProgram:
     # What "Resume" goes on with, in words. Something comes on then, so it's asked first.
     goes_on: str = ""
     comes_on: bool = False
+    # The program's ID, which what's set in it is meant for
+    method_id: str = ""
 
     @property
     def by_hand(self) -> str:
@@ -505,6 +507,8 @@ async def set_by_form(
         value = form.get(name)
         return value.strip() if isinstance(value, str) else ""
 
+    if typed("method") and typed("method") != info.id:
+        return "Another program was begun meanwhile: look at it again"
     do, colon, which = typed("set").partition(":")
     ids = [which]
     if do == "number" and not colon:
@@ -561,7 +565,7 @@ def shown(units: Units, run: RunNow, info: MethodInfo) -> ShownProgram:
         )
         for index, step in enumerate(program.steps)
     ]
-    found = ShownProgram(info.name, "inactive", steps=listed, of=len(listed))
+    found = ShownProgram(info.name, "inactive", steps=listed, of=len(listed), method_id=info.id)
     standing, place = run.standing, run.place
     if standing is None:
         return found
