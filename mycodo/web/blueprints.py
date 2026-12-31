@@ -21,7 +21,6 @@ from mycodo.registry.blueprints import EQUIPMENT, Blueprint
 from mycodo.services import DeviceInfo, LoginInfo, NotFound, ServiceError
 from mycodo.services.devices import STATE_MEASUREMENTS
 from mycodo.services.setups import (
-    ACTIVATED,
     ADD,
     OUT,
     THERE,
@@ -32,11 +31,9 @@ from mycodo.services.setups import (
     PlannedDashboard,
     SetupInfo,
     SetupService,
-    tried_with,
 )
 from mycodo.units import UnitError, Units
 from mycodo.web import forms, operate
-from mycodo.web.daemon import DaemonDown, DaemonRefused
 from mycodo.web.devices import KINDS, Site, device_picks, look_on_bus, number
 from mycodo.web.devices import _kind_name as kind_name
 from mycodo.web.operate import text as _text
@@ -413,19 +410,10 @@ def add_pages(app: FastAPI, site: Site, setups: SetupService) -> None:
 
     async def try_one(login: LoginInfo, info: SetupInfo, name: str) -> SetupInfo:
         """Try a device of the draft, and keep what came of it."""
-        plan = await run_in_threadpool(look, login, info)
-        one = plan.device(name)
-        if one is None or one.take != ADD or not one.can_be_tried or one.problem:
-            return info
+        may_code = login.user.may(Permission.EDIT_CODE)
         try:
-            found = await daemon.try_input(one.module_id, one.values)
-        except DaemonDown:
-            found = {"works": False, "said": "The daemon isn't running, so nothing can be tried.", "values": []}
-        except DaemonRefused as error:
-            found = {"works": False, "said": str(error), "values": []}
-        kept = {name: {"tried": {"of": tried_with(one)} | found}}
-        try:
-            return await run_in_threadpool(lambda: setups.answer(info.id, devices=kept))
+            await operate.try_planned(daemon, setups, info.id, name, may_code)
+            return await run_in_threadpool(setups.get, info.id)
         except ServiceError:
             # Added or given up in another window meanwhile
             raise site.refused("This was added or given up meanwhile", 409) from None
@@ -641,23 +629,12 @@ def add_pages(app: FastAPI, site: Site, setups: SetupService) -> None:
         """Activate all that isn't, what's switched first. One that can't be is said, and the others are."""
         login, _ = await sent(request, Permission.EDIT_CONTROLLERS)
         info = await run_in_threadpool(find, setup_id)
-        there = await run_in_threadpool(setups.there, info)
-        wrong = []
-        for kind in ACTIVATED:
-            for one in there.values():
-                if one.kind != kind or one.enabled:
-                    continue
-                problem, missing = await operate.activate(daemon, devices, one.id, True)
-                if missing:
-                    module = registry.find(one.kind, one.module)
-                    options = module.options if module is not None else []
-                    named = {str(each["id"]): str(each.get("label", each["id"])) for each in options}
-                    problem = f"Set first: {', '.join(named.get(each, each) for each in missing)}"
-                if problem:
-                    wrong.append(f"{one.name}: {problem.removeprefix('Not activated. ')}")
+        there = {one.id: one for one in (await run_in_threadpool(setups.there, info)).values()}
+        wrong = await operate.activate_all(daemon, devices, registry, there.values())
         site.told.tell()
         if wrong:
-            return await setup_page(request, login, info, 400, "Not all of it is active. " + " ".join(wrong))
+            said = "Not all of it is active. " + " ".join(f"{there[one].name}: {why}" for one, why in wrong.items())
+            return await setup_page(request, login, info, 400, said)
         return RedirectResponse(f"{SETUPS}/{info.id}?active=1", 303)
 
     @app.post(SETUPS + "/{setup_id}/more")

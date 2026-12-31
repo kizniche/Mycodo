@@ -342,7 +342,7 @@ def test_what_something_else_uses_isnt_taken_away_unasked(setups, devices, board
     board = boards.add("Mine")
     boards.add_widget(board.id, "gauge", "Of mine", {"measurement": {"measurement": probe.measurements[0].id}})
     assert [use.owner_kind for use in setups.going(done.id).uses] == ["widget"]
-    with pytest.raises(ServiceError, match="Something else uses it"):
+    with pytest.raises(ServiceError, match="is used by"):
         setups.remove(done.id)
     assert len(devices.all()) == 5 and len(boards.all()) == 2
     setups.remove(done.id, clear_uses=True)

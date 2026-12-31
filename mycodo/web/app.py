@@ -535,6 +535,7 @@ def create_app(
         past_values,
         __version__,
         site.notifications,
+        setups,
         site.told.tell,
     )
     account_pages.add_pages(

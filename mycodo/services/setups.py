@@ -25,7 +25,7 @@ from mycodo.registry import options as option_tools
 from mycodo.registry.blueprints import EQUIPMENT, Blueprint, Blueprints, BlueprintWidget, Item, Row, referred
 from mycodo.registry.options import REFERENCES
 from mycodo.services.dashboards import DashboardInfo, DashboardService
-from mycodo.services.devices import NAME_MAX, DeviceInfo, DeviceService, NotFound, ServiceError, Use
+from mycodo.services.devices import NAME_MAX, DeviceInfo, DeviceService, InUse, NotFound, ServiceError, Use
 from mycodo.widgets import COLUMNS
 
 # What becomes of something a Blueprint would add
@@ -525,8 +525,7 @@ class SetupService:
         def do() -> Going:
             info, going = self.get(setup_id), self.going(setup_id, parts)
             if going.uses and not clear_uses:
-                names = ", ".join(sorted({use.owner_name for use in going.uses}))
-                raise ServiceError(f"Something else uses it: {names}")
+                raise InUse(info.name, list(going.uses))
             for dashboard_id, _ in going.dashboards:
                 self._dashboards.delete(dashboard_id)
             for device in sorted(going.devices, key=lambda one: one.kind != DeviceKind.ACTION):
@@ -827,6 +826,19 @@ class _Planner:
                 yield PlannedWidget(widget.kind, widget.name, (x, y, ends - x, row.height), options)
                 x = ends
             y += row.height if there else 0
+
+
+def to_try(planned: Planned) -> dict[str, Any]:
+    """The options an Input is tried with: what it would use that isn't there yet is left out."""
+
+    def kept(value: Any) -> Any:
+        if isinstance(value, Mapping):
+            if any(isinstance(value.get(one), str) and value[one].startswith("@") for one in REFERENCES):
+                return None
+            return {key: kept(one) for key, one in value.items()}
+        return [kept(one) for one in value] if isinstance(value, list) else value
+
+    return {key: kept(value) for key, value in planned.values.items()}
 
 
 def tried_with(planned: Planned) -> str:

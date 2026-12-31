@@ -71,6 +71,7 @@ nav:
     - Who decides about an output: understand/outputs.md
     - Starting, stopping and failing: understand/running.md
     - Dashboards: understand/dashboards.md
+    - Blueprints: understand/blueprints.md
     - Notifications: understand/notifications.md
     - Updating Mycodo, and going back: understand/updating.md
     - Holding a setpoint: understand/holding.md
