@@ -353,7 +353,7 @@ def test_a_control_says_how_it_goes_and_changes_it(client, board, heat, daemon):
 def test_a_control_says_whats_left_of_its_time(client, board, heat, daemon, time, says_so, buttons):  # noqa: F811
     names = ("counts", "reached", "over", "stands")
     daemon.states = says(heat, mode="auto", time_left=2510, **{f"time_{one}": bool(time.get(one)) for one in names})
-    client.devices.update(heat.id, options=heat.options | {"lasts": "for", "time_for": 3600, "time_near": 1})
+    client.devices.update(heat.id, options=heat.options | {"lasts": "for", "time_for": 60, "time_near": 1})
     widget = client.boards.add_widget(board.id, "pid", "", {"device": {"device": heat.id}})
     shown = part(client, widget)
     line = shown[shown.index('class="p-left"') : shown.index('class="p-trend"')]

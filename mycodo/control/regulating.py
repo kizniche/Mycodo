@@ -254,9 +254,10 @@ def options(
         how_long
         | {
             "id": "time_for",
-            "type": "duration",
+            "type": "number",
             "label": "For",
-            "min": 1,
+            "unit": "minutes",
+            "min": 0.1,
             "required": True,
             "show_if": FOR_A_TIME,
         },
@@ -506,7 +507,7 @@ class Regulating(Driving):
         if o.setpoint_source != NUMBER or o.lasts != FOR or o.setpoint is None or not o.time_for or not o.time_near:
             return None
         within = GOES_ON_WITHIN if o.time_goes_on_within is None else o.time_goes_on_within
-        return timed.Settings(float(o.time_for), float(o.time_near), Away(o.time_away or Away.WAIT), float(within))
+        return timed.Settings(float(o.time_for) * 60, float(o.time_near), Away(o.time_away or Away.WAIT), float(within))
 
     def _look_at_its_time(self) -> timed.Now | None:
         """How its time stands with what's measured now. It runs the Actions for what came of that."""

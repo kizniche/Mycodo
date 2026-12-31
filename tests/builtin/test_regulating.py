@@ -81,7 +81,7 @@ def play(monkeypatch, tmp_path):
 
 
 def an_hour(**options):
-    return {"lasts": "for", "time_for": 3600, "time_near": 2, "period": 60.0} | options
+    return {"lasts": "for", "time_for": 60, "time_near": 2, "period": 60.0} | options
 
 
 def test_it_holds_the_setpoint_for_a_set_time(play):
@@ -117,14 +117,14 @@ def test_it_holds_the_setpoint_for_a_set_time(play):
 
 
 def test_after_its_time_it_can_go_on_holding(play):
-    play.make("pid", kp=10, ki=0, **an_hour(time_then="go_on", time_for=60))
+    play.make("pid", kp=10, ki=0, **an_hour(time_then="go_on", time_for=1))
     play.run(23), play.run(23)
     assert play.run(20) == [("set", "heater", "on", None, pytest.approx(24))]
     assert play.shown == "20, setpoint 24, raising at 40 %, its time is over"
 
 
 def test_more_time_another_setpoint_and_starting_over(play):
-    play.make("pid", kp=10, ki=0, **an_hour(time_for=60))
+    play.make("pid", kp=10, ki=0, **an_hour(time_for=1))
     play.run(23), play.run(23)
     assert play.shown.startswith("Off")
     assert play.function.more_time(5) == "5 min left"
@@ -185,7 +185,7 @@ def test_close_enough_is_more_than_where_it_does_nothing(play, module, distance,
     found = Registry.with_builtin().get("function", {"pid": "pid", "on_off": "bang_bang"}[module])
 
     def saved(**options):
-        given = {"measurement": AIR, "setpoint": 24, "lasts": "for", "time_for": 3600, "time_near": 2}
+        given = {"measurement": AIR, "setpoint": 24, "lasts": "for", "time_for": 60, "time_near": 2}
         found.cls.validate(found.validate(given | distance | options))
 
     with pytest.raises(ModuleError, match=f'more than "{says}"'):
