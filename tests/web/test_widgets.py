@@ -1,12 +1,15 @@
-"""The widgets that show a gauge, lights, an Output, a PID or a device, and what can be switched with them."""
+"""The widgets that show a gauge, lights, an Output, a Control or a device, and what can be switched with them."""
 
+import asyncio
 import re
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from mycodo.measurements import Point, StoreError
 from mycodo.registry import InvalidOptions, Registry
 from mycodo.registry import options as option_tools
+from mycodo.services import MethodService
 from mycodo.web.daemon import DaemonRefused
 from mycodo.widgets import WIDGETS
 from tests.daemon.test_outputs import VALVES
@@ -60,13 +63,13 @@ def test_what_the_widgets_declare_is_right():
 
 def test_every_kind_is_offered_and_says_what_to_choose(client, board):  # noqa: F811
     offered = client.get(f"/dashboards/{board.id}/add").text
-    for kind in ("Gauge", "Indicator", "Output", "PID", "Device"):
+    for kind in ("Gauge", "Indicator", "Output", "Control", "Device"):
         assert f"<h2>{kind}</h2>" in offered
     for kind, said in (
         ("gauge", "No measurement is chosen yet"),
         ("indicator", "No light is set up yet"),
         ("output", "No output is chosen yet"),
-        ("pid", "No PID is chosen yet"),
+        ("pid", "No Function is chosen yet"),
         ("device", "No device is chosen yet"),
     ):
         widget = client.boards.add_widget(board.id, kind, "", {})
@@ -294,6 +297,146 @@ def test_a_pid_is_read_set_and_paused(client, board, tank, heat, daemon):  # noq
     assert not client.devices.get(heat.id).enabled and daemon.reloaded == [heat.id]
     inactive = part(client, widget)
     assert "Activate" in inactive and "Pause" not in inactive
+
+
+def says(heat, **details):
+    return {heat.id: RUNNING | {"doing": "21 °C, setpoint 24 °C, raising at 30 %", "details": details}}
+
+
+def plain(shown):
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", shown)).replace("&#39;", "'").replace(" ,", ",")
+
+
+def pressed(shown):
+    """The way it goes now, by the button that's marked."""
+    return re.findall(r'aria-pressed="true"[^>]*>([^<]*)<', shown)
+
+
+def test_a_control_says_how_it_goes_and_changes_it(client, board, heat, daemon):  # noqa: F811
+    widget = client.boards.add_widget(board.id, "pid", "Heat", {"device": {"device": heat.id}})
+    assert pressed(part(client, widget)) == []
+    for mode, button in (("auto", "Auto"), ("hold", "Hold"), ("by_hand", "By hand"), ("paused", "Pause")):
+        daemon.states = says(heat, mode=mode, gives="raising at 30 %", percent=30.04)
+        shown = part(client, widget)
+        assert pressed(shown) == [button]
+        # What's shown beside it isn't said again
+        assert "Raising at 30 %" in shown and "21 °C, setpoint" not in shown
+        # By hand there's a field for how much, in place of the one for the setpoint
+        assert ("option.percent" in shown, "option.to" in shown) == (
+            (True, False) if mode == "by_hand" else (False, True)
+        )
+    daemon.states = says(heat, mode="by_hand", percent=30.04)
+    assert 'value="30"' in part(client, widget)
+    for sent, wanted in (({"shown.percent": "1", "option.percent": "45"}, {"percent": 45}), ({}, {})):
+        assert press(client, widget, "command/by_hand", **sent).status_code == 200
+        assert daemon.asked_for[-1][2] == "by_hand" and daemon.asked_for[-1][3] == wanted
+    # An output of a Bang-Bang Control that's on or off
+    daemon.states = says(heat, mode="by_hand", percent=100, only_on_off=True)
+    assert pressed(part(client, widget)) == ["On", "By hand"]
+    # Each can be left out
+    client.boards.update_widget(widget.id, options=widget.options | {"by_hand": False})
+    assert "By hand" not in part(client, widget)
+    client.boards.update_widget(widget.id, options=widget.options | {"controls": False})
+    assert pressed(part(client, widget)) == [] and "option.to" in part(client, widget)
+
+
+@pytest.mark.parametrize(
+    ("time", "says_so", "buttons"),
+    [
+        ({"counts": True, "reached": True}, "42 min left", ["+ 5 min"]),
+        ({"reached": True}, "42 min left, waits until it's back", ["+ 5 min"]),
+        ({}, "42 min from when it's there", ["+ 5 min"]),
+        ({"reached": True, "over": True}, "Its time is over", ["+ 5 min", "Start over"]),
+        ({"reached": True, "stands": True}, "42 min left, waits for you: Mycodo was off", ["Resume", "Start over"]),
+    ],
+)
+def test_a_control_says_whats_left_of_its_time(client, board, heat, daemon, time, says_so, buttons):  # noqa: F811
+    names = ("counts", "reached", "over", "stands")
+    daemon.states = says(heat, mode="auto", time_left=2510, **{f"time_{one}": bool(time.get(one)) for one in names})
+    client.devices.update(heat.id, options=heat.options | {"lasts": "for", "time_for": 60, "time_near": 1})
+    widget = client.boards.add_widget(board.id, "pid", "", {"device": {"device": heat.id}})
+    shown = part(client, widget)
+    line = shown[shown.index('class="p-left"') : shown.index('class="p-trend"')]
+    assert says_so in plain(line)
+    assert re.findall(r"<button[^>]*>([^<]*)<", line) == buttons
+    sent = {"shown.minutes": "1", "option.minutes": "5"}
+    assert press(client, widget, "command/more_time", **sent).status_code == 200
+    assert daemon.asked_for[-1][2:4] == ("more_time", {"minutes": 5})
+    assert press(client, widget, "command/start_time_over", sure="1").status_code == 200
+    assert daemon.asked_for[-1][2] == "start_time_over"
+    client.boards.update_widget(widget.id, options=widget.options | {"add_minutes": 0})
+    assert "+ 5 min" not in part(client, widget)
+    client.boards.update_widget(widget.id, options=widget.options | {"show_left": False})
+    assert "p-left" not in part(client, widget)
+
+
+def test_a_control_says_what_sets_its_setpoint(client, board, heat, tank, daemon, database):  # noqa: F811
+    widget = client.boards.add_widget(board.id, "pid", "Heat", {"device": {"device": heat.id}})
+    methods = MethodService(database, client.registry)
+    mash = methods.add("program", "Mash <day>", {"kind": "temperature", "unit": "celsius"})
+    methods.set_rows(mash.id, [{"name": "Rest", "length": 60, "value": 66}])
+    client.devices.update(
+        heat.id, options=heat.options | {"setpoint_source": "method", "setpoint_method": {"method": mash.id}}
+    )
+    daemon.states = says(heat, mode="auto", step="Rest")
+    shown = part(client, widget)
+    assert "Mash &lt;day&gt;: Rest" in shown and "option.to" not in shown
+    follows = {"setpoint_source": "measurement", "setpoint_measurement": {"measurement": tank.measurements[0].id}}
+    client.devices.update(heat.id, options=heat.options | follows)
+    daemon.states = says(heat, mode="auto")
+    assert "Tank &lt;1&gt;: Temperature" in part(client, widget)
+    client.boards.update_widget(widget.id, options=widget.options | {"show_source": False})
+    assert "p-source" not in part(client, widget)
+
+
+@pytest.mark.parametrize(
+    ("options", "unit", "step"),
+    [({}, None, "0.5"), ({}, "fahrenheit", "0.5"), ({"step": 2}, None, "2")],
+)
+def test_what_a_press_changes_the_setpoint_by(client, board, heat, daemon, options, unit, step):  # noqa: F811
+    widget = client.boards.add_widget(board.id, "pid", "", {"device": {"device": heat.id}, **options})
+    steps = re.findall(r'data-step="([^"]*)"', part(client, widget))
+    assert steps == [f"-{step}", step]
+
+
+def test_a_control_draws_the_last_while(client, board, heat, tank, daemon, store):  # noqa: F811
+    widget = client.boards.add_widget(board.id, "pid", "", {"device": {"device": heat.id}, "trend_minutes": 10})
+    client.devices.update(heat.id, options=heat.options | {"band": 0.5})
+    of, aim = tank.measurements[0].id, next(one.id for one in heat.measurements if one.channel == 0)
+    moment = datetime.now(UTC)
+    points = [Point(of, moment - timedelta(seconds=n), 20 + (600 - n) / 150) for n in range(20, 600, 20)]
+    points += [Point(aim, moment - timedelta(seconds=n), 24.0) for n in range(20, 600, 20)]
+    asyncio.run(store.write(points))
+    # A dashboard opens without it, and it's asked for then
+    page = client.get(f"/dashboards/{board.id}").text
+    assert "<svg viewBox" not in page[page.index("w-pid") :] and 'hx-trigger="load, refresh"' in page
+    shown = part(client, widget)
+    assert all(f'class="{one}"' in shown for one in ("t-near", "t-set", "t-now"))
+    assert "Last 10 min" in shown and "20.1 to 23.9" in plain(shown)
+    # An answer to a press has what was read last
+    daemon.states = says(heat, mode="hold")
+    assert 'class="t-now"' in press(client, widget, "command/hold").text
+    # Another Function with the same measurement has its own setpoint
+    other = client.devices.add("function", "pid", name="Other")
+    other = client.devices.update(
+        other.id, options=client.devices.get(heat.id).options | {"setpoint": 50}, enabled=True
+    )
+    client.boards.update_widget(widget.id, options=widget.options | {"device": {"device": other.id}})
+    shown = part(client, widget)
+    assert 'class="t-now"' in shown and 'class="t-set"' not in shown
+    client.boards.update_widget(widget.id, options=widget.options | {"show_trend": False})
+    assert "p-trend" not in part(client, widget)
+
+
+@pytest.mark.parametrize("error", [StoreError("gone"), ValueError("unexpected")])
+def test_a_control_is_there_without_its_drawing(client, board, heat, daemon, store, monkeypatch, error):  # noqa: F811
+    async def fails(*given):
+        raise error
+
+    monkeypatch.setattr("mycodo.web.trends.read", fails)
+    widget = client.boards.add_widget(board.id, "pid", "", {"device": {"device": heat.id}})
+    shown = part(client, widget)
+    assert "<svg viewBox" not in shown and "command/pause" in shown and "Deactivate" in shown
 
 
 def test_a_device_is_watched_and_activated(client, board, tank, daemon):  # noqa: F811

@@ -230,6 +230,37 @@
     if (document.activeElement === document.body) { slider.focus({ preventScroll: true }); }
   });
 
+  // The − and + beside a field: they change what's in it, which only counts once it's sent
+  var LEFT_ALONE = 60000;
+  function digitsOf(text) { return (String(text).split(".")[1] || "").length; }
+  document.addEventListener("click", function (event) {
+    var button = event.target.closest && event.target.closest("button[data-step]");
+    var field = button && button.form && button.form.querySelector("input:not([type=hidden])");
+    if (!field) { return; }
+    var now = parseFloat(field.value.replace(",", "."));
+    var step = button.getAttribute("data-step");
+    if (isNaN(now)) { return; }
+    var next = now + parseFloat(step);
+    var least = parseFloat(field.getAttribute("data-least"));
+    var most = parseFloat(field.getAttribute("data-most"));
+    if (next < least) { next = least; }
+    if (next > most) { next = most; }
+    field.value = String(Number(next.toFixed(Math.max(digitsOf(now), digitsOf(step)))));
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  // What was typed there and never sent is given up after a minute: while it stands the widget isn't brought up to date
+  document.addEventListener("input", function (event) {
+    var form = event.target.form;
+    if (!form || !form.matches(".p-type")) { return; }
+    window.clearTimeout(form.leftAlone);
+    form.leftAlone = window.setTimeout(function () {
+      if (!form.isConnected || !form.hasAttribute("data-typed")) { return; }
+      form.reset();
+      if (form.contains(document.activeElement)) { document.activeElement.blur(); }
+      form.querySelector("input:not([type=hidden])").dispatchEvent(new Event("input", { bubbles: true }));
+    }, LEFT_ALONE);
+  });
+
   // Full screen: without the menu and the bar, and where the browser can, without the browser's own. It's in the
   // address too, so a display on the wall can open it that way.
   var awake = null;

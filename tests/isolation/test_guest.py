@@ -341,13 +341,14 @@ def test_a_function_is_told_each_change_and_says_which_it_took(process):
                 raise ValueError(change.value)
         def run(self):
             self.run_state["step"] = 2
-            self.show("running")
+            self.show("running", step=2)
             self.run_again(5)
     """
     process.loaded(code)
     first, bad, last = (Change("channel", "c1", value, NOW) for value in ("on", "bad", "off"))
     process.call("run", changes=[first])
     assert [asked[0] for asked in process.asked] == ["run_state.save", "show", "run_again"]
+    assert process.asked[1][1:] == ("running", {"step": 2})
     process.told.clear()
     with pytest.raises(wire.ModuleFault, match="bad"):
         process.call("run", changes=[first, bad, last])

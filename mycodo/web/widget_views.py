@@ -7,20 +7,22 @@ import math
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from starlette.concurrency import run_in_threadpool
 
 from mycodo.measurements import MeasurementStore, Point
+from mycodo.methods import words
 from mycodo.registry import Registry
 from mycodo.registry.commands import offered
 from mycodo.services import DeviceInfo, MethodService, WidgetInfo
 from mycodo.services.devices import ChannelInfo, channel_label
 from mycodo.services.places import Places
+from mycodo.text import lasts
 from mycodo.units import UnitError, Units
 from mycodo.units.automatic import SECOND, STEPS, number, round_number, said, written, written_of
-from mycodo.web import forms, gauges, graphs, histories, programs
+from mycodo.web import forms, gauges, graphs, histories, programs, trends
 from mycodo.web.ages import age_of, is_old
 from mycodo.web.daemon import DaemonClient
 from mycodo.web.devices import KINDS, ChannelView, Row, Value, row_of, shown_values, unbroken
@@ -104,6 +106,28 @@ class ShownHistory:
     known_since: bool = False
 
 
+def _trend_span(options: Mapping[str, Any]) -> int:
+    """How many seconds the small drawing of a Control widget goes back."""
+    return max(60, round(float(options.get("trend_minutes") or 30) * 60))
+
+
+def _close_enough(options: Mapping[str, Any]) -> tuple[float, float]:
+    """How far below and above the setpoint is close enough for a Function that regulates, by its options."""
+    if options.get("setpoint_source", "number") == "number" and options.get("lasts") == "for":
+        distance = float(options.get("time_near") or 0.0)
+        return distance, distance
+    band = float(options.get("band") or 0.0)
+    return float(options.get("below") or band), float(options.get("above") or band)
+
+
+def _step_of(options: Mapping[str, Any], one: graphs.Measured | None) -> str:
+    """What − and + change a setpoint by."""
+    if options.get("step"):
+        return round_number(float(options["step"]))
+    kind = one.measurement.kind if one is not None else ""
+    return {"temperature": "0.5", "ion_concentration": "0.1"}.get(kind, "1")
+
+
 @dataclass
 class ShownPID:
     row: Row
@@ -114,8 +138,24 @@ class ShownPID:
     # How much it asks of its outputs, and what makes that up
     asks: list[Value] = field(default_factory=list)
     parts: list[Value] = field(default_factory=list)
-    # The field for another setpoint, where it goes by a number
+    # The field for another setpoint, where it goes by a number, and what − and + change it by
     to: forms.Field | None = None
+    step: str = ""
+    # What sets the setpoint where it isn't a number: the method with its step, or the measurement
+    source: str = ""
+    # auto, hold, by_hand or paused, and what it asks of its outputs in words. "" while the daemon doesn't say it
+    mode: str = ""
+    gives: str = ""
+    # By hand: how much it gives, whether it can only be on or off, and which sides it has: raise, lower, both or one
+    percent: str = ""
+    only_on_off: bool = False
+    direction: str = ""
+    # Its set time: what's left of it, and how it stands (counts, begins, away, over or stands). "" without one
+    left: str = ""
+    time: str = ""
+    # The small drawing, once it was read. None: it isn't yet, or nothing was measured
+    trend: trends.Trend | None = None
+    trend_of: str = ""
 
 
 @dataclass
@@ -276,6 +316,10 @@ class Views:
         self.programs: dict[str, programs.ShownProgram] = {}
         # By the widget's ID, for those that were asked for: by the item's place, what's known of it
         self.histories: dict[str, dict[int, histories.History]] = {}
+        # By the widget's ID, what was read for its small drawing
+        self.trends: dict[str, trends.Known] = {}
+        # By their IDs, for a Control widget whose setpoint is one's
+        self.method_names: dict[str, str] = {}
 
     async def ask(self, daemon: DaemonClient, widgets: Sequence[WidgetInfo]) -> None:
         """Ask the daemon for what these widgets show, and for nothing else."""
@@ -289,6 +333,9 @@ class Views:
             self.live = await daemon.channels()
         if not self.names:
             self.states, self.live = nameless(self.states), nameless(self.live)
+        controls = [self.devices.get(chosen(one.options, "device")) for one in widgets if one.kind == "pid"]
+        if any(one is not None and one.options.get("setpoint_source") == "method" for one in controls):
+            self.method_names = {one.id: one.name for one in await run_in_threadpool(self.methods.all)}
         runs = {chosen(one.options, "device") for one in widgets if one.kind in OF_A_RUN} & self.devices.keys()
         if runs:
             kept = await daemon.runs()
@@ -587,6 +634,83 @@ class Views:
             )
             unit = shown.to.in_unit
             shown.set_to = f"{shown.to.text} {unit.said}".strip() if unit is not None and shown.to.text else ""
+            shown.step = _step_of(options, one)
+        shown.source = self._sets_the_setpoint(device)
+        self._as_it_says(shown, device)
+        if one is not None and options.get("show_trend", True) and one.measurement.storage_unit != "bool":
+            span = _trend_span(options)
+            shown.trend_of = lasts(span)
+            if (known := self.trends.get(found.info.id)) is not None:
+                shown.trend = self._drawn(known, one, span)
+
+    def _sets_the_setpoint(self, device: DeviceInfo) -> str:
+        options, found = device.options, ""
+        if options.get("setpoint_source") == "method":
+            picked = options.get("setpoint_method")
+            wanted = str(picked.get("method") or "") if isinstance(picked, Mapping) else ""
+            found = self.method_names.get(wanted, "")
+        elif options.get("setpoint_source") == "measurement":
+            follows = self.measured.get(chosen(options, "setpoint_measurement"))
+            found = graphs.named(self.units, follows) if follows is not None else ""
+        return found
+
+    def _as_it_says(self, shown: ShownPID, device: DeviceInfo) -> None:
+        """What the Function says of itself, in parts."""
+        said = (self.states.get(device.id) or {}).get("details") or {}
+        if self._state(device.id) != "running" or not isinstance(said, Mapping):
+            return
+        shown.mode, shown.direction = str(said.get("mode") or ""), str(device.options.get("direction") or "")
+        gives = str(said.get("gives") or "")
+        shown.gives = gives[:1].upper() + gives[1:]
+        if shown.source and said.get("step"):
+            shown.source = f"{shown.source}: {said['step']}"
+        if shown.mode == "by_hand":
+            shown.percent = round_number(round(float(said.get("percent") or 0.0), 1))
+            shown.only_on_off = bool(said.get("only_on_off"))
+        if "time_left" in said:
+            shown.left = words.time_left(float(said["time_left"]))
+            shown.time = next(
+                (
+                    how
+                    for how, is_so in (
+                        ("over", said.get("time_over")),
+                        ("stands", said.get("time_stands")),
+                        ("begins", not said.get("time_reached")),
+                        ("counts", said.get("time_counts")),
+                    )
+                    if is_so
+                ),
+                "away",
+            )
+
+    def _drawn(self, known: trends.Known, one: graphs.Measured, span: int) -> trends.Trend:
+        _, _, convert = graphs.shown_in(self.units, one.measurement)
+        point = self._newest(one)
+        value = convert(point.value) if point is not None else None
+        newest = (point.time, value) if point is not None and value is not None else None
+        return trends.draw(known, span, datetime.now(UTC), newest)
+
+    async def look_at_trend(self, info: WidgetInfo, store: MeasurementStore | None, kept: trends.Trends) -> None:
+        """Read what the small drawing of a Control widget shows. Raises StoreError.
+
+        :param store: None: what was read last will do
+        """
+        device = self.devices.get(chosen(info.options, "device"))
+        one = self.measured.get(chosen(device.options)) if device is not None else None
+        if device is None or one is None or not info.options.get("show_trend", True):
+            return
+        span, distance = _trend_span(info.options), _close_enough(device.options)
+        setpoint = next((each for each in device.measurements if each.channel == 0), None)
+        shows = one.measurement.display_unit, one.device.period, device.period
+        key = (info.id, device.id, one.measurement.id, *shows, span, *distance)
+        found = kept.last(key)
+        if store is not None:
+            of = graphs.Measured(device, setpoint) if setpoint is not None else None
+            found = await kept.of(
+                key, span, lambda: trends.read(store, self.units, one, of, distance, span, datetime.now(UTC))
+            )
+        if found is not None:
+            self.trends[info.id] = found
 
     def _picks(self) -> forms.Picks:
         units = {

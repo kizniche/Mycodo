@@ -241,7 +241,7 @@ class Context(Protocol):
 
     def run_again(self, when: float | datetime) -> None: ...
 
-    def show(self, text: str) -> None: ...
+    def show(self, text: str, details: Mapping[str, Any] | None = None) -> None: ...
 
     def waiting(self, why: str) -> None: ...
 
@@ -555,10 +555,14 @@ class Function(Module):
         for the next run only: each says again when it wants the one after it."""
         self._context.run_again(when)
 
-    def show(self, text: str) -> None:
+    def show(self, text: str, **details: Any) -> None:
         """Say what it's doing, in one line for its page and the list: "22.3 °C, setpoint 24, heating
-        at 37 %". Shown until it says something else."""
-        self._context.show(text)
+        at 37 %". Shown until it says something else.
+
+        :param details: the same for a program that asks Mycodo's API, by names of your own: numbers, texts, yes or no
+            (``mode="hold"``). They're in the device's status under ``details``, 20 at most.
+        """
+        self._context.show(text, details)
 
     def waiting(self, why: str) -> None:
         """Say, in a run, that it can't know yet what it wants of the channels it controls: "No

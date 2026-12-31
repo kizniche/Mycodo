@@ -5,9 +5,25 @@ import time
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from mycodo.control.driving import DEFAULT, HOLD, LOOKS_EVERY, PAUSE, PERCENT, PWM, RESUME, Driven, Driving, limits
-from mycodo.methods.words import says
-from mycodo.module import Is, MethodAnswer, ModuleError, Reading, tracking
+from mycodo.control import pid, timed
+from mycodo.control.driving import (
+    DEFAULT,
+    HOLD,
+    LOOKS_EVERY,
+    ON_OFF,
+    PAUSE,
+    PAUSED,
+    PERCENT,
+    PWM,
+    RESUME,
+    Driven,
+    Driving,
+    limits,
+)
+from mycodo.methods import Away
+from mycodo.methods.words import says, time_left
+from mycodo.module import Is, MethodAnswer, ModuleError, Reading, tracking, uptime
+from mycodo.module.program import GOES_ON_WITHIN
 from mycodo.module.tracking import MEASUREMENT, METHOD, NUMBER
 
 # What it can: with one output, with one for each, or with one that does both
@@ -15,7 +31,12 @@ RAISE, LOWER, BOTH, ONE = "raise", "lower", "both", "one"
 # The channels of what's recorded. The last is of the one that does both: only the bang-bang control has it
 SETPOINT, RAISING, LOWERING, TOGETHER = 0, 1, 2, 3
 RECORDED = {RAISE: RAISING, LOWER: LOWERING, ONE: TOGETHER}
-OUTPUTS, WITHOUT = "Outputs", "Without a measurement"
+OUTPUTS, HOW_LONG, WITHOUT = "Outputs", "How long", "Without a measurement"
+# How long it holds the setpoint: always, or for a time from when it's there. And what's then.
+ALWAYS, FOR = "always", "for"
+OFF, GO_ON = "off", "go_on"
+# What it's set to by hand, kept in run_state for a short stop of Mycodo
+BY_HAND = "by_hand"
 
 MEASUREMENTS: list[Any] = [
     {
@@ -44,6 +65,25 @@ MEASUREMENTS: list[Any] = [
 
 # Its setpoint is a number that's typed
 BY_NUMBER: Any = {"option": "setpoint_source", "equals": NUMBER}
+# It holds it for a set time
+FOR_A_TIME: Any = {"option": "lasts", "equals": FOR}
+ACTIONS: list[Any] = [
+    {
+        "id": "reached",
+        "label": "When the setpoint is reached",
+        "help": 'Only with "For a set time": when that begins to count. Once each time it begins.',
+    },
+    {
+        "id": "over",
+        "label": "When its time is over",
+        "help": 'Only with "For a set time".',
+    },
+    {
+        "id": "stands",
+        "label": "When it waits after Mycodo was off",
+        "help": 'Only with "For a set time". Its outputs are off then, until you press "Resume".',
+    },
+]
 COMMANDS: list[Any] = [
     {
         "id": "set_setpoint",
@@ -77,9 +117,51 @@ COMMANDS: list[Any] = [
         "advanced": True,
         "fields": [{"id": "method", "type": "method", "label": "Method", "required": True}],
     },
+    {
+        "id": "more_time",
+        "label": "More time",
+        "help": "Holds the setpoint for longer, this time only. When its time was over, it goes on.",
+        "show_if": FOR_A_TIME,
+        "fields": [
+            {
+                "id": "minutes",
+                "type": "number",
+                "label": "Minutes",
+                "default": 5,
+                "required": True,
+                "help": "Less time with a minus: -5.",
+            }
+        ],
+    },
+    {
+        "id": "start_time_over",
+        "label": "Start its time over",
+        "help": "Begins its time again: it counts from when the setpoint is reached.",
+        "show_if": FOR_A_TIME,
+        "confirm": "Begin its time again?",
+    },
     HOLD,
+    {
+        "id": "by_hand",
+        "label": "Set by hand",
+        "help": "You say how much it gives, whatever is measured, until you press Resume: 80 % to keep a kettle "
+        "boiling. Without a measurement that's new enough it stops all the same. It's automatic again if Mycodo was "
+        "off for more than 10 minutes.",
+        "fields": [
+            {
+                "id": "percent",
+                "type": "number",
+                "label": "How much",
+                "unit": "%",
+                "min": -100,
+                "max": 100,
+                "help": "Below 0 for the output that lowers it, where there's one for each. Bang-Bang Control only "
+                "takes 100 and 0 for an output that's on or off. Without a number, it goes on with what it gives now.",
+            }
+        ],
+    },
     PAUSE,
-    RESUME,
+    RESUME | {"help": "Goes on after Hold, Set by hand and Pause, and when it waits since Mycodo was off."},
 ]
 
 
@@ -153,7 +235,83 @@ def options(
         *outputs,
     ]
     percent = {"type": "number", "unit": "%", "min": 0, "max": 100, "default": 0, "live": True, "section": WITHOUT}
+    how_long: dict[str, Any] = {"live": True, "section": HOW_LONG}
     after = [
+        how_long
+        | {
+            "id": "lasts",
+            "type": "select",
+            "label": "Holds it",
+            "choices": [
+                {"value": ALWAYS, "label": "All the time"},
+                {"value": FOR, "label": "For a set time, from when it's there"},
+            ],
+            "default": ALWAYS,
+            "show_if": BY_NUMBER,
+            "help": "For a set time: 66 °C for 60 minutes, counted from when it's 66 °C. For more than one step, such "
+            "as a mash with several temperatures, make a program under Methods.",
+        },
+        how_long
+        | {
+            "id": "time_for",
+            "type": "number",
+            "label": "For",
+            "unit": "minutes",
+            "min": 0.1,
+            "required": True,
+            "show_if": FOR_A_TIME,
+        },
+        how_long
+        | {
+            "id": "time_near",
+            "type": "measurement_value",
+            "of": "measurement",
+            "difference": True,
+            "min": 0,
+            "required": True,
+            "label": "Close enough",
+            "show_if": FOR_A_TIME,
+            "help": "How far from the setpoint the time still counts, such as 1 °C. It has to be more than the "
+            "distance at which this does nothing.",
+        },
+        how_long
+        | {
+            "id": "time_away",
+            "type": "select",
+            "label": "If it leaves that again, the time",
+            "choices": [
+                {"value": Away.WAIT.value, "label": "Waits until it's back"},
+                {"value": Away.GO_ON.value, "label": "Goes on"},
+                {"value": Away.OVER.value, "label": "Starts over, after a minute"},
+            ],
+            "default": Away.WAIT.value,
+            "show_if": FOR_A_TIME,
+            "help": "Without a measurement that's new enough it always waits.",
+        },
+        how_long
+        | {
+            "id": "time_then",
+            "type": "select",
+            "label": "After that",
+            "choices": [
+                {"value": OFF, "label": "Its outputs go off"},
+                {"value": GO_ON, "label": "It goes on holding the setpoint"},
+            ],
+            "default": OFF,
+            "show_if": FOR_A_TIME,
+            "help": 'Another setpoint, "More time" or "Start its time over" begins again.',
+        },
+        how_long
+        | {
+            "id": "time_goes_on_within",
+            "type": "duration",
+            "label": "Goes on by itself if Mycodo was off for less than",
+            "min": 0,
+            "default": GOES_ON_WITHIN,
+            "show_if": FOR_A_TIME,
+            "help": 'After a longer time its outputs stay off until you press "Resume". 0 to always wait. Once its '
+            "time is over and it goes on holding the setpoint, it always goes on by itself.",
+        },
         {
             "id": "max_age",
             "type": "duration",
@@ -211,6 +369,8 @@ def options(
 class Regulating(Driving):
     # Whether an output that's on or off is on for all of the period
     steady = False
+    # The options with a distance from the setpoint at which it does nothing, with what each is called
+    idle_within: Mapping[str, str] = {}
 
     def setup(self) -> None:
         self._began = time.monotonic()
@@ -218,7 +378,21 @@ class Regulating(Driving):
         self._had = False
         sides = (RAISE, LOWER) if self.options.direction == BOTH else (self.options.direction,)
         self._driven = {side: Driven(self, f"{side}_", f"{side}_output", self.steady) for side in sides}
+        self._timed = timed.Timed(self.run_state)
+        # How its time stands, where it has one
+        self._time: timed.Now | None = None
+        self._hand_saved_at = float("-inf")
         super().setup()
+        # Whether what it's held at was set by hand
+        self._step = ""
+        self.hand = False
+        if (before := self._as_it_was_by_hand()) is not None:
+            self.held, self.hand = before, True
+
+    def teardown(self) -> None:
+        if hasattr(self, "hand"):
+            self._timed.save(self.clock_right)
+            self._save_by_hand()
 
     @classmethod
     def validate(cls, options: Any) -> None:
@@ -229,6 +403,16 @@ class Regulating(Driving):
             and options.raise_output.channel == options.lower_output.channel
         ):
             raise ModuleError("The same output can't both raise and lower it: choose another one for one of them")
+        if options.setpoint_source != NUMBER or options.lasts != FOR or options.time_near is None:
+            return
+        if options.time_near <= 0:
+            raise ModuleError('"Close enough" has to be more than 0')
+        for option, label in cls.idle_within.items():
+            if (getattr(options, option) or 0.0) >= options.time_near:
+                raise ModuleError(
+                    f'"Close enough" has to be more than "{label}": it does nothing within that distance, so its time '
+                    "might never count"
+                )
 
     def driven(self) -> Mapping[str, Driven]:
         return self._driven
@@ -237,20 +421,31 @@ class Regulating(Driving):
         """How much is wanted of each output, in percent."""
         raise NotImplementedError
 
-    def hold_on(self, now: float, reading: Reading) -> None:
-        """A run while it's held."""
+    def hold_on(self, now: float, setpoint: float, reading: Reading) -> None:
+        """A run while it's held, or set by hand (``self.hand``)."""
+
+    def _is_of(self) -> list[Any]:
+        """What's kept over a stop belongs to: with another measurement or output it's another one."""
+        raise NotImplementedError
 
     def more_to_record(self) -> dict[int, float]:
         return {}
 
     def run(self) -> None:
         now = time.monotonic()
+        self._time = self._look_at_its_time()
         if self.paused:
             self.problem("")
-            self.show("Paused")
+            self._say("Paused")
             self.stand_aside("Paused")
             return
+        if why := self._why_its_off():
+            self.problem("")
+            self._switched_off(why, now)
+            return
         setpoint = self.tracked("setpoint")
+        stands = setpoint.stands
+        self._step = (stands.name or f"Step {stands.number}") if stands is not None and stands.number else ""
         if setpoint.what in (Is.NOTHING, Is.NOT_STARTED, Is.FINISHED):
             self.problem("")
             self._off(setpoint, now)
@@ -263,8 +458,10 @@ class Regulating(Driving):
         self.problem("")
         value = float(setpoint.value)
         if self.held is not None:
-            self.hold_on(now, reading)
+            self.hold_on(now, value, reading)
             wanted = dict(self.held)
+            if self.hand and now - self._hand_saved_at >= timed.SAVED_EVERY:
+                self._save_by_hand()
         else:
             wanted = self.work_out(now, value, reading)
         said = self._give(wanted, now)
@@ -274,7 +471,92 @@ class Regulating(Driving):
             f"setpoint {self.with_unit(self.options.measurement, value)}",
             self._in_words(wanted),
         ]
-        self.show(", ".join([*parts, *(["held"] if self.held is not None else [])]) + (f". {said}" if said else ""))
+        how = "by hand" if self.hand else "held" if self.held is not None else ""
+        line = ", ".join(one for one in (*parts, how, self._time_in_words()) if one)
+        more = f". {said}" if said else ""
+        self._say(line + more, self._in_words(wanted) + more)
+        if self._time is not None and self._time.counts and self._time.left > 0:
+            # Its time is over when it is, not at the next run
+            self.run_again(self._time.left)
+
+    def _say(self, text: str, gives: str = "") -> None:
+        """What it's doing: in a line, and for a page that shows it in parts.
+
+        :param gives: only what it asks of its outputs, for a page that shows the rest beside it
+        """
+        mode = "paused" if self.paused else "by_hand" if self.hand else "hold" if self.held is not None else "auto"
+        details: dict[str, Any] = {"mode": mode} | ({"gives": gives} if gives else {})
+        if mode == "by_hand":
+            details |= {"percent": self._percent_by_hand(self.held or {}), "only_on_off": self._only_on_off()}
+        if self._step and not self.paused:
+            details["step"] = self._step
+        if self._time is not None:
+            its = self._time
+            details |= {
+                "time_left": round(its.left),
+                "time_counts": its.counts,
+                "time_reached": its.reached,
+                "time_over": its.over,
+                "time_stands": its.stands,
+            }
+        self.show(text, **details)
+
+    # A set time
+
+    def _set_time(self) -> timed.Settings | None:
+        o = self.options
+        if o.setpoint_source != NUMBER or o.lasts != FOR or o.setpoint is None or not o.time_for or not o.time_near:
+            return None
+        within = GOES_ON_WITHIN if o.time_goes_on_within is None else o.time_goes_on_within
+        return timed.Settings(float(o.time_for) * 60, float(o.time_near), Away(o.time_away or Away.WAIT), float(within))
+
+    def _look_at_its_time(self) -> timed.Now | None:
+        """How its time stands with what's measured now. It runs the Actions for what came of that."""
+        settings = self._set_time()
+        if settings is None:
+            self._timed.forget()
+            return None
+        o = self.options
+        found = self._timed.look(settings, float(o.setpoint), self.reading(o.measurement, o.max_age), self.clock_right)
+        if found.news:
+            goal = self.with_unit(o.measurement, o.setpoint)
+            messages = {
+                timed.REACHED: f"It's at {goal}",
+                timed.OVER: f"Its time at {goal} is over",
+                timed.STANDS: self._stands_in_words(found),
+            }
+            self.run_actions_in_order(
+                *((one, {"message": messages[one], "setpoint": o.setpoint}) for one in found.news)
+            )
+        return found
+
+    def _why_its_off(self) -> str:
+        """Why its outputs are off by its set time, or nothing."""
+        if self._time is None:
+            return ""
+        if self._time.stands:
+            return self._stands_in_words(self._time)
+        if self._time.over and self.options.time_then != GO_ON:
+            return f"its time at {self.with_unit(self.options.measurement, self.options.setpoint)} is over"
+        return ""
+
+    @staticmethod
+    def _stands_in_words(its: timed.Now) -> str:
+        off = f" for {time_left(its.off)}" if its.off else ""
+        return f'Mycodo was off{off}. "Resume" goes on, with {time_left(its.left)} left'
+
+    def _time_in_words(self) -> str:
+        its = self._time
+        if its is None:
+            return ""
+        if its.over:
+            return "its time is over"
+        left = f"{time_left(its.left)} left"
+        if not its.reached:
+            return f"{time_left(its.left)} from when it's there"
+        if its.counts:
+            return left
+        return f"{left}, waits until it's back" if its.away else f"{left}, waits for the measurement"
 
     def _now(self, reading: Reading) -> str:
         return self.with_unit(self.options.measurement, reading.value)
@@ -302,8 +584,17 @@ class Regulating(Driving):
         self._record(None, {}, {})
         stands = setpoint.stands
         nothing = setpoint.what is Is.NOTHING and not (stands is not None and stands.cut)
-        why = "the schedule has no setpoint for now" if nothing else says(setpoint).lower()
-        self.show(f"Off: {why}")
+        self._not_by_hand()
+        self._say(f"Off: {'the schedule has no setpoint for now' if nothing else says(setpoint).lower()}")
+
+    def _switched_off(self, why: str, now: float) -> None:
+        """Its set time is over, or it waits since Mycodo was off."""
+        self._give({}, now)
+        self._record(None, {}, {})
+        self._not_by_hand()
+        # And not held any more: what it gave then isn't for another setpoint, or for more time
+        self.held = None
+        self._say(f"Off: {why}")
 
     def _go_without(self, setpoint: MethodAnswer, reading: Reading | None, now: float) -> None:
         o = self.options
@@ -314,20 +605,20 @@ class Regulating(Driving):
             longest = max(longest, o.setpoint_max_age)
         if not self._had and now - self._began < longest:
             # It has just begun: what it needs may come yet, and until then its outputs stay as they are
-            self.show("Waiting for its first measurement" if not no_setpoint else "Waiting for its setpoint")
+            self._say("Waiting for its first measurement" if not no_setpoint else "Waiting for its setpoint")
             self.waiting(why)
             self.run_again(min(max(longest - (now - self._began), 0.1), LOOKS_EVERY))
             return
         self.problem(why)
         if o.without == DEFAULT:
             self.gave = dict.fromkeys(self._driven, 0.0)
-            self.show("The outputs are at their default state")
+            self._say("The outputs are at their default state")
             self.stand_aside(why)
             return
         wanted = {side: float(getattr(o, f"{side}_without") or 0) for side in self._driven}
         self._give(wanted, now)
         self._record(None if no_setpoint else float(setpoint.value or 0), wanted, {})
-        self.show(f"Without a measurement: {self._in_words(wanted)}")
+        self._say(f"Without a measurement: {self._in_words(wanted)}")
 
     def _record(self, setpoint: float | None, wanted: Mapping[str, float], more: Mapping[int, float]) -> None:
         found = {RECORDED[side]: wanted.get(side, 0.0) for side in self._driven}
@@ -339,9 +630,15 @@ class Regulating(Driving):
 
     def set_setpoint(self, to: float) -> str:
         self._own_number()
+        before = self.options.setpoint
         self.save_options(setpoint=to)
         self.run_again(0)
-        return f"The setpoint is {self.with_unit(self.options.measurement, to)}"
+        said = f"The setpoint is {self.with_unit(self.options.measurement, to)}"
+        if self.hand:
+            return f"{said}. Its output is set by hand: it goes by that once you press Resume"
+        if self._time is not None and self._time.over and self.options.setpoint == before:
+            return f'{said}, as before, and its time is over. "Start its time over" begins it again'
+        return said
 
     def change_setpoint(self, by: float) -> str:
         self._own_number()
@@ -359,6 +656,124 @@ class Regulating(Driving):
                 else "another measurement: change the offset on this Function's page"
             )
             raise ModuleError(f"The setpoint comes from {where}. To type it, set Setpoint from to A number")
+
+    def more_time(self, minutes: float) -> str:
+        settings = self._has_a_time()
+        # What it has had until now
+        self._look_at_its_time()
+        self._timed.more_time(settings, float(self.options.setpoint), minutes * 60)
+        return self._now_it_is()
+
+    def start_time_over(self) -> str:
+        self._has_a_time()
+        self._timed.start_over()
+        return self._now_it_is()
+
+    def _has_a_time(self) -> timed.Settings:
+        settings = self._set_time()
+        if settings is None:
+            raise ModuleError(
+                'It holds the setpoint all the time. Set "Holds it" to "For a set time" on this Function\'s page first'
+            )
+        return settings
+
+    def _now_it_is(self) -> str:
+        self.run_again(0)
+        self._time = self._look_at_its_time()
+        said = self._why_its_off() or self._time_in_words()
+        return said[:1].upper() + said[1:]
+
+    def resume(self) -> str:
+        settings = self._set_time()
+        stood = settings is not None and self._timed.resume(settings, float(self.options.setpoint))
+        if stood and not self.paused and self.held is None:
+            return self._now_it_is()
+        self.hand = False
+        self.run_state.pop(BY_HAND, None)
+        return super().resume()
+
+    def hold(self) -> str:
+        self._isnt_off_by_its_time()
+        if self.hand:
+            # It goes on giving that
+            self.hand = False
+            self.run_state.pop(BY_HAND, None)
+        return super().hold()
+
+    def pause(self) -> str:
+        self._not_by_hand()
+        return super().pause()
+
+    # By hand
+
+    def by_hand(self, percent: float | None = None) -> str:
+        self._isnt_off_by_its_time()
+        setpoint = self.tracked("setpoint")
+        if setpoint.what in (Is.NOTHING, Is.NOT_STARTED, Is.FINISHED):
+            raise ModuleError("Its outputs are off, since there's no setpoint now")
+        if percent is not None:
+            wanted = self._from_percent(percent)
+        else:
+            wanted = {} if self.paused else dict(self.held or self.gave)
+        wanted = {side: wanted.get(side, 0.0) for side in self._driven}
+        self.held, self.hand = wanted, True
+        self.run_state.pop(PAUSED, None)
+        self._save_by_hand()
+        self.run_again(0)
+        return f"By hand: {self._in_words(wanted)}"
+
+    def _isnt_off_by_its_time(self) -> None:
+        self._time = self._look_at_its_time()
+        if why := self._why_its_off():
+            raise ModuleError(f"Its outputs are off: {why}")
+
+    def _from_percent(self, percent: float) -> dict[str, float]:
+        """What's asked of each output for what a user typed."""
+        if len(self._driven) == 1:
+            ((side, one),) = self._driven.items()
+            if percent < 0 and side == ONE:
+                raise ModuleError("One output that does both takes 0 to 100 %")
+            if percent < 0 and side == RAISE:
+                raise ModuleError("Below 0 is for an output that lowers, and there's none here: it takes 0 to 100 %")
+            found = {side: abs(percent)}
+        else:
+            found = {RAISE: max(percent, 0.0), LOWER: max(-percent, 0.0)}
+        for side, wanted in found.items():
+            one = self._driven[side]
+            if self.steady and one.about().type == ON_OFF and wanted not in (0, 100):
+                raise ModuleError("This output is only on or off here: 100 % is on, and 0 % is off")
+            found[side] = one.reach().give(wanted)
+        return found
+
+    def _percent_by_hand(self, wanted: Mapping[str, float]) -> float:
+        """The same as one number, as it's typed."""
+        if len(self._driven) == 1:
+            return next(iter(wanted.values()), 0.0)
+        return wanted.get(RAISE, 0.0) or -wanted.get(LOWER, 0.0)
+
+    def _only_on_off(self) -> bool:
+        """Whether it only takes 100 and 0 by hand."""
+        return self.steady and all(one.about().type == ON_OFF for one in self._driven.values())
+
+    def _not_by_hand(self) -> None:
+        if self.hand:
+            self.held, self.hand = None, False
+            self.run_state.pop(BY_HAND, None)
+
+    def _save_by_hand(self) -> None:
+        if self.hand:
+            self.run_state[BY_HAND] = {"gives": self.held, "ran": uptime.now().plain(), "of": self._is_of()}
+            self._hand_saved_at = time.monotonic()
+
+    def _as_it_was_by_hand(self) -> dict[str, float] | None:
+        saved = self.run_state.get(BY_HAND)
+        if not isinstance(saved, Mapping) or saved.get("of") != self._is_of():
+            return None
+        ago = uptime.since(saved.get("ran"))
+        if ago is None or ago > pid.KEPT_FOR:
+            self.run_state.pop(BY_HAND, None)
+            return None
+        return {side: float(saved["gives"].get(side) or 0.0) for side in self._driven}
 
     def choose_method(self, method: Any) -> str:
         if self.options.setpoint_run is not None:

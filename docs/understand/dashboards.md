@@ -1,6 +1,6 @@
 # Dashboards
 
-A device's page tells you everything about one device. A dashboard shows you what you want to see at a glance, from as many devices as you like: the temperature of the tent over the last day, whether the lights came on, and the humidity in large digits you can read from across the room. It can also have the buttons to switch your outputs and to change the setpoint of a PID.
+A device's page tells you everything about one device. A dashboard shows you what you want to see at a glance, from as many devices as you like: the temperature of the tent over the last day, whether the lights came on, and the humidity in large digits you can read from across the room. It can also have the buttons to switch your outputs, and to change what a PID holds.
 
 You can create as many as you need, such as one for each tent and another one for the computer itself. All users share the same dashboards, but each user decides which one opens after logging in.
 
@@ -129,11 +129,24 @@ If a Function controls the Output, the buttons are a manual override, just like 
 
 To only see the state, turn off **Enable Output Controls**. If you make the widget very small, only what fits stays: the slider and the fields are the first to go.
 
-## PID
+## Control
 
-The setpoint and the current value of a PID, side by side, with what it's doing at the moment. **Show PID Info** adds how much it asks of its outputs. If you've turned on the recording of its P, I, and D values, these are shown as well.
+This widget is for operating a PID or a Bang-Bang Control. It shows the current value and the setpoint, and below them a small drawing of the last half hour: what was measured, the setpoint as a dashed line, and shaded around it the range that's close enough. A glance at it tells you what two numbers can't, which is whether it's still heating up, holding steady, or drifting away.
 
-You can change the setpoint right there, as long as it's a number and not a method. The buttons activate and deactivate the PID, or let you hold, pause, and resume it. A Bang-Bang Control Function can be shown the same way.
+If the setpoint is a number, you can change it right there. Type a new one, or use the − and + beside it, and then press **Set Setpoint**. Nothing changes until you do, so pressing + five times doesn't send the PID to five different setpoints. If you change your mind, leave it, and after a minute the field shows the present setpoint again. If the setpoint comes from a method, its name and the step it's in are shown in place of the field.
+
+There are four ways it can go, and the button of the present one is marked:
+
+| Button | What it does |
+| --- | --- |
+| **Auto** | It regulates, as it does when you activate it. |
+| **Hold** | The output stays as it is, whatever is measured. |
+| **By hand** | You [set the output yourself](holding.md#setting-the-output-by-hand), in percent, or on and off for a relay of a Bang-Bang Control. |
+| **Pause** | It lets go of the output, which then goes to its default state. |
+
+If it [holds the setpoint for a set time](holding.md#holding-it-for-a-set-time), the widget shows what's left, and has a button for 5 minutes more.
+
+Every part can be turned off, and there's more to choose: how much − and + change the setpoint by, how far back the drawing goes, and how many minutes the button adds. **Show PID Info** shows how much is asked of each output, along with the P, I, and D values if you've turned on their recording. A widget that's too small for everything keeps the values and the buttons the longest.
 
 ## A program and its steps
 

@@ -5,7 +5,17 @@ from typing import Any
 
 from mycodo.control import pid, regulating
 from mycodo.control.driving import ON_OFF, PWM
-from mycodo.control.regulating import BOTH, COMMANDS, LOWER, MEASUREMENTS, ONE, RAISE, TOGETHER, Regulating
+from mycodo.control.regulating import (
+    ACTIONS,
+    BOTH,
+    COMMANDS,
+    LOWER,
+    MEASUREMENTS,
+    ONE,
+    RAISE,
+    TOGETHER,
+    Regulating,
+)
 from mycodo.module import FunctionModule, ModuleError, Reading, uptime
 
 DISTANCES = "When it switches"
@@ -103,6 +113,7 @@ MODULE: FunctionModule = {
     "period_help": "It looks at every new measurement at once, whatever this is. This is how often it looks besides, "
     "for a sensor that has stopped.",
     "clock": "setpoint_wait_for_clock",
+    "actions": ACTIONS,
     "measurements": [
         *MEASUREMENTS,
         {
@@ -141,6 +152,7 @@ WAS_ON = "on"
 
 class BangBang(Regulating):
     steady = True
+    idle_within = {"below": "Hysteresis below", "above": "Hysteresis above"}
 
     def setup(self) -> None:
         super().setup()
@@ -148,6 +160,7 @@ class BangBang(Regulating):
         self._on = self._as_it_was()
 
     def teardown(self) -> None:
+        super().teardown()
         if hasattr(self, "_on"):
             self._save()
 
@@ -187,6 +200,12 @@ class BangBang(Regulating):
         if self._on != was:
             self._save()
         return {side: self._percent(side) for side in self.driven()}
+
+    def hold_on(self, now: float, setpoint: float, reading: Reading) -> None:
+        if self.hand and self._on:
+            # When it's automatic again, it begins with what's measured then
+            self._on = ""
+            self._save()
 
     def _percent(self, side: str) -> float:
         """100 for one that's on or off."""
