@@ -10,6 +10,7 @@
 <section class="card">
   <p>{{ _("There's no dashboard yet.") }}</p>
   <p>{{ _("A dashboard shows what you want to have in sight on one page: graphs of any measurements, the newest values in large, and text between them. There can be as many dashboards as you like, one for each room for example, and each user chooses which one opens after a login.") }}</p>
+  {% if may_blueprints %}<p>{{ _("A Blueprint makes one for you, with what it shows. System Measurements needs no sensors.") }} <a href="/blueprints">{{ _("See the Blueprints") }}</a></p>{% endif %}
 </section>
 {% else %}
 <p class="muted">{{ _("The list under Dashboards in the menu has this order. Drag by the handle, or use the arrows.") }}</p>

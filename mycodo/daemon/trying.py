@@ -107,5 +107,3 @@ def found_of(said: Any) -> list[dict[str, str]]:
         value, shown = one
         found.append({"value": str(value)[:1000], "label": str(shown)[:200]})
     return found
-
-

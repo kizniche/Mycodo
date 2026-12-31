@@ -7,7 +7,9 @@ with the same checks. What's added are ordinary devices and dashboards, all of t
 """
 
 import copy
+import hashlib
 import json
+import re
 from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -21,7 +23,8 @@ from mycodo.db.base import utcnow
 from mycodo.registry import InvalidOptions, LoadedModule, Registry
 from mycodo.registry import options as option_tools
 from mycodo.registry.blueprints import EQUIPMENT, Blueprint, Blueprints, BlueprintWidget, Item, Row, referred
-from mycodo.services.dashboards import DashboardService
+from mycodo.registry.options import REFERENCES
+from mycodo.services.dashboards import DashboardInfo, DashboardService
 from mycodo.services.devices import NAME_MAX, DeviceInfo, DeviceService, NotFound, ServiceError, Use
 from mycodo.widgets import COLUMNS
 
@@ -102,6 +105,11 @@ class Planned:
     # What its options are set to, with what stands for other devices (Stands). And whether the user changed them
     options: dict[str, Any] = field(default_factory=dict)
     changed: bool = False
+    # The same with everything that wasn't set at its default, as a form has it: what isn't there yet is chosen
+    # there as "@heat.0". And as it was before the user changed anything. Then what's wrong with an option.
+    values: dict[str, Any] = field(default_factory=dict)
+    begins: dict[str, Any] = field(default_factory=dict)
+    errors: dict[str, str] = field(default_factory=dict)
     period: float | None = None
     parent: str = ""
     action_list: str = ""
@@ -183,6 +191,9 @@ class Stands:
     channel: int = 0
     # The kinds of measurement that are meant, where the channel has several
     kinds: tuple[str, ...] = ()
+
+
+_POINTS = re.compile(r"@(\w+)\.(\d+)(?::([\w,]+))?")
 
 
 class _LeftOut(Exception):
@@ -303,6 +314,19 @@ class SetupService:
             session.flush()
             return _info(row)
 
+    def set_device(self, setup_id: str, name: str, options: Mapping[str, Any], title: str | None = None) -> None:
+        """Change the options one of its devices is added with. What's as the Blueprint has it isn't kept: it
+        follows when an answer is changed later.
+
+        :param options: all of them, as ``Planned.values`` has them
+        :param title: what it's called. None: as it is
+        """
+        planned = self._plan(self.get(setup_id)).device(name)
+        if planned is None or planned.module is None:
+            raise NotFound("This isn't added with these answers")
+        changed = {key: value for key, value in options.items() if value != planned.begins.get(key)}
+        self.answer(setup_id, devices={name: {"options": changed} | ({"name": _name(title)} if title else {})})
+
     def forget(self, setup_id: str) -> None:
         """End a draft. What's there already stays."""
         with self._database.write() as session:
@@ -404,10 +428,8 @@ class SetupService:
                     device = self._devices.update(device.id, period=one.period)
                 made[one.name] = device
             except InvalidOptions as error:
-                one.problem = _in_words(error, one.module)
-            except _LeftOut as error:
-                one.problem = str(error)
-            except ServiceError as error:
+                one.problem, one.errors = _in_words(error, one.module), dict(error.errors)
+            except (ServiceError, _LeftOut) as error:
                 one.problem = str(error)
         boards = []
         for board in plan.dashboards:
@@ -557,6 +579,10 @@ class SetupService:
         devices = {one.id: one for one in self._devices.all()}
         return {one.name: devices[one.device_id] for one in info.pieces if one.device_id and one.device_id in devices}
 
+    def dashboards_of(self, info: SetupInfo) -> list[DashboardInfo]:
+        ids = {one.dashboard_id for one in info.pieces if one.dashboard_id}
+        return [one for one in self._dashboards.all() if one.id in ids]
+
     def module(self, kind: str, module_id: str) -> LoadedModule | None:
         return self._registry.find(kind, module_id)
 
@@ -651,16 +677,16 @@ class _Planner:
             if item.parent:
                 self._need(item.parent)
             options = {name: self._resolved(value) for name, value in item.options.items()}
+            for option in module.options:
+                if option["id"] in options and option["type"] in ("code", "secret"):
+                    planned.problem = f"A Blueprint can't set {option.get('label', option['id'])}: only you can"
+                    return
+            period = plan.answers.get(item.period["answer"]) if isinstance(item.period, Mapping) else item.period
+            planned.period = float(period) if period else None
+            self._set(planned, options)
         except _LeftOut as error:
             planned.take, planned.why = OUT, str(error)
             return
-        for option in module.options:
-            if option["id"] in options and option["type"] in ("code", "secret"):
-                planned.problem = f"A Blueprint can't set {option.get('label', option['id'])}: only you can"
-                return
-        period = plan.answers.get(item.period["answer"]) if isinstance(item.period, Mapping) else item.period
-        planned.period = float(period) if period else None
-        self._set(planned, options)
         planned.can_be_tried = item.tried and not _stands_in(planned.options)
         if item.kind != DeviceKind.ACTION and planned.take != OUT:
             self._instead(planned, chosen)
@@ -680,11 +706,13 @@ class _Planner:
             planned.take = USE
 
     def _set(self, planned: Planned, options: dict[str, Any]) -> None:
-        """Its options: as the user set them, or the file."""
+        """Its options: as the file has them, with what the user changed."""
         assert planned.module is not None
         chosen = self._chosen.get(planned.name, {})
-        planned.changed = isinstance(chosen.get("options"), Mapping)
-        planned.options = copy.deepcopy(dict(chosen["options"])) if planned.changed else options
+        changed = chosen.get("options") or {}
+        planned.changed, planned.begins = bool(changed), self._as_typed(planned.module, options)
+        planned.options = options | {name: self._pointed(value) for name, value in changed.items()}
+        planned.values = self._as_typed(planned.module, planned.options)
         tried = chosen.get("tried")
         if isinstance(tried, Mapping) and tried.get("of") == tried_with(planned):
             planned.tried = tried
@@ -692,11 +720,42 @@ class _Planner:
         try:
             stored = option_tools.to_stored(planned.module.validate(given))
         except InvalidOptions as error:
-            planned.problem = _in_words(error, planned.module)
+            planned.problem, planned.errors = _in_words(error, planned.module), dict(error.errors)
             return
         labels = {str(one["id"]): str(one.get("label", one["id"])) for one in planned.module.options}
         missing = option_tools.missing_required(planned.module.options, stored)
         planned.missing = [labels.get(one, one) for one in missing if one not in planned.options or one in given]
+
+    def _as_typed(self, module: LoadedModule, options: Mapping[str, Any]) -> dict[str, Any]:
+        """Options as a form has them: all of them, with what isn't there yet as text."""
+        given = {name: value for name, value in options.items() if not _stands_in(value)}
+        try:
+            whole = option_tools.to_stored(module.validate(given))
+        except InvalidOptions:
+            whole = given
+        return whole | {name: self._typed(value) for name, value in options.items() if name not in given}
+
+    def _typed(self, value: Any) -> Any:
+        if isinstance(value, Stands):
+            device = self._by_name[value.name].device
+            if device is not None:
+                return _settled(value, {value.name: device})
+            kinds = f":{','.join(value.kinds)}" if value.kinds else ""
+            return {value.target: f"@{value.name}.{value.channel}{kinds}"}
+        if isinstance(value, Mapping):
+            return {name: self._typed(one) for name, one in value.items()}
+        return [self._typed(one) for one in value] if isinstance(value, list) else value
+
+    def _pointed(self, value: Any) -> Any:
+        """The other way: what a form has, with Stands. Raises _LeftOut when it's not there any more."""
+        if isinstance(value, Mapping):
+            if len(value) == 1:
+                ((target, name),) = value.items()
+                if target in REFERENCES and isinstance(name, str) and (found := _POINTS.fullmatch(name)):
+                    self._need(found[1])
+                    return Stands(target, found[1], int(found[2]), tuple(found[3].split(",")) if found[3] else ())
+            return {name: self._pointed(one) for name, one in value.items()}
+        return [self._pointed(one) for one in value] if isinstance(value, list) else copy.deepcopy(value)
 
     def _holds(self, condition: Mapping[str, Any] | None) -> bool:
         if condition is None:
@@ -771,8 +830,9 @@ class _Planner:
 
 
 def tried_with(planned: Planned) -> str:
-    """What a try was of: when it's another, what came of it doesn't count any more."""
-    return json.dumps([planned.module_id, planned.options], sort_keys=True, default=str)
+    """What a try was of: when it's another, what came of it doesn't count any more. A password isn't in it."""
+    said = json.dumps([planned.module_id, planned.values], sort_keys=True, default=str)
+    return hashlib.sha256(said.encode()).hexdigest()
 
 
 def needed_by(blueprint: Blueprint, parts: Collection[str]) -> set[str]:

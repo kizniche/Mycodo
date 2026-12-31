@@ -5,7 +5,7 @@ import copy
 import pytest
 
 from mycodo.db.models import DeviceKind
-from mycodo.registry import Registry
+from mycodo.registry import InvalidOptions, Registry
 from mycodo.registry.blueprints import Blueprints, read
 from mycodo.services import DashboardService, DeviceService, NotFound, ServiceError
 from mycodo.services import setups as limits
@@ -420,6 +420,63 @@ def test_a_try_counts_for_the_settings_it_was_of(setups):
     assert setups.look(started.id).device("probe").tried["works"]
     setups.answer(started.id, devices={"probe": {"options": {"city": "Mechelen"}}})
     assert setups.look(started.id).device("probe").tried is None
+
+
+def test_only_what_was_changed_is_kept_and_the_rest_follows_the_answers(setups):
+    started = answered(setups)
+    air = setups.look(started.id).device("air")
+    assert air.values["city"] == "Ghent" and air.values["offset"] == 0 and air.values == air.begins
+    setups.set_device(started.id, "air", air.values | {"offset": 2}, "Outside")
+    assert setups.get(started.id).draft["devices"]["air"] == {"options": {"offset": 2}, "name": "Outside"}
+    setups.answer(started.id, answers={"city": "Mechelen"})
+    air = setups.look(started.id).device("air")
+    assert (air.title, air.values["city"], air.values["offset"]) == ("Outside", "Mechelen", 2)
+    with pytest.raises(NotFound):
+        setups.set_device(started.id, "nothing", {})
+
+
+def test_whats_not_there_yet_can_be_chosen_in_a_form(setups, devices):
+    started = answered(setups)
+    control = setups.look(started.id).device("control")
+    assert control.values["measurement"] == {"measurement": "@probe.0:temperature"}
+    assert control.values["also_watch"] == [{"measurement": "@air.1"}]
+    setups.set_device(started.id, "control", control.values | {"measurement": {"measurement": "@air.0"}})
+    done = setups.add(started.id)
+    found = {one.name: one for one in devices.all()}
+    assert found["Boil control"].options["measurement"] == {"measurement": found["Air"].measurements[0].id}
+    assert done.added_at is not None
+
+
+def test_a_setting_that_isnt_right_is_said_at_its_field(setups):
+    started = answered(setups)
+    setups.answer(started.id, devices={"air": {"options": {"offset": 50}}})
+    assert set(setups.look(started.id).device("air").errors) == {"offset"}
+
+
+def test_a_users_module_looks_at_its_own_and_whats_wrong_is_its_problem_only(database, registry, tmp_path, boards):
+    """In a process of its own, which the whole write waits for: it's begun again after that, with the same IDs."""
+    looked = []
+
+    class Checks:
+        def validate(self, module, options):
+            looked.append(options.setpoint)
+            if options.setpoint > 1000:
+                raise InvalidOptions({"setpoint": "Too much"})
+
+    module = registry.find("function", "test_regulator")
+    object.__setattr__(module, "cls", None)
+    devices = DeviceService(database, registry, sys=tmp_path / "sys", checks=Checks())
+    blueprints = Blueprints()
+    blueprints._add(read(f"BLUEPRINT = {BREWING!r}", "it.py"), "it.py")
+    setups = SetupService(database, registry, blueprints, devices, boards)
+    started = answered(setups)
+    assert setups.look(started.id).problems == {} and looked == [20]
+    setups.answer(started.id, devices={"control": {"options": {"setpoint": 5000}}})
+    plan = setups.look(started.id)
+    assert plan.problems == {"control": "Boil control: Setpoint: Too much"}
+    assert plan.device("control").errors == {"setpoint": "Too much"}
+    setups.answer(started.id, devices={"control": None})
+    assert setups.add(started.id).added_at is not None and len(devices.all()) == 5
 
 
 def test_there_isnt_an_endless_number_of_setups(setups, monkeypatch):

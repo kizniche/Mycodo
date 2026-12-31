@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Blueprints") }} · Mycodo{% endblock %}
+{% block heading %}{{ _("Blueprints") }}{% endblock %}
+{% block content %}
+<p class="muted">{{ _("A Blueprint sets up something whole: the Inputs, Outputs, Functions and dashboards that belong together. It asks what it needs to know, tries the Inputs if you like, and shows everything before anything is added. What it adds is as ordinary as what you add yourself.") }}</p>
+{% if every %}
+<section class="card flush">
+  <h2 class="padded">{{ _("Set up with one") }}</h2>
+  <table class="list"><tbody>
+    {% for one in every %}
+    <tr>
+      <td>
+        <a href="{{ setups_path }}/{{ one.id }}{% if not one.added_at %}/questions{% endif %}">{{ one.name }}</a>
+        <div class="muted small">{{ named.get(one.blueprint_id, one.blueprint_id) }}{% if not one.added_at %} · {{ _("Not added yet") }}{% elif one.draft %} · {{ _("More parts begun, not added yet") }}{% endif %}</div>
+      </td>
+      <td class="actions">
+        {% if may_edit and one.draft is not none %}
+        <a class="button" href="{{ setups_path }}/{{ one.id }}/questions">{{ _("Go on") }}</a>
+        <form method="post" action="{{ setups_path }}/{{ one.id }}/forget"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">{{ _("Discard") }}</button></form>
+        {% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody></table>
+</section>
+{% endif %}
+<div class="grid blueprints">
+  {% for one in blueprints %}
+  <form class="card module" method="post" action="{{ path }}/{{ one.id }}/begin">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <h2>{{ one.name }}</h2>
+    <p>{{ one.description }}</p>
+    {% if one.needs %}<p class="small"><b>{{ _("What you need:") }}</b> {{ one.needs }}</p>{% endif %}
+    {% if one.has_parts %}<p class="small"><b>{{ _("Parts:") }}</b> {{ one.parts|map(attribute="name")|join(", ") }}</p>{% endif %}
+    <p class="muted small">{{ _("Version %(version)s, by %(author)s", version=one.version, author=one.author) }}</p>
+    {% if may_edit %}<button type="submit">{{ _("Set up") }}</button>{% endif %}
+  </form>
+  {% endfor %}
+</div>
+{% if problems %}
+<section class="card">
+  <h2>{{ _("Files that can't be used") }}</h2>
+  <ul>{% for file, why in problems.items() %}<li><code>{{ file }}</code>: {{ why }}</li>{% endfor %}</ul>
+</section>
+{% endif %}
+{% endblock %}

@@ -129,6 +129,7 @@
   <p>{{ _("Nothing here yet.") }}</p>
   {% if not kind %}{% for one in shown %}<p>{% with about = one.key %}{% include "partials/kind_about.html" %}{% endwith %}</p>{% endfor %}{% endif %}
   {% if may_edit %}<p class="muted">{% if not kind %}{{ _("Most begin with an Input for a sensor and an Output for a relay. Each is set up on its own page and works once it's activated.") }}{% elif kind.key == "output" %}{{ _("Add one from the modules Mycodo has: it's set up on its own page and can be switched once it's activated.") }}{% elif kind.key == "function" %}{{ _("Add one from the modules Mycodo has: it's set up on its own page and works once it's activated.") }}{% else %}{{ _("Add one from the modules Mycodo has: it's set up on its own page and measures once it's activated.") }}{% endif %}</p>{% endif %}
+  {% if may_edit and not kind %}<p>{{ _("Or begin with something whole. A Blueprint adds what belongs together, with a dashboard. System Measurements needs no sensors.") }} <a href="/blueprints">{{ _("See the Blueprints") }}</a></p>{% endif %}
 </section>
 {% endif %}
 </div>

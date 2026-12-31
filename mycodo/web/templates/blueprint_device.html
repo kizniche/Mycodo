@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}{{ one.title }} · {{ info.name }} · Mycodo{% endblock %}
+{% block heading %}<a href="{{ path }}">{{ _("Blueprints") }}</a> › <a href="{{ setups_path }}/{{ info.id }}/review">{{ info.name }}</a> › {{ one.title }}{% endblock %}
+{% block content %}
+{% if problem %}<p class="error" role="alert">{{ _("Not right yet: %(problem)s", problem=problem) }}</p>{% endif %}
+<form class="card form" method="post" action="{{ form_at }}" id="settings">
+  <h2>{{ one.module.name }}</h2>
+  <p>{{ one.about or one.module.declaration.get("description", "") }}</p>
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <fieldset>
+    <div class="field"><label>{{ _("Name") }}<input name="name" value="{{ one.title }}" maxlength="100" autocomplete="off"></label></div>
+    <div id="options">{% include "partials/option_fields.html" %}</div>
+  </fieldset>
+  <p class="muted">{{ _("It isn't there yet: it's added with these settings when you add all of it.") }}</p>
+  <div class="bar">
+    <button type="submit" class="primary">{{ _("Save") }}</button>
+    <a class="button" href="{{ setups_path }}/{{ info.id }}/review">{{ _("Back") }}</a>
+  </div>
+</form>
+{% endblock %}

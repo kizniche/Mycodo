@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}{{ info.name }} · {{ _("Blueprints") }} · Mycodo{% endblock %}
+{% block heading %}<a href="{{ path }}">{{ _("Blueprints") }}</a> › {{ info.name }}{% endblock %}
+{% block content %}
+{% if problem %}<p class="error" role="alert">{{ problem }}</p>{% endif %}
+<form class="card form" method="post" action="{{ form_at }}" id="settings">
+  <h2>{{ blueprint.name }}</h2>
+  <p>{{ blueprint.description }}</p>
+  {% for line in blueprint.guide %}<p class="muted">{{ line }}</p>{% endfor %}
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <fieldset>
+    {% if not info.added_at %}
+    <div class="field">
+      <label>{{ _("Name") }}<input name="name" value="{{ info.draft.get('name', info.name) }}" maxlength="100" required autocomplete="off"></label>
+      <span class="help">{{ _("What it adds is listed in a group with this name.") }}</span>
+    </div>
+    {% endif %}
+    {% if blueprint.has_parts %}
+    <div class="field">
+      <span class="label">{{ _("Parts") }}</span>
+      <input type="hidden" name="parts_shown" value="1">
+      <div class="checks">
+        {% for part in left %}
+        <label class="check"><input type="checkbox" name="part" value="{{ part.id }}"{% if part.id in plan.parts %} checked{% endif %} hx-post="{{ form_at }}/form" hx-target="#options" hx-swap="innerHTML" hx-include="closest form" hx-trigger="change"> {{ part.name }}</label>
+        {% if part.description %}<span class="help">{{ part.description }}</span>{% endif %}
+        {% endfor %}
+      </div>
+      <span class="help">{{ _("Others can be added later.") }}</span>
+    </div>
+    {% endif %}
+    <div id="options">{% include "partials/option_fields.html" %}</div>
+  </fieldset>
+  <p class="muted">{{ _("Nothing is added yet: next you see everything it would add.") }}</p>
+  <div class="bar">
+    <button type="submit">{{ _("Next") }}</button>
+  </div>
+</form>
+<form class="bar" method="post" action="{{ setups_path }}/{{ info.id }}/forget"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">{{ _("Discard") }}</button></form>
+{% endblock %}

@@ -1,0 +1,6 @@
+{# What a module found that an option can be set to, listed while it's typed in #}
+{% if problem %}<span class="help">{{ problem }}</span>
+{% elif found %}
+<datalist id="found-{{ option }}">{% for one in found %}<option value="{{ one.value }}">{{ one.label }}</option>{% endfor %}</datalist>
+<span class="help">{{ _("On this computer:") }} {% for one in found %}<code>{{ one.value }}</code>{% if one.label != one.value %} ({{ one.label }}){% endif %}{% if not loop.last %}, {% endif %}{% endfor %}</span>
+{% else %}<span class="help">{{ _("None was found on this computer.") }}</span>{% endif %}

@@ -51,6 +51,7 @@ class Choice:
     value: str
     label: str
     selected: bool = False
+    group: str = ""
 
 
 @dataclass(frozen=True)
@@ -67,6 +68,8 @@ class Pick:
     device_kind: str = ""
     # What to say under the option that has chosen it
     note: str = ""
+    # What it's listed under, for those that aren't there yet
+    group: str = ""
 
 
 @dataclass(frozen=True)
@@ -232,7 +235,8 @@ def fields(
         elif kind in CHOSEN and picks is not None:
             chosen_id = str(value.get(kind, "")) if isinstance(value, Mapping) else ""
             one.choices = [
-                Choice(pick.id, pick.label, pick.id == chosen_id) for pick in _offered(option, picks, device_id)
+                Choice(pick.id, pick.label, pick.id == chosen_id, pick.group)
+                for pick in _offered(option, picks, device_id)
             ]
             if chosen_id and not any(choice.selected for choice in one.choices):
                 # Saved before the module asked for another type or kind: kept until another is chosen

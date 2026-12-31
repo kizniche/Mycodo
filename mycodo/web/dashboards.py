@@ -151,6 +151,7 @@ def add_pages(
         may = {"may_edit": user.may(Permission.EDIT_SETTINGS), "may_run": user.may(Permission.EDIT_CONTROLLERS)}
         # A widget leads to its device's page for those who may open that
         may["may_open"] = user.may(Permission.VIEW_SETTINGS)
+        may["may_blueprints"] = may["may_open"] and may["may_edit"]
         return {"active": "dashboards", "path": PATH} | may | more
 
     # The list of them

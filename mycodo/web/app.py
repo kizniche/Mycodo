@@ -32,6 +32,7 @@ from mycodo.config import Config
 from mycodo.db import Database, Permission, current_revision, upgrade
 from mycodo.measurements import InfluxDBStore, MeasurementStore
 from mycodo.registry import Registry
+from mycodo.registry.blueprints import Blueprints
 from mycodo.registry.kept import KeptRegistry
 from mycodo.services import (
     DashboardInfo,
@@ -46,10 +47,12 @@ from mycodo.services import (
 )
 from mycodo.services.notifications import NotificationService
 from mycodo.services.settings import SettingsService
+from mycodo.services.setups import SetupService
 from mycodo.services.users import DENSITIES, MENU_PLACES, NAME_MAX, OVERVIEW, THEMES
 from mycodo.text import is_sound, sound
 from mycodo.units.database import load_units
 from mycodo.web import account as account_pages
+from mycodo.web import blueprints as blueprint_pages
 from mycodo.web import dashboards as dashboard_pages
 from mycodo.web import devices as device_pages
 from mycodo.web import methods as method_pages
@@ -100,6 +103,13 @@ MENU: list[dict[str, Any]] = [
     {"id": "functions", "label": "Functions", "href": "/functions", "icon": "flow", "needs": Permission.VIEW_SETTINGS},
     {"id": "methods", "label": "Methods", "href": "/methods", "icon": "curve", "needs": Permission.VIEW_SETTINGS},
     {
+        "id": "blueprints",
+        "label": "Blueprints",
+        "href": "/blueprints",
+        "icon": "plan",
+        "needs": Permission.VIEW_SETTINGS,
+    },
+    {
         "id": "notifications",
         "label": "Notifications",
         "href": "/notifications",
@@ -139,6 +149,7 @@ def create_app(
     registry: Registry | None = None,
     store: MeasurementStore | None = None,
     updating: Updating | None = None,
+    blueprints: Blueprints | None = None,
 ) -> FastAPI:
     """The web interface of an installation.
 
@@ -148,6 +159,7 @@ def create_app(
     :param registry: the modules, when not the ones that come with Mycodo and the installation's own
     :param store: where past values are read from, when not the installation's InfluxDB
     :param updating: where the service that updates Mycodo is, when not this computer's (the tests')
+    :param blueprints: the Blueprints, when not the ones that come with Mycodo
     """
     if database is None:
         database = Database(config.database)
@@ -507,6 +519,8 @@ def create_app(
     dashboard_pages.add_pages(app, site, dashboards, past_values)
     device_pages.add_pages(app, site)
     method_pages.add_pages(app, site)
+    setups = SetupService(database, registry, blueprints or Blueprints.with_builtin(), devices, dashboards)
+    blueprint_pages.add_pages(app, site, setups)
     notification_pages.add_pages(app, site, site.notifications)
     system_pages.add_pages(app, site, config.data_dir, updating, own_settings)
     update_pages.add_pages(app, site, updating, own_settings, config.database)

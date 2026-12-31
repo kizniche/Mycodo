@@ -103,7 +103,8 @@ CHECKS_MOST = 3
 # And how many devices of users' modules can be added or changed together
 CHECKS_TOGETHER_MOST = 100
 # Options that users' modules have looked at already, while several devices are written together (see together())
-_seen: ContextVar[frozenset[str]] = ContextVar("seen", default=frozenset())
+# each with what was wrong with them
+_seen: ContextVar[Mapping[str, Exception | None] | None] = ContextVar("seen", default=None)
 # The first channel number of a measurement the user lists. The module's own are below it
 LISTED_FROM = 100
 
@@ -1718,7 +1719,7 @@ class DeviceService:
         :param do: does them. It's done again from the beginning when a user's module has to look at options first,
             and the first time is taken back then: so it may do nothing but read and write the database
         """
-        seed, seen = uuid.uuid4(), frozenset[str]()
+        seed, seen = uuid.uuid4(), dict[str, Exception | None]()
         for _ in range(CHECKS_TOGETHER_MOST + 1):
             before = _seen.set(seen)
             try:
@@ -1731,8 +1732,12 @@ class DeviceService:
                 _seen.reset(before)
             if self._checks is None:
                 raise CantCheck(f"{module.name} checks its options itself, which can't be done here")
-            self._checks.validate(module, options)
-            seen |= {key}
+            try:
+                self._checks.validate(module, options)
+                seen[key] = None
+            except (InvalidOptions, CantCheck) as error:
+                # Raised where the options are set, by whichever of the changes sets them
+                seen[key] = error
         raise ServiceError(f"{CHECKS_TOGETHER_MOST} devices of users' modules can be added together at most")
 
     def _module(self, kind: str, module_id: str) -> LoadedModule:
@@ -1811,7 +1816,10 @@ class DeviceService:
             errors |= self._circles(session, device, found) or self._kept_apart(session, device, stored)
         if errors:
             raise InvalidOptions(errors)
-        if module.cls is None and "validate" in module.methods and key != checked and key not in _seen.get():
+        seen = _seen.get() or {}
+        if (refused := seen.get(key)) is not None:
+            raise refused
+        if module.cls is None and "validate" in module.methods and key != checked and key not in seen:
             # Only now: a user's code isn't run for what can't be saved anyway
             raise _ToCheck(module, validated, key)
         self._goes_on(session, device, module, before, stored)

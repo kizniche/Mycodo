@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% set here = setups_path ~ "/" ~ info.id %}
+{% block title %}{{ info.name }} · {{ _("Blueprints") }} · Mycodo{% endblock %}
+{% block heading %}<a href="{{ path }}">{{ _("Blueprints") }}</a> › {{ info.name }}{% endblock %}
+{% block content %}
+{% if note %}<p class="note" role="status">{{ note }}</p>{% endif %}
+{% if problem %}<p class="error" role="alert">{{ problem }}</p>{% endif %}
+{% if info.draft is not none %}
+<p class="notice">{{ _("More parts were begun, and aren't added yet.") }} <a href="{{ here }}/questions">{{ _("Go on") }}</a></p>
+{% endif %}
+<div class="bar">
+  {% if idle and may_run %}
+  <form method="post" action="{{ here }}/activate"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="primary">{{ _("Activate all of it") }}</button></form>
+  {% endif %}
+  {% for board in boards %}<a class="button" href="/dashboards/{{ board.id }}">{{ _("Open the dashboard %(name)s", name=board.name) if boards|length > 1 else _("Open its dashboard") }}</a>{% endfor %}
+</div>
+<section class="card flush">
+  <h2 class="padded">{{ _("Devices") }}</h2>
+  <table class="list"><tbody>
+    {% for row in pieces %}
+    <tr>
+      <td><a href="{{ row.href }}">{{ row.device.name }}</a><div class="muted small">{{ row.kind }}{% if not row.added %} · {{ _("was there before") }}{% endif %}</div></td>
+      <td>
+        {% if row.state == "ready" %}<span class="tag">{{ _("Active") }}</span>{% else %}{% include "partials/state_tag.html" %}{% endif %}
+        {% if row.message %}<div class="small bad-text">{{ row.message }}</div>{% endif %}
+        {% if row.missing %}<div class="small warn-text">{{ _("Set first: %(options)s", options=row.missing|join(", ")) }}</div>{% endif %}
+      </td>
+    </tr>
+    {% else %}<tr><td class="muted">{{ _("None of its devices is there any more.") }}</td></tr>
+    {% endfor %}
+  </tbody></table>
+</section>
+{% if left and may_edit and info.draft is none %}
+<form class="card form" method="post" action="{{ here }}/more">
+  <h2>{{ _("More of it") }}</h2>
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="checks">
+    {% for part in left %}<label class="check"><input type="checkbox" name="part" value="{{ part.id }}"> {{ part.name }}</label>{% if part.description %}<span class="help">{{ part.description }}</span>{% endif %}{% endfor %}
+  </div>
+  <div class="bar"><button type="submit">{{ _("Set these up") }}</button></div>
+</form>
+{% endif %}
+{% if may_edit %}
+<form class="card form" method="get" action="{{ here }}/remove">
+  <h2>{{ _("Taking it away") }}</h2>
+  {% if there|length > 1 %}
+  <p class="muted">{{ _("Tick what should go. Nothing ticked means all of it.") }}</p>
+  <div class="checks">{% for part in there %}<label class="check"><input type="checkbox" name="part" value="{{ part.id }}"> {{ part.name }}</label>{% endfor %}</div>
+  {% endif %}
+  <p class="muted">{{ _("You see what would go before anything does.") }}</p>
+  <div class="bar"><button type="submit">{{ _("Remove…") }}</button></div>
+</form>
+{% endif %}
+<p class="muted small">{{ _("Set up with the Blueprint %(name)s, version %(version)s.", name=blueprint.name if blueprint else info.blueprint_id, version=info.blueprint_version) }}</p>
+{% endblock %}
