@@ -33,7 +33,8 @@
   <p class="muted">{{ _("Nothing is added yet: next you see everything it would add.") }}</p>
   <div class="bar">
     <button type="submit">{{ _("Next") }}</button>
+    <button type="submit" form="forget">{{ _("Discard") }}</button>
   </div>
 </form>
-<form class="bar" method="post" action="{{ setups_path }}/{{ info.id }}/forget"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">{{ _("Discard") }}</button></form>
+<form id="forget" method="post" action="{{ setups_path }}/{{ info.id }}/forget"><input type="hidden" name="csrf" value="{{ csrf }}"></form>
 {% endblock %}

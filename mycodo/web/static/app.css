@@ -252,11 +252,14 @@ label.rank { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
 [data-arrangement][data-elsewhere][data-arranging] > .elsewhere-note,
 [data-arrangement][data-elsewhere][data-behind] > .elsewhere-note { display: block; }
 /* What a Blueprint would add, and its dashboard in small */
-table.plan td:nth-child(2) { width: 40%; }
+@media (min-width: 701px) { table.plan td:nth-child(2) { width: 40%; } }
 table.plan p.error { margin: 0 0 4px; }
 tr.left-out td:first-child { opacity: .55; }
-.board { display: block; width: 100%; max-width: 420px; height: auto; }
+#plan { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap); }
+.board { display: block; width: 100%; max-width: 560px; height: auto; }
 .board rect { fill: var(--bg); stroke: var(--line); }
+.board text { fill: var(--muted); font-size: 5px; }
+fieldset + p { margin: var(--gap) 0; }
 .grid.blueprints { grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); margin-top: var(--gap); }
 /* What was just done, with what undoes it: in sight wherever on the page it was done */
 form.undo { position: sticky; top: 0; z-index: 2; background: var(--panel); padding: 6px 8px; margin-bottom: var(--gap); border-radius: var(--radius); box-shadow: 0 1px 4px rgba(0, 0, 0, .25); }

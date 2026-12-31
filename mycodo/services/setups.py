@@ -638,7 +638,7 @@ class _Planner:
         module = self._service.module(kind, str(answer["new"]))
         title = str(self._chosen.get(name, {}).get("name") or (module.name if module else answer["new"]))
         planned = Planned(name, "", kind, str(answer["new"]), module, title, optional=False)
-        planned.about = str(question.get("label", ""))
+        planned.about = f"For “{question.get('label', name)}”"
         part = next((part for part in self._plan.blueprint.parts if question in part.questions), None)
         planned.part = part.id if part else ""
         self._by_name[name] = planned

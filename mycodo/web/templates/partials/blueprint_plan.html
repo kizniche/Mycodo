@@ -68,6 +68,14 @@
           {% if not request.headers.get("HX-Request") %}<noscript><button type="submit">{{ _("Choose") }}</button></noscript>{% endif %}
         </form>
         {% endif %}
+        {% if one.name in can_try and may_run %}
+        <form class="inline-field"{{ sends("try") }}>
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="begin" value="1">
+          <input type="hidden" name="device" value="{{ one.name }}">
+          <button type="submit"{% if trying %} disabled{% endif %}>{{ _("Try again") if one.tried else _("Try") }}</button>
+        </form>
+        {% endif %}
         {% if one.take == "add" and one.module %}<a class="button" href="{{ here }}/devices/{{ one.name }}">{{ _("Settings") }}</a>{% endif %}
       </td>
     </tr>
@@ -79,10 +87,9 @@
   <h2>{{ _("Dashboard: %(name)s", name=board.name) }}</h2>
   <svg class="board" viewBox="0 0 240 {{ board.height }}" role="img" aria-label="{{ _('How the widgets are arranged') }}">
     {% for x, y, w, h, name in board.widgets %}
-    <rect x="{{ x + 1 }}" y="{{ y + 1 }}" width="{{ w - 2 }}" height="{{ h - 2 }}" rx="2"/>
+    <svg x="{{ x + 1 }}" y="{{ y + 1 }}" width="{{ w - 2 }}" height="{{ h - 2 }}"><rect x=".5" y=".5" width="{{ w - 3 }}" height="{{ h - 3 }}" rx="1"/><text x="4" y="9">{{ name }}</text></svg>
     {% endfor %}
   </svg>
-  <p class="muted small">{{ board.widgets|map(attribute=4)|select|unique|join(" · ") }}</p>
 </section>
 {% endfor %}
 {% for said in problems %}<p class="error" role="alert">{{ said }}</p>{% endfor %}

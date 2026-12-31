@@ -40,6 +40,7 @@ from mycodo.web.daemon import DaemonDown, DaemonRefused
 from mycodo.web.devices import KINDS, Site, device_picks, look_on_bus, number
 from mycodo.web.devices import _kind_name as kind_name
 from mycodo.web.operate import text as _text
+from mycodo.widgets import WIDGETS
 
 PATH = "/blueprints"
 SETUPS = PATH + "/setups"
@@ -162,7 +163,11 @@ def drawn(board: PlannedDashboard) -> Drawn:
     return Drawn(
         board.name,
         max(y + height for _, y, _, height in (one.place for one in board.widgets)) * 10,
-        [(x * 10, y * 10, w * 10, h * 10, one.name) for one in board.widgets for x, y, w, h in [one.place]],
+        [
+            (x * 10, y * 10, w * 10, h * 10, one.name or WIDGETS[one.kind].name)
+            for one in board.widgets
+            for x, y, w, h in [one.place]
+        ],
     )
 
 
@@ -574,13 +579,10 @@ def add_pages(app: FastAPI, site: Site, setups: SetupService) -> None:
 
     # What was set up
 
-    async def setup_page(
-        request: Request, login: LoginInfo, info: SetupInfo, status: int = 200, problem: str = "", note: str = ""
-    ) -> Response:
+    async def pieces_of(info: SetupInfo) -> list[PieceView]:
         every = {one.id: one for one in await run_in_threadpool(devices.all)}
         states = await daemon.devices()
-        blueprint = setups.blueprints.find(info.blueprint_id)
-        pieces, parents = [], {one.id: one for one in every.values()}
+        pieces = []
         for piece in info.pieces:
             device = every.get(piece.device_id or "")
             if device is None:
@@ -590,7 +592,7 @@ def add_pages(app: FastAPI, site: Site, setups: SetupService) -> None:
             labels = {str(one["id"]): str(one.get("label", one["id"])) for one in (module.options if module else ())}
             status_now = states.get(device.id) or {}
             state = str(status_now.get("state", "unknown")) if device.enabled else "inactive"
-            parent = parents.get(device.parent_id or "")
+            parent = every.get(device.parent_id or "")
             if parent is not None and device.enabled:
                 state = "ready" if parent.enabled else "inactive"
             owner = parent or device
@@ -598,7 +600,13 @@ def add_pages(app: FastAPI, site: Site, setups: SetupService) -> None:
             kind, message = _NAMES.get(device.kind, device.kind), str(status_now.get("message") or "")
             missing = [labels.get(one, one) for one in lacks]
             pieces.append(PieceView(device, kind, href, state, message, missing, piece.added))
-        boards = await run_in_threadpool(lambda: [one for one in setups.dashboards_of(info)])
+        return pieces
+
+    async def setup_page(
+        request: Request, login: LoginInfo, info: SetupInfo, status: int = 200, problem: str = "", note: str = ""
+    ) -> Response:
+        blueprint, pieces = setups.blueprints.find(info.blueprint_id), await pieces_of(info)
+        boards = await run_in_threadpool(setups.dashboards_of, info)
         more = context(
             login,
             info=info,
@@ -621,6 +629,12 @@ def add_pages(app: FastAPI, site: Site, setups: SetupService) -> None:
             return RedirectResponse(f"{SETUPS}/{info.id}/questions", 303)
         note = "It's all there, and nothing is active yet." if added else "All of it is active." if active else ""
         return await setup_page(request, login, info, note=note)
+
+    @app.get(SETUPS + "/{setup_id}/state", response_class=HTMLResponse)
+    async def setup_state(request: Request, setup_id: str) -> Response:
+        login = await run_in_threadpool(sees, request)
+        info = await run_in_threadpool(find, setup_id)
+        return site.page(request, "partials/blueprint_pieces.html", login, pieces=await pieces_of(info))
 
     @app.post(SETUPS + "/{setup_id}/activate", response_class=HTMLResponse)
     async def activate(request: Request, setup_id: str) -> Response:

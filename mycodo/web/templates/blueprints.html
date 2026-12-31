@@ -4,7 +4,7 @@
 {% block content %}
 <p class="muted">{{ _("A Blueprint sets up something whole: the Inputs, Outputs, Functions and dashboards that belong together. It asks what it needs to know, tries the Inputs if you like, and shows everything before anything is added. What it adds is as ordinary as what you add yourself.") }}</p>
 {% if every %}
-<section class="card flush">
+<section class="card flush manage">
   <h2 class="padded">{{ _("Set up with one") }}</h2>
   <table class="list"><tbody>
     {% for one in every %}
@@ -32,7 +32,7 @@
     <p>{{ one.description }}</p>
     {% if one.needs %}<p class="small"><b>{{ _("What you need:") }}</b> {{ one.needs }}</p>{% endif %}
     {% if one.has_parts %}<p class="small"><b>{{ _("Parts:") }}</b> {{ one.parts|map(attribute="name")|join(", ") }}</p>{% endif %}
-    <p class="muted small">{{ _("Version %(version)s, by %(author)s", version=one.version, author=one.author) }}</p>
+    <p class="muted small">{{ _("Version %(version)s, by %(author)s", version=one.version, author=one.author) if one.author else _("Version %(version)s", version=one.version) }}</p>
     {% if may_edit %}<button type="submit">{{ _("Set up") }}</button>{% endif %}
   </form>
   {% endfor %}
