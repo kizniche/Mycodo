@@ -192,7 +192,10 @@ class PlanOut(BaseModel):
     dashboards: list[PlannedDashboardOut]
     replaces: str | None = Field(description="While its hardware is being changed: the id of the device there is now")
     will_use_it: list[str] = Field(description="Then: the ids of the devices and widgets that use the new one")
-    keep_the_old: list[str] = Field(description="Then: of those that aren't part of the setup, and don't change")
+    keep_the_old: list[str] = Field(
+        description="Then: of those that go on using the old one, as they aren't part of the setup or use something "
+        "else of it"
+    )
     may_be_empty: list[str] = Field(
         description="Then, after the old one was deleted: the names of what may have nothing chosen since, and has to "
         "be set by hand"

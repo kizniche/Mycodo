@@ -19,7 +19,7 @@
   <ul>{% for name, kind in goes_by %}<li>{{ name }} <span class="muted">({{ kind }})</span></li>{% endfor %}</ul>
   {% else %}<p class="muted">{{ _("Nothing of this setup uses it.") }}</p>{% endif %}
   {% if stays_with %}
-  <p>{{ _("These aren't part of this setup, and go on using %(name)s:", name=old.name) }}</p>
+  <p>{{ _("These go on using %(name)s, as they aren't part of this setup or use something else of it:", name=old.name) }}</p>
   <ul>{% for name, kind in stays_with %}<li>{{ name }} <span class="muted">({{ kind }})</span></li>{% endfor %}</ul>
   {% endif %}
   {% if plan.swap.unclear %}

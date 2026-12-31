@@ -239,6 +239,7 @@ def test_changing_the_sensor_on_its_page(client, daemon):  # noqa: F811
     assert re.search("Kettle.* is replaced by Better one", text(review)) and "Change it</button>" in review.text
     assert re.search(r"<li>Control <span class=\"muted\">\(Function\)", review.text)
     # The humidity still comes from the one before, so it stays
+    assert "go on using Kettle, as they aren't part of this setup or use something else of it" in text(review)
     assert "nothing else uses it" not in review.text
     daemon.reloaded = []
     done = send(client, f"{at}/add")
