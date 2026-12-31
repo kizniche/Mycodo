@@ -31,10 +31,17 @@ main:has(> .grid-stack) > :not(.grid-stack) { margin-inline: calc(var(--pad) - 4
 .w-text.at-center { text-align: center; } .w-text.at-right { text-align: right; }
 .w-values { flex: 1; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(92px, 100%), 1fr)); gap: 6px 10px; align-content: safe center; text-align: center; }
 .w-value { min-width: 0; overflow-wrap: anywhere; }
+/* As many beside each other as the script found to be best: what's left over is in the middle */
+.w .w-values.placed { display: flex; flex-wrap: wrap; justify-content: center; }
+.w .w-values.placed > .w-value { display: block; flex: 0 0 var(--share); }
+.w .no-times .w-time { display: none; }
 .w-of { font-size: .85rem; line-height: 1.25; color: var(--muted); }
 .w-time { line-height: 1.25; }
 .w-big { line-height: 1.15; }
 .w-big b { font-family: var(--mono); font-weight: 600; line-height: 1.15; }
+/* The units of a length of time, each close to its number, and the next number away from it */
+.u { margin-left: .15em; }
+.u + b { margin-left: .22em; }
 .w-value.old b { color: var(--muted); font-weight: 400; }
 
 .w-graph { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
@@ -82,6 +89,19 @@ main:has(> .grid-stack) > :not(.grid-stack) { margin-inline: calc(var(--pad) - 4
 .w-lights { list-style: none; margin: auto 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr)); gap: 8px 14px; }
 .w-lights li { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .w-lights li:only-child { justify-content: center; }
+/* An On/Off History */
+.w-history { list-style: none; margin: auto 0; padding: 0; display: grid; gap: 12px; }
+.w-history li { min-width: 0; }
+.h-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; }
+.h-name { overflow-wrap: anywhere; }
+.h-strip { display: block; width: 100%; height: .9em; margin: 4px 0; border-radius: 3px; }
+.h-off { fill: var(--line); }
+/* Off with most of its color gone: still a strip, and not to be taken for off */
+.h-unknown { fill: color-mix(in srgb, var(--line) 30%, var(--panel)); }
+.h-on { fill: currentColor; }
+.h-said { color: var(--muted); font-size: .9em; line-height: 1.35; }
+.h-said span { display: inline-block; }
+.h-said span:not(:last-child)::after { content: " ·"; white-space: pre; }
 .w .lamp { flex: none; width: 1.15em; height: 1.15em; border-radius: 50%; border: .22em solid currentColor; }
 .lamp.on, .lamp.wrong { background: currentColor; box-shadow: 0 0 .5em color-mix(in srgb, currentColor 55%, transparent); }
 .lamp.unknown { border-style: dotted; }
@@ -181,6 +201,7 @@ a.full-out { display: none; }
   .w .state-line > form { flex: none; white-space: nowrap; }
   .w .w-output .o-state .tag ~ .tag { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .d-says p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .w-head + .w-body .h-said { display: none; }
   .w-head { min-height: 0; padding-block: 2px 0; line-height: 1.3; }
   .w-head button { min-height: 18px; }
   .w-body { padding-block: 2px; }
@@ -203,7 +224,10 @@ a.full-out { display: none; }
 }
 @container (height < 74px) {
   /* One line: what it is, and the switch beside it */
-  .w-gauge svg, .d-says { display: none; }
+  .w-gauge svg, .d-says, .h-said { display: none; }
+  .w-history { gap: 4px; }
+  .h-strip { margin-block: 2px; }
+  .w-head + .w-body .h-strip { display: none; }
   .g-beside b { font-size: 1.1rem; line-height: 1; }
   .g-said { display: flex; gap: 0 8px; white-space: nowrap; }
   .g-said .w-of { flex: 0 1 auto; width: auto; }
@@ -316,6 +340,9 @@ a.full-out { display: none; }
    script says so with dash-phone. */
 .dash-phone .dash-wide { display: none; }
 .dash-phone .dash-narrow { display: inline; }
+/* All of it on one line: what the times are for is read out, and not seen */
+.dash-phone .dash-tools .inline-label { position: relative; }
+.dash-phone .dash-tools .inline-label > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .dash-phone .grid-stack { display: flex; flex-direction: column; gap: 8px; height: auto !important; }
 .dash-phone .grid-stack > .grid-stack-item { position: static !important; width: 100% !important; height: auto !important; padding: 0; }
 .dash-phone .grid-stack > .grid-stack-item > .w { position: relative !important; inset: auto !important; height: auto !important; }

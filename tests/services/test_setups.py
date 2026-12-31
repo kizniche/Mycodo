@@ -1,17 +1,19 @@
 """Setting something up with a Blueprint: answering, looking at what it adds, adding it, and taking it away."""
 
 import copy
+import random
+from types import SimpleNamespace
 
 import pytest
 
-from mycodo.db.models import DeviceKind
+from mycodo.db.models import DeviceKind, Setup, SetupFile
 from mycodo.module.loading import ModuleLoadError
 from mycodo.registry import InvalidOptions, Registry
-from mycodo.registry.blueprints import EQUIPMENT, Blueprints, read
+from mycodo.registry.blueprints import EQUIPMENT, Blueprints, BlueprintWidget, read
 from mycodo.services import DashboardService, DeviceService, NotFound, ServiceError
 from mycodo.services import setups as limits
 from mycodo.services.devices import NotAllowed
-from mycodo.services.setups import CantAdd, SetupService
+from mycodo.services.setups import CantAdd, SetupService, _Planner
 
 BREWING = {
     "id": "brewing",
@@ -127,6 +129,120 @@ def make(database, registry, devices, boards):
 @pytest.fixture
 def setups(make):
     return make()
+
+
+def test_it_keeps_the_file_it_was_made_with(make, database):
+    def kept(id):
+        with database.read() as session:
+            row = session.get(Setup, id)
+            names = {piece.id: (piece.name, piece.part) for piece in row.pieces}
+            return [(one.file["version"], {names[id] for id in one.pieces if id in names}) for one in row.files]
+
+    setups = make()
+    started = answered(setups)
+    setups.answer(started.id, parts=["boil"])
+    setups.add(started.id)
+    ((version, pieces),) = kept(started.id)
+    assert version == "1.0" and {("control", "boil"), ("dashboard", "boil")} < pieces
+    # Another part from a newer file: what's there goes on having the one it was made with
+    setups = make(BREWING | {"version": "2.0"})
+    setups.begin_more(started.id, ["ferment"])
+    setups.add(started.id)
+    (old, was), (new, more) = kept(started.id)
+    assert (old, new, was) == ("1.0", "2.0", pieces)
+    assert ("dashboard", "ferment") in more and not more & pieces
+    # They go with it
+    setups.remove(started.id, clear_uses=True)
+    with database.read() as session:
+        assert not session.query(SetupFile).count()
+
+
+def test_a_dashboard_is_arranged_for_a_phone(make, boards):
+    blueprint = copy.deepcopy(BREWING)
+    gauge, relay, control = blueprint["parts"][0]["dashboard"]["rows"][0]["widgets"]
+    relay["phone"], control["phone"] = {"position": 3, "height": 90}, {"position": 1, "hidden": True}
+    gauge["phone"] = None
+    setups = make(blueprint)
+    started = answered(setups)
+    setups.answer(started.id, parts=["boil"])
+    (board,) = setups.dashboards_of(setups.add(started.id))
+    named = {one.id: one for one in boards.get(board.id).widgets}
+    found = [named[id] for id in boards.get(board.id).phone_order]
+    # The one without a position is after those that have one
+    assert [one.name for one in found] == ["Control", "Relay", "Wort"]
+    assert [(one.phone_height, one.phone_hidden) for one in found] == [(None, True), (90, False), (None, False)]
+    # Without any it follows the grid
+    setups = make()
+    started = answered(setups)
+    setups.answer(started.id, parts=["boil"])
+    (board,) = setups.dashboards_of(setups.add(started.id))
+    assert not boards.get(board.id).phone_own
+
+
+def test_a_widget_takes_the_room_of_one_left_out_above_or_below(make, boards):
+    blueprint = copy.deepcopy(BREWING)
+    gauge, relay, control = blueprint["parts"][0]["dashboard"]["rows"][0]["widgets"]
+    del control["width"]
+    never = {"kind": "text", "if": {"answer": "never", "equals": True}}
+    blueprint["questions"].append({"id": "never", "type": "boolean", "label": "Never", "default": False})
+    blueprint["parts"][0]["dashboard"] = {
+        "widgets": [
+            gauge | {"place": [0, 0, 8, 5]},
+            never | {"place": [0, 5, 8, 3]},
+            never | {"place": [8, 0, 8, 2]},
+            relay | {"place": [8, 2, 8, 6]},
+            control | {"place": [16, 0, 4, 4]},
+            never | {"place": [16, 4, 8, 4]},
+        ]
+    }
+    setups = make(blueprint)
+    started = answered(setups)
+    setups.answer(started.id, parts=["boil"])
+    (board,) = setups.dashboards_of(setups.add(started.id))
+    places = {one.name: (one.x, one.y, one.width, one.height) for one in boards.get(board.id).widgets}
+    # The last one isn't as wide as the one below it was
+    assert places == {"Wort": (0, 0, 8, 8), "Relay": (8, 0, 8, 8), "Control": (16, 0, 4, 4)}
+
+
+def test_no_widget_is_ever_over_another():
+    chance = random.Random(4)
+    for _ in range(300):
+        # Columns of widgets, some as wide as two of them
+        widgets, tops = [], [0, 0, 0, 0]
+        for _ in range(chance.randint(3, 12)):
+            column, high = chance.randrange(4), chance.randint(1, 5)
+            wide = 2 if column < 3 and chance.random() < 0.3 else 1
+            y = max(tops[column : column + wide])
+            tops[column : column + wide] = [y + high] * wide
+            widgets.append(
+                BlueprintWidget("text", str(len(widgets)), 1, {}, None, place=(6 * column, y, 6 * wide, high))
+            )
+        there = [(one, {}) for one in widgets if chance.random() < 0.6]
+        planner = SimpleNamespace(_shown_ones=lambda _, there=there: there)
+        taken = [
+            (column, row)
+            for one in _Planner._placed(planner, widgets)
+            for column in range(one.place[0], one.place[0] + one.place[2])
+            for row in range(one.place[1], one.place[1] + one.place[3])
+        ]
+        assert len(taken) == len(set(taken))
+
+
+def test_a_widget_beside_takes_the_room_too():
+    """As in System Measurements without its memory and its disk: gauges with a value under each."""
+    widgets = [
+        BlueprintWidget("text", name, 1, {}, None, place=(x, y, 6, high))
+        for x, name in enumerate(("processor", "memory", "disk"))
+        for x, y, high in ((6 * x, 0, 8), (6 * x, 8, 3))
+    ]
+
+    def places(*names):
+        there = [(one, {}) for one in widgets if one.name in names]
+        return [one.place for one in _Planner._placed(SimpleNamespace(_shown_ones=lambda _: there), widgets)]
+
+    assert places("processor") == [(0, 0, 18, 8), (0, 8, 18, 3)]
+    assert places("processor", "disk") == [(0, 0, 12, 8), (0, 8, 12, 3), (12, 0, 6, 8), (12, 8, 6, 3)]
+    assert places("memory") == [(0, 0, 18, 8), (0, 8, 18, 3)]
 
 
 def everything(devices, boards):

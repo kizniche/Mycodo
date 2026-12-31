@@ -478,6 +478,9 @@ class Setup(Base):
     pieces: Mapped[list["SetupPiece"]] = relationship(
         back_populates="setup", cascade="all, delete-orphan", passive_deletes=True, order_by="SetupPiece.position"
     )
+    files: Mapped[list["SetupFile"]] = relationship(
+        cascade="all, delete-orphan", passive_deletes=True, order_by="SetupFile.position"
+    )
 
 
 class SetupPiece(Base):
@@ -503,6 +506,23 @@ class SetupPiece(Base):
     added: Mapped[bool] = mapped_column(default=True)
 
     setup: Mapped[Setup] = relationship(back_populates="pieces")
+
+
+class SetupFile(Base):
+    """A Blueprint's file as it was when pieces of a setup were made with it. Only with this can what a newer file has
+    changed be told from what the user changed. A setup has several when parts were added after the file had changed,
+    and none when it was made before these were kept."""
+
+    __tablename__ = "setup_file"
+    __table_args__ = (Index(None, "setup_id"),)
+
+    id: Mapped[str] = mapped_column(String(ID_LENGTH), primary_key=True, default=new_id)
+    setup_id: Mapped[str] = mapped_column(String(ID_LENGTH), ForeignKey("setup.id", ondelete="CASCADE"))
+    position: Mapped[int] = mapped_column(default=0)
+    # What the file declares
+    file: Mapped[dict[str, Any]] = mapped_column(JSON)
+    # The IDs of the pieces that were made with it. One that was removed since can be among them.
+    pieces: Mapped[list[str]] = mapped_column(JSON, default=list)
 
 
 note_tag = Table(

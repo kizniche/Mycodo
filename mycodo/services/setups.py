@@ -20,7 +20,7 @@ from typing import Any, NoReturn
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from mycodo.db import Database, DeviceKind, Setup, SetupPiece
+from mycodo.db import Database, DeviceKind, Setup, SetupFile, SetupPiece
 from mycodo.db.base import utcnow
 from mycodo.registry import InvalidOptions, LoadedModule, Registry
 from mycodo.registry import options as option_tools
@@ -160,6 +160,7 @@ class PlannedWidget:
     name: str
     place: tuple[int, int, int, int]
     options: Mapping[str, Any]
+    phone: Mapping[str, Any]
 
 
 @dataclass(frozen=True, slots=True)
@@ -692,9 +693,13 @@ class SetupService:
         for board in plan.dashboards:
             try:
                 made_board = self._dashboards.add(board.name)
+                own: dict[str, Mapping[str, Any]] = {}
                 for widget in board.widgets:
                     options = _settled(widget.options, made)
-                    self._dashboards.add_widget(made_board.id, widget.kind, widget.name, options, widget.place)
+                    place = widget.place
+                    added = self._dashboards.add_widget(made_board.id, widget.kind, widget.name, options, place)
+                    own[added.id] = widget.phone
+                self._for_a_phone(made_board.id, own)
                 boards.append((board.part, made_board.id))
             except (InvalidOptions, ServiceError, _LeftOut) as error:
                 if not plan.problems:
@@ -720,6 +725,20 @@ class SetupService:
                 raise _LeftOut(f"It measures nothing on channel {number}")
             device = self._devices.update_measurement(measurement.id, **given)
         return device
+
+    def _for_a_phone(self, dashboard_id: str, own: Mapping[str, Mapping[str, Any]]) -> None:
+        """Arrange a dashboard for a phone, as its Blueprint has it. Those without a position are after the others.
+
+        :param own: by the widget's ID, in the order of the grid
+        """
+        if any(own.values()):
+            placed = [id for id, one in own.items() if "position" in one]
+            self._dashboards.arrange_phone(
+                dashboard_id,
+                order=sorted(placed, key=lambda id: int(own[id]["position"])),
+                heights={id: int(one["height"]) for id, one in own.items() if "height" in one},
+                hidden={id: True for id, one in own.items() if one.get("hidden")},
+            )
 
     def _have_it_use(self, plan: Plan, swap: Swap, info: SetupInfo | None, made: Mapping[str, DeviceInfo]) -> None:
         """Put the new piece of equipment where the setup has the one before."""
@@ -854,19 +873,26 @@ class SetupService:
         """Remember what belongs to it, and the answers. Not the settings of its devices: those have them."""
         with self._database.write() as session:
             row = self._row(session, info.id)
-            place = len(row.pieces)
+            place, new = len(row.pieces), list[SetupPiece]()
             for one in plan.devices:
                 if one.take in (ADD, USE):
-                    device_id = made[one.name].id
-                    row.pieces.append(
-                        SetupPiece(
-                            position=place, part=one.part, name=one.name, device_id=device_id, added=one.take == ADD
-                        )
-                    )
+                    added = one.take == ADD
+                    piece = SetupPiece(position=place, part=one.part, name=one.name, added=added)
+                    piece.device_id = made[one.name].id
+                    row.pieces.append(piece)
+                    new += [piece] if added else []
                     place += 1
             for part, dashboard_id in boards:
-                row.pieces.append(SetupPiece(position=place, part=part, name="dashboard", dashboard_id=dashboard_id))
+                piece = SetupPiece(position=place, part=part, name="dashboard", dashboard_id=dashboard_id)
+                row.pieces.append(piece)
+                new.append(piece)
                 place += 1
+            session.flush()
+            file = json.loads(json.dumps(plan.blueprint.declaration, default=dict))
+            kept = next((one for one in row.files if one.file == file), None)
+            if kept is None:
+                row.files.append(kept := SetupFile(position=len(row.files), file=file, pieces=[]))
+            kept.pieces = [*kept.pieces, *(piece.id for piece in new)]
             row.name, row.group_id, row.draft = plan.name, group, None
             row.blueprint_version, row.added_at = plan.blueprint.version, row.added_at or utcnow()
             for question in plan.questions:
@@ -1320,17 +1346,42 @@ class _Planner:
         return there
 
     def _placed(self, widgets: Sequence[BlueprintWidget]) -> Iterator[PlannedWidget]:
-        """Widgets that each have a place. Rows of the grid that are empty without those left out are closed."""
+        """Widgets that each have a place. Rows of the grid that are empty without those left out are closed, and the
+        room of the others goes to a widget of the same width above or below, or else of the same height beside it."""
         there = self._shown_ones(widgets)
+        kept = [one for one, _ in there]
 
         def rows_of(listed: Sequence[BlueprintWidget]) -> set[int]:
             return {row for one in listed if one.place for row in range(one.place[1], one.place[1] + one.place[3])}
 
-        empty = rows_of(widgets) - rows_of([one for one, _ in there])
+        empty = rows_of(widgets) - rows_of(kept)
+
+        def closed(place: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
+            x, y, wide, high = place
+            top, ends = (at - sum(row < at for row in empty) for at in (y, y + high))
+            return x, top, wide, ends - top
+
+        places = {id(one): closed(one.place) for one in kept if one.place}
+
+        def taken(room: tuple[int, int, int, int]) -> bool:
+            x, y, wide, high = room
+            for one, (left, top, width, height) in places.items():
+                if (left, width) == (x, wide) and y in (top + height, top - high):
+                    places[one] = (left, min(top, y), width, height + high)
+                    return True
+            for one, (left, top, width, height) in places.items():
+                if (top, height) == (y, high) and x in (left + width, left - wide):
+                    places[one] = (min(left, x), top, width + wide, height)
+                    return True
+            return False
+
+        free = [closed(one.place) for one in widgets if one.place and not any(one is other for other in kept)]
+        free = [room for room in free if room[3]]
+        # One that has taken some room may be beside more of it
+        while len(rest := [room for room in free if not taken(room)]) < len(free):
+            free = rest
         for widget, options in there:
-            assert widget.place is not None
-            x, y, wide, high = widget.place
-            yield PlannedWidget(widget.kind, widget.name, (x, y - sum(row < y for row in empty), wide, high), options)
+            yield PlannedWidget(widget.kind, widget.name, places[id(widget)], options, widget.phone)
 
     def _widgets(self, rows: Sequence[Row]) -> Iterator[PlannedWidget]:
         """Those that have something to show, where the others leave their room to them."""
@@ -1340,7 +1391,7 @@ class _Planner:
             shares, x = sum(widget.width for widget, _ in there), 0
             for index, (widget, options) in enumerate(there):
                 ends = round(COLUMNS * sum(one.width for one, _ in there[: index + 1]) / shares)
-                yield PlannedWidget(widget.kind, widget.name, (x, y, ends - x, row.height), options)
+                yield PlannedWidget(widget.kind, widget.name, (x, y, ends - x, row.height), options, widget.phone)
                 x = ends
             y += row.height if there else 0
 

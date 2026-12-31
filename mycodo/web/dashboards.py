@@ -30,6 +30,7 @@ from mycodo.services.dashboards import PHONE_HEIGHTS, ROW_HEIGHTS
 from mycodo.units import Units
 from mycodo.web import forms, graphs, operate
 from mycodo.web.devices import Site, device_picks, ways
+from mycodo.web.histories import Histories
 from mycodo.web.operate import text as _text
 from mycodo.web.widget_views import ShownWidget, Views, chosen, nameless
 from mycodo.widgets import COLUMNS, SPAN_MOST, WIDGETS, span_of
@@ -53,7 +54,7 @@ UNDONE_KEPT = 50
 # How wide a graph is taken to be: what a browser says, within reason
 WIDTH_LEAST, WIDTH_MOST, WIDTH = 50, 8000, 1000
 # The lists of a widget's settings that have an empty box to fill in from the start
-READY = ("lines", "values", "lights")
+READY = ("lines", "values", "lights", "things")
 # The commands of a PID that its widget has buttons for
 COMMANDS = ("hold", "pause", "resume")
 NO_STORE = "InfluxDB isn't set up, so there are no past values to show."
@@ -97,6 +98,7 @@ def add_pages(
     units = site.registry.units
     # What can be undone: a widget that was removed, and what a phone showed of a dashboard before it was automatic
     undone: OrderedDict[str, WidgetInfo | DashboardInfo] = OrderedDict()
+    looked_back = Histories()
 
     def undoable(was: WidgetInfo | DashboardInfo) -> str:
         token = secrets.token_urlsafe(12)
@@ -141,10 +143,13 @@ def add_pages(
         return graphs.measured_by_id(site.devices.all())
 
     async def shown(login: LoginInfo, widgets: Sequence[WidgetInfo]) -> list[ShownWidget]:
-        devices = await run_in_threadpool(site.devices.all)
-        views = Views(site.registry, devices, names=login.user.may(Permission.VIEW_SETTINGS))
+        views = await views_of(login)
         await views.ask(site.daemon, widgets)
         return [views.show(one) for one in widgets]
+
+    async def views_of(login: LoginInfo) -> Views:
+        devices = await run_in_threadpool(site.devices.all)
+        return Views(site.registry, devices, names=login.user.may(Permission.VIEW_SETTINGS))
 
     def context(login: LoginInfo, **more: Any) -> dict[str, Any]:
         user = login.user
@@ -385,8 +390,28 @@ def add_pages(
         """What a widget shows, asked for again when one of its devices has news."""
         login = await run_in_threadpool(looks, request)
         info = await run_in_threadpool(find_widget, widget_id)
-        (found,) = await shown(login, [info])
-        return site.page(request, "partials/widget_values.html", login, **context(login, one=found))
+        problem = ""
+        if info.kind == "history":
+            found, problem = await with_history(login, info)
+        else:
+            (found,) = await shown(login, [info])
+        return site.page(
+            request, "partials/widget_values.html", login, **context(login, one=found, widget_problem=problem)
+        )
+
+    async def with_history(login: LoginInfo, info: WidgetInfo) -> tuple[ShownWidget, str]:
+        """An On/Off History with what it says, or with why it can't. A dashboard opens without, as reading a month of
+        values can take a while: the widget asks for itself then."""
+        views, store = await views_of(login), past_values()
+        problem = "" if store is not None else NO_STORE
+        if store is not None:
+            try:
+                await views.ask(site.daemon, [info])
+                await views.look_back(info, store, looked_back, datetime.now(UTC))
+            except StoreError as error:
+                logger.warning("An On/Off History has no values: %s", error)
+                problem = "InfluxDB didn't give the values."
+        return views.show(info), problem
 
     # What a widget switches, sent by the buttons on it. It's done to what the widget shows and to nothing else, and
     # answered with the widget as it is then.

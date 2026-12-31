@@ -33,8 +33,9 @@ from mycodo.services.setups import (
     SetupService,
 )
 from mycodo.units import UnitError, Units
+from mycodo.units.automatic import automatic, number, written
 from mycodo.web import forms, operate
-from mycodo.web.devices import KINDS, Site, device_picks, look_on_bus, number
+from mycodo.web.devices import KINDS, Site, device_picks, look_on_bus
 from mycodo.web.devices import _kind_name as kind_name
 from mycodo.web.operate import text as _text
 from mycodo.widgets import WIDGETS
@@ -366,7 +367,13 @@ def add_pages(app: FastAPI, site: Site, setups: SetupService) -> None:
                 symbol = units.unit(value["unit"]).symbol
             except UnitError:
                 symbol = value["unit"]
-            values.append((value["name"] or kind_name(units, value["kind"]), number(value["value"]), symbol))
+            text = number(value["value"])
+            try:
+                if by_size := automatic(units.storage_unit(value["kind"], value["unit"]), None):
+                    text, symbol = written(units.convert(value["value"], value["unit"], by_size), by_size)
+            except UnitError:
+                pass
+            values.append((value["name"] or kind_name(units, value["kind"]), text, symbol))
         state = "" if one.name not in trying else "now" if trying[0] == one.name else "waiting"
         return DeviceView(one, _NAMES.get(one.kind, one.kind), href, values, state)
 

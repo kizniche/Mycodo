@@ -420,6 +420,10 @@ class _Making:
             return None
         if options:
             found["options"] = options
+        position = None if widget.phone_position is None else widget.phone_position + 1
+        phone = {"position": position, "height": widget.phone_height, "hidden": widget.phone_hidden or None}
+        if any(phone.values()):
+            found["phone"] = {name: one for name, one in phone.items() if one}
         return found
 
 

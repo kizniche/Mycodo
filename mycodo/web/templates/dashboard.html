@@ -55,7 +55,7 @@
   <a class="button" href="{{ path }}/{{ dashboard.id }}">{{ _("Done") }}</a>
   {% else %}
   {% if graphs %}
-  <label class="inline-label">{{ _("Graphs show") }}
+  <label class="inline-label"><span>{{ _("Graphs show") }}</span>
     <select data-dash-span autocomplete="off">
       <option value="">{{ _("as each is set") }}</option>
       {% for seconds, label in spans %}<option value="{{ seconds }}">{{ _(label) }}</option>{% endfor %}
@@ -122,7 +122,7 @@
         {% endif %}
         {% include "partials/widget_values.html" %}
         {% elif one.devices %}
-        <div class="w-part" data-devices="{{ one.devices|join(' ') }}" data-on="measurements channel status" hx-get="{{ path }}/widgets/{{ info.id }}/part" hx-trigger="refresh" data-every="60" hx-swap="innerHTML">{% include "partials/widget_values.html" %}</div>
+        <div class="w-part" data-devices="{{ one.devices|join(' ') }}" data-on="measurements channel status" hx-get="{{ path }}/widgets/{{ info.id }}/part" hx-trigger="{{ 'load, ' if info.kind == 'history' }}refresh" data-every="60" hx-swap="innerHTML">{% include "partials/widget_values.html" %}</div>
         {% else %}
         {% include "partials/widget_values.html" %}
         {% endif %}

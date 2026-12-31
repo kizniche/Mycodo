@@ -144,7 +144,9 @@ Where an option needs a value that isn't known until someone answers, or that co
 
 A dashboard is made of `rows`. Each has a `height`, and its widgets share the width between them. A widget that should be wider than the others gets a `width`, such as 3 next to two others of 1. If a widget has nothing to show, because what it's for was left out, the others close the gap.
 
-If you need every widget in one exact spot, leave out `rows` and give the dashboard a list of `widgets`, each with a `place`: its column, its row, its width, and its height, on a grid of 24 columns.
+If you need every widget in one exact spot, leave out `rows` and give the dashboard a list of `widgets`, each with a `place`: its column, its row, its width, and its height, on a grid of 24 columns. If one of them is left out, a widget of the same width above or below it takes its room, or otherwise one of the same height beside it. Rows that are left empty are closed.
+
+On a phone the widgets are one below the other, from left to right and from top to bottom. Where another order is better there, such as each value right after its own gauge, give the widgets a `phone` with a `position`, counted from 1. Those without one follow after them. It can also have a `height` in pixels, and `hidden` leaves the widget out on a phone.
 
 ## Parts
 

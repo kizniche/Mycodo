@@ -25,6 +25,13 @@ MODULE: InputModule = {
             "name": "In use",
             "help": "Of the space that can be used: Linux keeps a part of some disks for itself.",
         },
+        {
+            "channel": 3,
+            "kind": "disk_space",
+            "unit": "gigabyte",
+            "name": "Total",
+            "help": "All that can be used: what's used and what's free.",
+        },
     ],
     "options": [
         {
@@ -78,7 +85,7 @@ class SystemDisk(Input):
             raise ModuleError(f"There's no folder {folder}") from None
         except (OSError, ValueError) as error:
             raise ModuleError(f"The disk of {folder} can't be looked at: {error}") from None
-        values = {0: disk.free / 1e9, 1: disk.used / 1e9}
+        values = {0: disk.free / 1e9, 1: disk.used / 1e9, 3: (disk.used + disk.free) / 1e9}
         if disk.used + disk.free:
             values[2] = 100 * disk.used / (disk.used + disk.free)
         return values

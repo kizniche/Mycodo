@@ -82,7 +82,9 @@ A graph that isn't high enough for everything shows the most important part. Bel
 
 ## Measurement
 
-This widget shows the newest value of one or more measurements, as large as you like. A value that's gray and marked as old hasn't been updated when it should have been, because the sensor stopped responding, for example. Mycodo derives when that is from how often the sensor is read. Set **Max Age** if you want to decide it yourself.
+This widget shows the newest value of one or more measurements. The numbers are as large as the widget has room for, so to make them larger, make the widget larger. If you'd rather choose a size yourself, turn off **Fit the value to the widget**. A value that's gray and marked as old hasn't been updated when it should have been, because the sensor stopped responding, for example. Mycodo derives when that is from how often the sensor is read. Set **Max Age** if you want to decide it yourself.
+
+Lengths of time and amounts of data are written the way you'd say them: "1 d 1 h 36 min" instead of 92,160 seconds, and "4.34 GB" instead of 4,342 MB. If you'd rather have one particular unit, [select it for the measurement](measurements.md).
 
 In a low widget the values are written on one line, with their names in front of them. If it's too narrow for both, the names are shortened or left out, since the values matter more.
 
@@ -92,7 +94,9 @@ A gauge shows one value on a scale, so you can tell from a distance whether it's
 
 **Minimum** and **Maximum** are the ends of the scale. If you leave them empty, Mycodo picks ends that suit what's measured, such as 0 to 100 for a humidity in percent.
 
-Under **Color ranges** you define which values are good and which aren't, with as many ranges as you need. For a tent, that could be blue up to 18 °C, green from 18 to 26 °C, and red from 26 °C. If you give a range a name, such as "Too warm", it's shown whenever the value is in that range. Where two ranges meet, the value belongs to the later one in the list.
+The end of the scale can be a measurement as well. Select one under **Maximum from a measurement** for anything that has a limit which isn't the same everywhere: the used and the total size of a disk, or the weight of a keg and what it weighed when it was full. It has to measure the same kind of thing as the gauge. With **Show the maximum beside the value** the gauge then reads "24 of 30 GB".
+
+Under **Color ranges** you define which values are good and which aren't, with as many ranges as you need. For a tent, that could be blue up to 18 °C, green from 18 to 26 °C, and red from 26 °C. If you give a range a name, such as "Too warm", it's shown whenever the value is in that range. Where two ranges meet, the value belongs to the later one in the list. A range can also go by **How full the gauge is, in %**, so that "from 90" is right for a disk of any size.
 
 ## Indicator
 
@@ -104,6 +108,18 @@ An indicator is a light that's on or off, or a whole panel of them if you add se
 A light that's on is filled, and one that's off is a ring, so you don't have to rely on the colors. You can choose both of them: green and red are the default, but gray is often better for something that's off most of the time, like a pump. **Invert Colors** swaps them for a single light. Use it when off is the good state, such as for a leak sensor.
 
 A yellow light means that Mycodo doesn't know, because the newest value is too old or there isn't any.
+
+## On/Off History
+
+An indicator tells you what's the case right now. For many things that isn't the interesting part: you want to know how often your pump ran, how long the door of the fridge was open, or whether the heater is on more than it used to be. This widget looks back over the last hours, days, or weeks, and tells you.
+
+For each thing you add, it shows whether it's on and since when, a strip in which you can see when it was on, how often that was, and for how long in total. The share of the time and the longest time can be added, and anything you don't need can be turned off.
+
+A thing is a measurement. As with an indicator, **On from** and **On up to** set for which values it counts as on, and if both are empty, that's anything but 0. The state of an Output works without setting anything, and "over 60 °C" works just as well. You can also write your own words for the two states, such as "Running" and "Standing still", and choose their colors.
+
+Where the strip is faint, Mycodo doesn't know, because it wasn't running or the sensor didn't respond. That time doesn't count toward the share, and the widget says how much is known: "3 times in the last 5 d" if you only added the sensor five days ago, or "3 times in the known 25 d of 30 d" if there are gaps. If it was no more than 10 minutes, as during an update, and the thing was on both before and after it, it counts as having been on once.
+
+How exactly it can be told depends on the measurement. The state of an Output is recorded whenever it changes, so its times are right to the second. A temperature that's measured once a minute can't tell you about the seconds in between.
 
 ## Output
 

@@ -2,9 +2,11 @@
 
 import asyncio
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
+from mycodo.builtin.inputs import system_uptime
 from mycodo.measurements import MemoryStore, Point
 from mycodo.services import DeviceService
 from mycodo.web import graphs
@@ -72,8 +74,27 @@ def test_few_values_are_drawn_as_they_were_stored(draw, store, sensor):
     assert one["points"] == [[ms(NOON - timedelta(seconds=15 * n)), 23.0 - n] for n in (3, 2, 1)]
     assert (found["from"], found["to"]) == (ms(NOON - timedelta(hours=1)), ms(NOON))
     assert found["axes"] == [
-        {"unit": "celsius", "symbol": "°C", "own": False, "min": None, "max": None, "of": ["Temperature"]}
+        {
+            "unit": "celsius",
+            "symbol": "°C",
+            "own": False,
+            "min": None,
+            "max": None,
+            "of": ["Temperature"],
+            "by_size": "",
+        }
     ]
+
+
+def test_an_axis_of_time_or_data_goes_by_how_large_the_values_are(draw, devices, registry):
+    registry.add_file(Path(system_uptime.__file__))
+    uptime = devices.add("input", "system_uptime").measurements[0]
+    found = draw({"lines": [line(uptime)]})
+    assert found["axes"][0]["by_size"] == found["lines"][0]["by_size"] == "second"
+    # Not when its user chose a unit
+    devices.update_measurement(uptime.id, display_unit="hour")
+    found = draw({"lines": [line(uptime)]})
+    assert found["axes"][0]["by_size"] == found["lines"][0]["by_size"] == "" and found["axes"][0]["symbol"] == "h"
 
 
 def test_many_values_become_averages_with_the_lowest_and_highest(draw, store, sensor):

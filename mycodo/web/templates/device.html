@@ -197,8 +197,9 @@
           <td>
             <span class="when-narrow muted">{{ _("Shown in") }}</span>
             <select name="unit.{{ one.id }}" aria-label="{{ _('Shown in') }}">
+              {% if can_be_automatic[one.id] %}<option value="">{{ _("Automatic, by how large it is") }}</option>{% endif %}
               {% for unit, unit_name in unit_choices[one.id] %}
-              <option value="{{ '' if unit == one.storage_unit else unit }}"{% if unit == (one.display_unit or one.storage_unit) %} selected{% endif %}>{{ unit_name }}</option>
+              <option value="{{ '' if unit == one.storage_unit and not can_be_automatic[one.id] else unit }}"{% if unit == (one.display_unit or ("" if can_be_automatic[one.id] else one.storage_unit)) %} selected{% endif %}>{{ unit_name }}</option>
               {% endfor %}
             </select>
           </td>

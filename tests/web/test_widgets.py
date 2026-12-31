@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from mycodo.registry import Registry
+from mycodo.registry import InvalidOptions, Registry
 from mycodo.registry import options as option_tools
 from mycodo.web.daemon import DaemonRefused
 from mycodo.widgets import WIDGETS
@@ -92,6 +92,70 @@ def test_a_gauge_is_drawn_with_its_ranges(client, board, tank, daemon):  # noqa:
     # The settings page has a field for each end, in the unit that's shown
     page = client.get(f"/dashboards/widgets/{needle.id}").text
     assert 'value="24"' in page and "Add color range" in page
+
+
+def test_a_gauge_shows_how_much_of_how_much(client, board, daemon):  # noqa: F811
+    memory = client.devices.add("input", "system_memory")
+    by = {one.channel: one for one in memory.measurements}
+    full = {"counted": "part", "from_part": 90, "color": "red", "name": "Nearly full"}
+    options = {**chosen(by[1]), "style": "arc", "minimum": 0, "ranges": [full], "show_maximum": True}
+    options["maximum_of"] = {"measurement": by[5].id}
+    widget = client.boards.add_widget(board.id, "gauge", "", options)
+    daemon.values = {by[1].id: value(now(), 850), by[5].id: value(now(), 4000)}
+    found = part(client, widget).replace("\u00a0", " ")
+    assert ">0.85<" in found and ">of 4 GB<" in found and "Nearly full" not in found
+    daemon.values[by[1].id] = value(now(), 3700)
+    found = part(client, widget).replace("\u00a0", " ")
+    assert ">3.70<" in found and "Nearly full" in found and "g-filled c-red" in found
+    # Without the maximum it's a value like any other
+    del daemon.values[by[5].id]
+    found = part(client, widget).replace("\u00a0", " ")
+    assert ">3.70<" in found and ">GB<" in found
+    # Then nothing says how full it is
+    assert "Nearly full" not in found and 'g-filled "' in found
+    daemon.values[by[5].id] = value(now(), 0)
+    assert ">of 0 MB<" in part(client, widget).replace("\u00a0", " ")
+    # A maximum that measures something else is refused
+    with pytest.raises(InvalidOptions, match="maximum_of"):
+        client.boards.update_widget(widget.id, options=options | {"maximum_of": {"measurement": by[4].id}})
+    # One that's set, with a unit that isn't automatic
+    fan = client.devices.add("input", "fan_speed").measurements[0]
+    options = {**chosen(fan), "maximum": 6000, "show_maximum": True}
+    widget = client.boards.add_widget(board.id, "gauge", "", options)
+    daemon.values = {fan.id: value(now(), 2500)}
+    assert "of 6,000 rpm" in part(client, widget).replace("\u00a0", " ")
+
+
+def test_a_length_of_time_is_written_as_people_say_it(client, board, daemon):  # noqa: F811
+    uptime = client.devices.update(client.devices.add("input", "system_uptime").id, enabled=True)
+    (one,) = uptime.measurements
+    widget = client.boards.add_widget(board.id, "measurement", "", {"values": [chosen(one)]})
+    gauge = client.boards.add_widget(board.id, "gauge", "", chosen(one))
+    daemon.values = {one.id: value(now(), 92159.35)}
+    page = part(client, widget)
+    number, unit = '<b data-size="1.7">{}</b>', '<span class="muted u" data-size="0.9">{}</span>'
+    said = " ".join(number.format(a) + unit.format(b) for a, b in (("1", "d"), ("1", "h"), ("36", "min")))
+    assert said in page and "data-fit" in page
+    # As large as there's room for, unless a size was chosen
+    client.boards.update_widget(
+        widget.id, options=client.boards.widget(widget.id).options | {"fit_value": False, "value_size": 3}
+    )
+    page = part(client, widget)
+    assert '<b data-size="3.0">' in page and "data-fit" not in page
+    # A gauge has less room: without the smallest unit, and its scale begins at 0 of no unit
+    page = part(client, gauge)
+    assert page.count(">1</tspan><tspan") == 2 and ">h</tspan></text>" in page and ">0</text>" in page
+    assert "Uptime: Uptime: 1\u00a0d 1\u00a0h " in page and "min" not in page
+    # The numbers of its scale are those of a calendar
+    assert ">12\u00a0h<" in part(client, gauge)
+    assert "1\u00a0d 1\u00a0h 36\u00a0min" in client.get("/inputs").text
+    # On its page that's a choice beside the units
+    page = client.get(f"/inputs/{uptime.id}").text
+    assert '<option value="">Automatic, by how large it is</option>' in page and '<option value="second">' in page
+    form = {"csrf": client.csrf, f"name.{one.id}": "", f"enabled.{one.id}": "1", f"unit.{one.id}": "hour"}
+    assert client.post(f"/inputs/{uptime.id}/measurements", data=form).status_code == 303
+    assert "25.60" in part(client, widget)
+    assert '<option value="hour" selected>' in client.get(f"/inputs/{uptime.id}").text
 
 
 def test_lights_go_by_a_value_or_by_how_a_device_is_doing(client, board, tank, daemon):  # noqa: F811

@@ -14,7 +14,120 @@
       if (size >= 0.1 && size <= 20) { one.style.setProperty("--size", size); }
     });
   }
+
+  // The values of a Measurement widget are as large as there's room for, beside each other or one under the other,
+  // whichever is larger. How wide a text is differs from one computer's font to the next, so it's measured.
+  var FIT_MOST = 80;
+  var measuring = document.createElement("canvas").getContext("2d");
+  // The width of a text as a part of its size
+  function widthOf(one) {
+    var look = window.getComputedStyle(one);
+    measuring.font = look.fontWeight + " 100px " + look.fontFamily;
+    return measuring.measureText(one.textContent).width / 99;
+  }
+  function wideOf(one) { return one ? Math.ceil(one.getBoundingClientRect().width) : 0; }
+  // It goes by the outside of a widget, which nothing in it changes, or it could go on without end: a larger text can
+  // bring a scroll bar, which leaves less room for it. Only on a phone is a widget as high as what's in it.
+  var fitted = new ResizeObserver(function (all) {
+    all.forEach(function (one) {
+      var widget = one.target;
+      var now = widget.offsetWidth + (isFree(widget) ? "" : "x" + widget.offsetHeight);
+      if (widget.fittedAt === now) { return; }
+      widget.fittedAt = now;
+      fit(widget.querySelector("[data-fit]"));
+    });
+  });
+  function isFree(widget) { return root.classList.contains("dash-phone") && !widget.closest(".phone-high"); }
+  function fit(list) {
+    if (!list) { return; }
+    var body = list.closest(".w-body");
+    list.classList.remove("no-times");
+    if (!fitTo(body, list, body.offsetWidth) && list.querySelector(".w-time")) {
+      // The values matter more than when they were measured
+      list.classList.add("no-times");
+      fitTo(body, list, body.offsetWidth);
+    }
+    // There's more than fits even so, and the scroll bar takes some of the width
+    if (body.clientWidth < body.offsetWidth) { fitTo(body, list, body.clientWidth); }
+  }
+  function unitOf(size) { return Math.max(0.42 * size, Math.min(0.9, 0.9 * size)); }
+  // Whether the values are at least about as large as the text around them
+  function fitTo(body, list, outside) {
+    var values = Array.prototype.map.call(list.querySelectorAll(".w-value"), function (one) {
+      // One number with its unit, or several of a length of time
+      var numbers = Array.prototype.slice.call(one.querySelectorAll(".w-big b"));
+      var units = Array.prototype.slice.call(one.querySelectorAll(".w-big span"));
+      var added = function (sum, part) { return sum + widthOf(part); };
+      var pairs = units.length && units[0].classList.contains("u");
+      return {
+        numbers: numbers, units: units, of: one.querySelector(".w-of"), time: one.querySelector(".w-time"),
+        long: Math.max(1.8, numbers.reduce(added, 0)) + (pairs ? 0.22 * (numbers.length - 1) : units.length ? 0.3 : 0),
+        beside: units.reduce(added, 0) + (pairs ? 0.15 * units.length : 0), spaces: pairs ? 0.35 * (numbers.length - 1) : 0,
+        share: units.length ? parseFloat(units[0].getAttribute("data-size")) / 0.9 : 0
+      };
+    });
+    var look = window.getComputedStyle(body);
+    var plain = parseFloat(window.getComputedStyle(list).fontSize);
+    var wide = outside - parseFloat(look.paddingLeft) - parseFloat(look.paddingRight);
+    var high = body.clientHeight - parseFloat(look.paddingTop) - parseFloat(look.paddingBottom);
+    Array.prototype.forEach.call(list.parentNode.children, function (one) { if (one !== list) { high -= one.offsetHeight; } });
+    if (wide <= 0 || !values.length) { return true; }
+    var widget = body.closest(".w");
+    var free = isFree(widget);
+    var line = !free && widget.offsetHeight < 66;
+    var low = !free && widget.offsetHeight < 92;
+    var most = free ? 2.2 * plain : line ? 1.7 * plain : FIT_MOST;
+    var best = null;
+    var fewest = low ? values.length : 1;
+    var share = function (across) {
+      list.style.setProperty("--share", "calc((100% - " + 10 * (across - 1) + "px) / " + across + " - 0.1px)");
+    };
+    list.classList.toggle("placed", !low);
+    for (var across = values.length; across >= fewest; across--) {
+      var rows = Math.ceil(values.length / across);
+      var width = (wide - 10 * (across - 1)) / across;
+      if (width < 56 && across > fewest) { continue; }
+      // How high a name is depends on the room beside it, and not on how it was before
+      share(across);
+      var size = values.reduce(function (least, one) {
+        var time = low ? wideOf(one.time) : 0;
+        // A name above the value has no width of its own there, but it has the space beside it
+        var room = width - (time ? time + 8 : 0) - (low && !line && one.of ? 8 : 0) - one.spaces * plain;
+        // As unitOf has it: the units grow with large numbers, and are never larger than small ones
+        var units = one.beside * one.share;
+        var both = room / (one.long + 0.42 * units);
+        if (0.42 * both < 0.9 * plain) { both = (room - 0.9 * plain * units) / one.long; }
+        if (0.9 * both < 0.9 * plain) { both = Math.min(plain, room / (one.long + 0.9 * units)); }
+        var said = (one.of ? one.of.offsetHeight : 0) + (one.time && !low ? one.time.offsetHeight : 0);
+        var height = free || line ? most : ((high - 6 * (rows - 1)) / rows - said) / 1.3;
+        return Math.min(least, both, height);
+      }, most);
+      // Full rows look better than a value that's left over
+      var worth = size * (values.length % across ? 0.85 : 1);
+      if (!best || worth > best.worth * 1.05) { best = { across: across, size: size, worth: worth }; }
+      if (free && size >= 1.25 * plain) { break; }
+    }
+    var enough = free || best.size >= 0.9 * plain;
+    best.size = Math.max(best.size, 0.57 * plain);
+    list.style.setProperty("--wide", "100cqw");
+    share(best.across);
+    values.forEach(function (one) {
+      // Rounded down, as there's nothing to spare
+      var size = Math.floor(best.size / plain * 1000) / 1000;
+      one.numbers.forEach(function (number) { number.style.setProperty("--size", size); });
+      one.units.forEach(function (unit) { unit.style.setProperty("--size", Math.floor(one.share * unitOf(size) * 1000) / 1000); });
+    });
+    return enough;
+  }
+  // Those in a part of the page that's new
+  function fits(within) {
+    within.querySelectorAll("[data-fit]").forEach(function (list) {
+      fitted.observe(list.closest(".w"));
+      fit(list);
+    });
+  }
   sizes(document);
+  fits(document);
 
   // A duty cycle that's set by dragging: its number is said on the way, and it's sent when it's let go of. One is
   // sent at a time, and the newest after it. The answer draws the widget again, but not under someone who has moved
@@ -110,6 +223,7 @@
   });
   document.addEventListener("htmx:after:swap", function (event) {
     sizes(event.target || document);
+    fits(event.target || document);
     var slider = keyed && document.querySelector("#" + CSS.escape(keyed) + " [data-slides]");
     if (!slider) { return; }
     keyed = "";
@@ -482,6 +596,38 @@
     if (size >= 1) { return value.toFixed(2); }
     return value ? String(Number(value.toPrecision(3))) : "0";
   }
+  // A length of time or an amount of data as people say it, as mycodo/units/automatic.py writes it: 1 d 12 h, 4.34 GB
+  // :param stored: the unit it's stored in, second or megabyte
+  function written(value, stored) {
+    var time = stored === "second";
+    var size = Math.abs(value);
+    if (time && Math.round(size * 100) >= 6000) {
+      var exact = size < 3600 ? 1 : size < 864000 ? 60 : size < 8640000 ? 3600 : 86400;
+      var left = Math.round(size / exact) * exact;
+      var parts = [];
+      [[86400, "d"], [3600, "h"], [60, "min"], [1, "s"]].forEach(function (one) {
+        var many = Math.floor(left / one[0]);
+        left -= many * one[0];
+        if (many) { parts.push(many.toLocaleString("en") + "\u00a0" + one[1]); }
+      });
+      return (value < 0 ? "-" : "") + parts.join(" ");
+    }
+    var units = time ? [[1, "s"], [1e-3, "ms"], [1e-6, "µs"]] : [[1e6, "TB"], [1e3, "GB"], [1, "MB"], [1e-3, "kB"]];
+    var unit = !value ? [1, time ? "s" : "MB"] :
+      units.find(function (one) { return size >= one[0] * 0.999995; }) || units[units.length - 1];
+    var text = said(value / unit[0]);
+    return (text.indexOf(".") >= 0 && text.indexOf("e") < 0 ? text.replace(/\.?0+$/, "") : text) + "\u00a0" + unit[1];
+  }
+  // The steps of an axis of time are those of a clock and a calendar
+  var CLOCK = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400, 172800,
+    432000, 864000, 1728000, 4320000, 8640000];
+  function ofTime(low, high, many) {
+    if (high <= low) { high = low + (Math.abs(low) || 1); }
+    var step = CLOCK.find(function (one) { return one >= (high - low) / many; });
+    // Less than a second apart, or many years: ECharts chooses
+    if (!step || high - low < 2) { return {}; }
+    return { interval: step, min: Math.floor(low / step) * step, max: Math.ceil(high / step) * step };
+  }
   function css(name) { return getComputedStyle(root).getPropertyValue(name).trim(); }
   function colorOf(name) { return name.charAt(0) === "#" ? name : css(name === "gray" ? "--muted" : "--" + name); }
   function make(name, attributes, text) {
@@ -767,6 +913,30 @@
     this.say(some || !got.lines.length ? "" : "No values in this time.");
   };
 
+  // The ends and the steps of an axis of time, from the values that are seen on it
+  Graph.prototype.clock = function (lines, place, many) {
+    var self = this;
+    var seen = this.window || [this.got.from, this.got.to];
+    var low = Infinity;
+    var high = -Infinity;
+    function has(value) {
+      if (value === null || value === undefined) { return; }
+      low = Math.min(low, value);
+      high = Math.max(high, value);
+    }
+    lines.forEach(function (line) {
+      if (line.axis !== place) { return; }
+      ["points", "band"].forEach(function (what) {
+        self.valuesOf(line, what).forEach(function (one) {
+          if (one[0] >= seen[0] && one[0] <= seen[1]) { one.slice(1).forEach(has); }
+        });
+      });
+      if (line.drawn === "columns") { has(0); }
+    });
+    this.got.marks.forEach(function (mark) { if (mark.axis === place) { has(mark.from); has(mark.to); } });
+    return low > high ? {} : ofTime(low, high, many);
+  };
+
   Graph.prototype.optionOf = function (got, look) {
     var self = this;
     var muted = css("--muted");
@@ -785,7 +955,11 @@
     // The titles of the axes are along them, and only where there's room to read them
     var along = height - below - stripsHigh - top;
     var title = look.axis_titles && along >= 80 ? Math.round(11 * (look.title_font || 1)) : 0;
-    var values = Math.round(size * (title ? 3.8 : 4.8));
+    // "1 h 30 min" and "3000 rpm" are wider than a number
+    var values = Math.round(size * axes.reduce(function (most, axis) {
+      var unit = title ? 0 : (axis.symbol || "").length;
+      return Math.max(most, axis.by_size ? 6.2 : unit > 1 ? Math.min(3.9 + 0.55 * unit, 8) : 0);
+    }, title ? 3.8 : 4.8));
     var wide = values + (title ? title + 8 : 0);
     var left = axes.length ? wide * Math.ceil(axes.length / 2) : 10;
     var right = Math.max(14, wide * Math.floor(axes.length / 2));
@@ -808,21 +982,24 @@
       xAxis(!strips.length && !low);
       axes.forEach(function (axis, place) {
         var onOff = axis.unit === "bool";
+        var many = Math.max(1, Math.min(5, Math.round(along / 24)));
+        var clock = axis.by_size === "second" ? self.clock(shown, place, many) : {};
         yAxes.push({
           type: "value", gridIndex: 0, position: place % 2 ? "right" : "left", offset: Math.floor(place / 2) * wide,
           // As many values as there's room for, and in a low one none at its edges, where they'd be cut off
-          splitNumber: Math.max(1, Math.min(5, Math.round(along / 24))),
-          scale: true, min: axis.min !== null ? axis.min : onOff ? 0 : undefined,
-          max: axis.max !== null ? axis.max : onOff ? 1 : undefined, interval: onOff ? 1 : undefined,
+          splitNumber: many,
+          scale: true, min: axis.min !== null ? axis.min : onOff ? 0 : clock.min,
+          max: axis.max !== null ? axis.max : onOff ? 1 : clock.max, interval: onOff ? 1 : clock.interval,
           axisLine: { show: place > 1, lineStyle: { color: rule } }, axisPointer: { show: false },
           splitLine: { show: place === 0, lineStyle: { color: rule } },
-          name: title ? axis.of.join(", ") + (axis.symbol ? " (" + axis.symbol + ")" : "") : undefined,
+          name: title ? axis.of.join(", ") + (axis.symbol && !axis.by_size ? " (" + axis.symbol + ")" : "") : undefined,
           nameLocation: "middle", nameRotate: place % 2 ? -90 : 90, nameGap: values,
           nameTextStyle: { color: muted, fontSize: title }, nameTruncate: { maxWidth: along, ellipsis: "…" },
           axisLabel: {
             show: height >= 30, color: muted, fontSize: size, hideOverlap: true,
             showMinLabel: low && !onOff ? false : null, showMaxLabel: low && !onOff ? false : null,
             formatter: function (value) {
+              if (axis.by_size) { return value ? written(value, axis.by_size) : "0"; }
               return onOff ? (value ? "On" : "Off") : Number(value.toPrecision(6)) + (axis.symbol && !title ? " " + axis.symbol : "");
             }
           }
@@ -969,6 +1146,7 @@
 
   function textOf(line, value) {
     if (value === null || value === undefined) { return "–"; }
+    if (line.by_size) { return written(value, line.by_size); }
     if (line.on_off) {
       return value === 0 ? "Off" : value === 1 ? "On" : "On for " + Math.round(value * 100) + " %";
     }
@@ -990,7 +1168,10 @@
       }
       var text = textOf(line, point ? point[1] : null);
       var band = time !== null && point && point[1] !== null && near(self.valuesOf(line, "band"), time, false);
-      if (band && band[1] !== null && !line.on_off) { text += " (" + said(band[1]) + " to " + said(band[2]) + ")"; }
+      if (band && band[1] !== null && !line.on_off) { 
+        var each = function (one) { return line.by_size ? written(one, line.by_size) : said(one); };
+        text += " (" + each(band[1]) + " to " + each(band[2]) + ")";
+      }
       self.values[line.id].textContent = text;
     });
     this.at.textContent = time === null ? "" : whenText(time, this.got.to - this.got.from > 5 * 86400000);

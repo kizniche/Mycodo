@@ -14,6 +14,7 @@ import contextlib
 import hmac
 import json
 import logging
+import re
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -62,6 +63,7 @@ from mycodo.services.devices import (
 )
 from mycodo.services.notifications import NotificationService
 from mycodo.units import UnitError, Units
+from mycodo.units.automatic import automatic, number, written
 from mycodo.web import forms, graphs, operate
 from mycodo.web.ages import age_of, is_old
 from mycodo.web.daemon import DaemonClient, DaemonDown, DaemonRefused
@@ -167,6 +169,8 @@ class Value:
     time: str = ""
     # It was measured too long ago to be what it is now
     old: bool = False
+    # The unit it's stored in, where the one it's written in goes by how large it is (mycodo.units.automatic)
+    automatic: str = ""
 
 
 @dataclass
@@ -574,16 +578,9 @@ def _note(devices: DeviceService, asked: Mapping[str, str], key: str) -> dict[st
     return None
 
 
-def number(value: float) -> str:
-    """A value as text: more decimals the smaller it is, so 0.512 and 1013.2 both read well."""
-    size = abs(value)
-    if size >= 1000:
-        return f"{value:,.0f}"
-    if size >= 100:
-        return f"{value:.1f}"
-    if size >= 1:
-        return f"{value:.2f}"
-    return f"{value:.3g}" if value else "0"
+def unbroken(text: str) -> str:
+    """A text in which no number is alone at the end of a line, with its unit on the next."""
+    return re.sub(r"(?<=\d) (?=\S)", "\u00a0", text)
 
 
 def _measured_help(device: DeviceInfo, module: LoadedModule | None) -> dict[str, str]:
@@ -615,13 +612,18 @@ def shown_values(
         except UnitError:
             symbol = unit
         value = Value(measurement, measurement.name or kind_name, kind_name, unit, symbol)
+        value.automatic = automatic(measurement.storage_unit, measurement.display_unit)
         point = latest.get(measurement.id)
         if point is not None and measurement.on_change and float(point["value"]) < 0:
             # Not known from then on, and not a value to show
             point = None
         if point is not None:
             try:
-                value.text = number(units.convert(float(point["value"]), measurement.storage_unit, unit))
+                if value.automatic:
+                    value.text, value.symbol = written(float(point["value"]), value.automatic)
+                    value.text = unbroken(value.text)
+                else:
+                    value.text = number(units.convert(float(point["value"]), measurement.storage_unit, unit))
             except (UnitError, TypeError, ValueError):
                 value.text = number(float(point["value"]))
                 value.symbol = measurement.storage_unit
@@ -1225,6 +1227,7 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
                 channel_confirm=confirm,
                 fields=option_fields,
                 unit_choices=unit_choices,
+                can_be_automatic={one.id: bool(automatic(one.storage_unit, None)) for one in device.measurements},
                 periodic=device.period is not None,
                 problem=problem,
                 note=note,

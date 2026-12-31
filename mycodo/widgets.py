@@ -301,7 +301,20 @@ _MEASUREMENT: list[dict[str, Any]] = [
     },
     *_NAMED,
     {"id": "show_time", "type": "boolean", "label": "Show Timestamp", "help": "When it was measured.", "default": True},
-    _SIZE | {"id": "value_size", "label": "Value Font Size", "default": 1.7},
+    {
+        "id": "fit_value",
+        "type": "boolean",
+        "label": "Fit the value to the widget",
+        "help": "The values are as large as there's room for.",
+        "default": True,
+    },
+    _SIZE
+    | {
+        "id": "value_size",
+        "label": "Value Font Size",
+        "default": 1.7,
+        "show_if": {"option": "fit_value", "equals": False},
+    },
     _SIZE
     | {
         "id": "unit_size",
@@ -331,6 +344,14 @@ def _signal(id: str, label: str, default: str, **more: Any) -> dict[str, Any]:
     } | more
 
 
+_BY_VALUE: dict[str, Any] = {"show_if": {"option": "counted", "equals": "value"}}
+_PART: dict[str, Any] = {
+    "type": "number",
+    "min": 0,
+    "max": 100,
+    "unit": "%",
+    "show_if": {"option": "counted", "equals": "part"},
+}
 _GAUGE: list[dict[str, Any]] = [
     {
         "id": "measurement",
@@ -361,6 +382,21 @@ _GAUGE: list[dict[str, Any]] = [
         "help": "Where it ends. Empty: automatic.",
     },
     {
+        "id": "maximum_of",
+        "type": "measurement",
+        "label": "Maximum from a measurement",
+        "help": "For an end that's measured as well, such as the size of a disk. It takes the place of Maximum, and "
+        "has to measure the same kind of thing.",
+        "advanced": True,
+    },
+    {
+        "id": "show_maximum",
+        "type": "boolean",
+        "label": "Show the maximum beside the value",
+        "help": "Such as 24 of 30 GB, or 120 of 200 L. It needs a maximum that's set or measured.",
+        "default": False,
+    },
+    {
         "id": "ranges",
         "type": "group_list",
         "label": "Color ranges",
@@ -369,19 +405,35 @@ _GAUGE: list[dict[str, Any]] = [
         "max_items": LINES_MOST,
         "options": [
             {
+                "id": "counted",
+                "type": "select",
+                "label": "Goes by",
+                "choices": [
+                    {"value": "value", "label": "The value"},
+                    {"value": "part", "label": "How full the gauge is, in %"},
+                ],
+                "default": "value",
+                "required": True,
+                "help": "In % the range stays right when the maximum changes: from 90 % is nearly full on any disk.",
+            },
+            {
                 "id": "from_value",
                 "type": "measurement_value",
                 "of": "measurement",
                 "label": "From",
                 "help": "Empty: from the beginning of the gauge.",
-            },
+            }
+            | _BY_VALUE,
             {
                 "id": "to_value",
                 "type": "measurement_value",
                 "of": "measurement",
                 "label": "To",
                 "help": "Empty: to its end.",
-            },
+            }
+            | _BY_VALUE,
+            _PART | {"id": "from_part", "label": "From", "help": "Empty: from the beginning of the gauge."},
+            _PART | {"id": "to_part", "label": "To", "help": "Empty: to its end."},
             _signal("color", "Color", "green"),
             {
                 "id": "name",
@@ -514,6 +566,87 @@ def _shown(id: str, label: str, help: str = "", **more: Any) -> dict[str, Any]:
     return {"id": id, "type": "boolean", "label": label, "default": True} | ({"help": help} if help else {}) | more
 
 
+_HISTORY: list[dict[str, Any]] = [
+    {
+        "id": "things",
+        "type": "group_list",
+        "label": "What's looked at",
+        "item_label": "Measurement",
+        "max_items": LINES_MOST,
+        "options": [
+            {
+                "id": "measurement",
+                "type": "measurement",
+                "label": "Measurement",
+                "help": "Of an Input, a Function or an Output. An Output has one that says whether it's on.",
+            },
+            {
+                "id": "on_from",
+                "type": "measurement_value",
+                "of": "measurement",
+                "label": "On from",
+                "help": "From which value it counts as on: 30, for how long it was 30 °C or more. Without one here "
+                "and in the next field, it's on at any value but 0.",
+            },
+            {
+                "id": "on_to",
+                "type": "measurement_value",
+                "of": "measurement",
+                "label": "On up to",
+                "help": "Up to which value. Empty: no end.",
+            },
+            _NAME | {"help": "Shown in place of the device's and the measurement's.", "advanced": False},
+            {
+                "id": "on_text",
+                "type": "text",
+                "label": "What on is called",
+                "max_length": 50,
+                "help": 'Such as "Open" or "Too warm". Empty: On.',
+            },
+            {
+                "id": "off_text",
+                "type": "text",
+                "label": "What off is called",
+                "max_length": 50,
+                "help": 'Such as "Closed" or "All right". Empty: Off.',
+            },
+            _signal("color", "Color when on", "green"),
+            _signal(
+                "off_color",
+                "Color when off",
+                "gray",
+                help="Of the dot beside it, such as green where on means trouble. In the strip off is always gray.",
+            ),
+        ],
+    },
+    {
+        "id": "length",
+        "type": "number",
+        "label": "The last",
+        "help": "How much time it looks back, up to now.",
+        "default": 7,
+        "min": 0.1,
+        "required": True,
+    },
+    {
+        "id": "length_unit",
+        "type": "select",
+        "label": "Counted in",
+        "choices": [{"value": one, "label": one.capitalize()} for one in SECONDS],
+        "default": "days",
+        "required": True,
+    },
+    _shown("show_now", "Since when", "Whether it's on now, and for how long it has been so."),
+    _shown("show_strip", "A strip that shows when"),
+    _shown("show_times", "How often it was on"),
+    _shown("show_total", "How long it was on in total"),
+    _shown("show_part", "Which part of the time that is", default=False),
+    _shown("show_longest", "The longest time", default=False),
+    _shown("show_last", "When it was on last", "While it's off."),
+    _SIZE | {"id": "value_size", "label": "Font Size", "default": 1.0},
+]
+
+
 _ONLY_FOR_SOME = "Only users whose role may switch have them."
 _WITH_AN_AMOUNT: dict[str, Any] = {"show_if": {"option": "channel", "types": ["pwm", "amount"]}}
 _OUTPUT: list[dict[str, Any]] = [
@@ -637,6 +770,14 @@ WIDGETS: dict[str, WidgetKind] = {
             (6, 4),
             _INDICATOR,
         ),
+        _kind(
+            "history",
+            "On/Off History",
+            "How often and for how long something was on, such as a pump, a door or a heater, and since when it's as "
+            "it is now.",
+            (12, 5),
+            _HISTORY,
+        ),
         _kind("output", "Output", "What an Output is at, with buttons and a slider to switch it.", (6, 8), _OUTPUT),
         _kind("pid", "PID", "A setpoint and what's measured, and changing the setpoint.", (6, 9), _PID),
         _kind(
@@ -648,6 +789,6 @@ WIDGETS: dict[str, WidgetKind] = {
 
 
 def span_of(options: Mapping[str, Any]) -> int:
-    """How many seconds a graph shows."""
+    """How many seconds a graph or a history shows."""
     seconds = float(options.get("length") or 24) * SECONDS.get(str(options.get("length_unit")), 3600)
     return round(min(SPAN_MOST, max(SPAN_LEAST, seconds)))

@@ -2152,7 +2152,7 @@ class Daemon:
         for device in await self._in_database(self.devices.all):
             for measurement in device.measurements:
                 if measurement.id in self._shown_in:
-                    self._shown_in[measurement.id] = measurement.display_unit or measurement.storage_unit
+                    self._shown_in[measurement.id] = measurement.display_unit or ""
 
     async def _know_new_outputs(self) -> None:
         """Nobody tells of an Output that was added and isn't active yet. What's about to start may be set to use
@@ -2187,7 +2187,7 @@ class Daemon:
                 # Rescaled, say: 2.5 V isn't a pH of 2.5
                 self._reads_as[measurement.id] = reads_as
                 self.writer.forget(measurement.id)
-            self._shown_in[measurement.id] = measurement.display_unit or measurement.storage_unit
+            self._shown_in[measurement.id] = measurement.display_unit or ""
         if device.kind == DeviceKind.OUTPUT:
             self.sharing.know(device)
         self.notifier.know(device.id, device.name, device.kind)

@@ -6,9 +6,11 @@ and what's known of a channel and a measurement."""
 import asyncio
 import dataclasses
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 
+from mycodo.builtin.inputs import system_uptime
 from mycodo.daemon import functions
 from mycodo.module import About, ModuleError, uptime
 
@@ -495,6 +497,17 @@ async def test_a_value_as_its_user_reads_it(daemon, devices, regulator, registry
     await daemon.units_changed(sensor.id)
     await daemon.command(pid.id, "command", {})
     assert regulator.said[-1] == "295.61 K"
+
+
+async def test_a_length_of_time_as_people_say_it(daemon, devices, regulator, registry):
+    registry.add_file(Path(system_uptime.__file__))
+    uptime = devices.add("input", "system_uptime").measurements[0]
+    await daemon.start()
+    pid = function(devices, level={"measurement": uptime.id})
+    await daemon.reload(pid.id)
+    regulator.asked = lambda self: self.with_unit(self.options.level, 5400)
+    await daemon.command(pid.id, "command", {})
+    assert regulator.said[-1] == "1 h 30 min"
 
 
 def test_a_time_that_counts_from_when_the_computer_started(tmp_path, monkeypatch):

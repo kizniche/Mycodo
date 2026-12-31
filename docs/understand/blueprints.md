@@ -15,6 +15,8 @@ This is the best one to begin with, because it needs no sensor at all. It keeps 
 5. Press **Add all of it**, and then **Activate all of it**.
 6. **Open its dashboard**. The gauges show a value within a minute, and the graphs fill as time goes by.
 
+On a Raspberry Pi, the widget "Power supply" is worth a look after a few days. A supply that's too weak usually lets the voltage drop for only a second or two, whenever the processor is busy, and you'd have to be lucky to see it happen. It tells you how often it did in the last 30 days, and when.
+
 ## Keep a Temperature
 
 This is a small one for something you'd actually build: a terrarium, a fermenter, a germination mat, a fridge. You tell it what measures the temperature, what heats or cools, and which temperature you want, and it adds the Function that connects them and a dashboard.
