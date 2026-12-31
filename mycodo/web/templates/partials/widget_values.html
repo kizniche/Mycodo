@@ -5,7 +5,7 @@
 <div class="w-text at-{{ one.options.get('align') or 'left' }} up-{{ one.options.get('height') or 'middle' }}" data-size="{{ one.options.get('size') or 1 }}">{{ one.options.get("text") or "" }}</div>
 {% if editing and not one.options.get("text") and not one.title %}<p class="muted small">{{ _("Empty text") }}</p>{% endif %}
 {% elif one.empty %}
-<p class="muted">{{ {"output": _("No output is chosen yet."), "pid": _("No PID is chosen yet."), "device": _("No device is chosen yet."), "indicator": _("No light is set up yet.")}.get(one.info.kind, _("No measurement is chosen yet.")) }}{% if may_edit %} <a href="{{ path }}/widgets/{{ one.info.id }}">{{ _("Choose one") }}</a>{% endif %}</p>
+<p class="muted">{{ {"output": _("No output is chosen yet."), "pid": _("No PID is chosen yet."), "device": _("No device is chosen yet."), "indicator": _("No light is set up yet."), "history": _("Nothing to look back on is chosen yet.")}.get(one.info.kind, _("No measurement is chosen yet.")) }}{% if may_edit %} <a href="{{ path }}/widgets/{{ one.info.id }}">{{ _("Choose one") }}</a>{% endif %}</p>
 {% else %}
 {% if widget_problem %}<p class="error small" role="alert" data-refused>{{ widget_problem }}</p>{% endif %}
 {% if one.info.kind == "measurement" %}
@@ -13,7 +13,9 @@
   {% for value in one.values %}
   <div class="w-value{% if value.old %} old{% endif %}" title="{{ value.name }}">
     {% if value.of %}<div class="w-of">{{ value.of }}</div>{% endif %}
-    <div class="w-big"><b data-size="{{ one.options.get('value_size') or 1 }}">{{ value.text or "–" }}</b>{% if value.symbol and value.text %} <span class="muted" data-size="{{ one.options.get('unit_size') or 1 }}">{{ value.symbol }}</span>{% endif %}</div>
+    {# A length of time is long: "1 d 1 h 36 min" is written smaller than a number, but not smaller than plain text #}
+    {% set size = one.options.get("value_size") or 1 %}
+    <div class="w-big"><b data-size="{{ [size * 0.6, [size, 1]|min]|max if value.text|length > 9 and not value.symbol else size }}">{{ value.text or "–" }}</b>{% if value.symbol and value.text %} <span class="muted" data-size="{{ one.options.get('unit_size') or 1 }}">{{ value.symbol }}</span>{% endif %}</div>
     {% if one.options.get("show_time", true) %}<div class="muted w-time" data-size="{{ one.options.get('time_size') or 1 }}">{% if value.time %}<time datetime="{{ value.time }}">{{ value.time|clock }}</time>{% if value.old %} · {{ _("old") }}{% endif %}{% else %}{{ _("No value since Mycodo's start") }}{% endif %}</div>{% elif value.old %}<span class="unseen">{{ _("old") }}</span>{% endif %}
   </div>
   {% endfor %}

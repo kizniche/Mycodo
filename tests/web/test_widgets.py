@@ -125,7 +125,7 @@ def test_a_length_of_time_is_written_as_people_say_it(client, board, daemon):  #
     widget = client.boards.add_widget(board.id, "measurement", "", {"values": [chosen(one)]})
     gauge = client.boards.add_widget(board.id, "gauge", "", chosen(one))
     daemon.values = {one.id: value(now(), 92159.35)}
-    assert '<b data-size="1.7">1\u00a0d 1\u00a0h 36\u00a0min</b>' in part(client, widget)
+    assert '<b data-size="1.02">1\u00a0d 1\u00a0h 36\u00a0min</b>' in part(client, widget)
     # The numbers of its scale are those of a calendar
     assert ">12\u00a0h<" in part(client, gauge)
     assert "1\u00a0d 1\u00a0h 36\u00a0min" in client.get("/inputs").text

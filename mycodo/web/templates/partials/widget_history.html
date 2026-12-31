@@ -1,7 +1,7 @@
 {# An On/Off History: for each thing whether it's on and since when, a strip that shows when it was, and how often #}
 {% set opts = one.options %}
 {% if one.histories is none %}
-{% if widget_problem %}{% else %}<p class="muted">{{ _("Reading the past values…") }}</p>{% endif %}
+<p class="muted">{{ _("Reading the past values…") }}</p>
 {% else %}
 <ul class="w-history" data-size="{{ opts.get('value_size') or 1 }}">
   {% for thing in one.histories %}

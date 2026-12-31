@@ -192,6 +192,7 @@ a.full-out { display: none; }
   .w .state-line > form { flex: none; white-space: nowrap; }
   .w .w-output .o-state .tag ~ .tag { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .d-says p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .w-head + .w-body .h-said { display: none; }
   .w-head { min-height: 0; padding-block: 2px 0; line-height: 1.3; }
   .w-head button { min-height: 18px; }
   .w-body { padding-block: 2px; }
@@ -214,7 +215,10 @@ a.full-out { display: none; }
 }
 @container (height < 74px) {
   /* One line: what it is, and the switch beside it */
-  .w-gauge svg, .d-says { display: none; }
+  .w-gauge svg, .d-says, .h-said { display: none; }
+  .w-history { gap: 4px; }
+  .h-strip { margin-block: 2px; }
+  .w-head + .w-body .h-strip { display: none; }
   .g-beside b { font-size: 1.1rem; line-height: 1; }
   .g-said { display: flex; gap: 0 8px; white-space: nowrap; }
   .g-said .w-of { flex: 0 1 auto; width: auto; }

@@ -153,7 +153,7 @@ def said_by(page):
 
 def test_what_isnt_there_is_said(client, board, valves, store):  # noqa: F811
     empty = client.boards.add_widget(board.id, "history", "", {})
-    assert "No measurement is chosen yet" in part(client, empty)
+    assert "Nothing to look back on is chosen yet" in part(client, empty)
     state = next(one for one in valves.measurements if one.storage_unit == "bool")
     widget = client.boards.add_widget(board.id, "history", "", {"things": [chosen(state)]})
     assert "No values in the last 7 d" in said_by(part(client, widget))

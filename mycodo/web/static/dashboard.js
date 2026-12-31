@@ -841,7 +841,11 @@
     // The titles of the axes are along them, and only where there's room to read them
     var along = height - below - stripsHigh - top;
     var title = look.axis_titles && along >= 80 ? Math.round(11 * (look.title_font || 1)) : 0;
-    var values = Math.round(size * (title ? 3.8 : 4.8));
+    // "1 h 30 min" and "3000 rpm" are wider than a number
+    var values = Math.round(size * axes.reduce(function (most, axis) {
+      var unit = title ? 0 : (axis.symbol || "").length;
+      return Math.max(most, axis.by_size ? 6.2 : unit > 1 ? Math.min(3.9 + 0.55 * unit, 8) : 0);
+    }, title ? 3.8 : 4.8));
     var wide = values + (title ? title + 8 : 0);
     var left = axes.length ? wide * Math.ceil(axes.length / 2) : 10;
     var right = Math.max(14, wide * Math.floor(axes.length / 2));

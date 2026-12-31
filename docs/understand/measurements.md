@@ -6,6 +6,8 @@ A device records one or more *measurements*. An HTU21D has four, while a PID rec
 
 Almost every kind of measurement is stored in one particular unit, and displayed in the unit you prefer. Temperatures, for example, are always stored in °C. If you select °F under **Shown in**, every page displays that temperature in °F, and the setpoints you enter for it are in °F as well. Since the stored values aren't affected, you can change it as often as you like without disturbing your history.
 
+Lengths of time and amounts of data are the exception, since no single unit suits them: a computer has been running for 40 seconds or for 40 days. They're set to **Automatic, by how large it is**, which writes them as "1 d 1 h 36 min" or "4.34 GB". Select a unit if you want them all in hours, for example.
+
 All of the [kinds of measurement and their units](../reference/units.md) are listed in the reference.
 
 ## Rescaling
