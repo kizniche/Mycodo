@@ -1581,7 +1581,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <li>The Inputs begin to measure.</li>
 <li>The Functions start, and take control of their outputs.</li>
 </ol>
-<p>Functions remember what they need in order to continue. A program resumes at the day it would have reached by now, a Timer knows when it last ran, and a PID that was stopped for less than ten minutes keeps the integral it had built up.</p>
+<p>Functions remember what they need in order to continue. A program resumes at the day it would have reached by now, unless it has <a href="../methods/#steps-that-wait-for-the-measurement">steps that wait for the measurement</a>, which continue with the time they had left. A Timer knows when it last ran, and a PID that was stopped for less than ten minutes keeps the integral it had built up.</p>
 <h2 id="the-time-of-day">The time of day<a class="headerlink" href="#the-time-of-day" title="Permanent link">&para;</a></h2>
 <p>Most Raspberry Pis have no clock that keeps running while they're off. They start with the wrong time and correct it from the network, which usually takes less than a minute. A light schedule that ran in that minute could be hours off.</p>
 <p>Functions that depend on the time of day therefore wait until the clock is correct, with their outputs in the default state and <strong>Waiting until the clock is right</strong> shown on their page. If the computer has no network connection, set its clock yourself and press <strong>The clock is right</strong>. If a Function shouldn't wait, disable <strong>Wait until the clock is right</strong> in its settings.</p>

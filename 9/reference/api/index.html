@@ -7893,7 +7893,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </table>
 <h3 id="get-methodsmethod_idcurve">GET /methods/{method_id}/curve<a class="headerlink" href="#get-methodsmethod_idcurve" title="Permanent link">&para;</a></h3>
 <p>What a method gives between two moments, to draw it.</p>
-<p>A schedule is drawn as it goes by the clock in the zone. A program is drawn as it would go when started at `start`, each day beginning at that time of day. For a stretch with too many points to draw one by one, the answer has `band` in place of `points`. `begin`, `end` and `start` have their offset; in an address its + is written %2B.</p>
+<p>A schedule is drawn as it goes by the clock in the zone. A program is drawn as it would go when started at `start`, each day beginning at that time of day, and with what's measured at each step's value at once. For a stretch with too many points to draw one by one, the answer has `band` in place of `points`. `begin`, `end` and `start` have their offset; in an address its + is written %2B.</p>
 <p>In the address:</p>
 <table>
 <thead>

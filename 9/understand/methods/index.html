@@ -980,6 +980,45 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </li>
       
         <li class="md-nav__item">
+  <a href="#steps-that-wait-for-the-measurement" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Steps that wait for the measurement
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Steps that wait for the measurement">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#setting-it-up" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Setting it up
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#while-it-runs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        While it runs
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#several-programs-in-step-with-each-other" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1455,6 +1494,45 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </li>
       
         <li class="md-nav__item">
+  <a href="#steps-that-wait-for-the-measurement" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Steps that wait for the measurement
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Steps that wait for the measurement">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#setting-it-up" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Setting it up
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#while-it-runs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        While it runs
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#several-programs-in-step-with-each-other" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1599,6 +1677,66 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </table>
 <p>A step can stay at a value, change gradually to the value of the next step, follow a schedule, or do nothing. If a step is set to <strong>then it waits for you</strong>, the program remains in it until you press <strong>Next step</strong>, which is useful when the next phase depends on what you see rather than on the calendar.</p>
 <p>What happens after the last step is up to you. The program can end, which turns off whatever was following it, continue with its last value, or start over. These are the settings <strong>It runs</strong> and <strong>When it's over</strong>.</p>
+<h2 id="steps-that-wait-for-the-measurement">Steps that wait for the measurement<a class="headerlink" href="#steps-that-wait-for-the-measurement" title="Permanent link">&para;</a></h2>
+<p>A mash is supposed to be at 66 °C for an hour. That hour begins when the water reaches 66 °C, and how long the heating takes depends on the kettle, the amount of water, and how cold it was to begin with. If the time of the step were simply counted from its beginning, a slow kettle would shorten the mash. Holding a value for a certain time once it's been reached is called a <em>soak</em>, and besides brewing it's used for kilns, incubators, and pasteurization.</p>
+<p>In the steps of a program that has temperatures or other values that can be measured, change <strong>Its time counts all the time</strong> to <strong>Its time counts while the measurement is there</strong>. The step then sets the value, waits until the measurement reaches it, and counts from that moment on.</p>
+<table>
+<thead>
+<tr>
+<th>Step</th>
+<th>Lasts</th>
+<th>What it does</th>
+<th>Its time counts</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Heat the water</td>
+<td>0 minutes</td>
+<td><strong>Stays at</strong> 68 °C</td>
+<td>while the measurement is there</td>
+</tr>
+<tr>
+<td>Mash</td>
+<td>60 minutes</td>
+<td><strong>Stays at</strong> 66 °C</td>
+<td>while the measurement is there</td>
+</tr>
+<tr>
+<td>Mash out</td>
+<td>10 minutes</td>
+<td><strong>Stays at</strong> 76 °C</td>
+<td>while the measurement is there</td>
+</tr>
+<tr>
+<td>Boil</td>
+<td>60 minutes</td>
+<td><strong>Stays at</strong> 98 °C</td>
+<td>while the measurement is there</td>
+</tr>
+</tbody>
+</table>
+<p>The first step lasts 0 minutes, so it's over as soon as the water is at 68 °C. If you have to add the malt before the mash can begin, set that step to <strong>then it waits for you</strong>.</p>
+<ul>
+<li><strong>Close enough</strong> is how far from its value the measurement can be for the time to count. It's 1 °C unless you change it, either for the whole program in its settings or for a single step.</li>
+<li><strong>Should be reached within</strong> is optional. If the measurement takes longer than that to get there, the Actions you've added under <strong>When a step isn't reached in time</strong> run, so you can be told that the heater isn't working or was never turned on.</li>
+<li><strong>If it leaves that again</strong> determines what happens when the measurement drifts away after it was reached, for instance because you've added cold water. The time can wait until it's back, which is the default, go on regardless, or start over. It only starts over after a full minute, so that a single wrong reading doesn't cost you a step.</li>
+</ul>
+<p>A step that <strong>Goes in a line from</strong> one value to the next can wait as well. The setpoint then never gets further ahead of the measurement than what's close enough, so a kiln that's supposed to heat by 100 °C per hour but can't keep up will take longer, rather than having the setpoint run away from it.</p>
+<p>Allow more than 1 °C for a line like that. A PID heats harder the further the measurement is below its setpoint, and here that's never further than what's close enough. In a simulation of a kiln that was to rise by 580 °C in 5.8 hours, it took between 6.2 and 12.5 hours with 1 °C, depending on how the PID was tuned, and 6 hours at most with 5 °C. For a kiln, 5 to 10 °C is a good start. A PID that uses only its P part can stand still with 1 °C.</p>
+<div class="admonition tip">
+<p class="admonition-title">The boil</p>
+<p>Water boils at a lower temperature the higher up you are: at about 95 °C at an altitude of 1,500 meters. A step that waits for 98 °C would wait forever there. Set it to a value the kettle will actually reach.</p>
+</div>
+<h3 id="setting-it-up">Setting it up<a class="headerlink" href="#setting-it-up" title="Permanent link">&para;</a></h3>
+<p>A program can't measure anything, so something has to tell it what the temperature is. That's <a href="../../reference/functions/run_program/">Run a Program</a>, which has the setting <strong>Measurement</strong>. The PID or Bang-Bang Control that heats the kettle follows it under <strong>Goes by the run</strong>.</p>
+<p>You don't have to do this by hand. Select the program in the PID and save it: the PID will say that the program has steps that wait for a measurement, and offers the button <strong>Set that up, and save</strong>. It adds the Function with the same measurement and selects it. Activate both of them to begin.</p>
+<p>What's close enough has to be more than the distance the controller leaves the measurement from its setpoint. A Bang-Bang Control that only turns the heater on 2 °C below the setpoint could leave the kettle at 64.5 °C, and a step that wants it within 1 °C of 66 °C would never end. Mycodo refuses to save a combination like that, and tells you which of the two to change.</p>
+<h3 id="while-it-runs">While it runs<a class="headerlink" href="#while-it-runs" title="Permanent link">&para;</a></h3>
+<p>The page of the Function shows what it's doing: "Mash, until it's at 66 °C", "Mash, 42 min left", or "Mash, waits until it's back at 66 °C, 42 min left". If you need another ten minutes, press <strong>More time</strong>. That applies to this run only and leaves the program as it is. Its Actions can tell you <strong>When it's reached</strong>, which is when you'd want to know that it's time to add the malt.</p>
+<p>If the sensor stops working, the Function says "waits for the measurement", and the time waits until there is one again, whatever you've selected for when the measurement drifts away.</p>
+<p>After a power outage, it continues with the time that was left, provided that Mycodo was off for less than an hour. If it was off for longer, it waits with everything that follows it off until you press <strong>Resume</strong>, because a kettle shouldn't start heating at night when nobody expects it to. You can change how long under <strong>Goes on by itself if Mycodo was off for less than</strong>.</p>
+<p>The time counts whenever the measurement is close enough, regardless of whether anything is heating. If you pause the PID of a well-insulated kettle, the mash continues for as long as the kettle stays warm.</p>
 <h2 id="several-programs-in-step-with-each-other">Several programs in step with each other<a class="headerlink" href="#several-programs-in-step-with-each-other" title="Permanent link">&para;</a></h2>
 <p>In a grow, the temperature, the humidity, and the light all change from one phase to the next. Each needs its own program, because each has its own values, but they have to agree on which day it is. And if the plants need another week in the current phase, that shouldn't have to be changed in three places.</p>
 <p><a href="../../reference/functions/run_program/">Run a Program</a> solves this. It runs one program, keeps count of the days, and has commands to freeze the count or move it to a different day. In a PID or a Follow Function you then select it under <strong>Goes by the run</strong>, and the program of that Function will always be at the same step and day as the run. The programs need to have the same steps, but each has values of its own.</p>
@@ -1608,6 +1746,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <ul>
 <li><strong>The graph</strong> on the page of a method shows what will happen, calculated in the same way as the Function calculates it. Check it before you use the method.</li>
 <li><strong>Changes take effect immediately</strong> in everything that uses the method. A program that's running stays in its current step.</li>
+<li><strong>A program with steps that wait for the measurement</strong> is drawn as if the measurement were there at once, since nobody knows how long the heating will take. No other method can shift or scale it.</li>
 <li><strong>Times of day</strong> are those of the computer's clock, including daylight saving time.</li>
 <li><strong>A program that's followed by a PID directly</strong>, without a run, begins when the PID is activated. <strong>Start over</strong> begins it again.</li>
 </ul>
