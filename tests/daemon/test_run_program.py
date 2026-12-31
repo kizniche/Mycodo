@@ -1138,6 +1138,46 @@ async def test_it_doesnt_begin_by_itself_where_somebody_should_be_there(
         await later.stop()
 
 
+@pytest.mark.parametrize("known_before", [True, False])
+@pytest.mark.parametrize("restarted", ["computer", "only Mycodo"])
+async def test_it_doesnt_begin_by_a_clock_that_nothing_sets(
+    daemon, devices, database, builtin, store, notes, clock, service, kettle, tracks, tmp_path, monkeypatch, system,
+    restarted, known_before
+):  # fmt: skip
+    """Without a network, with "Wait until the clock is right" off."""
+    start = SimpleNamespace(name="one", seconds=1000.0)
+    monkeypatch.setattr(uptime, "now", lambda: uptime.Moment(start.name, start.seconds))
+    method = brew_day(service, {"name": "Boil", "value": 98, "length": 3600, "attended": True})
+    begins = clock.now + timedelta(days=1)
+    unmeasured = SimpleNamespace(measurement=None)
+    device = brew(devices, method, unmeasured, starts_on=f"{begins:%Y-%m-%d}", wait_for_clock=False)
+    goes_by(devices, kettle, device, method)
+    if not known_before:
+        daemon.clock = system.clock()
+    await daemon.start()
+    await shows(daemon, device, "Starts ")
+    await daemon.stop()
+    tracks.answers.clear()
+    gap = begins.replace(hour=0, minute=10, second=0, microsecond=0) - clock.now
+    clock.on(seconds=gap.total_seconds())
+    if restarted == "computer":
+        start.name, start.seconds = "two", 20.0
+    else:
+        start.seconds += gap.total_seconds()
+    later = Daemon(database, builtin, store, pending_file=tmp_path / "other.jsonl", write_interval=0.02)
+    later.methods.now = lambda *_: clock.now
+    later.clock = system.clock()
+    await later.start()
+    try:
+        await shows(later, device, "Boil, stands since Mycodo was off")
+        await eventually(lambda: tracks.answers)
+        assert {answer.what for answer in tracks.answers} == {calc.Is.NOTHING}
+        assert "Boil, until" in await later.command(device.id, "resume", {})
+        await eventually(lambda: tracks.answers[-1].value == 98.0)
+    finally:
+        await later.stop()
+
+
 async def test_done_while_it_stands_doesnt_begin_the_next_step(
     daemon, devices, database, builtin, store, notes, clock, service, kettle, tracks, tmp_path, computer
 ):

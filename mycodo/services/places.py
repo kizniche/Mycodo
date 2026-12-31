@@ -215,9 +215,9 @@ def after_off(
     since, begins = (ran.at or now).astimezone(zone), new_day(chosen, kept)
     began = record.began
     if began is not None and since < began:
-        # It hadn't begun. By a clock that isn't right it can't be said whether it has by now, and nothing reads it
-        # until that's right: it's looked at then.
-        if not right:
+        # It hadn't begun. When it hasn't yet by a clock that isn't right, it's looked at again once that's right.
+        # When it has, it stands now: what doesn't wait for the clock reads it already.
+        if not right and now < began:
             return None
         if not calc.attended_since(program, record, since, now, begins):
             return looked
