@@ -31,6 +31,10 @@ main:has(> .grid-stack) > :not(.grid-stack) { margin-inline: calc(var(--pad) - 4
 .w-text.at-center { text-align: center; } .w-text.at-right { text-align: right; }
 .w-values { flex: 1; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(92px, 100%), 1fr)); gap: 6px 10px; align-content: safe center; text-align: center; }
 .w-value { min-width: 0; overflow-wrap: anywhere; }
+/* As many beside each other as the script found to be best: what's left over is in the middle */
+.w .w-values.placed { display: flex; flex-wrap: wrap; justify-content: center; }
+.w .w-values.placed > .w-value { display: block; flex: 0 0 var(--share); }
+.w .no-times .w-time { display: none; }
 .w-of { font-size: .85rem; line-height: 1.25; color: var(--muted); }
 .w-time { line-height: 1.25; }
 .w-big { line-height: 1.15; }
@@ -89,10 +93,12 @@ main:has(> .grid-stack) > :not(.grid-stack) { margin-inline: calc(var(--pad) - 4
 .h-name { overflow-wrap: anywhere; }
 .h-strip { display: block; width: 100%; height: .9em; margin: 4px 0; border-radius: 3px; }
 .h-off { fill: var(--line); }
-.h-unknown { fill: var(--panel); }
+/* Off with most of its color gone: still a strip, and not to be taken for off */
+.h-unknown { fill: color-mix(in srgb, var(--line) 30%, var(--panel)); }
 .h-on { fill: currentColor; }
 .h-said { color: var(--muted); font-size: .9em; line-height: 1.35; }
-.h-said span:not(:last-child)::after { content: " ·"; }
+.h-said span { display: inline-block; }
+.h-said span:not(:last-child)::after { content: " ·"; white-space: pre; }
 .w .lamp { flex: none; width: 1.15em; height: 1.15em; border-radius: 50%; border: .22em solid currentColor; }
 .lamp.on, .lamp.wrong { background: currentColor; box-shadow: 0 0 .5em color-mix(in srgb, currentColor 55%, transparent); }
 .lamp.unknown { border-style: dotted; }
@@ -331,6 +337,9 @@ a.full-out { display: none; }
    script says so with dash-phone. */
 .dash-phone .dash-wide { display: none; }
 .dash-phone .dash-narrow { display: inline; }
+/* All of it on one line: what the times are for is read out, and not seen */
+.dash-phone .dash-tools .inline-label { position: relative; }
+.dash-phone .dash-tools .inline-label > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .dash-phone .grid-stack { display: flex; flex-direction: column; gap: 8px; height: auto !important; }
 .dash-phone .grid-stack > .grid-stack-item { position: static !important; width: 100% !important; height: auto !important; padding: 0; }
 .dash-phone .grid-stack > .grid-stack-item > .w { position: relative !important; inset: auto !important; height: auto !important; }

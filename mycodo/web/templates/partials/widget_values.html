@@ -9,13 +9,12 @@
 {% else %}
 {% if widget_problem %}<p class="error small" role="alert" data-refused>{{ widget_problem }}</p>{% endif %}
 {% if one.info.kind == "measurement" %}
-<div class="w-values">
+{% set fit = one.options.get("fit_value", true) %}
+<div class="w-values"{% if fit %} data-fit{% endif %}>
   {% for value in one.values %}
   <div class="w-value{% if value.old %} old{% endif %}" title="{{ value.name }}">
     {% if value.of %}<div class="w-of">{{ value.of }}</div>{% endif %}
-    {# A length of time is long: "1 d 1 h 36 min" is written smaller than a number, but not smaller than plain text #}
-    {% set size = one.options.get("value_size") or 1 %}
-    <div class="w-big"><b data-size="{{ [size * 0.6, [size, 1]|min]|max if value.long else size }}">{{ value.text or "–" }}</b>{% if value.symbol and value.text %} <span class="muted" data-size="{{ one.options.get('unit_size') or 1 }}">{{ value.symbol }}</span>{% endif %}</div>
+    <div class="w-big"><b data-size="{{ 1.7 if fit else one.options.get('value_size') or 1 }}">{{ value.text or "–" }}</b>{% if value.symbol and value.text %} <span class="muted" data-size="{{ one.options.get('unit_size') or 1 }}">{{ value.symbol }}</span>{% endif %}</div>
     {% if one.options.get("show_time", true) %}<div class="muted w-time" data-size="{{ one.options.get('time_size') or 1 }}">{% if value.time %}<time datetime="{{ value.time }}">{{ value.time|clock }}</time>{% if value.old %} · {{ _("old") }}{% endif %}{% else %}{{ _("No value since Mycodo's start") }}{% endif %}</div>{% elif value.old %}<span class="unseen">{{ _("old") }}</span>{% endif %}
   </div>
   {% endfor %}

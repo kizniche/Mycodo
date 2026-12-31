@@ -14,7 +14,82 @@
       if (size >= 0.1 && size <= 20) { one.style.setProperty("--size", size); }
     });
   }
+
+  // The values of a Measurement widget are as large as there's room for, beside each other or one under the other,
+  // whichever is larger. A character of a value is 0.6 as wide as it's high.
+  var FIT_MOST = 80;
+  var fitted = new ResizeObserver(function (all) { all.forEach(function (one) { fit(one.target); }); });
+  function fit(body) {
+    var list = body.querySelector("[data-fit]");
+    if (!list) { return; }
+    list.classList.remove("no-times");
+    if (fitTo(body, list) || !list.querySelector(".w-time")) { return; }
+    // The values matter more than when they were measured
+    list.classList.add("no-times");
+    fitTo(body, list);
+  }
+  // Whether the values are at least about as large as the text around them
+  function fitTo(body, list) {
+    var values = Array.prototype.map.call(list.querySelectorAll(".w-value"), function (one) {
+      var unit = one.querySelector(".w-big span");
+      return {
+        value: one.querySelector(".w-big b"), unit: unit, of: one.querySelector(".w-of"), time: one.querySelector(".w-time"),
+        long: 0.6 * Math.max(3, one.querySelector(".w-big b").textContent.length) + (unit ? 0.3 : 0),
+        beside: unit ? 0.55 * unit.textContent.length : 0, share: unit ? parseFloat(unit.getAttribute("data-size")) / 0.9 : 0
+      };
+    });
+    var look = window.getComputedStyle(body);
+    var plain = parseFloat(window.getComputedStyle(list).fontSize);
+    var wide = body.clientWidth - parseFloat(look.paddingLeft) - parseFloat(look.paddingRight);
+    var high = body.clientHeight - parseFloat(look.paddingTop) - parseFloat(look.paddingBottom);
+    Array.prototype.forEach.call(list.parentNode.children, function (one) { if (one !== list) { high -= one.offsetHeight; } });
+    if (wide <= 0 || !values.length) { return true; }
+    var widget = body.closest(".w").offsetHeight;
+    // On a phone a widget is as high as what's in it, unless a height was chosen
+    var free = root.classList.contains("dash-phone") && !body.closest(".phone-high");
+    var line = !free && widget < 66;
+    var low = !free && widget < 92;
+    var most = free ? 2.2 * plain : line ? 1.7 * plain : FIT_MOST;
+    var best = null;
+    var fewest = low ? values.length : 1;
+    for (var across = values.length; across >= fewest; across--) {
+      var rows = Math.ceil(values.length / across);
+      var width = (wide - 10 * (across - 1)) / across;
+      if (width < 56 && across > fewest) { continue; }
+      var size = values.reduce(function (least, one) {
+        var time = one.time ? one.time.offsetWidth : 0;
+        var room = width - (low && time ? time + 8 : 0);
+        var both = room / (one.long + 0.42 * one.beside * one.share);
+        if (0.42 * both < 0.9 * plain) { both = (room - 0.9 * plain * one.beside * one.share) / one.long; }
+        var said = (one.of ? one.of.offsetHeight : 0) + (one.time && !low ? one.time.offsetHeight : 0);
+        var height = free || line ? most : ((high - 6 * (rows - 1)) / rows - said) / 1.3;
+        return Math.min(least, both, height);
+      }, most);
+      // Full rows look better than a value that's left over
+      var worth = size * (values.length % across ? 0.85 : 1);
+      if (!best || worth > best.worth * 1.05) { best = { across: across, size: size, worth: worth }; }
+      if (free && size >= 1.25 * plain) { break; }
+    }
+    var enough = free || best.size >= 0.9 * plain;
+    best.size = Math.max(best.size, 0.65 * plain);
+    list.style.setProperty("--wide", "100cqw");
+    list.classList.toggle("placed", !low);
+    list.style.setProperty("--share", "calc((100% - " + 10 * (best.across - 1) + "px) / " + best.across + " - 0.1px)");
+    values.forEach(function (one) {
+      one.value.style.setProperty("--size", (best.size / plain).toFixed(3));
+      if (one.unit) { one.unit.style.setProperty("--size", (one.share * Math.max(0.9, 0.42 * best.size / plain)).toFixed(3)); }
+    });
+    return enough;
+  }
+  function fits() {
+    box.querySelectorAll("[data-fit]").forEach(function (list) {
+      var body = list.closest(".w-body");
+      fitted.observe(body);
+      fit(body);
+    });
+  }
   sizes(document);
+  fits();
 
   // A duty cycle that's set by dragging: its number is said on the way, and it's sent when it's let go of. One is
   // sent at a time, and the newest after it. The answer draws the widget again, but not under someone who has moved
@@ -110,6 +185,7 @@
   });
   document.addEventListener("htmx:after:swap", function (event) {
     sizes(event.target || document);
+    fits();
     var slider = keyed && document.querySelector("#" + CSS.escape(keyed) + " [data-slides]");
     if (!slider) { return; }
     keyed = "";
@@ -885,7 +961,7 @@
             show: height >= 30, color: muted, fontSize: size, hideOverlap: true,
             showMinLabel: low && !onOff ? false : null, showMaxLabel: low && !onOff ? false : null,
             formatter: function (value) {
-              if (axis.by_size) { return written(value, axis.by_size); }
+              if (axis.by_size) { return value ? written(value, axis.by_size) : "0"; }
               return onOff ? (value ? "On" : "Off") : Number(value.toPrecision(6)) + (axis.symbol && !title ? " " + axis.symbol : "");
             }
           }

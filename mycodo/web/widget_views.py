@@ -45,8 +45,6 @@ class ShownValue:
     old: bool = False
     # As a number, in the unit it's shown in
     number: float | None = None
-    # A length of time of several units, which is written smaller
-    long: bool = False
 
 
 @dataclass
@@ -92,6 +90,10 @@ class ShownHistory:
     # Nothing is known of all of that time, or only of this much of it
     nothing: bool = False
     known: str = ""
+    # What the user calls it while it's on
+    on_called: str = ""
+    # It's all the time from then on
+    known_since: bool = False
 
 
 @dataclass
@@ -175,6 +177,11 @@ def _switched(item: Mapping[str, Any], convert: Callable[[float], float | None])
     return _range(low, high).has
 
 
+def _short(text: str) -> str:
+    """A length of time without its smallest unit, where it has three: "9 d 14 h" of "9 d 14 h 24 min"."""
+    return unbroken(" ".join(text.split()[:4]))
+
+
 def _told(name: str, item: Mapping[str, Any], known: histories.History, span: float) -> ShownHistory:
     """:param span: how many seconds it looks back"""
 
@@ -188,12 +195,18 @@ def _told(name: str, item: Mapping[str, Any], known: histories.History, span: fl
         found.state = "on" if known.now else "off"
         found.called = str(item.get("on_text" if known.now else "off_text") or "")
         found.dot = found.color if known.now else str(item.get("off_color") or "gray")
-    found.lasted, found.longer = long(known.lasted), known.longer
+    found.on_called = str(item.get("on_text") or "")
+    # A few seconds would be wrong a few seconds later, as it's asked for again after up to a minute
+    found.lasted, found.longer = long(known.lasted) if known.lasted >= 60 else "", known.longer
     times = known.times
     found.times, found.total = len(times), long(known.total)
     if known.known:
         # "Never in 30 days" would be wrong of a sensor that was added yesterday
-        found.known = long(known.known) if known.known < 0.98 * span else ""
+        if known.known < 0.98 * span:
+            found.known = _short(long(known.known))
+            # Known from some time on, without much that's missing after that
+            rest = known.known + (known.stretches[0].seconds if known.stretches[0].on is None else 0)
+            found.known_since = rest >= 0.98 * span
         part = 100 * known.total / known.known
         found.part = "< 0.01\u00a0%" if 0 < part < 0.01 else f"{round_number(float(f'{part:.3g}'))}\u00a0%"
     if times:
@@ -348,6 +361,9 @@ class Views:
             else:
                 beside = f"of {round_number(most)} {symbol if options.get('show_unit', True) else ''}".rstrip()
             shown.text, shown.symbol = unbroken(shown.text), unbroken(beside)
+        if by_size == SECOND:
+            # There's little room in the arc
+            shown.text = _short(shown.text)
         found.gauge = gauges.draw(
             options.get("style") != "arc",
             low,
@@ -359,7 +375,7 @@ class Views:
             bool(options.get("show_scale", True)),
             float(options.get("value_size") or 1),
             float(options.get("unit_size") or 1),
-            said=(lambda value: unbroken(said(value, by_size))) if by_size else "{:,.6g}".format,
+            said=(lambda value: unbroken(said(value, by_size)) if value else "0") if by_size else "{:,.6g}".format,
             sizes=STEPS if by_size == SECOND else (),
         )
 
@@ -565,7 +581,6 @@ class Views:
         if by_size := graphs.by_size(measurement):
             found.text, unit = written(value, by_size, decimals)
             found.text, found.symbol = unbroken(found.text), unit if options.get("show_unit", True) else ""
-            found.long = not unit
         elif decimals is not None:
             found.text = f"{value:,.{int(decimals)}f}"
         elif graphs.is_on_off(measurement):

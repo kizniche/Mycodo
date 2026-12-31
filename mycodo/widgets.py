@@ -301,7 +301,20 @@ _MEASUREMENT: list[dict[str, Any]] = [
     },
     *_NAMED,
     {"id": "show_time", "type": "boolean", "label": "Show Timestamp", "help": "When it was measured.", "default": True},
-    _SIZE | {"id": "value_size", "label": "Value Font Size", "default": 1.7},
+    {
+        "id": "fit_value",
+        "type": "boolean",
+        "label": "Fit the value to the widget",
+        "help": "The values are as large as there's room for.",
+        "default": True,
+    },
+    _SIZE
+    | {
+        "id": "value_size",
+        "label": "Value Font Size",
+        "default": 1.7,
+        "show_if": {"option": "fit_value", "equals": False},
+    },
     _SIZE
     | {
         "id": "unit_size",

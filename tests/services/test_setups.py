@@ -159,6 +159,7 @@ def test_a_dashboard_is_arranged_for_a_phone(make, boards):
     blueprint = copy.deepcopy(BREWING)
     gauge, relay, control = blueprint["parts"][0]["dashboard"]["rows"][0]["widgets"]
     relay["phone"], control["phone"] = {"position": 3, "height": 90}, {"position": 1, "hidden": True}
+    gauge["phone"] = None
     setups = make(blueprint)
     started = answered(setups)
     setups.answer(started.id, parts=["boil"])
@@ -174,6 +175,31 @@ def test_a_dashboard_is_arranged_for_a_phone(make, boards):
     setups.answer(started.id, parts=["boil"])
     (board,) = setups.dashboards_of(setups.add(started.id))
     assert not boards.get(board.id).phone_own
+
+
+def test_a_widget_takes_the_room_of_one_left_out_above_or_below(make, boards):
+    blueprint = copy.deepcopy(BREWING)
+    gauge, relay, control = blueprint["parts"][0]["dashboard"]["rows"][0]["widgets"]
+    del control["width"]
+    never = {"kind": "text", "if": {"answer": "never", "equals": True}}
+    blueprint["questions"].append({"id": "never", "type": "boolean", "label": "Never", "default": False})
+    blueprint["parts"][0]["dashboard"] = {
+        "widgets": [
+            gauge | {"place": [0, 0, 8, 5]},
+            never | {"place": [0, 5, 8, 3]},
+            never | {"place": [8, 0, 8, 2]},
+            relay | {"place": [8, 2, 8, 6]},
+            control | {"place": [16, 0, 4, 4]},
+            never | {"place": [16, 4, 8, 4]},
+        ]
+    }
+    setups = make(blueprint)
+    started = answered(setups)
+    setups.answer(started.id, parts=["boil"])
+    (board,) = setups.dashboards_of(setups.add(started.id))
+    places = {one.name: (one.x, one.y, one.width, one.height) for one in boards.get(board.id).widgets}
+    # The last one isn't as wide as the one below it was
+    assert places == {"Wort": (0, 0, 8, 8), "Relay": (8, 0, 8, 8), "Control": (16, 0, 4, 4)}
 
 
 def everything(devices, boards):

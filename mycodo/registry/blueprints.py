@@ -824,7 +824,7 @@ def _part_of(part: Mapping[str, Any]) -> Part:
                         one.get("width", 1),
                         one.get("options", {}),
                         one.get("if"),
-                        phone=one.get("phone", {}),
+                        phone=one.get("phone") or {},
                     )
                     for one in row["widgets"]
                 ),
@@ -839,7 +839,7 @@ def _part_of(part: Mapping[str, Any]) -> Part:
                 one.get("options", {}),
                 one.get("if"),
                 tuple(one["place"]),
-                one.get("phone", {}),
+                one.get("phone") or {},
             )
             for one in dashboard.get("widgets", ())
         ),

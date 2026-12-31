@@ -132,15 +132,20 @@ def test_a_length_of_time_is_written_as_people_say_it(client, board, daemon):  #
     widget = client.boards.add_widget(board.id, "measurement", "", {"values": [chosen(one)]})
     gauge = client.boards.add_widget(board.id, "gauge", "", chosen(one))
     daemon.values = {one.id: value(now(), 92159.35)}
-    assert '<b data-size="1.02">1\u00a0d 1\u00a0h 36\u00a0min</b>' in part(client, widget)
+    page = part(client, widget)
+    assert '<b data-size="1.7">1\u00a0d 1\u00a0h 36\u00a0min</b>' in page and "data-fit" in page
+    # As large as there's room for, unless a size was chosen
+    client.boards.update_widget(
+        widget.id, options=client.boards.widget(widget.id).options | {"fit_value": False, "value_size": 3}
+    )
+    page = part(client, widget)
+    assert '<b data-size="3.0">' in page and "data-fit" not in page
+    # A gauge has less room: without the smallest unit, and its scale begins at 0 of no unit
+    page = part(client, gauge)
+    assert ">1\u00a0d 1\u00a0h<" in page and "36\u00a0min" not in page and ">0</text>" in page
     # The numbers of its scale are those of a calendar
     assert ">12\u00a0h<" in part(client, gauge)
     assert "1\u00a0d 1\u00a0h 36\u00a0min" in client.get("/inputs").text
-    # Only such a length is written smaller, however long a number is
-    other = client.devices.add("input", "system_temperature").measurements[0]
-    plain = client.boards.add_widget(board.id, "measurement", "", {"values": [chosen(other)], "show_unit": False})
-    daemon.values[other.id] = value(now(), 1234567890.0)
-    assert '<b data-size="1.7">1,234,567,890</b>' in part(client, plain)
     # On its page that's a choice beside the units
     page = client.get(f"/inputs/{uptime.id}").text
     assert '<option value="">Automatic, by how large it is</option>' in page and '<option value="second">' in page

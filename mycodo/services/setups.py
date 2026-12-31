@@ -1346,8 +1346,19 @@ class _Planner:
         return there
 
     def _placed(self, widgets: Sequence[BlueprintWidget]) -> Iterator[PlannedWidget]:
-        """Widgets that each have a place. Rows of the grid that are empty without those left out are closed."""
+        """Widgets that each have a place. Rows of the grid that are empty without those left out are closed, and where
+        others are above or below of the same width, one of them takes the room."""
         there = self._shown_ones(widgets)
+        kept = [one for one, _ in there]
+        places = {id(one): one.place for one in kept if one.place}
+        for gone in widgets:
+            if gone.place is None or any(gone is one for one in kept):
+                continue
+            x, y, wide, high = gone.place
+            for one, (left, top, width, height) in places.items():
+                if (left, width) == (x, wide) and y in (top + height, top - high):
+                    places[one] = (left, min(top, y), width, height + high)
+                    break
 
         def rows_of(listed: Sequence[BlueprintWidget]) -> set[int]:
             return {row for one in listed if one.place for row in range(one.place[1], one.place[1] + one.place[3])}
@@ -1355,7 +1366,7 @@ class _Planner:
         empty = rows_of(widgets) - rows_of([one for one, _ in there])
         for widget, options in there:
             assert widget.place is not None
-            x, y, wide, high = widget.place
+            x, y, wide, high = places[id(widget)]
             yield PlannedWidget(
                 widget.kind, widget.name, (x, y - sum(row < y for row in empty), wide, high), options, widget.phone
             )

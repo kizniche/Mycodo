@@ -168,11 +168,11 @@ def draw(
     elif numbers:
         for end, turned in ((low, LOWEST), (high, HIGHEST)):
             x, _ = point(76, turned)
-            found.ticks.append(Tick((0, 0, 0, 0), (x, 154.0), said(end)))
+            found.ticks.append(Tick((0, 0, 0, 0), (x, 158.0), said(end)))
     written = max(1, len(text))
     if needle:
         # On one line under the needle's middle, between the ends of the arc
-        room = 118 / ((written + (0.7 * len(symbol) + 0.5 if symbol else 0)) * DIGIT)
+        room = 108 / ((written + (0.7 * len(symbol) + 0.5 if symbol else 0)) * DIGIT)
         found.value_size = round(min(24 * value_size, room), 1)
         found.unit_size = round(min(16 * unit_size, room * 0.8), 1)
     else:

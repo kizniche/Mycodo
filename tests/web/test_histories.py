@@ -216,7 +216,7 @@ def test_a_switch_is_seen_at_once(client, board, valves, store, daemon):  # noqa
     daemon.values = {state.id: {"time": (datetime.now(UTC) - timedelta(seconds=5)).isoformat(), "value": 1.0}}
     page = part(client, widget)
     found = " ".join(said_by(page).split())
-    assert "On for 5 s" in found and "1 time in 7 d" in found and "dot c-green" in page
+    assert "On for less than a minute" in found and "1 time in 7 d" in found and "dot c-green" in page
 
 
 def test_how_much_of_the_time_is_known(client, board, valves, store):  # noqa: F811
@@ -224,7 +224,7 @@ def test_how_much_of_the_time_is_known(client, board, valves, store):  # noqa: F
     widget = client.boards.add_widget(board.id, "history", "", {"things": [chosen(state)], "length": 30})
     points_of(store, state, (7200, 0))
     found = " ".join(said_by(part(client, widget)).split())
-    assert "Off for 2 h" in found and "Never in the known 2 h of 30 d" in found
+    assert "Off for 2 h" in found and "Never in the last 2 h" in found
 
 
 def test_what_isnt_there_is_said(client, board, valves, store):  # noqa: F811

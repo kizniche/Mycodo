@@ -55,7 +55,7 @@
   <a class="button" href="{{ path }}/{{ dashboard.id }}">{{ _("Done") }}</a>
   {% else %}
   {% if graphs %}
-  <label class="inline-label">{{ _("Graphs show") }}
+  <label class="inline-label"><span>{{ _("Graphs show") }}</span>
     <select data-dash-span autocomplete="off">
       <option value="">{{ _("as each is set") }}</option>
       {% for seconds, label in spans %}<option value="{{ seconds }}">{{ _(label) }}</option>{% endfor %}
