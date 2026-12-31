@@ -93,7 +93,7 @@ The 60 minutes are 60 minutes, whatever the sensor says. How vigorously it boils
 
 Under **Longest time, and whether somebody should be there**, a step can have a limit. **It lasts at most** is counted from the beginning of the step, including the time it spends waiting, and not while you've frozen the program. When it's reached, one of two things happens:
 
-- **then it stops there, and what follows it is off** is for when something must have gone wrong. The pump that should have filled the kettle in 10 minutes is still running after 20, and the level switch hasn't said a word. The program stops where it is until you press **Resume**, which gives the step the same time again.
+- **then it stops there, and what follows it is off** is for when something must have gone wrong. The pump that should have filled the kettle in 10 minutes is still running after 12, and the level switch hasn't said a word. The program stops where it is until you press **Resume**, which gives the step the same time again.
 - **then the next step begins** is for when it doesn't matter that much, and going on is better than waiting.
 
 **Should be reached within** doesn't end or stop anything. It only lets you know, and you can use both: a message after 45 minutes, and a stop after 90.

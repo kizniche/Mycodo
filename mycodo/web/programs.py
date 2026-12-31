@@ -194,13 +194,21 @@ def _lasts(step: Step, others: Sequence[OtherValue]) -> str:
     return f"until {named([task.text for task in waits])} is done" if waits else ""
 
 
-def _others(step: Step, others: Sequence[OtherValue]) -> str:
+def _others(step: Step, others: Sequence[OtherValue], given: Mapping[str, Any] | None = None) -> str:
     """What a step has of the program's other values, in words: "Hot water 75 °C, Pump on". Not a switch it waits
-    for: that's said with what it waits for."""
-    waited = step.by if calc.counts_near(step) else None
+    for: that's said with what it waits for.
+
+    :param given: what the program gives now, for the step it's in. It's less than the step has while it stands, or
+        while it's frozen where somebody should be there.
+    """
+    waited, said = step.by if calc.counts_near(step) else None, []
     has = {which: value for which, value in step.others if which != waited or not isinstance(value, bool)}
-    listed = [(one, has.get(one.id)) for one in others]
-    return ", ".join(f"{one.name} {one.shown.values.text(value)}" for one, value in listed if value is not None)
+    for one in others:
+        value = has.get(one.id)
+        if value is not None:
+            off = given is not None and given.get(one.id) is None
+            said.append(f"{one.name} {'off' if off else one.shown.values.text(value)}")
+    return ", ".join(said)
 
 
 def _over(program: Program, line: StepLine) -> StepLine:
@@ -409,7 +417,8 @@ def shown(units: Units, run: RunNow, info: MethodInfo) -> ShownProgram:
         return found
     index = stands.number - 1
     found.state, found.step, found.value = "running", _named(program, index), listed[index].value
-    found.others = listed[index].others
+    found.others = _others(program.steps[index], others, answer.others)
+    listed[index] = dataclasses.replace(listed[index], others=found.others)
     # Not for a step that only takes its time: it's over before that
     if stands.longest_left is not None and _holds_up(program.steps[index]) and not (stands.cut or stands.frozen):
         found.at_most = words.time_left(stands.longest_left)

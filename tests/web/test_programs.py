@@ -376,6 +376,21 @@ def test_days_are_said_as_days(run):
 HOT, FULL = {"name": "Hot water", "kind": "temperature", "unit": "celsius"}, {"name": "Kettle full", "on_off": True}
 
 
+def test_whats_off_while_it_stands_is_said_to_be_off(run):
+    row = {"name": "Fill", "length": 600, "value": 60, "others": {"hot_water": 75, "kettle_full": True}}
+    brew = run([row | {"attended": True, "longest": 1200, "ends": "user"}], others=[HOT, FULL])
+    assert brew.shown(60).others == "Hot water 75 °C, Kettle full on"
+    # What's held at a measurement goes on
+    brew.does(calc.freeze)
+    found = brew.shown(120)
+    assert found.others == found.steps[0].others == "Hot water 75 °C, Kettle full off"
+    brew.does(calc.resume)
+    assert brew.shown(180).others == "Hot water 75 °C, Kettle full on"
+    # It lasted the longest it can
+    found = brew.shown(1400)
+    assert found.cut and found.others == "Hot water off, Kettle full off"
+
+
 def test_a_step_says_its_other_values_and_what_else_ends_it(run, devices):
     rows = [
         {"name": "Fill", "length": 0, "value": None, "others": {"kettle_full": True}, "counts": "near"},
