@@ -41,6 +41,8 @@ sudo python3 -B -m mycodo.admin install --from-source . --uv ~/mycodo-uv/bin/uv
 
 The first install takes several minutes. The installer reports each step as it goes, asks before it disables the "Welcome" page that comes with nginx, and finishes by showing the address of the web interface.
 
+Mycodo sends [anonymous statistics](../understand/statistics.md) once a day, and you can turn this off on the **System** page.
+
 ## 4. Create the first user
 
 Open that address in a browser. Mycodo creates its own certificate for the encrypted connection, which no browser can verify, so you'll be warned about it on the first visit. That's expected, and you can proceed. You'll then be asked for a username and a password for the first user, who is the Admin and has permission to do everything.

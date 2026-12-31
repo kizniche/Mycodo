@@ -132,7 +132,8 @@ def test_a_first_install_lays_out_the_installation(system, ready, influx):
         "systemctl is-enabled --quiet nginx",
         "systemctl reload nginx",
     ]
-    assert said[-2:] == [
+    assert said[-3:] == [
+        "Mycodo sends anonymous statistics once a day. You can turn this off on its System page.",
         f"Mycodo {release} is installed and running. See: mycodo-admin status",
         "The web interface: https://growbox/",
     ]
@@ -155,6 +156,8 @@ def test_installing_again_switches_to_a_new_release_and_keeps_the_one_before(sys
     assert "Stopping the daemon and the web server" in said and "Writing /etc/mycodo/mycodo.toml" not in said
     assert settings(system)["influxdb"]["token"] == token and len(influx.requests) == asked
     assert len(system.ran("useradd")) == 2
+    # Said once, not at each update
+    assert not any("anonymous statistics" in line for line in said)
     # A third: the oldest goes
     system.answers["git -C"] = Result(0, "bbbbbbbbb\n", "")
     install.install(system, options, said.append)

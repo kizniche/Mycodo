@@ -256,6 +256,8 @@ def _install_release(
     else:
         # A site Mycodo put there on an earlier install isn't left behind
         web.remove_site(system, say)
+    if previous is None:
+        say("Mycodo sends anonymous statistics once a day. You can turn this off on its System page.")
     if options.no_start:
         say(f"Mycodo {release.name} is installed. It isn't started: mycodo-admin service start")
     else:

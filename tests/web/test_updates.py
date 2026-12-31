@@ -16,6 +16,7 @@ from mycodo.db import DeviceKind
 from mycodo.registry import Registry
 from mycodo.services import DeviceService, UserService
 from mycodo.services.settings import LOOK_FOR_UPDATES, SettingsService
+from mycodo.services.statistics import STATISTICS
 from mycodo.web import updates
 from mycodo.web.app import create_app
 
@@ -91,6 +92,21 @@ def send(client, address, page="/system", **fields):
     return client.post(address, data={"csrf": token(client.get(page)), **fields})
 
 
+def test_an_admin_sees_the_statistics_and_turns_them_off_and_on(client):
+    page = client.get("/system").text
+    assert "Anonymous statistics" in page and 'name="send" value="true" data-submit-on-change checked' in page
+    assert send(client, "/system/statistics").headers["location"] == "/system#statistics"
+    assert client.settings.get(STATISTICS) == "off"
+    assert 'name="send" value="true" data-submit-on-change>' in client.get("/system").text
+    send(client, "/system/statistics", send="true")
+    assert client.settings.get(STATISTICS) == "on"
+
+
+def test_turning_the_statistics_off_needs_the_forms_token(client):
+    assert client.post("/system/statistics", data={}).status_code == 403
+    assert client.settings.get(STATISTICS) == "on"
+
+
 def test_the_system_page_says_which_version_runs_and_whether_there_is_another(client, updating):
     page = client.get("/system").text
     assert "aaaaaaaaa" in page and "2026-12-28T09:00:00Z" in page
@@ -124,12 +140,11 @@ def test_it_is_looked_now_or_once_a_day(client, updating):
     updating.refuses = "The service that updates Mycodo doesn't answer"
     refused = send(client, "/system/look")
     assert refused.status_code == 503 and "doesn&#39;t answer" in refused.text
-    assert (
-        client.settings.get(LOOK_FOR_UPDATES) is True and "data-submit-on-change checked" in client.get("/system").text
-    )
+    ticked = 'name="daily" value="true" data-submit-on-change checked'
+    assert client.settings.get(LOOK_FOR_UPDATES) is True and ticked in client.get("/system").text
     send(client, "/system/look/daily")
     assert client.settings.get(LOOK_FOR_UPDATES) is False
-    assert "data-submit-on-change checked" not in client.get("/system").text
+    assert ticked not in client.get("/system").text
     send(client, "/system/look/daily", daily="true")
     assert client.settings.get(LOOK_FOR_UPDATES) is True
 
@@ -437,9 +452,11 @@ def test_only_an_admin_can_update(client, updating):
     page = client.get("/system")
     assert "There's an update." in page.text and "An Admin can update" in page.text
     assert not any(address in page.text for address in ("/system/update", "/system/back", "/system/look"))
+    # Nor can anyone else turn the statistics off
+    assert "They're sent." in page.text and "/system/statistics" not in page.text
     csrf = token(client.get("/account"))
-    for address in ("/system/update", "/system/back", "/system/look", "/system/look/daily"):
-        form = {"csrf": csrf, "commit": NEXT, "read": "true", "release": "before", "daily": "true"}
+    for address in ("/system/update", "/system/back", "/system/look", "/system/look/daily", "/system/statistics"):
+        form = {"csrf": csrf, "send": "true", "commit": NEXT, "read": "true", "release": "before", "daily": "true"}
         assert client.post(address, data=form).status_code == 403
     for address in ("/system/update", "/system/back"):
         assert client.get(address).status_code == 403
