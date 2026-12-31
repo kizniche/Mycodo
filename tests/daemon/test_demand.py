@@ -30,6 +30,22 @@ def shown(demand, now=0.0):
     return decision.want, decision.source, decision.by
 
 
+def test_a_functions_actions_are_ended():
+    valve = Demand()
+    valve.ask("p", "Program", ON, 0, action=True)
+    valve.end_actions("p")
+    assert shown(valve) == (OFF, DEFAULT, ())
+    # What it asks for itself stays
+    valve.ask("p", "Program", ON, 1)
+    valve.end_actions("p")
+    assert shown(valve, 2)[0] == ON
+    # One that's left as it is goes off: a user stopped what it was on for
+    lamp = Demand(default=None)
+    lamp.ask("p", "Program", ON, 0, action=True)
+    lamp.end_actions("p")
+    assert shown(lamp)[0] == OFF
+
+
 def test_on_while_any_function_asks():
     fan = Demand()
     fan.control("h", "Humidity PID", 0)

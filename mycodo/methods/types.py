@@ -321,6 +321,11 @@ class Task:
     # The step doesn't end before it's done, or ends once it's done: one of the two or neither
     waits: bool = False
     ends: bool = False
+    # What ticks it off by itself once it has come: a value of the program that's measured, by its ID ("" is the
+    # program's own), and what that has to be: on or off, or at or beyond a number on one side. None: only a user does.
+    by: str | None = None
+    to: Value = None
+    side: Side = Side.ABOVE
 
 
 @dataclass(frozen=True, slots=True)
@@ -690,11 +695,15 @@ class Place:
     cut: bool = False
     off: float | None = None
     too_long: bool = False
+    # Or since a user stopped it
+    stopped: bool = False
     # When its step will have lasted the longest it can, while that goes on, and the seconds until then
     longest_at: datetime.datetime | None = None
     longest_left: float | None = None
     # Somebody should be there in its step
     attended: bool = False
+    # The program's values that a user set for this step, by their IDs, "" for its own
+    own: tuple[str, ...] = ()
     # What's to do in the step, in the order it comes. ``waits_for``: it waits at the step's end until these are done,
     # each by its text.
     to_do: tuple[ToDo, ...] = ()
@@ -752,6 +761,8 @@ class Stands:
     cut: bool = False
     off: float | None = None
     too_long: bool = False
+    # Or since a user stopped it
+    stopped: bool = False
     # What's to do in the step, in the order it comes, and the texts of those that it waits for at its end
     to_do: tuple[ToDo, ...] = ()
     waits_for: tuple[str, ...] = ()
@@ -765,6 +776,8 @@ class Stands:
     longest_left: float | None = None
     # Somebody should be there
     attended: bool = False
+    # The program's values that a user set for this step, by their IDs, "" for its own: they aren't what it says
+    own: tuple[str, ...] = ()
 
     def plain(self) -> dict[str, Any]:
         return {
@@ -791,6 +804,7 @@ class Stands:
             "cut": self.cut,
             "off": self.off,
             "too_long": self.too_long,
+            "stopped": self.stopped,
             "to_do": [one.plain() for one in self.to_do],
             "waits_for": list(self.waits_for),
             "by": self.by,
@@ -799,6 +813,7 @@ class Stands:
             "side": self.side.value,
             "longest_left": self.longest_left,
             "attended": self.attended,
+            "own": list(self.own),
         }
 
     @classmethod
@@ -829,12 +844,14 @@ class Stands:
             to_do=tuple(ToDo.from_plain(one) for one in listed(data.get("to_do")) if isinstance(one, Mapping)),
             waits_for=tuple(str(one) for one in listed(data.get("waits_for"))),
             too_long=data.get("too_long") is True,
+            stopped=data.get("stopped") is True,
             by=str(data.get("by") or ""),
             by_name=str(data.get("by_name") or ""),
             to=_value(data.get("to")),
             side=Side(data["side"]) if data.get("side") in set(Side) else Side.NEAR,
             longest_left=_number(data.get("longest_left")),
             attended=data.get("attended") is True,
+            own=tuple(str(one) for one in listed(data.get("own"))),
         )
 
 

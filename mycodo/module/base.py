@@ -255,6 +255,8 @@ class Context(Protocol):
 
     def run_actions_in_order(self, lists: Sequence[tuple[str, Mapping[str, Any]]]) -> None: ...
 
+    def end_actions(self) -> None: ...
+
     def send_message(self, text: str, title: str = "", by: Sequence[str] = (), to: Sequence[str] = ()) -> str: ...
 
 
@@ -616,6 +618,12 @@ class Function(Module):
         next begins when the one before it is done. One that still runs from before is waited for, or started
         over where the Function is set to that. What's asked for while these go on comes after them."""
         self._context.run_actions_in_order(lists)
+
+    def end_actions(self) -> None:
+        """End this Function's Actions, for one that a user stops: those that still run, and what they asked of
+        outputs, which then go off, or to what another Function wants of them. What the Function itself asks for
+        stays. Lists started after this wait until each Action has ended."""
+        self._context.end_actions()
 
 
 class Action(Module):

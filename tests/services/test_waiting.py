@@ -135,11 +135,15 @@ def test_a_controller_has_to_hold_it_closer_than_the_step_allows(devices, method
     with pytest.raises(InvalidMethod, match="Heater: "):
         methods.set_rows(mash.id, [STEPS[0] | {"near": 0.2}, STEPS[1]])
     assert methods.get(mash.id).rows[0].options["near"] is None
-    # A run that's given the program of what goes by it already
+    # What goes by a run gets another program with it, so it has to hold that close enough too
     other = methods.copy(mash.id, "Other")
     methods.change(other.id, settings={"near": 0.5})
+    with pytest.raises(InvalidOptions, match="Heater goes by this run, and can't go by that program. \"Hysteresis"):
+        devices.update(run.id, options={"program": {"method": other.id}, "measurement": kettle[0]})
+    assert devices.get(run.id).options["program"] == {"method": mash.id}
+    devices.update(heater.id, options=heats(mash, kettle, run, below=0.4))
     devices.update(run.id, options={"program": {"method": other.id}, "measurement": kettle[0]})
-    devices.update(heater.id, options=heats(other, kettle, run, below=0.4))
+    assert devices.get(heater.id).options["setpoint_method"] == {"method": other.id}
     # It holds another program of its own: how close that comes is no matter of the run's steps
     devices.update(heater.id, options=heats(mash, kettle, run, below=3.0))
 

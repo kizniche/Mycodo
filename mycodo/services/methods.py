@@ -232,6 +232,11 @@ class TaskStored(_Stored):
     # The step waits for it, or is over once it's done
     waits: StrictBool = False
     ends: StrictBool = False
+    # What ticks it off by itself: one of the program's values by its ID, its own as "", and what that has to be.
+    # None: only a user does
+    by: str | None = None
+    to: _Value = None
+    side: Side = Side.ABOVE
 
 
 class StepStored(_Stored):
@@ -387,7 +392,7 @@ def build(
                 one.counts,
                 one.near,
                 one.within,
-                tuple(Task(task.id, task.text, task.after, task.of, task.waits, task.ends) for task in one.tasks),
+                tuple(Task(**task.model_dump()) for task in one.tasks),
                 one.by,
                 one.side,
                 tuple(one.others.items()),
@@ -986,7 +991,7 @@ class MethodService:
             wrong = self._fault(holder, every)
             if wrong:
                 raise InvalidMethod(f"'{holder.name}' uses it: {wrong}")
-        if isinstance(now, Program) and (methods.can_stand(now) or now.others) and not mending:
+        if isinstance(now, Program) and (methods.can_stand(now) or methods.is_told(now) or now.others) and not mending:
             # Steps that wait for the measurement: who runs it has to know that, and hold it close enough. And what
             # goes by one of its other values needs that one.
             had = waiting.program_problems(session, self._registry, now, was.get)

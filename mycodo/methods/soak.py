@@ -27,6 +27,29 @@ def _names(found: Any) -> tuple[str, ...]:
 
 
 @dataclass(frozen=True, slots=True)
+class Own:
+    """One of the program's values as a user set it."""
+
+    # The value's ID, nothing for the program's own, and what it is. None: it gives nothing, so what goes by it is off.
+    id: str
+    value: float | bool | None
+    # Until when, in seconds since 1970. None: until the step is over
+    until: float | None = None
+    # Set while the program was frozen: somebody is there and wants it now
+    anyway: bool = False
+
+    @classmethod
+    def listed(cls, found: Any) -> tuple["Own", ...]:
+        listed = []
+        for one in found if isinstance(found, list | tuple) else ():
+            if isinstance(one, Mapping) and isinstance(one.get("id"), str):
+                value = one.get("value")
+                value = value if isinstance(value, bool) else _number(value)
+                listed.append(cls(one["id"], value, _number(one.get("until")), one.get("anyway") is True))
+        return tuple(listed)
+
+
+@dataclass(frozen=True, slots=True)
 class Soak:
     # What's measured was at the step's value. It was as it has to be when it was told last, so the time up to the
     # next telling can count. And its time goes on now, to say so: in a line that isn't the same, which can stand as
@@ -58,8 +81,9 @@ class Soak:
     cut: bool = False
     off: float | None = None
     asks: bool = False
-    # It stands so since the step lasted the longest it can, and not since Mycodo was off
+    # It stands so since the step lasted the longest it can, or since a user stopped it, and not since Mycodo was off
     too_long: bool = False
+    stopped: bool = False
     # Seconds that it stood since it was entered, frozen or cut, which its longest time doesn't count. And how much of
     # that it had when it was cut: None while it isn't.
     stood: float = 0.0
@@ -69,6 +93,8 @@ class Soak:
     came: tuple[str, ...] = ()
     # It waits at its end for a task to be done, and goes on once it is
     held: bool = False
+    # What a user set for this step, this time only, in place of what the program says
+    own: tuple[Own, ...] = ()
 
     @classmethod
     def of_more(cls, more: Mapping[str, Any]) -> "Soak":
@@ -96,11 +122,13 @@ class Soak:
             off=_number(more.get("off")),
             asks=more.get("asks") is True,
             too_long=more.get("too_long") is True,
+            stopped=more.get("stopped") is True,
             stood=max(_number(more.get("stood")) or 0.0, 0.0),
             spent=_number(more.get("spent")),
             done=_names(more.get("done")),
             came=_names(more.get("came")),
             held=more.get("held") is True,
+            own=Own.listed(more.get("own")),
         )
 
     def more(self) -> dict[str, Any]:
@@ -108,7 +136,10 @@ class Soak:
         kept = {}
         for each in dataclasses.fields(self):
             value = getattr(self, each.name)
-            if value != each.default:
+            if each.name == "own":
+                if value:
+                    kept["own"] = [dataclasses.asdict(one) for one in value]
+            elif value != each.default:
                 kept[each.name] = list(value) if isinstance(value, tuple) else value
         return kept
 
@@ -127,13 +158,20 @@ class Soak:
             off=None,
             asks=False,
             too_long=False,
+            stopped=False,
             spent=None,
         )
 
     def only_cut(self) -> "Soak":
         """In another program's step: only that it stands is still so."""
         return Soak(
-            cut=self.cut, off=self.off, asks=self.asks, too_long=self.too_long, stood=self.stood, spent=self.spent
+            cut=self.cut,
+            off=self.off,
+            asks=self.asks,
+            too_long=self.too_long,
+            stopped=self.stopped,
+            stood=self.stood,
+            spent=self.spent,
         )
 
 

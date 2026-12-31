@@ -692,6 +692,7 @@ class DeviceContext:
         self.on_message: Callable[[str, str, Sequence[str], Sequence[str]], str] | None = None
         # Starts lists of them one after the other
         self.on_actions_in_order: Callable[[Sequence[tuple[str, Mapping[str, Any]]]], None] | None = None
+        self.on_end_actions: Callable[[], None] | None = None
         # Each recorded measurement's way from the value the module reports to the value that's stored
         self._steps: dict[int, list[Callable[[float], float]]] = {}
         for number, measurement in self.measurements.items():
@@ -1010,6 +1011,12 @@ class DeviceContext:
         if not all(isinstance(which, str) and all(isinstance(name, str) for name in values) for which, values in lists):
             raise ModuleError("run_actions_in_order() takes a list's id with its values, for each")
         self._started(lambda: start(lists))
+
+    def end_actions(self) -> None:
+        end = self.on_end_actions
+        if end is None:
+            raise ModuleError(f"{self.device.name} has no Actions to end")
+        self._started(end)
 
     def send_message(self, text: str, title: str = "", by: Sequence[str] = (), to: Sequence[str] = ()) -> str:
         send = self.on_message

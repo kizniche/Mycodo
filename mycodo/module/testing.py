@@ -395,6 +395,8 @@ class FakeContext:
         self.stored_late: list[tuple[dict[int, float], datetime | None]] = []
         self.slept: list[float] = []
         self.actions_run: list[dict[str, Any]] = []
+        # How often the module ended them
+        self.actions_ended = 0
         # Which list each of them was for: "" where a Function has one
         self.lists_run: list[str] = []
         self.problems: list[str] = []
@@ -515,6 +517,9 @@ class FakeContext:
     def run_actions_in_order(self, lists: Sequence[tuple[str, Mapping[str, Any]]]) -> None:
         for which, values in lists:
             self.run_actions(which, values)
+
+    def end_actions(self) -> None:
+        self.actions_ended += 1
 
     def problem(self, message: str) -> None:
         """What the module said is wrong, the newest last: "" when it was right again."""

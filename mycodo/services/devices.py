@@ -44,6 +44,7 @@ from mycodo.hardware.i2c import SYS
 from mycodo.hardware.i2c import buses as i2c_buses
 from mycodo.hardware.i2c import identity as bus_identity
 from mycodo.module import ModuleError
+from mycodo.module.program import PROGRAM, RUN_MODULE
 from mycodo.registry import InvalidOptions, LoadedModule, Registry, UnknownModule, pre_output
 from mycodo.registry import options as option_tools
 from mycodo.registry.check import PERIOD_MAX
@@ -873,9 +874,11 @@ class DeviceService:
             if not isinstance(options, _Unset):
                 if module is None:
                     raise ServiceError(f"The module {device.module} isn't installed, so its options can't be changed")
+                was = dict(device.options or {})
                 if some:
-                    options = {**(device.options or {}), **options}
-                self._set_options(session, device, module, options, edit_code, checked)
+                    options = {**was, **options}
+                self._set_options(session, device, module, options, edit_code, checked, by_itself=some)
+                self._take_along(session, device, module, was, checked)
                 self._not_its_functions_own(session, device, module)
                 self._commands_there_are(session, device, module)
                 # All of them, as this version of the module has them
@@ -1782,10 +1785,12 @@ class DeviceService:
         edit_code: bool,
         checked: str | None,
         keep_secrets: bool = True,
+        by_itself: bool = False,
     ) -> None:
         """Check options against the module and what they refer to, save them, and rewrite the index of their uses.
 
         :param checked: what the module has looked at already, in a process of its own (see ``_ToCheck``)
+        :param by_itself: the device's own module changes them, which sees to where a program it picks goes on
         """
         before = device.options or {}
         if not isinstance(values, Mapping):
@@ -1847,7 +1852,8 @@ class DeviceService:
         if module.cls is None and "validate" in module.methods and key != checked and key not in seen:
             # Only now: a user's code isn't run for what can't be saved anyway
             raise _ToCheck(module, validated, key)
-        self._goes_on(session, device, module, before, stored)
+        if not by_itself:
+            self._goes_on(session, device, module, before, stored)
         self._measures_a_method(session, device, module, stored)
         device.options = stored
         self._listed_measurements(session, device, module, before, stored)
@@ -1856,6 +1862,30 @@ class DeviceService:
                 # One of its own that was just taken off its list
                 raise InvalidOptions({reference.option: "This measurement doesn't exist any more"})
         index_uses(device, found)
+
+    def _take_along(
+        self, session: Session, run: Device, module: LoadedModule, was: Mapping[str, Any], checked: str | None
+    ) -> None:
+        """Another program was picked for a run: what goes by that with the run's own program gets the new one too, or
+        it would go through the one before at the times of this one. Refused when that has no use for it, with why.
+
+        :param was: the run's options before
+        """
+        if run.module != RUN_MODULE:
+            return
+        had, has = waiting.its_program(module, was), waiting.its_program(module, run.options or {})
+        if not had or not has or had == has:
+            return
+        # All of them before the first is changed: that's looked up by what they have
+        for reader, path, (reads, _) in list(waiting.read_by(session, self._registry, run, had)):
+            options = copy.deepcopy(reader.options or {})
+            option_tools.set_path(options, option_tools.by_its_place(options, path), {"method": has})
+            try:
+                self._set_options(session, reader, reads, options, True, checked)
+            except InvalidOptions as error:
+                why = next(iter(error.errors.values()), str(error))
+                said = f"{reader.name} goes by this run, and can't go by that program. {why}"
+                raise InvalidOptions({PROGRAM: said}) from None
 
     def _goes_on(
         self,

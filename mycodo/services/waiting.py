@@ -48,7 +48,7 @@ def problems(
                 found[_beside(path, option)] = NO_SUCH_VALUE
         if isinstance(program, Program):
             found |= _cant_give(session, registry, module, options, path, program)
-        if not isinstance(program, Program) or not methods.can_stand(program):
+        if not isinstance(program, Program) or not (methods.can_stand(program) or methods.is_told(program)):
             continue
         waits_for = waited_for(program)
         if chosen.by:
@@ -72,9 +72,9 @@ def problems(
         if others_by:
             found |= _others(session, registry, others_by, chosen, program)
         if not found.keys() & {measured_by, others_by}:
-            for name, option, reader in _readers(session, registry, device, program):
+            for reads, option, reader in read_by(session, registry, device, program.id):
                 if wrong := _too_far(session, registry, *reader, option, program):
-                    found[path] = f"{name} goes by this. {next(iter(wrong.values()))}"
+                    found[path] = f"{reads.name} goes by this. {next(iter(wrong.values()))}"
     return found
 
 
@@ -84,14 +84,20 @@ def _beside(path: str, option: str) -> str:
 
 
 def waited_for(program: Program) -> set[str]:
-    """The IDs of the values that steps of a program wait for, its own as ""."""
-    return {step.by for step in program.steps if methods.counts_near(step)}
+    """The IDs of the values that steps of a program wait for, or that tick off what's to do in them, its own as
+    ""."""
+    return ticks_off(program) | {step.by for step in program.steps if methods.counts_near(step)}
+
+
+def ticks_off(program: Program) -> set[str]:
+    """The IDs of the values that tick off something to do."""
+    return {task.by for step in program.steps for task in step.tasks if task.by is not None}
 
 
 def _only_measured(program: Program) -> set[str]:
     """Those of them that have to be measured: a step that waits for one can't end in another way by itself or by
-    "Done"."""
-    return {
+    "Done", or it's to tick off something."""
+    return ticks_off(program) | {
         step.by
         for step in program.steps
         if methods.counts_near(step)
@@ -108,7 +114,8 @@ def _others(
     for value in sorted(_only_measured(program) - {""} - set(measured)):
         other = methods.other_of(program, value)
         if other is not None and listed not in found:
-            found[listed] = f'The program has steps that wait for "{other.name}": add the measurement for that'
+            does = "something to do that's done by" if value in ticks_off(program) else "steps that wait for"
+            found[listed] = f'The program has {does} "{other.name}": add the measurement for that'
     for value, measurement in measured.items():
         other = methods.other_of(program, value)
         if other is not None and other.kind and (why := _of_another_kind(session, registry, measurement, other)):
@@ -135,24 +142,27 @@ def _runs(session: Session, registry: Registry, run_id: str) -> str:
     """The ID of the program that a run has."""
     run = session.get(Device, run_id)
     module = registry.find(run.kind, run.module) if run is not None else None
-    if run is None or module is None:
-        return ""
-    picked = option_tools.methods_chosen(module.options, run.options or {}).values()
+    return its_program(module, run.options or {}) if run is not None and module is not None else ""
+
+
+def its_program(module: LoadedModule, options: Mapping[str, Any]) -> str:
+    """The ID of the program that something has at a place of its own."""
+    picked = option_tools.methods_chosen(module.options, options).values()
     return next((chosen.method for chosen in picked if not chosen.by), "")
 
 
-def _readers(
-    session: Session, registry: Registry, run: Device, program: Program
-) -> Iterator[tuple[str, str, tuple[LoadedModule, Mapping[str, Any]]]]:
-    """What goes by a run with the run's own program: its name, the option with that, and its module and options."""
+def read_by(
+    session: Session, registry: Registry, run: Device, program_id: str
+) -> Iterator[tuple[Device, str, tuple[LoadedModule, Mapping[str, Any]]]]:
+    """What goes by a run with the run's own program: the device, the option with that, and its module and options."""
     pointing = select(Reference.from_device_id).where(Reference.to_device_id == run.id)
     for device in session.scalars(select(Device).where(Device.id.in_(pointing)).order_by(Device.name)):
         module = registry.find(device.kind, device.module)
         if module is None:
             continue
         for path, chosen in option_tools.methods_chosen(module.options, device.options or {}).items():
-            if chosen.by == run.id and chosen.method == program.id:
-                yield device.name, path, (module, device.options or {})
+            if chosen.by == run.id and chosen.method == program_id:
+                yield device, path, (module, device.options or {})
 
 
 def _of_another_kind(session: Session, registry: Registry, measurement_id: str, program: Program | Other) -> str:

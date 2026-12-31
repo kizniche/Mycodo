@@ -242,6 +242,15 @@ class Demand:
         if not own:
             self._taken.pop(function, None)
 
+    def end_actions(self, function: str) -> None:
+        """What one of a Function's Actions asked for ends. Left as it is, it goes off: a user stopped what it was
+        for."""
+        ask = self._asks.get(function)
+        if ask is not None and ask.action:
+            self._ends_off = True
+            del self._asks[function]
+            self._taken.pop(function, None)
+
     def lapse(self, function: str, at: float) -> None:
         """End a Function's request at a time, unless it asks again before: one that's started again
         with other settings has a moment to say what it wants now. Not what one of its Actions asked for."""
