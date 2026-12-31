@@ -1,0 +1,46 @@
+{# A program that runs: the step it's in above its drawing, and its buttons under it. The drawing isn't in here: it asks for its values itself #}
+{% set run, opts = one.program, one.options %}
+{% set where = path ~ "/widgets/" ~ one.info.id ~ "/command/" %}
+{% macro press(id, label, sure=false) %}
+<form method="post" action="{{ where }}{{ id }}" hx-post="{{ where }}{{ id }}" hx-target="closest .w-part" hx-swap="innerHTML"><input type="hidden" name="csrf" value="{{ csrf }}">{% if sure %}<input type="hidden" name="sure" value="1">{% endif %}{% if caller %}{{ caller() }}{% endif %}<button type="submit">{{ label }}</button></form>
+{% endmacro %}
+{# The step can be over while it's being asked: then it's refused #}
+{% macro only_here(id, label) %}
+{% call press(id, label, true) %}<input type="hidden" name="shown.step" value="1"><input type="hidden" name="option.step" value="{{ run.number }}"><input type="hidden" name="shown.round" value="1"><input type="hidden" name="option.round" value="{{ run.round }}">{% endcall %}
+{% endmacro %}
+{% macro leave(id, label, question, yes, ask) %}
+{% if ask %}
+<details class="drop r-ask"><summary class="button">{{ label }}</summary><div class="r-sure"><span>{{ question }}</span> {{ only_here(id, yes) }}</div></details>
+{% else %}{{ only_here(id, label) }}{% endif %}
+{% endmacro %}
+<div class="r-head">
+{% if not one.title %}<div class="w-of">{% if may_open %}<a href="{{ one.href }}">{{ one.row.device.name }}</a>{% else %}{{ one.row.device.name }}{% endif %}</div>{% endif %}
+{% if run and run.state == "running" and not one.row.waits_for_clock %}
+  {% if one.row.message %}<p class="bad-text small">{{ one.row.message }}</p>{% endif %}
+  {% if opts.get("show_step", true) %}
+  <div class="r-now">
+    <span class="r-step"><b>{{ run.step }}</b>, {{ run.value }}{% if run.round > 1 %} <span class="muted">({{ _("round %(round)s", round=run.round) }})</span>{% endif %}</span>
+    {% if run.days %}<span class="r-left"><b data-size="{{ opts.get('value_size') or 1 }}">{{ _("Day %(day)s", day=run.day) }}</b> <span class="muted">{{ _("of %(days)s", days=run.days) }}</span></span>
+    {% elif run.left %}<span class="r-left"><b data-size="{{ opts.get('value_size') or 1 }}">{{ run.left }}</b> <span class="muted">{{ _("left") }}</span></span>{% endif %}
+  </div>
+  {% endif %}
+  {% if run.why %}<p class="r-why{% if run.late %} warn-text{% endif %}">{{ run.why[0]|upper }}{{ run.why[1:] }}{% if run.late %}, {{ _("later than it should be") }}{% endif %}</p>{% elif run.late %}<p class="r-why warn-text">{{ _("Later than it should be") }}</p>{% endif %}
+  {% if opts.get("show_next", true) %}
+  <p class="muted small r-next"><span>{% if run.next %}{{ _("Then: %(step)s", step=run.next) }}{% elif run.last %}{{ _("The last step") }}{% endif %}</span>
+    {% if run.ends %}<span>{{ _("Ends") }} <time{% if run.ends_far %} data-with-day{% endif %} data-short datetime="{{ run.ends.isoformat() }}">{{ run.ends.isoformat()|clock }}</time>{% if run.earliest %} {{ _("at the earliest") }}{% endif %}, {{ _("in %(time)s", time=run.ends_in) }}</span>{% endif %}</p>
+  {% endif %}
+{% else %}{% include "partials/widget_run_state.html" %}{% endif %}
+</div>
+{% if may_run and opts.get("controls", true) %}
+<div class="bar r-controls">
+  {% if not one.row.device.enabled %}{% include "partials/widget_activate.html" %}
+  {% elif run and run.state == "running" %}
+  {% set ask = opts.get("ask", true) %}
+  {% if run.frozen or run.cut %}{{ press("resume", _("Resume")) }}{% else %}{{ press("freeze", _("Freeze")) }}{% endif %}
+  {{ leave("previous_step", _("Previous step"), _("Go back a step?") if run.number > 1 else _("Begin this step again?"), _("Yes, go back") if run.number > 1 else _("Yes, begin again"), ask) }}
+  {{ leave("next_step", _("Next step"), _("End this step now?"), _("Yes, end it"), ask and not run.waits_for_you) }}
+  {% set minutes = opts.get("add_minutes", 5) or 0 %}
+  {% if minutes and not run.days %}{% call press("more_time", "+ " ~ minutes|plain ~ " min") %}<input type="hidden" name="shown.minutes" value="1"><input type="hidden" name="option.minutes" value="{{ minutes }}">{% endcall %}{% endif %}
+  {% endif %}
+</div>
+{% endif %}

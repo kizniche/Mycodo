@@ -14,7 +14,7 @@ A report consists of four values and an ID:
 - the number of outputs, where a board with several relays counts as one
 - an ID of 10 characters
 
-The names of your devices, your measurements, your settings and your users are never part of it. The **System** page shows the current values under **Anonymous statistics**, along with the time of the last report.
+The names of your devices, your measurements, your settings and your users are never part of it. **View collected statistics** on the **System** page opens the last report exactly as it was sent, or the one that would be sent if there hasn't been any.
 
 ## The ID
 

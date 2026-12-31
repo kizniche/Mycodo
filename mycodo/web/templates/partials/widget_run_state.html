@@ -1,0 +1,16 @@
+{# What the widgets of a program say while it isn't in a step, and the button that activates its Function #}
+{% set run = one.program %}
+{% if one.row.message %}<p class="bad-text small">{{ one.row.message }}</p>{% endif %}
+{% if not run %}
+<p class="muted">{{ _("%(name)s has no program that can be used.", name=one.row.device.name) }}{% if may_open %} <a href="{{ one.href }}">{{ _("Open it") }}</a>{% endif %}</p>
+{% elif run.state == "inactive" %}
+<p><span class="tag inactive">{{ _("Inactive") }}</span> <span class="muted">{{ _("The program begins when it's activated.") }}</span></p>
+{% elif one.row.waits_for_clock %}
+<p class="muted">{{ _("It waits until the system's clock is right.") }}</p>
+{% elif run.state == "not_started" %}
+<p><b>{{ run.says }}</b></p>
+{% elif run.state == "finished" %}
+<p><b>{{ run.says }}</b></p>
+{% elif run.state == "problem" %}
+<p class="bad-text">{{ run.says }}</p>
+{% endif %}

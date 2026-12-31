@@ -1,0 +1,12 @@
+{# Which commit a version of Mycodo is, and how far master is beyond the one that's offered #}
+{% macro commit(name, date, on_github=true) -%}
+{%- if on_github %}<a href="https://github.com/kizniche/Mycodo/commit/{{ name }}" rel="noreferrer" target="_blank"><code>{{ name[:9] }}</code></a>{% else %}<code>{{ name[:9] }}</code>{% endif %}{% if date %}, <time data-with-day datetime="{{ date }}">{{ date }}</time>{% endif %}
+{%- endmacro %}
+{% macro beyond(found) %}
+{% set ones = found.beyond or [] %}
+{% if ones %}
+{% set head, _number, _title, why = ones[0] %}
+<p>{% if found.state == "update" %}{{ _("Master is further than this update.") }}{% else %}{{ _("Master is further than the version that runs here.") }}{% endif %} {{ _("Its newest commit is") }} {{ commit(head, "") }}, {% if why == "running" %}<b>{{ _("whose tests are still running.") }}</b> {{ _("Once they pass, you can update to it and get everything before it.") }}{% elif why == "failed" %}<b>{{ _("whose tests failed.") }}</b> {{ _("The next commit that passes contains it, and everything before it.") }}{% else %}<b>{{ _("whose tests stopped before they were done.") }}</b> {{ _("The next commit that passes contains it, and everything before it.") }}{% endif %} {{ _("What you don't get yet:") }}</p>
+<ul>{% for _name, number, title, _why in ones %}<li>{{ title }}{% if number %} <a class="small" href="https://github.com/kizniche/Mycodo/pull/{{ number }}" rel="noreferrer" target="_blank">#{{ number }}</a>{% endif %}</li>{% endfor %}{% if found.beyond_more %}<li class="muted">{{ _("and maybe more") }}</li>{% endif %}</ul>
+{% endif %}
+{% endmacro %}

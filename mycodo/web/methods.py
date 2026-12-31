@@ -16,7 +16,7 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
@@ -26,6 +26,7 @@ from starlette.datastructures import FormData
 
 from mycodo import methods as calculation
 from mycodo.db import Permission
+from mycodo.db.base import new_id
 from mycodo.methods import LONGEST, MOST_POINTS, How, Laid
 from mycodo.methods.schedule import MONTHS, WEEKDAYS
 from mycodo.methods.words import says
@@ -43,6 +44,9 @@ from mycodo.web.operate import text as _text
 from mycodo.web.operate import typed_number as _number
 from mycodo.zone import system_zone
 
+if TYPE_CHECKING:
+    from mycodo.web.programs import ShownProgram
+
 PATH = "/methods"
 # A table of the most points there can be has this many fields, and some
 MOST_FIELDS = MOST_POINTS * 12
@@ -59,6 +63,8 @@ ON_OFF, PLAIN = "on_off", "plain"
 SINE = ("lowest", "highest", "waves", "peak")
 BEZIER = ("shift_angle", "x0", "y0", "x1", "y1", "x2", "y2", "x3", "y3")
 _ROW = re.compile(r"row\.(\d{1,6})\.(\w+)")
+# In a step's row: something to do in it
+_TASK = re.compile(r"task(\d{1,3})_([a-z_]+)")
 
 Typed = dict[str, str]
 
@@ -230,6 +236,8 @@ class Table:
             in_days = options.get("counted") == "days"
             number, unit = (plain(length), "days") if in_days else length_typed(length, days=False)
             within, within_unit = length_typed(options.get("within") or 0, days=False)
+            for index, task in enumerate(_tasks(options)):
+                found |= {f"task{index}_{name}": typed for name, typed in task_typed(task).items()}
             return found | {
                 "counts": str(options.get("counts") or "always"),
                 "near": self.shown.distance_text(options.get("near")),
@@ -251,6 +259,33 @@ class Table:
             "after": after,
             "after_unit": unit,
         }
+
+    def _tasks_stored(self, row: Typed, before: Mapping[str, Any] | None) -> list[dict[str, Any]]:
+        saved = {str(task.get("id")): task for task in _tasks(before or {})}
+        found = []
+        for _, task in tasks_typed(row):
+            if not task["text"] and task["after"] in ("", "0"):
+                # Nothing was typed in it, or it was emptied
+                continue
+            was = saved.get(task["id"])
+            shown = task_typed(was) if was is not None else {}
+            if was is not None and all(task[name] == shown[name] for name in ("after", "after_unit")):
+                after = was.get("after") or 0.0
+            else:
+                try:
+                    after = length_stored(task["after"] or "0", task["after_unit"])
+                except _Wrong:
+                    raise _Wrong(f'when "{task["text"]}" comes needs a length of time') from None
+            found.append(
+                {
+                    "id": task["id"] or new_id(),
+                    "text": task["text"],
+                    "after": after,
+                    "of": task["of"],
+                    "waits": task["waits"] == "wait",
+                }
+            )
+        return found
 
     def new(self, before: Typed | None) -> Typed:
         """An empty row to fill in, after another: the day it's on and what's likely to be next are filled in."""
@@ -277,7 +312,10 @@ class Table:
     @staticmethod
     def is_empty(row: Typed) -> bool:
         """A new row that nothing was typed in."""
-        return not any(row.get(name) for name in ("id", "name", "value", "length", "time", "at", "after", "schedule"))
+        names = ("id", "name", "value", "length", "time", "at", "after", "schedule")
+        return not any(row.get(name) for name in names) and not any(
+            text for key, text in row.items() if key.startswith("task") and key.endswith("_text")
+        )
 
     def stored(self, row: Typed) -> dict[str, Any]:
         """A typed row as it's stored. Raises _Wrong for what can't be read."""
@@ -322,7 +360,7 @@ class Table:
             # A step without a value has nothing to be at, and what its fields said goes with it
             waits = row["counts"] == "near" and does in numbers
             found["counts"] = "near" if waits else "always"
-            found |= {"near": None, "within": 0.0}
+            found |= {"near": None, "within": 0.0, "tasks": self._tasks_stored(row, before)}
             if waits:
                 same = before is not None and kept("near")
                 found["near"] = before.get("near") if before and same else self.shown.distance_number(row["near"])
@@ -391,12 +429,20 @@ class Table:
     def changed(self, rows: list[Typed], do: str, form: FormData) -> tuple[list[Typed], str]:
         """The rows after one of the table's buttons, and what to say when it couldn't be done."""
         what, _, which = do.partition(".")
+        which, _, task = which.partition(".")
         at = int(which) if which.isdecimal() and len(which) < 7 else len(rows)
         rows = list(rows)
         if what == "add":
             rows.insert(at + 1, self.new(rows[min(at, len(rows) - 1)] if rows else None))
         elif what == "remove" and at < len(rows):
             del rows[at]
+        elif what == "task" and at < len(rows):
+            # One more thing to do in a step, in the unit its length is in
+            number = max((number for number, _ in tasks_typed(rows[at])), default=-1) + 1
+            empty = task_typed({}) | {"id": new_id(), "after": "", "after_unit": rows[at]["length_unit"]}
+            rows[at] = rows[at] | {f"task{number}_{name}": typed for name, typed in empty.items()}
+        elif what == "untask" and at < len(rows) and task.isdecimal():
+            rows[at] = {key: typed for key, typed in rows[at].items() if not key.startswith(f"task{task}_")}
         elif what in ("up", "down") and at < len(rows):
             to = at - 1 if what == "up" else at + 1
             if 0 <= to < len(rows):
@@ -434,6 +480,35 @@ class Table:
                 found.append(f"to {lasts(had + length)}" if length else "")
             had += length
         return found
+
+
+def task_typed(task: Mapping[str, Any]) -> Typed:
+    """Something to do in a step, as it's typed."""
+    after, unit = length_typed(task.get("after") or 0)
+    return {
+        "id": str(task.get("id") or ""),
+        "text": str(task.get("text") or ""),
+        "after": after,
+        "after_unit": unit,
+        "of": str(task.get("of") or "begin"),
+        "waits": "wait" if task.get("waits") else "go",
+    }
+
+
+def tasks_typed(row: Typed) -> list[tuple[int, Typed]]:
+    """What's to do in a step as its row has it, each with the number its fields have."""
+    found: dict[int, Typed] = {}
+    for key, typed in row.items():
+        if match := _TASK.fullmatch(key):
+            found.setdefault(int(match[1]), {})[match[2]] = typed
+    empty = task_typed({})
+    return [(number, empty | task) for number, task in sorted(found.items())]
+
+
+def _tasks(options: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """What's to do in a step as it's stored."""
+    found = options.get("tasks")
+    return [task for task in found if isinstance(task, Mapping)] if isinstance(found, list) else []
 
 
 def _is_number(value: Any) -> bool:
@@ -753,6 +828,9 @@ class Run:
     readers: list[Reader]
     # It waits until the system's clock is right: before that it can't be said where it is
     waits: bool = False
+    # What's to do in it, and where Done is sent. None: nobody knows where it is
+    to_do: "ShownProgram | None" = None
+    done_at: str = ""
 
 
 @dataclass(frozen=True)
@@ -786,6 +864,10 @@ class Page:
     def seen(self) -> str:
         return seen_of(self.moved)
 
+    @staticmethod
+    def tasks(row: Typed) -> list[tuple[int, Typed]]:
+        return tasks_typed(row)
+
 
 def seen_of(moved: Sequence[Moved]) -> str:
     """What stands for what a change moves to another step: sent with the form by whoever saw it on the page."""
@@ -808,19 +890,24 @@ def moved_by(changes: Sequence[tuple[Standing, Standing]]) -> list[Moved]:
     return found
 
 
-def run_of(site: Site, run: DeviceInfo, waits: bool = False) -> Run | None:
+def run_of(site: Site, run: DeviceInfo, waits: bool = False, kept: Mapping[str, Any] | None = None) -> Run | None:
     """Where a run is, and what goes by it, each with its method's line along the run's program. None for one
     that has no program.
 
     :param waits: it waits until the system's clock is right
+    :param kept: what the daemon keeps of its place, which is newer than what's saved
     """
+    # Imported here: it uses this module's parts
+    from mycodo.web import programs
+
     every, found = site.methods.every(), []
     infos = {info.id: info for info in site.methods.all()}
     info = infos.get((run.options.get(RUN_PROGRAM) or {}).get("method", ""))
     if info is None:
         return None
     program, now = every.get(info.id), datetime.now(system_zone())
-    stand, picture = None if waits else site.places.of_run(run.id), Drawing()
+    stood = None if waits else site.places.run_now(run.id, kept)
+    stand, picture = stood.standing if stood is not None else None, Drawing()
     if isinstance(program, calculation.Program) and not info.fault:
         places = [(stand.along, "now")] if stand is not None and stand.along is not None else []
         shown = Shown.of_method(site.registry.units, info)
@@ -844,7 +931,8 @@ def run_of(site: Site, run: DeviceInfo, waits: bool = False) -> Run | None:
         found.append(Reader(user, name, f"{PATH}/{one.method_id}", drawn))
     values = Shown.of_method(site.registry.units, info).values
     stands = says(stand.answer, goal_of(stand.answer, values)) if stand is not None else ""
-    return Run(info.name, f"{PATH}/{info.id}", stands, picture, found, waits)
+    to_do = programs.shown(site.registry.units, stood, info) if stood is not None and stand is not None else None
+    return Run(info.name, f"{PATH}/{info.id}", stands, picture, found, waits, to_do, f"/functions/{run.id}/run/done")
 
 
 def _measures_another(site: Site, reader: DeviceInfo, path: str, run: DeviceInfo) -> str:

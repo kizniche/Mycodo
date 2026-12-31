@@ -1,6 +1,7 @@
 """The pages that update Mycodo. The service that does it is played: what it was asked, and what it wrote."""
 
 import asyncio
+import html
 import json
 import logging
 import sqlite3
@@ -102,6 +103,20 @@ def test_an_admin_sees_the_statistics_and_turns_them_off_and_on(client):
     assert client.settings.get(STATISTICS) == "on"
 
 
+def test_what_is_sent_can_be_looked_at(client):
+    assert '<a href="/system/statistics">View collected statistics</a>' in client.get("/system").text
+    page = client.get("/system/statistics").text
+    assert "This is what's sent next" in html.unescape(page) and "Mycodo_revision,anonymous_id=" in page
+    client.settings.set(STATISTICS, "off")
+    assert "Sending is turned off." in client.get("/system/statistics").text
+    client.settings.set(STATISTICS, "on")
+    client.settings.set("statistics.sent", "2027-01-05T12:00:00+00:00")
+    client.settings.set("statistics.report", "exactly=this <b>")
+    page = client.get("/system/statistics").text
+    assert '<pre class="code">exactly=this &lt;b&gt;</pre>' in page and "2027-01-05T12:00:00+00:00" in page
+    assert "2027-01-05T12:00:00+00:00" in client.get("/system").text
+
+
 def test_turning_the_statistics_off_needs_the_forms_token(client):
     assert client.post("/system/statistics", data={}).status_code == 403
     assert client.settings.get(STATISTICS) == "on"
@@ -126,6 +141,55 @@ def test_the_system_page_says_which_version_runs_and_whether_there_is_another(cl
     # What was found for another version says nothing about this one
     updating.wrote("looked.json", **LOOKED | {"runs": "c" * 40})
     assert "There's an update." not in client.get("/system").text
+
+
+BEYOND = [
+    ["d" * 40, 1803, "Runs <still>", "running"],
+    ["e" * 40, 1802, "Went wrong", "failed"],
+    ["f" * 40, None, "No pull request", "stopped"],
+]
+
+
+@pytest.mark.parametrize("page", ["/system", "/system/update"])
+def test_which_commit_it_updates_to_and_how_far_master_is_beyond_it(client, updating, page):
+    updating.wrote("looked.json", **LOOKED)
+    text = client.get(page).text
+    assert (
+        "Updates to commit" in text and f"/commit/{NEXT}" in text and "bbbbbbbbb" in text and f"/commit/{RUNS}" in text
+    )
+    assert "It goes to the last commit on master that passed all of Mycodo" in text and "Master is further" not in text
+    updating.wrote("looked.json", **LOOKED | {"beyond": BEYOND})
+    text = client.get(page).text
+    # Only how the newest one stands matters: it contains the others, whatever became of their own tests
+    assert "ddddddddd" in text and "whose tests are still running" in text and "tests failed" not in text
+    _, _, beyond = text.partition("What you don't get yet:")
+    assert "Runs &lt;still&gt;" in beyond and "pull/1802" in beyond and "No pull request" in beyond
+    for why, words in (("failed", "whose tests failed"), ("stopped", "whose tests stopped before")):
+        updating.wrote("looked.json", **LOOKED | {"beyond": [["d" * 40, 1803, "Newest", why], *BEYOND[1:]]})
+        text = client.get(page).text
+        assert words in text and "The next commit that passes contains it" in text
+    # The one that runs isn't one GitHub knows: there's no page of it
+    updating.wrote("looked.json", **LOOKED | {"compared": False})
+    text = client.get(page).text
+    assert "aaaaaaaaa" in text and f"/commit/{RUNS}" not in text and f"/commit/{NEXT}" in text
+
+
+def test_up_to_date_and_master_is_further(client, updating):
+    updating.wrote("looked.json", **LOOKED | {"state": "current", "beyond": BEYOND[:1]})
+    text = client.get("/system").text
+    assert "Mycodo is up to date." in text and "no newer commit on master that passed" in text
+    assert "Master is further than the version that runs here." in text and "pull/1803" in text
+    assert "and maybe more" not in text
+    # Not while an update goes on: which one that goes to is on its own page
+    updating.wrote("looked.json", **LOOKED | {"beyond": BEYOND})
+    updating.going(state="running", step="getting")
+    text = client.get("/system").text
+    assert "Mycodo is being updated." in text and "Master is further" not in text
+    updating.going(state="done", step="starting")
+    updating.wrote("looked.json", **LOOKED | {"beyond": BEYOND, "beyond_more": True})
+    for path in ("/system", "/system/update"):
+        text = client.get(path).text
+        assert "Master is further than this update." in text and "and maybe more" in text and "Last looked:" in text
 
 
 def test_a_mycodo_that_was_not_installed_is_not_updated_from_the_page(client, updating):
@@ -453,7 +517,8 @@ def test_only_an_admin_can_update(client, updating):
     assert "There's an update." in page.text and "An Admin can update" in page.text
     assert not any(address in page.text for address in ("/system/update", "/system/back", "/system/look"))
     # Nor can anyone else turn the statistics off
-    assert "They're sent." in page.text and "/system/statistics" not in page.text
+    assert "They're sent once a day." in page.text and 'action="/system/statistics"' not in page.text
+    assert client.get("/system/statistics").status_code == 200
     csrf = token(client.get("/account"))
     for address in ("/system/update", "/system/back", "/system/look", "/system/look/daily", "/system/statistics"):
         form = {"csrf": csrf, "send": "true", "commit": NEXT, "read": "true", "release": "before", "daily": "true"}

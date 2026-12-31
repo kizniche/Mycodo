@@ -18,7 +18,7 @@ from mycodo.db import Database, Device, DeviceState, Reference
 from mycodo.methods import Answer, Is, Method, MethodError, Passed, Place, Program, Record
 from mycodo.methods.program import MOST_WALKED, round_length
 from mycodo.module import uptime
-from mycodo.module.program import PROGRAM, RUN_MODULE
+from mycodo.module.program import PROGRAM, RUN_MODULE, Missed
 from mycodo.registry import Registry
 from mycodo.registry import options as option_tools
 from mycodo.registry.options import Chosen
@@ -85,11 +85,39 @@ class GoneOn:
 
 
 def passed_too(kept: Mapping[str, Any], passed: Sequence[Passed], steps: int) -> dict[str, Any]:
-    """What's kept of a place, with steps it passed besides, for a module that wants to know them."""
-    if not passed or not kept.get("tells"):
+    """What's kept of a place, with steps it passed besides: for a module that wants to know them, and what was to do
+    in them and wasn't done."""
+    now = dict(kept)
+    if not passed:
+        return now
+    missed = {one.task: one for one in missed_of(kept)}
+    for step in passed:
+        for task, text in step.undone:
+            # The one of the round before is no longer the one that's missing
+            missed.pop(task, None)
+            missed[task] = Missed(task, text, step.number + 1, step.name, step.round + 1)
+    if missed:
+        now["missed"] = [one.plain() for one in missed.values()]
+    if kept.get("tells"):
+        # After a long time off, those of the last round
+        now["passed"] = [*(kept.get("passed") or ()), *(one.plain() for one in passed)][-steps:]
+    return now
+
+
+def missed_of(kept: Mapping[str, Any] | None) -> tuple[Missed, ...]:
+    """What was to do in steps that are over and wasn't done, the oldest first."""
+    return Missed.listed((kept or {}).get("missed"))
+
+
+def missed_before(program: Program, record: Record, kept: Mapping[str, Any]) -> dict[str, Any]:
+    """What's kept of a place, without what was missed in a step that begins again, or is still to come again, after it
+    was put back."""
+    missed, round = missed_of(kept), record.round + 1
+    if not missed:
         return dict(kept)
-    # After a long time off, those of the last round
-    return {**kept, "passed": [*(kept.get("passed") or ()), *(one.plain() for one in passed)][-steps:]}
+    to_come = {task.id for step in program.steps[record.number :] for task in step.tasks}
+    left = [one.plain() for one in missed if one.round < round or (one.round == round and one.task not in to_come)]
+    return dict(kept) | {"missed": left}
 
 
 def gone_on(
@@ -218,6 +246,21 @@ class Standing:
     along: float | None = None
     # It's read by a run, and in another step or on another day of it than the run is
     apart: bool = False
+    # What was to do in the steps before and wasn't done, until it's over
+    missed: tuple[Missed, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class RunNow:
+    """A run as it is now, with what its program is drawn from."""
+
+    program: Program
+    held: Mapping[str, Method]
+    now: datetime
+    # None for both while it isn't active, and the place also before anything is known of it
+    standing: Standing | None = None
+    place: Place | None = None
+    day_begins: time_of_day | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -279,10 +322,29 @@ class Places:
 
     def of_run(self, run_id: str) -> Standing | None:
         """Where a run stands. None for one that isn't active, or isn't one."""
+        found = self.run_now(run_id)
+        return found.standing if found is not None else None
+
+    def run_now(self, run_id: str, kept: Mapping[str, Any] | None = None) -> RunNow | None:
+        """A run as it is now. None for a device that isn't one, or has no program.
+
+        :param kept: what the daemon keeps of its place. What's in the database can be a minute behind for a step
+            that counts by what's measured.
+        """
         now = self._now()
         with self._database.read() as session:
-            run = self._run(session, run_id)
-            return self._stands(session, run, now) if run is not None else None
+            device = session.get(Device, run_id)
+            chosen = self._chosen(device).get(PROGRAM) if device is not None and device.module == RUN_MODULE else None
+            one = self._one(session, device, PROGRAM, chosen) if device is not None and chosen is not None else None
+            if one is None or not isinstance(one.method, Program):
+                return None
+            program = one.method
+            if not one.device.enabled:
+                return RunNow(program, one.held, now, day_begins=one.chosen.day_begins)
+            if kept is not None and kept.get("method") == one.chosen.method:
+                one = replace(one, kept=kept)
+            begins = new_day(one.chosen, one.kept or {})
+            return RunNow(program, one.held, now, self._stands(session, one, now), self._place(one, now), begins)
 
     def readers(self, run_id: str) -> list[Standing]:
         """Where each active device stands that reads a method by this run. One that reads a schedule by it
@@ -373,18 +435,24 @@ class Places:
         along, length = None, round_length(one.method) if isinstance(one.method, Program) else 0.0
         if place is not None and answer.stands is not None and not answer.stands.finished and length > 0:
             along = max(place.time - (answer.stands.round - 1) * length, 0.0)
-        return Standing(one.device.id, one.device.name, one.option, one.chosen.method, answer, by, name, along, apart)
+        # Those of a run are the run's
+        missed = missed_of(one.kept) if not by and answer.stands is not None and not answer.stands.finished else ()
+        picked = one.chosen.method
+        return Standing(one.device.id, one.device.name, one.option, picked, answer, by, name, along, apart, missed)
 
 
 __all__ = [
     "MethodError",
     "Places",
     "Ran",
+    "RunNow",
     "Standing",
     "after_off",
     "along_with",
     "day",
     "gone_on",
+    "missed_before",
+    "missed_of",
     "moment",
     "new_day",
     "record_of",

@@ -2,6 +2,7 @@
 {% block title %}{{ _("System") }} · Mycodo{% endblock %}
 {% block heading %}{{ _("System") }}{% endblock %}
 {% block content %}
+{% import "partials/version.html" as version_of with context %}
 <section class="card">
   <h2>{{ _("Daemon") }}</h2>
   <p class="muted small">{{ _("The part of Mycodo that runs all the time: it measures, switches and runs Functions, also while no page is open.") }}</p>
@@ -29,13 +30,19 @@
   {% elif not looked or not looked.at %}
   <p>{{ _("It hasn't been looked for a newer version yet.") }}</p>
   {% elif looked.state == "update" %}
-  <p><b>{{ _("There's an update.") }}</b> {% if looked.titles %}{{ _("What's new:") }}{% elif looked.compared %}{{ ngettext("%(num)d change since this version.", "%(num)d changes since this version.", looked.commits) }}{% endif %}</p>
+  <p><b>{{ _("There's an update.") }}</b> {{ _("It goes to the last commit on master that passed all of Mycodo's tests.") }}</p>
+  <dl class="facts">
+    <dt>{{ _("Updates to commit") }}</dt><dd>{{ version_of.commit(looked.commit, looked.committed) }}</dd>
+    <dt>{{ _("Runs now") }}</dt><dd>{% if about.commit %}{{ version_of.commit(about.commit, about.committed, looked.compared) }}{% else %}{{ _("not known") }}{% endif %}</dd>
+  </dl>
+  <p class="apart">{% if looked.titles %}{{ _("What's new:") }}{% elif looked.compared %}{{ ngettext("%(num)d change since this version.", "%(num)d changes since this version.", looked.commits) }}{% endif %}</p>
   {% if looked.titles %}<ul>{% for number, title in looked.titles[:5] %}<li>{{ title }}</li>{% endfor %}{% if looked.titles|length > 5 %}<li class="muted">{{ _("and %(count)s more", count=looked.titles|length - 5) }}</li>{% endif %}</ul>{% endif %}
   {% elif looked.state == "current" %}
-  <p>{{ _("Mycodo is up to date.") }}</p>
+  <p><b>{{ _("Mycodo is up to date.") }}</b> {{ _("There's no newer commit on master that passed all of Mycodo's tests.") }}</p>
   {% else %}
   <p>{{ _("Whether there's a newer version isn't known for the one that runs now.") }}</p>
   {% endif %}
+  {% if looked and looked.state in ("update", "current") and not going_on %}{{ version_of.beyond(looked) }}{% endif %}
   {% if looked and looked.error %}<p class="error" role="alert">{{ _("It couldn't be looked for a newer version:") }} {{ looked.error }}</p>{% endif %}
   {% if looked and looked.at %}<p class="muted small">{{ _("Last looked:") }} <time data-with-day datetime="{{ looked.at }}">{{ looked.at }}</time></p>{% endif %}
   {% if may_update and not going_on %}
@@ -60,25 +67,16 @@
   {% if not statistics.possible %}
   <p>{{ _("This Mycodo wasn't installed with mycodo-admin, so it doesn't send any.") }}</p>
   {% else %}
-  <p>{{ _("Mycodo's developer doesn't know who uses it, only what installations report by themselves. It helps to see how many run which version, and on which computers. This is all that's sent, once a day and unencrypted:") }}</p>
-  <dl class="facts">
-    <dt>{{ _("Version of Mycodo") }}</dt><dd>{{ statistics.told.Mycodo_revision }}</dd>
-    <dt>{{ _("Version of the operating system") }}</dt><dd>{{ statistics.told.os_version }}</dd>
-    <dt>{{ _("Raspberry Pi's model code") }}</dt><dd>{% if statistics.told.RPi_revision == "0000" %}{{ _("Not a Raspberry Pi") }}{% else %}{{ statistics.told.RPi_revision }}{% endif %}</dd>
-    <dt>{{ _("Number of outputs") }}</dt><dd>{{ statistics.told.num_relays }}</dd>
-    <dt>{{ _("ID") }}</dt><dd>{{ statistics.id or _("Made up when they're first sent") }}</dd>
-  </dl>
-  {% if statistics.sent %}<p class="muted small">{{ _("Last sent:") }} <time data-with-day datetime="{{ statistics.sent }}">{{ statistics.sent }}</time></p>{% endif %}
   {% if may_update %}
-  <form class="apart" method="post" action="/system/statistics">
+  <form method="post" action="/system/statistics">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <label class="check"><input type="checkbox" name="send" value="true" data-submit-on-change{% if statistics.on %} checked{% endif %}> {{ _("Send anonymous statistics once a day") }}</label>
-    <span class="muted small">{{ _("The ID is calculated from this computer's hardware, the same way as in Mycodo 8, so a new installation isn't counted twice, and it's known how many go from 8 to 9.") }}</span>
     <noscript><button type="submit" class="primary">{{ _("Save") }}</button></noscript>
   </form>
   {% else %}
-  <p class="muted small">{% if statistics.on %}{{ _("They're sent.") }}{% else %}{{ _("They aren't sent.") }}{% endif %} {{ _("An Admin can change that here.") }}</p>
+  <p>{% if statistics.on %}{{ _("They're sent once a day.") }}{% else %}{{ _("They aren't sent.") }}{% endif %} {{ _("An Admin can change that here.") }}</p>
   {% endif %}
+  <p class="apart"><a href="/system/statistics">{{ _("View collected statistics") }}</a>{% if statistics.sent %} <span class="muted small">{{ _("Last sent:") }} <time data-with-day datetime="{{ statistics.sent }}">{{ statistics.sent }}</time></span>{% endif %}</p>
   {% endif %}
 </section>
 <section class="card">

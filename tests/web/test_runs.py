@@ -10,6 +10,7 @@ import pytest
 from mycodo.db import DeviceState
 from mycodo.services import DeviceService
 from mycodo.services.devices import METHOD_KEY
+from mycodo.web.daemon import DaemonRefused
 from mycodo.web.devices import chooses_devices
 from tests.web.test_devices import client, daemon, log_in, token  # noqa: F401
 from tests.web.test_methods import HTMX, day, fields, grow, methods, said, settings, table  # noqa: F401
@@ -358,3 +359,33 @@ def test_a_runs_page_says_when_something_holds_another_measurement(client, devic
     page = client.get(f"/functions/{run.id}/run")
     text = said(page)
     assert "It holds Room" in text and "It holds Kettle" not in text
+
+
+def test_a_runs_page_lists_whats_to_do_and_ticks_it_off(client, daemon, database, devices, methods):
+    made = methods.add("program", "Brew", {"kind": "temperature", "unit": "celsius"})
+    tasks = [{"text": "Stir <it>", "after": 0, "of": "begin"}, {"text": "Hops", "after": 600, "of": "end"}]
+    methods.set_rows(made.id, [{"name": "Mash", "length": 3600, "value": 66, "tasks": tasks}])
+    run = devices.add("function", "run_program", name="Brewing")
+    devices.update(run.id, options={"program": {"method": made.id}}, enabled=True)
+    start = (datetime.now(UTC) - timedelta(minutes=5)).isoformat()
+    daemon.kept_runs[run.id] = {"method": made.id, "start": start}
+    daemon.states[run.id] = {"state": "running"}
+    at = f"/functions/{run.id}"
+    page = client.get(f"{at}/run").text
+    assert "Stir &lt;it&gt;" in page and "Now, in Mash" in page and "in 45 min" in page and "To do" in page
+    [task] = [one for one in re.findall(r'name="option.task" value="([^"]+)"', page)]
+    form = {"csrf": token(client.get(at)), "shown.task": "1", "option.task": task}
+    answer = client.post(f"{at}/run/done", data=form, headers=HTMX)
+    assert answer.status_code == 200 and "Brew" in answer.text and "<html" not in answer.text
+    assert daemon.asked_for[-1][:4] == ("command", run.id, "done", {"task": task})
+    # Without the page's script it leads back
+    assert client.post(f"{at}/run/done", data=form).headers["location"] == at
+    daemon.refuse = DaemonRefused('There\'s no "x" to do now')
+    assert "There&#39;s no" in client.post(f"{at}/run/done", data=form, headers=HTMX).text
+    # Only a run has it, and only for who may run devices
+    other = devices.add("function", "lamp", name="Lamp")
+    assert client.post(f"/functions/{other.id}/run/done", data=form).status_code == 404
+    assert client.post(f"{at}/run/done", data=form | {"csrf": "x"}).status_code == 403
+    # A program with nothing to do in it says nothing of it
+    methods.set_rows(made.id, [{"name": "Mash", "length": 3600, "value": 66}])
+    assert "To do" not in client.get(f"{at}/run").text

@@ -38,26 +38,31 @@ COMMON: list[dict[str, Any]] = [
 ]
 
 
-def _color(own: str = "own_color", by_itself: str = "Automatic") -> list[dict[str, Any]]:
-    """The two options of a color: one of the names, which looks well on light and on dark, or any."""
+def _color(by_itself: str = "Automatic", of: str = "", label: str = "Color", **more: Any) -> list[dict[str, Any]]:
+    """The two options of a color: one of the names, which looks well on light and on dark, or any.
+
+    :param of: what the options' IDs begin with, for a widget with several colors
+    """
     names = [{"value": name, "label": name.capitalize()} for name in COLORS]
     return [
         {
-            "id": "color",
+            "id": f"{of}color",
             "type": "select",
-            "label": "Color",
+            "label": label,
             "choices": [{"value": "auto", "label": by_itself}, *names, {"value": "own", "label": "One of your own"}],
             "default": "auto",
             "required": True,
-        },
+        }
+        | more,
         {
-            "id": own,
+            "id": f"{of}own_color",
             "type": "color",
             "label": "Your color",
             "help": "The same on a light and on a dark page.",
             "default": "#257de0",
-            "show_if": {"option": "color", "equals": "own"},
-        },
+            "show_if": {"option": f"{of}color", "equals": "own"},
+        }
+        | more,
     ]
 
 
@@ -693,6 +698,133 @@ _DEVICE: list[dict[str, Any]] = [
     _SIZE | {"id": "value_size", "label": "Value Font Size", "default": 1.0},
 ]
 
+# The Function that runs a program, whose place its widgets show
+RUNS = ("run_program",)
+_RUN: dict[str, Any] = {
+    "id": "device",
+    "type": "device",
+    "kinds": ["function"],
+    "modules": list(RUNS),
+    "label": "Program",
+    "help": "A Run a Program Function.",
+}
+_AROUND: dict[str, Any] = {"show_if": {"option": "shows", "equals": "around"}}
+_PROGRAM: list[dict[str, Any]] = [
+    _RUN,
+    {
+        "id": "measurement",
+        "type": "measurement",
+        "label": "Measurement",
+        "help": "What's drawn over the program, such as the temperature of the kettle. Empty: the one that the steps "
+        "of the program wait for, if there's one.",
+    },
+    {
+        "id": "shows",
+        "type": "select",
+        "label": "The drawing shows",
+        "choices": [
+            {"value": "whole", "label": "All of the program, or one round of it"},
+            {"value": "step", "label": "The step it's in"},
+            {"value": "around", "label": "Some time before and after now"},
+        ],
+        "default": "whole",
+        "required": True,
+    },
+    {"id": "before", "type": "number", "label": "Before now", "default": 6, "min": 0, "required": True} | _AROUND,
+    {"id": "after", "type": "number", "label": "After now", "default": 6, "min": 0, "required": True} | _AROUND,
+    {
+        "id": "around_unit",
+        "type": "select",
+        "label": "Counted in",
+        "choices": [{"value": one, "label": one.capitalize()} for one in SECONDS],
+        "default": "hours",
+        "required": True,
+    }
+    | _AROUND,
+    _shown("show_step", "Show the step", "Which one it's in, what's left of it, and what it waits for."),
+    _shown("show_next", "Show what comes next", "The step after this one, and when the program ends."),
+    _shown("controls", "Enable Controls", f"Freeze, Resume, Previous step, Next step and more time. {_ONLY_FOR_SOME}"),
+    {
+        "id": "add_minutes",
+        "type": "number",
+        "label": "More time at a press",
+        "unit": "minutes",
+        "help": "What the button for more time gives the step it's in. 0: no such button.",
+        "default": 5,
+        "min": 0,
+        "required": True,
+        "show_if": {"option": "controls", "equals": True},
+    },
+    {
+        "id": "ask",
+        "type": "boolean",
+        "label": "Ask before a step is left",
+        "help": 'For "Previous step" and "Next step", so that none is left by a touch on the way past the screen. It '
+        "doesn't ask where the program only waits for you to press it.",
+        "default": True,
+        "advanced": True,
+        "show_if": {"option": "controls", "equals": True},
+    },
+    *_color(of="plan_", label="Color of the program", advanced=True),
+    *_color(of="measured_", label="Color of what's measured", advanced=True),
+    {
+        "id": "band",
+        "type": "boolean",
+        "label": "Show the lowest and highest values",
+        "help": "As a band around what's measured, where a point of its line stands for several values.",
+        "default": True,
+        "advanced": True,
+    },
+    {
+        "id": "gaps",
+        "type": "boolean",
+        "label": "Leave gaps",
+        "help": "The lines are broken where there are no values, such as while Mycodo was off.",
+        "default": True,
+        "advanced": True,
+    },
+    {
+        "id": "buttons",
+        "type": "boolean",
+        "label": "Enable Header Buttons",
+        "help": "To save the drawing as a picture.",
+        "default": True,
+        "advanced": True,
+    },
+    {
+        "id": "legend",
+        "type": "boolean",
+        "label": "Enable Graph Legend",
+        "help": "The names under the drawing, with the values under the pointer or those of now.",
+        "default": True,
+        "advanced": True,
+    },
+    _SIZE | {"id": "value_size", "label": "Value Font Size", "default": 1.3},
+    _SIZE | {"id": "axis_size", "label": "Graph Axis Value Font Size", "default": 1.0},
+    _SIZE
+    | {
+        "id": "legend_size",
+        "label": "Graph Legend Font Size",
+        "default": 1.0,
+        "show_if": {"option": "legend", "equals": True},
+    },
+]
+_STEPS: list[dict[str, Any]] = [
+    _RUN,
+    _shown("show_value", "Show the value of each step"),
+    _shown("show_length", "Show how long each step lasts"),
+    _shown("show_over", "Show the steps that are over"),
+    _SIZE | {"id": "value_size", "label": "Font Size", "default": 1.0},
+]
+_TO_DO: list[dict[str, Any]] = [
+    _RUN,
+    _shown("controls", "Enable Controls", f"Done, beside each thing to do. {_ONLY_FOR_SOME}"),
+    _shown("show_later", "Show what's to do later", "Of the step it's in and of those to come, with when."),
+    _shown("show_missed", "Show what was missed", "What wasn't done in a step that's over, until it's done."),
+    _shown("show_done", "Show what's done", "Of the step it's in."),
+    _SIZE | {"id": "value_size", "label": "Font Size", "default": 1.0},
+]
+
 _TEXT: list[dict[str, Any]] = [
     {
         "id": "text",
@@ -783,6 +915,17 @@ WIDGETS: dict[str, WidgetKind] = {
         _kind(
             "device", "Device", "How an Input, an Output or a Function is doing, and activating it.", (6, 4), _DEVICE
         ),
+        _kind(
+            "program",
+            "Program",
+            "A program that runs, drawn with what's measured and a line at now, and buttons to freeze it or go on.",
+            (12, 13),
+            _PROGRAM,
+        ),
+        _kind(
+            "steps", "Steps", "The steps of a program that runs, with the one it's in and what's left.", (6, 9), _STEPS
+        ),
+        _kind("to_do", "To Do", "What you have to do in a program that runs, and when.", (6, 8), _TO_DO),
         _kind("text", "Text", "A heading, an explanation, or only some room between other widgets.", (12, 3), _TEXT),
     )
 }

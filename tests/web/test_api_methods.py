@@ -234,3 +234,19 @@ def test_a_program_that_waits_for_the_measurement(api):  # noqa: F811
         "PUT", f"/methods/{mash['id']}/rows", json=[{"length": 60, "value": 66, "counts": "near", "near": 0}]
     )
     assert refused.status_code == 400 and "close enough" in refused.json()["error"]
+
+
+def test_whats_to_do_in_a_step(api):  # noqa: F811
+    mash = api.post("/methods", json={"type": "program", "name": "Mash", "settings": {"kind": "temperature"}}).json()
+    rows = f"/methods/{mash['id']}/rows"
+    steps = [{"length": 3600, "value": 66, "tasks": [{"text": "Add the grain", "waits": True}]}]
+    [row] = api.ask("PUT", rows, json=steps).json()["rows"]
+    [task] = row["tasks"]
+    assert task == {"id": task["id"], "text": "Add the grain", "after": 0.0, "of": "begin", "waits": True}
+    assert task["id"]
+    # Sent back it stays the same one
+    [again] = api.ask("PUT", rows, json=[row]).json()["rows"]
+    assert again["tasks"] == [task]
+    for wrong, why in (({"text": ""}, "say what"), ({"text": "A", "when": 5}, "isn't one of"), ("A", "tasks.0")):
+        refused = api.ask("PUT", rows, json=[{"length": 60, "value": 1, "tasks": [wrong]}])
+        assert refused.status_code == 400 and why in refused.json()["error"], refused.json()

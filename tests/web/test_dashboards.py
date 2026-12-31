@@ -8,12 +8,14 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from mycodo import methods as calc
 from mycodo.config import Config
 from mycodo.db import Role, RolePermission
 from mycodo.measurements import MemoryStore, Point, StoreError
 from mycodo.registry import Registry
-from mycodo.services import DashboardService, DeviceService, UserService
+from mycodo.services import DashboardService, DeviceService, MethodService, UserService
 from mycodo.web.app import create_app
+from mycodo.web.daemon import DaemonRefused
 
 from .conftest import Browser
 from .test_devices import GAUGE, QUICK, RUNNING, Daemon, as_role, log_in
@@ -579,3 +581,186 @@ def test_the_page_of_a_rescaled_measurement_says_what_is_emptied(client, board, 
     client.boards.add_widget(board.id, "graph", "Level", {"lines": [chosen(one, axis_min=1)]})
     page = text(client.get(path))
     assert "these are emptied" in page and "Level (dashboard Cellar &amp; co)" in page
+
+
+STEPS = [
+    {"name": "Mash in", "length": 0, "value": 66, "ends": "user"},
+    {
+        "name": "Mash",
+        "length": 3600,
+        "value": 66,
+        "tasks": [
+            {"text": "Stir <it>", "after": 0, "of": "begin"},
+            {"text": "Check the pH", "after": 900, "of": "begin"},
+        ],
+    },
+    {"name": "Boil", "length": 1800, "value": 98, "tasks": [{"text": "Hops", "after": 600, "of": "end"}]},
+]
+
+
+@pytest.fixture
+def brew(client, database, daemon):
+    """A program that runs, its three widgets on a dashboard, and a way to put it somewhere."""
+    methods = MethodService(database, client.registry)
+    made = methods.set_rows(methods.add("program", "Brew", {"kind": "temperature", "unit": "celsius"}).id, STEPS)
+    run = client.devices.add("function", "run_program", name="Brewing <1>")
+    run = client.devices.update(run.id, options={"program": {"method": made.id}}, enabled=True)
+    program, _ = methods.built(made.id)
+
+    class Brew:
+        device, method, tasks = run, made, [task.id for step in program.steps for task in step.tasks]
+
+        def put(self, step, seconds=0, **more):
+            """In a step since so many seconds, as the daemon keeps it."""
+            began = datetime.now(UTC) - timedelta(seconds=seconds)
+            record = calc.begin(began)
+            for _ in range(step):
+                record = calc.next_step(program, record, began).record
+            kept = {"method": made.id, "start": began.isoformat(), "record": record.plain()}
+            daemon.kept_runs[run.id] = kept | more
+            daemon.states[run.id] = RUNNING
+
+    return Brew()
+
+
+def seen(page):
+    """What a page says, as it's read."""
+    return re.sub(r"\s+([,.:])", r"\1", html.unescape(text(page)))
+
+
+def widgets_of(client, board, device, **options):
+    return {
+        kind: client.boards.add_widget(board.id, kind, "", {"device": {"device": device.id}} | options.get(kind, {}))
+        for kind in ("program", "steps", "to_do")
+    }
+
+
+def test_a_program_that_runs_has_its_widgets(client, board, brew, daemon):
+    made = widgets_of(client, board, brew.device)
+    brew.put(1, 60)
+    page = client.get(f"/dashboards/{board.id}").text
+    assert "echarts.min.js" in page and f'data-graph="/dashboards/widgets/{made["program"].id}/values"' in page
+    # Only a graph follows how far back the whole page looks
+    assert "Graphs show" not in page
+    part = {kind: client.get(f"/dashboards/widgets/{one.id}/part") for kind, one in made.items()}
+    said = seen(part["program"])
+    assert "Mash, 66 °C" in said and "59 min left" in said and "Then: Boil" in said and "in 1 h 29 min" in said
+    assert "Freeze" in said and "Resume" not in said and "+ 5 min" in said and "End this step now?" in said
+    listed = seen(part["steps"])
+    assert "Mash in (over)" in listed and "59 min left" in listed and "30 min" in listed
+    assert part["steps"].text.count("aria-current") == 1
+    # The buttons say which step they were pressed in, and "Done" which round
+    assert part["program"].text.count('name="option.step" value="2"') == 2
+    assert 'name="option.round" value="1"' in part["to_do"].text
+    to_do = seen(part["to_do"])
+    assert "Stir <it>" in to_do and "Now, in Mash" in to_do and "in 14 min" in to_do and "Hops Boil" in to_do
+    # One that waits for "Next step" isn't asked whether it's sure
+    brew.put(0, 60)
+    said = seen(client.get(f"/dashboards/widgets/{made['program'].id}/part"))
+    assert 'Waits for "Next step"' in said and "End this step now?" not in said and "at the earliest" in said
+
+
+# The step a button of the Program widget was pressed in
+HERE = {"shown.step": "1", "option.step": "2", "shown.round": "1", "option.round": "1"}
+
+
+def test_the_buttons_of_a_program_give_its_commands(client, board, brew, daemon):
+    made = widgets_of(client, board, brew.device)
+    brew.put(1, 60)
+    at = f"/widgets/{made['program'].id}/command"
+    for command, fields in (
+        ("freeze", {}), ("resume", {}), ("next_step", {"sure": "1", **HERE}), ("previous_step", {"sure": "1", **HERE}),
+        ("more_time", {"shown.minutes": "1", "option.minutes": "5"}),
+    ):  # fmt: skip
+        assert send(client, f"{at}/{command}", **fields).status_code in (200, 303), command
+    assert send(client, f"/widgets/{made['to_do'].id}/command/done", **tick(brew.tasks[0])).status_code in (200, 303)
+    assert [(one[2], one[3]) for one in daemon.asked_for] == [
+        ("freeze", {}),
+        ("resume", {}),
+        ("next_step", {"step": 2, "round": 1}),
+        ("previous_step", {"step": 2, "round": 1}),
+        ("more_time", {"minutes": 5}),
+        ("done", {"task": brew.tasks[0], "round": 3}),
+    ]
+    # Each kind only has its own
+    for kind, command in (("program", "done"), ("program", "start_over"), ("to_do", "freeze"), ("steps", "done")):
+        assert send(client, f"/widgets/{made[kind].id}/command/{command}").status_code == 404, (kind, command)
+    # What it's refused with is said in the widget
+    daemon.refuse = DaemonRefused("There's nothing to do now")
+    said = client.post(
+        f"/dashboards/widgets/{made['to_do'].id}/command/done",
+        data={"csrf": client.csrf, **tick("x")},
+        headers={"HX-Request": "true"},
+    )
+    assert "There's nothing to do now" in seen(said)
+
+
+def tick(task):
+    return {"shown.task": "1", "option.task": task, "shown.round": "1", "option.round": "3"}
+
+
+def test_what_was_missed_stays_until_the_program_is_over(client, board, brew):
+    made = widgets_of(client, board, brew.device)
+    missed = [{"task": brew.tasks[0], "text": "Stir <it>", "number": 2, "name": "Mash"}]
+    brew.put(2, 60, missed=missed)
+    path = f"/dashboards/widgets/{made['to_do'].id}/part"
+    assert (
+        "Not done in step 2, Mash" in seen(client.get(path)) and "Nothing to do right now" not in client.get(path).text
+    )
+    brew.put(2, 7200, missed=missed)
+    said = seen(client.get(path))
+    assert "Finished" in said and "Not done" not in said and "Nothing to do" not in said
+
+
+def test_a_program_widget_shows_only_what_was_chosen(client, board, brew):
+    off = {
+        "program": {"show_step": False, "show_next": False, "controls": False},
+        "steps": {"show_value": False, "show_length": False, "show_over": False},
+        "to_do": {"controls": False, "show_later": False},
+    }
+    made = widgets_of(client, board, brew.device, **off)
+    brew.put(1, 60)
+    part = {kind: client.get(f"/dashboards/widgets/{one.id}/part") for kind, one in made.items()}
+    assert "Then:" not in seen(part["program"]) and "<form" not in part["program"].text
+    assert "Mash in" not in seen(part["steps"]) and "°C" not in seen(part["steps"]) and "Boil" in seen(part["steps"])
+    assert "Stir" in seen(part["to_do"]) and "<form" not in part["to_do"].text and "Hops" not in seen(part["to_do"])
+
+
+def test_a_program_that_isnt_active_can_be_activated_there(client, board, brew):
+    made = widgets_of(client, board, brew.device)
+    client.devices.update(brew.device.id, enabled=False)
+    part = client.get(f"/dashboards/widgets/{made['program'].id}/part")
+    assert "Inactive" in seen(part) and "Activate" in seen(part) and "Freeze" not in seen(part)
+    assert send(client, f"/widgets/{made['program'].id}/active", active="on").status_code in (200, 303)
+    assert client.devices.get(brew.device.id).enabled
+    assert send(client, f"/widgets/{made['steps'].id}/active", active="off").status_code == 404
+
+
+def test_a_program_is_drawn_with_what_is_to_come(client, board, brew, daemon, store):
+    made = widgets_of(client, board, brew.device)
+    brew.put(1, 60)
+    path = f"/dashboards/widgets/{made['program'].id}/values"
+    found = client.get(path).json()
+    assert [step["name"] for step in found["steps"]] == ["Mash", "Boil"] and found["steps"][0]["now"]
+    assert [task["text"] for task in found["tasks"]] == ["Check the pH", "Hops"] and found["note"] == ""
+    assert found["lines"][0]["points"][-1][1] == 98 and found["look"]["legend"] is True
+    part = {"start": datetime.now(UTC).timestamp(), "end": datetime.now(UTC).timestamp() + 600}
+    assert [step["name"] for step in client.get(path, params=part).json()["steps"]] == ["Mash"]
+    assert client.get(path, params={"start": 10, "end": 5}).status_code == 400
+
+    # Its Function is gone: said, not drawn
+    client.devices.update(brew.device.id, enabled=False)
+    client.devices.delete(brew.device.id, clear_uses=True)
+    assert client.get(path).status_code == 409
+    assert client.get(f"/dashboards/{board.id}").status_code == 200
+
+
+def test_a_role_that_may_only_look_has_no_buttons_of_a_program(client, board, brew):
+    made = widgets_of(client, board, brew.device)
+    brew.put(1, 60)
+    as_role(client, "kiosk")
+    for one in made.values():
+        page = client.get(f"/dashboards/widgets/{one.id}/part")
+        assert page.status_code == 200 and "<form" not in page.text and "Mash" in page.text
+    assert send(client, f"/widgets/{made['program'].id}/command/freeze").status_code == 403
+    assert send(client, f"/widgets/{made['to_do'].id}/command/done", **tick("x")).status_code == 403

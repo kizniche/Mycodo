@@ -311,7 +311,10 @@
       var when = new Date(time.getAttribute("datetime"));
       if (isNaN(when)) { return; }
       var today = when.toDateString() === new Date().toDateString();
-      time.textContent = today && !time.hasAttribute("data-with-day") ? when.toLocaleTimeString() : when.toLocaleString();
+      // To the minute, for a time that's only about right
+      var how = time.hasAttribute("data-short") ? { hour: "numeric", minute: "2-digit" } : undefined;
+      var day = how ? { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" } : undefined;
+      time.textContent = today && !time.hasAttribute("data-with-day") ? when.toLocaleTimeString([], how) : when.toLocaleString([], day);
       time.title = when.toLocaleString();
     });
   }
@@ -465,13 +468,13 @@
   var loaded = Date.now();
   var asked = {};
   // A part someone is using isn't drawn again under them: not while the focus is in it, or a field
-  // of it was typed in and not sent yet. It's drawn once they've left it, or sent or cleared what
+  // of it was typed in and not sent yet, or it asks them something. It's drawn once they've left it, or sent or cleared what
   // they typed; meanwhile it says that it's behind (data-behind shows its note).
   var held = {};
   function inUse(part) {
     var active = document.activeElement;
     if (active && active !== document.body && part.contains(active)) { return true; }
-    return !!part.querySelector("form[data-typed]");
+    return !!part.querySelector("form[data-typed], details.drop[open]");
   }
   // Why something that was asked for wasn't done stays for a while too: news would take it away unread
   var READING = 8000;

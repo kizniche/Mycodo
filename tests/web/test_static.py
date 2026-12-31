@@ -61,7 +61,8 @@ def test_buttons_that_do_the_same_have_the_same_colour():
             look = next((one for one in ("primary", "danger") if re.search(rf'class="[^"]*\b{one}\b', button)), "plain")
             # What it says is in double quotes, what only its title says in single ones
             for label in re.findall(r'_\("([^"]+)"', button):
-                if label in ("On", "Off"):
+                # Something that's to do is ticked off with a green one. After arranging, it only leads back
+                if label in ("On", "Off") or (file.name, label) == ("to_do.html", "Done"):
                     continue
                 wanted = "plain"
                 if label in green or (label not in plain and label.split()[0] in ("Add", "Save", "Activate")):

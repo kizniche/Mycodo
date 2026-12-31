@@ -292,6 +292,10 @@ def create_app(daemon: Daemon) -> Starlette:
 
         return await _libraries(request, do)
 
+    async def runs(request: Request) -> Response:
+        """What's kept of the place of each run, by its ID: newer than what's in the database, by a minute at most."""
+        return JSONResponse({one: run.kept for one, run in daemon.methods.runs.items() if run.kept is not None})
+
     async def channels(request: Request) -> Response:
         """Every running Output's channels: what each is set to, since when, by what."""
         return JSONResponse({"channels": [daemon.describe(channel) for channel in daemon.channel_states()]})
@@ -416,6 +420,7 @@ def create_app(daemon: Daemon) -> Starlette:
             Route("/devices/{device_id}/reload", reload, methods=["POST"]),
             Route("/devices/{device_id}/units", units_changed, methods=["POST"]),
             Route("/methods/{method_id}/changed", method_changed, methods=["POST"]),
+            Route("/runs", runs),
             Route("/devices/{device_id}/measure", measure, methods=["POST"]),
             Route("/devices/{device_id}/command", command, methods=["POST"]),
             Route("/devices/{device_id}/actions/run", run_actions, methods=["POST"]),

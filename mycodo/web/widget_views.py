@@ -5,19 +5,22 @@ A graph's values aren't here: it asks for them itself (see ``mycodo.web.graphs``
 
 import math
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
+from starlette.concurrency import run_in_threadpool
+
 from mycodo.measurements import MeasurementStore, Point
 from mycodo.registry import Registry
 from mycodo.registry.commands import offered
-from mycodo.services import DeviceInfo, WidgetInfo
+from mycodo.services import DeviceInfo, MethodService, WidgetInfo
 from mycodo.services.devices import ChannelInfo, channel_label
+from mycodo.services.places import Places
 from mycodo.units import UnitError, Units
 from mycodo.units.automatic import SECOND, STEPS, number, round_number, said, written, written_of
-from mycodo.web import forms, gauges, graphs, histories
+from mycodo.web import forms, gauges, graphs, histories, programs
 from mycodo.web.ages import age_of, is_old
 from mycodo.web.daemon import DaemonClient
 from mycodo.web.devices import KINDS, ChannelView, Row, Value, row_of, shown_values, unbroken
@@ -29,6 +32,8 @@ USUAL = {
     "ion_concentration": ("ph", 0.0, 14.0),
 }
 PATHS = {one.key: one.path for one in KINDS}
+# The kinds of widget that show a program that runs
+OF_A_RUN = ("program", "steps", "to_do")
 # Who did something, as the daemon was told by the pages and the API (what a name can be: mycodo.services.users)
 WHO = re.compile(r"(^|\bby )the user [a-z0-9](?:[a-z0-9._-]*[a-z0-9_-])?")
 
@@ -139,6 +144,8 @@ class ShownWidget:
     channel_name: str = ""
     row: Row | None = None
     pid: ShownPID | None = None
+    # A program that runs. None: its Function has none, or it can't be read
+    program: programs.ShownProgram | None = None
     # The page of the device it's of
     href: str = ""
 
@@ -246,8 +253,15 @@ class Views:
     :param names: whether users are named: not for someone who only sees dashboards, such as a display on the wall
     """
 
-    def __init__(self, registry: Registry, devices: Sequence[DeviceInfo], names: bool = True) -> None:
-        self.registry = registry
+    def __init__(
+        self,
+        registry: Registry,
+        devices: Sequence[DeviceInfo],
+        methods: MethodService,
+        places: Places,
+        names: bool = True,
+    ) -> None:
+        self.registry, self.methods, self.places = registry, methods, places
         self.names = names
         self.units: Units = registry.units
         self.measured = graphs.measured_by_id(devices)
@@ -258,6 +272,8 @@ class Views:
         self.latest: Mapping[str, Mapping[str, Any]] = {}
         self.states: Mapping[str, Mapping[str, Any]] = {}
         self.live: Mapping[str, Mapping[str, Any]] = {}
+        # By the device's ID
+        self.programs: dict[str, programs.ShownProgram] = {}
         # By the widget's ID, for those that were asked for: by the item's place, what's known of it
         self.histories: dict[str, dict[int, histories.History]] = {}
 
@@ -267,12 +283,23 @@ class Views:
         kinds = {widget.kind for widget in widgets}
         if ids:
             self.latest = await daemon.latest(ids)
-        if ids or kinds & {"indicator", "pid", "device", "output"}:
+        if ids or kinds & {"indicator", "pid", "device", "output", *OF_A_RUN}:
             self.states = await daemon.devices()
         if "output" in kinds:
             self.live = await daemon.channels()
         if not self.names:
             self.states, self.live = nameless(self.states), nameless(self.live)
+        runs = {chosen(one.options, "device") for one in widgets if one.kind in OF_A_RUN} & self.devices.keys()
+        if runs:
+            kept = await daemon.runs()
+            await run_in_threadpool(self._read_programs, runs, kept)
+
+    def _read_programs(self, runs: Iterable[str], kept: Mapping[str, Mapping[str, Any]]) -> None:
+        methods = {one.id: one for one in self.methods.all()}
+        for run in runs:
+            now = self.places.run_now(run, kept.get(run))
+            if now is not None and now.program.id in methods:
+                self.programs[run] = programs.shown(self.units, now, methods[now.program.id])
 
     def _measurements(self, info: WidgetInfo) -> list[str]:
         options = info.options
@@ -302,6 +329,7 @@ class Views:
             "output": self._output,
             "pid": self._pid,
             "device": self._device,
+            **dict.fromkeys(OF_A_RUN, self._program),
         }.get(info.kind)
         if draw is not None:
             draw(found)
@@ -515,6 +543,21 @@ class Views:
             return
         found.devices = [device.id]
         found.row, found.href = self.row(device), self.page(device)
+
+    def _program(self, found: ShownWidget) -> None:
+        self._device(found)
+        device = self.devices.get(chosen(found.options, "device"))
+        if device is None:
+            return
+        found.program = self.programs.get(device.id)
+        if found.info.kind != "program":
+            return
+        # What's drawn over it has news of its own
+        for item in (found.options, device.options):
+            one = self.measured.get(chosen(item))
+            if one is not None:
+                found.devices = list(dict.fromkeys([*found.devices, one.device.id]))
+                break
 
     def _pid(self, found: ShownWidget) -> None:
         options = found.options

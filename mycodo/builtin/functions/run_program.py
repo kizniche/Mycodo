@@ -6,13 +6,33 @@ Actions as steps begin and end, and has the commands that change it.
 """
 
 import time
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import date
 from typing import Any
 
 from mycodo.methods.words import says, time_left
-from mycodo.module import Function, FunctionModule, Is, MethodAnswer, ModuleError, Passed
+from mycodo.module import Function, FunctionModule, Is, MethodAnswer, ModuleError, Option, Passed
 from mycodo.module.program import COUNTS_FOR, GOES_ON_WITHIN, Look
+
+# For the commands that leave a step: which one was meant
+ONLY_IN: list[Option] = [
+    {
+        "id": "step",
+        "type": "integer",
+        "label": "Only in step",
+        "min": 1,
+        "advanced": True,
+        "help": "Its number. In any other step nothing is done, so a button that's pressed twice doesn't skip one.",
+    },
+    {
+        "id": "round",
+        "type": "integer",
+        "label": "Only in round",
+        "min": 1,
+        "advanced": True,
+        "help": "For a program that repeats.",
+    },
+]
 
 MODULE: FunctionModule = {
     "kind": "function",
@@ -33,6 +53,9 @@ MODULE: FunctionModule = {
         "A step can wait for a measurement: 60 minutes at 66 °C, counted from when it's 66 °C, however long the "
         'heating takes. You set that in the step, under "Its time counts". This Function then needs to know what '
         "measures it: choose it under Measurement.",
+        "What you have to do yourself, such as adding the grain, can be part of a step too. It's shown here and on a "
+        'dashboard when it comes, "Done" ticks it off, and Actions under "When there\'s something to do" can send you '
+        "a message.",
         "To set it up: make a program under Methods, pick it on this Function's page under Program, and save. Add the "
         "Actions you want and activate each of them. Activate this Function last: it begins at once, or on the date "
         "you set, and an Action for the first step's beginning that's added later has missed it.",
@@ -56,6 +79,12 @@ MODULE: FunctionModule = {
             "label": "When a step isn't reached in time",
             "help": 'After the time that\'s set in the step under "Should be reached within". Once each time the step '
             "begins. It goes on waiting.",
+        },
+        {
+            "id": "to_do",
+            "label": "When there's something to do",
+            "help": "Once for each thing to do in a step, when it comes, also when the step is over by then. Not for "
+            "one that's done already. {message} says what and in which step, and {task} only what.",
         },
         {
             "id": "ends",
@@ -229,17 +258,41 @@ MODULE: FunctionModule = {
             ],
         },
         {
+            "id": "done",
+            "label": "Done",
+            "help": "What was to do in the step is done. A step that waits for it goes on.",
+            "fields": [
+                {
+                    "id": "task",
+                    "type": "text",
+                    "label": "What's done",
+                    "help": "As it's written in the step. Without it, what has waited longest.",
+                },
+                {
+                    "id": "round",
+                    "type": "integer",
+                    "label": "In round",
+                    "min": 1,
+                    "advanced": True,
+                    "help": "For a program that repeats, where the same is to do in each round. Without it, what's "
+                    "due now, or else what was missed.",
+                },
+            ],
+        },
+        {
             "id": "next_step",
             "label": "Next step",
             "help": "Ends the step it's in, also when its time isn't over, and begins the next one. A step that waits "
             "for you waits for this.",
             "confirm": "End this step now?",
+            "fields": ONLY_IN,
         },
         {
             "id": "previous_step",
             "label": "Previous step",
             "help": "Goes back to the beginning of the step before this one. In the first step it begins that again.",
             "confirm": "Go back a step?",
+            "fields": ONLY_IN,
         },
         {
             "id": "at_day",
@@ -297,6 +350,8 @@ AT, OVER = "at", "over"
 # And whether it had run the Actions for these: a step that's reached and one that's late, by step and round, and that
 # it stands since Mycodo was off
 REACHED, LATE, STANDS = "reached", "late", "stands"
+# What it has told of that's to do: the step and round, and the IDs
+TOLD = "told"
 # Seconds it waits with those when it isn't known yet how long Mycodo was off: once the clock is right, it can go on
 # by itself
 CLOCK_COMES_WITHIN = 300.0
@@ -353,11 +408,34 @@ class RunProgram(Function):
     def more_time(self, minutes: float) -> str:
         return self._changed(lambda run: run.more_time(minutes * 60))
 
-    def next_step(self) -> str:
-        return self._changed(lambda run: run.next_step())
+    def done(self, task: str = "", round: int | None = None) -> str:
+        look = self._look()
+        stands, wanted = look.answer.stands, (task or "").strip()
+        here = [(one, stands.round) for one in stands.to_do if round in (None, stands.round)] if stands else []
+        # Those that have come are first, and then those that were missed
+        every = [(one.task, one.text, now) for one, now in here if one.due and not one.done]
+        every += [(one.task, one.text, one.round) for one in look.missed if round in (None, one.round)]
+        if not wanted:
+            if not every:
+                raise ModuleError("There's nothing to do now")
+            found = every[0]
+        else:
+            every += [(one.task, one.text, now) for one, now in here if not one.due and not one.done]
+            same = [one for one in every if wanted == one[0] or wanted.casefold() == one[1].casefold()]
+            if not same:
+                for one, _ in here:
+                    if one.done and wanted.casefold() in (one.task.casefold(), one.text.casefold()):
+                        raise ModuleError(f'"{one.text}" is done already')
+                # With a round it's a button that was pressed, for something that was ticked off since
+                raise ModuleError(f'There\'s no "{wanted}" to do now' if round is None else "That's done already")
+            found = same[0]
+        return f'"{found[1]}" is done. {self._changed(lambda run: run.done(found[0], found[2]))}'
 
-    def previous_step(self) -> str:
-        return self._changed(lambda run: run.previous_step(), again=True, elsewhere=True)
+    def next_step(self, step: int | None = None, round: int | None = None) -> str:
+        return self._changed(lambda run: run.next_step(step, round))
+
+    def previous_step(self, step: int | None = None, round: int | None = None) -> str:
+        return self._changed(lambda run: run.previous_step(step, round), again=True, elsewhere=True)
 
     def at_day(self, day: int) -> str:
         return self._changed(lambda run: run.at_day(day), elsewhere=True)
@@ -421,8 +499,11 @@ class RunProgram(Function):
                 if was != [one.step, one.round + 1]:
                     lists.append(("begins", self._values(answer, "begins", one)))
                     self._seen_to(REACHED, None)
+                    self._seen_to(TOLD, None)
                 if one.reached and self._seen_to(REACHED, [one.step, one.round + 1]):
                     lists.append(("reached", self._values(answer, "reached", one)))
+                # What came as it ended, or while Mycodo was off
+                lists += self._tell_of(answer, one.undone, one)
                 lists.append(("ends", self._values(answer, "ends", one)))
                 was = None
         if now != was or again:
@@ -430,9 +511,29 @@ class RunProgram(Function):
                 about = "finished" if stands.finished else "begins"
                 lists.append((about, self._values(answer, about)))
             self.run_state[AT] = now
-            for each in (REACHED, LATE):
+            for each in (REACHED, LATE, TOLD):
                 self._seen_to(each, None)
-        return [*lists, *self._of_the_measurement(look)]
+        due = [(one.task, one.text) for one in stands.to_do if one.due and not one.done]
+        return [*lists, *self._of_the_measurement(look), *self._tell_of(answer, due)]
+
+    def _tell_of(
+        self, answer: MethodAnswer, due: Iterable[tuple[str, str]], passed: Passed | None = None
+    ) -> list[tuple[str, Mapping[str, Any]]]:
+        """The list for each thing to do that has come, once each time its step begins.
+
+        :param due: the ID and the text of each
+        :param passed: the step it was in, when that's over
+        """
+        stands, was = answer.stands, self.run_state.get(TOLD)
+        assert stands is not None
+        here = [stands.step, stands.round] if passed is None else [passed.step, passed.round + 1]
+        told = was[1] if isinstance(was, list) and was[0] == here else []
+        new = [(task, text) for task, text in due if task not in told]
+        if new:
+            self.run_state[TOLD] = [here, [*told, *(task for task, _ in new)]]
+        values = self._values(answer, "to_do", passed)
+        step = f"step {values['step']}" + (f", {values['step_name']}" if values["step_name"] else "")
+        return [("to_do", values | {"task": text, "message": f"To do in {step}: {text}"}) for _, text in new]
 
     def _of_the_measurement(self, look: Look) -> list[tuple[str, Mapping[str, Any]]]:
         """The lists that are due in the step it's in, for one that waits for a measurement: each once."""

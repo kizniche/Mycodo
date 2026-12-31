@@ -11,7 +11,7 @@ A method doesn't do anything on its own. It's only the plan, and it takes a Func
 | __Consists of__ | points in time that repeat | steps that follow one another |
 | __Begins__ | never, since it's always under way | when the Function that uses it starts it |
 | __Ends__ | never, or after a number of repetitions | after the last step |
-| __Used for__ | day and night, days of the week, seasons, the phases of the moon | a grow, an incubation, a fermentation, a mash |
+| __Used for__ | day and night, days of the week, seasons, the phases of the moon | a grow, an incubation, a mash |
 
 If you're not sure which one you need, ask whether it matters when it was started. A light that turns on at 6:00 does so no matter when you set it up, so it's a schedule. The first 14 days of a grow have to be counted from the day it began, so that's a program.
 
@@ -82,11 +82,34 @@ What's close enough has to be more than the distance the controller leaves the m
 
 The page of the Function shows what it's doing: "Mash, until it's at 66 °C", "Mash, 42 min left", or "Mash, waits until it's back at 66 °C, 42 min left". If you need another ten minutes, press **More time**. That applies to this run only and leaves the program as it is. Its Actions can tell you **When it's reached**, which is when you'd want to know that it's time to add the malt.
 
+All of this can be on a dashboard as well: the [Program widget](dashboards.md#a-program-and-its-steps) draws the measured temperature over the program, with a line that moves along with the time.
+
 If the sensor stops working, the Function says "waits for the measurement", and the time waits until there is one again, whatever you've selected for when the measurement drifts away.
 
 After a power outage, it continues with the time that was left, provided that Mycodo was off for less than an hour. If it was off for longer, it waits with everything that follows it off until you press **Resume**, because a kettle shouldn't start heating at night when nobody expects it to. You can change how long under **Goes on by itself if Mycodo was off for less than**.
 
 The time counts whenever the measurement is close enough, regardless of whether anything is heating. If you pause the PID of a well-insulated kettle, the mash continues for as long as the kettle stays warm.
+
+## Steps with something for you to do
+
+A heater can be switched, but somebody has to add the hops. What you have to do yourself can be part of a step: press **+ To do**, and enter what it is and when. The time is counted from the step's beginning or back from its end, whichever is more natural. The aroma hops of a boil go in 10 minutes before the end, whether it lasts 60 minutes or 90.
+
+| In the step | What there is to do | When | If it isn't done |
+| --- | --- | --- | --- |
+| Mash | Stir the mash | 0 minutes **after the step's beginning** | **the step goes on without it** |
+| Boil | Add the aroma hops | 10 minutes **before the step's end** | **the step goes on without it** |
+| Boil | Turn on the chiller | 0 minutes **before the step's end** | **the step waits until it's done** |
+
+When it's time, it appears on the page of [Run a Program](../reference/functions/run_program.md) and in the [To Do widget](dashboards.md#a-program-and-its-steps), with the button **Done**. You aren't always looking at a screen, so add an Action under **When there's something to do** to have a message sent to your phone.
+
+What happens if you don't get to it is up to you:
+
+- **the step goes on without it** is for whatever isn't worth stopping a boil for. If the step ends before you've pressed **Done**, the list keeps it as something that wasn't done in that step, until you tick it off or the program is over. If you put the program on another day or move it, what you skip that way isn't listed.
+- **the step waits until it's done** keeps the program at the end of the step, at the same value, until you press **Done**.
+
+In a step that waits for the measurement, the time only counts once the measurement is there. "15 minutes after the step's beginning" is then 15 minutes into the mash, not 15 minutes after the heating began.
+
+A PID, a Bang-Bang Control, and a Follow can run a program on their own, but they have neither the list nor the buttons. If your program has something to do in it, or a step that waits for you, run it with Run a Program and select that under **Goes by the run**.
 
 ## Several programs in step with each other
 

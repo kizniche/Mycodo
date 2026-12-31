@@ -7,6 +7,7 @@ installations send theirs to, in the form they use: InfluxDB's line protocol, on
 import hashlib
 import logging
 import secrets
+import sys
 import urllib.request
 from base64 import b64encode
 from collections.abc import Callable, Mapping
@@ -14,6 +15,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from mycodo import __version__
 from mycodo.services.settings import SettingsService
@@ -22,9 +24,9 @@ logger = logging.getLogger("mycodo.statistics")
 
 # Whether they're sent: "on" or "off". They are from the start, which the installer says.
 STATISTICS, ON, OFF = "statistics", "on", "off"
-# What this installation is called in them where the hardware gives nothing to go by, and when they were sent last.
-# Both go when they're turned off.
-STATISTICS_ID, STATISTICS_SENT = "statistics.id", "statistics.sent"
+# What this installation is called in them where the hardware gives nothing to go by, when they were sent last, and
+# what was sent then, to the letter. All of it goes when they're turned off.
+STATISTICS_ID, STATISTICS_SENT, STATISTICS_REPORT = "statistics.id", "statistics.sent", "statistics.report"
 SENT_EVERY = timedelta(days=1)
 # After one that didn't arrive
 AGAIN_AFTER = timedelta(hours=6)
@@ -34,6 +36,9 @@ TIMEOUT = 10.0
 ADDRESS = "http://fungi.kylegabriel.com:8086/write?db=mycodo_stats"
 USER = "mycodo_stats"
 PASSWORD = "Io8Nasr5JJDdhPOj32222"
+
+# Where a report that wasn't sent yet has no ID: one is made up as it's sent
+NO_ID_YET = "(made up when it's first sent)"
 
 Send = Callable[[str], None]
 
@@ -146,8 +151,17 @@ def lines(installation: str, told: tuple[Told, ...]) -> str:
     return "".join(f'{one.name},anonymous_id={installation},major={major} value="{text(one.value)}"\n' for one in told)
 
 
+def runs_installed(prefix: str = "") -> bool:
+    """Whether the Python that runs is the one of an installed release, by the file its installation wrote."""
+    return (Path(prefix or sys.prefix).parent / "release.json").is_file()
+
+
 def send(text: str) -> None:
     """Send a report. Raises OSError when it doesn't arrive."""
+    # Asked here once more, of the Python itself: a trial of the web interface can pass for an installation, to show
+    # the pages of one, and isn't to be counted
+    if not runs_installed():
+        raise OSError("This Mycodo wasn't installed with mycodo-admin")
     request = urllib.request.Request(ADDRESS, data=text.encode(), method="POST")  # noqa: S310
     request.add_header("Authorization", f"Basic {b64encode(f'{USER}:{PASSWORD}'.encode()).decode()}")
     request.add_header("Content-Type", "application/octet-stream")
@@ -203,17 +217,23 @@ class Statistics:
         if not on:
             self._settings.set(STATISTICS_ID, "")
             self._settings.set(STATISTICS_SENT, "")
+            self._settings.set(STATISTICS_REPORT, "")
         self._tried = None
 
     def about(self) -> Mapping[str, Any]:
-        """For the page: what's sent, as it is now, and when it was last."""
+        """For the page: whether they're sent, and when they were last."""
         return {
             "possible": self.possible,
             "on": self.on,
-            "id": self.id if self.possible else "",
             "sent": self._settings.get(STATISTICS_SENT) if self.on else "",
-            "told": {one.name: one.value for one in report(self._outputs(), self._root)},
         }
+
+    def collected(self) -> Mapping[str, Any]:
+        """The report that was sent last, to the letter, and when. With none: the one that would be sent now."""
+        sent, text = self._settings.get(STATISTICS_SENT), self._settings.get(STATISTICS_REPORT)
+        if not (self.on and sent and text):
+            sent, text = "", lines(self.id or NO_ID_YET, report(self._outputs(), self._root))
+        return {"possible": self.possible, "on": self.on, "sent": sent, "text": text, "to": urlsplit(ADDRESS).netloc}
 
     def send_if_due(self, now: datetime | None = None) -> bool:
         """Send them if it's time to. Returns whether they were sent. One that doesn't arrive is tried again later,
@@ -227,12 +247,14 @@ class Statistics:
             self._settings.set(STATISTICS_ID, installation)
         self._tried = now
         try:
-            self._send(lines(installation, report(self._outputs(), self._root)))
+            text = lines(installation, report(self._outputs(), self._root))
+            self._send(text)
         except Exception as error:
             logger.info("The anonymous statistics weren't sent: %s", error)
             return False
         if self.on:
             # They weren't turned off meanwhile
+            self._settings.set(STATISTICS_REPORT, text)
             self._settings.set(STATISTICS_SENT, now.isoformat())
         return True
 

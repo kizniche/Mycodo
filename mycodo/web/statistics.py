@@ -1,13 +1,15 @@
-"""Anonymous statistics: turning them on and off on the System page, and sending them once a day."""
+"""Anonymous statistics: turning them on and off on the System page, a page with what's sent, and sending them once a
+day."""
 
 import asyncio
 import logging
 
 from anyio import to_thread
 from fastapi import FastAPI, Request
-from fastapi.responses import RedirectResponse, Response
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from starlette.concurrency import run_in_threadpool
 
+from mycodo.db import Permission
 from mycodo.services.statistics import Statistics
 from mycodo.web.devices import Site
 from mycodo.web.updates import CHECK_EVERY, FIRST_CHECK, MAY_UPDATE
@@ -21,6 +23,12 @@ AT_MOST = 60.0
 
 
 def add_pages(app: FastAPI, site: Site, statistics: Statistics) -> None:
+    @app.get("/system/statistics", response_class=HTMLResponse)
+    async def collected(request: Request) -> Response:
+        login = await run_in_threadpool(site.logged_in, request, Permission.VIEW_SETTINGS)
+        found = await run_in_threadpool(statistics.collected)
+        return site.page(request, "statistics.html", login, active="system", statistics=found)
+
     @app.post("/system/statistics")
     async def turn(request: Request) -> Response:
         login = await run_in_threadpool(site.logged_in, request, MAY_SET)

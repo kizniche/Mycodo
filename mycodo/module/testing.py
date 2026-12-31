@@ -28,7 +28,7 @@ from mycodo.methods import Is, Passed
 from mycodo.module import tracking
 from mycodo.module.base import About, Answer, Module, ModuleError, Reading
 from mycodo.module.hardware import Bytes, PinError, PinInUse, PwmNotSetUp
-from mycodo.module.program import Run
+from mycodo.module.program import Missed, Run
 from mycodo.module.values import Values
 from mycodo.units import Units
 
@@ -384,6 +384,8 @@ class FakeContext:
         # The value its step waits for, and whether the measurement it was given has one that's new enough
         self.program_goal: float | None = None
         self.program_measured = True
+        # What was to do in the steps before and wasn't done
+        self.program_missed: list[Missed] = []
         # What the module recorded with store(), slept for, and passed to its Actions
         self.stored: list[tuple[dict[int, float], datetime | None]] = []
         # Those of them that the module said are late
@@ -439,6 +441,7 @@ class FakeContext:
                 found |= {
                     "goal": self.program_goal,
                     "measured": bool(given.get("measurement")) and self.program_measured,
+                    "missed": [one.plain() for one in self.program_missed],
                 }
                 over_in = self.program_over_in
                 return found | ({"over_in": over_in.plain()} if over_in is not None else {})

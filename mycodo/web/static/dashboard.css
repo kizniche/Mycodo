@@ -126,6 +126,38 @@ main:has(> .grid-stack) > :not(.grid-stack) { margin-inline: calc(var(--pad) - 4
 .d-says { overflow-wrap: anywhere; }
 .d-values { font-size: calc(var(--size, 1) * .92em); }
 .w :is(.w-output, .w-device, .w-pid) .state-line > form { margin-left: auto; }
+/* A program that runs: its drawing is between what's said of the step it's in and its buttons, which come and go with
+   the part of the page that's asked for again */
+.kind-graph .w-graph { order: -1; }
+.kind-program .w-body { gap: 4px; }
+.kind-program .w-part { display: contents; }
+.kind-program .w-graph { order: 2; min-height: 90px; }
+.r-controls { position: relative; order: 3; gap: 4px 6px; flex: none; }
+.r-head { flex: none; }
+.r-head p, .w-steps p { margin: 0; }
+.r-now, .r-next { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 12px; }
+.r-left b { font-family: var(--mono); font-weight: 600; line-height: 1.2; }
+.r-controls form { display: inline-flex; margin: 0; }
+/* A question before a step is left, above the buttons */
+.r-ask { position: static; }
+.r-sure { position: absolute; z-index: 6; bottom: calc(100% + 4px); left: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; max-width: 100%; padding: 6px 8px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 2px 8px rgba(0, 0, 0, .3); }
+/* Its steps */
+.w-steps ol { list-style: none; margin: 0; padding: 0; }
+.w-steps li { display: flex; flex-wrap: wrap; gap: 0 8px; align-items: baseline; padding: 4px 0; border-top: 1px solid var(--line); }
+.w-steps li:first-child { border-top: 0; }
+.w-steps li.now { font-weight: 600; }
+.w-steps li.over { color: var(--muted); }
+.s-at { flex: none; width: 1.4em; font-family: var(--mono); color: var(--muted); }
+.s-value { white-space: nowrap; }
+.s-value, .s-long { font-weight: 400; color: var(--muted); }
+.now .s-long, .now .s-long b { color: var(--text); }
+/* How long it lasts goes under a name it doesn't fit beside */
+.s-name { flex: 1 1 8em; min-width: 0; overflow-wrap: anywhere; }
+.s-long { margin-left: auto; }
+.s-why, .w-steps progress { flex: 1 0 80%; margin-left: calc(1.4em + 8px); }
+.s-why { font-weight: 400; }
+.w-steps progress { width: 0; height: 5px; margin-block: 3px 2px; accent-color: var(--accent); }
+
 /* The minutes are asked for once they're chosen */
 .w-output form:has(option[value="minutes"]:not(:checked)) [name="minutes"] { display: none; }
 
@@ -160,6 +192,14 @@ a.full-out { display: none; }
 /* What a widget shows follows from the room it has, whatever the height of a row is. The heights here are those of
    the place on the grid, 8 pixels more than the widget's own: 28, 56, 84 and 112 with 1 to 4 rows as they come. */
 :root:not(.dash-phone) .grid-stack[data-ready] > .grid-stack-item { container-type: size; }
+/* What a program is at and its buttons matter more than its drawing, and that more than the names under it */
+@container (height < 210px) {
+  .kind-program .w-legend { display: none; }
+  .kind-program .w-graph { min-height: 50px; }
+}
+@container (height < 170px) {
+  .kind-program .w-graph { display: none; }
+}
 @container (height < 150px) {
   /* The names and values under a graph would leave no room for the graph */
   .w-legend { display: none; }

@@ -4,7 +4,7 @@ import math
 from datetime import datetime
 
 from mycodo.methods.types import Answer, Is, Stands
-from mycodo.text import lasts
+from mycodo.text import lasts, named
 
 
 def _when(moment: datetime) -> str:
@@ -18,18 +18,37 @@ def time_left(seconds: float) -> str:
     return lasts(math.ceil(seconds / 60) * 60 if seconds > 60 else math.ceil(seconds))
 
 
+def waits(stands: Stands, goal: str = "") -> str:
+    """Why a step's time stands, and for what, or nothing while it goes on.
+
+    :param goal: as for ``says()``
+    """
+    if stands.finished:
+        return ""
+    if stands.cut:
+        return f"stands since Mycodo was off{f' for {time_left(stands.off)}' if stands.off else ''}"
+    if stands.frozen:
+        return "frozen"
+    if stands.waits_for:
+        return f"waits until {named(stands.waits_for)} is done"
+    if stands.waiting:
+        return 'waits for "Next step"'
+    if not stands.near:
+        return ""
+    if not stands.line and not stands.reached:
+        return f"until it's at {goal}" if goal else "until its value is reached"
+    if stands.counting:
+        return ""
+    if stands.line or not stands.away:
+        # Also where nothing is measured: whether it's away isn't known then
+        return "waits for the measurement"
+    return f"waits until it's back at {goal}" if goal else "waits until it's back at its value"
+
+
 def _by_the_measurement(stands: Stands, goal: str) -> list[str]:
     """What a step says that counts by what's measured."""
-    left = [f"{time_left(stands.left)} left"] if stands.left else []
-    if not stands.line and not stands.reached:
-        said = [f"until it's at {goal}" if goal else "until its value is reached"]
-    elif stands.counting:
-        said = left
-    elif stands.line or not stands.away:
-        # Also where nothing is measured: whether it's away isn't known then
-        said = ["waits for the measurement", *left]
-    else:
-        said = [f"waits until it's back at {goal}" if goal else "waits until it's back at its value", *left]
+    why, reached = waits(stands, goal), stands.line or stands.reached
+    said = [*([why] if why else []), *([f"{time_left(stands.left)} left"] if stands.left and reached else [])]
     return [*said, "later than it should be"] if stands.late and not stands.reached else said
 
 
@@ -53,12 +72,9 @@ def says(answer: Answer, goal: str = "") -> str:
     if stands.days:
         parts.append(f"day {stands.day} of {stands.days}")
     if stands.cut:
-        parts.append(f"stands since Mycodo was off{f' for {time_left(stands.off)}' if stands.off else ''}")
-        parts.append('waits for "Resume"')
-    elif stands.frozen:
-        parts.append("frozen")
-    elif stands.waiting:
-        parts.append('waits for "Next step"')
+        parts += [waits(stands), 'waits for "Resume"']
+    elif stands.frozen or stands.waiting:
+        parts.append(waits(stands))
     elif stands.near:
         parts += _by_the_measurement(stands, goal)
     elif stands.ends is not None:

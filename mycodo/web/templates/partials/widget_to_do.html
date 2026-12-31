@@ -1,0 +1,13 @@
+{# What's to do in a program that runs #}
+{% set run, opts = one.program, one.options %}
+<div class="to-do" data-size="{{ opts.get('value_size') or 1 }}">
+{% if not one.title %}<div class="w-of">{% if may_open %}<a href="{{ one.href }}">{{ one.row.device.name }}</a>{% else %}{{ one.row.device.name }}{% endif %}</div>{% endif %}
+{% if not run or run.state != "running" or one.row.waits_for_clock %}{% include "partials/widget_run_state.html" %}
+{% elif run.has_tasks %}
+{% set done_at, done_target = path ~ "/widgets/" ~ one.info.id ~ "/command/done", "closest .w-part" %}
+{% set may_tick, show_later = may_run and opts.get("controls", true), opts.get("show_later", true) %}
+{% set show_missed, show_done = opts.get("show_missed", true), opts.get("show_done", true) %}
+{% include "partials/to_do.html" %}
+{% else %}<p class="muted">{{ _("There's nothing to do in this program's steps.") }}{% if may_open %} <a href="{{ one.href }}">{{ _("Open it") }}</a>{% endif %}</p>
+{% endif %}
+</div>

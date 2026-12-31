@@ -1156,7 +1156,7 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
 
     # A device's own page
 
-    def run_place(device: DeviceInfo, waits: bool) -> Any:
+    async def run_place(device: DeviceInfo, waits: bool) -> Any:
         """Where a run is in its program, and what goes by it. None for any other device.
 
         :param waits: it waits until the system's clock is right
@@ -1164,7 +1164,10 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
         # Imported here: the methods' pages use this module's parts
         from mycodo.web.methods import run_of
 
-        return run_of(site, device, waits) if device.module == RUN_MODULE else None
+        if device.module != RUN_MODULE:
+            return None
+        kept = (await daemon.runs()).get(device.id) if device.enabled else None
+        return await run_in_threadpool(run_of, site, device, waits, kept)
 
     async def device_page(
         request: Request,
@@ -1212,7 +1215,7 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
         }
         used = await run_in_threadpool(devices.used_by_lines, device.id)
         left_out = device.id in await run_in_threadpool(site.notifications.left_out)
-        run = await run_in_threadpool(run_place, device, found.waits_for_clock)
+        run = await run_place(device, found.waits_for_clock)
         return site.page(
             request,
             "device.html",
@@ -1856,10 +1859,36 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
         device = await run_in_threadpool(find_for_part, device_id)
         if device is None:
             return gone(request, login)
-        run = await run_in_threadpool(run_place, device, (await row(device)).waits_for_clock)
+        run = await run_place(device, (await row(device)).waits_for_clock)
         if run is None:
             return gone(request, login)
         return site.page(request, "partials/run_place.html", login, **context(login, run=run))
+
+    if kind.key == "function":
+
+        @app.post(base + "/{device_id}/run/done", response_class=HTMLResponse)
+        async def run_done(request: Request, device_id: str) -> Response:
+            """Something that's to do in a run's step was done: its part of the page again."""
+            login = await run_in_threadpool(site.logged_in, request, Permission.EDIT_CONTROLLERS)
+            form = await request.form()
+            site.checked(request, login, _text(form, "csrf"))
+            device = await run_in_threadpool(find, device_id)
+            module = registry.find(device.kind, device.module)
+            command = next((one for one in declared_commands(module) if one["id"] == "done"), None)
+            if command is None or device.module != RUN_MODULE:
+                raise site.refused("There's no such command", 404)
+            by = f"the user {login.user.name}"
+            problem, _, _ = await operate.command(
+                daemon, registry.units, device.id, device.options, command, form, {}, by
+            )
+            if not request.headers.get("HX-Request") or not login.user.may(Permission.VIEW_SETTINGS):
+                if problem:
+                    raise site.refused(problem, 400)
+                return RedirectResponse(f"{base}/{device.id}", 303)
+            run = await run_place(device, (await row(device)).waits_for_clock)
+            if run is None:
+                return gone(request, login)
+            return site.page(request, "partials/run_place.html", login, **context(login, run=run, problem=problem))
 
     @app.get(base + "/{device_id}/log", response_class=HTMLResponse)
     async def log_part(request: Request, device_id: str) -> Response:

@@ -164,7 +164,7 @@ h3 { font-size: .95rem; margin: var(--gap) 0 4px; font-weight: 600; }
 .bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gap); }
 .bar form { display: inline; }
 .bar input[type="search"] { flex: 1; min-width: 160px; }
-a.button { display: inline-flex; align-items: center; min-height: var(--row); padding: 0 12px; border: 1px solid var(--line); border-radius: var(--radius); text-decoration: none; color: var(--text); background: var(--panel); }
+a.button, summary.button { display: inline-flex; align-items: center; min-height: var(--row); padding: 0 12px; border: 1px solid var(--line); border-radius: var(--radius); text-decoration: none; color: var(--text); background: var(--panel); }
 a.button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
 button.danger { background: var(--bad); border-color: var(--bad); color: #fff; font-weight: 600; }
 button:disabled { opacity: .55; cursor: default; }
@@ -325,6 +325,20 @@ table.api-fields td:nth-child(2) { width: 9.5rem; }
 .channel:first-of-type { border-top: 0; padding-top: 0; }
 .channel .controls { margin-top: 6px; }
 /* Shown by the script while a part waits to be drawn again for someone typing in it */
+/* What's to do in a program that runs */
+.to-do p, .to-do ul { margin: 0; }
+.run-to-do { max-width: 560px; margin-bottom: 12px; }
+.to-do ul { list-style: none; padding: 0; }
+.to-do form { display: inline-flex; margin: 0; }
+.to-do li:first-child { border-top: 0; }
+.to-do li.over { color: var(--muted); }
+.to-do { display: grid; gap: 8px; align-content: start; }
+.t-due { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 8px; border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: var(--radius); }
+.t-due.t-missed { border-left-color: var(--warn); }
+.t-due > div { min-width: 0; overflow-wrap: anywhere; }
+.to-do li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; padding: 4px 0; border-top: 1px solid var(--line); }
+.t-text { flex: 1 1 8em; min-width: 0; overflow-wrap: anywhere; }
+.t-when { margin-left: auto; }
 .behind-note { display: none; }
 [data-behind] .behind-note { display: block; }
 .inline-field { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
@@ -399,7 +413,10 @@ select { min-width: 0; max-width: 100%; }
 .unseen { position: absolute; left: -9999px; }
 form.rows { position: relative; }
 .step-value { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
-.step-counts { margin-top: 4px; }
+.step-counts, .step-task { margin-top: 4px; }
+/* Each thing to do is one block, however many lines its fields take */
+.step-value.step-task { margin-top: 8px; padding-left: 8px; border-left: 2px solid var(--accent); }
+table.points .step-task input.task { width: 16em; max-width: 100%; }
 .step-counts label { display: inline-flex; align-items: center; gap: 6px; }
 table.points input[name$=".name"] { width: 11em; }
 table.points td { padding: 4px 6px; }

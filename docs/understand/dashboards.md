@@ -135,6 +135,20 @@ The setpoint and the current value of a PID, side by side, with what it's doing 
 
 You can change the setpoint right there, as long as it's a number and not a method. The buttons activate and deactivate the PID, or let you hold, pause, and resume it. A Bang-Bang Control Function can be shown the same way.
 
+## A program and its steps
+
+Three widgets show a [program](methods.md#programs) that's run by [Run a Program](../reference/functions/run_program.md). Put them next to each other for a brew day or a firing, or use only the one you need.
+
+**Program** draws the whole program from its beginning to its end, with the names of the steps above it. The step it's in is shaded, and a vertical line shows where it is right now. The measurement is drawn over it, so you can see how closely it follows, and the band around the line of the program is what's [close enough](methods.md#steps-that-wait-for-the-measurement) in the steps that wait for it. Small triangles at the bottom mark when there's something to do. Move the mouse over them to read what.
+
+Above the drawing are the step, the time that's left, what it's waiting for, and when the program ends. If a step to come can take longer than planned, it says "at the earliest", since nobody can know how long your kettle takes to heat up. The part that's still to come is drawn as if everything goes on without waiting, and moves along for as long as it does wait.
+
+The buttons freeze and resume the program, go back or ahead a step, and add 5 minutes. Before a step is left, you're asked whether you mean it, which you can turn off with **Ask before a step is left**. A program that lasts for months is hard to read in one drawing: set **The drawing shows** to **The step it's in** or **Some time before and after now**.
+
+**Steps** lists all steps, with a check mark for those that are over, how much of the current one is left, and how long the others last.
+
+**To Do** lists what [you have to do yourself](methods.md#steps-with-something-for-you-to-do): what's due now with the button **Done**, what you missed, and what's coming up. This is the one to have on the tablet in the brewery.
+
 ## Device
 
 This one tells you how any Input, Output, or Function is doing: whether it's running, what it's doing, and what's wrong if it has an error. The button beside it activates or deactivates it. Turn on **Show its values** to list the newest value of each of its measurements.
