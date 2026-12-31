@@ -11,6 +11,8 @@ Value = float | bool | None
 
 # The most points a schedule can have
 MOST_POINTS = 1000
+# The most things to do that a step of a program can have
+MOST_TASKS = 20
 # The longest a cycle, a program's round or its running for so long can be, in seconds: 100 years. And the years a
 # date can be in. Far past what anyone needs, and far within what a date can be counted to: a year typed as 0026
 # isn't one, and what's worked out from one leaves the calendar.
@@ -253,6 +255,15 @@ class Counts(StrEnum):
     NEAR = "near"
 
 
+class Of(StrEnum):
+    """What the moment of a task is counted from, by the step's time."""
+
+    # So long after the step's beginning
+    BEGIN = "begin"
+    # So long before its end
+    END = "end"
+
+
 class Away(StrEnum):
     """What the time of a step does when what's measured leaves its value again."""
 
@@ -270,6 +281,19 @@ class Repeat(StrEnum):
     FOR = "for"
     UNTIL = "until"
     FOREVER = "forever"
+
+
+@dataclass(frozen=True, slots=True)
+class Task:
+    """Something the user does in a step: add the hops, water the plants."""
+
+    id: str
+    text: str = ""
+    # Seconds after the step's beginning or before its end
+    after: float = 0.0
+    of: Of = Of.BEGIN
+    # The step doesn't end before it's done
+    waits: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -293,6 +317,7 @@ class Step:
     near: float | None = None
     # Near: seconds in which it should be reached, or in a line how long it can be behind in all. 0: no matter.
     within: float = 0.0
+    tasks: tuple[Task, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -466,6 +491,8 @@ class Passed:
     name: str = ""
     # It counted by what's measured, and that was at its value
     reached: bool = False
+    # What was to do in it by then and wasn't done: the ID and the text of each task
+    undone: tuple[tuple[str, str], ...] = ()
 
     def plain(self) -> dict[str, Any]:
         entered = self.entered.isoformat() if self.entered else None
@@ -477,6 +504,7 @@ class Passed:
             "left": self.left.isoformat(),
             "name": self.name,
             "reached": self.reached,
+            "undone": [list(one) for one in self.undone],
         }
 
     @classmethod
@@ -493,6 +521,52 @@ class Passed:
             left,
             str(data.get("name") or ""),
             data.get("reached") is True,
+            tuple((str(one[0]), str(one[1])) for one in listed(data.get("undone")) if len(listed(one)) == 2),
+        )
+
+
+def listed(found: Any) -> list[Any]:
+    """What's a list in plain data, or an empty one."""
+    return list(found) if isinstance(found, list | tuple) else []
+
+
+@dataclass(frozen=True, slots=True)
+class ToDo:
+    """A task of the step a program is in."""
+
+    task: str
+    text: str = ""
+    # Its moment has come, and it was done. It can be done before that.
+    due: bool = False
+    done: bool = False
+    # The step waits for it at its end
+    waits: bool = False
+    # When it comes, where the step's time goes by the clock now, and in how many seconds of the step's time. None: it
+    # has come, or that isn't known.
+    at: datetime.datetime | None = None
+    left: float | None = None
+
+    def plain(self) -> dict[str, Any]:
+        return {
+            "task": self.task,
+            "text": self.text,
+            "due": self.due,
+            "done": self.done,
+            "waits": self.waits,
+            "at": self.at.isoformat() if self.at else None,
+            "left": self.left,
+        }
+
+    @classmethod
+    def from_plain(cls, data: Mapping[str, Any]) -> "ToDo":
+        return cls(
+            str(data.get("task") or ""),
+            str(data.get("text") or ""),
+            data.get("due") is True,
+            data.get("done") is True,
+            data.get("waits") is True,
+            _when(data.get("at")),
+            _number(data.get("left")),
         )
 
 
@@ -545,6 +619,10 @@ class Place:
     # It stands since Mycodo was off, and gives nothing. ``off``: for how many seconds that was, if it's known.
     cut: bool = False
     off: float | None = None
+    # What's to do in the step, in the order it comes. ``waits_for``: it waits at the step's end until these are done,
+    # each by its text.
+    to_do: tuple[ToDo, ...] = ()
+    waits_for: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -576,7 +654,8 @@ class Stands:
     run_days: int = 0
     # When the step ends. None while it's frozen or waits.
     ends: datetime.datetime | None = None
-    # It's a value also while it's frozen, or waits at a step's end for the user
+    # It's a value also while it's frozen, or waits at a step's end for the user: for "next step", or until what's in
+    # ``waits_for`` is done
     frozen: bool = False
     waiting: bool = False
     # It's over, also where it still gives a value: its last, or the one it has for its end
@@ -596,6 +675,9 @@ class Stands:
     # if it's known.
     cut: bool = False
     off: float | None = None
+    # What's to do in the step, in the order it comes, and the texts of those that it waits for at its end
+    to_do: tuple[ToDo, ...] = ()
+    waits_for: tuple[str, ...] = ()
 
     def plain(self) -> dict[str, Any]:
         return {
@@ -621,6 +703,8 @@ class Stands:
             "late": self.late,
             "cut": self.cut,
             "off": self.off,
+            "to_do": [one.plain() for one in self.to_do],
+            "waits_for": list(self.waits_for),
         }
 
     @classmethod
@@ -648,6 +732,8 @@ class Stands:
             late=data.get("late") is True,
             cut=data.get("cut") is True,
             off=_number(data.get("off")),
+            to_do=tuple(ToDo.from_plain(one) for one in listed(data.get("to_do")) if isinstance(one, Mapping)),
+            waits_for=tuple(str(one) for one in listed(data.get("waits_for"))),
         )
 
 

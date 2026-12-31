@@ -8,7 +8,7 @@ a request can have one, by mistake or on purpose.
 import json
 import math
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 # One email address, without the name of a person and what else a header could hold
@@ -31,6 +31,12 @@ def addresses(text: str | None) -> list[str]:
     if len(found) > ADDRESSES_MOST:
         raise ValueError(f"Not more than {ADDRESSES_MOST} addresses")
     return list(dict.fromkeys(found))
+
+
+def named(texts: Sequence[str]) -> str:
+    """Texts as they're said in a sentence: "Add the grain", "Stir" and "Rest"."""
+    each = [f'"{text}"' for text in texts]
+    return " and ".join([", ".join(each[:-1]), each[-1]] if len(each) > 1 else each)
 
 
 def is_sound(text: str) -> bool:

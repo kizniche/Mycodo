@@ -4,7 +4,7 @@ import math
 from datetime import datetime
 
 from mycodo.methods.types import Answer, Is, Stands
-from mycodo.text import lasts
+from mycodo.text import lasts, named
 
 
 def _when(moment: datetime) -> str:
@@ -57,6 +57,8 @@ def says(answer: Answer, goal: str = "") -> str:
         parts.append('waits for "Resume"')
     elif stands.frozen:
         parts.append("frozen")
+    elif stands.waits_for:
+        parts.append(f"waits until {named(stands.waits_for)} is done")
     elif stands.waiting:
         parts.append('waits for "Next step"')
     elif stands.near:

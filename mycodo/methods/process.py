@@ -79,8 +79,9 @@ def _told(program: Program, record: Record, index: int, measured: Measured | Non
     soak, reach = Soak.of_more(record.more), to_reach(program, index)
     if soak.of != reach:
         # The step begins, or its value is another one since the program was changed: that's to be reached. The time
-        # it has had stays, and so does what was added to it. None of the time since the last telling is this one's.
-        soak, passed = Soak(of=reach, added=soak.added), 0.0
+        # it has had stays, and so do what was added to it and what was done in it. None of the time since the last
+        # telling is this one's.
+        soak, passed = Soak(of=reach, added=soak.added, done=soak.done, came=soak.came), 0.0
     if measured is None:
         # What was away isn't known to be so any more
         soak = dataclasses.replace(soak, fits=False, on=False, away=None)

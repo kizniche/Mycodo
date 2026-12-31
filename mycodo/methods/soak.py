@@ -1,8 +1,8 @@
 """What's kept of the step a program is in, beside its time: a record's ``more``.
 
 A step that counts by what's measured keeps here whether that was reached and is there now, a line where it stands
-with what's measured, and every step the time that was added to it. That a program stands since Mycodo was off is
-here too: the next step begins without any of it.
+with what's measured, and every step the time that was added to it and which of its tasks were done. That a program
+stands since Mycodo was off is here too: the next step begins without any of it.
 """
 
 import dataclasses
@@ -20,6 +20,10 @@ def _number(found: Any) -> float | None:
     if isinstance(found, bool) or not isinstance(found, int | float) or not math.isfinite(found):
         return None
     return float(found)
+
+
+def _names(found: Any) -> tuple[str, ...]:
+    return tuple(one for one in found if isinstance(one, str)) if isinstance(found, list | tuple) else ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,6 +53,11 @@ class Soak:
     cut: bool = False
     off: float | None = None
     asks: bool = False
+    # Its tasks that were done, by their IDs, and those that had come as the user gave the step more time: they stay
+    done: tuple[str, ...] = ()
+    came: tuple[str, ...] = ()
+    # It waits at its end for a task to be done, and goes on once it is
+    held: bool = False
 
     @classmethod
     def of_more(cls, more: Mapping[str, Any]) -> "Soak":
@@ -73,6 +82,9 @@ class Soak:
             cut=more.get("cut") is True,
             off=_number(more.get("off")),
             asks=more.get("asks") is True,
+            done=_names(more.get("done")),
+            came=_names(more.get("came")),
+            held=more.get("held") is True,
         )
 
     def more(self) -> dict[str, Any]:

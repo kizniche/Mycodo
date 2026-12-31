@@ -52,6 +52,7 @@ from mycodo.methods.types import (
     Stands,
     Step,
     Stretch,
+    ToDo,
     TooMuchToDraw,
     Value,
 )
@@ -231,6 +232,7 @@ class _Reading:
         change: datetime.datetime | None = None
         finishes: datetime.datetime | None = None
         frozen = waiting = near = reached = away = late = False
+        to_do: tuple[ToDo, ...] = ()
         counting = True
         left: float | None
         if id == self.top and self.place is not None:
@@ -246,7 +248,10 @@ class _Reading:
             counting, reached, away, late = stands.counting, stands.reached, stands.away, stands.late
             entered, ends, finishes = stands.record.entered, stands.ends, stands.record.finished
             frozen, waiting = stands.frozen, stands.waiting
-            day = stands.day
+            day, to_do = stands.day, stands.to_do
+            # Something to do comes sooner than its end
+            comes = [one.at for one in to_do if one.at is not None]
+            change = min([*comes, *([change] if change is not None else [])], default=None)
         else:
             if self.lost:
                 return Answer(Is.NO_VALUE, why=f"What it reads by can't say where it is: {self.lost}")
@@ -320,6 +325,8 @@ class _Reading:
             late=late,
             cut=self.leads is not None and self.leads.cut,
             off=self.leads.off if self.leads is not None else None,
+            to_do=to_do,
+            waits_for=self.leads.waits_for if self.leads is not None else (),
         )
         if finished:
             if program.end is End.VALUE and program.end_value is not None:
