@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ info.name }} · {{ _("Blueprints") }} · Mycodo{% endblock %}
-{% block heading %}<a href="{{ path }}">{{ _("Blueprints") }}</a> › <a href="{{ setups_path }}/{{ info.id }}/questions">{{ info.name }}</a> › {{ _("What it adds") }}{% endblock %}
+{% block heading %}<a href="{{ path }}">{{ _("Blueprints") }}</a> › <a href="{{ setups_path }}/{{ info.id }}/questions">{{ info.name }}</a> › {{ _("What it changes") if plan.swap else _("What it adds") }}{% endblock %}
 {% block content %}
 <div id="plan">{% include "partials/blueprint_plan.html" %}</div>
 {% endblock %}

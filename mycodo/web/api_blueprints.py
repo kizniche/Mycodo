@@ -5,7 +5,7 @@ added. Reading needs the permission to see settings, and everything else the one
 need the one to edit controllers too.
 """
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
@@ -15,10 +15,12 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from mycodo.db import Permission
+from mycodo.module.loading import ModuleLoadError
 from mycodo.registry import Registry
-from mycodo.registry.blueprints import Blueprint
+from mycodo.registry.blueprints import Blueprint, CantSave, IsThere
 from mycodo.services import DeviceService, NotFound, UserInfo
-from mycodo.services.setups import ADD, OUT, USE, CantAdd, Going, Plan, Planned, SetupInfo, SetupService
+from mycodo.services.making import BlueprintMaker
+from mycodo.services.setups import ADD, OUT, USE, CantAdd, Going, Held, Plan, Planned, SetupInfo, SetupService
 from mycodo.web import operate
 from mycodo.web.daemon import DaemonClient
 
@@ -42,10 +44,46 @@ class BlueprintOut(BaseModel):
     author: str
     description: str
     needs: str
+    own: bool = Field(description="Whether it's one of your own, which can be replaced and deleted")
     questions: list[dict[str, Any]] = Field(
         description="Asked whatever is chosen, in the form modules declare their options"
     )
     parts: list[PartOut] = Field(description="Empty when it comes as a whole")
+
+
+class FileOut(BaseModel):
+    text: str
+
+
+class FileIn(_Taken):
+    text: str
+    replace: bool = Field(default=False, description="Also when you have one with the same id")
+
+
+class MakeIn(_Taken):
+    name: str
+    description: str
+    author: str = ""
+    devices: list[str] = Field(default=[], description="The ids of those that are in it. Their Actions come along")
+    ask_for: list[str] | None = Field(
+        default=None,
+        description="The ids of the Inputs and Outputs among them that whoever uses it picks for themselves. "
+        "null: those that are connected to something",
+    )
+    dashboards: list[str] = Field(default=[], description="Their ids. Each of several becomes a part")
+
+
+class MadeOut(BaseModel):
+    text: str = Field(description="The file. Nothing is saved: see POST /blueprints")
+    left_out: list[str] = Field(description="What isn't in it, as it's yours or of this computer")
+    your_texts: list[str] = Field(description="What you typed and is in it: to look over before you share it")
+
+
+class EquipmentOut(BaseModel):
+    question: str
+    label: str
+    now: dict[str, Any] = Field(description="The measurement or channel that's used")
+    device: str | None = Field(description="The device it's of. null: it was deleted")
 
 
 class SetupOut(BaseModel):
@@ -58,6 +96,8 @@ class SetupOut(BaseModel):
     being_set_up: list[str] | None = Field(
         description="The parts whose questions are being answered. null: it has been added"
     )
+    changing: str | None = Field(description="The question whose piece of hardware is being changed")
+    equipment: list[EquipmentOut] = Field(description="Its hardware, which can be changed in one place")
     devices: dict[str, str] = Field(description="The ids of its devices, by their names in the Blueprint")
     dashboards: list[str] = Field(description="The ids of its dashboards")
 
@@ -82,7 +122,8 @@ class SetupIn(_Taken):
     answers: dict[str, Any] | None = Field(
         default=None,
         description="By the question. For one that asks for a sensor or an output: one that's there, as in a device's "
-        'options, or a new one: {"new": "<module>", "channel": 0}',
+        'options, or a new one: {"new": "<module>", "channel": 0}. Another measurement or channel of a new one that '
+        'was chosen for another question: {"with": "<question>", "channel": 1}',
     )
     devices: dict[str, DeviceChoice] | None = Field(default=None, description="By their names in the plan")
 
@@ -92,6 +133,15 @@ class SetupChange(_Taken):
     parts: list[str] | None = None
     answers: dict[str, Any] | None = Field(default=None, description="Those given change. The rest stay")
     devices: dict[str, DeviceChoice] | None = Field(default=None, description="Those given change. The rest stay")
+    delete_replaced: bool | None = Field(
+        default=None,
+        description="While its hardware is being changed: whether the device that's replaced is deleted, where nothing "
+        "else uses it",
+    )
+
+
+class SwapIn(_Taken):
+    question: str = Field(description="One of the setup's `equipment`")
 
 
 class MoreParts(_Taken):
@@ -140,6 +190,9 @@ class PlanOut(BaseModel):
     answers: dict[str, Any]
     devices: list[PlannedOut]
     dashboards: list[PlannedDashboardOut]
+    replaces: str | None = Field(description="While its hardware is being changed: the id of the device there is now")
+    will_use_it: list[str] = Field(description="Then: the ids of the devices and widgets that use the new one")
+    keep_the_old: list[str] = Field(description="Then: of those that aren't part of the setup, and don't change")
 
 
 class ActivatedOut(BaseModel):
@@ -166,6 +219,7 @@ def _blueprint(one: Blueprint) -> BlueprintOut:
         author=one.author,
         description=one.description,
         needs=one.needs,
+        own=one.source != "builtin",
         questions=_plain(one.questions),
         parts=[
             PartOut(
@@ -180,7 +234,7 @@ def _blueprint(one: Blueprint) -> BlueprintOut:
     )
 
 
-def _setup(info: SetupInfo) -> SetupOut:
+def _setup_of(info: SetupInfo, equipment: Sequence[Held]) -> SetupOut:
     return SetupOut(
         id=info.id,
         blueprint=info.blueprint_id,
@@ -188,7 +242,17 @@ def _setup(info: SetupInfo) -> SetupOut:
         name=info.name,
         added_at=info.added_at,
         parts=info.parts,
-        being_set_up=None if info.draft is None else list(info.draft.get("parts", ())),
+        being_set_up=None if info.draft is None or info.changing else list(info.draft.get("parts", ())),
+        changing=info.changing or None,
+        equipment=[
+            EquipmentOut(
+                question=str(one.question["id"]),
+                label=str(one.question.get("label", one.question["id"])),
+                now=dict(one.value),
+                device=one.device.id if one.device is not None else None,
+            )
+            for one in equipment
+        ],
         devices={one.name: one.device_id for one in info.pieces if one.device_id},
         dashboards=[one.dashboard_id for one in info.pieces if one.dashboard_id],
     )
@@ -219,7 +283,11 @@ def _planned(one: Planned) -> PlannedOut:
 
 
 def _plan(plan: Plan) -> PlanOut:
+    swap = plan.swap
     return PlanOut(
+        replaces=swap.held.device.id if swap is not None and swap.held.device is not None else None,
+        will_use_it=list(dict.fromkeys(use.owner_id for use in swap.uses)) if swap is not None else [],
+        keep_the_old=list(dict.fromkeys(use.owner_id for use in swap.others)) if swap is not None else [],
         ready=not plan.problems,
         problems=plan.problems,
         questions=_plain(plan.questions),
@@ -250,6 +318,7 @@ def _gone(going: Going) -> GoneOut:
 def add_blueprints(
     api: FastAPI,
     setups: SetupService,
+    maker: BlueprintMaker,
     devices: DeviceService,
     registry: Registry,
     daemon: DaemonClient,
@@ -270,9 +339,14 @@ def add_blueprints(
     async def edits(request: Request, *also: Permission) -> UserInfo:
         return await user_of(request, Permission.EDIT_SETTINGS, Permission.VIEW_SETTINGS, *also)
 
+    async def shown(info: SetupInfo) -> SetupOut:
+        return _setup_of(info, await run_in_threadpool(setups.equipment, info))
+
     def give(setup_id: str, wanted: SetupIn | SetupChange, edit_code: bool) -> SetupInfo:
         if wanted.name is not None or wanted.parts is not None or wanted.answers is not None:
             setups.answer(setup_id, name=wanted.name, parts=wanted.parts, answers=wanted.answers)
+        if isinstance(wanted, SetupChange) and wanted.delete_replaced is not None:
+            setups.answer(setup_id, goes=wanted.delete_replaced)
         for name, choice in (wanted.devices or {}).items():
             planned = setups.look(setup_id, edit_code).device(name)
             if planned is None:
@@ -295,10 +369,79 @@ def add_blueprints(
         await sees(request)
         return _blueprint(setups.blueprint(blueprint_id))
 
+    @api.get("/blueprints/{blueprint_id}/file", summary="The file of a Blueprint, to keep or to share", tags=tags)
+    async def get_file(request: Request, blueprint_id: str) -> FileOut:
+        await sees(request)
+        try:
+            return FileOut(
+                text=await run_in_threadpool(lambda: setups.blueprints.text_of(setups.blueprint(blueprint_id)))
+            )
+        except CantSave as error:
+            raise refuse(404, str(error)) from None
+
+    @api.post(
+        "/blueprints",
+        status_code=201,
+        summary="Save a Blueprint of your own, from the text of its file",
+        description="The file is read as data and never run. When you have one with the same id the answer is 409, "
+        "unless `replace` is true. Those that come with Mycodo can't be replaced.",
+        tags=tags,
+    )
+    async def save_blueprint(request: Request, wanted: FileIn) -> BlueprintOut:
+        await edits(request)
+        try:
+            return _blueprint(await run_in_threadpool(setups.blueprints.save, wanted.text, wanted.replace))
+        except ModuleLoadError as error:
+            wrong: dict[str, str] = {}
+            for one in error.problems:
+                wrong[one.field] = f"{wrong[one.field]}; {one.message}" if one.field in wrong else one.message
+            raise refuse(400, "It isn't saved: something is wrong with the file", errors=wrong) from None
+        except IsThere as error:
+            raise refuse(409, str(error)) from None
+        except CantSave as error:
+            raise refuse(400, str(error)) from None
+
+    @api.delete(
+        "/blueprints/{blueprint_id}",
+        status_code=204,
+        summary="Delete a Blueprint of your own",
+        description="What was set up with it stays.",
+        tags=tags,
+    )
+    async def delete_blueprint(request: Request, blueprint_id: str) -> Response:
+        await edits(request)
+        await run_in_threadpool(setups.blueprint, blueprint_id)
+        try:
+            await run_in_threadpool(setups.blueprints.delete, blueprint_id)
+        except CantSave as error:
+            raise refuse(400, str(error)) from None
+        return Response(status_code=204)
+
+    @api.post(
+        "/blueprints/make",
+        summary="Make a Blueprint from what there is",
+        description="Passwords, keys, code, pins, addresses and places aren't in it. Nothing is saved: the answer has "
+        "the text of the file.",
+        tags=tags,
+    )
+    async def make_blueprint(request: Request, wanted: MakeIn) -> MadeOut:
+        await edits(request)
+        made = await run_in_threadpool(
+            lambda: maker.make(
+                name=wanted.name,
+                description=wanted.description,
+                author=wanted.author,
+                devices=wanted.devices,
+                asked=wanted.ask_for,
+                dashboards=wanted.dashboards,
+            )
+        )
+        return MadeOut(text=made.text, left_out=made.left_out, your_texts=made.typed)
+
     @api.get("/setups", summary="What's set up with a Blueprint, or being set up", tags=tags)
     async def list_setups(request: Request) -> list[SetupOut]:
         await sees(request)
-        return [_setup(one) for one in await run_in_threadpool(setups.all)]
+        return [await shown(one) for one in await run_in_threadpool(setups.all)]
 
     @api.post(
         "/setups",
@@ -314,17 +457,17 @@ def add_blueprints(
             begun = setups.begin(wanted.blueprint)
             return give(begun.id, wanted, user.may(Permission.EDIT_CODE))
 
-        return _setup(await run_in_threadpool(begin))
+        return await shown(await run_in_threadpool(begin))
 
     @api.get("/setups/{setup_id}", summary="One setup", tags=tags)
     async def get_setup(request: Request, setup_id: str) -> SetupOut:
         await sees(request)
-        return _setup(await run_in_threadpool(setups.get, setup_id))
+        return await shown(await run_in_threadpool(setups.get, setup_id))
 
     @api.patch("/setups/{setup_id}", summary="Answer its questions, before it's added", tags=tags)
     async def change_setup(request: Request, setup_id: str, change: SetupChange) -> SetupOut:
         user = await edits(request)
-        return _setup(await run_in_threadpool(give, setup_id, change, user.may(Permission.EDIT_CODE)))
+        return await shown(await run_in_threadpool(give, setup_id, change, user.may(Permission.EDIT_CODE)))
 
     @api.get("/setups/{setup_id}/plan", summary="What it would add, and what's in the way", tags=tags)
     async def get_plan(request: Request, setup_id: str) -> PlanOut:
@@ -354,17 +497,20 @@ def add_blueprints(
     @api.post(
         "/setups/{setup_id}/add",
         summary="Add all of it, or nothing",
-        description="Its devices aren't active yet: see /setups/{setup_id}/activate.",
+        description="Its devices aren't active yet: see /setups/{setup_id}/activate. While its hardware is being "
+        "changed this is what changes it.",
         tags=tags,
     )
     async def add_setup(request: Request, setup_id: str) -> SetupOut:
         user = await edits(request)
         try:
-            added = await run_in_threadpool(setups.add, setup_id, user.may(Permission.EDIT_CODE))
+            added, changed = await run_in_threadpool(setups.add_or_swap, setup_id, user.may(Permission.EDIT_CODE))
         except CantAdd as error:
             raise refuse(400, "Nothing was added", errors=error.problems) from None
+        for device_id in changed:
+            await daemon.reload(device_id)
         arranged()
-        return _setup(added)
+        return await shown(added)
 
     @api.post(
         "/setups/{setup_id}/activate",
@@ -381,10 +527,21 @@ def add_blueprints(
         arranged()
         return ActivatedOut(problems=problems)
 
+    @api.post(
+        "/setups/{setup_id}/equipment",
+        summary="Begin to change a piece of its hardware",
+        description="Then answer that question with another one, look at the plan, and add it: everything of the setup "
+        "that used the one before uses the new one. /setups/{setup_id}/forget gives it up.",
+        tags=tags,
+    )
+    async def change_equipment(request: Request, setup_id: str, wanted: SwapIn) -> SetupOut:
+        await edits(request)
+        return await shown(await run_in_threadpool(setups.begin_swap, setup_id, wanted.question))
+
     @api.post("/setups/{setup_id}/parts", summary="Begin to set up more of its parts", tags=tags)
     async def more_parts(request: Request, setup_id: str, wanted: MoreParts) -> SetupOut:
         await edits(request)
-        return _setup(await run_in_threadpool(setups.begin_more, setup_id, wanted.parts))
+        return await shown(await run_in_threadpool(setups.begin_more, setup_id, wanted.parts))
 
     @api.delete(
         "/setups/{setup_id}",

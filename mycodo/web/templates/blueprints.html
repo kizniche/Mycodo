@@ -3,6 +3,12 @@
 {% block heading %}{{ _("Blueprints") }}{% endblock %}
 {% block content %}
 <p class="muted">{{ _("A Blueprint sets up something whole: the Inputs, Outputs, Functions and dashboards that belong together. It asks what it needs to know, tries the Inputs if you like, and shows everything before anything is added. What it adds is as ordinary as what you add yourself.") }}</p>
+{% if may_edit %}
+<div class="bar">
+  <a class="button" href="{{ path }}/import">{{ _("Import a file") }}</a>
+  <a class="button" href="{{ path }}/make">{{ _("Save as a Blueprint") }}</a>
+</div>
+{% endif %}
 {% if every %}
 <section class="card flush manage">
   <h2 class="padded">{{ _("Set up with one") }}</h2>
@@ -11,7 +17,7 @@
     <tr>
       <td>
         <a href="{{ setups_path }}/{{ one.id }}{% if not one.added_at %}/questions{% endif %}">{{ one.name }}</a>
-        <div class="muted small">{{ named.get(one.blueprint_id, one.blueprint_id) }}{% if not one.added_at %} · {{ _("Not added yet") }}{% elif one.draft %} · {{ _("More parts begun, not added yet") }}{% endif %}</div>
+        <div class="muted small">{{ named.get(one.blueprint_id, one.blueprint_id) }}{% if not one.added_at %} · {{ _("Not added yet") }}{% elif one.changing %} · {{ _("A change of its hardware was begun") }}{% elif one.draft %} · {{ _("More parts begun, not added yet") }}{% endif %}</div>
       </td>
       <td class="actions">
         {% if may_edit and one.draft is not none %}
@@ -28,7 +34,7 @@
   {% for one in blueprints %}
   <form class="card module" method="post" action="{{ path }}/{{ one.id }}/begin">
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    <h2>{{ one.name }}</h2>
+    <h2><a href="{{ path }}/files/{{ one.id }}">{{ one.name }}</a></h2>
     <p>{{ one.description }}</p>
     {% if one.needs %}<p class="small"><b>{{ _("What you need:") }}</b> {{ one.needs }}</p>{% endif %}
     {% if one.has_parts %}<p class="small"><b>{{ _("Parts:") }}</b> {{ one.parts|map(attribute="name")|join(", ") }}</p>{% endif %}
@@ -40,7 +46,7 @@
 {% if problems %}
 <section class="card">
   <h2>{{ _("Files that can't be used") }}</h2>
-  <ul>{% for file, why in problems.items() %}<li><code>{{ file }}</code>: {{ why }}</li>{% endfor %}</ul>
+  <ul>{% for file, why in problems.items() %}<li><code>{{ file }}</code>: {{ why|join("; ") }}</li>{% endfor %}</ul>
 </section>
 {% endif %}
 {% endblock %}

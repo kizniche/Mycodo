@@ -68,7 +68,7 @@ def client(database, daemon, tmp_path, write_module):
     client = Browser(app)
     client.users = UserService(database, hasher=QUICK)
     client.devices, client.boards = DeviceService(database, registry), DashboardService(database, registry)
-    client.registry = registry
+    client.registry, client.blueprints = registry, blueprints
     client.users.create_first_admin("kyle", "correct horse")
     log_in(client, "kyle", "correct horse")
     yield client

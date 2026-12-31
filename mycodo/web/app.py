@@ -45,6 +45,7 @@ from mycodo.services import (
     UserInfo,
     UserService,
 )
+from mycodo.services.making import BlueprintMaker
 from mycodo.services.notifications import NotificationService
 from mycodo.services.settings import SettingsService
 from mycodo.services.setups import SetupService
@@ -52,6 +53,7 @@ from mycodo.services.users import DENSITIES, MENU_PLACES, NAME_MAX, OVERVIEW, TH
 from mycodo.text import is_sound, sound
 from mycodo.units.database import load_units
 from mycodo.web import account as account_pages
+from mycodo.web import blueprint_files as blueprint_file_pages
 from mycodo.web import blueprints as blueprint_pages
 from mycodo.web import dashboards as dashboard_pages
 from mycodo.web import devices as device_pages
@@ -519,7 +521,11 @@ def create_app(
     dashboard_pages.add_pages(app, site, dashboards, past_values)
     device_pages.add_pages(app, site)
     method_pages.add_pages(app, site)
-    setups = SetupService(database, registry, blueprints or Blueprints.with_builtin(), devices, dashboards)
+    setups = SetupService(
+        database, registry, blueprints or Blueprints.with_builtin(config.blueprints), devices, dashboards
+    )
+    maker = BlueprintMaker(registry, devices, dashboards)
+    blueprint_file_pages.add_pages(app, site, setups, maker)
     blueprint_pages.add_pages(app, site, setups)
     notification_pages.add_pages(app, site, site.notifications)
     system_pages.add_pages(app, site, config.data_dir, updating, own_settings)

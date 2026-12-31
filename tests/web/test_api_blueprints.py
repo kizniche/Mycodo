@@ -28,7 +28,7 @@ def brewing(api):
 
 def test_the_blueprints_there_are(api):
     found = {one["id"]: one for one in api.get("/blueprints").json()}
-    assert set(found) == {"brewing", "system_measurements"}
+    assert set(found) == {"brewing", "keep_temperature", "system_measurements"}
     assert [part["id"] for part in found["brewing"]["parts"]] == ["boil", "ferment"]
     assert found["system_measurements"]["parts"] == [] and "every" in str(found["system_measurements"]["questions"])
     assert api.get("/blueprints/brewing").json() == found["brewing"]
@@ -135,3 +135,67 @@ def test_who_may(api):
     assert api.patch(at, json={"name": "Mine"}, key=key).status_code == 403
     assert api.delete(at, key=key).status_code == 403
     assert api.get("/blueprints", key=None).status_code == 401
+
+
+def test_files_of_ones_own(api, client, tmp_path):  # noqa: F811
+    client.blueprints._own = tmp_path / "blueprints"
+    text = "BLUEPRINT = " + repr(
+        {"id": "mine", "name": "Mine", "version": "1.0", "description": "It.",
+         "add": [{"as": "air", "input": "test_sensor", "name": "Air"}]}
+    )  # fmt: skip
+    saved = api.post("/blueprints", json={"text": text})
+    assert saved.status_code == 201 and saved.json()["own"] is True and saved.json()["id"] == "mine"
+    assert api.get("/blueprints/mine/file").json() == {"text": text}
+    assert api.get("/blueprints/system_measurements").json()["own"] is False
+    assert api.post("/blueprints", json={"text": text}).status_code == 409
+    assert api.post("/blueprints", json={"text": text, "replace": True}).status_code == 201
+    wrong = api.post("/blueprints", json={"text": "BLUEPRINT = {'id': 'x'}"})
+    assert wrong.status_code == 400 and "name" in wrong.json()["errors"]
+    assert api.delete("/blueprints/system_measurements").status_code == 400
+    assert api.delete("/blueprints/mine").status_code == 204
+    assert api.delete("/blueprints/mine").status_code == 404 and api.get("/blueprints/mine/file").status_code == 404
+
+
+def test_making_one_from_what_there_is(api):
+    probe = api.devices.add("input", "test_sensor", name="Probe", options={"city": "Lier", "api_key": "s3cret"})
+    given = {"name": "Mine", "description": "It.", "devices": [probe.id]}
+    made = api.post("/blueprints/make", json=given | {"ask_for": []})
+    assert made.status_code == 200, made.text
+    found = made.json()
+    assert "s3cret" not in found["text"] and "Probe: API key" in found["left_out"] and "Lier" in found["your_texts"]
+    assert api.post("/blueprints/make", json=given).status_code == 400
+    assert api.post("/blueprints/make", json=given | {"devices": ["gone"]}).status_code == 404
+
+
+def test_changing_a_piece_of_hardware(api):
+    begun = brewing(api)
+    at = f"/setups/{begun['id']}"
+    ready = {"probe": KETTLE, "air": {"options": {"i2c": {"bus": 1, "address": "0x77"}}}}
+    assert api.patch(at, json={"devices": ready}).status_code == 200
+    added = api.post(f"{at}/add").json()
+    assert {one["question"]: one["device"] for one in added["equipment"]} == {
+        "probe": added["devices"]["probe"], "heater": added["devices"]["heater"],
+    }  # fmt: skip
+    plug = api.devices.add("output", "test_relays", name="Plug")
+    assert api.post(f"{at}/equipment", json={"question": "city"}).status_code == 404
+    begun = api.post(f"{at}/equipment", json={"question": "heater"}).json()
+    assert begun["changing"] == "heater" and begun["being_set_up"] is None
+    answers = {"heater": {"channel": plug.channels[0].id}}
+    assert api.patch(at, json={"answers": answers, "delete_replaced": True}).status_code == 200
+    plan = api.get(f"{at}/plan").json()
+    assert plan["ready"] and plan["replaces"] == added["devices"]["heater"] and plan["dashboards"] == []
+    assert plan["will_use_it"] == [added["devices"]["control"]] and plan["keep_the_old"] == []
+    done = api.post(f"{at}/add").json()
+    assert done["changing"] is None and "heater" not in done["devices"]
+    assert {one["question"]: one["device"] for one in done["equipment"]}["heater"] == plug.id
+    assert plan["replaces"] not in {one.id for one in api.devices.all()}
+
+
+def test_who_may_change_files_and_hardware(api, client):  # noqa: F811
+    reader = client.users.add("reader", "another password", next(
+        role.id for role in client.users.roles() if role.name.lower() == "monitor"))  # fmt: skip
+    key = client.users.add_api_key(reader.id, "reads")[0]
+    for address, body in (("/blueprints", {"text": "x"}), ("/blueprints/make", {"name": "a", "description": "b"}),
+                          ("/setups/x/equipment", {"question": "a"})):  # fmt: skip
+        assert api.post(address, json=body, key=key).status_code == 403
+    assert api.delete("/blueprints/brewing", key=key).status_code == 403

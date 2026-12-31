@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}{{ blueprint.name }} · {{ _("Blueprints") }} · Mycodo{% endblock %}
+{% block heading %}<a href="{{ path }}">{{ _("Blueprints") }}</a> › {{ blueprint.name }}{% endblock %}
+{% macro adds(items) %}
+<ul>
+  {% for view in items %}
+  <li><b>{{ view.item.title or view.module }}</b> <span class="muted">({{ view.kind }}, {{ view.module }})</span>{% if view.missing %} <span class="tag error">{{ _("Module not installed") }}</span>{% endif %}{% if view.item.about %}<div class="small">{{ view.item.about }}</div>{% endif %}</li>
+  {% endfor %}
+</ul>
+{% endmacro %}
+{% block content %}
+{% if note %}<p class="note" role="status">{{ note }}</p>{% endif %}
+{% if missing %}<p class="error" role="alert">{{ _("It uses modules that aren't installed: %(names)s. What needs them is left out, or can't be added.", names=missing|join(", ")) }}</p>{% endif %}
+<section class="card">
+  <p>{{ blueprint.description }}</p>
+  {% if blueprint.needs %}<p><b>{{ _("What you need:") }}</b> {{ blueprint.needs }}</p>{% endif %}
+  {% for line in blueprint.guide %}<p class="muted">{{ line }}</p>{% endfor %}
+  <p class="muted small">{{ _("Version %(version)s, by %(author)s", version=blueprint.version, author=blueprint.author) if blueprint.author else _("Version %(version)s", version=blueprint.version) }}{% if blueprint.link %} · <a href="{{ blueprint.link }}" rel="noopener noreferrer" target="_blank">{{ blueprint.link }}</a>{% endif %}</p>
+  <div class="bar">
+    {% if may_edit %}<form method="post" action="{{ path }}/{{ blueprint.id }}/begin"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">{{ _("Set up") }}</button></form>{% endif %}
+    <a class="button" href="{{ files }}/{{ blueprint.id }}/download" download="{{ blueprint.id }}.py">{{ _("Download") }}</a>
+    {% if own and may_edit %}
+    <a class="button" href="{{ files }}/{{ blueprint.id }}/edit">{{ _("Edit the file") }}</a>
+    <a class="button" href="{{ files }}/{{ blueprint.id }}/delete">{{ _("Delete…") }}</a>
+    {% endif %}
+  </div>
+</section>
+<section class="card">
+  <h2>{{ _("What it adds") }}</h2>
+  {% if shared %}{{ adds(shared) }}{% endif %}
+  {% for part, items in parts %}
+  {% if blueprint.has_parts %}<h3>{{ part.name }}</h3>{% if part.description %}<p>{{ part.description }}</p>{% endif %}{% endif %}
+  {% if items %}{{ adds(items) }}{% endif %}
+  {% if part.widgets %}<p class="muted">{{ _("A dashboard with %(count)s widgets", count=part.widgets|length) }}</p>{% endif %}
+  {% endfor %}
+</section>
+{% if used %}
+<section class="card">
+  <h2>{{ _("Set up with it") }}</h2>
+  <ul>{% for info in used %}<li><a href="{{ path }}/setups/{{ info.id }}">{{ info.name }}</a></li>{% endfor %}</ul>
+</section>
+{% endif %}
+<details class="card">
+  <summary>{{ _("Its file") }}</summary>
+  <pre class="code">{{ text }}</pre>
+</details>
+{% endblock %}

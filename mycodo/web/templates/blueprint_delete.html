@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Delete") }} · {{ blueprint.name }} · Mycodo{% endblock %}
+{% block heading %}<a href="{{ path }}">{{ _("Blueprints") }}</a> › <a href="{{ files }}/{{ blueprint.id }}">{{ blueprint.name }}</a> › {{ _("Delete") }}{% endblock %}
+{% block content %}
+<form class="card" method="post" action="{{ files }}/{{ blueprint.id }}/delete">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <h2>{{ _("Delete %(name)s?", name=blueprint.name) }}</h2>
+  <p>{{ _("Its file goes. Download it first if you may want it again.") }}</p>
+  {% if used %}
+  <p>{{ _("What was set up with it stays and goes on working. More of its parts can't be added then, nor its hardware changed in one place:") }}</p>
+  <ul>{% for info in used %}<li>{{ info.name }}</li>{% endfor %}</ul>
+  {% endif %}
+  <div class="bar">
+    <button type="submit" class="danger">{{ _("Delete") }}</button>
+    <a class="button" href="{{ files }}/{{ blueprint.id }}">{{ _("Keep it") }}</a>
+  </div>
+</form>
+{% endblock %}

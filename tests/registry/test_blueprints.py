@@ -5,8 +5,8 @@ import copy
 import pytest
 
 from mycodo.module.loading import ModuleLoadError
-from mycodo.registry import Registry
-from mycodo.registry.blueprints import FILE_MOST, Blueprints, check_blueprint, read
+from mycodo.registry import Registry, blueprints
+from mycodo.registry.blueprints import FILE_MOST, Blueprints, CantSave, IsThere, check_blueprint, read
 from mycodo.widgets import WIDGETS
 
 SMALL = {
@@ -131,6 +131,28 @@ def test_a_file_that_isnt_only_data_isnt_read(text, said):
         ("dashboard.rows.0.widgets.0.options", {"measurement": {"measurement": "heat.99999"}}, "is named as heat.0"),
         ("dashboard.rows.0.widgets.0.options", {"device": {"device": "heat.0"}}, "is named as heat"),
         ("dashboard.rows.0.widgets.0.options", {"channel": {"channel": "heat.0"}}, "isn't an Output"),
+        ("dashboard.rows.0.widgets.0.options", {"needle": 1}, "This widget has no such option. It has: measurement"),
+        ("dashboard.rows.0.widgets.0.options", {"measurement": {"state": "every"}}, "a question for a channel"),
+        ("dashboard.rows.0.widgets.0.options", {"measurement": {"state": "heat.0"}}, "isn't an Output"),
+        ("dashboard.rows.0.widgets.0.place", [0, 0, 4, 4], "no field with this name"),
+        ("dashboard", {"widgets": []}, "each with its kind and its place"),
+        ("dashboard", {"widgets": [{"kind": "text"}]}, "[column, row, width, height]"),
+        ("dashboard", {"widgets": [{"kind": "text", "place": [0, 0, 4, True]}]}, "[column, row, width, height]"),
+        ("dashboard", {"widgets": [{"kind": "text", "place": [21, 0, 4, 4]}]}, "The grid has 24 columns"),
+        ("dashboard", {"widgets": [{"kind": "text", "place": [0, -1, 4, 4]}]}, "The grid has 24 columns"),
+        (
+            "dashboard",
+            {"widgets": [{"kind": "text", "place": [0, 0, 4, 4]}, {"kind": "text", "place": [3, 3, 4, 4]}]},
+            "widgets[1].place: Another widget is there already",
+        ),
+        ("dashboard", {"widgets": [], "rows": []}, "no field with this name"),
+        ("add.0.channels", [1], "a dict by the number of the channel"),
+        ("add.0.channels", {"0": {"name": "Pump"}}, "A channel is given by its number"),
+        ("add.0.channels", {0: {"nam": "Pump"}}, "Is it misspelled?"),
+        ("add.0.channels", {0: {"name": 3}}, "add[0].channels.0.name"),
+        ("add.0.channels", {0: {"options": {"zone": {"answer": "often"}}}}, "the id of a question"),
+        ("add.0.measurements", {0: {"options": {}}}, "There's no field with this name here"),
+        ("add.0.measurements", {0: {"enabled": "no"}}, "True or False"),
     ],
 )
 def test_what_isnt_right_is_said_with_where_it_is(path, value, said):
@@ -204,3 +226,68 @@ def test_the_ones_that_come_with_mycodo_are_right():
             assert all(widget.kind in WIDGETS for row in part.rows for widget in row.widgets)
         for _, item in blueprint.items_of([part.id for part in blueprint.parts]):
             assert item.about, f"{item.name} doesn't say what it's there for"
+
+
+def test_a_folder_of_ones_own(tmp_path):
+    folder = tmp_path / "own"
+    found = Blueprints.with_builtin(folder)
+    there = {one.id for one in found.all()}
+    text = file(SMALL)
+    saved = found.save(text)
+    assert (saved.id, saved.source, found.text_of(saved)) == ("small", "custom", text)
+    assert (folder / "small.py").read_text(encoding="utf-8") == text and list(folder.glob(".*")) == []
+    # Another program with the same folder has it too, also what was put there by hand
+    other = Blueprints.with_builtin(folder)
+    (folder / "by_hand.py").write_text(file(SMALL | {"id": "by_hand", "name": "By hand"}), encoding="utf-8")
+    (folder / "broken.py").write_text("BLUEPRINT = 7", encoding="utf-8")
+    for each in (found, other):
+        assert {one.id for one in each.all()} == there | {"small", "by_hand"}
+        assert [path.rsplit("broken", 1)[-1] for path in each.problems] == [".py"]
+    with pytest.raises(IsThere) as error:
+        found.save(file(SMALL | {"name": "Another"}))
+    assert error.value.blueprint.name == SMALL["name"]
+    assert found.save(file(SMALL | {"name": "Another"}), replace=True).name == "Another"
+    assert other.find("small").name == "Another"
+    # A changed file is read again, and one that's gone isn't there
+    (folder / "by_hand.py").write_text(file(SMALL | {"id": "by_hand", "name": "Changed by hand"}), encoding="utf-8")
+    assert found.find("by_hand").name == "Changed by hand"
+    (folder / "broken.py").unlink()
+    assert found.problems == {}
+    found.delete("small")
+    assert other.find("small") is None and not (folder / "small.py").exists()
+    with pytest.raises(CantSave, match="no such"):
+        found.delete("small")
+
+
+def test_what_comes_with_mycodo_stays(tmp_path):
+    found = Blueprints.with_builtin(tmp_path)
+    with pytest.raises(CantSave, match="comes with Mycodo"):
+        found.save(file(SMALL | {"id": "system_measurements"}), replace=True)
+    with pytest.raises(CantSave, match="comes with Mycodo"):
+        found.delete("system_measurements")
+    # Nor does one that's put there by hand take its place
+    (tmp_path / "mine.py").write_text(file(SMALL | {"id": "system_measurements"}), encoding="utf-8")
+    assert found.find("system_measurements").source == "builtin" and len(found.problems) == 1
+    with pytest.raises(CantSave, match="no folder"):
+        Blueprints().save(file(SMALL))
+
+
+def test_a_file_that_cant_be_read_isnt_written_over(tmp_path):
+    found = Blueprints(tmp_path)
+    (tmp_path / "small.py").write_text("BLUEPRINT = {", encoding="utf-8")
+    assert found.save(file(SMALL)).path.name == "small-2.py"
+    assert (tmp_path / "small.py").read_text(encoding="utf-8") == "BLUEPRINT = {"
+    blocked = Blueprints(tmp_path / "small.py")
+    with pytest.raises(CantSave, match="can't be saved"):
+        blocked.save(file(SMALL))
+    assert blocked.all() == []
+
+
+def test_no_endless_number_of_files(tmp_path, monkeypatch):
+    monkeypatch.setattr(blueprints, "FILES_MOST", 2)
+    found = Blueprints(tmp_path)
+    for name in ("one", "two"):
+        found.save(file(SMALL | {"id": name}))
+    with pytest.raises(CantSave, match="2 Blueprints of your own at most"):
+        found.save(file(SMALL | {"id": "three"}))
+    assert found.save(file(SMALL | {"id": "two", "name": "Again"}), replace=True).name == "Again"
