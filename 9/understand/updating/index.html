@@ -1510,10 +1510,11 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <h1 id="updating-mycodo-and-going-back">Updating Mycodo, and going back<a class="headerlink" href="#updating-mycodo-and-going-back" title="Permanent link">&para;</a></h1>
 <p>An update stops the thing that runs your greenhouse. It's usually over in less than a minute, but which outputs are on during that minute is worth knowing beforehand, so Mycodo tells you and never updates by itself.</p>
 <h2 id="updating-from-the-web-interface">Updating from the web interface<a class="headerlink" href="#updating-from-the-web-interface" title="Permanent link">&para;</a></h2>
-<p>The <strong>System</strong> page has a section called <strong>Updates</strong>. Once a day Mycodo asks GitHub whether there's a newer version, and <strong>Look now</strong> asks right away. If there is one, its changes are listed there. You can turn off the daily check, in which case nothing is asked until you do. GitHub is asked what's new since the version you have, so it learns your address and which version that is.</p>
-<p>Until Mycodo 9 is released, "newer version" means the newest state of its development that passed all of the automated tests, which includes a complete installation on a fresh system.</p>
+<p>The <strong>System</strong> page has a section called <strong>Updates</strong>. Once a day Mycodo asks GitHub whether there's a newer version, and <strong>Look now</strong> asks right away. If there is one, you see which commit you'd get, which one you have, and what changed in between. You can turn off the daily check, in which case nothing is asked until you do. GitHub is asked what's new since the version you have, so it learns your address and which version that is.</p>
+<p>Until Mycodo 9 is released, "newer version" means the newest state of its development that passed all of the automated tests, which includes a complete installation on a fresh system. That isn't always the head of master. The tests take a while, and now and then they fail. If master is further than the commit you're offered, the page says so, whether the tests of its newest commit are still running or failed, and which changes you wouldn't get yet. An update installs exactly the commit that's shown, with everything that came before it.</p>
 <p><strong>Update…</strong> opens a page to read first. It shows:</p>
 <ul>
+<li>the commit you'd update to and the one that runs now</li>
 <li>what's new: the 10 newest changes, with the rest folded below them</li>
 <li>which outputs are on now, what each of them does while Mycodo is stopped, and what it does once Mycodo runs again</li>
 <li>whether your settings have to be changed for the new version</li>

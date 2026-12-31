@@ -1392,6 +1392,17 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </li>
         
           <li class="md-nav__item">
+  <a href="#done" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Done
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#next-step" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1488,6 +1499,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <p>By itself this switches nothing. What the program does is up to you: add Actions that run when a step begins or ends, to switch the lights or write in the log.</p>
 <p>Other Functions can go by it, so all of them are at the same day of the grow: choose this Function under "Goes by the run" of a PID, a Bang-Bang Control or a Follow Function. Freeze it, or put it on another day, and they follow.</p>
 <p>A step can wait for a measurement: 60 minutes at 66 °C, counted from when it's 66 °C, however long the heating takes. You set that in the step, under "Its time counts". This Function then needs to know what measures it: choose it under Measurement.</p>
+<p>What you have to do yourself, such as adding the grain, can be part of a step too. It's shown here and on a dashboard when it comes, "Done" ticks it off, and Actions under "When there's something to do" can send you a message.</p>
 <p>To set it up: make a program under Methods, pick it on this Function's page under Program, and save. Add the Actions you want and activate each of them. Activate this Function last: it begins at once, or on the date you set, and an Action for the first step's beginning that's added later has missed it.</p>
 <h2 id="how-often-it-runs">How often it runs<a class="headerlink" href="#how-often-it-runs" title="Permanent link">&para;</a></h2>
 <p>Every 1 minute, unless you change its period. How often it records the day, the step and the value. A step begins on time whatever this is, and it looks at each new value of its measurement at once.</p>
@@ -1608,6 +1620,10 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td>After the time that's set in the step under "Should be reached within". Once each time the step begins. It goes on waiting.</td>
 </tr>
 <tr>
+<td><strong>When there's something to do</strong></td>
+<td>Once for each thing to do in a step, when it comes, also when the step is over by then. Not for one that's done already. {message} says what and in which step, and {task} only what.</td>
+</tr>
+<tr>
 <td><strong>When a step ends</strong></td>
 <td>By itself or with "Next step". Not when the run is put on another step or day, moved or started over, or when the step it's in is taken out of the program: what that step switched on stays on then, unless the Actions of the step it goes on with see to it.</td>
 </tr>
@@ -1645,10 +1661,75 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </tr>
 </tbody>
 </table>
+<h3 id="done">Done<a class="headerlink" href="#done" title="Permanent link">&para;</a></h3>
+<p>What was to do in the step is done. A step that waits for it goes on.</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Takes</th>
+<th>What it's for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>What's done</strong></td>
+<td>Text</td>
+<td>As it's written in the step. Without it, what has waited longest.</td>
+</tr>
+<tr>
+<td><strong>In round</strong></td>
+<td>A whole number. At least 1</td>
+<td>For a program that repeats, where the same is to do in each round. Without it, what's due now, or else what was missed. <em>Under Advanced.</em></td>
+</tr>
+</tbody>
+</table>
 <h3 id="next-step">Next step<a class="headerlink" href="#next-step" title="Permanent link">&para;</a></h3>
 <p>Ends the step it's in, also when its time isn't over, and begins the next one. A step that waits for you waits for this.</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Takes</th>
+<th>What it's for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Only in step</strong></td>
+<td>A whole number. At least 1</td>
+<td>Its number. In any other step nothing is done, so a button that's pressed twice doesn't skip one. <em>Under Advanced.</em></td>
+</tr>
+<tr>
+<td><strong>Only in round</strong></td>
+<td>A whole number. At least 1</td>
+<td>For a program that repeats. <em>Under Advanced.</em></td>
+</tr>
+</tbody>
+</table>
 <h3 id="previous-step">Previous step<a class="headerlink" href="#previous-step" title="Permanent link">&para;</a></h3>
 <p>Goes back to the beginning of the step before this one. In the first step it begins that again.</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Takes</th>
+<th>What it's for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Only in step</strong></td>
+<td>A whole number. At least 1</td>
+<td>Its number. In any other step nothing is done, so a button that's pressed twice doesn't skip one. <em>Under Advanced.</em></td>
+</tr>
+<tr>
+<td><strong>Only in round</strong></td>
+<td>A whole number. At least 1</td>
+<td>For a program that repeats. <em>Under Advanced.</em></td>
+</tr>
+</tbody>
+</table>
 <h3 id="put-it-on-that-day">Put it on that day<a class="headerlink" href="#put-it-on-that-day" title="Permanent link">&para;</a></h3>
 <p>Goes to a day of the program, forward or back: 15 is the first day after two weeks.</p>
 <table>

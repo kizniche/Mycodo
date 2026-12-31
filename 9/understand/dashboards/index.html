@@ -917,6 +917,17 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </li>
       
         <li class="md-nav__item">
+  <a href="#a-program-and-its-steps" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A program and its steps
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#device" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1743,6 +1754,17 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </li>
       
         <li class="md-nav__item">
+  <a href="#a-program-and-its-steps" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A program and its steps
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#device" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1928,6 +1950,13 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <h2 id="pid">PID<a class="headerlink" href="#pid" title="Permanent link">&para;</a></h2>
 <p>The setpoint and the current value of a PID, side by side, with what it's doing at the moment. <strong>Show PID Info</strong> adds how much it asks of its outputs. If you've turned on the recording of its P, I, and D values, these are shown as well.</p>
 <p>You can change the setpoint right there, as long as it's a number and not a method. The buttons activate and deactivate the PID, or let you hold, pause, and resume it. A Bang-Bang Control Function can be shown the same way.</p>
+<h2 id="a-program-and-its-steps">A program and its steps<a class="headerlink" href="#a-program-and-its-steps" title="Permanent link">&para;</a></h2>
+<p>Three widgets show a <a href="../methods/#programs">program</a> that's run by <a href="../../reference/functions/run_program/">Run a Program</a>. Put them next to each other for a brew day or a firing, or use only the one you need.</p>
+<p><strong>Program</strong> draws the whole program from its beginning to its end, with the names of the steps above it. The step it's in is shaded, and a vertical line shows where it is right now. The measurement is drawn over it, so you can see how closely it follows, and the band around the line of the program is what's <a href="../methods/#steps-that-wait-for-the-measurement">close enough</a> in the steps that wait for it. Small triangles at the bottom mark when there's something to do. Move the mouse over them to read what.</p>
+<p>Above the drawing are the step, the time that's left, what it's waiting for, and when the program ends. If a step to come can take longer than planned, it says "at the earliest", since nobody can know how long your kettle takes to heat up. The part that's still to come is drawn as if everything goes on without waiting, and moves along for as long as it does wait.</p>
+<p>The buttons freeze and resume the program, go back or ahead a step, and add 5 minutes. Before a step is left, you're asked whether you mean it, which you can turn off with <strong>Ask before a step is left</strong>. A program that lasts for months is hard to read in one drawing: set <strong>The drawing shows</strong> to <strong>The step it's in</strong> or <strong>Some time before and after now</strong>.</p>
+<p><strong>Steps</strong> lists all steps, with a check mark for those that are over, how much of the current one is left, and how long the others last.</p>
+<p><strong>To Do</strong> lists what <a href="../methods/#steps-with-something-for-you-to-do">you have to do yourself</a>: what's due now with the button <strong>Done</strong>, what you missed, and what's coming up. This is the one to have on the tablet in the brewery.</p>
 <h2 id="device">Device<a class="headerlink" href="#device" title="Permanent link">&para;</a></h2>
 <p>This one tells you how any Input, Output, or Function is doing: whether it's running, what it's doing, and what's wrong if it has an error. The button beside it activates or deactivates it. Turn on <strong>Show its values</strong> to list the newest value of each of its measurements.</p>
 <h2 id="text">Text<a class="headerlink" href="#text" title="Permanent link">&para;</a></h2>
