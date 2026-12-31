@@ -5,7 +5,7 @@ which needs no script and is as large as the widget has room for.
 """
 
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 WIDTH, HEIGHT = 200, 160
@@ -73,9 +73,15 @@ def arc(radius: float, start: float, end: float) -> str:
     return f"M{x1} {y1}A{radius} {radius} 0 {int(end - start > 180)} 1 {x2} {y2}"
 
 
-def steps(low: float, high: float) -> list[float]:
-    """Round numbers on a scale, five to nine of them."""
+def steps(low: float, high: float, sizes: Sequence[float] = ()) -> list[float]:
+    """Round numbers on a scale, five to nine of them.
+
+    :param sizes: the steps to choose from first, such as those of a clock
+    """
     about = (high - low) / 8
+    if sizes and sizes[0] <= about <= sizes[-1]:
+        step = next(one for one in sizes if one >= about)
+        return [float(at * step) for at in range(math.ceil(low / step), math.floor(high / step) + 1)]
     size = 10.0 ** math.floor(math.log10(about))
     step = next((size * one for one in (1, 2, 2.5, 5, 10) if size * one >= about * 0.999), size * 10)
     first = math.ceil(low / step - 1e-9)
@@ -129,11 +135,15 @@ def draw(
     numbers: bool = True,
     value_size: float = 1.0,
     unit_size: float = 1.0,
+    said: Callable[[float], str] = "{:,.6g}".format,
+    sizes: Sequence[float] = (),
 ) -> Drawing:
     """A gauge from ``low`` to ``high`` at a value.
 
     :param text: the value as it's written, for how large it can be
     :param numbers: whether the scale has its numbers
+    :param said: how a number of the scale is written
+    :param sizes: the steps for the scale's numbers, where they aren't tens
     """
 
     def angle(at: float) -> float:
@@ -152,13 +162,13 @@ def draw(
         if at - LOWEST > 0.01:
             found.filled = Arc(arc(76, LOWEST, at), found.within.color if found.within else "")
     if numbers and needle:
-        for step in steps(low, high):
+        for step in steps(low, high, sizes):
             turned = angle(step)
-            found.ticks.append(Tick((*point(78, turned), *point(72, turned)), point(59, turned), f"{step:,.6g}"))
+            found.ticks.append(Tick((*point(78, turned), *point(72, turned)), point(59, turned), said(step)))
     elif numbers:
         for end, turned in ((low, LOWEST), (high, HIGHEST)):
             x, _ = point(76, turned)
-            found.ticks.append(Tick((0, 0, 0, 0), (x, 154.0), f"{end:,.6g}"))
+            found.ticks.append(Tick((0, 0, 0, 0), (x, 154.0), said(end)))
     written = max(1, len(text))
     if needle:
         # On one line under the needle's middle, between the ends of the arc

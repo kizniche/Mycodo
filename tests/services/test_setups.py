@@ -4,7 +4,7 @@ import copy
 
 import pytest
 
-from mycodo.db.models import DeviceKind
+from mycodo.db.models import DeviceKind, Setup, SetupFile
 from mycodo.module.loading import ModuleLoadError
 from mycodo.registry import InvalidOptions, Registry
 from mycodo.registry.blueprints import EQUIPMENT, Blueprints, read
@@ -127,6 +127,32 @@ def make(database, registry, devices, boards):
 @pytest.fixture
 def setups(make):
     return make()
+
+
+def test_it_keeps_the_file_it_was_made_with(make, database):
+    def kept(id):
+        with database.read() as session:
+            row = session.get(Setup, id)
+            names = {piece.id: (piece.name, piece.part) for piece in row.pieces}
+            return [(one.file["version"], {names[id] for id in one.pieces if id in names}) for one in row.files]
+
+    setups = make()
+    started = answered(setups)
+    setups.answer(started.id, parts=["boil"])
+    setups.add(started.id)
+    ((version, pieces),) = kept(started.id)
+    assert version == "1.0" and {("control", "boil"), ("dashboard", "boil")} < pieces
+    # Another part from a newer file: what's there goes on having the one it was made with
+    setups = make(BREWING | {"version": "2.0"})
+    setups.begin_more(started.id, ["ferment"])
+    setups.add(started.id)
+    (old, was), (new, more) = kept(started.id)
+    assert (old, new, was) == ("1.0", "2.0", pieces)
+    assert ("dashboard", "ferment") in more and not more & pieces
+    # They go with it
+    setups.remove(started.id, clear_uses=True)
+    with database.read() as session:
+        assert not session.query(SetupFile).count()
 
 
 def everything(devices, boards):

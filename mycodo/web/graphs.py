@@ -17,6 +17,7 @@ from mycodo.measurements import Function, MeasurementStore, Point
 from mycodo.measurements.steps import held, read_values
 from mycodo.services import DeviceInfo, MeasurementInfo
 from mycodo.units import UnitError, Units
+from mycodo.units.automatic import automatic
 from mycodo.widgets import COLORS, SPAN_MOST
 
 # The most values of a line that's asked for value by value
@@ -108,6 +109,11 @@ def shown_in(units: Units, one: MeasurementInfo) -> tuple[str, str, Callable[[fl
     return unit, symbol, convert
 
 
+def by_size(one: MeasurementInfo) -> str:
+    """The unit a measurement is stored in, where the one a value is written in goes by how large it is, or ""."""
+    return automatic(one.storage_unit, one.display_unit)
+
+
 def is_on_off(one: MeasurementInfo) -> bool:
     return one.storage_unit == "bool"
 
@@ -159,6 +165,7 @@ async def graph(
             "id": str(item.get("id") or one.measurement.id),
             "name": item.get("name") or named(units, one),
             "symbol": symbol,
+            "by_size": by_size(one.measurement),
             "on_off": is_on_off(one.measurement),
             "drawn": drawn,
             "color": color,
@@ -167,6 +174,8 @@ async def graph(
             "device": one.device.id,
             "measurement": one.measurement.id,
         }
+        if line["axis"] is not None:
+            axes[line["axis"]].setdefault("by_size", line["by_size"])
         lines.append(line)
         asked.append(_line(turn, store, one, item | {"drawn": drawn}, options, convert, start, end, every, width, now))
     for line, values in zip(lines, await asyncio.gather(*asked), strict=True):

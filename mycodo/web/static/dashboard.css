@@ -82,6 +82,17 @@ main:has(> .grid-stack) > :not(.grid-stack) { margin-inline: calc(var(--pad) - 4
 .w-lights { list-style: none; margin: auto 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr)); gap: 8px 14px; }
 .w-lights li { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .w-lights li:only-child { justify-content: center; }
+/* An On/Off History */
+.w-history { list-style: none; margin: auto 0; padding: 0; display: grid; gap: 12px; }
+.w-history li { min-width: 0; }
+.h-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; }
+.h-name { overflow-wrap: anywhere; }
+.h-strip { display: block; width: 100%; height: .9em; margin: 4px 0; border-radius: 3px; }
+.h-off { fill: var(--line); }
+.h-unknown { fill: var(--panel); }
+.h-on { fill: currentColor; }
+.h-said { color: var(--muted); font-size: .9em; line-height: 1.35; }
+.h-said span:not(:last-child)::after { content: " ·"; }
 .w .lamp { flex: none; width: 1.15em; height: 1.15em; border-radius: 50%; border: .22em solid currentColor; }
 .lamp.on, .lamp.wrong { background: currentColor; box-shadow: 0 0 .5em color-mix(in srgb, currentColor 55%, transparent); }
 .lamp.unknown { border-style: dotted; }

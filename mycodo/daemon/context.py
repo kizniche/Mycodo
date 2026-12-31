@@ -38,6 +38,7 @@ from mycodo.registry import options as option_tools
 from mycodo.services import DeviceInfo, MeasurementInfo
 from mycodo.services.devices import METHOD_KEY, RUN_KEY, STATE_MEASUREMENTS
 from mycodo.units import UnitError, Units
+from mycodo.units.automatic import automatic, said
 from mycodo.units.shown import in_unit
 
 T = TypeVar("T")
@@ -572,7 +573,7 @@ class DeviceContext:
         shown_in: Callable[[str], str | None] | None = None,
     ) -> None:
         """
-        :param shown_in: and the unit it's shown in
+        :param shown_in: and the unit its user chose to have it shown in, or ""
         :param stored_in: the unit another device's measurement is stored in, by its ID
         :param methods: what the methods of all devices have in common: the daemon's
         :param devices: makes what the module activates and commands other devices with, given this context
@@ -795,6 +796,8 @@ class DeviceContext:
         stored, shown = self._stored_in(measurement_id), self._shown_in(measurement_id)
         if stored is None:
             return number_in_words(value)
+        if not (difference or per) and automatic(stored, shown):
+            return said(value, stored)
         how = in_unit({"difference": difference, "per": per}, self.units, stored, shown or stored)
         try:
             value = how.out(value)

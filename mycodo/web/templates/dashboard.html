@@ -122,7 +122,7 @@
         {% endif %}
         {% include "partials/widget_values.html" %}
         {% elif one.devices %}
-        <div class="w-part" data-devices="{{ one.devices|join(' ') }}" data-on="measurements channel status" hx-get="{{ path }}/widgets/{{ info.id }}/part" hx-trigger="refresh" data-every="60" hx-swap="innerHTML">{% include "partials/widget_values.html" %}</div>
+        <div class="w-part" data-devices="{{ one.devices|join(' ') }}" data-on="measurements channel status" hx-get="{{ path }}/widgets/{{ info.id }}/part" hx-trigger="{{ 'load, ' if info.kind == 'history' }}refresh" data-every="60" hx-swap="innerHTML">{% include "partials/widget_values.html" %}</div>
         {% else %}
         {% include "partials/widget_values.html" %}
         {% endif %}

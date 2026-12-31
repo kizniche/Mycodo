@@ -3,7 +3,7 @@
 BLUEPRINT = {
     "id": "system_measurements",
     "name": "System Measurements",
-    "version": "1.0",
+    "version": "1.1",
     "author": "Mycodo",
     "requires_mycodo": "9.0",
     "description": "Watches the computer that Mycodo runs on: its temperature, processor, memory, disk, fan and power "
@@ -101,14 +101,15 @@ BLUEPRINT = {
                         "kind": "gauge",
                         "name": "Memory",
                         "options": {
-                            "measurement": {"measurement": "memory.4"},
+                            "measurement": {"measurement": "memory.1"},
                             "style": "arc",
                             "minimum": 0,
-                            "maximum": 100,
+                            "maximum_of": {"measurement": "memory.5"},
+                            "show_maximum": True,
                             "ranges": [
-                                {"from_value": 0, "to_value": 80, "color": "green"},
-                                {"from_value": 80, "to_value": 90, "color": "yellow"},
-                                {"from_value": 90, "to_value": 100, "color": "red", "name": "Nearly full"},
+                                {"counted": "part", "to_part": 80, "color": "green"},
+                                {"counted": "part", "from_part": 80, "to_part": 90, "color": "yellow"},
+                                {"counted": "part", "from_part": 90, "color": "red", "name": "Nearly full"},
                             ],
                         },
                     },
@@ -116,14 +117,15 @@ BLUEPRINT = {
                         "kind": "gauge",
                         "name": "Disk",
                         "options": {
-                            "measurement": {"measurement": "disk.2"},
+                            "measurement": {"measurement": "disk.1"},
                             "style": "arc",
                             "minimum": 0,
-                            "maximum": 100,
+                            "maximum_of": {"measurement": "disk.3"},
+                            "show_maximum": True,
                             "ranges": [
-                                {"from_value": 0, "to_value": 80, "color": "green"},
-                                {"from_value": 80, "to_value": 90, "color": "yellow"},
-                                {"from_value": 90, "to_value": 100, "color": "red", "name": "Nearly full"},
+                                {"counted": "part", "to_part": 80, "color": "green"},
+                                {"counted": "part", "from_part": 80, "to_part": 90, "color": "yellow"},
+                                {"counted": "part", "from_part": 90, "color": "red", "name": "Nearly full"},
                             ],
                         },
                     },
@@ -134,26 +136,33 @@ BLUEPRINT = {
                 "widgets": [
                     {
                         "kind": "measurement",
-                        "width": 3,
+                        "width": 1,
                         "options": {
                             "show_title": False,
                             "show_time": False,
                             "values": [
-                                {"measurement": {"measurement": "uptime.0"}, "name": "Uptime", "decimals": 1},
-                                {"measurement": {"measurement": "disk.0"}, "name": "Free on the disk", "decimals": 1},
-                                {"measurement": {"measurement": "memory.0"}, "name": "Free memory", "decimals": 0},
+                                {"measurement": {"measurement": "uptime.0"}, "name": "Uptime"},
+                                {"measurement": {"measurement": "disk.0"}, "name": "Free on the disk"},
+                                {"measurement": {"measurement": "memory.0"}, "name": "Free memory"},
                                 {"measurement": {"measurement": "fan.0"}, "name": "Fan", "decimals": 0},
                             ],
                         },
                     },
                     {
-                        "kind": "indicator",
+                        "kind": "history",
                         "name": "Power supply",
                         "width": 1,
                         "options": {
-                            "lights": [{"measurement": {"measurement": "power.0"}, "name": "Voltage too low"}],
-                            "on_color": "red",
-                            "off_color": "green",
+                            "things": [
+                                {
+                                    "measurement": {"measurement": "power.0"},
+                                    "name": "Voltage",
+                                    "on_text": "Too low",
+                                    "off_text": "All right",
+                                    "color": "red",
+                                },
+                            ],
+                            "length": 30,
                         },
                     },
                 ],
@@ -163,7 +172,7 @@ BLUEPRINT = {
                 "widgets": [
                     {
                         "kind": "graph",
-                        "name": "Temperature and fan",
+                        "name": "Thermals",
                         "options": {
                             "lines": [
                                 {"measurement": {"measurement": "heat.0"}, "name": "CPU temperature"},

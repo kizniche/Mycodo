@@ -4,20 +4,23 @@ A graph's values aren't here: it asks for them itself (see ``mycodo.web.graphs``
 """
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 
+from mycodo.measurements import MeasurementStore
 from mycodo.registry import Registry
 from mycodo.registry.commands import offered
 from mycodo.services import DeviceInfo, WidgetInfo
 from mycodo.services.devices import ChannelInfo, channel_label
 from mycodo.units import UnitError, Units
-from mycodo.web import forms, gauges, graphs
+from mycodo.units.automatic import SECOND, STEPS, number, round_number, said, written, written_of
+from mycodo.web import forms, gauges, graphs, histories
 from mycodo.web.ages import age_of, is_old
 from mycodo.web.daemon import DaemonClient
-from mycodo.web.devices import KINDS, ChannelView, Row, Value, number, row_of, shown_values
-from mycodo.widgets import WIDGETS, WidgetKind
+from mycodo.web.devices import KINDS, ChannelView, Row, Value, row_of, shown_values, unbroken
+from mycodo.widgets import WIDGETS, WidgetKind, span_of
 
 # Where a gauge begins and ends by itself, by what's measured: the unit these are in, and the two ends
 USUAL = {
@@ -59,6 +62,34 @@ class Light:
 
 
 @dataclass
+class ShownHistory:
+    """What an On/Off History says of one measurement."""
+
+    name: str
+    color: str
+    # on, off or unknown, and what the user calls it
+    state: str = "unknown"
+    called: str = ""
+    # How long it has been so, and whether it was already when the time that's looked at began
+    lasted: str = ""
+    longer: bool = False
+    times: int = 0
+    # Too many values to look at each: it was on at least so often, and for about so long
+    about: bool = False
+    total: str = ""
+    part: str = ""
+    longest: str = ""
+    # When it was on last, and for how long
+    last: str = ""
+    last_for: str = ""
+    # The paths of the strip: where it's on, and where it isn't known
+    on: str = ""
+    unknown: str = ""
+    # Nothing is known of all of that time
+    nothing: bool = False
+
+
+@dataclass
 class ShownPID:
     row: Row
     setpoint: ShownValue | None = None
@@ -91,6 +122,9 @@ class ShownWidget:
     # device, how a device is doing, and a PID
     gauge: gauges.Drawing | None = None
     lights: list[Light] = field(default_factory=list)
+    # None: they aren't worked out yet, and the page asks for them
+    histories: list[ShownHistory] | None = None
+    span: str = ""
     channel: ChannelView | None = None
     channel_name: str = ""
     row: Row | None = None
@@ -104,9 +138,13 @@ class ShownWidget:
         return self.info.name or (self.kind.name if self.kind else self.info.kind)
 
 
-def chosen(item: Mapping[str, Any], what: str = "measurement") -> str:
-    """The ID of what an option chose, "" for nothing."""
-    one = item.get(what)
+def chosen(item: Mapping[str, Any], what: str = "measurement", option: str = "") -> str:
+    """The ID of what an option chose, "" for nothing.
+
+    :param what: what it chooses
+    :param option: the option's ID, where that's another
+    """
+    one = item.get(option or what)
     return str(one.get(what) or "") if isinstance(one, Mapping) else ""
 
 
@@ -119,6 +157,41 @@ def _range(low: float | None, high: float | None, color: str = "", name: str = "
     if low is not None and high is not None and low > high:
         low, high = high, low
     return gauges.Range(low, high, color, name)
+
+
+def _switched(item: Mapping[str, Any], convert: Callable[[float], float | None]) -> Callable[[float], bool]:
+    """Whether something counts as on at a value: from and up to the ones that are set, or else at any but 0.
+
+    :param convert: makes a stored value, as the settings have them, one of those that are asked about
+    """
+    low, high = (convert(float(item[end])) if item.get(end) is not None else None for end in ("on_from", "on_to"))
+    if low is None and high is None:
+        return lambda value: value != 0
+    return _range(low, high).has
+
+
+def _told(name: str, item: Mapping[str, Any], known: histories.History) -> ShownHistory:
+    def long(seconds: float) -> str:
+        # A whole number of seconds: nothing that's stored says when something changed more exactly
+        return unbroken(said(round(seconds) if seconds >= 1 else seconds, SECOND))
+
+    found = ShownHistory(name, str(item.get("color") or "green"), about=known.about)
+    found.nothing = not known.known
+    if known.now is not None:
+        found.state = "on" if known.now else "off"
+        found.called = str(item.get("on_text" if known.now else "off_text") or "")
+    found.lasted, found.longer = long(known.lasted), known.longer
+    times = known.times
+    found.times, found.total = len(times), long(known.total)
+    if known.known:
+        part = 100 * known.total / known.known
+        found.part = "< 0.01\u00a0%" if 0 < part < 0.01 else f"{round_number(float(f'{part:.3g}'))}\u00a0%"
+    if times:
+        found.longest = long(max(one.seconds for one in times))
+        if not known.now:
+            found.last, found.last_for = times[-1].start.isoformat(), long(times[-1].seconds)
+    found.on, found.unknown = histories.drawn(known, True), histories.drawn(known, None)
+    return found
 
 
 def nameless(said: Any) -> Any:
@@ -148,6 +221,8 @@ class Views:
         self.latest: Mapping[str, Mapping[str, Any]] = {}
         self.states: Mapping[str, Mapping[str, Any]] = {}
         self.live: Mapping[str, Mapping[str, Any]] = {}
+        # By the widget's ID, for those that were asked for: by the item's place, what's known of it
+        self.histories: dict[str, dict[int, histories.History]] = {}
 
     async def ask(self, daemon: DaemonClient, widgets: Sequence[WidgetInfo]) -> None:
         """Ask the daemon for what these widgets show, and for nothing else."""
@@ -167,7 +242,7 @@ class Views:
         if info.kind == "measurement":
             return [chosen(item) for item in items(options, "values")]
         if info.kind == "gauge":
-            return [chosen(options)]
+            return [chosen(options), chosen(options, option="maximum_of")]
         if info.kind == "indicator":
             return [chosen(item) for item in items(options, "lights")]
         device = self.devices.get(chosen(options, "device"))
@@ -184,6 +259,7 @@ class Views:
             "measurement": self._measurement,
             "gauge": self._gauge,
             "indicator": self._indicator,
+            "history": self._history,
             "output": self._output,
             "pid": self._pid,
             "device": self._device,
@@ -229,19 +305,34 @@ class Views:
         found.devices = [one.device.id]
         shown = self.value(options, options, one)
         found.values = [shown]
-        unit, _, convert = graphs.shown_in(self.units, one.measurement)
+        unit, symbol, convert = graphs.shown_in(self.units, one.measurement)
+        by_size = graphs.by_size(one.measurement)
 
         def end(value: Any) -> float | None:
             return convert(float(value)) if value is not None else None
 
+        in_values = [item for item in items(options, "ranges") if item.get("counted") != "part"]
+        fixed = [_range(end(item.get("from_value")), end(item.get("to_value"))) for item in in_values]
+        at = shown.number if shown.text else None
+        most = end(options.get("maximum"))
+        if chosen(options, option="maximum_of"):
+            most = self._most(found, unit)
+        low, high = gauges.scale(end(options.get("minimum")), most, fixed, self._usual(one, unit, at), at)
         ranges = []
         for item in items(options, "ranges"):
             color, name = str(item.get("color") or "green"), str(item.get("name") or "")
-            ranges.append(_range(end(item.get("from_value")), end(item.get("to_value")), color, name))
-        at = shown.number if shown.text else None
-        low, high = gauges.scale(
-            end(options.get("minimum")), end(options.get("maximum")), ranges, self._usual(one, unit), at
-        )
+            ends = [end(item.get("from_value")), end(item.get("to_value"))]
+            if item.get("counted") == "part":
+                parts = (item.get("from_part"), item.get("to_part"))
+                ends = [low + (high - low) * float(part) / 100 if part is not None else None for part in parts]
+            ranges.append(_range(ends[0], ends[1], color, name))
+        if options.get("show_maximum") and at is not None and most is not None:
+            decimals = options.get("decimals")
+            if by_size:
+                shown.text, beside = written_of(at, high, by_size, decimals)
+            else:
+                beside = f"of {round_number(high)} {symbol if options.get('show_unit', True) else ''}".rstrip()
+            shown.text, shown.symbol = unbroken(shown.text), unbroken(beside)
         found.gauge = gauges.draw(
             options.get("style") != "arc",
             low,
@@ -253,9 +344,26 @@ class Views:
             bool(options.get("show_scale", True)),
             float(options.get("value_size") or 1),
             float(options.get("unit_size") or 1),
+            said=(lambda value: unbroken(said(value, by_size))) if by_size else "{:,.6g}".format,
+            sizes=STEPS if by_size == SECOND else (),
         )
 
-    def _usual(self, one: graphs.Measured, unit: str) -> tuple[float, float] | None:
+    def _most(self, found: ShownWidget, unit: str) -> float | None:
+        """The end of a gauge's scale that's measured: the newest value of the measurement it goes by. None without
+        one, or when it measures something else than the gauge shows."""
+        one = self._of(found, {"measurement": found.options.get("maximum_of")})
+        point = self.latest.get(one.measurement.id) if one is not None else None
+        if one is None or point is None:
+            return None
+        try:
+            return self.units.convert(float(point["value"]), one.measurement.storage_unit, unit)
+        except (UnitError, ArithmeticError, ValueError):
+            return None
+
+    def _usual(self, one: graphs.Measured, unit: str, at: float | None) -> tuple[float, float] | None:
+        """:param at: the value that's shown, in that unit"""
+        if graphs.by_size(one.measurement) == SECOND and at is not None and 0 <= at < STEPS[-1]:
+            return 0.0, float(next(step for step in STEPS if step > at))
         if unit in ("percent", "bool"):
             return 0.0, 100.0 if unit == "percent" else 1.0
         stored, low, high = USUAL.get(one.measurement.kind, ("", 0.0, 0.0))
@@ -288,11 +396,36 @@ class Views:
         if shown.number is None or shown.old:
             return Light(shown.of, "unknown", "", time=shown.time)
         _, _, convert = graphs.shown_in(self.units, one.measurement)
-        low, high = (convert(float(item[end])) if item.get(end) is not None else None for end in ("on_from", "on_to"))
-        anything = low is None and high is None
-        on = shown.number != 0 if anything else _range(low, high).has(shown.number)
+        on = _switched(item, convert)(shown.number)
         text = f"{shown.text} {shown.symbol}".strip()
         return Light(shown.of, "on" if on else "off", "", text, shown.time)
+
+    async def look_back(
+        self, info: WidgetInfo, store: MeasurementStore, kept: histories.Histories, now: datetime
+    ) -> None:
+        """Work out what an On/Off History shows. Raises StoreError."""
+        found = {}
+        for place, item in enumerate(items(info.options, "things")):
+            one = self.measured.get(chosen(item))
+            if one is not None:
+                by = (item.get("on_from"), item.get("on_to"))
+                is_on = _switched(item, lambda value: value)
+                found[place] = await kept.of(store, one, span_of(info.options), now, is_on, by)
+        self.histories[info.id] = found
+
+    def _history(self, found: ShownWidget) -> None:
+        options = found.options
+        things = items(options, "things")
+        found.empty = not things
+        found.span = unbroken(said(span_of(options), SECOND))
+        known = self.histories.get(found.info.id)
+        shown = []
+        for place, item in enumerate(things):
+            one = self._of(found, item)
+            if one is not None and known is not None and place in known:
+                name = str(item.get("name") or graphs.named(self.units, one))
+                shown.append(_told(name, item, known[place]))
+        found.histories = shown if known is not None else None
 
     def _device_light(self, found: ShownWidget, item: Mapping[str, Any]) -> Light | None:
         device = self.devices.get(chosen(item, "device"))
@@ -402,7 +535,10 @@ class Views:
             return found
         found.number = value
         decimals = item.get("decimals")
-        if decimals is not None:
+        if by_size := graphs.by_size(measurement):
+            found.text, unit = written(value, by_size, decimals)
+            found.text, found.symbol = unbroken(found.text), unit if options.get("show_unit", True) else ""
+        elif decimals is not None:
             found.text = f"{value:,.{int(decimals)}f}"
         elif graphs.is_on_off(measurement):
             found.text = "On" if value else "Off"

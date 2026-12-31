@@ -1,0 +1,29 @@
+{# An On/Off History: for each thing whether it's on and since when, a strip that shows when it was, and how often #}
+{% set opts = one.options %}
+{% if one.histories is none %}
+{% if widget_problem %}{% else %}<p class="muted">{{ _("Reading the past values…") }}</p>{% endif %}
+{% else %}
+<ul class="w-history" data-size="{{ opts.get('value_size') or 1 }}">
+  {% for thing in one.histories %}
+  {% set called = thing.called or {"on": _("On"), "off": _("Off"), "unknown": _("Not known")}[thing.state] %}
+  <li>
+    <div class="h-head"><span class="h-name">{{ thing.name }}</span>
+    {% if opts.get("show_now", true) %}<span class="h-now"><i class="dot c-{{ thing.color if thing.state == 'on' else 'gray' }}"></i> <b>{{ called }}</b>{% if not thing.nothing %} {% if thing.longer %}{{ _("for more than %(time)s", time=thing.lasted) }}{% else %}{{ _("for %(time)s", time=thing.lasted) }}{% endif %}{% endif %}</span>{% endif %}</div>
+    {% if thing.nothing %}
+    <div class="muted small">{{ _("No values in the last %(span)s.", span=one.span) }}</div>
+    {% else %}
+    {% if opts.get("show_strip", true) %}<svg class="h-strip" viewBox="0 0 1000 10" preserveAspectRatio="none" aria-hidden="true"><path class="h-off" d="M0 0H1000V10H0Z"/>{% if thing.unknown %}<path class="h-unknown" d="{{ thing.unknown }}"/>{% endif %}{% if thing.on %}<path class="h-on c-{{ thing.color }}" d="{{ thing.on }}"/>{% endif %}</svg>{% endif %}
+    <div class="h-said">
+      {% if opts.get("show_times", true) %}<span>{% if thing.about and thing.times %}{{ ngettext("At least %(num)d time in %(span)s", "At least %(num)d times in %(span)s", thing.times, span=one.span) }}{% elif thing.times %}{{ ngettext("%(num)d time in %(span)s", "%(num)d times in %(span)s", thing.times, span=one.span) }}{% else %}{{ _("Never in %(span)s", span=one.span) }}{% endif %}</span>{% endif %}
+      {% if thing.times %}
+      {% if opts.get("show_total", true) %}<span>{% if thing.about %}{{ _("about %(time)s in total", time=thing.total) }}{% else %}{{ _("%(time)s in total", time=thing.total) }}{% endif %}</span>{% endif %}
+      {% if opts.get("show_part") %}<span>{{ _("%(part)s of the time", part=thing.part) }}</span>{% endif %}
+      {% if opts.get("show_longest") %}<span>{{ _("%(time)s at the longest", time=thing.longest) }}</span>{% endif %}
+      {% if opts.get("show_last", true) and thing.last %}<span>{{ _("last") }} <time datetime="{{ thing.last }}">{{ thing.last|clock }}</time> {{ _("for %(time)s", time=thing.last_for) }}</span>{% endif %}
+      {% endif %}
+    </div>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}

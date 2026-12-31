@@ -106,7 +106,10 @@ class MeasurementOut(BaseModel):
     enabled: bool = Field(description="Whether it's recorded")
     source_unit: str = Field(description="The unit the module reports")
     storage_unit: str = Field(description="The unit its values are stored and given in")
-    display_unit: str | None = Field(description="The unit the pages show it in, when not the storage unit")
+    display_unit: str | None = Field(
+        description="The unit the pages show it in. null: its storage unit. For a "
+        "length of time (second) and an amount of data (megabyte): the unit that suits each value"
+    )
     on_change: bool = Field(
         default=False,
         description="Stored only when it changes (a switch, an Output's state): each value holds until the next",
@@ -376,7 +379,11 @@ class MeasurementChange(Taken):
 
     name: str | None = None
     enabled: bool | None = None
-    display_unit: str | None = Field(default=None, description="null shows it in its storage unit")
+    display_unit: str | None = Field(
+        default=None,
+        description="null shows it in its storage unit, and a "
+        "length of time or an amount of data in the unit that suits each value",
+    )
     rescale: dict[str, Any] | None = Field(
         default=None,
         description="method: none, linear (with from_min, from_max, to_min, to_max and invert) or equation (with "

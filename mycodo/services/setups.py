@@ -20,7 +20,7 @@ from typing import Any, NoReturn
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from mycodo.db import Database, DeviceKind, Setup, SetupPiece
+from mycodo.db import Database, DeviceKind, Setup, SetupFile, SetupPiece
 from mycodo.db.base import utcnow
 from mycodo.registry import InvalidOptions, LoadedModule, Registry
 from mycodo.registry import options as option_tools
@@ -854,19 +854,26 @@ class SetupService:
         """Remember what belongs to it, and the answers. Not the settings of its devices: those have them."""
         with self._database.write() as session:
             row = self._row(session, info.id)
-            place = len(row.pieces)
+            place, new = len(row.pieces), list[SetupPiece]()
             for one in plan.devices:
                 if one.take in (ADD, USE):
-                    device_id = made[one.name].id
-                    row.pieces.append(
-                        SetupPiece(
-                            position=place, part=one.part, name=one.name, device_id=device_id, added=one.take == ADD
-                        )
-                    )
+                    added = one.take == ADD
+                    piece = SetupPiece(position=place, part=one.part, name=one.name, added=added)
+                    piece.device_id = made[one.name].id
+                    row.pieces.append(piece)
+                    new += [piece] if added else []
                     place += 1
             for part, dashboard_id in boards:
-                row.pieces.append(SetupPiece(position=place, part=part, name="dashboard", dashboard_id=dashboard_id))
+                piece = SetupPiece(position=place, part=part, name="dashboard", dashboard_id=dashboard_id)
+                row.pieces.append(piece)
+                new.append(piece)
                 place += 1
+            session.flush()
+            file = json.loads(json.dumps(plan.blueprint.declaration, default=dict))
+            kept = next((one for one in row.files if one.file == file), None)
+            if kept is None:
+                row.files.append(kept := SetupFile(position=len(row.files), file=file, pieces=[]))
+            kept.pieces = [*kept.pieces, *(piece.id for piece in new)]
             row.name, row.group_id, row.draft = plan.name, group, None
             row.blueprint_version, row.added_at = plan.blueprint.version, row.added_at or utcnow()
             for question in plan.questions:

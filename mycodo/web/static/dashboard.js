@@ -482,6 +482,38 @@
     if (size >= 1) { return value.toFixed(2); }
     return value ? String(Number(value.toPrecision(3))) : "0";
   }
+  // A length of time or an amount of data as people say it, as mycodo/units/automatic.py writes it: 1 d 12 h, 4.34 GB
+  // :param stored: the unit it's stored in, second or megabyte
+  function written(value, stored) {
+    var time = stored === "second";
+    var size = Math.abs(value);
+    if (time && Math.round(size * 100) >= 6000) {
+      var exact = size < 3600 ? 1 : size < 864000 ? 60 : size < 8640000 ? 3600 : 86400;
+      var left = Math.round(size / exact) * exact;
+      var parts = [];
+      [[86400, "d"], [3600, "h"], [60, "min"], [1, "s"]].forEach(function (one) {
+        var many = Math.floor(left / one[0]);
+        left -= many * one[0];
+        if (many) { parts.push(many.toLocaleString("en") + "\u00a0" + one[1]); }
+      });
+      return (value < 0 ? "-" : "") + parts.join(" ");
+    }
+    var units = time ? [[1, "s"], [1e-3, "ms"], [1e-6, "µs"]] : [[1e6, "TB"], [1e3, "GB"], [1, "MB"], [1e-3, "kB"]];
+    var unit = !value ? [1, time ? "s" : "MB"] :
+      units.find(function (one) { return size >= one[0] * 0.999995; }) || units[units.length - 1];
+    var text = said(value / unit[0]);
+    return (text.indexOf(".") >= 0 && text.indexOf("e") < 0 ? text.replace(/\.?0+$/, "") : text) + "\u00a0" + unit[1];
+  }
+  // The steps of an axis of time are those of a clock and a calendar
+  var CLOCK = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400, 172800,
+    432000, 864000, 1728000, 4320000, 8640000];
+  function ofTime(low, high, many) {
+    if (high <= low) { high = low + (Math.abs(low) || 1); }
+    var step = CLOCK.find(function (one) { return one >= (high - low) / many; });
+    // Less than a second apart, or many years: ECharts chooses
+    if (!step || high - low < 2) { return {}; }
+    return { interval: step, min: Math.floor(low / step) * step, max: Math.ceil(high / step) * step };
+  }
   function css(name) { return getComputedStyle(root).getPropertyValue(name).trim(); }
   function colorOf(name) { return name.charAt(0) === "#" ? name : css(name === "gray" ? "--muted" : "--" + name); }
   function make(name, attributes, text) {
@@ -767,6 +799,30 @@
     this.say(some || !got.lines.length ? "" : "No values in this time.");
   };
 
+  // The ends and the steps of an axis of time, from the values that are seen on it
+  Graph.prototype.clock = function (lines, place, many) {
+    var self = this;
+    var seen = this.window || [this.got.from, this.got.to];
+    var low = Infinity;
+    var high = -Infinity;
+    function has(value) {
+      if (value === null || value === undefined) { return; }
+      low = Math.min(low, value);
+      high = Math.max(high, value);
+    }
+    lines.forEach(function (line) {
+      if (line.axis !== place) { return; }
+      ["points", "band"].forEach(function (what) {
+        self.valuesOf(line, what).forEach(function (one) {
+          if (one[0] >= seen[0] && one[0] <= seen[1]) { one.slice(1).forEach(has); }
+        });
+      });
+      if (line.drawn === "columns") { has(0); }
+    });
+    this.got.marks.forEach(function (mark) { if (mark.axis === place) { has(mark.from); has(mark.to); } });
+    return low > high ? {} : ofTime(low, high, many);
+  };
+
   Graph.prototype.optionOf = function (got, look) {
     var self = this;
     var muted = css("--muted");
@@ -808,21 +864,24 @@
       xAxis(!strips.length && !low);
       axes.forEach(function (axis, place) {
         var onOff = axis.unit === "bool";
+        var many = Math.max(1, Math.min(5, Math.round(along / 24)));
+        var clock = axis.by_size === "second" ? self.clock(shown, place, many) : {};
         yAxes.push({
           type: "value", gridIndex: 0, position: place % 2 ? "right" : "left", offset: Math.floor(place / 2) * wide,
           // As many values as there's room for, and in a low one none at its edges, where they'd be cut off
-          splitNumber: Math.max(1, Math.min(5, Math.round(along / 24))),
-          scale: true, min: axis.min !== null ? axis.min : onOff ? 0 : undefined,
-          max: axis.max !== null ? axis.max : onOff ? 1 : undefined, interval: onOff ? 1 : undefined,
+          splitNumber: many,
+          scale: true, min: axis.min !== null ? axis.min : onOff ? 0 : clock.min,
+          max: axis.max !== null ? axis.max : onOff ? 1 : clock.max, interval: onOff ? 1 : clock.interval,
           axisLine: { show: place > 1, lineStyle: { color: rule } }, axisPointer: { show: false },
           splitLine: { show: place === 0, lineStyle: { color: rule } },
-          name: title ? axis.of.join(", ") + (axis.symbol ? " (" + axis.symbol + ")" : "") : undefined,
+          name: title ? axis.of.join(", ") + (axis.symbol && !axis.by_size ? " (" + axis.symbol + ")" : "") : undefined,
           nameLocation: "middle", nameRotate: place % 2 ? -90 : 90, nameGap: values,
           nameTextStyle: { color: muted, fontSize: title }, nameTruncate: { maxWidth: along, ellipsis: "…" },
           axisLabel: {
             show: height >= 30, color: muted, fontSize: size, hideOverlap: true,
             showMinLabel: low && !onOff ? false : null, showMaxLabel: low && !onOff ? false : null,
             formatter: function (value) {
+              if (axis.by_size) { return written(value, axis.by_size); }
               return onOff ? (value ? "On" : "Off") : Number(value.toPrecision(6)) + (axis.symbol && !title ? " " + axis.symbol : "");
             }
           }
@@ -969,6 +1028,7 @@
 
   function textOf(line, value) {
     if (value === null || value === undefined) { return "–"; }
+    if (line.by_size) { return written(value, line.by_size); }
     if (line.on_off) {
       return value === 0 ? "Off" : value === 1 ? "On" : "On for " + Math.round(value * 100) + " %";
     }
@@ -990,7 +1050,10 @@
       }
       var text = textOf(line, point ? point[1] : null);
       var band = time !== null && point && point[1] !== null && near(self.valuesOf(line, "band"), time, false);
-      if (band && band[1] !== null && !line.on_off) { text += " (" + said(band[1]) + " to " + said(band[2]) + ")"; }
+      if (band && band[1] !== null && !line.on_off) { 
+        var each = function (one) { return line.by_size ? written(one, line.by_size) : said(one); };
+        text += " (" + each(band[1]) + " to " + each(band[2]) + ")";
+      }
       self.values[line.id].textContent = text;
     });
     this.at.textContent = time === null ? "" : whenText(time, this.got.to - this.got.from > 5 * 86400000);
