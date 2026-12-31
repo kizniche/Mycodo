@@ -137,6 +137,22 @@ async def test_the_next_function_has_its_say_while_one_stands_down(daemon, devic
     assert daemon.sharing.about(channel.id) == About("on_off")
 
 
+async def test_an_output_that_was_added_and_isnt_active_yet_is_known(daemon, devices, valves, regulator):
+    """Nobody tells the daemon of it. It isn't taken for one that gives amounts."""
+    regulator.asked = lambda self: self.outputs.about(self.options.fan)
+    await daemon.start()
+    fan = devices.add("output", "valves", name="Fan")
+    control = function(devices, "Control", fan=on(fan.channels[0]))
+    await daemon.reload(control.id)
+    await daemon.command(control.id, "command", {})
+    assert regulator.said[-1] == About("on_off")
+    devices.delete(control.id)
+    await daemon.reload(control.id)
+    devices.delete(fan.id)
+    await daemon.reload(fan.id)
+    assert not daemon.sharing.knows(fan.id)
+
+
 async def test_a_paused_one_takes_nothing_over_as_its_started_again(daemon, devices, valves, regulator):
     fan = add(devices, "Fan")
     channel = fan.channels[0]
