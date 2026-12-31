@@ -1370,6 +1370,17 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </li>
         
           <li class="md-nav__item">
+  <a href="#how-long" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How long
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#without-a-measurement" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1382,6 +1393,17 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
         
       </ul>
     </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#its-actions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Its Actions
+      
+    </span>
+  </a>
   
 </li>
       
@@ -1431,10 +1453,43 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </li>
         
           <li class="md-nav__item">
+  <a href="#more-time" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        More time
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#start-its-time-over" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Start its time over
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#hold" class="md-nav__link">
     <span class="md-ellipsis">
       
         Hold
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#set-by-hand" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Set by hand
       
     </span>
   </a>
@@ -1757,6 +1812,48 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </tr>
 </tbody>
 </table>
+<h3 id="how-long">How long<a class="headerlink" href="#how-long" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Takes</th>
+<th>What it's for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Holds it</strong></td>
+<td>• All the time <em>(at first)</em><br>• For a set time, from when it's there</td>
+<td>For a set time: 66 °C for 60 minutes, counted from when it's 66 °C. For more than one step, such as a mash with several temperatures, make a program under Methods. <em>Shown when "Setpoint from" is "A number".</em></td>
+</tr>
+<tr>
+<td><strong>For</strong> (needed)</td>
+<td>A number (minutes). At least 0.1</td>
+<td><em>Shown when "Holds it" is "For a set time, from when it's there".</em></td>
+</tr>
+<tr>
+<td><strong>Close enough</strong> (needed)</td>
+<td>A difference, in the measurement's unit. At least 0</td>
+<td>How far from the setpoint the time still counts, such as 1 °C. It has to be more than the distance at which this does nothing. <em>Shown when "Holds it" is "For a set time, from when it's there".</em></td>
+</tr>
+<tr>
+<td><strong>If it leaves that again, the time</strong></td>
+<td>• Waits until it's back <em>(at first)</em><br>• Goes on<br>• Starts over, after a minute</td>
+<td>Without a measurement that's new enough it always waits. <em>Shown when "Holds it" is "For a set time, from when it's there".</em></td>
+</tr>
+<tr>
+<td><strong>After that</strong></td>
+<td>• Its outputs go off <em>(at first)</em><br>• It goes on holding the setpoint</td>
+<td>Another setpoint, "More time" or "Start its time over" begins again. <em>Shown when "Holds it" is "For a set time, from when it's there".</em></td>
+</tr>
+<tr>
+<td><strong>Goes on by itself if Mycodo was off for less than</strong></td>
+<td>Seconds. At least 0. At first 3600</td>
+<td>After a longer time its outputs stay off until you press "Resume". 0 to always wait. Once its time is over and it goes on holding the setpoint, it always goes on by itself. <em>Shown when "Holds it" is "For a set time, from when it's there".</em></td>
+</tr>
+</tbody>
+</table>
 <h3 id="without-a-measurement">Without a measurement<a class="headerlink" href="#without-a-measurement" title="Permanent link">&para;</a></h3>
 <table>
 <thead>
@@ -1786,6 +1883,29 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td><strong>The one that lowers it</strong></td>
 <td>A number (%). From 0 to 100. At first 0</td>
 <td>Only counts if there is one. <em>Shown when "Without one, the outputs" is "Are set to a percentage".</em></td>
+</tr>
+</tbody>
+</table>
+<h2 id="its-actions">Its Actions<a class="headerlink" href="#its-actions" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>List</th>
+<th>When they run</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>When the setpoint is reached</strong></td>
+<td>Only with "For a set time": when that begins to count. Once each time it begins.</td>
+</tr>
+<tr>
+<td><strong>When its time is over</strong></td>
+<td>Only with "For a set time".</td>
+</tr>
+<tr>
+<td><strong>When it waits after Mycodo was off</strong></td>
+<td>Only with "For a set time". Its outputs are off then, until you press "Resume".</td>
 </tr>
 </tbody>
 </table>
@@ -1845,12 +1965,50 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </tr>
 </tbody>
 </table>
+<h3 id="more-time">More time<a class="headerlink" href="#more-time" title="Permanent link">&para;</a></h3>
+<p>Holds the setpoint for longer, this time only. When its time was over, it goes on. <em>Shown when "Holds it" is "For a set time, from when it's there".</em></p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Takes</th>
+<th>What it's for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Minutes</strong> (needed)</td>
+<td>A number. At first 5</td>
+<td>Less time with a minus: -5.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="start-its-time-over">Start its time over<a class="headerlink" href="#start-its-time-over" title="Permanent link">&para;</a></h3>
+<p>Begins its time again: it counts from when the setpoint is reached. <em>Shown when "Holds it" is "For a set time, from when it's there".</em></p>
 <h3 id="hold">Hold<a class="headerlink" href="#hold" title="Permanent link">&para;</a></h3>
 <p>Goes on giving what it gives now, whatever is measured, until it's resumed. A restart of Mycodo ends it.</p>
+<h3 id="set-by-hand">Set by hand<a class="headerlink" href="#set-by-hand" title="Permanent link">&para;</a></h3>
+<p>You say how much it gives, whatever is measured, until you press Resume: 80 % to keep a kettle boiling. Without a measurement that's new enough it stops all the same. It's automatic again if Mycodo was off for more than 10 minutes.</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Takes</th>
+<th>What it's for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>How much</strong></td>
+<td>A number (%). From -100 to 100</td>
+<td>Below 0 for the output that lowers it, where there's one for each. Bang-Bang Control only takes 100 and 0 for an output that's on or off. Without a number, it goes on with what it gives now.</td>
+</tr>
+</tbody>
+</table>
 <h3 id="pause">Pause<a class="headerlink" href="#pause" title="Permanent link">&para;</a></h3>
 <p>Gives the output back: it goes to its default state, or to another Function that controls it, and you can switch it by hand. It stays paused, also after a restart, until it's resumed.</p>
 <h3 id="resume">Resume<a class="headerlink" href="#resume" title="Permanent link">&para;</a></h3>
-<p>Goes on after Hold or Pause.</p>
+<p>Goes on after Hold, Set by hand and Pause, and when it waits since Mycodo was off.</p>
 <h3 id="convert-gains-of-mycodo-8">Convert gains of Mycodo 8<a class="headerlink" href="#convert-gains-of-mycodo-8" title="Permanent link">&para;</a></h3>
 <p>Mycodo 8's gains were for one period, in seconds of the output. This works out what they are here, from the numbers on the PID's page in Mycodo 8. If the measurement was in another unit there, have it shown in that unit here first. For an output that gives an amount, set Most per run first, which they depend on. The setpoint and the band aren't changed.</p>
 <table>
@@ -2031,6 +2189,36 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <tr>
 <td>Band</td>
 <td><code>band</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Holds it</td>
+<td><code>lasts</code></td>
+<td><code>always</code>, <code>for</code></td>
+</tr>
+<tr>
+<td>For</td>
+<td><code>time_for</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Close enough</td>
+<td><code>time_near</code></td>
+<td></td>
+</tr>
+<tr>
+<td>If it leaves that again, the time</td>
+<td><code>time_away</code></td>
+<td><code>wait</code>, <code>go_on</code>, <code>over</code></td>
+</tr>
+<tr>
+<td>After that</td>
+<td><code>time_then</code></td>
+<td><code>off</code>, <code>go_on</code></td>
+</tr>
+<tr>
+<td>Goes on by itself if Mycodo was off for less than</td>
+<td><code>time_goes_on_within</code></td>
 <td></td>
 </tr>
 <tr>

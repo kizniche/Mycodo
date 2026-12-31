@@ -906,10 +906,10 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </li>
       
         <li class="md-nav__item">
-  <a href="#pid" class="md-nav__link">
+  <a href="#control" class="md-nav__link">
     <span class="md-ellipsis">
       
-        PID
+        Control
       
     </span>
   </a>
@@ -1743,10 +1743,10 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </li>
       
         <li class="md-nav__item">
-  <a href="#pid" class="md-nav__link">
+  <a href="#control" class="md-nav__link">
     <span class="md-ellipsis">
       
-        PID
+        Control
       
     </span>
   </a>
@@ -1840,7 +1840,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 
 
 <h1 id="dashboards">Dashboards<a class="headerlink" href="#dashboards" title="Permanent link">&para;</a></h1>
-<p>A device's page tells you everything about one device. A dashboard shows you what you want to see at a glance, from as many devices as you like: the temperature of the tent over the last day, whether the lights came on, and the humidity in large digits you can read from across the room. It can also have the buttons to switch your outputs and to change the setpoint of a PID.</p>
+<p>A device's page tells you everything about one device. A dashboard shows you what you want to see at a glance, from as many devices as you like: the temperature of the tent over the last day, whether the lights came on, and the humidity in large digits you can read from across the room. It can also have the buttons to switch your outputs, and to change what a PID holds.</p>
 <p>You can create as many as you need, such as one for each tent and another one for the computer itself. All users share the same dashboards, but each user decides which one opens after logging in.</p>
 <p>If you'd like to have one right away, the <a href="../blueprints/">System Measurements Blueprint</a> creates a dashboard for the computer Mycodo runs on.</p>
 <h2 id="creating-one">Creating one<a class="headerlink" href="#creating-one" title="Permanent link">&para;</a></h2>
@@ -1947,9 +1947,38 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <p>This widget shows what an Output is at, since when, and what switched it. It has the buttons to switch it, too: <strong>On</strong> and <strong>Off</strong>, a field for how many seconds it should stay on, and a slider if it has a duty cycle. The duty cycle is set when you let go of the slider, not while you're dragging it.</p>
 <p>If a Function controls the Output, the buttons are a manual override, just like on the Output's own page: you decide for how long yours applies, and then the Function takes over again. If something keeps the Output off, you're asked before it's switched on anyway.</p>
 <p>To only see the state, turn off <strong>Enable Output Controls</strong>. If you make the widget very small, only what fits stays: the slider and the fields are the first to go.</p>
-<h2 id="pid">PID<a class="headerlink" href="#pid" title="Permanent link">&para;</a></h2>
-<p>The setpoint and the current value of a PID, side by side, with what it's doing at the moment. <strong>Show PID Info</strong> adds how much it asks of its outputs. If you've turned on the recording of its P, I, and D values, these are shown as well.</p>
-<p>You can change the setpoint right there, as long as it's a number and not a method. The buttons activate and deactivate the PID, or let you hold, pause, and resume it. A Bang-Bang Control Function can be shown the same way.</p>
+<h2 id="control">Control<a class="headerlink" href="#control" title="Permanent link">&para;</a></h2>
+<p>This widget is for operating a PID or a Bang-Bang Control. It shows the current value and the setpoint, and below them a small drawing of the last half hour: what was measured, the setpoint as a dashed line, and shaded around it the range that's close enough. A glance at it tells you what two numbers can't, which is whether it's still heating up, holding steady, or drifting away.</p>
+<p>If the setpoint is a number, you can change it right there. Type a new one, or use the − and + beside it, and then press <strong>Set Setpoint</strong>. Nothing changes until you do, so pressing + five times doesn't send the PID to five different setpoints. If you change your mind, leave it, and after a minute the field shows the present setpoint again. If the setpoint comes from a method, its name and the step it's in are shown in place of the field.</p>
+<p>There are four ways it can go, and the button of the present one is marked:</p>
+<table>
+<thead>
+<tr>
+<th>Button</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Auto</strong></td>
+<td>It regulates, as it does when you activate it.</td>
+</tr>
+<tr>
+<td><strong>Hold</strong></td>
+<td>The output stays as it is, whatever is measured.</td>
+</tr>
+<tr>
+<td><strong>By hand</strong></td>
+<td>You <a href="../holding/#setting-the-output-by-hand">set the output yourself</a>, in percent, or on and off for a relay of a Bang-Bang Control.</td>
+</tr>
+<tr>
+<td><strong>Pause</strong></td>
+<td>It lets go of the output, which then goes to its default state.</td>
+</tr>
+</tbody>
+</table>
+<p>If it <a href="../holding/#holding-it-for-a-set-time">holds the setpoint for a set time</a>, the widget shows what's left, and has a button for 5 minutes more.</p>
+<p>Every part can be turned off, and there's more to choose: how much − and + change the setpoint by, how far back the drawing goes, and how many minutes the button adds. <strong>Show PID Info</strong> shows how much is asked of each output, along with the P, I, and D values if you've turned on their recording. A widget that's too small for everything keeps the values and the buttons the longest.</p>
 <h2 id="a-program-and-its-steps">A program and its steps<a class="headerlink" href="#a-program-and-its-steps" title="Permanent link">&para;</a></h2>
 <p>Three widgets show a <a href="../methods/#programs">program</a> that's run by <a href="../../reference/functions/run_program/">Run a Program</a>. Put them next to each other for a brew day or a firing, or use only the one you need.</p>
 <p><strong>Program</strong> draws the whole program from its beginning to its end, with the names of the steps above it. The step it's in is shaded, and a vertical line shows where it is right now. The measurement is drawn over it, so you can see how closely it follows, and the band around the line of the program is what's <a href="../methods/#steps-that-wait-for-the-measurement">close enough</a> in the steps that wait for it. Small triangles at the bottom mark when there's something to do. Move the mouse over them to read what.</p>
