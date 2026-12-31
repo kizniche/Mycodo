@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from mycodo import __version__
+from mycodo.admin.system import INFO
 from mycodo.services import statistics
 from mycodo.services.settings import SettingsService
 from mycodo.services.statistics import Statistics, Told, hardware_id, lines, report
@@ -255,7 +256,20 @@ def test_a_server_that_takes_forever_doesnt_end_the_sending(monkeypatch, caplog)
     assert "took too long" in caplog.text
 
 
+def test_nothing_goes_out_from_a_mycodo_that_only_passes_for_an_installation(monkeypatch, tmp_path):
+    """As a trial of the web interface does, to show the pages for updating."""
+    monkeypatch.setattr(statistics.urllib.request, "urlopen", lambda *_, **__: pytest.fail("It was sent"))
+    assert not statistics.runs_installed()
+    with pytest.raises(OSError, match="wasn't installed"):
+        statistics.send("a line\n")
+    # An installation is a release's folder, with its Python in "venv"
+    assert not statistics.runs_installed(str(tmp_path / "venv"))
+    (tmp_path / INFO).write_text("{}", encoding="utf-8")
+    assert statistics.runs_installed(str(tmp_path / "venv"))
+
+
 def test_the_request_that_goes_out(monkeypatch):
+    monkeypatch.setattr(statistics, "runs_installed", lambda: True)
     asked = []
 
     class Answer:

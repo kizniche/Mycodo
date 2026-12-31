@@ -7,6 +7,7 @@ installations send theirs to, in the form they use: InfluxDB's line protocol, on
 import hashlib
 import logging
 import secrets
+import sys
 import urllib.request
 from base64 import b64encode
 from collections.abc import Callable, Mapping
@@ -150,8 +151,17 @@ def lines(installation: str, told: tuple[Told, ...]) -> str:
     return "".join(f'{one.name},anonymous_id={installation},major={major} value="{text(one.value)}"\n' for one in told)
 
 
+def runs_installed(prefix: str = "") -> bool:
+    """Whether the Python that runs is the one of an installed release, by the file its installation wrote."""
+    return (Path(prefix or sys.prefix).parent / "release.json").is_file()
+
+
 def send(text: str) -> None:
     """Send a report. Raises OSError when it doesn't arrive."""
+    # Asked here once more, of the Python itself: a trial of the web interface can pass for an installation, to show
+    # the pages of one, and isn't to be counted
+    if not runs_installed():
+        raise OSError("This Mycodo wasn't installed with mycodo-admin")
     request = urllib.request.Request(ADDRESS, data=text.encode(), method="POST")  # noqa: S310
     request.add_header("Authorization", f"Basic {b64encode(f'{USER}:{PASSWORD}'.encode()).decode()}")
     request.add_header("Content-Type", "application/octet-stream")
