@@ -140,8 +140,9 @@ def add_pages(
     def known() -> dict[str, graphs.Measured]:
         return graphs.measured_by_id(site.devices.all())
 
-    async def shown(widgets: Sequence[WidgetInfo]) -> list[ShownWidget]:
-        views = Views(site.registry, await run_in_threadpool(site.devices.all))
+    async def shown(login: LoginInfo, widgets: Sequence[WidgetInfo]) -> list[ShownWidget]:
+        devices = await run_in_threadpool(site.devices.all)
+        views = Views(site.registry, devices, names=login.user.may(Permission.VIEW_SETTINGS))
         await views.ask(site.daemon, widgets)
         return [views.show(one) for one in widgets]
 
@@ -383,7 +384,7 @@ def add_pages(
         """What a widget shows, asked for again when one of its devices has news."""
         login = await run_in_threadpool(looks, request)
         info = await run_in_threadpool(find_widget, widget_id)
-        (found,) = await shown([info])
+        (found,) = await shown(login, [info])
         return site.page(request, "partials/widget_values.html", login, **context(login, one=found))
 
     # What a widget switches, sent by the buttons on it. It's done to what the widget shows and to nothing else, and
@@ -423,7 +424,7 @@ def add_pages(
             if problem or confirm:
                 raise site.refused(problem or "Something keeps it off: switch it on its Output's page", 409)
             return RedirectResponse(f"{PATH}/{info.dashboard_id}", 303)
-        (found,) = await shown([info])
+        (found,) = await shown(login, [info])
         more = context(login, one=found, widget_problem=problem, channel_confirm=confirm)
         return site.page(request, "partials/widget_values.html", login, **more)
 
@@ -500,7 +501,7 @@ def add_pages(
     async def dashboard_page(request: Request, dashboard_id: str, edit: str = "", full: str = "") -> Response:
         login = await run_in_threadpool(edits if edit else looks, request)
         info = await run_in_threadpool(find, dashboard_id)
-        widgets = await shown(info.widgets)
+        widgets = await shown(login, info.widgets)
         token = request.query_params.get("undo", "") if edit else ""
         was = undone.get(token)
         removed = ""

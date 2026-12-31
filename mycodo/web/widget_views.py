@@ -3,6 +3,7 @@
 A graph's values aren't here: it asks for them itself (see ``mycodo.web.graphs``).
 """
 
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -24,6 +25,8 @@ USUAL = {
     "ion_concentration": ("ph", 0.0, 14.0),
 }
 PATHS = {one.key: one.path for one in KINDS}
+# Who did something, as the daemon was told by the pages and the API (what a name can be: mycodo.services.users)
+WHO = re.compile(r"(^|\bby )the user [a-z0-9](?:[a-z0-9._-]*[a-z0-9_-])?")
 
 
 @dataclass
@@ -118,11 +121,24 @@ def _range(low: float | None, high: float | None, color: str = "", name: str = "
     return gauges.Range(low, high, color, name)
 
 
-class Views:
-    """The devices there are, and what the daemon says of them, for some widgets."""
+def nameless(said: Any) -> Any:
+    """What the daemon says, with "a user" in place of a user's name."""
+    if isinstance(said, str):
+        return WHO.sub(r"\1a user", said)
+    if isinstance(said, Mapping):
+        return {key: nameless(value) for key, value in said.items()}
+    return [nameless(one) for one in said] if isinstance(said, list) else said
 
-    def __init__(self, registry: Registry, devices: Sequence[DeviceInfo]) -> None:
+
+class Views:
+    """The devices there are, and what the daemon says of them, for some widgets.
+
+    :param names: whether users are named: not for someone who only sees dashboards, such as a display on the wall
+    """
+
+    def __init__(self, registry: Registry, devices: Sequence[DeviceInfo], names: bool = True) -> None:
         self.registry = registry
+        self.names = names
         self.units: Units = registry.units
         self.measured = graphs.measured_by_id(devices)
         self.devices = {one.id: one for one in devices}
@@ -143,6 +159,8 @@ class Views:
             self.states = await daemon.devices()
         if "output" in kinds:
             self.live = await daemon.channels()
+        if not self.names:
+            self.states, self.live = nameless(self.states), nameless(self.live)
 
     def _measurements(self, info: WidgetInfo) -> list[str]:
         options = info.options

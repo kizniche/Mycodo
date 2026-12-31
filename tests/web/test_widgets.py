@@ -269,6 +269,23 @@ def test_who_may_only_look_has_no_buttons(client, board, tank, valves, heat, dae
     assert client.devices.get(heat.id).enabled
 
 
+def test_who_only_sees_dashboards_isnt_told_which_user_did_it(client, board, valves, heat, daemon):  # noqa: F811
+    inlet, dimmer = valves.channels[0], valves.channels[2]
+    daemon.states = {valves.id: RUNNING, heat.id: RUNNING | {"doing": "Inlet is overridden by the user jo.b-1"}}
+    daemon.channel_states = {
+        inlet.id: {"state": "on", "amount": None, "since": now().isoformat(), "by": "the user jo.b-1, through the API"},
+        dimmer.id: {"state": "on", "amount": 40, "hold": "on", "hold_by": "the user jo.b-1"},
+    }
+    widgets = [an_output(client, board, inlet), an_output(client, board, dimmer)]
+    widgets.append(client.boards.add_widget(board.id, "device", "", {"device": {"device": heat.id}}))
+    assert all("by the user jo.b-1" in part(client, one) for one in widgets)
+    as_role(client, "kiosk")
+    switched, held, doing = (part(client, one) for one in widgets)
+    assert "by a user, through the API" in switched and "Held on by a user" in held
+    assert "Inlet is overridden by a user" in doing
+    assert "jo.b" not in switched + held + doing + client.get(f"/dashboards/{board.id}").text.split("<main")[1]
+
+
 def test_switching_needs_the_token_of_the_page(client, board, valves, daemon):  # noqa: F811
     inlet = valves.channels[0]
     widget = an_output(client, board, inlet)
