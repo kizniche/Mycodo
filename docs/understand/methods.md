@@ -146,6 +146,8 @@ What happens if you don't get to it is up to you:
 - **the step waits until it's done** keeps the program at the end of the step, at the same value, until you press **Done**.
 - **the step is over once it's done** makes **Done** the end of the step. It's for what you can see and Mycodo can't: the tun is empty, so the pump can stop and the next step can begin. If the step has a time or waits for a measurement as well, whichever comes first ends it. That way a level switch and a person can back each other up. A step without either needs a time that's long enough, or it would be over at once. To have no limit at all, enter 0 minutes and select **the step waits until it's done** instead.
 
+A sensor can press **Done** for you. Beside each thing to do is a list that says **you say when it's done**. Select one of the [program's values](#several-values-in-one-program) there instead, such as a level switch, or a thermometer that has to be at least at 78 °C. As soon as it's due and the sensor says so, it's ticked off. The button stays, for the day the switch gets stuck. In Run a Program, select what measures that value.
+
 In a step that waits for the measurement, the time only counts once the measurement is there. "15 minutes after the step's beginning" is then 15 minutes into the mash, not 15 minutes after the heating began.
 
 A PID, a Bang-Bang Control, and a Follow can run a program on their own, but they have neither the list nor the buttons. If your program has something to do in it, or a step that waits for you, run it with Run a Program and select that under **Goes by the run**.
@@ -175,6 +177,24 @@ This isn't only for beer. A greenhouse can have the temperature, the light, and 
 The program's own value is the one that's drawn. It's also the only one that can change in a line, follow a schedule, or be shifted by another method. The others stay the same for the whole step.
 
 If a device already goes by a value, it goes on doing so when you rename the value. A value can't be removed while something uses it.
+
+## Taking over while it runs
+
+A program is a plan, and plans meet reality: a hose comes off, the malt needs longer, the pump has to run for a moment to clear the pipe. You can step in at any time, on the page of Run a Program or in the [Program widget](dashboards.md#a-program-and-its-steps), without changing the program itself.
+
+- **Stop** is for when something is wrong. Everything that goes by the run is off at once, and so is whatever its Actions turned on, including outputs that are otherwise left as they are. An Action that's in the middle of something, such as waiting, is ended. The program keeps its place. You aren't asked whether you're sure, because the question would cost time when there is none.
+- **Freeze** is for when you need a moment. The time stops, and a temperature is still held.
+- **Resume** goes on from there, after either of them. If something is about to come on, you're told what, and asked first. What the Actions turned on doesn't come on again by itself, since only you know whether it should: add Actions for that to the list **When it goes on after that**.
+- **Set a value** changes one of the program's values for the rest of the step, or for a few seconds: the mash at 68 °C instead of 66 °C, or the pump on for 5 seconds. The next step has its own values again. A value that changes in a line or follows a schedule in this step can't be changed.
+- **Next step**, **Previous step**, and **More time** move it along, back, or keep it where it is.
+
+These only reach what goes by the run and what its Actions switched. If you turned on an output yourself, or another Function did, it stays on.
+
+### Running another program
+
+A run isn't tied to one program. Keep a program for each recipe, one for cleaning, and one for a trial with plain water, and start whichever you need with **Another program** in the widget. The one that's running ends, and the new one begins with its first step.
+
+The PIDs and Follows that go by the run and had the same program get the new one too, so you don't have to change each of them. For this the programs have to have the same values: if a PID goes by "Hot water" and the new program has nothing of that name, it's refused, and nothing changes. The simplest way to get there is to copy a program that works and change its steps. A Function that has a program of its own keeps it.
 
 ## Several programs in step with each other
 
