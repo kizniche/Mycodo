@@ -762,6 +762,7 @@ class Regulating(Driving):
 
     def hold(self) -> str:
         self._isnt_off_by_its_time()
+        self._isnt_off_while_frozen()
         if self.hand:
             # It goes on giving that
             self.hand = False
@@ -779,8 +780,7 @@ class Regulating(Driving):
         setpoint = self.tracked("setpoint")
         if setpoint.what in NO_SETPOINT and self._power_now() is None:
             raise ModuleError("Its outputs are off, since there's no setpoint now")
-        if self._power_is_off():
-            raise ModuleError(f"Its outputs are off: {FROZEN[0].lower()}{FROZEN[1:]}")
+        self._isnt_off_while_frozen()
         if percent is not None:
             wanted = self._from_percent(percent)
         else:
@@ -796,6 +796,10 @@ class Regulating(Driving):
         self._time = self._look_at_its_time()
         if why := self._why_its_off():
             raise ModuleError(f"Its outputs are off: {why}")
+
+    def _isnt_off_while_frozen(self) -> None:
+        if self._power_is_off():
+            raise ModuleError(f"Its outputs are off: {FROZEN[0].lower()}{FROZEN[1:]}")
 
     def _from_percent(self, percent: float) -> dict[str, float]:
         """What's asked of each output for what a user typed."""

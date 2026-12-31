@@ -49,7 +49,8 @@ class Soak:
     waited: float = 0.0
     late: bool = False
     # Seconds that a user added to the step this time: to its length, and to the longest it can last. A step that waits
-    # to be reached gets more of the second alone, or what's added would hold it up again once it's there.
+    # to be reached gets more of the second alone, or what's added would hold it up again once it's there. Below 0 is
+    # what was taken away, which counts against what's added later: the longest is never less than the program says.
     added: float = 0.0
     longer: float = 0.0
     # It stands since Mycodo was off, for so many seconds if that's known. ``asks``: how long that was is still to
@@ -90,7 +91,7 @@ class Soak:
             waited=max(_number(more.get("waited")) or 0.0, 0.0),
             late=more.get("late") is True,
             added=_number(more.get("added")) or 0.0,
-            longer=max(_number(more.get("longer")) or 0.0, 0.0),
+            longer=_number(more.get("longer")) or 0.0,
             cut=more.get("cut") is True,
             off=_number(more.get("off")),
             asks=more.get("asks") is True,

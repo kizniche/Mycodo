@@ -356,10 +356,10 @@ def test_it_stands_since_mycodo_was_off(monkeypatch):
         return MethodAnswer(Is.NOTHING, stands=found.stands)
 
     function, context = made(stands(10_800.0), measurement=PROBE)
-    context.run_state["seen"] = ["a", 1]
+    context.run_state[run_program.AT] = [STEPS[0][0], 1]
     function.run()
     assert context.actions_run[-1]["message"] == 'Mycodo was off for 3 h. "Resume" goes on with step 1, Germinate'
-    assert ran(context)[-1] == ("stands", 1)
+    assert ran(context) == [("stands", 1)]
     assert context.shown.endswith('Germinate, stands since Mycodo was off for 3 h, waits for "Resume"')
     assert goes(function, context, stands(10_800.0)) == []
     assert goes(function, context, waits()) == []
@@ -371,6 +371,17 @@ def test_it_stands_since_mycodo_was_off(monkeypatch):
     assert goes(function, context, stands(None)) == []
     now += 2
     assert goes(function, context, stands(None)) == [("stands", 1)]
+
+
+def test_a_step_it_stands_before_begins_as_it_goes_on():
+    task = ToDo("s", "Stir", due=True)
+    function, context = made(at(1, cut=True, off=5.0, attended=True, to_do=(task,)))
+    function.run()
+    assert ran(context) == [("stands", 1)]
+    # As one it came to while the step before was over
+    assert goes(function, context, at(1, to_do=(task,))) == [("begins", 1), ("to_do", 1)]
+    assert goes(function, context, at(2, cut=True, off=5.0), left(1)) == [("ends", 1), ("stands", 2)]
+    assert goes(function, context, at(2)) == [("begins", 2)]
 
 
 def test_more_time():

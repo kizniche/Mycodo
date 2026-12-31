@@ -1110,10 +1110,12 @@ async def test_where_somebody_should_be_there_it_stands_after_the_shortest_time_
 async def test_it_doesnt_begin_by_itself_where_somebody_should_be_there(
     daemon, devices, database, builtin, store, notes, clock, service, kettle, tracks, tmp_path, computer
 ):
-    method = brew_day(service, {"name": "Boil", "value": 98, "length": 3600, "attended": True})
+    lid = [{"text": "Take the lid off"}]
+    method = brew_day(service, {"name": "Boil", "value": 98, "length": 3600, "attended": True, "tasks": lid})
     begins = clock.now + timedelta(days=1)
     device = brew(devices, method, SimpleNamespace(measurement=None), starts_on=f"{begins:%Y-%m-%d}")
     goes_by(devices, kettle, device, method)
+    tells(devices, device)
     await daemon.start()
     await shows(daemon, device, "Starts ")
     await daemon.stop()
@@ -1127,8 +1129,11 @@ async def test_it_doesnt_begin_by_itself_where_somebody_should_be_there(
         await shows(later, device, "Boil, stands since Mycodo was off for ")
         await eventually(lambda: tracks.answers)
         assert {answer.what for answer in tracks.answers} == {calc.Is.NOTHING}
+        # Nor do its Actions run, or what's to do in it come
+        await noted(notes, 'Mycodo was off for 12 h 10 min. "Resume" goes on with step 1, Boil')
         assert "Boil, until" in await later.command(device.id, "resume", {})
         await eventually(lambda: tracks.answers[-1].value == 98.0)
+        await noted(notes, "Step 1, Boil, begins", "To do in step 1, Boil: Take the lid off")
     finally:
         await later.stop()
 

@@ -348,6 +348,19 @@ def test_more_time_for_one_that_waits_is_more_to_wait(minutes, comes):
     assert not run.last_place.cut
 
 
+def test_less_time_and_the_same_again_is_as_it_was():
+    run = Run(program(step("boil", 60, longest=70 * MINUTE), LAST))
+    run.at += timedelta(minutes=10)
+    before = run.do(calc.place)
+    # The longest is never less than the program says
+    less = run.do(calc.more_time, -10 * MINUTE)
+    assert (less.left, less.longest_left) == (40 * MINUTE, 60 * MINUTE)
+    again = run.do(calc.more_time, 10 * MINUTE)
+    assert (again.left, again.longest_left) == (before.left, before.longest_left) == (50 * MINUTE, 60 * MINUTE)
+    more = run.do(calc.more_time, 10 * MINUTE)
+    assert (more.left, more.longest_left) == (60 * MINUTE, 70 * MINUTE)
+
+
 def test_what_was_added_to_wait_can_be_taken_away():
     run = Run(program(dataclasses.replace(FILL, longest=600.0), LAST))
     run.for_(60, full=0.0)

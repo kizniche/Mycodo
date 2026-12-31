@@ -475,6 +475,9 @@ def test_it_stands_at_its_beginning_when_that_came_meanwhile(boot):
         # By a clock that isn't right yet it can't be said
         early = NOW - timedelta(days=9)
         assert after_off(program, CHOSEN, was, early, "now", False) is None
+        # Nor when it last ran by such a clock, or the computer wasn't off
+        for ran in (Ran("before", ["one", 1000.0], NOW, False), Ran("before", ["two", 0.0], NOW, True)):
+            assert after_off(program, CHOSEN, was | {"ran": ran.plain()}, early, "now", False) is None
         place = stands_in(program, was, midnight + timedelta(minutes=10))
         assert (place.cut, place.record.step, place.step_time) == (True, "a", 0.0)
         assert place.off == timedelta(hours=8, minutes=10).total_seconds()

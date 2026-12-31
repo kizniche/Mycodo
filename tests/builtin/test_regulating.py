@@ -881,6 +881,9 @@ def test_a_power_thats_off_for_now_isnt_a_setpoint_to_hold(play, module):
     assert play.shown == "Off: it's frozen in a step where somebody should be there" and not play.problem
     with pytest.raises(ModuleError, match="Its outputs are off: it's frozen"):
         play.function.by_hand(40)
+    # Held at nothing it would stay off once the program goes on
+    with pytest.raises(ModuleError, match="Its outputs are off: it's frozen"):
+        play.function.hold()
     # A step that has no power is held, frozen or not
     plan["setpoint_method"] = gives(98.0, step="Heat", power=None, off=("pump",))
     assert play.goes(80) is True

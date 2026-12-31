@@ -549,6 +549,10 @@ class RunProgram(Function):
                     lists.append(("late", self._values(answer, "late", one)))
                 lists.append(("ends", self._values(answer, "ends", one)))
                 was = None
+        if stands.cut and now != was:
+            # It came to this step while Mycodo was off, or stands before it began: it begins once it goes on. An Action
+            # would switch something on with nobody there.
+            return [*lists, *self._of_the_measurement(look)]
         if now != was or again:
             if not late or wanted != "none":
                 about = "finished" if stands.finished else "begins"

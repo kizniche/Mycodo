@@ -184,7 +184,7 @@ def spent(record: Record, now: datetime.datetime) -> float:
 
 def _longest(step: Step, record: Record) -> float | None:
     """The longest a step can last this time, with what a user added to it. None: as long as it takes."""
-    return step.longest + Soak.of_more(record.more).longer if step.longest > 0 else None
+    return step.longest + max(Soak.of_more(record.more).longer, 0.0) if step.longest > 0 else None
 
 
 def _too_long_at(step: Step, record: Record) -> datetime.datetime | None:
@@ -1208,19 +1208,18 @@ def more_time(
     had = Soak.of_more(found.record.more)
     if max(nominal(step) + had.added, step.longest + had.longer) + seconds > LONGEST:
         raise MethodError("A step lasts 100 years at most")
-    added = longer = 0.0
-    if step.longest > 0:
-        # Less only as far as it has lasted already
-        least = min(max(spent(found.record, now) - step.longest, 0.0), had.longer)
-        longer = max(had.longer + seconds, least)
+    # The longest can only be made as short as what it has lasted already
+    over = min(max(spent(found.record, now) - step.longest, 0.0), max(had.longer, 0.0))
     if step.longest > 0 and counts_near(step) and not found.reached:
-        added = had.added
+        added, longer = had.added, max(max(had.longer, 0.0) + seconds, over)
         if longer == had.longer:
             raise MethodError("It still waits, and was given no more time that could be taken away")
     else:
         added = max(had.added + seconds, found.step_time - nominal(step))
         if added == had.added:
             raise MethodError("It has had its time already: there's none to take away")
+        longer = had.longer + added - had.added if step.longest > 0 else 0.0
+        longer = max(longer, over) if over > 0 else longer
     record = found.record
     if not (found.frozen or found.cut):
         record = _settled(step, record, now, _days_of(record, at, day_begins))

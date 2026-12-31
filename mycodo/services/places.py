@@ -216,8 +216,8 @@ def after_off(
     began = record.began
     if began is not None and since < began:
         # It hadn't begun. By a clock that isn't right it can't be said whether it has by now, and nothing reads it
-        # until that's right.
-        if asks:
+        # until that's right: it's looked at then.
+        if not right:
             return None
         if not calc.attended_since(program, record, since, now, begins):
             return looked
