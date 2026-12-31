@@ -9,6 +9,10 @@
   {% else %}
   <h2>{% if how.went_back %}{{ _("It didn't work, and the version from before it runs again") }}{% else %}{{ _("It didn't work, and nothing was changed") }}{% endif %}</h2>
   {% endif %}
+  {% if how.to and how.to.commit %}
+  {% import "partials/version.html" as version_of with context %}
+  <p class="muted small">{% if how["from"] and how["from"].commit %}{{ _("From commit") }} {{ version_of.commit(how["from"].commit, how["from"].committed, false) }} {{ _("to commit") }}{% else %}{{ _("To commit") }}{% endif %} {{ version_of.commit(how.to.commit, how.to.committed, false) }}</p>
+  {% endif %}
   <ol class="progress">{% for step in steps %}
     {%- set is = "done" if how.state == "done" or loop.index0 < at else ("later" if loop.index0 > at else ("now" if how.state == "running" else "bad")) %}
     <li class="{{ is }}"{% if is == "now" %} aria-current="step"{% endif %}>{{ names[step] }}{% if is == "bad" %} <span class="bad-text">({{ _("here it ended") }})</span>{% endif %}</li>

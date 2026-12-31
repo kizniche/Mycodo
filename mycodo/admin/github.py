@@ -35,6 +35,8 @@ ANSWER_MOST, SOURCE_MOST = 32 * 1024 * 1024, 100 * 1024 * 1024
 FILES_MOST = 300
 # Pages of 100 commits that are read for what's new: with more, the newest ones
 PAGES_MOST = 5
+# The newest runs of the tests that are looked at for one that passed, and for what's newer than that
+RUNS = 20
 COMMIT = re.compile(r"[0-9a-f]{40}")
 # A file that changes the settings database
 _MIGRATION = re.compile(r"mycodo/db/migrations/versions/[^/]+\.py")
@@ -52,6 +54,18 @@ class Commit:
     name: str
     # When it was made, as GitHub writes it
     date: str
+
+
+@dataclass(frozen=True)
+class Beyond:
+    """A commit of master that comes after the newest one that passed its tests: that one doesn't have it."""
+
+    name: str
+    # The pull request it merged, if it's one, and what it's called
+    number: int | None
+    title: str
+    # "running", "failed", or "stopped": its tests ended without an answer
+    why: str
 
 
 @dataclass(frozen=True)
@@ -82,9 +96,18 @@ class GitHub:
         self._api, self._archives = (stand_in, stand_in) if stand_in else (API, ARCHIVES)
         self._opener = urllib.request.build_opener(_NoRedirects)
 
-    def newest(self) -> Commit | None:
-        """The newest commit of master that passed its tests, or None when there's none."""
-        return self._passed("")
+    def newest(self) -> tuple[Commit | None, tuple[Beyond, ...]]:
+        """The newest commit of master that passed its tests, or None when there's none. And those that are newer and
+        didn't, or haven't yet, the newest first."""
+        beyond: list[Beyond] = []
+        for run in self._runs(f"&per_page={RUNS}"):
+            commit = _master(run)
+            if commit is not None and run.get("conclusion") == "success":
+                return commit, tuple(beyond)
+            if commit is not None:
+                beyond.append(_beyond(commit, run))
+        # None among the newest: the last one that did is further back
+        return self._passed(""), tuple(beyond)
 
     def passed(self, name: str) -> Commit | None:
         """A commit, when it's one of master's that passed its tests."""
@@ -94,26 +117,16 @@ class GitHub:
         return found if found is not None and found.name == name else None
 
     def _passed(self, which: str) -> Commit | None:
-        answer = self._ask(
-            f"/repos/{REPOSITORY}/actions/workflows/{TESTS}/runs"
-            f"?branch={BRANCH}&event=push&status=success&per_page=1{which}"
-        )
-        for run in self._list(answer, "workflow_runs"):
-            try:
-                if (
-                    run["head_branch"] == BRANCH
-                    and run["event"] == "push"
-                    and run["conclusion"] == "success"
-                    # Not one of somebody's copy of the repository
-                    and run["head_repository"]["full_name"] == REPOSITORY
-                    and COMMIT.fullmatch(run["head_sha"])
-                ):
-                    date = str(run["head_commit"]["timestamp"])
-                    datetime.fromisoformat(date)
-                    return Commit(run["head_sha"], date)
-            except (KeyError, TypeError, ValueError):
-                continue
+        for run in self._runs(f"&status=success&per_page=1{which}"):
+            commit = _master(run)
+            if commit is not None and run.get("conclusion") == "success":
+                return commit
         return None
+
+    def _runs(self, which: str) -> list[dict[str, Any]]:
+        """Runs of the tests for commits of master, the newest first."""
+        address = f"/repos/{REPOSITORY}/actions/workflows/{TESTS}/runs?branch={BRANCH}&event=push{which}"
+        return self._list(self._ask(address), "workflow_runs")
 
     def difference(self, runs: str | None, to: str) -> Difference:
         """What's new in a commit against the one that runs."""
@@ -194,6 +207,35 @@ class GitHub:
 
 class _NotThere(GitHubError):
     pass
+
+
+def _master(run: dict[str, Any]) -> Commit | None:
+    """The commit of master that a run of the tests was for. None for a run of anything else."""
+    try:
+        if (
+            run["head_branch"] == BRANCH
+            and run["event"] == "push"
+            # Not one of somebody's copy of the repository
+            and run["head_repository"]["full_name"] == REPOSITORY
+            and COMMIT.fullmatch(run["head_sha"])
+        ):
+            date = str(run["head_commit"]["timestamp"])
+            datetime.fromisoformat(date)
+            return Commit(run["head_sha"], date)
+    except (KeyError, TypeError, ValueError):
+        pass
+    return None
+
+
+def _beyond(commit: Commit, run: dict[str, Any]) -> Beyond:
+    message = str(run["head_commit"].get("message") or "")
+    merged = _titles([{"commit": {"message": message}}])
+    number, title = merged[0] if merged else (None, message.partition("\n")[0].strip()[:200])
+    if run.get("status") != "completed":
+        why = "running"
+    else:
+        why = "failed" if run.get("conclusion") in ("failure", "timed_out", "startup_failure") else "stopped"
+    return Beyond(commit.name, number, title, why)
 
 
 def _settings_changed(files: list[dict[str, Any]]) -> str:

@@ -2,9 +2,18 @@
 {% block title %}{{ _("Update") }} · Mycodo{% endblock %}
 {% block heading %}<a href="/system">{{ _("System") }}</a> › {{ _("Update") }}{% endblock %}
 {% block content %}
+{% import "partials/version.html" as version_of with context %}
+<section class="card">
+  <h2>{{ _("Which version") }}</h2>
+  <dl class="facts">
+    <dt>{{ _("Updates to commit") }}</dt><dd>{{ version_of.commit(found.commit, found.committed) }}</dd>
+    <dt>{{ _("Runs now") }}</dt><dd>{% if about.commit %}{{ version_of.commit(about.commit, about.committed, found.compared) }}{% else %}{{ _("not known") }}{% endif %}</dd>
+  </dl>
+  <p class="apart">{{ _("It goes to the last commit on master that passed all of Mycodo's tests, with everything that came before it.") }}</p>
+  {{ version_of.beyond(found.beyond or []) }}
+</section>
 <section class="card">
   <h2>{{ _("What's new") }}</h2>
-  <p class="muted small">{{ _("The version of") }} <time data-with-day datetime="{{ found.committed }}">{{ found.committed }}</time> (<code>{{ found.commit[:9] }}</code>), {{ _("the newest one that passed all of Mycodo's tests.") }}</p>
   {% if found.titles %}
   {% macro listed(titles) %}<ul>{% for number, title in titles %}<li>{{ title }} <a class="small" href="https://github.com/kizniche/Mycodo/pull/{{ number }}" rel="noreferrer" target="_blank">#{{ number }}</a></li>{% endfor %}</ul>{% endmacro %}
   {{ listed(found.titles[:shown]) }}

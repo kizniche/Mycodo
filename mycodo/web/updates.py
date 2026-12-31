@@ -231,6 +231,7 @@ def add_pages(app: FastAPI, site: Site, updating: Updating, settings: SettingsSe
             status=status,
             active="system",
             found=found,
+            about=updating.about(),
             shown=update.TITLES_SHOWN,
             outputs=await outputs(),
             problem=problem,

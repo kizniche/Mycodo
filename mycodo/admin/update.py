@@ -162,7 +162,12 @@ class Updates:
 
     def _look(self, runs: Mapping[str, Any]) -> dict[str, Any]:
         found: dict[str, Any] = {"runs": runs.get("commit"), "at": _now(), "state": "current"}
-        newest = self.github.newest()
+        newest, beyond = self.github.newest()
+        names = [one.name for one in beyond]
+        if runs.get("commit") in names:
+            # What runs didn't pass itself: only those after it are newer
+            beyond = beyond[: names.index(runs["commit"])]
+        found["beyond"] = [[one.name, one.number, one.title, one.why] for one in beyond]
         if newest is None:
             return found
         is_newer, what = self._compared(runs, newest)
@@ -547,9 +552,10 @@ def update(system: System, yes: bool, say: switch.Say = say_aloud) -> int:
     if "error" in found:
         raise AdminError(found["error"])
     if found["state"] != "update":
-        say(f"Mycodo {__version__} is up to date")
+        say(f"Mycodo {__version__} is up to date: there's no newer commit that passed its tests")
+        _say_beyond(found, say)
         return 0
-    say(f"There's a newer version, of {found['committed']}. New in it:")
+    say(f"There's a newer version: commit {found['commit'][:9]} of {found['committed']}. New in it:")
     for number, title in found["titles"][:TITLES_SHOWN]:
         say(f"  {title} (#{number})")
     if len(found["titles"]) > TITLES_SHOWN or found["cut"]:
@@ -558,6 +564,7 @@ def update(system: System, yes: bool, say: switch.Say = say_aloud) -> int:
         say(
             f"  {found['commits']} changes" if found["compared"] else "  (the version that runs isn't one GitHub knows)"
         )
+    _say_beyond(found, say)
     if not found["compared"]:
         say("If somebody changed Mycodo's own code here: those changes aren't in it.")
     say(
@@ -577,6 +584,20 @@ def update(system: System, yes: bool, say: switch.Say = say_aloud) -> int:
             say("Nothing was changed")
             return 0
     return _told(updates.update(found["commit"]), say)
+
+
+def _say_beyond(found: Mapping[str, Any], say: switch.Say) -> None:
+    """How far master is beyond what's offered, and why that isn't."""
+    beyond = found.get("beyond")
+    if not beyond:
+        return
+    reasons = {"running": "are still running", "failed": "failed"}
+    say(
+        f"Master is further than that: the tests of its newest commit, {beyond[0][0][:9]}, "
+        f"{reasons.get(beyond[0][3], 'stopped before they were done')}. Not in this version:"
+    )
+    for _, number, title, _ in beyond:
+        say(f"  {title}{f' (#{number})' if number else ''}")
 
 
 def back(system: System, yes: bool, say: switch.Say = say_aloud) -> int:
