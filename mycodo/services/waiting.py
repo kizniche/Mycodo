@@ -185,19 +185,30 @@ def same_values(
     return found
 
 
-def measured_alike(module: LoadedModule, options: Mapping[str, Any], before: Program, after: Program) -> dict[str, str]:
+def measured_alike(
+    module: LoadedModule, was: Mapping[str, Any], options: Mapping[str, Any], before: Program, after: Program
+) -> dict[str, str]:
     """What a run's list of what's measured for a program's other values is with another program: the ID of the value
-    of the same name, for each that the new program doesn't have by its ID. By the path of the option in the list."""
-    listed, found = list(_listed(module, options)), {}
-    taken = {value for _, value in listed}
+    of the same name, or the same ID when none has. By the path of the option in the list. In a list that was changed
+    along with the program, a value that the new one has by its ID was chosen for that.
+
+    :param was: the run's options before
+    """
+    listed = list(_listed(module, options))
+    changed = listed != list(_listed(module, was))
+    alike: dict[str, str] = {}
     for path, value in listed:
         had = methods.other_of(before, value)
-        if had is None or methods.other_of(after, value) is not None:
-            continue
-        alike = [one.id for one in after.others if one.name.casefold() == had.name.casefold() and one.id not in taken]
-        if alike:
-            found[path] = alike[0]
-            taken.add(alike[0])
+        if had is not None and not (changed and methods.other_of(after, value) is not None):
+            for one in after.others:
+                if one.name.casefold() == had.name.casefold():
+                    alike[path] = one.id
+    # One that stays is there already
+    taken, found = {value for path, value in listed if path not in alike}, {}
+    for path, id in alike.items():
+        if id not in taken:
+            found[path] = id
+            taken.add(id)
     return found
 
 

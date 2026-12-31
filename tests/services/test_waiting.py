@@ -594,6 +594,26 @@ def test_whats_measured_for_a_value_that_another_program_lacks_stays(devices, me
     assert now() == ["first_hot_water", "first_kettle_full"]
 
 
+def test_whats_measured_goes_by_the_name_and_what_was_chosen_by_what_it_is(devices, methods, kettle):
+    made = brew(methods)
+    named = {"hot_water": "Sparge", "hlt": "Hot water", "kettle_full": "Kettle full"}
+    first = [{"name": "HLT", "kind": "temperature"}, *BREW["others"]]
+    other = methods.add("program", "Renamed", BREW | {"others": first})
+    renamed = [dict(one) | {"name": named[one["id"]]} for one in other.settings["others"]]
+    other = methods.change(other.id, settings={"others": renamed})
+    other = methods.set_rows(other.id, [HEATS])
+    listed = [{"value": id, "measurement": kettle[0]} for id in ("kettle_full", "hot_water")]
+    run = devices.add("function", "run_program", options={"program": {"method": made.id}, "others": listed})
+    # The sensor of the hot water isn't that of the sparge, which has the ID the hot water had: that one has none
+    with pytest.raises(InvalidOptions, match="steps that wait for") as error:
+        devices.change_options(run.id, {"program": {"method": other.id}})
+    assert '"Sparge"' in error.value.errors["others"]
+    # Unless a user says so
+    chosen = [*listed, {"value": "hlt", "measurement": kettle[0]}]
+    devices.update(run.id, options={"program": {"method": other.id}, "others": chosen})
+    assert [one["value"] for one in devices.get(run.id).options["others"]] == ["kettle_full", "hot_water", "hlt"]
+
+
 def test_it_stands_when_it_came_to_such_a_step_meanwhile(boot):
     was, program = kept(), attended("c")
     boot |= {"id": "two", "seconds": 30.0}

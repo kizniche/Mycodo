@@ -1821,7 +1821,7 @@ class DeviceService:
         if module.id == RUN_MODULE:
             had, has = (_method_of(session, waiting.its_program(module, one)) for one in (before, stored))
             if isinstance(had, methods.Program) and isinstance(has, methods.Program) and had.id != has.id:
-                for path, value in waiting.measured_alike(module, stored, had, has).items():
+                for path, value in waiting.measured_alike(module, before, stored, had, has).items():
                     option_tools.set_path(stored, path, value)
         # What a check in another process was of: the module's file and these values
         key = json.dumps([module.digest, stored], sort_keys=True)
