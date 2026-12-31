@@ -156,6 +156,25 @@ def test_they_are_sent_once_a_day_also_over_a_restart(make, server):
     assert make().send_if_due(NOW - timedelta(days=300))
 
 
+def test_what_was_sent_is_shown_to_the_letter(make, server):
+    one = make()
+    before = one.collected()
+    assert before["sent"] == "" and before["text"].startswith(f"Mycodo_revision,anonymous_id={one.id},major=9 value=")
+    assert before["to"] == "127.0.0.1:9"
+    one.send_if_due(NOW)
+    assert (one.collected()["text"], one.collected()["sent"]) == (server.got[0], NOW.isoformat())
+    # Also when it would be another by now
+    one._outputs = lambda: 7
+    assert one.collected()["text"] == server.got[0]
+    one.turn(False)
+    assert one.collected()["sent"] == "" and "num_relays," in one.collected()["text"]
+    assert 'value="7"' in one.collected()["text"]
+
+
+def test_an_id_that_isnt_made_up_yet_is_said_so(make, tmp_path):
+    assert "anonymous_id=(made up when it's first sent)," in make(root=tmp_path / "bare").collected()["text"]
+
+
 def test_what_does_not_arrive_is_tried_again_later(make, server):
     one = make()
     one.turn(True)

@@ -60,25 +60,16 @@
   {% if not statistics.possible %}
   <p>{{ _("This Mycodo wasn't installed with mycodo-admin, so it doesn't send any.") }}</p>
   {% else %}
-  <p>{{ _("Mycodo's developer doesn't know who uses it, only what installations report by themselves. It helps to see how many run which version, and on which computers. This is all that's sent, once a day and unencrypted:") }}</p>
-  <dl class="facts">
-    <dt>{{ _("Version of Mycodo") }}</dt><dd>{{ statistics.told.Mycodo_revision }}</dd>
-    <dt>{{ _("Version of the operating system") }}</dt><dd>{{ statistics.told.os_version }}</dd>
-    <dt>{{ _("Raspberry Pi's model code") }}</dt><dd>{% if statistics.told.RPi_revision == "0000" %}{{ _("Not a Raspberry Pi") }}{% else %}{{ statistics.told.RPi_revision }}{% endif %}</dd>
-    <dt>{{ _("Number of outputs") }}</dt><dd>{{ statistics.told.num_relays }}</dd>
-    <dt>{{ _("ID") }}</dt><dd>{{ statistics.id or _("Made up when they're first sent") }}</dd>
-  </dl>
-  {% if statistics.sent %}<p class="muted small">{{ _("Last sent:") }} <time data-with-day datetime="{{ statistics.sent }}">{{ statistics.sent }}</time></p>{% endif %}
   {% if may_update %}
-  <form class="apart" method="post" action="/system/statistics">
+  <form method="post" action="/system/statistics">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <label class="check"><input type="checkbox" name="send" value="true" data-submit-on-change{% if statistics.on %} checked{% endif %}> {{ _("Send anonymous statistics once a day") }}</label>
-    <span class="muted small">{{ _("The ID is calculated from this computer's hardware, the same way as in Mycodo 8, so a new installation isn't counted twice, and it's known how many go from 8 to 9.") }}</span>
     <noscript><button type="submit" class="primary">{{ _("Save") }}</button></noscript>
   </form>
   {% else %}
-  <p class="muted small">{% if statistics.on %}{{ _("They're sent.") }}{% else %}{{ _("They aren't sent.") }}{% endif %} {{ _("An Admin can change that here.") }}</p>
+  <p>{% if statistics.on %}{{ _("They're sent once a day.") }}{% else %}{{ _("They aren't sent.") }}{% endif %} {{ _("An Admin can change that here.") }}</p>
   {% endif %}
+  <p class="apart"><a href="/system/statistics">{{ _("View collected statistics") }}</a>{% if statistics.sent %} <span class="muted small">{{ _("Last sent:") }} <time data-with-day datetime="{{ statistics.sent }}">{{ statistics.sent }}</time></span>{% endif %}</p>
   {% endif %}
 </section>
 <section class="card">

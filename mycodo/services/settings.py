@@ -16,6 +16,7 @@ DEFAULTS: dict[str, Any] = {
     "statistics": "on",
     "statistics.id": "",
     "statistics.sent": "",
+    "statistics.report": "",
 }
 
 

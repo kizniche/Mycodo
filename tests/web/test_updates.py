@@ -1,6 +1,7 @@
 """The pages that update Mycodo. The service that does it is played: what it was asked, and what it wrote."""
 
 import asyncio
+import html
 import json
 import logging
 import sqlite3
@@ -100,6 +101,20 @@ def test_an_admin_sees_the_statistics_and_turns_them_off_and_on(client):
     assert 'name="send" value="true" data-submit-on-change>' in client.get("/system").text
     send(client, "/system/statistics", send="true")
     assert client.settings.get(STATISTICS) == "on"
+
+
+def test_what_is_sent_can_be_looked_at(client):
+    assert '<a href="/system/statistics">View collected statistics</a>' in client.get("/system").text
+    page = client.get("/system/statistics").text
+    assert "This is what's sent next" in html.unescape(page) and "Mycodo_revision,anonymous_id=" in page
+    client.settings.set(STATISTICS, "off")
+    assert "Sending is turned off." in client.get("/system/statistics").text
+    client.settings.set(STATISTICS, "on")
+    client.settings.set("statistics.sent", "2027-01-05T12:00:00+00:00")
+    client.settings.set("statistics.report", "exactly=this <b>")
+    page = client.get("/system/statistics").text
+    assert '<pre class="code">exactly=this &lt;b&gt;</pre>' in page and "2027-01-05T12:00:00+00:00" in page
+    assert "2027-01-05T12:00:00+00:00" in client.get("/system").text
 
 
 def test_turning_the_statistics_off_needs_the_forms_token(client):
@@ -453,7 +468,8 @@ def test_only_an_admin_can_update(client, updating):
     assert "There's an update." in page.text and "An Admin can update" in page.text
     assert not any(address in page.text for address in ("/system/update", "/system/back", "/system/look"))
     # Nor can anyone else turn the statistics off
-    assert "They're sent." in page.text and "/system/statistics" not in page.text
+    assert "They're sent once a day." in page.text and 'action="/system/statistics"' not in page.text
+    assert client.get("/system/statistics").status_code == 200
     csrf = token(client.get("/account"))
     for address in ("/system/update", "/system/back", "/system/look", "/system/look/daily", "/system/statistics"):
         form = {"csrf": csrf, "send": "true", "commit": NEXT, "read": "true", "release": "before", "daily": "true"}

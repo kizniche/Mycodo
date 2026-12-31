@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Statistics") }} · Mycodo{% endblock %}
+{% block heading %}<a href="/system">{{ _("System") }}</a> › {{ _("Statistics") }}{% endblock %}
+{% block content %}
+<section class="card">
+  <h2>{{ _("Collected statistics") }}</h2>
+  {% if statistics.sent %}
+  <p>{{ _("Sent") }} <time data-with-day datetime="{{ statistics.sent }}">{{ statistics.sent }}</time> {{ _("to") }} <code>{{ statistics.to }}</code>, {{ _("unencrypted. This is all of it:") }}</p>
+  {% elif not statistics.possible %}
+  <p>{{ _("This Mycodo wasn't installed with mycodo-admin, so it doesn't send any. An installation would send this:") }}</p>
+  {% elif not statistics.on %}
+  <p>{{ _("Sending is turned off. If it was on, this would be sent:") }}</p>
+  {% else %}
+  <p>{{ _("This is what's sent next, to") }} <code>{{ statistics.to }}</code>, {{ _("unencrypted:") }}</p>
+  {% endif %}
+  <pre class="code">{{ statistics.text }}</pre>
+</section>
+{% endblock %}
