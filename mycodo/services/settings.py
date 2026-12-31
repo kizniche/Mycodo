@@ -8,7 +8,15 @@ from mycodo.db import Database, Setting
 LOOK_FOR_UPDATES = "updates.look"
 # What Mycodo sends messages about, and how (see mycodo.services.notifications), and the devices left out of it
 NOTIFICATIONS, LEFT_OUT = "notifications", "notifications.left_out"
-DEFAULTS: dict[str, Any] = {LOOK_FOR_UPDATES: True, NOTIFICATIONS: {}, LEFT_OUT: []}
+DEFAULTS: dict[str, Any] = {
+    LOOK_FOR_UPDATES: True,
+    NOTIFICATIONS: {},
+    LEFT_OUT: [],
+    # Anonymous statistics: see mycodo.services.statistics
+    "statistics": "on",
+    "statistics.id": "",
+    "statistics.sent": "",
+}
 
 
 class SettingsService:

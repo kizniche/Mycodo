@@ -1,6 +1,13 @@
 import pytest
 
 from mycodo.db import Database, upgrade
+from mycodo.services import statistics
+
+
+@pytest.fixture(autouse=True)
+def no_statistics_from_tests(monkeypatch):
+    """Nothing a test does can reach the server that counts the installations."""
+    monkeypatch.setattr(statistics, "ADDRESS", "http://127.0.0.1:9/")
 
 
 @pytest.fixture

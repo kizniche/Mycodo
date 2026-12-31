@@ -1127,15 +1127,19 @@ async def test_an_off_that_waited_already_counts_however_long_the_start_takes(da
 
 
 async def test_a_longest_time_on_taken_away_while_on(daemon, devices, valves):
-    tank = add(devices, settings={0: {"max_on": 0.2}})
+    tank = add(devices, settings={0: {"max_on": 1.0}})
     await daemon.start()
     await running(daemon, tank)
+    loop = asyncio.get_running_loop()
+    began = loop.time()
     await daemon.switch(tank.channels[0].id, "on")
     assert state_of(daemon, tank).until is not None
     devices.update_channel(tank.channels[0].id, settings={"max_on": 0})
     await daemon.reload(tank.id)
-    await asyncio.sleep(0.35)
-    assert (state_of(daemon, tank).state, state_of(daemon, tank).until) == ("on", None)
+    taken = loop.time() - began
+    await asyncio.sleep(1.2)
+    now = state_of(daemon, tank)
+    assert (now.state, now.until) == ("on", None), f"Taken away {taken:.2f} s after it was switched on"
 
 
 async def test_the_unknown_point_isnt_written_with_the_clock_behind(

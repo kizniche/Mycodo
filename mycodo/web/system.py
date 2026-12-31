@@ -11,11 +11,14 @@ from starlette.concurrency import run_in_threadpool
 
 from mycodo.db import Permission
 from mycodo.services.settings import LOOK_FOR_UPDATES, SettingsService
+from mycodo.services.statistics import Statistics
 from mycodo.web.devices import Site
 from mycodo.web.updates import MAY_UPDATE, Updating
 
 
-def add_pages(app: FastAPI, site: Site, data_dir: Path, updating: Updating, settings: SettingsService) -> None:
+def add_pages(
+    app: FastAPI, site: Site, data_dir: Path, updating: Updating, settings: SettingsService, statistics: Statistics
+) -> None:
     """
     :param data_dir: where Mycodo keeps its data, for the space that's left there
     """
@@ -40,4 +43,5 @@ def add_pages(app: FastAPI, site: Site, data_dir: Path, updating: Updating, sett
             going_on=(updating.progress() or {}).get("state") == "running",
             daily=await run_in_threadpool(settings.get, LOOK_FOR_UPDATES),
             may_update=login.user.may(MAY_UPDATE),
+            statistics=await run_in_threadpool(statistics.about),
         )
