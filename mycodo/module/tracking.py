@@ -40,6 +40,9 @@ MAX_AGE = 120
 WAIT_FOR_CLOCK = "_wait_for_clock"
 # And of the one with the run that the method is read by
 RUN = "_run"
+# Of the one with which of a program's values it is, and of the one that says that it's the program's own where a step
+# has none of those
+VALUE, OR_OWN = "_value", "_or_own"
 
 Convert = Callable[[float], float]
 
@@ -59,8 +62,9 @@ def options(
     :param of: the ID of the option with the measurement that the value is one of
     """
 
-    def shown(source: str) -> dict[str, Any]:
-        return {"option": f"{name}_source", "equals": source}
+    def shown(*sources: str) -> dict[str, Any]:
+        named = {"option": f"{name}_source"}
+        return named | ({"in": list(sources)} if len(sources) > 1 else {"equals": sources[0]})
 
     declared: list[dict[str, Any]] = [
         {
@@ -103,6 +107,22 @@ def options(
             "frozen with it, and moved with it. Without one it begins when this is activated.",
         },
         {
+            "id": f"{name}{VALUE}",
+            "type": "text",
+            "value_of": f"{name}_method",
+            "label": "Which value of the program",
+            "show_if": shown(METHOD),
+            "help": "For a program with more values than one, such as the hot water beside the mash. In a step "
+            "that has none for it, it's off.",
+        },
+        {
+            "id": f"{name}{OR_OWN}",
+            "type": "boolean",
+            "label": "Where a step has none, go by the program's own value",
+            "default": False,
+            "show_if": {"option": f"{name}{VALUE}", "given": True},
+        },
+        {
             "id": f"{name}{WAIT_FOR_CLOCK}",
             "type": "boolean",
             "label": "Wait until the clock is right",
@@ -125,8 +145,8 @@ def options(
             "difference": True,
             "label": "Offset",
             "default": 0,
-            "show_if": shown(MEASUREMENT),
-            "help": "Added to the measurement: 2 is two above it, -2 two below.",
+            "show_if": shown(MEASUREMENT, METHOD),
+            "help": "Added to it: 2 is two above it, -2 two below. Of a program, only to its own value.",
         },
         {
             "id": f"{name}_max_age",
@@ -150,12 +170,13 @@ def options(
 def read(
     context: "Context",
     name: str,
-    of_method: Convert = lambda value: value,
+    of_method: Callable[[float, str], float] = lambda value, which: value,
     of_measurement: Convert = lambda value: value,
 ) -> Answer:
     """What ``self.tracked()`` gives, for whatever runs a module.
 
-    :param of_method: makes a method's value one of the measurement that the value is for
+    :param of_method: makes a method's value one of the measurement that the value is for. It's also given which of a
+        program's values that is, by its ID, or nothing for the method's own
     :param of_measurement: the same for the measurement that's followed. Each raises ValueError when it can't
     """
     chosen = context.options
@@ -166,12 +187,21 @@ def read(
     if source == METHOD:
         picked = getattr(chosen, f"{name}_method")
         answer = context.method(None if picked is None else f"{name}_method")
+        which = getattr(chosen, f"{name}{VALUE}", None) or ""
+        if which:
+            its = answer.other(which)
+            if its.what is Is.NOTHING and answer.what is Is.VALUE and getattr(chosen, f"{name}{OR_OWN}", False):
+                which = ""
+            else:
+                answer = its
         if answer.what is not Is.VALUE or answer.value is None:
             return answer
         if isinstance(answer.value, bool):
             return Answer(Is.NO_VALUE, why="The method gives on and off, and a number is needed")
         try:
-            value = of_method(answer.value)
+            value = of_method(answer.value, which)
+            if not which:
+                value += float(getattr(chosen, f"{name}_offset") or 0.0)
         except ValueError as error:
             return Answer(Is.NO_VALUE, why=str(error))
         if value == answer.value:

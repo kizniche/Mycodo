@@ -211,6 +211,9 @@ class PID(Regulating):
         else:
             self._pid = pid.held(self._pid, now, value)
 
+    def begin_anew(self) -> None:
+        self._pid = pid.State()
+
     def more_to_record(self) -> dict[int, float]:
         parts, self._parts = self._parts, {}
         return parts

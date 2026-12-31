@@ -31,6 +31,7 @@ from mycodo.expressions import Expression, ExpressionError
 from mycodo.hardware.gpio import InputPin, OutputPin, Pins, PwmPin
 from mycodo.hardware.i2c import Buses, Device
 from mycodo.measurements import MeasurementStore, MeasurementWriter, Point, StoreError, read_values
+from mycodo.methods import Program, other_of
 from mycodo.module import Answer, MethodAnswer, ModuleError, Reading, Run, tracking
 from mycodo.module.program import RUN_MODULE, WAIT_FOR_CLOCK
 from mycodo.module.values import Values
@@ -762,12 +763,13 @@ class DeviceContext:
                 raise UnitError("The measurement that it's for isn't chosen, or isn't there any more")
             return self.units.convert(value, given, unit)
 
-        def of_method(value: float) -> float:
+        def of_method(value: float, which: str) -> float:
             picked = self.methods.picked.get(f"{name}_method")
             method = picked.method if picked is not None else None
             if method is not None and method.difference:
                 raise ValueError("The method gives differences, and a value of its own is needed")
-            return converted(value, self.units.values_in(method.kind)) if method is not None and method.kind else value
+            of = other_of(method, which) if which and isinstance(method, Program) else method
+            return converted(value, self.units.values_in(of.kind)) if of is not None and of.kind else value
 
         def of_measurement(value: float) -> float:
             followed = getattr(self.options, f"{name}_measurement")
@@ -779,25 +781,34 @@ class DeviceContext:
         return Run(lambda do, given: self.asked_of_program(option, do, given))
 
     def asked_of_program(self, option: Any, do: str, given: Mapping[str, Any]) -> dict[str, Any]:
-        """What a module asks of its program, with the value of the measurement that its steps wait for."""
-        kind = self.methods.waits_for(option) if do == "look" and given.get("measurement") else ""
-        if not kind:
+        """What a module asks of its program, with the values of the measurements that its steps wait for."""
+        if do != "look":
             return self.methods.program(option, do, given)
-        measurement_id, max_age = str(given["measurement"]), float(given.get("max_age") or 0.0)
-        newest = self.reading(measurement_id, max_age)
-        try:
-            unit, its = self.units.values_in(kind), self._stored_in(measurement_id) or ""
-            back = self.units.conversion(unit, its)
-            told: dict[str, Any] = {"max_age": max_age}
-            if newest is not None:
-                told |= {"measured": self.units.convert(newest.value, its, unit), "at": newest.time.timestamp()}
-        except UnitError as error:
-            raise ModuleError(f"The measurement can't be compared with the program's values: {error}") from None
-        found: dict[str, Any] = self.methods.program(option, do, told)
-        found["measured"] = newest is not None
-        value, stands = found["answer"].get("value"), found["answer"].get("stands") or {}
-        if stands.get("near") and isinstance(value, float):
-            found["goal"] = back(value)
+        others = given.get("others")
+        by = {"": given.get("measurement"), **(others if isinstance(others, Mapping) else {})}
+        max_age = float(given.get("max_age") or 0.0)
+        measured, back = {}, {}
+        for value, kind in self.methods.waits_for(option).items():
+            if not by.get(value):
+                continue
+            measurement_id = str(by[value])
+            newest = self.reading(measurement_id, max_age)
+            try:
+                unit = self.units.values_in(kind) if kind else ""
+                its = self._stored_in(measurement_id) or "" if kind else ""
+                # What's on or off, and a plain number, are what they are
+                back[value] = self.units.conversion(unit, its) if kind else float
+                if newest is not None:
+                    was = self.units.convert(newest.value, its, unit) if kind else newest.value
+                    measured[value] = (was, newest.time.timestamp())
+            except UnitError as error:
+                raise ModuleError(f"The measurement can't be compared with the program's values: {error}") from None
+        found: dict[str, Any] = self.methods.program(option, do, {"max_age": max_age, "measured": measured})
+        stands = found["answer"].get("stands") or {}
+        waited, goal = str(stands.get("by") or ""), stands.get("to")
+        found["measured"] = waited in measured
+        if stands.get("near") and isinstance(goal, float) and waited in back:
+            found["goal"] = back[waited](goal)
         return found
 
     def run_again(self, when: float | datetime) -> None:

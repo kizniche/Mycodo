@@ -25,6 +25,7 @@ from mycodo.methods import (
     Program,
     Record,
     Repeat,
+    Side,
     Soak,
     Step,
     ToDo,
@@ -35,11 +36,11 @@ from mycodo.methods.program import nominal, round_length, time_at
 from mycodo.services import DeviceInfo
 from mycodo.services.methods import MethodInfo
 from mycodo.services.places import RunNow
-from mycodo.text import lasts
+from mycodo.text import lasts, named
 from mycodo.units import UnitError, Units
 from mycodo.web import graphs
 from mycodo.web.drawing import TOO_MUCH, Values
-from mycodo.web.methods import Shown, goal_of
+from mycodo.web.methods import OtherValue, Shown, goal_of, others_of
 from mycodo.widgets import SECONDS, SPAN_MOST
 
 logger = logging.getLogger("mycodo.web")
@@ -78,6 +79,8 @@ class Task:
     due: bool = False
     done: bool = False
     waits: bool = False
+    # The step is over once it's done
+    ends: bool = False
     # The step it's in: its number from 1, and what it's called. And the round, from 1.
     number: int = 0
     step: str = ""
@@ -93,6 +96,8 @@ class StepLine:
     number: int
     name: str
     value: str
+    # Its other values, in words
+    others: str = ""
     # over, now, or nothing for one to come
     state: str = ""
     lasts: str = ""
@@ -127,12 +132,15 @@ class ShownProgram:
     says: str = ""
     step: str = ""
     value: str = ""
+    others: str = ""
     # What's left of the step, or its day, and why its time stands
     left: str = ""
     day: int = 0
     days: int = 0
     why: str = ""
     late: bool = False
+    # How long until the step has lasted the longest it can
+    at_most: str = ""
     number: int = 0
     of: int = 0
     round: int = 1
@@ -144,6 +152,8 @@ class ShownProgram:
     ends_far: bool = False
     # Something can hold it up until then
     earliest: bool = False
+    # A step can be over before its time, once something is done
+    about: bool = False
     frozen: bool = False
     cut: bool = False
     # It waits for "Next step" and nothing else, so nothing is cut short by it
@@ -166,13 +176,39 @@ def _holds_up(step: Step) -> bool:
     return calc.counts_near(step) or step.ends is Ends.USER or any(task.waits for task in step.tasks)
 
 
-def _lasts(step: Step) -> str:
+def _lasts(step: Step, others: Sequence[OtherValue]) -> str:
     """How long a step lasts: a time, or what it waits for where that's all there is."""
     if nominal(step):
         return lasts(nominal(step))
     if step.ends is Ends.USER:
         return 'until "Next step"'
-    return "until it's reached" if calc.counts_near(step) else ""
+    by = next((one for one in others if one.id == step.by), None) if calc.counts_near(step) else None
+    if by is not None:
+        to = calc.waited_value(step)
+        if isinstance(to, bool):
+            return f'until "{by.name}" is {words.switched(to)}'
+        return f'until "{by.name}" is at {words.beyond(by.shown.values.text(to), step.side)}'
+    if calc.counts_near(step):
+        return "until it's reached"
+    waits = [task for task in step.tasks if task.waits]
+    return f"until {named([task.text for task in waits])} is done" if waits else ""
+
+
+def _others(step: Step, others: Sequence[OtherValue], given: Mapping[str, Any] | None = None) -> str:
+    """What a step has of the program's other values, in words: "Hot water 75 °C, Pump on". Not a switch it waits
+    for: that's said with what it waits for.
+
+    :param given: what the program gives now, for the step it's in. It's less than the step has while it stands, or
+        while it's frozen where somebody should be there.
+    """
+    waited, said = step.by if calc.counts_near(step) else None, []
+    has = {which: value for which, value in step.others if which != waited or not isinstance(value, bool)}
+    for one in others:
+        value = has.get(one.id)
+        if value is not None:
+            off = given is not None and given.get(one.id) is None
+            said.append(f"{one.name} {'off' if off else one.shown.values.text(value)}")
+    return ", ".join(said)
 
 
 def _over(program: Program, line: StepLine) -> StepLine:
@@ -187,6 +223,9 @@ def _value(run: RunNow, index: int, values: Values) -> str:
     if step.does is Does.FOLLOW:
         held = run.held.get(step.schedule)
         return held.name if held is not None else ""
+    if step.value is None and any(value is not None for _, value in step.others):
+        # Its others say what it does
+        return ""
     if calc.is_line(run.program, index):
         goes_to = values.text(run.program.steps[index + 1].value)
         begins = values.text(step.value)
@@ -298,7 +337,18 @@ def _tasks_ahead(run: RunNow, steps: Sequence[Stretch]) -> list[Task]:
             if task.of is calc.Of.END and whole:
                 at = one.end - timedelta(seconds=task.after)
             if _runs_for(program, index, one.round, after) and (until is None or at <= until):
-                found.append(Task(task.id, task.text, at, waits=task.waits, number=one.number, step=name, about=True))
+                found.append(
+                    Task(
+                        task.id,
+                        task.text,
+                        at,
+                        waits=task.waits,
+                        ends=task.ends,
+                        number=one.number,
+                        step=name,
+                        about=True,
+                    )
+                )
     return sorted(found, key=lambda one: one.at or run.now)
 
 
@@ -334,13 +384,14 @@ def _in(moment: datetime, now: datetime) -> str:
 
 def shown(units: Units, run: RunNow, info: MethodInfo) -> ShownProgram:
     """A run as its widgets show it."""
-    values, program = Shown.of_method(units, info).values, run.program
+    values, program, others = Shown.of_method(units, info).values, run.program, others_of(units, info)
     listed = [
         StepLine(
             index + 1,
             _named(program, index),
             _value(run, index, values),
-            lasts=_lasts(step),
+            _others(step, others),
+            lasts=_lasts(step, others),
             at_least=nominal(step) > 0 and _holds_up(step),
         )
         for index, step in enumerate(program.steps)
@@ -350,7 +401,7 @@ def shown(units: Units, run: RunNow, info: MethodInfo) -> ShownProgram:
     if standing is None:
         return found
     answer, stands = standing.answer, standing.answer.stands
-    goal = goal_of(answer, values)
+    goal = goal_of(units, info, answer)
     found.says = words.says(answer, goal)
     if stands is None or place is None:
         found.state = "not_started" if answer.what is Is.NOT_STARTED else "problem"
@@ -366,6 +417,11 @@ def shown(units: Units, run: RunNow, info: MethodInfo) -> ShownProgram:
         return found
     index = stands.number - 1
     found.state, found.step, found.value = "running", _named(program, index), listed[index].value
+    found.others = _others(program.steps[index], others, answer.others)
+    listed[index] = dataclasses.replace(listed[index], others=found.others)
+    # Not for a step that only takes its time: it's over before that
+    if stands.longest_left is not None and _holds_up(program.steps[index]) and not (stands.cut or stands.frozen):
+        found.at_most = words.time_left(stands.longest_left)
     found.day, found.days = stands.day, stands.days
     found.frozen, found.cut, found.late = stands.frozen, stands.cut, stands.late and not stands.reached
     found.waits_for_you = stands.waiting and not stands.waits_for
@@ -399,7 +455,8 @@ def shown(units: Units, run: RunNow, info: MethodInfo) -> ShownProgram:
         by_date = program.repeat is Repeat.UNTIL and to_come.finishes == program.until
         rounds = program.repeat is not Repeat.ONCE
         still = program.steps if rounds else program.steps[index:]
-        found.earliest = not by_date and (bool(found.why) or any(_holds_up(step) for step in still))
+        found.about = not by_date and any(task.ends for step in still for task in step.tasks)
+        found.earliest = not (by_date or found.about) and (bool(found.why) or any(_holds_up(step) for step in still))
     for one in _to_do_here(run):
         task = Task(
             one.task,
@@ -410,6 +467,7 @@ def shown(units: Units, run: RunNow, info: MethodInfo) -> ShownProgram:
             due=one.due,
             done=one.done,
             waits=one.waits,
+            ends=one.ends,
             number=stands.number,
             step=found.step,
             round=stands.round,
@@ -483,7 +541,8 @@ def _was_in(points: Sequence[graphs.Pair], until: datetime) -> list[Stretch]:
 def _close(
     points: Sequence[graphs.Pair], steps: Sequence[Stretch], program: Program, factor: float | None
 ) -> list[graphs.Pair]:
-    """What's close enough to the program, as a band around its line in the steps that wait for the measurement."""
+    """What's close enough to the program, as a band around its line in the steps that wait for the measurement to be
+    near that. One that waits for more or less than its value, or for another value, has none."""
     band: list[graphs.Pair] = []
     if factor is None:
         return band
@@ -491,7 +550,8 @@ def _close(
         if not 1 <= one.number <= len(program.steps):
             continue
         step = program.steps[one.number - 1]
-        far = abs(calc.close_enough(program, step) * factor) if calc.counts_near(step) else 0.0
+        near = calc.counts_near(step) and not step.by and step.side is Side.NEAR
+        far = abs(calc.close_enough(program, step) * factor) if near else 0.0
         begin, end = _ms(one.begin), _ms(one.end)
         within = [point for point in points if begin <= point[0] <= end and point[1] is not None]
         if not far or not within:

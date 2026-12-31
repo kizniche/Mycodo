@@ -73,12 +73,15 @@ BEFORE, AFTER = regulating.options(
     lowered_by="A fan, a cooler, a dehumidifier.",
     driven_by=_duty_cycles,
     one_by=_three_duty_cycles,
+    only_on_off=True,
 )
 DISTANCE: Any = {
     "type": "measurement_value",
     "of": "measurement",
     "difference": True,
     "holds_within": "setpoint_method",
+    # Once it raises the measurement it goes on past the setpoint. One output that does both stops between the two
+    "goes_past": {"option": "direction", "in": [RAISE, LOWER, BOTH]},
     "min": 0,
     "required": True,
     "live": True,
@@ -129,6 +132,7 @@ MODULE: FunctionModule = {
         DISTANCE
         | {
             "id": "below",
+            "side": "below",
             "label": "Hysteresis below",
             "help": "How far below the setpoint it may be. What raises it goes on when the measurement is lower than "
             "that, and what lowers it goes off. Too small, and the output is switched often: more than the "
@@ -137,6 +141,7 @@ MODULE: FunctionModule = {
         DISTANCE
         | {
             "id": "above",
+            "side": "above",
             "label": "Hysteresis above",
             "help": "How far above the setpoint it may be. What raises it goes off when the measurement is higher than "
             "that, and what lowers it goes on.",
@@ -204,6 +209,11 @@ class BangBang(Regulating):
     def hold_on(self, now: float, setpoint: float, reading: Reading) -> None:
         if self.hand and self._on:
             # When it's automatic again, it begins with what's measured then
+            self._on = ""
+            self._save()
+
+    def begin_anew(self) -> None:
+        if self._on:
             self._on = ""
             self._save()
 

@@ -381,6 +381,10 @@ def test_a_control_says_what_sets_its_setpoint(client, board, heat, tank, daemon
     daemon.states = says(heat, mode="auto", step="Rest")
     shown = part(client, widget)
     assert "Mash &lt;day&gt;: Rest" in shown and "option.to" not in shown
+    # Its program says how much it gives, in the setpoint's place
+    daemon.states = says(heat, mode="auto", step="Boil", power=75.04)
+    shown = plain(part(client, widget))
+    assert "Power 75 %" in shown and "Set " not in shown.partition("Auto")[0]
     follows = {"setpoint_source": "measurement", "setpoint_measurement": {"measurement": tank.measurements[0].id}}
     client.devices.update(heat.id, options=heat.options | follows)
     daemon.states = says(heat, mode="auto")

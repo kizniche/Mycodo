@@ -146,6 +146,8 @@ class ShownPID:
     # auto, hold, by_hand or paused, and what it asks of its outputs in words. "" while the daemon doesn't say it
     mode: str = ""
     gives: str = ""
+    # How much its program says that it gives, in percent, while that's in the setpoint's place
+    power: str = ""
     # By hand: how much it gives, whether it can only be on or off, and which sides it has: raise, lower, both or one
     percent: str = ""
     only_on_off: bool = False
@@ -664,6 +666,8 @@ class Views:
         shown.gives = gives[:1].upper() + gives[1:]
         if shown.source and said.get("step"):
             shown.source = f"{shown.source}: {said['step']}"
+        if said.get("power") is not None:
+            shown.power = round_number(round(float(said["power"]), 1))
         if shown.mode == "by_hand":
             shown.percent = round_number(round(float(said.get("percent") or 0.0), 1))
             shown.only_on_off = bool(said.get("only_on_off"))

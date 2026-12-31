@@ -45,6 +45,7 @@ from mycodo.methods.types import (
     Is,
     Method,
     MethodError,
+    Other,
     Point,
     Schedule,
     Sine,
@@ -534,7 +535,7 @@ def _check_place(schedule: Schedule, point: Point, row: int) -> None:
         check_year(point.at, f"Point {row}", row)
 
 
-def check_value(schedule: Method, value: Value, what: str, row: int | None) -> None:
+def check_value(schedule: Method | Other, value: Value, what: str, row: int | None) -> None:
     """Raises for a value that a method of these values can't have. None, "nothing from here", is one it can."""
     if value is None:
         return

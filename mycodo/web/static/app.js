@@ -386,6 +386,7 @@
   });
   document.addEventListener("click", function (event) {
     if (event.target.closest("form.rows button[name=do]")) { unsaved["rows-form"] = true; }
+    if (event.target.closest("#settings button[name=do]")) { unsaved.settings = true; }
     if (event.target.closest("[data-drop]")) { delete unsaved["rows-form"]; }
   });
   document.addEventListener("submit", function (event) {

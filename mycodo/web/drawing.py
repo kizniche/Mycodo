@@ -286,6 +286,7 @@ def _program(
 def _rounds(method: Program, length: float) -> str:
     waits = sum(step.ends is Ends.USER for step in method.steps)
     near = sum(methods.counts_near(step) for step in method.steps)
+    done = sum(any(task.ends for task in step.tasks) for step in method.steps)
     long = f"at least {lasts(length)}" if waits or near else lasts(length)
     said = f"It lasts {long}."
     if method.repeat is Repeat.TIMES and method.times > 1:
@@ -301,6 +302,8 @@ def _rounds(method: Program, length: float) -> str:
     if near:
         them = f"{near} of its steps {'waits' if near == 1 else 'wait'}"
         said += f" {them} for the measurement: it's drawn as if that were there at once."
+    if done:
+        said += f" {done} of its steps can be over sooner, once something is done."
     return said
 
 

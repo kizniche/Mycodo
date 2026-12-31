@@ -30,6 +30,7 @@ from starlette.datastructures import FormData
 
 from mycodo.db import Permission
 from mycodo.hardware.i2c import identity
+from mycodo.methods import Program
 from mycodo.module.program import PROGRAM, RUN_MODULE
 from mycodo.registry import InvalidOptions, LoadedModule, Registry, pre_output
 from mycodo.registry import options as option_tools
@@ -48,6 +49,7 @@ from mycodo.services import (
     Places,
     ServiceError,
     rescale,
+    waiting,
 )
 from mycodo.services.devices import (
     START_OVER,
@@ -965,10 +967,12 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
         :param parent: for an Action: the Function or Input it belongs to
         """
         # Methods and devices are each other's pages' to show, so neither can ask for the other when it's loaded
-        from mycodo.web.methods import method_picks
+        from mycodo.web.methods import method_picks, value_picks
 
         module = registry.find(device.kind, device.module)
-        listed_methods, draw = method_picks(site) if chooses_a(module, "method") else ([], None)
+        by_method = chooses_a(module, "method")
+        listed_methods, draw = method_picks(site) if by_method else ([], None)
+        values = value_picks(site) if by_method else {}
         top = [one for one in devices.all() if one.parent_id is None]
         picks = device_picks(registry.units, top)
         commands = {one.id: commands_of(one.kind, registry.find(one.kind, one.module)) for one in top}
@@ -987,7 +991,7 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
                 first = next((one for one in orders.get(channel_id, ()) if one in users), "")
                 decides = "This Function" if first == function.id else names.get(first, "")
                 shared[channel_id] = shared_text([name for _, name in others], decides)
-        return replace(picks, commands=commands, shared=shared, methods=listed_methods, draw=draw)
+        return replace(picks, commands=commands, shared=shared, methods=listed_methods, values=values, draw=draw)
 
     def units_for(options: Sequence[Mapping[str, Any]]) -> Mapping[str, tuple[str, str]]:
         """The units of the measurements there are, for a form with values of one."""
@@ -1303,29 +1307,57 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
         return await device_page(request, login, device, note=note)
 
     def add_run(module: LoadedModule, path: str, options: dict[str, Any]) -> tuple[DeviceInfo, bool] | None:
-        """Choose a Function that runs the program chosen in an option, with the measurement that's compared with its
-        values, as the run that goes by: one that's there, or one that's added, which the second says. None where
-        there's no such option, or nothing chosen. Raises InvalidOptions where that measurement can't be the one."""
+        """Choose a Function that runs the program chosen in an option as the run it goes by: one that's there, or one
+        that's added, which the second says. One that's there does unless it goes by another measurement for the value
+        this holds: that's another kettle. None where there's no such option, or nothing chosen. Raises InvalidOptions
+        where the measurement can't be the one, or several do."""
         declared = option_tools.option_at(module.options, path) or {}
         program = (options.get(path) or {}).get("method")
         if not program or not declared.get("by"):
             return None
         try:
-            name = site.methods.get(program).name
+            name, runs = site.methods.get(program).name, site.methods.built(program)[0]
         except NotFound:
             return None
-        its = {PROGRAM: {"method": program}}
+        its: dict[str, Any] = {PROGRAM: {"method": program}}
         of = str(declared.get("values_of", ""))
+        which = option_tools.value_of(module.options, options, path)
+
+        def measures(run: DeviceInfo) -> Any:
+            """What a run has for the value that this goes by."""
+            if not which:
+                return run.options.get("measurement")
+            listed = run.options.get("others") or []
+            return next((one.get("measurement") for one in listed if one.get("value") == which), None)
+
+        its_runs = [
+            one for one in devices.all() if one.module == RUN_MODULE and one.options.get(PROGRAM) == its[PROGRAM]
+        ]
+        waits = bool(of) and isinstance(runs, Program) and which in waiting.waited_for(runs)
         if measured := options.get(of):
-            its["measurement"] = measured
-            for one in devices.all():
-                if one.module == RUN_MODULE and all(one.options.get(key) == value for key, value in its.items()):
-                    options[declared["by"]] = {"device": one.id}
-                    return one, False
+            its |= {"others": [{"value": which, "measurement": measured}]} if which else {"measurement": measured}
+        same = [run for run in its_runs if measured and measures(run) == measured]
+        fits = same[:1] or [run for run in its_runs if not waits or (measured and measures(run) is None)]
+        if len(fits) > 1:
+            raise InvalidOptions({path: 'Several Functions run this program. Choose one under "Goes by the run"'})
+        if fits:
+            options[declared["by"]] = {"device": fits[0].id}
+            return fits[0], False
         try:
             run = devices.add("function", RUN_MODULE, name=name, options=its)
         except InvalidOptions as error:
-            wrong = {of if which == "measurement" else path: why for which, why in error.errors.items()}
+            wrong = {}
+            for option, why in error.errors.items():
+                if option == "measurement" and not which:
+                    wrong[of] = why
+                elif option in ("measurement", "others"):
+                    # It waits for more than what's measured here
+                    wrong[path] = (
+                        f'{why}. Add the Function "Run a Program" yourself for that, and choose it under "Goes by the '
+                        'run"'
+                    )
+                else:
+                    wrong[path] = why
             raise InvalidOptions(wrong) from None
         options[declared["by"]] = {"device": run.id}
         return run, True

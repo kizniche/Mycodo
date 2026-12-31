@@ -3,7 +3,7 @@
 import math
 from datetime import datetime
 
-from mycodo.methods.types import Answer, Is, Stands
+from mycodo.methods.types import Answer, Is, Side, Stands
 from mycodo.text import lasts, named
 
 
@@ -18,6 +18,28 @@ def time_left(seconds: float) -> str:
     return lasts(math.ceil(seconds / 60) * 60 if seconds > 60 else math.ceil(seconds))
 
 
+def switched(value: bool) -> str:
+    return "on" if value else "off"
+
+
+def beyond(goal: str, side: Side) -> str:
+    """A value that's to be reached, and which side of it will do."""
+    return {Side.ABOVE: f"{goal} or more", Side.BELOW: f"{goal} or less"}.get(side, goal)
+
+
+def _until(stands: Stands, goal: str, back: bool = False) -> str:
+    """What has to be measured for the step's time to count."""
+    # The name as somebody gave it: "Hot water is at 72 degrees"
+    what = f'"{stands.by_name}" is' if stands.by_name else "it's"
+    if isinstance(stands.to, bool):
+        return f"until {what} {switched(stands.to)}{' again' if back else ''}"
+    if goal:
+        return f"until {what}{' back' if back else ''} at {beyond(goal, stands.side)}"
+    if back:
+        return f"until {what} back at its value"
+    return f"until {what} at its value" if stands.by_name else "until its value is reached"
+
+
 def waits(stands: Stands, goal: str = "") -> str:
     """Why a step's time stands, and for what, or nothing while it goes on.
 
@@ -25,6 +47,8 @@ def waits(stands: Stands, goal: str = "") -> str:
     """
     if stands.finished:
         return ""
+    if stands.too_long:
+        return "stands since it lasted the longest it can"
     if stands.cut:
         return f"stands since Mycodo was off{f' for {time_left(stands.off)}' if stands.off else ''}"
     if stands.frozen:
@@ -36,13 +60,13 @@ def waits(stands: Stands, goal: str = "") -> str:
     if not stands.near:
         return ""
     if not stands.line and not stands.reached:
-        return f"until it's at {goal}" if goal else "until its value is reached"
+        return _until(stands, goal)
     if stands.counting:
         return ""
     if stands.line or not stands.away:
         # Also where nothing is measured: whether it's away isn't known then
         return "waits for the measurement"
-    return f"waits until it's back at {goal}" if goal else "waits until it's back at its value"
+    return f"waits {_until(stands, goal, back=True)}"
 
 
 def _by_the_measurement(stands: Stands, goal: str) -> list[str]:
@@ -79,5 +103,14 @@ def says(answer: Answer, goal: str = "") -> str:
         parts += _by_the_measurement(stands, goal)
     elif stands.ends is not None:
         parts.append(f"until {_when(stands.ends)}")
+    if stands.longest_left is not None and not (stands.cut or stands.frozen):
+        parts.append(f"at most {time_left(stands.longest_left)} more")
     line = ", ".join(parts)
     return line[0].upper() + line[1:]
+
+
+def says_after(answer: Answer) -> str:
+    """The same after "Off: ", so without a capital, but where it begins with a step's name."""
+    line, stands = says(answer), answer.stands
+    named = answer.what is not Is.NOT_STARTED and stands is not None and not stands.finished and not stands.run_days
+    return line if named and stands is not None and stands.name else line[:1].lower() + line[1:]

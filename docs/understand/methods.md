@@ -55,7 +55,6 @@ In the steps of a program that has temperatures or other values that can be meas
 | Heat the water | 0 minutes | **Stays at** 68 °C | while the measurement is there |
 | Mash | 60 minutes | **Stays at** 66 °C | while the measurement is there |
 | Mash out | 10 minutes | **Stays at** 76 °C | while the measurement is there |
-| Boil | 60 minutes | **Stays at** 98 °C | while the measurement is there |
 
 The first step lasts 0 minutes, so it's over as soon as the water is at 68 °C. If you have to add the malt before the mash can begin, set that step to **then it waits for you**.
 
@@ -67,8 +66,46 @@ A step that **Goes in a line from** one value to the next can wait as well. The 
 
 Allow more than 1 °C for a line like that. A PID heats harder the further the measurement is below its setpoint, and here that's never further than what's close enough. In a simulation of a kiln that was to rise by 580 °C in 5.8 hours, it took between 6.2 and 12.5 hours with 1 °C, depending on how the PID was tuned, and 6 hours at most with 5 °C. For a kiln, 5 to 10 °C is a good start. A PID that uses only its P part can stand still with 1 °C.
 
-!!! tip "The boil"
-    Water boils at a lower temperature the higher up you are: at about 95 °C at an altitude of 1,500 meters. A step that waits for 98 °C would wait forever there. Set it to a value the kettle will actually reach.
+### At it, above it, or below it
+
+Whether the measurement is there is judged by one of three rules, which you select in the step:
+
+- **is near it** is for holding something: the mash has to be neither colder nor hotter than 66 °C, give or take what's close enough.
+- **is at it or more** is for heating up. Water that has to be at least 72 °C before you can use it is ready at 72 °C, and just as ready at 74 °C. With **is near it**, a kettle that shoots past its setpoint would have you waiting for it to cool down again.
+- **is at it or less** is the same for cooling, such as chilling the wort to 20 °C.
+
+With the last two, the time only waits again once the measurement is on the wrong side by more than what's close enough.
+
+### Boiling is different
+
+A boil is where a program like this usually goes wrong, because water doesn't get any hotter than its boiling point no matter what the setpoint is, and that point isn't always 100 °C. It drops by about 1 °C for every 300 meters of altitude, so at 1,500 meters it's about 95 °C. Add a sensor that's off by half a degree, and a step that waits for 98 °C might wait forever, or stop counting in the middle of the boil.
+
+Use two steps instead. The first heats up to something your kettle certainly reaches, and in the second the time simply counts:
+
+| Step | Lasts | What it does | Its time counts |
+| --- | --- | --- | --- |
+| Heat to the boil | 0 minutes | **Stays at** 94 °C, until it **is at it or more** | while the measurement is there |
+| Boil | 60 minutes | 75 % power | all the time |
+
+The 60 minutes are 60 minutes, whatever the sensor says. How vigorously it boils depends on the power and not on a temperature, which is why the second step sets a power. That's one of the program's [other values](#several-values-in-one-program), and the power your kettle needs is something to find out with plain water. If you'd rather keep it to temperatures, set the second step to a value that can't be reached, such as 105 °C, and the heater will be on all the time.
+
+### The longest a step can take
+
+Under **Longest time, and whether somebody should be there**, a step can have a limit. **It lasts at most** is counted from the beginning of the step, including the time it spends waiting, and not while you've frozen the program. When it's reached, one of two things happens:
+
+- **then it stops there, and what follows it is off** is for when something must have gone wrong. The pump that should have filled the kettle in 10 minutes is still running after 12, and the level switch hasn't said a word. The program stops where it is until you press **Resume**, which gives the step the same time again. If you can see that it'll take longer, press **More time** before that: while the step is still waiting, what you add is added to its longest time.
+- **then the next step begins** is for when it doesn't matter that much, and going on is better than waiting.
+
+**Should be reached within** doesn't end or stop anything. It only lets you know, and you can use both: a message after 45 minutes, and a stop after 90.
+
+### When somebody should be there
+
+Mark a step with **Somebody should be there** if it shouldn't be running in an empty house, such as a boil, or a pump that empties one vessel into another. It changes two things:
+
+- After Mycodo was off, even for a few seconds, the program always waits for you to press **Resume**. The usual hour, during which it goes on by itself, isn't for steps like this. If you press **Done** in the meantime, that's ticked off, and the next step still doesn't begin before you've pressed **Resume**. A program that was to begin with such a step on a date waits as well if Mycodo was off when that date came.
+- While the program is frozen, whatever isn't held at a measurement is off, such as a pump or a heater that's set to 75 %. That includes a heater that has a temperature to hold as well. In a step with nothing but a temperature, it's still held. For a boil that's done with 105 °C, that means full power while it's frozen, so set a power for one that you'd like to be able to freeze.
+
+After its longest time, a step like that can only stop, and not go on to the next.
 
 ### Setting it up
 
@@ -76,7 +113,7 @@ A program can't measure anything, so something has to tell it what the temperatu
 
 You don't have to do this by hand. Select the program in the PID and save it: the PID will say that the program has steps that wait for a measurement, and offers the button **Set that up, and save**. It adds the Function with the same measurement and selects it. Activate both of them to begin.
 
-What's close enough has to be more than the distance the controller leaves the measurement from its setpoint. A Bang-Bang Control that only turns the heater on 2 °C below the setpoint could leave the kettle at 64.5 °C, and a step that wants it within 1 °C of 66 °C would never end. Mycodo refuses to save a combination like that, and tells you which of the two to change.
+What's close enough has to be more than the distance the controller leaves the measurement from its setpoint. A Bang-Bang Control that only turns the heater on 2 °C below the setpoint could leave the kettle at 64.5 °C, and a step that wants it within 1 °C of 66 °C would never end. Mycodo refuses to save a combination like that, and tells you which of the two to change. The same goes for a step that waits for "66 °C or more" and a PID with a **Band**: the PID is content as soon as it's inside the band, so it might never get there.
 
 ### While it runs
 
@@ -99,6 +136,7 @@ A heater can be switched, but somebody has to add the hops. What you have to do 
 | Mash | Stir the mash | 0 minutes **after the step's beginning** | **the step goes on without it** |
 | Boil | Add the aroma hops | 10 minutes **before the step's end** | **the step goes on without it** |
 | Boil | Turn on the chiller | 0 minutes **before the step's end** | **the step waits until it's done** |
+| Drain the mash tun, 30 minutes at most | It's empty | 0 minutes **after the step's beginning** | **the step is over once it's done** |
 
 When it's time, it appears on the page of [Run a Program](../reference/functions/run_program.md) and in the [To Do widget](dashboards.md#a-program-and-its-steps), with the button **Done**. You aren't always looking at a screen, so add an Action under **When there's something to do** to have a message sent to your phone.
 
@@ -106,14 +144,41 @@ What happens if you don't get to it is up to you:
 
 - **the step goes on without it** is for whatever isn't worth stopping a boil for. If the step ends before you've pressed **Done**, the list keeps it as something that wasn't done in that step, until you tick it off or the program is over. If you put the program on another day or move it, what you skip that way isn't listed.
 - **the step waits until it's done** keeps the program at the end of the step, at the same value, until you press **Done**.
+- **the step is over once it's done** makes **Done** the end of the step. It's for what you can see and Mycodo can't: the tun is empty, so the pump can stop and the next step can begin. If the step has a time or waits for a measurement as well, whichever comes first ends it. That way a level switch and a person can back each other up. A step without either needs a time that's long enough, or it would be over at once. To have no limit at all, enter 0 minutes and select **the step waits until it's done** instead.
 
 In a step that waits for the measurement, the time only counts once the measurement is there. "15 minutes after the step's beginning" is then 15 minutes into the mash, not 15 minutes after the heating began.
 
 A PID, a Bang-Bang Control, and a Follow can run a program on their own, but they have neither the list nor the buttons. If your program has something to do in it, or a step that waits for you, run it with Run a Program and select that under **Goes by the run**.
 
+## Several values in one program
+
+A step often has more to it than one temperature. While the mash is held at 66 °C, the water for rinsing has to be at 76 °C in another vessel, and a pump has to be running. All of that belongs to the same step, so it can be in the same program.
+
+Add what else there is under **Its other values** in the settings of the program, with **Add a value**. Each has a name and is either on and off, a kind of measurement, or a plain number. For how much power something gets, select "Duty cycle, %". Every step then has a field for each of them, and one that you leave empty is off in that step.
+
+| Step | Mash | Hot water | Pump | Kettle full | Boil power | It's over |
+| --- | --- | --- | --- | --- | --- | --- |
+| Heat the water | | 76 °C | | | | once "Hot water" is at 76 °C or more |
+| Mash | 66 °C | 76 °C | On | | | after 60 minutes at 66 °C |
+| Fill the kettle | | | On | On | | once "Kettle full" is on, or you say so |
+| Boil | | | | | 75 % | after 60 minutes |
+
+Here the mash is the program's own value, the one under **What its values are**, and the others were added to it.
+
+This isn't only for beer. A greenhouse can have the temperature, the light, and the irrigation of each phase in a single program, and a kiln its vent.
+
+- __What a step waits for__ can be any of these values. Select it beside **Its time counts while the measurement is there**. A value that's on and off can be waited for too, such as a level switch or a door contact.
+- __What follows the program__ selects one of its values. In a PID, a Bang-Bang Control, and a Follow, that's **Which value of the program**. So there's one PID for the mash, one for the hot water, and a Follow for the pump, and all of them have the same run under **Goes by the run**.
+- __A power instead of a temperature__ is what **Power from the program** in a PID is for. In a step that has a value for it, the output gets that much, and the PID doesn't calculate anything. In all other steps it holds its setpoint. So a single PID heats the kettle to the boil and then keeps it boiling at 75 %. The output has to be able to give that much: a Bang-Bang Control can only turn a relay on and off, so 75 % is refused there, while a PID turns it on for three quarters of the time.
+- __What measures them__ is selected in [Run a Program](../reference/functions/run_program.md), under **Measurements for its other values**. Only those that a step waits for need one.
+
+The program's own value is the one that's drawn. It's also the only one that can change in a line, follow a schedule, or be shifted by another method. The others stay the same for the whole step.
+
+If a device already goes by a value, it goes on doing so when you rename the value. A value can't be removed while something uses it.
+
 ## Several programs in step with each other
 
-In a grow, the temperature, the humidity, and the light all change from one phase to the next. Each needs its own program, because each has its own values, but they have to agree on which day it is. And if the plants need another week in the current phase, that shouldn't have to be changed in three places.
+Values that change in a line or follow a schedule of their own need a program each. In a grow, the temperature, the humidity, and the light all change from one phase to the next. Each needs its own program, because each has its own values, but they have to agree on which day it is. And if the plants need another week in the current phase, that shouldn't have to be changed in three places.
 
 [Run a Program](../reference/functions/run_program.md) solves this. It runs one program, keeps count of the days, and has commands to freeze the count or move it to a different day. In a PID or a Follow Function you then select it under **Goes by the run**, and the program of that Function will always be at the same step and day as the run. The programs need to have the same steps, but each has values of its own.
 

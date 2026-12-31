@@ -59,14 +59,14 @@ def methods(database, registry):
 class Run:
     """A run of a program, at some seconds after it began."""
 
-    def __init__(self, database, registry, devices, methods, rows, **settings):
+    def __init__(self, database, registry, devices, methods, rows, options=None, **settings):
         self.registry, self.devices = registry, devices
         made = methods.add("program", "Brew", {"kind": "temperature", "unit": "celsius", **settings})
         self.info = methods.set_rows(made.id, rows)
         self.program, _ = methods.built(made.id)
         self.device = devices.add("function", "run_program", name="Brewing")
         self.kettle = devices.add("input", "gauge", name="Kettle").measurements[0]
-        options = {"program": {"method": made.id}}
+        options = {"program": {"method": made.id}} | (options or {})
         if any(row.get("counts") == "near" for row in rows):
             options["measurement"] = {"measurement": self.kettle.id}
         self.device = devices.update(self.device.id, options=options, enabled=True)
@@ -78,6 +78,8 @@ class Run:
         at = BEGAN + timedelta(seconds=seconds)
         passed = (at - self.now).total_seconds()
         was = Measured(measured, at.timestamp()) if measured is not None else None
+        if isinstance(measured, dict):
+            was = {which: Measured(value, at.timestamp()) for which, value in measured.items()}
         self.record, self.now = calc.told(self.program, self.record, at, was, passed).record, at
 
     def does(self, command, *args):
@@ -369,3 +371,67 @@ def test_days_are_said_as_days(run):
     found = run(rows).shown(86400 * 1.5)
     assert (found.day, found.days, found.next, found.ends_far) == (2, 3, "Cold", True)
     assert after(found.ends) == 10 * 86400
+
+
+HOT, FULL = {"name": "Hot water", "kind": "temperature", "unit": "celsius"}, {"name": "Kettle full", "on_off": True}
+
+
+def test_whats_off_while_it_stands_is_said_to_be_off(run):
+    row = {"name": "Fill", "length": 600, "value": 60, "others": {"hot_water": 75, "kettle_full": True}}
+    brew = run([row | {"attended": True, "longest": 1200, "ends": "user"}], others=[HOT, FULL])
+    assert brew.shown(60).others == "Hot water 75 °C, Kettle full on"
+    # What's held at a measurement goes on
+    brew.does(calc.freeze)
+    found = brew.shown(120)
+    assert found.others == found.steps[0].others == "Hot water 75 °C, Kettle full off"
+    brew.does(calc.resume)
+    assert brew.shown(180).others == "Hot water 75 °C, Kettle full on"
+    # It lasted the longest it can
+    found = brew.shown(1400)
+    assert found.cut and found.others == "Hot water off, Kettle full off"
+
+
+def test_a_step_says_its_other_values_and_what_else_ends_it(run, devices):
+    rows = [
+        {"name": "Fill", "length": 0, "value": None, "others": {"kettle_full": True}, "counts": "near"},
+        {"name": "Heat", "length": 0, "value": 60, "others": {"hot_water": 75}, "counts": "near", "longest": 1800},
+        {"name": "Boil", "length": 0, "value": 99, "counts": "near", "side": "above"},
+        {
+            "name": "Drain",
+            "length": 600,
+            "value": None,
+            "longest": 1800,
+            "tasks": [{"text": "All of it is out", "ends": True}],
+        },
+        {"name": "Rinse", "length": 0, "value": 20, "tasks": [{"text": "Rinse the kettle", "waits": True}]},
+    ]
+    rows[0]["by"], rows[1]["by"], rows[1]["side"] = "kettle_full", "hot_water", "above"
+    others = [
+        {"value": "hot_water", "measurement": {"measurement": devices.add("input", "gauge").measurements[0].id}},
+        {"value": "kettle_full", "measurement": {"measurement": devices.add("input", "gauge").measurements[0].id}},
+    ]
+    brew = run(rows, others=[HOT, FULL], options={"others": others})
+    brew.tell(60, {"kettle_full": False})
+    found = brew.shown()
+    assert (found.step, found.value, found.others) == ("Fill", "", "")
+    assert found.why == 'until "Kettle full" is on' and found.at_most == ""
+    assert [(one.value, one.others, one.lasts) for one in found.steps] == [
+        ("", "", 'until "Kettle full" is on'),
+        ("60 °C", "Hot water 75 °C", 'until "Hot water" is at 75 °C or more'),
+        ("99 °C", "", "until it's reached"),
+        ("nothing", "", "10 min"),
+        ("20 °C", "", 'until "Rinse the kettle" is done'),
+    ]
+    # It can be sooner once somebody is done, and later by all that's waited for
+    assert found.about and not found.earliest
+    brew.tell(61, {"kettle_full": True})
+    brew.tell(361, {"hot_water": 40})
+    found = brew.shown()
+    assert (found.step, found.why, found.at_most) == ("Heat", 'until "Hot water" is at 75 °C or more', "25 min")
+    # Only what has to be near its value has a band
+    assert not [each for line in brew.drawn()["lines"] for each in line.get("band") or [] if each[1] is not None]
+    brew.tell(362, {"hot_water": 80})
+    brew.tell(363, 100)
+    found = brew.shown(423)
+    [task] = found.due
+    assert found.step == "Drain" and task.ends and not task.waits and found.left == "9 min" and found.at_most == ""

@@ -21,7 +21,8 @@ from mycodo.control.driving import (
     limits,
 )
 from mycodo.methods import Away
-from mycodo.methods.words import says, time_left
+from mycodo.methods.types import FROZEN
+from mycodo.methods.words import says_after, time_left
 from mycodo.module import Is, MethodAnswer, ModuleError, Reading, tracking, uptime
 from mycodo.module.program import GOES_ON_WITHIN
 from mycodo.module.tracking import MEASUREMENT, METHOD, NUMBER
@@ -63,6 +64,8 @@ MEASUREMENTS: list[Any] = [
     },
 ]
 
+# It has no setpoint now, and is off for that
+NO_SETPOINT = (Is.NOTHING, Is.NOT_STARTED, Is.FINISHED)
 # Its setpoint is a number that's typed
 BY_NUMBER: Any = {"option": "setpoint_source", "equals": NUMBER}
 # It holds it for a set time
@@ -171,12 +174,14 @@ def options(
     lowered_by: str,
     driven_by: Callable[[str, str, str], list[Any]] = limits,
     one_by: Callable[[str, str, str], list[Any]] | None = None,
+    only_on_off: bool = False,
 ) -> tuple[list[Any], list[Any]]:
     """The options before and after those of the module itself.
 
     :param types: the types of output it can drive
     :param driven_by: gives the options that say how an output is driven, as ``limits()`` does
     :param one_by: the same for one output with a duty cycle that does both, for a module that can do that
+    :param only_on_off: an output that's only on or off isn't switched for a part of the time (``Regulating.steady``)
     """
     outputs: list[dict[str, Any]] = []
     for side, label, example in ((RAISE, "raises", raised_by), (LOWER, "lowers", lowered_by)):
@@ -210,6 +215,22 @@ def options(
             }
         )
         outputs += one_by(f"{ONE}_", f"{ONE}_output", OUTPUTS)
+    power = {
+        "id": "power_value",
+        "type": "text",
+        "value_of": "setpoint_method",
+        "values_in": "percent",
+        "label": "Power from the program",
+        "live": True,
+        "section": "Setpoint",
+        "show_if": {"option": "setpoint_source", "equals": METHOD},
+        "drives": [f"{side}_output" for side in (RAISE, LOWER, *([ONE] if one_by is not None else []))],
+        "below_0": f"{LOWER}_output",
+        "only_on_off": only_on_off,
+        "help": "One of the program's values that says how much the output gives, such as 75 % to keep a kettle "
+        "boiling. In a step that has one, the output has that, whatever the setpoint is. In the others the setpoint "
+        "is held.",
+    }
     before = [
         {
             "id": "measurement",
@@ -219,6 +240,7 @@ def options(
             "help": "What is to be held at the setpoint, such as the temperature of one of your sensors.",
         },
         *tracking.options("setpoint", of="measurement", section="Setpoint"),
+        power,
         {
             "id": "direction",
             "type": "select",
@@ -383,8 +405,10 @@ class Regulating(Driving):
         self._time: timed.Now | None = None
         self._hand_saved_at = float("-inf")
         super().setup()
-        # Whether what it's held at was set by hand
         self._step = ""
+        # How much its program says that it gives, in a step that does
+        self.power: float | None = None
+        # Whether what it's held at was set by hand
         self.hand = False
         if (before := self._as_it_was_by_hand()) is not None:
             self.held, self.hand = before, True
@@ -424,6 +448,10 @@ class Regulating(Driving):
     def hold_on(self, now: float, setpoint: float, reading: Reading) -> None:
         """A run while it's held, or set by hand (``self.hand``)."""
 
+    def begin_anew(self) -> None:
+        """Its program says how much it gives: what was worked out before that counts no more when it's to be held
+        again, at another setpoint most likely."""
+
     def _is_of(self) -> list[Any]:
         """What's kept over a stop belongs to: with another measurement or output it's another one."""
         raise NotImplementedError
@@ -446,38 +474,71 @@ class Regulating(Driving):
         setpoint = self.tracked("setpoint")
         stands = setpoint.stands
         self._step = (stands.name or f"Step {stands.number}") if stands is not None and stands.number else ""
-        if setpoint.what in (Is.NOTHING, Is.NOT_STARTED, Is.FINISHED):
+        self.power = self._power_now()
+        if self.power is None and (setpoint.what in NO_SETPOINT or self._power_is_off()):
             self.problem("")
             self._off(setpoint, now)
             return
         reading = self.reading(self.options.measurement, self.options.max_age)
-        if setpoint.what is not Is.VALUE or setpoint.value is None or reading is None:
+        value = float(setpoint.value) if setpoint.what is Is.VALUE and setpoint.value is not None else None
+        if (value is None and self.power is None) or reading is None:
             self._go_without(setpoint, reading, now)
             return
         self._had = True
         self.problem("")
-        value = float(setpoint.value)
         if self.held is not None:
-            self.hold_on(now, value, reading)
+            if value is not None:
+                self.hold_on(now, value, reading)
             wanted = dict(self.held)
             if self.hand and now - self._hand_saved_at >= timed.SAVED_EVERY:
                 self._save_by_hand()
+        elif self.power is not None:
+            self.begin_anew()
+            try:
+                wanted = self._from_percent(self.power)
+            except ModuleError as error:
+                # Refused as it was saved, unless the output is another one since
+                wanted = {}
+                self.problem(f"The program says {self.power:.3g} %. {error}")
         else:
+            assert value is not None
             wanted = self.work_out(now, value, reading)
         said = self._give(wanted, now)
         self._record(value, wanted, self.more_to_record())
         parts = [
             self._now(reading),
-            f"setpoint {self.with_unit(self.options.measurement, value)}",
+            f"setpoint {self.with_unit(self.options.measurement, value)}" if value is not None else "",
             self._in_words(wanted),
         ]
         how = "by hand" if self.hand else "held" if self.held is not None else ""
+        if not how and self.power is not None:
+            how = "as the program says"
         line = ", ".join(one for one in (*parts, how, self._time_in_words()) if one)
         more = f". {said}" if said else ""
         self._say(line + more, self._in_words(wanted) + more)
         if self._time is not None and self._time.counts and self._time.left > 0:
             # Its time is over when it is, not at the next run
             self.run_again(self._time.left)
+
+    def _its_power(self) -> MethodAnswer | None:
+        o = self.options
+        if o.setpoint_source != METHOD or not o.power_value or o.setpoint_method is None:
+            return None
+        return self.method("setpoint_method").other(o.power_value)
+
+    def _power_now(self) -> float | None:
+        """How much its program says that it gives, in percent. None: nothing for now, so the setpoint is held, or
+        nothing at all (``_power_is_off()``)."""
+        answer = self._its_power()
+        if answer is None or answer.what is not Is.VALUE or answer.value is None:
+            return None
+        return float(answer.value) * 100 if isinstance(answer.value, bool) else float(answer.value)
+
+    def _power_is_off(self) -> bool:
+        """Whether its step has a power that's off for now, since it's frozen and somebody should be there. The setpoint
+        isn't held instead: that could take all the output has."""
+        answer = self._its_power()
+        return answer is not None and answer.what is Is.NOTHING and answer.why == FROZEN
 
     def _say(self, text: str, gives: str = "") -> None:
         """What it's doing: in a line, and for a page that shows it in parts.
@@ -490,6 +551,8 @@ class Regulating(Driving):
             details |= {"percent": self._percent_by_hand(self.held or {}), "only_on_off": self._only_on_off()}
         if self._step and not self.paused:
             details["step"] = self._step
+        if self.power is not None and mode == "auto":
+            details["power"] = self.power
         if self._time is not None:
             its = self._time
             details |= {
@@ -584,8 +647,12 @@ class Regulating(Driving):
         self._record(None, {}, {})
         stands = setpoint.stands
         nothing = setpoint.what is Is.NOTHING and not (stands is not None and stands.cut)
+        whose = f'"{self._step}"' if self._step else "the schedule"
         self._not_by_hand()
-        self._say(f"Off: {'the schedule has no setpoint for now' if nothing else says(setpoint).lower()}")
+        if setpoint.why == FROZEN or self._power_is_off():
+            self._say(f"Off: {FROZEN[0].lower()}{FROZEN[1:]}")
+            return
+        self._say(f"Off: {f'{whose} has no setpoint for now' if nothing else says_after(setpoint)}")
 
     def _switched_off(self, why: str, now: float) -> None:
         """Its set time is over, or it waits since Mycodo was off."""
@@ -598,7 +665,7 @@ class Regulating(Driving):
 
     def _go_without(self, setpoint: MethodAnswer, reading: Reading | None, now: float) -> None:
         o = self.options
-        no_setpoint = setpoint.what is not Is.VALUE
+        no_setpoint = setpoint.what is not Is.VALUE and self.power is None
         why = f"No setpoint: {setpoint.why}" if no_setpoint else "There's no measurement that's new enough"
         longest = o.max_age
         if no_setpoint and o.setpoint_source == MEASUREMENT:
@@ -617,7 +684,7 @@ class Regulating(Driving):
             return
         wanted = {side: float(getattr(o, f"{side}_without") or 0) for side in self._driven}
         self._give(wanted, now)
-        self._record(None if no_setpoint else float(setpoint.value or 0), wanted, {})
+        self._record(None if setpoint.value is None else float(setpoint.value), wanted, {})
         self._say(f"Without a measurement: {self._in_words(wanted)}")
 
     def _record(self, setpoint: float | None, wanted: Mapping[str, float], more: Mapping[int, float]) -> None:
@@ -651,7 +718,8 @@ class Regulating(Driving):
         source = self.options.setpoint_source
         if source != NUMBER:
             where = (
-                "a method: change it there, under Methods, or put the program on another step"
+                "a method: change it there, under Methods, put the program on another step, or set an offset on this "
+                "Function's page"
                 if source == METHOD
                 else "another measurement: change the offset on this Function's page"
             )
@@ -694,6 +762,7 @@ class Regulating(Driving):
 
     def hold(self) -> str:
         self._isnt_off_by_its_time()
+        self._isnt_off_while_frozen()
         if self.hand:
             # It goes on giving that
             self.hand = False
@@ -709,8 +778,9 @@ class Regulating(Driving):
     def by_hand(self, percent: float | None = None) -> str:
         self._isnt_off_by_its_time()
         setpoint = self.tracked("setpoint")
-        if setpoint.what in (Is.NOTHING, Is.NOT_STARTED, Is.FINISHED):
+        if setpoint.what in NO_SETPOINT and self._power_now() is None:
             raise ModuleError("Its outputs are off, since there's no setpoint now")
+        self._isnt_off_while_frozen()
         if percent is not None:
             wanted = self._from_percent(percent)
         else:
@@ -726,6 +796,10 @@ class Regulating(Driving):
         self._time = self._look_at_its_time()
         if why := self._why_its_off():
             raise ModuleError(f"Its outputs are off: {why}")
+
+    def _isnt_off_while_frozen(self) -> None:
+        if self._power_is_off():
+            raise ModuleError(f"Its outputs are off: {FROZEN[0].lower()}{FROZEN[1:]}")
 
     def _from_percent(self, percent: float) -> dict[str, float]:
         """What's asked of each output for what a user typed."""

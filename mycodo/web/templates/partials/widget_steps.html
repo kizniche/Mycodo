@@ -8,7 +8,7 @@
   {% for step in run.steps if step.state != "over" or run.state == "finished" or opts.get("show_over", true) %}
   <li class="{{ step.state }}"{% if step.state == "now" %} aria-current="step"{% endif %}>
     <span class="s-at" aria-hidden="true">{{ "✓" if step.state == "over" else step.number }}</span>
-    <span class="s-name">{{ step.name }}{% if step.state == "over" %}<span class="unseen"> ({{ _("over") }})</span>{% endif %}{% if opts.get("show_value", true) and step.value %}, <span class="s-value">{{ step.value }}</span>{% endif %}</span>
+    <span class="s-name">{{ step.name }}{% if step.state == "over" %}<span class="unseen"> ({{ _("over") }})</span>{% endif %}{% if opts.get("show_value", true) and step.value %}, <span class="s-value">{{ step.value }}</span>{% endif %}{% if opts.get("show_value", true) and step.others %}<span class="s-others">{{ step.others }}</span>{% endif %}</span>
     {% if step.state == "now" and run.days %}<span class="s-long"><b>{{ _("Day %(day)s", day=run.day) }}</b> {{ _("of %(days)s", days=run.days) }}</span>
     {% elif step.state == "now" and step.left %}<span class="s-long"><b>{{ step.left }}</b> {{ _("left") }}</span>
     {% elif opts.get("show_length", true) and step.lasts and not (step.state == "now" and run.why) %}<span class="s-long">{% if step.at_least and step.state != "over" %}{{ _("at least %(time)s", time=step.lasts) }}{% else %}{{ step.lasts }}{% endif %}</span>{% endif %}
