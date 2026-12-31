@@ -6,14 +6,17 @@ A plain ``def`` method runs in the device's own thread, an ``async def`` one on 
 import asyncio
 import functools
 import inspect
+import threading
 from collections import deque
 from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any, Protocol
+from typing import Any, Protocol, TypeVar
 
 from mycodo.daemon.context import DeviceContext
 from mycodo.module import Change, Function, Module, ModuleError
 from mycodo.registry import LoadedModule
+
+T = TypeVar("T")
 
 BUSY = "The module is still busy with its last call"
 
@@ -28,6 +31,36 @@ class TookTooLong(ModuleError):
 
 class Ended(ModuleError):
     """The module's process ended, with why."""
+
+
+async def in_a_thread(name: str, call: Callable[[], T]) -> T:
+    """Run something that may never return in a thread that ends with the daemon: it doesn't hold up its stop, and
+    takes no thread from others."""
+    loop = asyncio.get_running_loop()
+    done: asyncio.Future[T] = loop.create_future()
+
+    def finish(result: T | None, error: Exception | None) -> None:
+        if done.done():
+            return
+        if error is None:
+            done.set_result(result)  # type: ignore[arg-type]
+        else:
+            done.set_exception(error)
+
+    def work() -> None:
+        result, error = None, None
+        try:
+            result = call()
+        except Exception as wrong:
+            error = wrong
+        try:
+            loop.call_soon_threadsafe(finish, result, error)
+        except RuntimeError:
+            # The daemon has stopped meanwhile
+            return
+
+    threading.Thread(target=work, name=name, daemon=True).start()
+    return await done
 
 
 class Calls(Protocol):

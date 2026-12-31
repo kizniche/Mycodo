@@ -18,7 +18,7 @@ from mycodo import __version__
 from mycodo.db import DeviceKind
 from mycodo.module.loading import ModuleLoadError, Problem
 from mycodo.registry import options as option_tools
-from mycodo.registry.check import MODULE_ID, PERIOD_MAX, _texts, _too_large, _too_much
+from mycodo.registry.check import MODULE_ID, PERIOD_MAX, _texts, _too_large, _too_much, check_defaults
 from mycodo.registry.options import REFERENCES, build_model, check_options
 from mycodo.text import all_sound
 from mycodo.widgets import COLUMNS, ROWS_MOST, WIDGETS
@@ -39,6 +39,8 @@ _FILE = {"id", "name", "version", "author", "link", "requires_mycodo", "descript
 _PART = {"id", "name", "description", "questions", "add", "dashboard", "chosen"}
 _ITEM = {"as", *KINDS, "name", "about", "period", "options", "optional", "try", "if", "in", "list"}
 _WIDGET = {"kind", "name", "width", "options", "if"}
+_CHANNEL = re.compile(r"[0-9]{1,4}")
+_LINK = re.compile(r"https?://[^\s/]+(/\S*)?")
 # What's somebody's own: it's a question or a setting, and never in the file
 _ADDRESS = re.compile(r"\b\d{1,3}(\.\d{1,3}){3}\b|[^@\s]{1,200}@[^@\s]{1,200}\.[a-z]{2,}", re.IGNORECASE)
 
@@ -259,6 +261,12 @@ class _Check:
         self._questions: dict[str, Mapping[str, Any]] = {}
         self._items: dict[str, str] = {}
         self._parts: set[str] = set()
+        # The part each of them is in ("" for all parts), and the one that's looked at now
+        self._where: dict[str, str] = {}
+        self._now = ""
+        # What each item needs of the others, and the item that's looked at now
+        self._needs: dict[str, set[str]] = {}
+        self._item_now = ""
         parts = found.get("parts")
         self._known(found, "", _FILE | ({"parts", "add"} if parts is not None else {"add", "dashboard"}))
         if not isinstance(found.get("id"), str) or not MODULE_ID.fullmatch(found["id"]):
@@ -268,7 +276,7 @@ class _Check:
                 self._wrong(name, "This is needed, and it's text")
         for name in ("author", "needs", "link"):
             self._text(found, name, name)
-        if str(found.get("link") or "https://").split("://")[0] not in ("https", "http"):
+        if found.get("link") and not _LINK.fullmatch(str(found["link"])):
             self._wrong("link", "This is a web address, such as https://...")
         if not _texts(found.get("guide", [])):
             self._wrong("guide", "guide is a list of texts, one for each paragraph")
@@ -287,9 +295,12 @@ class _Check:
         self._ask([(where, holder.get("questions", [])) for where, holder in holders])
         items = [entry for where, holder in holders for entry in self._name_items(holder.get("add", []), where)]
         for where, item in items:
+            self._now = self._where[item["as"]]
             self._item(item, where)
         for where, holder in pieces:
+            self._now = where
             self._dashboard(holder.get("dashboard"), f"{where}dashboard")
+        self._circle()
         if not items and not any(holder.get("dashboard") for _, holder in pieces):
             self._wrong("add", "It adds nothing")
 
@@ -331,11 +342,38 @@ class _Check:
                 return
         everything = [one for _, questions in listed for one in questions]
         # Together: a question of a part can depend on one that's for all of them
-        self.problems += check_options(everything, "questions")
+        wrong = check_options(everything, "questions")
+        self.problems += wrong or check_defaults(everything, "questions")
         for one in everything:
             if isinstance(one.get("type"), str) and one["type"] in option_tools.TYPES and one["type"] not in QUESTIONS:
                 self._wrong(f"questions.{one.get('id')}", f"A question can't be of the type {one['type']}")
+            if one.get("type") in EQUIPMENT and one.get("default") is not None:
+                self._wrong(f"questions.{one.get('id')}.default", "What somebody has can't be known here: no default")
             self._questions[str(one.get("id"))] = one
+        for where, questions in listed:
+            self._where |= {str(one.get("id")): where for one in questions}
+        for where, questions in listed:
+            self._now = where
+            for one in questions:
+                shown = one.get("show_if")
+                if isinstance(shown, Mapping):
+                    self._in_reach(str(shown.get("option")), f"questions.{one.get('id')}.show_if")
+
+    def _in_reach(self, name: str, where: str) -> None:
+        """A part has its own questions and items, and those for all parts. Another one may not be there."""
+        if self._where.get(name, "") not in ("", self._now):
+            self._wrong(
+                where, f"{name} is in another part, which may not be there: what several use is above the parts"
+            )
+
+    def _circle(self) -> None:
+        """Things that need each other in a circle can't be added one after the other."""
+        waiting = {name: needs & set(self._items) for name, needs in self._needs.items()}
+        while ready := [name for name, needs in waiting.items() if not needs & set(waiting)]:
+            for name in ready:
+                del waiting[name]
+        if waiting:
+            self._wrong("add", f"These need each other in a circle: {', '.join(waiting)}")
 
     def _name_items(self, items: Any, where: str) -> Iterator[tuple[str, Mapping[str, Any]]]:
         if not isinstance(items, list) or not all(isinstance(one, Mapping) for one in items):
@@ -352,11 +390,13 @@ class _Check:
             if len(kinds) != 1 or not isinstance(item[kinds[0]], str):
                 self._wrong(here, "Say which module it is, such as 'input': 'system_temperature'")
                 continue
-            self._items[name] = kinds[0]
+            self._items[name], self._where[name] = kinds[0], where
             yield here, item
 
     def _item(self, item: Mapping[str, Any], where: str) -> None:
         self._known(item, f"{where}.", _ITEM)
+        self._item_now = item["as"]
+        self._needs[self._item_now] = set()
         for name in ("name", "about", "in", "list"):
             self._text(item, name, f"{where}.{name}")
         for name in ("optional", "try"):
@@ -367,6 +407,9 @@ class _Check:
             self._wrong(f"{where}.in", "An Action names what it's added to with 'in', and only an Action does")
         elif "in" in item and self._items.get(str(item["in"])) not in (DeviceKind.INPUT, DeviceKind.FUNCTION):
             self._wrong(f"{where}.in", "This names an Input or a Function of this file")
+        elif "in" in item:
+            self._needs[self._item_now].add(item["in"])
+            self._in_reach(item["in"], f"{where}.in")
         period = item.get("period")
         if isinstance(period, Mapping):
             self._answer(period, f"{where}.period", {"integer", "number", "duration"})
@@ -375,6 +418,7 @@ class _Check:
         ):
             self._wrong(f"{where}.period", "This is a number of seconds, or {'answer': the id of a question}")
         self._options(item.get("options", {}), f"{where}.options")
+        self._item_now = ""
 
     def _dashboard(self, dashboard: Any, where: str) -> None:
         if dashboard is None:
@@ -419,6 +463,8 @@ class _Check:
             self._wrong(where, "This is {'answer': id, 'equals': value} or {'answer': id, 'in': [values]}")
         elif condition["answer"] not in self._questions:
             self._wrong(where, f"There's no question {condition['answer']!r}")
+        elif self._where.get(condition["answer"], "") not in ("", self._now):
+            self._in_reach(condition["answer"], where)
         elif not isinstance(condition.get("in", []), list):
             self._wrong(where, "'in' is a list of values")
 
@@ -428,6 +474,8 @@ class _Check:
             self._wrong(where, "This is {'answer': the id of a question}")
         elif types is not None and question.get("type") not in types:
             self._wrong(where, f"The question {question['id']} is of another type: {question.get('type')}")
+        else:
+            self._in_reach(str(value["answer"]), where)
 
     def _options(self, options: Any, where: str) -> None:
         if not isinstance(options, Mapping) or not all(isinstance(name, str) for name in options):
@@ -453,11 +501,15 @@ class _Check:
         kind = self._items.get(item)
         if kind is None:
             self._wrong(where, f"Nothing in this file is called {item!r}")
-        elif (target == "device") == bool(dot) or (dot and not channel.isdigit()):
+        elif (target == "device") == bool(dot) or (dot and not _CHANNEL.fullmatch(channel)):
             shown = "heat" if target == "device" else "heat.0, with the number of its channel"
             self._wrong(where, f"A {target} is named as {shown}")
         elif target == "channel" and kind != DeviceKind.OUTPUT:
             self._wrong(where, f"{item} isn't an Output, so it has no channel to switch")
+        else:
+            self._in_reach(item, where)
+            if self._item_now:
+                self._needs[self._item_now].add(item)
 
 
 def referred(value: Any) -> tuple[str, str] | None:

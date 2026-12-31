@@ -70,8 +70,8 @@ class DeviceChoice(_Taken):
     name: str | None = None
     options: dict[str, Any] | None = Field(
         default=None,
-        description="By option ID. Those given change and the rest stay. What isn't there yet is written as the plan "
-        'has it: {"channel": "@relays.0"}',
+        description="By option ID. Those given change. The rest stays, as does a password or key that's null. What "
+        "isn't there yet is written as the plan has it: {'channel': '@relays.0'}",
     )
 
 
@@ -282,7 +282,7 @@ def add_blueprints(
             if choice.name is not None:
                 setups.answer(setup_id, devices={name: {"name": choice.name}})
             if choice.options is not None:
-                setups.set_device(setup_id, name, {**planned.values, **choice.options})
+                setups.set_device(setup_id, name, {**planned.values, **choice.options}, edit_code=edit_code)
         return setups.get(setup_id)
 
     @api.get("/blueprints", summary="The Blueprints", tags=tags)
@@ -337,7 +337,7 @@ def add_blueprints(
         "/setups/{setup_id}/try",
         summary="Try one of its Inputs before it's there",
         description="It's set up as it would be added, measures once and is let go of. Nothing is stored, and no "
-        "Output is switched. This can take a minute.",
+        "Output is switched. This can take up to a minute.",
         tags=tags,
     )
     async def try_device(request: Request, setup_id: str, wanted: TryIn) -> TriedOut:
@@ -368,15 +368,16 @@ def add_blueprints(
 
     @api.post(
         "/setups/{setup_id}/activate",
-        summary="Activate its devices",
-        description="What's read and switched comes first. One that can't be activated doesn't hold up the others.",
+        summary="Activate the devices it added",
+        description="What's read and switched comes first. One that can't be activated doesn't hold up the others. "
+        "A device that was there before stays as it is.",
         tags=tags,
     )
     async def activate_setup(request: Request, setup_id: str) -> ActivatedOut:
         await user_of(request, Permission.EDIT_CONTROLLERS)
         info = await run_in_threadpool(setups.get, setup_id)
-        there = await run_in_threadpool(setups.there, info)
-        problems = await operate.activate_all(daemon, devices, registry, there.values())
+        added = await run_in_threadpool(setups.added, info)
+        problems = await operate.activate_all(daemon, devices, registry, added)
         arranged()
         return ActivatedOut(problems=problems)
 

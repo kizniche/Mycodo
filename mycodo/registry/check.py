@@ -158,7 +158,7 @@ def check_declaration(declaration: Any, units: Units) -> list[Problem]:
             found = check_options(declaration[field], field)
             problems += found
             if not found:
-                problems += _check_defaults(declaration[field], field)
+                problems += check_defaults(declaration[field], field)
     problems += _check_commands(declaration.get("commands", []), declaration.get("options", []))
     problems += _check_waiting(declaration)
     if kind != "function":
@@ -253,7 +253,7 @@ def _texts(value: Any) -> bool:
     return isinstance(value, list) and all(isinstance(item, str) for item in value)
 
 
-def _check_defaults(options: list[Mapping[str, Any]], field: str) -> list[Problem]:
+def check_defaults(options: list[Mapping[str, Any]], field: str) -> list[Problem]:
     """The defaults have to be values the options themselves accept, also inside the items of a group_list."""
     problems = []
     try:
@@ -265,7 +265,7 @@ def _check_defaults(options: list[Mapping[str, Any]], field: str) -> list[Proble
         return [Problem(field, f"These options can't be used: {error}")]
     for option in options:
         if option["type"] == "group_list":
-            problems += _check_defaults(option["options"], f"{field}.{option['id']}.options")
+            problems += check_defaults(option["options"], f"{field}.{option['id']}.options")
     return problems
 
 

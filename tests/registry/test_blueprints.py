@@ -93,6 +93,7 @@ def test_a_file_that_isnt_only_data_isnt_read(text, said):
         ("name", " ", "This is needed"),
         ("autor", "me", "Is it misspelled?"),
         ("link", "javascript:alert(1)", "a web address"),
+        ("link", "http", "a web address"),
         ("guide", "one text", "guide is a list"),
         ("requires_mycodo", "newest", "a version of Mycodo"),
         ("requires_mycodo", "99.0", "It's for Mycodo 99.0 or newer"),
@@ -101,6 +102,12 @@ def test_a_file_that_isnt_only_data_isnt_read(text, said):
         ("questions.0.type", "secret", "can't be of the type secret"),
         ("questions.0.type", "gpio", "Unknown option type 'gpio'"),
         ("questions.0.id", "heat", "Something else is called heat already"),
+        ("questions.0.default", "often", "The default isn't a value this option accepts"),
+        (
+            "questions.0",
+            {"id": "every", "type": "duration", "label": "Every", "min": 5, "default": 1},
+            "The default isn't a value",
+        ),
         ("add.0.as", "Heat!", "Say what it's called"),
         ("add.0.output", "gpio_output", "Say which module it is"),
         ("add.0.in", "heat", "only an Action does"),
@@ -120,6 +127,8 @@ def test_a_file_that_isnt_only_data_isnt_read(text, said):
         ("dashboard.rows.0.widgets.0.width", 25, "its share of the row"),
         ("dashboard.rows.0.widgets.0.options", {"measurement": {"measurement": "cold.0"}}, "is called 'cold'"),
         ("dashboard.rows.0.widgets.0.options", {"measurement": {"measurement": "heat"}}, "is named as heat.0"),
+        ("dashboard.rows.0.widgets.0.options", {"measurement": {"measurement": "heat.²"}}, "is named as heat.0"),
+        ("dashboard.rows.0.widgets.0.options", {"measurement": {"measurement": "heat.99999"}}, "is named as heat.0"),
         ("dashboard.rows.0.widgets.0.options", {"device": {"device": "heat.0"}}, "is named as heat"),
         ("dashboard.rows.0.widgets.0.options", {"channel": {"channel": "heat.0"}}, "isn't an Output"),
     ],
@@ -138,6 +147,37 @@ def test_parts_have_ids_of_their_own_and_share_whats_above_them():
     assert "an id of its own" in str(check_blueprint(whole | {"parts": [part, part]}))
     assert "parts is a list" in str(check_blueprint(whole | {"parts": "boil"}))
     assert "no field with this name" in str(check_blueprint(whole | {"parts": [part], "dashboard": {}}))
+
+
+def test_a_part_uses_its_own_and_whats_for_all_parts():
+    whole = {name: SMALL[name] for name in ("id", "name", "version", "description", "questions", "add")}
+    asked = {"id": "city", "type": "text", "label": "City"}
+    load = {"as": "load", "input": "system_cpu_load"}
+    regulator = {"as": "control", "function": "pid"}
+
+    def said(**second):
+        first = {"id": "boil", "name": "Boil", "questions": [asked], "add": [load, regulator]}
+        return str(check_blueprint(whole | {"parts": [first, {"id": "chill", "name": "Chill"} | second]}))
+
+    other = {"as": "other", "input": "system_disk"}
+    assert said(add=[other | {"options": {"path": {"answer": "every"}}}]) == "[]"
+    assert "city is in another part" in said(add=[other | {"options": {"path": {"answer": "city"}}}])
+    assert "city is in another part" in said(add=[other | {"if": {"answer": "city", "equals": "Ghent"}}])
+    assert "control is in another part" in said(add=[{"as": "bell", "action": "wait", "in": "control"}])
+    late = {"id": "late", "type": "text", "label": "Late", "show_if": {"option": "city", "equals": "Ghent"}}
+    assert "city is in another part" in said(questions=[late], add=[other])
+    gauge = {"kind": "gauge", "options": {"measurement": {"measurement": "load.0"}}}
+    assert "load is in another part" in said(dashboard={"rows": [{"height": 6, "widgets": [gauge]}]})
+    # What's for all parts can't count on one of them either
+    above = whole | {"add": [other | {"options": {"path": {"answer": "city"}}}]}
+    assert "city is in another part" in str(
+        check_blueprint(above | {"parts": [{"id": "boil", "name": "Boil", "questions": [asked], "add": [load]}]})
+    )
+
+
+def test_a_question_for_equipment_has_no_default():
+    probe = {"id": "probe", "type": "measurement", "label": "Probe", "default": {"measurement": "abc"}}
+    assert "no default" in problems("questions", [SMALL["questions"][0], probe])
 
 
 def test_what_nobody_expected_is_a_problem_of_that_file_only(tmp_path):

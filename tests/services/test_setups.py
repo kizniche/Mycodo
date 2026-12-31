@@ -5,10 +5,12 @@ import copy
 import pytest
 
 from mycodo.db.models import DeviceKind
+from mycodo.module.loading import ModuleLoadError
 from mycodo.registry import InvalidOptions, Registry
 from mycodo.registry.blueprints import Blueprints, read
 from mycodo.services import DashboardService, DeviceService, NotFound, ServiceError
 from mycodo.services import setups as limits
+from mycodo.services.devices import NotAllowed
 from mycodo.services.setups import CantAdd, SetupService
 
 BREWING = {
@@ -312,7 +314,8 @@ def test_a_part_is_added_later_with_the_answers_there_are(setups, devices, board
     setups.begin_more(done.id, ["ferment"])
     plan = setups.look(done.id)
     # Nothing is asked again, and what's there is there
-    assert plan.questions == [] and plan.problems == {}
+    # What was left empty is asked again, since this part can need it
+    assert [one["id"] for one in plan.questions] == ["often"] and plan.problems == {}
     assert {one.take for one in plan.devices} == {"there"}
     done = setups.add(done.id)
     assert done.parts == ["boil", "ferment"] and {one.id for one in devices.all()} == before
@@ -389,6 +392,80 @@ def test_code_typed_in_needs_who_may(setups, devices):
     assert setups.look(started.id, edit_code=True).problems == {}
 
 
+def test_code_of_someone_who_may_not_isnt_kept(setups):
+    started = answered(setups)
+    options = setups.look(started.id).device("control").values
+    with pytest.raises(NotAllowed, match="permission to edit code"):
+        setups.set_device(started.id, "control", options | {"code": "y = 1"})
+    assert "y = 1" not in str(setups.get(started.id).draft)
+    setups.set_device(started.id, "control", options | {"code": "y = 1"}, edit_code=True)
+    # What someone else wrote stays when the rest is changed
+    setups.set_device(started.id, "control", setups.look(started.id).device("control").values | {"setpoint": 30})
+    kept = setups.look(started.id).device("control").values
+    assert (kept["code"], kept["setpoint"]) == ("y = 1", 30)
+
+
+def test_a_password_that_isnt_sent_back_stays(setups):
+    started = answered(setups)
+    options = setups.look(started.id).device("probe").values
+    setups.set_device(started.id, "probe", options | {"api_key": "abc"})
+    setups.set_device(started.id, "probe", options | {"api_key": None, "city": "Mechelen"})
+    kept = setups.look(started.id).device("probe").values
+    assert (kept["api_key"], kept["city"]) == ("abc", "Mechelen")
+
+
+def test_what_cant_be_added_is_said_and_so_is_what_needs_it(setups, make, devices, boards):
+    changed = copy.deepcopy(BREWING)
+    # A module's own check, which only adding it asks: and it has an Action in it
+    changed["parts"][0]["add"][0]["options"]["target"] = {"device": "control2"}
+    changed["parts"][0]["add"].append({"as": "control2", "function": "test_regulator", "name": "Second"})
+    setups = make(changed)
+    plan = setups.look(answered(setups, alarm=True).id)
+    assert "Target" in plan.problems["control"]
+    assert plan.device("bell").problem == "It needs Boil control, which can't be added"
+    with pytest.raises(CantAdd):
+        setups.add(setups.all()[0].id)
+    assert everything(devices, boards) == ([], [], [])
+
+
+def test_what_nobody_expected_is_this_blueprints_problem(setups, devices, monkeypatch):
+    started = answered(setups)
+
+    def surprised(*given):
+        raise KeyError("heat")
+
+    monkeypatch.setattr(limits, "needed_by", surprised)
+    plan = setups.look(started.id)
+    assert "Something in this Blueprint can't be used: KeyError" in plan.problems[""] and plan.parts == ["boil"]
+    with pytest.raises(ServiceError, match="can't be used"):
+        setups.add(started.id)
+    monkeypatch.undo()
+    monkeypatch.setattr(limits, "_settled", surprised)
+    assert "can't be used" in setups.look(started.id).problem
+    assert devices.all() == []
+
+
+def test_a_new_device_for_a_question_is_a_module_and_a_number(setups):
+    for channel in ("0", None, [0], 7, 0.5):
+        started = answered(setups, probe={"new": "test_sensor", "channel": channel})
+        assert "probe" in setups.look(started.id).problems, channel
+
+
+def test_what_was_left_empty_is_asked_with_the_next_part(make):
+    changed = copy.deepcopy(BREWING)
+    changed["questions"][0]["required"] = False
+    changed["parts"][0]["add"], changed["parts"][0]["dashboard"] = [{"as": "load", "input": "system_uptime"}], None
+    setups = make(changed)
+    started = answered(setups, probe=None)
+    setups.answer(started.id, devices={"load": {"take": "leave_out"}, "heater": {"options": {}}})
+    setups.add(started.id)
+    more = setups.begin_more(started.id, ["ferment"])
+    assert "probe" in [one["id"] for one in setups.look(more.id).questions]
+    setups.answer(more.id, answers={"probe": NEW_PROBE}, devices={"probe": {"options": {"city": "Lier"}}})
+    plan = setups.look(more.id)
+    assert plan.problems == {} and len(plan.dashboards[0].widgets[0].options["lines"]) == 2
+
+
 def test_a_module_that_isnt_installed(make):
     changed = copy.deepcopy(BREWING)
     changed["add"][1]["output"] = "somebodys_relays"
@@ -407,8 +484,8 @@ def test_things_that_need_each_other_in_a_circle(make):
     changed["parts"][0]["add"].append(copy.deepcopy(control) | {"as": "other"})
     control["options"]["also_watch"] = [{"measurement": "other.0"}]
     changed["parts"][0]["add"][-1]["options"]["also_watch"] = [{"measurement": "control.0"}]
-    setups = make(changed)
-    assert "in a circle: control, bell, other" in setups.look(answered(setups).id).problem
+    with pytest.raises(ModuleLoadError, match="in a circle: control, bell, other"):
+        make(changed)
 
 
 def test_a_try_counts_for_the_settings_it_was_of(setups):

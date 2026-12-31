@@ -52,8 +52,8 @@ def test_from_the_answers_to_all_of_it_and_away_again(api, daemon):  # noqa: F81
     assert plan["ready"] and planned["relays"]["take"] == "leave_out" and planned["probe"]["title"] == "Kettle probe"
     assert planned["probe"]["saved_secrets"] == ["api_key"] and planned["probe"]["options"]["api_key"] is None
     assert planned["control"]["options"]["raise_output"] == {"channel": "@heater.0"}
-    # What isn't given stays, and the key with it
-    api.patch(at, json={"devices": {"probe": {"options": {"offset": 2}}}})
+    # What isn't given stays, and the key with it, also when the options are sent back as they were given out
+    api.patch(at, json={"devices": {"probe": {"options": planned["probe"]["options"] | {"offset": 2}}}})
     tried = api.post(f"{at}/try", json={"device": "probe"})
     assert tried.json()["works"] is True and tried.json()["values"][0]["value"] == 21.52
     module, options = daemon.tried[-1]
@@ -108,6 +108,18 @@ def test_what_something_else_uses_isnt_deleted_unasked(api):
     assert refused.status_code == 409 and refused.json()["uses"][0]["by"] == "Mine"
     assert api.delete(f"{at}?clear_uses=true").status_code == 200
     assert [one.name for one in api.devices.all()] == ["Mine"]
+
+
+def test_code_needs_who_may_edit_it(api):
+    at = f"/setups/{brewing(api)['id']}"
+    roles = {role.key: role.id for role in api.users.roles()}
+    key = api.users.add_api_key(api.users.add("ed", "another password", roles["editor"]).id, "tests")[0]
+    code = {"devices": {"control": {"options": {"code": "print('hers')"}}}}
+    refused = api.patch(at, json=code, key=key)
+    assert refused.status_code == 400 and "permission to edit code" in refused.json()["error"]
+    assert "hers" not in api.get(f"{at}/plan").text
+    assert api.patch(at, json={"devices": {"control": {"options": {"setpoint": 30}}}}, key=key).status_code == 200
+    assert api.patch(at, json=code).status_code == 200 and "hers" in api.get(f"{at}/plan").text
 
 
 def test_who_may(api):

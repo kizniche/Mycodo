@@ -5,6 +5,7 @@ The answers are kept on the server as a draft (see ``mycodo.services.setups``), 
 that can be left and come back to. Nothing is there until "Add" on the last one.
 """
 
+import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import partial
@@ -43,6 +44,9 @@ PATH = "/blueprints"
 SETUPS = PATH + "/setups"
 # What the list of a question for equipment sends for a new device, before its module and channel
 NEW = "new:"
+# Without a script, seconds after which no other Input is tried in the same request: a web server in front gives one
+# up after a minute, and a single try can take most of that
+AT_ONCE = 4.0
 _NAMES = {one.key: one.singular for one in KINDS} | {"action": "Action"}
 _PATHS = {one.key: one.path for one in KINDS}
 
@@ -421,7 +425,8 @@ def add_pages(app: FastAPI, site: Site, setups: SetupService) -> None:
     @app.post(SETUPS + "/{setup_id}/try", response_class=HTMLResponse)
     async def try_them(request: Request, setup_id: str) -> Response:
         """Set each up as it would be, measure once, and let go of it. With a script the page asks for one after the
-        other and shows each as it's done. Without one it waits for all."""
+        other and shows each as it's done. Without one it waits for as many as are done in a moment: those that
+        weren't tried yet come first when it's asked again."""
         login, form = await sent(request, Permission.EDIT_CONTROLLERS)
         await run_in_threadpool(edits, request)
         info = await draft_of(setup_id)
@@ -429,8 +434,13 @@ def add_pages(app: FastAPI, site: Site, setups: SetupService) -> None:
             return to_it(request, f"{SETUPS}/{setup_id}")
         names = [one for one in form.getlist("device") if isinstance(one, str)]
         if not request.headers.get("HX-Request"):
-            for name in names:
+            plan = await run_in_threadpool(look, login, info)
+            tried = {one.name for one in plan.devices if one.tried is not None}
+            began = time.monotonic()
+            for name in sorted(names, key=lambda name: name in tried):
                 info = await try_one(login, info, name)
+                if time.monotonic() - began > AT_ONCE:
+                    break
             return back(info)
         if "begin" not in form and names:
             info = await try_one(login, info, names.pop(0))
@@ -522,11 +532,7 @@ def add_pages(app: FastAPI, site: Site, setups: SetupService) -> None:
             picks = planned_picks(units, plan, device_picks(units, devices.all()), name)
             options = one.module.options
             values = forms.read(options, form, one.values, may_code, units=units, measured=picks.measured)
-            for option in options:
-                if option["type"] == "secret" and values.get(option["id"]) is None:
-                    # Left empty: the one that was typed before stays
-                    values[option["id"]] = one.values.get(option["id"])
-            setups.set_device(info.id, name, values, _text(form, "name") or None)
+            setups.set_device(info.id, name, values, _text(form, "name") or None, may_code)
             return setups.get(info.id)
 
         try:
@@ -601,7 +607,8 @@ def add_pages(app: FastAPI, site: Site, setups: SetupService) -> None:
             blueprint=blueprint,
             pieces=pieces,
             boards=boards,
-            idle=sum(not one.device.enabled for one in pieces),
+            idle=sum(one.added and not one.device.enabled for one in pieces),
+            resting=[one.device.name for one in pieces if not one.added and not one.device.enabled],
             there=[part for part in blueprint.parts if part.id in info.parts] if blueprint else [],
             left=[part for part in blueprint.parts if part.id not in info.parts] if blueprint else [],
             problem=problem,
@@ -615,7 +622,12 @@ def add_pages(app: FastAPI, site: Site, setups: SetupService) -> None:
         info = await run_in_threadpool(find, setup_id)
         if info.added_at is None:
             return RedirectResponse(f"{SETUPS}/{info.id}/questions", 303)
-        note = "It's all there, and nothing is active yet." if added else "All of it is active." if active else ""
+        note = ""
+        if added:
+            new = any(one.added and one.device_id for one in info.pieces)
+            note = "It's all there. What was added isn't active yet." if new else "It's all there."
+        elif active:
+            note = "All that was added is active."
         return await setup_page(request, login, info, note=note)
 
     @app.get(SETUPS + "/{setup_id}/state", response_class=HTMLResponse)
@@ -626,10 +638,11 @@ def add_pages(app: FastAPI, site: Site, setups: SetupService) -> None:
 
     @app.post(SETUPS + "/{setup_id}/activate", response_class=HTMLResponse)
     async def activate(request: Request, setup_id: str) -> Response:
-        """Activate all that isn't, what's switched first. One that can't be is said, and the others are."""
+        """Activate all that it added, what's switched first. One that can't be is said, and the others are. One that
+        was there before stays as it is: someone may have deactivated it for a reason."""
         login, _ = await sent(request, Permission.EDIT_CONTROLLERS)
         info = await run_in_threadpool(find, setup_id)
-        there = {one.id: one for one in (await run_in_threadpool(setups.there, info)).values()}
+        there = {one.id: one for one in await run_in_threadpool(setups.added, info)}
         wrong = await operate.activate_all(daemon, devices, registry, there.values())
         site.told.tell()
         if wrong:

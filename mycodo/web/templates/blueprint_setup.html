@@ -14,6 +14,7 @@
   {% endif %}
   {% for board in boards %}<a class="button" href="/dashboards/{{ board.id }}">{{ _("Open the dashboard %(name)s", name=board.name) if boards|length > 1 else _("Open its dashboard") }}</a>{% endfor %}
 </div>
+{% if resting %}<p class="notice">{{ _("Not active, and it was there before: %(names)s. You can activate it on its own page.", names=resting|join(", ")) }}</p>{% endif %}
 <section class="card flush" data-live>
   <h2 class="padded">{{ _("Devices") }}</h2>
   <table class="list"><tbody id="pieces" data-devices="{{ pieces|map(attribute='device.id')|join(' ') }}" data-on="status" hx-get="{{ here }}/state" hx-trigger="refresh" data-every="10" hx-swap="innerHTML">

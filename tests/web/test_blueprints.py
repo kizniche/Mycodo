@@ -1,5 +1,6 @@
 """The pages for Blueprints: its questions, looking it over and trying it, adding it, and taking it away."""
 
+import html
 import re
 
 import pytest
@@ -9,6 +10,7 @@ from mycodo.db import Permission
 from mycodo.registry import Registry
 from mycodo.registry.blueprints import Blueprints, read
 from mycodo.services import DashboardService, DeviceService, UserService
+from mycodo.web import blueprints as blueprint_pages
 from mycodo.web.app import create_app
 from mycodo.web.daemon import DaemonDown, DaemonRefused
 
@@ -141,7 +143,10 @@ def test_the_system_is_measured_from_the_first_day(client, daemon):
     assert len(listed) == 7 and not any(one.enabled for one in listed)
     assert all(one.period == 20 for one in listed if one.module != "raspberry_pi_power")
     page = client.get(f"{at}?added=1").text
-    assert "nothing is active yet" in page and f'href="/dashboards/{client.boards.all()[0].id}"' in page
+    assert (
+        "What was added isn't active yet" in html.unescape(page)
+        and f'href="/dashboards/{client.boards.all()[0].id}"' in page
+    )
     active = send(client, f"{at}/activate")
     assert active.headers["location"] == f"{at}?active=1"
     assert all(one.enabled for one in client.devices.all()) and len(daemon.reloaded) == 7
@@ -389,3 +394,28 @@ def test_a_draft_is_given_up(client):
     assert send(client, f"{at}/forget").headers["location"] == "/blueprints"
     assert client.get(f"{at}/questions").status_code == 404 and "Not added yet" not in client.get("/blueprints").text
     assert client.post("/blueprints/nothing/begin", data={"csrf": client.csrf}).status_code == 404
+
+
+def test_a_device_that_was_there_keeps_its_period_and_stays_inactive(client, daemon):
+    mine = client.devices.add("input", "system_uptime", name="Mine")
+    period = f"{client.devices.get(mine.id).period:g}"
+    at = begin(client, "system_measurements")
+    form = {"name": "This computer", "shown.every": "1", "option.every": "10"}
+    assert send(client, f"{at}/questions", **form).status_code == 303
+    assert f"It keeps its own period: {period} seconds" in client.get(f"{at}/review").text
+    send(client, f"{at}/add")
+    assert send(client, f"{at}/activate").headers["location"] == f"{at}?active=1"
+    assert [one.name for one in client.devices.all() if not one.enabled] == ["Mine"]
+    page = client.get(f"{at}?active=1").text
+    assert "All that was added is active" in page and "Not active, and it was there before: Mine" in page
+    assert "Activate all" not in page
+
+
+def test_without_a_script_a_request_doesnt_wait_for_all_of_them(client, daemon, monkeypatch):
+    monkeypatch.setattr(blueprint_pages, "AT_ONCE", -1)
+    at = begin(client, "system_measurements")
+    send(client, f"{at}/questions", name="This computer")
+    names = ["heat", "load", "memory"]
+    for tried in (1, 2, 3):
+        assert send(client, f"{at}/try", device=names).status_code == 303
+        assert len({module for module, _ in daemon.tried}) == tried

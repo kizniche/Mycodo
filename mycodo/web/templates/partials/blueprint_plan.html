@@ -45,7 +45,7 @@
         {% if one.problem %}<p class="error" role="alert">{{ one.problem }}</p>{% endif %}
         {% if one.take == "leave_out" %}<span class="muted">{{ one.why or _("Left out") }}</span>
         {% elif one.take == "there" %}<span class="muted">{{ _("There already") }}</span>
-        {% elif one.take == "use" %}<span class="muted">{{ _("The one you have is used") }}</span>
+        {% elif one.take == "use" %}<span class="muted">{{ _("The one you have is used") }}{% if one.period and one.device and one.period != one.device.period %}. {{ _("It keeps its own period: %(seconds)s seconds", seconds=one.device.period|int) }}{% endif %}</span>
         {% elif view.trying == "now" %}<span role="status">{{ _("Trying…") }}</span>
         {% elif view.trying == "waiting" %}<span class="muted">{{ _("Tried next") }}</span>
         {% elif one.tried %}

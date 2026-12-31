@@ -22,7 +22,7 @@ The page that lists what a Blueprint would add is where you make it fit your set
 - __Trying an Input__ sets it up exactly as it would be added, measures once, and lets go of it again. The values aren't stored, and no output is ever switched to try something. Nothing is tried unless you press the button.
 - __Settings__ opens the settings of a device before it exists, such as the address of a sensor. If you change something, try it again.
 - __Leave it out__ skips a device you don't want. Whatever can't work without it is left out as well, and the page tells you why.
-- __Use__ picks a device you already have over adding a second one just like it. Your device isn't changed.
+- __Use__ picks a device you already have over adding a second one just like it. Your device isn't changed. It keeps its own period, and if it's inactive, it stays that way until you activate it on its own page.
 
 If a device needs a setting that only you know, the page names it. You can also do that later on the page of the device, since a device that's missing a setting is added but can't be activated.
 

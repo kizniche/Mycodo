@@ -29,8 +29,9 @@ SWITCH_TIMEOUT = 20.0
 CHECK_TIMEOUT = 45.0
 # Seconds a command is waited for: it may take a minute, after what its device is doing
 COMMAND_TIMEOUT = 140.0
-# And for a try of an Input, which can wait for the one before it
-TRY_TIMEOUT = 110.0
+# And for a try of an Input, which can wait for the one before it: less than the minute after which a web server in
+# front, such as nginx, gives a request up
+TRY_TIMEOUT = 55.0
 
 
 class DaemonDown(Exception):
@@ -340,6 +341,8 @@ class DaemonClient:
             if more.get("timeout") == SWITCH_TIMEOUT:
                 # It has the request, and one that switches others waits for the slowest of them
                 raise DaemonRefused(SLOW, slow=True) from None
+            if more.get("timeout") == TRY_TIMEOUT:
+                raise DaemonRefused(f"It wasn't done after {TRY_TIMEOUT:g} seconds", slow=True) from None
             raise DaemonDown from None
         except httpx.TransportError:
             raise DaemonDown from None

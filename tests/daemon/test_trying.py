@@ -2,6 +2,8 @@
 
 import asyncio
 import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 import pytest
@@ -193,3 +195,113 @@ async def test_a_module_that_says_it_finds_has_to(registry, write_module):
     registry.add_file(write_module(text, "found.py"), "builtin")
     ((problem,),) = registry.problems.values()
     assert "needs a find() method" in str(problem)
+
+
+async def test_one_that_hangs_while_it_looks_keeps_no_thread_of_the_daemons(daemon, finds, monkeypatch):
+    await daemon.start()
+    asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(1))
+    monkeypatch.setattr(limits, "FIND_TIMEOUT", 0.1)
+    returns, looks = threading.Event(), []
+
+    def hangs(option):
+        looks.append(option)
+        returns.wait(10)
+        return [("fan0", "The fan 0")]
+
+    monkeypatch.setattr(finds, "find", hangs)
+    try:
+        for _ in range(3):
+            with pytest.raises(ModuleError, match="still looking"):
+                await daemon.find("input", "finds", "fan")
+        # One thread, and none of those that the daemon writes its files with
+        assert looks == ["fan"]
+        assert await asyncio.wait_for(asyncio.to_thread(lambda: "written"), 2) == "written"
+    finally:
+        returns.set()
+    monkeypatch.setattr(limits, "FIND_TIMEOUT", 5)
+    assert await daemon.find("input", "finds", "fan") == [{"value": "fan0", "label": "The fan 0"}]
+
+
+@pytest.fixture
+def hangs(registry):
+    """An Input whose call returns when it's told to."""
+    probe = registry.get("input", "probe").cls
+    probe.block = threading.Event()
+    yield probe
+    probe.block.set()
+    probe.block = None
+
+
+async def test_one_that_hangs_isnt_tried_again_until_it_has_returned(daemon, hangs, monkeypatch):
+    monkeypatch.setattr(trying, "TRY_TIMEOUT", 0.1)
+    daemon._stop_timeout = 0.1
+    await daemon.start()
+    tried, _ = await daemon.try_input("probe", {})
+    assert not tried.works and "wasn't done" in tried.said and hangs.calls == ["setup", "measure"]
+    tried, _ = await daemon.try_input("probe", {})
+    assert (tried.works, tried.said) == (False, "It still hasn't returned from the last time it was tried")
+    assert hangs.calls == ["setup", "measure"] and len(daemon._stuck) == 1
+    hangs.block.set()
+    await eventually(lambda: not any(one.stuck for one in daemon._stuck.values()))
+    tried, _ = await daemon.try_input("probe", {})
+    assert tried.works and daemon._stuck == {} and hangs.calls.count("teardown") == 2
+
+
+async def test_a_try_thats_cut_off_twice_is_still_let_go_of(daemon, hangs):
+    await daemon.start()
+    trial = asyncio.create_task(daemon.try_input("probe", {}))
+    await eventually(lambda: "measure" in hangs.calls)
+    trial.cancel()
+    await asyncio.sleep(0.05)
+    trial.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await trial
+    assert len(daemon._stuck) == 1 and daemon._trial is None and not daemon._one_try.locked()
+    hangs.block.set()
+    await eventually(lambda: not any(one.stuck for one in daemon._stuck.values()))
+    await daemon.stop()
+    assert hangs.calls[-1] == "teardown"
+
+
+async def test_a_device_that_starts_with_the_same_hardware_comes_first(daemon, database, registry, tmp_path):
+    system = make_system(tmp_path) if sys.platform != "win32" else a_system(tmp_path)
+    daemon.buses, daemon.devices = system, DeviceService(database, registry, sys=system.sys)
+    options = {"i2c": {"bus": 3, "address": "0x48"}}
+    device = daemon.devices.add("input", "thermometer", name="Greenhouse", options=options)
+    await daemon.start()
+    thermometer = registry.get("input", "thermometer").cls
+    waits = threading.Event()
+    measure, thermometer.measure = thermometer.measure, lambda self: waits.wait(5) and measure(self)
+    trial = asyncio.create_task(daemon.try_input("thermometer", options))
+    await eventually(lambda: thermometer.calls)
+    daemon.devices.update(device.id, enabled=True)
+    starts = asyncio.create_task(daemon.reload(device.id))
+    await eventually(lambda: daemon._trial is not None and daemon._trial.gives_way_to)
+    assert device.id not in daemon._runners
+    waits.set()
+    tried, _ = await trial
+    assert not tried.works and "Greenhouse was started meanwhile" in tried.said
+    await starts
+    await eventually(lambda: daemon.status_of(device.id).last_values)
+    tried, _ = await daemon.try_input("thermometer", options)
+    assert tried.said == "Greenhouse uses the same sensor or port already"
+
+
+async def test_one_that_waited_for_its_turn_isnt_begun_while_mycodo_stops(daemon, registry, monkeypatch):
+    await daemon.start()
+    probe = registry.get("input", "async_probe").cls
+    probe.delay = 5
+    first = asyncio.create_task(daemon.try_input("async_probe", {}))
+    await eventually(lambda: "measure" in probe.calls)
+    second = asyncio.create_task(daemon.try_input("probe", {}))
+    await asyncio.sleep(0.1)
+    monkeypatch.setattr(trying, "TURN_TIMEOUT", 0.05)
+    monkeypatch.setattr(limits, "TURN_TIMEOUT", 0.05)
+    tried, _ = await daemon.try_input("probe", {})
+    assert "Another Input is being tried" in tried.said
+    monkeypatch.setattr(daemon, "_stopped", True)
+    first.cancel()
+    tried, _ = await second
+    assert (tried.works, tried.said) == (False, "Mycodo is stopping")
+    assert registry.get("input", "probe").cls.calls == []
+    monkeypatch.undo()

@@ -6,9 +6,11 @@ A setup is a draft first: the answers are kept while someone goes through the pa
 with the same checks. What's added are ordinary devices and dashboards, all of them or none.
 """
 
+import contextlib
 import copy
 import hashlib
 import json
+import logging
 import re
 from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -25,7 +27,7 @@ from mycodo.registry import options as option_tools
 from mycodo.registry.blueprints import EQUIPMENT, Blueprint, Blueprints, BlueprintWidget, Item, Row, referred
 from mycodo.registry.options import REFERENCES
 from mycodo.services.dashboards import DashboardInfo, DashboardService
-from mycodo.services.devices import NAME_MAX, DeviceInfo, DeviceService, InUse, NotFound, ServiceError, Use
+from mycodo.services.devices import NAME_MAX, DeviceInfo, DeviceService, InUse, NotAllowed, NotFound, ServiceError, Use
 from mycodo.widgets import COLUMNS
 
 # What becomes of something a Blueprint would add
@@ -33,6 +35,8 @@ ADD, USE, OUT, THERE = "add", "use", "leave_out", "there"
 # The order they're activated in: what's read and switched is there before what does it
 ACTIVATED = (DeviceKind.OUTPUT, DeviceKind.INPUT, DeviceKind.ACTION, DeviceKind.FUNCTION)
 SETUPS_MOST = 200
+
+logger = logging.getLogger(__name__)
 
 
 class CantAdd(ServiceError):
@@ -193,7 +197,7 @@ class Stands:
     kinds: tuple[str, ...] = ()
 
 
-_POINTS = re.compile(r"@(\w+)\.(\d+)(?::([\w,]+))?")
+_POINTS = re.compile(r"@(\w+)\.([0-9]{1,4})(?::([\w,]+))?")
 
 
 class _LeftOut(Exception):
@@ -202,6 +206,24 @@ class _LeftOut(Exception):
 
 class _TakenBack(Exception):
     """Raised at the end of a look: nothing of it is saved."""
+
+
+class _BadBlueprint(ServiceError):
+    """Something in a Blueprint's file that its check let through, and that can't be done."""
+
+
+@contextlib.contextmanager
+def _of_its_file(blueprint_id: str) -> Iterator[None]:
+    """What nobody expected while a plan is made comes from the Blueprint's file: it's said, and it's a problem of
+    this Blueprint only."""
+    try:
+        yield
+    except (ServiceError, _TakenBack):
+        raise
+    except (ArithmeticError, AttributeError, LookupError, RecursionError, TypeError, ValueError) as error:
+        logger.exception("The Blueprint %s can't be used", blueprint_id)
+        said = f"{type(error).__name__}: {error}"[:300]
+        raise _BadBlueprint(f"Something in this Blueprint can't be used: {said}") from error
 
 
 class SetupService:
@@ -314,16 +336,33 @@ class SetupService:
             session.flush()
             return _info(row)
 
-    def set_device(self, setup_id: str, name: str, options: Mapping[str, Any], title: str | None = None) -> None:
+    def set_device(
+        self,
+        setup_id: str,
+        name: str,
+        options: Mapping[str, Any],
+        title: str | None = None,
+        edit_code: bool = False,
+    ) -> None:
         """Change the options one of its devices is added with. What's as the Blueprint has it isn't kept: it
         follows when an answer is changed later.
 
-        :param options: all of them, as ``Planned.values`` has them
+        :param options: all of them, as ``Planned.values`` has them. A password or key that's None stays as it is
         :param title: what it's called. None: as it is
+        :param edit_code: whether this user may change Python code. It's refused here, and not only when it's added:
+            that can be done by someone else, who doesn't see whose code it is
         """
         planned = self._plan(self.get(setup_id)).device(name)
         if planned is None or planned.module is None:
             raise NotFound("This isn't added with these answers")
+        options = dict(options)
+        for declared in planned.module.options:
+            option = declared["id"]
+            if declared["type"] == "secret" and options.get(option) is None:
+                options[option] = planned.values.get(option)
+            changes = option in options and options[option] != planned.values.get(option)
+            if declared["type"] == "code" and changes and not edit_code:
+                raise NotAllowed("Changing Python code needs the permission to edit code")
         changed = {key: value for key, value in options.items() if value != planned.begins.get(key)}
         self.answer(setup_id, devices={name: {"options": changed} | ({"name": _name(title)} if title else {})})
 
@@ -359,16 +398,22 @@ class SetupService:
     def look(self, setup_id: str, edit_code: bool = False) -> Plan:
         """What would be added with the answers so far, and what's in the way. Nothing is."""
         plans = []
+        info = self.get(setup_id)
 
         def do() -> NoReturn:
             plans.append(self._plan(self.get(setup_id)))
-            self._add(plans[-1], None, edit_code)
+            with _of_its_file(info.blueprint_id):
+                self._add(plans[-1], None, edit_code)
             raise _TakenBack
 
         try:
             self._devices.together(do)
         except _TakenBack:
             return plans[-1]
+        except _BadBlueprint as error:
+            blueprint, draft = self.blueprint(info.blueprint_id), info.draft or {}
+            parts = [part.id for part in blueprint.parts if part.id in draft.get("parts", ())]
+            return Plan(blueprint, info.name, parts, blueprint.questions_of(parts), {}, problem=str(error))
 
     def add(self, setup_id: str, edit_code: bool = False) -> SetupInfo:
         """Add all of it: its devices, not active yet, and its dashboards. Raises CantAdd, and nothing is then."""
@@ -378,7 +423,8 @@ class SetupService:
             if info.draft is None:
                 raise ServiceError("This has been added already")
             plan = self._plan(info)
-            self._add(plan, info, edit_code)
+            with _of_its_file(info.blueprint_id):
+                self._add(plan, info, edit_code)
             if plan.problems:
                 raise CantAdd(plan.problems)
             return self.get(setup_id)
@@ -389,15 +435,16 @@ class SetupService:
         blueprint, draft = self.blueprint(info.blueprint_id), dict(info.draft or {})
         parts = [part.id for part in blueprint.parts if part.id in draft.get("parts", ())]
         known = info.answers.get("answers", {})
-        # What's for all parts isn't asked again
-        questions = [one for one in blueprint.questions_of(parts) if one["id"] not in known]
+        # What's for all parts and was answered isn't asked again. What was left empty is: this part can need it
+        questions = [one for one in blueprint.questions_of(parts) if known.get(one["id"]) in (None, "", [])]
         plan = Plan(blueprint, str(draft.get("name") or info.name), parts, questions, {})
         everything = blueprint.questions_of([*info.parts, *parts])
         given = known | draft.get("answers", {})
-        plan.answers, plan.errors = _answers(everything, given)
-        if not parts:
-            plan.problem = "Choose at least one of its parts"
-        return _Planner(self, plan, info, everything, draft.get("devices", {})).make()
+        with _of_its_file(blueprint.id):
+            plan.answers, plan.errors = _answers(everything, given)
+            if not parts:
+                plan.problem = "Choose at least one of its parts"
+            return _Planner(self, plan, info, everything, draft.get("devices", {})).make()
 
     # Adding it
 
@@ -407,11 +454,15 @@ class SetupService:
         :param info: the setup it's for. None: it's only looked at
         """
         made = {one.name: one.device for one in plan.devices if one.device is not None}
+        titles = {one.name: one.title for one in plan.devices}
         group = self._group_for(plan, info)
         for one in plan.devices:
             if one.take != ADD or one.problem:
                 continue
             try:
+                for name in sorted(_stood_for(one.options) | ({one.parent} if one.parent else set())):
+                    if name not in made:
+                        raise _LeftOut(f"It needs {titles.get(name, name)}, which can't be added")
                 parent = made[one.parent].id if one.parent else None
                 options = _settled(one.options, made)
                 device = self._devices.add(
@@ -578,6 +629,11 @@ class SetupService:
         devices = {one.id: one for one in self._devices.all()}
         return {one.name: devices[one.device_id] for one in info.pieces if one.device_id and one.device_id in devices}
 
+    def added(self, info: SetupInfo) -> list[DeviceInfo]:
+        """The devices of a setup that it added, and that are there: not those that were there before."""
+        there = self.there(info)
+        return [there[one.name] for one in info.pieces if one.added and one.name in there]
+
     def dashboards_of(self, info: SetupInfo) -> list[DashboardInfo]:
         ids = {one.dashboard_id for one in info.pieces if one.dashboard_id}
         return [one for one in self._dashboards.all() if one.id in ids]
@@ -634,7 +690,7 @@ class _Planner:
         answer, kind = self._plan.answers.get(name), EQUIPMENT.get(question["type"])
         if kind is None or not isinstance(answer, Mapping) or "new" not in answer or name not in self._shown:
             return
-        module = self._service.module(kind, str(answer["new"]))
+        module, channel = self._service.module(kind, str(answer["new"])), answer.get("channel", 0)
         title = str(self._chosen.get(name, {}).get("name") or (module.name if module else answer["new"]))
         planned = Planned(name, "", kind, str(answer["new"]), module, title, optional=False)
         planned.about = f"For “{question.get('label', name)}”"
@@ -642,7 +698,7 @@ class _Planner:
         planned.part = part.id if part else ""
         self._by_name[name] = planned
         fitting = {(one.module, one.channel) for one in self._service.offered(question)}
-        if module is None or (module.id, answer.get("channel", 0)) not in fitting:
+        if module is None or not isinstance(channel, int) or (module.id, channel) not in fitting:
             planned.problem = "This can't be what's asked for: choose another one"
             return
         self._set(planned, {})
@@ -952,6 +1008,14 @@ def _settled(value: Any, made: Mapping[str, DeviceInfo]) -> Any:
     if isinstance(value, Mapping):
         return {name: _settled(one, made) for name, one in value.items()}
     return [_settled(one, made) for one in value] if isinstance(value, list) else value
+
+
+def _stood_for(value: Any) -> set[str]:
+    """The names of what stands in a value for something that's added too."""
+    if isinstance(value, Stands):
+        return {value.name}
+    inside = value.values() if isinstance(value, Mapping) else value if isinstance(value, list) else ()
+    return {name for one in inside for name in _stood_for(one)}
 
 
 def _target(kind: str) -> tuple[str]:

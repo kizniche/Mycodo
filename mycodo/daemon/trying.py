@@ -13,8 +13,10 @@ from mycodo.measurements import MeasurementWriter, Point
 from mycodo.registry import LoadedModule
 from mycodo.services import DeviceInfo
 
-# Seconds a try can take in all, and how long one that listens is given for a first value
-TRY_TIMEOUT = 45.0
+# Seconds one waits for its turn, a try can take in all, and one that listens is given for a first value. With the
+# time a module gets to stop, that's less than the minute after which a web server in front gives a request up
+TURN_TIMEOUT = 10.0
+TRY_TIMEOUT = 30.0
 LISTENS_FOR = 8.0
 # Options that name a piece of hardware two devices can't have at once. Pins are looked after by themselves
 _HARDWARE = ("i2c", "spi", "uart", "bluetooth")
@@ -27,6 +29,21 @@ class Tried:
     said: str = ""
     # What it measured, by measurement ID, in the units it's stored in
     values: dict[str, float] = field(default_factory=dict)
+
+
+@dataclass
+class Trial:
+    """The Input that's tried now."""
+
+    runner: InputRunner
+    module: LoadedModule
+    # The device that starts with the same hardware meanwhile: it comes first
+    gives_way_to: str = ""
+    over: asyncio.Event = field(default_factory=asyncio.Event)
+
+    @property
+    def device(self) -> DeviceInfo:
+        return self.runner.device
 
 
 class Heard:
@@ -54,8 +71,11 @@ class Forgetful(SavedState):
 
 def taken(module: LoadedModule, device: DeviceInfo, running: Mapping[str, tuple[LoadedModule, DeviceInfo]]) -> str:
     """The name of a running device that has the hardware this one is set to, or nothing."""
-    wanted = _hardware(module, device)
-    return next((other.name for of, other in running.values() if wanted & _hardware(of, other)), "")
+    return next((other.name for of, other in running.values() if same_hardware(module, device, of, other)), "")
+
+
+def same_hardware(module: LoadedModule, device: DeviceInfo, of: LoadedModule, other: DeviceInfo) -> bool:
+    return bool(_hardware(module, device) & _hardware(of, other))
 
 
 def _hardware(module: LoadedModule, device: DeviceInfo) -> set[tuple[str, str]]:
