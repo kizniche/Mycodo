@@ -99,6 +99,33 @@ def needs_somebody(program: Program) -> bool:
     return any(step.attended for step in program.steps)
 
 
+def can_stand(program: Program) -> bool:
+    """Whether a program can come to stand by itself, until somebody says that it goes on: after Mycodo was off, or
+    since a step lasted the longest it can."""
+    stops = any(step.longest > 0 and step.then is Overdue.STOP for step in program.steps)
+    return stops or by_measurement(program) or needs_somebody(program)
+
+
+def attended_since(
+    program: Program,
+    record: Record,
+    since: datetime.datetime,
+    now: datetime.datetime,
+    day_begins: datetime.time | None = None,
+) -> bool:
+    """Whether a program was in a step where somebody should be there as Mycodo went off, or came to one since, by the
+    clock.
+
+    :param since: when it last ran
+    """
+    if not needs_somebody(program):
+        return False
+    before = place(program, record, since, day_begins)
+    after = place(program, go_on(before.record), max(now, since), day_begins)
+    steps = {before.record.step, after.record.step, *(one.step for one in after.passed)}
+    return any(step.attended and step.id in steps for step in program.steps)
+
+
 def other_of(program: Program, id: str) -> Other | None:
     """One of the values that a program has beside its own."""
     return next((one for one in program.others if one.id == id), None)

@@ -186,13 +186,16 @@ def after_off(
     """What's to be kept of a place after Mycodo was off, for a program with steps that wait for the measurement:
     after a short while it goes on, and after a longer one it stands until somebody says so. How long it was is
     known by the time the computer is on. When that was started again too, by the clock, once that's right; until
-    then it stands as well. None when there's nothing to say of it: it was looked at already.
+    then it stands as well. In a step where somebody should be there it stands however short that was, also when it
+    came to one meanwhile. None when there's nothing to say of it: it was looked at already.
 
     :param run: this start of the daemon
     :param right: whether the clock is right now
     """
     ran = Ran.of(kept)
-    if ran is None or not isinstance(program, Program) or not calc.by_measurement(program):
+    if ran is None or not isinstance(program, Program):
+        return None
+    if not (calc.by_measurement(program) or calc.needs_somebody(program)):
         return None
     record, zone = record_of(kept, now), now.tzinfo
     soak = calc.Soak.of_more(record.more)
@@ -208,10 +211,12 @@ def after_off(
     asks = off is None and ran.at is not None and ran.right
     if asks and soak.asks:
         return None
-    if off is not None and off < chosen.goes_on_within:
+    since, begins = (ran.at or now).astimezone(zone), new_day(chosen, kept)
+    # One that goes by the clock alone goes on whatever time it was
+    goes_on = not asks and (not calc.by_measurement(program) or (off is not None and off < chosen.goes_on_within))
+    if goes_on and not calc.attended_since(program, record, since, now, begins):
         return looked | {"record": calc.go_on(record).plain()}
-    since = (ran.at or now).astimezone(zone)
-    found = calc.cut(program, record, since, off, new_day(chosen, kept), asks=asks)
+    found = calc.cut(program, record, since, off, begins, asks=asks)
     return passed_too(looked, found.passed, len(program.steps)) | {"record": found.record.plain()}
 
 

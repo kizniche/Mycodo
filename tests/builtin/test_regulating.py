@@ -9,7 +9,7 @@ import pytest
 from mycodo.builtin.functions import bang_bang, follow, pid
 from mycodo.control import driving, regulating, timed
 from mycodo.methods import Answer as MethodAnswer
-from mycodo.methods import Is
+from mycodo.methods import Is, Stands
 from mycodo.module import About, Answer, ModuleError, uptime
 from mycodo.module.testing import FakeContext, create
 from mycodo.registry import InvalidOptions, Registry
@@ -59,6 +59,11 @@ class Run:
         self.function.run()
         self.now += self.context.period if wait is None else wait
         return [(what, NAMES[channel], *more) for what, channel, *more in self.context.outputs.calls]
+
+    def goes(self, air=None):
+        """Whether its one output is on after a run."""
+        self.run(air)
+        return max(self.function.gave.values()) > 0
 
     @property
     def shown(self):
@@ -791,3 +796,96 @@ def test_without_a_value_and_paused(play):
     assert play.run()[0][3] == 25 and play.problem
     play.function.pause()
     assert play.run() == [] and play.context.stands_down == "Paused"
+
+
+# A program with more values than one
+
+
+def gives(value=66.0, what=Is.VALUE, step="Mash", cut=False, **others):
+    stands = Stands("a", 1, 3, step, cut=cut)
+    return MethodAnswer(what, value if what is Is.VALUE else None, others=others, stands=stands)
+
+
+BY_PLAN = {"setpoint_source": "method", "setpoint_method": PLAN}
+
+
+def test_a_setpoint_is_one_of_the_programs_values(play):
+    play.make("on_off", **BY_PLAN, setpoint_value="hot", setpoint_offset=5, below=1, above=1, direction="raise")
+    plan = play.context.method_values
+    plan["setpoint_method"] = gives(hot=78.0)
+    assert play.goes(70) is True and "setpoint 78" in play.shown
+    # The offset is for the program's own
+    assert play.stored()[regulating.SETPOINT] == 78.0
+    plan["setpoint_method"] = gives(hot=None)
+    assert play.goes(70) is False and play.shown == 'Off: "Mash" has no setpoint for now'
+    plan["setpoint_method"] = gives(what=Is.NOTHING, cut=True, hot=None)
+    play.run(70)
+    assert "stands since Mycodo was off" in play.shown.lower().replace("mycodo", "Mycodo")
+    plan["setpoint_method"] = gives()
+    play.run(70)
+    assert "no value 'hot'" in play.problem
+
+
+def test_where_a_step_has_none_its_the_programs_own(play):
+    play.make("on_off", **BY_PLAN, setpoint_value="hot", setpoint_or_own=True, setpoint_offset=5, below=1, above=1)
+    plan = play.context.method_values
+    plan["setpoint_method"] = gives(hot=78.0)
+    play.run(70)
+    assert play.stored()[regulating.SETPOINT] == 78.0
+    plan["setpoint_method"] = gives(hot=None)
+    play.run(70)
+    assert play.stored()[regulating.SETPOINT] == 71.0
+    # The program stands: neither
+    plan["setpoint_method"] = gives(what=Is.NOTHING, cut=True, hot=None)
+    assert play.goes(20) is False
+
+
+def test_a_step_says_how_much_the_output_gives(play):
+    play.make("pid", **BY_PLAN, power_value="power", kp=10, ki=1, types={"heater": "pwm"}, direction="raise")
+    plan = play.context.method_values
+    plan["setpoint_method"] = gives(98.0, step="Boil", power=75.0)
+    play.run(97)
+    assert play.shown == "97, setpoint 98, raising at 75 %, as the program says"
+    assert play.context.details["power"] == 75.0 and play.context.details["mode"] == "auto"
+    assert play.stored()[regulating.RECORDED["raise"]] == 75.0
+    # Whatever is measured, but not without a measurement
+    play.run(120)
+    assert play.function.gave == {"raise": 75.0}
+    play.context.latest_values.clear()
+    play.run()
+    assert play.function.gave == {"raise": 0.0} and "no measurement" in play.problem
+    # By hand is the user's word, and Resume gives it back to the program
+    play.run(97)
+    play.function.by_hand(40)
+    play.run(97)
+    assert play.function.gave == {"raise": 40.0} and play.shown.endswith("by hand")
+    play.function.resume()
+    play.run(97)
+    assert play.function.gave == {"raise": 75.0}
+    # A step without: it's held at the setpoint, and nothing is left of the boil
+    plan["setpoint_method"] = gives(20.0, step="Chill", power=None)
+    play.run(97)
+    assert play.function.gave == {"raise": 0.0} and "power" not in play.context.details
+
+
+def test_power_without_a_setpoint(play):
+    play.make("on_off", **BY_PLAN, power_value="heater", below=1, above=1, direction="raise")
+    plan = play.context.method_values
+    plan["setpoint_method"] = gives(what=Is.NOTHING, heater=True)
+    assert play.goes(97) is True and play.shown == "97, raising, as the program says"
+    assert regulating.SETPOINT not in play.stored()
+    assert play.function.hold() and play.run(97) and play.function.gave == {"raise": 100.0}
+    play.function.resume()
+    plan["setpoint_method"] = gives(what=Is.NOTHING, heater=False)
+    assert play.goes(97) is False
+    plan["setpoint_method"] = gives(what=Is.NOTHING, heater=None)
+    assert play.goes(97) is False and play.shown.startswith("Off")
+
+
+def test_it_follows_another_value_of_the_program(play):
+    play.make("follow", period=60, method=PLAN, value="pump", output=FAN)
+    plan = play.context.method_values
+    plan["method"] = gives(pump=True)
+    assert play.goes() is True
+    plan["method"] = gives(pump=None)
+    assert play.goes() is False and play.shown == 'Off, "Mash" has nothing for now'

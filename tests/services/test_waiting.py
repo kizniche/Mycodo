@@ -8,7 +8,7 @@ from mycodo import methods as calc
 from mycodo.module import uptime
 from mycodo.registry import InvalidOptions, Registry
 from mycodo.registry.options import Chosen
-from mycodo.services import DeviceService, MethodService, waiting
+from mycodo.services import DeviceService, MethodService, ServiceError, waiting
 from mycodo.services.methods import InvalidMethod
 from mycodo.services.places import Ran, after_off
 
@@ -246,3 +246,146 @@ def test_what_isnt_looked_at(boot):
     by_the_clock = calc.as_if_there(MASH)
     assert after_off(by_the_clock, CHOSEN, kept(), at, "now", True) is None
     assert after_off(None, CHOSEN, kept(), at, "now", True) is None
+
+
+# Other values of a program, and steps where somebody should be there
+
+BREW = {
+    "kind": "temperature",
+    "others": [{"name": "Hot water", "kind": "temperature"}, {"name": "Kettle full", "on_off": True}],
+}
+FILLS = {"name": "Fill", "value": None, "counts": "near", "by": "kettle_full", "others": {"kettle_full": True}}
+HEATS = {"name": "Heat", "value": 66, "counts": "near", "by": "hot_water", "others": {"hot_water": 78}}
+
+
+def brew(methods, *steps, name="Brew"):
+    made = methods.add("program", name, BREW)
+    return methods.set_rows(made.id, list(steps) or [FILLS, HEATS])
+
+
+def test_each_value_that_steps_wait_for_is_measured(devices, methods, kettle):
+    made = brew(methods)
+    ran = {"program": {"method": made.id}}
+    # Its own isn't waited for, so no measurement is needed for that
+    said = wrong(devices, "run_program", ran)
+    assert said == {"others": 'The program has steps that wait for "Hot water": add the measurement for that'}
+    hot, full = ({"value": id, "measurement": kettle[0]} for id in ("hot_water", "kettle_full"))
+    said = wrong(devices, "run_program", ran | {"others": [hot]})
+    assert said == {"others": 'The program has steps that wait for "Kettle full": add the measurement for that'}
+    said = wrong(devices, "run_program", ran | {"others": [full, hot | {"measurement": kettle[1]}]})
+    assert said["others"].startswith("Hot water: This is of the kind Humidity")
+    said = wrong(devices, "run_program", ran | {"others": [full, hot, hot]})
+    assert said == {"others": "One of the program's values is there twice"}
+    said = wrong(devices, "run_program", ran | {"others": [full, hot, hot | {"value": "gone"}]})
+    assert said == {"others.2.value": waiting.NO_SUCH_VALUE}
+    run = devices.add("function", "run_program", options=ran | {"others": [full, hot]})
+    # What goes by the run holds the hot water, and nothing by itself could
+    options = heats(made, kettle, run, setpoint_value="hot_water")
+    devices.add("function", "bang_bang", options=options)
+    assert "setpoint_method" in wrong(devices, "bang_bang", heats(made, kettle, setpoint_value="hot_water"))
+    # As close as it's waited for
+    [said] = wrong(devices, "bang_bang", options | {"below": 1.0}).values()
+    assert "step 2 of the program only counts within 1 °C" in said
+    # At or above can be reached from any distance, and the program's own isn't what's waited for
+    devices.add("function", "bang_bang", options=heats(made, kettle, run, below=3.0))
+
+
+def test_a_value_that_somebody_can_say_is_there_neednt_be_measured(devices, methods):
+    full = FILLS | {"tasks": [{"text": "The kettle is full", "ends": True}]}
+    made = brew(methods, full)
+    devices.add("function", "run_program", options={"program": {"method": made.id}})
+    other = brew(methods, FILLS | {"longest": 600, "then": "next"}, name="Other")
+    devices.add("function", "run_program", options={"program": {"method": other.id}})
+    third = brew(methods, FILLS | {"longest": 600}, name="Third")
+    assert "others" in wrong(devices, "run_program", {"program": {"method": third.id}})
+
+
+@pytest.mark.parametrize("more", [{"attended": True}, {"longest": 7200}])
+def test_a_program_that_can_stop_is_a_runs(devices, methods, kettle, more):
+    made = methods.add("program", "Boil", {"kind": "temperature"})
+    methods.set_rows(made.id, [{"name": "Boil", "length": 3600, "value": 98} | more])
+    said = wrong(devices, "bang_bang", heats(made, kettle))
+    assert said == {"setpoint_method": f"{waiting.NOBODY_GOES_ON} {waiting.RUN_IT}"}
+    run = devices.add("function", "run_program", options={"program": {"method": made.id}})
+    devices.add("function", "bang_bang", options=heats(made, kettle, run))
+
+
+def test_what_a_device_goes_by_stays(devices, methods, kettle):
+    made = brew(methods)
+    hot = {"value": "hot_water", "measurement": kettle[0]}
+    full = {"value": "kettle_full", "measurement": kettle[1]}
+    options = {"program": {"method": made.id}, "others": [hot, full]}
+    run = devices.add("function", "run_program", name="Brew day", options=options)
+    others = methods.get(made.id).settings["others"]
+    with pytest.raises(ServiceError, match='"Hot water" can\'t be taken away while .*: Brew day'):
+        methods.change(made.id, settings={"others": others[1:]})
+    changed = [others[0] | {"on_off": True, "kind": ""}, others[1]]
+    with pytest.raises(ServiceError, match='What "Hot water" is can\'t be changed while'):
+        methods.change(made.id, settings={"others": changed})
+    # Its name can be another, and what goes by it still finds it
+    methods.change(made.id, settings={"others": [others[0] | {"name": "Sparge water"}, others[1]]})
+    assert methods.get(made.id).settings["others"][0]["id"] == "hot_water"
+    # Another program with values of the same names fits at once
+    other = brew(methods, name="Another")
+    devices.update(run.id, options=options | {"program": {"method": other.id}})
+    methods.change(made.id, settings={"others": []}, rows=[{"name": "Mash", "value": 66, "length": 60}])
+
+
+def test_a_value_that_needs_a_unit_has_one(devices, methods, kettle):
+    made = brew(methods, {"name": "Mash", "value": 66, "length": 60, "others": {"hot_water": 78}})
+    given = heats(made, kettle)
+    assert (
+        "gives on and off" in wrong(devices, "bang_bang", given | {"setpoint_value": "kettle_full"})["setpoint_method"]
+    )
+    said = wrong(devices, "bang_bang", given | {"power_value": "hot_water"})
+    assert list(said) == ["power_value"]
+    devices.add("function", "bang_bang", options=given | {"power_value": "kettle_full"})
+    assert wrong(devices, "bang_bang", given | {"setpoint_value": "gone"}) == {"setpoint_value": waiting.NO_SUCH_VALUE}
+
+
+# After Mycodo was off, in a step where somebody should be there
+
+
+def attended(*which, near=False):
+    """Heat, boil and chill, an hour each, by the clock or by the measurement."""
+    counts = calc.Counts.NEAR if near else calc.Counts.ALWAYS
+    names = ("a", "Heat"), ("b", "Boil"), ("c", "Chill")
+    steps = (calc.Step(id, name, 3600.0, value=66.0, counts=counts, attended=id in which) for id, name in names)
+    return calc.Program(id="mash", name="Boil", kind="temperature", near=1.0, steps=tuple(steps))
+
+
+def stands_in(program, was, at, right=True):
+    found = after_off(program, CHOSEN, was, at, "now", right)
+    return calc.place(program, calc.Record.from_plain(found["record"]), at)
+
+
+def test_it_stands_after_any_time_off_where_somebody_should_be_there(boot):
+    was = kept()
+    boot["seconds"] += 5
+    at = NOW + timedelta(seconds=5)
+    for near in (False, True):
+        place = stands_in(attended("b", near=near), was, at)
+        assert (place.cut, place.off, place.step_time) == (True, 5.0, 0.0 if near else 600.0)
+        # Only in the step that says so
+        assert not stands_in(attended("a", near=near), was, at).cut
+        assert not stands_in(attended("c", near=near), was, at).cut
+
+
+def test_it_stands_when_it_came_to_such_a_step_meanwhile(boot):
+    was, program = kept(), attended("c")
+    boot |= {"id": "two", "seconds": 30.0}
+    # 50 minutes were left of the step it was in
+    assert not stands_in(program, was, NOW + timedelta(minutes=49)).cut
+    place = stands_in(program, was, NOW + timedelta(minutes=51))
+    assert (place.cut, place.record.step, place.step_time) == (True, "b", 600.0)
+    # Also when it would be over by now, and by the clock alone it goes on after any time
+    assert stands_in(program, was, NOW + timedelta(hours=9)).cut
+    assert after_off(attended(), CHOSEN, was, NOW + timedelta(hours=9), "now", True) is None
+    late = stands_in(attended("a"), was, NOW + timedelta(minutes=80))
+    assert not late.cut and late.record.step == "c"
+    # Until the right time is known, it stands
+    early = NOW - timedelta(days=9)
+    asks = after_off(program, CHOSEN, was, early, "now", False)
+    assert calc.place(program, calc.Record.from_plain(asks["record"]), early).cut
+    assert not stands_in(program, asks, NOW + timedelta(minutes=49)).cut
+    assert stands_in(program, asks, NOW + timedelta(minutes=51)).cut

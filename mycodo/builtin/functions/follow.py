@@ -109,6 +109,16 @@ MODULE: FunctionModule = {
             "frozen with it, and moved with it. Without one it begins when this is activated.",
         },
         {
+            "id": "value",
+            "type": "text",
+            "value_of": "method",
+            "label": "Which value of the program",
+            "live": True,
+            "show_if": _BY_METHOD,
+            "help": "For a program with more values than one, such as a pump beside a temperature: one that gives on "
+            "and off, or a percentage. The output is off in a step that has none for it.",
+        },
+        {
             "id": "wait_for_clock",
             "type": "boolean",
             "label": "Wait until the clock is right",
@@ -236,12 +246,13 @@ class Follow(Driving, Function):
 
     def _by_method(self) -> tuple[float | None, str, str]:
         """How much the method gives, what it says of itself, and what's missing. No amount: it gives nothing."""
-        answer = self.method("method")
+        answer = self.method("method").other(self.options.value or "")
         if answer.what is Is.NO_VALUE:
             return None, "", answer.why
         if answer.what is not Is.VALUE or answer.value is None:
             nothing = answer.what is Is.NOTHING and not (answer.stands is not None and answer.stands.cut)
-            return None, "the method has nothing for now" if nothing else says(answer).lower(), ""
+            where = f'"{answer.stands.name}"' if answer.stands is not None and answer.stands.name else "the method"
+            return None, f"{where} has nothing for now" if nothing else says(answer).lower(), ""
         said = says(answer) if answer.stands is not None else ""
         if isinstance(answer.value, bool):
             return 100.0 if answer.value else 0.0, said, ""

@@ -1826,11 +1826,13 @@ class DeviceService:
             problem = check_target(session, self._registry, reference.target, reference.id, declared)
             if problem:
                 errors[reference.option] = problem
-        for path, declared, chosen, measurement_id in option_tools.measured_alike(module.options, stored):
-            if path not in errors and (problem := self._misfit(session, declared["type"], chosen, measurement_id)):
+        for path, declared, chosen, measurement_id, which in option_tools.measured_alike(module.options, stored):
+            if path not in errors and (
+                problem := self._misfit(session, declared["type"], chosen, measurement_id, which)
+            ):
                 errors[path] = problem
-        for path, chosen, unit in option_tools.given_in(module.options, stored):
-            if path not in errors and (problem := self._not_in(session, chosen, unit)):
+        for path, chosen, unit, which in option_tools.given_in(module.options, stored):
+            if path not in errors and (problem := self._not_in(session, chosen, unit, which)):
                 errors[path] = problem
         if not errors:
             method_of = functools.partial(_method_of, session)
@@ -2159,18 +2161,26 @@ class DeviceService:
                     waiting += [link.channel_id for link in links(channel.device.options or {})]
         return errors
 
-    def _misfit(self, session: Session, chosen: str, chosen_id: str, measurement_id: str) -> str | None:
-        """Why the values of a chosen method or measurement can't be ones of another measurement, or None."""
+    def _misfit(
+        self, session: Session, chosen: str, chosen_id: str, measurement_id: str, which: str = ""
+    ) -> str | None:
+        """Why the values of a chosen method or measurement can't be ones of another measurement, or None.
+
+        :param which: which value of a program, by its ID, where that's not its own
+        """
         wanted, units = session.get(Measurement, measurement_id), self._registry.units
         if wanted is None:
             return None
         if chosen == "method":
-            method = session.get_one(Method, chosen_id)
-            if method.options.get("on_off"):
+            values = _values_of(session.get_one(Method, chosen_id), which)
+            if values is None:
+                # The option with that says so
+                return None
+            if values.get("on_off"):
                 return "This method gives on and off, and a number is needed here"
-            if method.options.get("difference"):
+            if values.get("difference"):
                 return "This method gives differences, and a value of its own is needed here"
-            kind = str(method.options.get("kind") or "")
+            kind = str(values.get("kind") or "")
             if not kind:
                 # Plain numbers are taken as they are
                 return None
@@ -2188,13 +2198,16 @@ class DeviceService:
             return None
         return f"This {what} is of the kind {names[0]}, which can't be converted to {names[1]}"
 
-    def _not_in(self, session: Session, method_id: str, unit: str) -> str | None:
+    def _not_in(self, session: Session, method_id: str, unit: str, which: str = "") -> str | None:
         """Why a method's values can't be in a unit, or None. On and off can, and so can plain numbers."""
-        method, units = session.get_one(Method, method_id), self._registry.units
-        kind = str(method.options.get("kind") or "")
-        if method.options.get("difference"):
+        method, units = session.get(Method, method_id), self._registry.units
+        values = _values_of(method, which) if method is not None else None
+        if values is None:
+            return None
+        kind = str(values.get("kind") or "")
+        if values.get("difference"):
             return "This method gives differences, and a value of its own is needed here"
-        if method.options.get("on_off") or not kind:
+        if values.get("on_off") or not kind:
             return None
         try:
             if units.convertible(units.values_in(kind), unit):
@@ -2512,6 +2525,15 @@ def _method(row: Method) -> methods.Method:
     from mycodo.services.methods import build
 
     return build(row.type, row.id, row.name, row.options, [(step.id, step.options) for step in row.steps])
+
+
+def _values_of(method: Method, which: str) -> Mapping[str, Any] | None:
+    """What a method's values are, as its settings say, or one of a program's other values, by its ID. None: it has no
+    such value."""
+    if not which:
+        return method.options
+    others = method.options.get("others") or ()
+    return next((one for one in others if isinstance(one, Mapping) and one.get("id") == which), None)
 
 
 def _method_of(session: Session, method_id: str) -> methods.Method | None:

@@ -63,8 +63,8 @@ class Option(TypedDict, total=False):
     # that's made from the device
     private: bool
     # Shown only when another option has a value: {"option": id, "equals": value} or {"option": id, "in": [values]}
-    # {"option": "mode", "equals": "exact"}, {"option": "mode", "in": [...]}, or for the type of the channel that's
-    # chosen in an option {"option": "fan", "types": ["pwm"]}
+    # {"option": "mode", "equals": "exact"}, {"option": "mode", "in": [...]}, {"option": "value", "given": True} for
+    # when it has any, or for the type of the channel that's chosen in an option {"option": "fan", "types": ["pwm"]}
     show_if: dict[str, Any]
     min: float
     max: float
@@ -111,6 +111,10 @@ class Option(TypedDict, total=False):
     # option of type duration that says how long Mycodo can have been off for it to go on by itself.
     measured_by: str
     goes_on_within: str
+    # For a method, for a program that waits for one of the values it has beside its own: the ID of the option of type
+    # group_list with their measurements. Each of its items has a text option whose ``value_of`` is this option, and a
+    # measurement option called ``measurement``. The module gives them to look() too.
+    others_by: str
     # For a device: it's only read from, and neither activated nor given commands
     reads: bool
     # For a measurement: the ID of the option with another one, which it has to convert to
@@ -118,6 +122,11 @@ class Option(TypedDict, total=False):
     # For a text: it's the ID of a command of the device chosen in this option of type device. Pages
     # offer that device's commands, and it's checked to be one of them when it's saved.
     command_of: str
+    # For a text: it's the ID of one of the values that the program in this option of type method has beside its own.
+    # Pages offer those, and nothing for its own. ``self.method("plan").other(value)`` is what the program gives for
+    # it. In a group_list it can also name an option that the list is beside. With ``values_in`` it has to be one
+    # in that unit, or on and off.
+    value_of: str
     addresses: list[str]
     # For a gpio_pin: "pwm" to offer the pins PWM is set up for first
     can: str

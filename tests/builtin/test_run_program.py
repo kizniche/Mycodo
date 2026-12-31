@@ -7,7 +7,7 @@ import pytest
 
 from mycodo.builtin.functions import run_program
 from mycodo.methods import Answer as MethodAnswer
-from mycodo.methods import Is, Passed, Stands, ToDo
+from mycodo.methods import Is, Passed, Side, Stands, ToDo
 from mycodo.module import ModuleError
 from mycodo.module.program import Missed
 from mycodo.module.testing import FakeContext, create
@@ -474,3 +474,63 @@ def test_what_was_told_isnt_told_again_as_its_step_ends():
     ran(context)
     passed = [replace(left(1)[0], undone=(("g", "Add the grain"),))]
     assert goes(function, context, at(2), passed) == [("ends", 1), ("begins", 2)]
+
+
+# A program with other values beside its own
+
+FULL = {"measurement": "7c0f4f0e-52a1-4a53-9a87-1a4c2f1f0a21"}
+MEASURED = {"measurement": PROBE, "others": [{"value": "full", "measurement": FULL}]}
+
+
+def fills(**more):
+    return waits(by="full", by_name="Kettle full", to=True, **more)
+
+
+def test_it_gives_the_program_all_its_measurements_and_says_what_it_waits_for():
+    function, context = made(fills(), **MEASURED)
+    function.run()
+    assert context.program_given == {"": PROBE["measurement"], "full": FULL["measurement"]}
+    assert context.shown.endswith('Germinate, until "Kettle full" is on') and context.problems[-1] == ""
+    ran(context)
+    assert goes(function, context, fills(reached=True, counting=True)) == [("reached", 1)]
+    # Beyond a value, with its unit
+    context.program_goal = 72.0
+    hot = waits(2, by="full", by_name="Hot water", to=72.0, side=Side.ABOVE, reached=True, late=True)
+    context.method_values[GROW], context.program_passed = hot, []
+    context.run_state["at"] = ["b", 1]
+    function.run()
+    assert [one["message"] for one in context.actions_run] == [
+        'Step 2, Vegetative: "Hot water" is at 72 or more',
+        'Step 2, Vegetative: "Hot water" isn\'t at 72 or more yet',
+    ]
+
+
+def test_a_value_that_nothing_measures():
+    function, context = made(fills(), measurement=PROBE)
+    function.run()
+    assert context.problems[-1] == 'The step waits for "Kettle full", and no measurement is chosen for that'
+    # Somebody says when it's full
+    goes(function, context, fills(to_do=(ToDo("t", "It's full", due=True, ends=True),)))
+    assert context.problems[-1] == ""
+
+
+def test_a_step_that_lasts_too_long():
+    function, context = made(at(1))
+    function.run()
+    ran(context)
+    # On to the next: what's told of it is that it was late, and then as for each that ends
+    late = [replace(one, overdue=True) for one in left(1)]
+    context.method_values[GROW], context.program_passed = at(2), late
+    function.run()
+    messages = [one["message"] for one in context.actions_run]
+    assert messages[0] == "Step 1, Germinate, took too long, and the next one begins"
+    assert ran(context) == [("late", 1), ("ends", 1), ("begins", 2)]
+    # It stops, and that's told at once: it isn't the right time that it waits for
+    stands = replace(at(2).stands, cut=True, too_long=True)
+    context.method_values[GROW] = MethodAnswer(Is.NOTHING, stands=stands)
+    function.run()
+    [told] = context.actions_run
+    assert told["message"] == 'Step 2, Vegetative, took longer than it can. "Resume" gives it that time once more'
+    assert ran(context) == [("stands", 2)]
+    assert goes(function, context, at(2)) == []
+    assert goes(function, context, MethodAnswer(Is.NOTHING, stands=stands)) == [("stands", 2)]

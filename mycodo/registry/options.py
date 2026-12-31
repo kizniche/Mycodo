@@ -96,7 +96,7 @@ REFERENCES: dict[str, tuple[str, type[_Value]]] = {
 _COMMON = {"id", "type", "label", "help", "default", "required", "section", "advanced", "private", "show_if", "live"}
 # The fields each type of option can have besides the common ones
 TYPES: dict[str, set[str]] = {
-    "text": {"min_length", "max_length", "pattern", "command_of", "finds"},
+    "text": {"min_length", "max_length", "pattern", "command_of", "value_of", "values_in", "finds"},
     "multiline_text": {"min_length", "max_length"},
     "secret": {"min_length", "max_length"},
     "integer": {"min", "max", "step", "unit"},
@@ -121,6 +121,7 @@ TYPES: dict[str, set[str]] = {
         "keeps_place",
         "by",
         "measured_by",
+        "others_by",
         "goes_on_within",
     },
     "gpio_pin": {"can"},
@@ -194,10 +195,13 @@ def _choice_values(choices: Sequence[Any]) -> list[Any]:
     return [choice["value"] if isinstance(choice, Mapping) else choice for choice in choices]
 
 
-def check_options(options: Any, field: str, top_level: bool = True, around: Any = ()) -> list[Problem]:
+def check_options(
+    options: Any, field: str, top_level: bool = True, around: Any = (), above: Sequence[Any] = ()
+) -> list[Problem]:
     """Everything wrong with how a list of options is declared.
 
     :param around: for the fields of a command: the module's options, whose measurement a value can belong to
+    :param above: for the options in a group_list: those the list is one of, whose method a value can be of
     """
     outside = [one for one in around if isinstance(one, Mapping)] if isinstance(around, list) else []
     if not isinstance(options, list):
@@ -236,7 +240,7 @@ def check_options(options: Any, field: str, top_level: bool = True, around: Any 
             problems.append(Problem(where, f"A {option_type} option has no {', '.join(sorted(unknown))}"))
         if option_type not in _SMALL_OBJECTS and not isinstance(option.get("label"), str):
             problems.append(Problem(where, "Add a label: the text shown next to the field"))
-        problems += _check_type(option, option_type, where, top_level)
+        problems += _check_type(option, option_type, where, top_level, options)
     for index, option in enumerate(options):
         if not isinstance(option, Mapping):
             continue
@@ -265,14 +269,15 @@ def check_options(options: Any, field: str, top_level: bool = True, around: Any 
                             "An option that's shown for some types of channel can't be required: look at it in setup()",
                         )
                     )
-            elif set(show_if) not in ({"option", "equals"}, {"option", "in"}) or (
-                "in" in show_if and not isinstance(show_if["in"], list)
+            elif set(show_if) not in ({"option", "equals"}, {"option", "in"}, {"option", "given"}) or (
+                ("in" in show_if and not isinstance(show_if["in"], list)) or show_if.get("given", True) is not True
             ):
                 problems.append(
                     Problem(
                         f"{field}[{index}].show_if",
-                        "show_if is {'option': id, 'equals': value}, {'option': id, 'in': [values]} or, for a "
-                        "channel, {'option': id, 'types': [types]}",
+                        "show_if is {'option': id, 'equals': value}, {'option': id, 'in': [values]}, "
+                        "{'option': id, 'given': True} for any value or, for a channel, {'option': id, 'types': "
+                        "[types]}",
                     )
                 )
         if "command_of" in option:
@@ -283,6 +288,14 @@ def check_options(options: Any, field: str, top_level: bool = True, around: Any 
                 problems.append(
                     Problem(f"{field}.{option.get('id')}", "'command_of' names the device option whose command it is")
                 )
+        if "value_of" in option:
+            near = [o for o in (*options, *above) if isinstance(o, Mapping) and o.get("id") == option["value_of"]]
+            if not near or near[0].get("type") != "method":
+                problems.append(
+                    Problem(f"{field}.{option.get('id')}", "'value_of' names the method option whose value it is")
+                )
+        elif option.get("type") == "text" and "values_in" in option:
+            problems.append(Problem(f"{field}.{option.get('id')}", "'values_in' goes with 'value_of'"))
         if option.get("type") == "measurement_value":
             here = [o for o in options if isinstance(o, Mapping)]
             target = next((o for o in (*here, *outside) if o.get("id") == option.get("of")), None)
@@ -312,6 +325,7 @@ def check_options(options: Any, field: str, top_level: bool = True, around: Any 
             ("starts_on", "date", "the date it begins on"),
             ("by", "device", "the run it's read by"),
             ("measured_by", "measurement", "the measurement its steps can wait for"),
+            ("others_by", "group_list", "the measurements for its other values"),
             ("goes_on_within", "duration", "how long Mycodo can have been off for it to go on by itself"),
         ):
             if option.get("type") == "method" and key in option:
@@ -319,6 +333,14 @@ def check_options(options: Any, field: str, top_level: bool = True, around: Any 
                 if target is None or target.get("type") != wanted:
                     problems.append(
                         Problem(f"{field}.{option.get('id')}", f"'{key}' names the {wanted} option with {what}")
+                    )
+                elif key == "others_by" and not _measures_others(target, option["id"]):
+                    problems.append(
+                        Problem(
+                            f"{field}.{option.get('id')}",
+                            "'others_by' names a list of items with a text option whose value_of is this option, and "
+                            "a measurement option called measurement",
+                        )
                     )
                 elif key == "by" and (target.get("modules") != [RUN_MODULE] or not target.get("reads")):
                     problems.append(
@@ -328,6 +350,13 @@ def check_options(options: Any, field: str, top_level: bool = True, around: Any 
                         )
                     )
     return problems
+
+
+def _measures_others(listed: Mapping[str, Any], method: Any) -> bool:
+    inside = [one for one in listed.get("options") or () if isinstance(one, Mapping)]
+    return any(one.get("value_of") == method for one in inside) and any(
+        one.get("id") == "measurement" and one.get("type") == "measurement" for one in inside
+    )
 
 
 def _holds_a_channel(option: Mapping[str, Any]) -> bool:
@@ -372,7 +401,9 @@ def _bad_step(step: Any, whole: bool) -> bool:
     return not step > 0 or (whole and step != int(step))
 
 
-def _check_type(option: Mapping[str, Any], option_type: str, where: str, top_level: bool) -> list[Problem]:
+def _check_type(
+    option: Mapping[str, Any], option_type: str, where: str, top_level: bool, beside: Sequence[Any] = ()
+) -> list[Problem]:
     problems = []
     if option_type in ("select", "multi_select"):
         choices = option.get("choices")
@@ -421,7 +452,7 @@ def _check_type(option: Mapping[str, Any], option_type: str, where: str, top_lev
         if not top_level:
             problems.append(Problem(where, "A group_list can't be inside another group_list"))
         else:
-            problems += check_options(option.get("options"), f"{where}.options", top_level=False)
+            problems += check_options(option.get("options"), f"{where}.options", top_level=False, above=beside)
     return problems
 
 
@@ -541,7 +572,9 @@ def _shown(option: Mapping[str, Any], options: Sequence[Mapping[str, Any]], valu
             # Which type the channel has is known to the pages only: they leave out what isn't for it
             holds = bool(value)
         else:
-            holds = value in show_if["in"] if "in" in show_if else value == show_if["equals"]
+            holds = value in show_if["in"] if "in" in show_if else value == show_if.get("equals")
+            if "given" in show_if:
+                holds = value not in (None, "", [])
         other = next((found for found in options if found["id"] == show_if["option"]), None)
         # Two options that each wait for the other are never shown
         if not holds or other is None or option["id"] in seen:
@@ -620,6 +653,15 @@ class Chosen:
     # seconds Mycodo can have been off for it to go on by itself
     measured_by: str = ""
     goes_on_within: float = GOES_ON_WITHIN
+    # Which of its program's values are gone by, by their IDs, where that's not its own: each with the path of the
+    # option that says so. And for one that measures: what's measured for them, by the ID of each.
+    values: tuple[tuple[str, str], ...] = ()
+    others_by: tuple[tuple[str, str], ...] = ()
+
+    @property
+    def other_values(self) -> set[str]:
+        """The IDs of the program's values that are gone by beside its own."""
+        return {value for _, value in self.values}
 
 
 def _chosen(
@@ -632,6 +674,19 @@ def _chosen(
 
     begins, on, by = given("day_begins"), given("starts_on"), given("by")
     measured_by, within = given("measured_by"), given("goes_on_within")
+    values_of = [
+        (str(one["id"]), str(values[one["id"]]))
+        for one in beside
+        if one.get("value_of") == option["id"] and one["id"] in shown and values.get(one["id"])
+    ]
+    others = []
+    listed = next((one for one in beside if one["id"] == option.get("others_by")), None)
+    named = next((one["id"] for one in (listed or {}).get("options", ()) if one.get("value_of") == option["id"]), "")
+    for index, item in enumerate(given("others_by") or ()):
+        if item.get(named):
+            values_of.append((f"{option['others_by']}.{index}.{named}", str(item[named])))
+            if item.get("measurement"):
+                others.append((str(item[named]), str(item["measurement"]["measurement"])))
     return Chosen(
         method,
         datetime.time.fromisoformat(begins) if begins else None,
@@ -640,6 +695,8 @@ def _chosen(
         str(by["device"]) if by else "",
         str(measured_by["measurement"]) if measured_by else "",
         float(within) if isinstance(within, int | float) else GOES_ON_WITHIN,
+        tuple(values_of),
+        tuple(others),
     )
 
 
@@ -668,25 +725,41 @@ def methods_chosen(
 
 def measured_alike(
     options: Sequence[Mapping[str, Any]], values: Mapping[str, Any]
-) -> Iterator[tuple[str, Mapping[str, Any], str, str]]:
+) -> Iterator[tuple[str, Mapping[str, Any], str, str, str]]:
     """What's chosen in each option whose values have to fit a measurement that's chosen in another
-    (``values_of``, ``converts_to``): the option's path and declaration, the ID of what's chosen, and the
-    measurement's ID. Not in an option that's hidden, nor while no measurement is chosen."""
+    (``values_of``, ``converts_to``): the option's path and declaration, the ID of what's chosen, the measurement's
+    ID, and for a method which of its values is gone by. Not in an option that's hidden, nor while no measurement is
+    chosen."""
     for path, option, value, shown in _walk(options, values):
         named = option.get("values_of") or option.get("converts_to")
         if not named or not value or not shown:
             continue
         measurement = get_path(values, f"{path.rpartition('.')[0]}.{named}".lstrip("."))
         if measurement:
-            yield path, option, str(value[option["type"]]), str(measurement["measurement"])
+            which = value_of(options, values, path) if option["type"] == "method" else ""
+            yield path, option, str(value[option["type"]]), str(measurement["measurement"]), which
 
 
-def given_in(options: Sequence[Mapping[str, Any]], values: Mapping[str, Any]) -> Iterator[tuple[str, str, str]]:
+def value_of(options: Sequence[Mapping[str, Any]], values: Mapping[str, Any], path: str) -> str:
+    """Which value of a method that's picked at a path is gone by, in an option beside it. Not those that say for
+    themselves what they're in (``values_in``), such as a power beside a setpoint."""
+    before, _, name = path.rpartition(".")
+    for at, option, value, shown in _walk(options, values):
+        if option.get("value_of") == name and "values_in" not in option and at.rpartition(".")[0] == before:
+            return str(value) if value and shown else ""
+    return ""
+
+
+def given_in(options: Sequence[Mapping[str, Any]], values: Mapping[str, Any]) -> Iterator[tuple[str, str, str, str]]:
     """The methods that have to give values of one unit (``values_in``), or on and off: the option's path, the
-    method's ID and the unit. Not in an option that's hidden."""
+    method's ID, the unit, and which of its values that's about. Not in an option that's hidden."""
     for path, option, value, shown in _walk(options, values):
-        if option.get("values_in") and value and shown:
-            yield path, str(value["method"]), str(option["values_in"])
+        if not (option.get("values_in") and value and shown):
+            continue
+        if option["type"] == "method":
+            yield path, str(value["method"]), str(option["values_in"]), value_of(options, values, path)
+        elif method := get_path(values, f"{path.rpartition('.')[0]}.{option['value_of']}".lstrip(".")):
+            yield path, str(method["method"]), str(option["values_in"]), str(value)
 
 
 def missing_required(options: Sequence[Mapping[str, Any]], values: Mapping[str, Any]) -> list[str]:

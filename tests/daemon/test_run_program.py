@@ -1023,3 +1023,111 @@ async def test_a_step_that_waits_for_something_goes_on_after_a_restart(
         assert "Cool, until" in await later.command(device.id, "done", {"task": "Take the lid off"})
     finally:
         await later.stop()
+
+
+# A program with other values beside its own, and steps that end in other ways
+
+BREW = {
+    "kind": "temperature",
+    "others": [{"name": "Hot water", "kind": "temperature"}, {"name": "Kettle full", "on_off": True}],
+}
+
+
+def brew_day(service, *steps, **options):
+    return service.set_rows(service.add("program", "Brew day", BREW | options).id, list(steps))
+
+
+def goes_by(devices, kettle, run, method, **options):
+    """One that has its setpoint from a run."""
+    options |= {"measurement": kettle.measurement, "setpoint_source": "method"}
+    options |= {"setpoint_method": {"method": method.id}, "setpoint_run": {"device": run.id}}
+    device = devices.add("function", "tracks", options=options)
+    return devices.update(device.id, enabled=True)
+
+
+async def test_a_step_waits_for_a_switch_and_then_for_other_water(
+    daemon, devices, notes, clock, service, kettle, tracks
+):
+    fill = {"name": "Fill", "value": None, "counts": "near", "by": "kettle_full", "others": {"kettle_full": True}}
+    heat = {"name": "Heat", "value": 66, "counts": "near", "by": "hot_water", "side": "above", "length": 3600}
+    method = brew_day(service, fill, heat | {"others": {"hot_water": 78}})
+    full = {"measurement": kettle.device.measurements[1].id}
+    others = [{"value": "kettle_full", "measurement": full}, {"value": "hot_water", "measurement": kettle.measurement}]
+    device = brew(devices, method, SimpleNamespace(measurement=None), others=others)
+    goes_by(devices, kettle, device, method, setpoint_value="hot_water")
+    kettle.cls.returns = {0: 68.0, 1: 0.0}
+    await daemon.start()
+    await shows(daemon, device, 'Fill, until "Kettle full" is on')
+    await eventually(lambda: tracks.answers and tracks.answers[-1].what is calc.Is.NOTHING)
+    kettle.cls.returns = {0: 68.0, 1: 1.0}
+    await shows(daemon, device, 'Heat, until "Hot water" is at 78 °C or more')
+    messages = ["Step 1, Fill, got what it waited for", "Step 1, Fill, ends", "Step 2, Heat, begins"]
+    await noted(notes, "Step 1, Fill, begins", *messages)
+    await eventually(lambda: tracks.answers[-1].value == 78.0)
+    # In the unit it's measured in: 194 °F is 90 °C, and hotter is no reason to wait
+    kettle.cls.returns = {0: 194.0, 1: 1.0}
+    await shows(daemon, device, "Heat, 1 h left")
+    await noted(notes, 'Step 2, Heat: "Hot water" is at 78 °C or more')
+
+
+async def test_where_somebody_should_be_there_it_stands_after_the_shortest_time_off(
+    daemon, devices, database, builtin, store, notes, clock, service, kettle, tracks, tmp_path, computer
+):
+    boil = {"name": "Boil", "value": 98, "length": 3600, "attended": True}
+    method = brew_day(service, {"name": "Heat", "value": 66, "length": 600}, boil)
+    device = brew(devices, method, SimpleNamespace(measurement=None))
+    goes_by(devices, kettle, device, method)
+    await daemon.start()
+    await shows(daemon, device, "Heat, until ")
+    await daemon.stop()
+    # In a step without that it goes on, by the clock
+    computer.seconds += 5
+    clock.on(seconds=5)
+    later = await later_on(daemon, database, builtin, store, clock, tmp_path)
+    await shows(later, device, "Heat, until ")
+    await on(later, device, clock, minutes=20)
+    await shows(later, device, "Boil, until ")
+    await later.stop()
+    notes.ran.clear()
+    tracks.answers.clear()
+    computer.seconds += 5
+    clock.on(seconds=5)
+    again = await later_on(daemon, database, builtin, store, clock, tmp_path)
+    try:
+        await shows(again, device, 'Boil, stands since Mycodo was off for 5 s, waits for "Resume"')
+        await noted(notes, 'Mycodo was off for 5 s. "Resume" goes on with step 2, Boil')
+        await eventually(lambda: tracks.answers)
+        assert {answer.what for answer in tracks.answers} == {calc.Is.NOTHING}
+        # 10 minutes and 5 seconds of it were over
+        said = await again.command(device.id, "resume", {})
+        ends = clock.now.astimezone() + timedelta(minutes=49, seconds=55)
+        assert said == f"Boil, until {ends:%Y-%m-%d %H:%M}"
+        await eventually(lambda: tracks.answers[-1].value == 98.0)
+    finally:
+        await again.stop()
+
+
+async def test_a_step_that_lasts_the_longest_it_can_stops_and_stays_so(
+    daemon, devices, database, builtin, store, notes, clock, service, kettle, tracks, tmp_path, computer
+):
+    heat = {"name": "Heat", "value": 66, "length": 0, "counts": "near", "longest": 1800}
+    method = brew_day(service, heat)
+    device = brew(devices, method, kettle)
+    goes_by(devices, kettle, device, method)
+    await daemon.start()
+    await shows(daemon, device, "Heat, until it's at 66 °C, at most 30 min more")
+    await eventually(lambda: tracks.answers and tracks.answers[-1].value == 66.0)
+    await noted(notes, "Step 1, Heat, begins")
+    clock.on(minutes=31)
+    await shows(daemon, device, 'Heat, stands since it lasted the longest it can, waits for "Resume"')
+    await noted(notes, 'Step 1, Heat, took longer than it can. "Resume" gives it that time once more')
+    await eventually(lambda: tracks.answers[-1].what is calc.Is.NOTHING)
+    await daemon.stop()
+    later = await later_on(daemon, database, builtin, store, clock, tmp_path)
+    try:
+        await shows(later, device, "Heat, stands since it lasted the longest it can")
+        assert "at most 30 min more" in await later.command(device.id, "resume", {})
+        kettle.reads(66)
+        await shows(later, device, "Finished")
+    finally:
+        await later.stop()

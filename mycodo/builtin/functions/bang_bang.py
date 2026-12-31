@@ -207,6 +207,11 @@ class BangBang(Regulating):
             self._on = ""
             self._save()
 
+    def begin_anew(self) -> None:
+        if self._on:
+            self._on = ""
+            self._save()
+
     def _percent(self, side: str) -> float:
         """100 for one that's on or off."""
         on = side == self._on

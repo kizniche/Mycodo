@@ -478,3 +478,82 @@ def test_a_cycle_changes_together_with_its_points(service, day):
     with pytest.raises(InvalidMethod):
         service.change(day.id, name="Other", settings={"cycle": "day"}, rows=[{"time": "x", "value": 1}])
     assert service.get(day.id) == changed
+
+
+# A program's other values, and how its steps end
+
+BREW = {
+    "kind": "temperature",
+    "others": [
+        {"name": "Hot water", "kind": "temperature", "unit": "fahrenheit"},
+        {"name": " Pumpe für Würze ", "on_off": True},
+        {"name": "Power", "kind": "duty_cycle", "unit": "celsius"},
+        {"name": "Hot  water!"},
+        {"name": "%"},
+    ],
+}
+
+
+def test_a_programs_other_values_have_ids_from_their_names(service):
+    made = service.add("program", "Brew", BREW)
+    others = made.settings["others"]
+    assert [one["id"] for one in others] == ["hot_water", "pumpe_für_würze", "power", "hot_water_2", "value"]
+    assert others[1]["name"] == "Pumpe für Würze"
+    # A unit that isn't one of its kind's is none
+    assert [one["unit"] for one in others[:3]] == ["fahrenheit", "", ""]
+    renamed = service.change(made.id, settings={"others": [others[0] | {"name": "Sparge"}, *others[1:]]})
+    assert renamed.settings["others"][0] == others[0] | {"name": "Sparge"}
+    assert [one["id"] for one in service.copy(made.id).settings["others"]] == [one["id"] for one in others]
+    program, _ = service.built(made.id)
+    # As for the program's own, a temperature has a degree that's close enough
+    assert [one.near for one in program.others] == [1.0, None, None, None, None]
+
+
+def test_a_step_with_other_values_and_an_ending_of_its_own(service):
+    made = service.add("program", "Brew", BREW)
+    step = {
+        "name": "Strike",
+        "value": 66,
+        "counts": "near",
+        "by": "hot_water",
+        "side": "above",
+        "others": {"hot_water": 78, "pumpe_für_würze": True, "power": None},
+        "longest": 5400,
+        "then": "stop",
+        "attended": True,
+        "tasks": [{"text": "It's hot", "ends": True}],
+    }
+    found = service.add_row(made.id, step)
+    [row] = found.rows
+    # What gives nothing isn't kept: a value that's added later gives nothing either
+    assert row.options["others"] == {"hot_water": 78.0, "pumpe_für_würze": True}
+    program, _ = service.built(made.id)
+    built = program.steps[0]
+    assert (built.by, built.side, built.longest, built.then) == ("hot_water", "above", 5400.0, "stop")
+    assert built.attended and built.tasks[0].ends and dict(built.others) == row.options["others"]
+    for wrong in ({"by": "gone"}, {"others": {"gone": 3}}, {"others": {"hot_water": True}}, {"then": "next"}):
+        with pytest.raises(InvalidMethod) as refused:
+            service.change_row(made.id, row.id, wrong)
+        assert refused.value.row == 1
+    with pytest.raises(InvalidMethod, match="kind of measurement"):
+        service.change(made.id, settings={"others": [*found.settings["others"], {"name": "No", "kind": "nonsense"}]})
+    # One that's taken away goes out of the steps, except where a step waits for it
+    others = found.settings["others"]
+    left = service.change(made.id, settings={"others": [others[0]]})
+    assert left.rows[0].options["others"] == {"hot_water": 78.0}
+    with pytest.raises(InvalidMethod) as refused:
+        service.change(made.id, settings={"others": []})
+    assert refused.value.row == 1
+
+
+def test_a_program_from_before_there_were_any(service, database):
+    made = service.add("program", "Old", {"kind": "temperature"})
+    made = service.add_row(made.id, {"name": "Mash", "length": 3600, "value": 66})
+    before, _ = service.built(made.id)
+    with database.write() as session:
+        row = session.get_one(Method, made.id)
+        row.options = {key: value for key, value in row.options.items() if key != "others"}
+        new = ("others", "by", "side", "longest", "then", "attended")
+        for step in row.steps:
+            step.options = {key: value for key, value in step.options.items() if key not in new}
+    assert service.built(made.id)[0] == before

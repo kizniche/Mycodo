@@ -11,7 +11,8 @@ converted here.
 import datetime
 import hashlib
 import math
-from collections.abc import Mapping, Sequence
+import re
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal
 
@@ -48,10 +49,13 @@ from mycodo.methods import (
     Laid,
     MethodError,
     Of,
+    Other,
+    Overdue,
     Point,
     Program,
     Repeat,
     Schedule,
+    Side,
     Sine,
     Step,
     Task,
@@ -171,6 +175,23 @@ class ScheduleSettings(_Settings):
 NEAR_AT_FIRST = {"temperature": 1.0}
 
 
+class OtherStored(_Stored):
+    """A value a program has beside its own."""
+
+    # What it's found by, in this program and in others with a value of the name. One that's new gets one from that.
+    id: str = Field("", max_length=64)
+    name: str = Field(max_length=NAME_MAX)
+    on_off: StrictBool = False
+    # A kind of measurement's ID; nothing for a plain number
+    kind: str = ""
+    lowest: _Number | None = None
+    highest: _Number | None = None
+    # In the storage unit of its kind, as a difference
+    near: _Number | None = None
+    # As the program's own: only what the pages show and take it in
+    unit: str = ""
+
+
 class ProgramSettings(_Settings):
     repeat: Repeat = Repeat.ONCE
     times: StrictInt = 1
@@ -182,6 +203,8 @@ class ProgramSettings(_Settings):
     # For steps that count by what's measured
     near: _Number | None = None
     away: Away = Away.WAIT
+    # The values it has beside its own
+    others: list[OtherStored] = []
 
 
 class PointStored(_Stored):
@@ -206,7 +229,9 @@ class TaskStored(_Stored):
     # Seconds after the step's beginning or before its end
     after: _Number = 0.0
     of: Of = Of.BEGIN
+    # The step waits for it, or is over once it's done
     waits: StrictBool = False
+    ends: StrictBool = False
 
 
 class StepStored(_Stored):
@@ -226,6 +251,15 @@ class StepStored(_Stored):
     within: _Number = 0.0
     # What's to do in it
     tasks: list[TaskStored] = []
+    # The program's other values, by their IDs. One that's left out gives nothing.
+    others: dict[str, _Value] = {}
+    # Which value it waits for, where that's not the program's own, and on which side of it
+    by: str = ""
+    side: Side = Side.NEAR
+    # Seconds that it can last at most, from its beginning. 0: as long as it takes
+    longest: _Number = 0.0
+    then: Overdue = Overdue.STOP
+    attended: StrictBool = False
 
     @model_validator(mode="after")
     def _only_what_follows_names_one(self) -> "StepStored":
@@ -270,7 +304,22 @@ def _checked(model: type[_Stored], given: Mapping[str, Any], about: str = "", ro
     if isinstance(checked, StepStored):
         for task in checked.tasks:
             task.id = task.id or new_id()
+        checked.others = {id: value for id, value in checked.others.items() if value is not None}
+    if isinstance(checked, ProgramSettings):
+        taken = {one.id for one in checked.others}
+        for one in checked.others:
+            one.name = one.name.strip()
+            if not one.id:
+                one.id = _id_of(one.name, taken)
+                taken.add(one.id)
     return checked.model_dump(mode="json")
+
+
+def _id_of(name: str, taken: Collection[str]) -> str:
+    """The ID of a program's value, from its name: the same in every program with a value of that name, so what goes
+    by "Hot water" finds it in each."""
+    plain = re.sub(r"\W+", "_", name.casefold()).strip("_")[:40] or "value"
+    return next(each for each in (plain, *(f"{plain}_{number}" for number in range(2, 1000))) if each not in taken)
 
 
 def build(
@@ -338,7 +387,13 @@ def build(
                 one.counts,
                 one.near,
                 one.within,
-                tuple(Task(task.id, task.text, task.after, task.of, task.waits) for task in one.tasks),
+                tuple(Task(task.id, task.text, task.after, task.of, task.waits, task.ends) for task in one.tasks),
+                one.by,
+                one.side,
+                tuple(one.others.items()),
+                one.longest,
+                one.then,
+                one.attended,
             )
             for (row_id, _), one in zip(rows, stored, strict=True)
         ),
@@ -350,6 +405,18 @@ def build(
         end_value=settings.end_value,
         near=settings.near if settings.near is not None else NEAR_AT_FIRST.get(settings.kind),
         away=settings.away,
+        others=tuple(
+            Other(
+                one.id,
+                one.name,
+                one.on_off,
+                one.kind,
+                one.lowest,
+                one.highest,
+                one.near if one.near is not None else NEAR_AT_FIRST.get(one.kind),
+            )
+            for one in settings.others
+        ),
         **common,
     )
 
@@ -543,6 +610,8 @@ class MethodService:
                 if uses:
                     users = ", ".join(sorted({use.owner_name for use in uses}))
                     raise NotAllowed(f"What its values are can't be changed while something uses it: {users}")
+                if row.type == PROGRAM:
+                    self._change_others(session, row, before.get("others") or [])
                 # One that wasn't stored as a method is had no cycle that its points were set for
                 if rows is None and row.type == SCHEDULE and row.steps and row.id in was:
                     self._keep_points(row, before)
@@ -550,6 +619,27 @@ class MethodService:
                 self._replace(row, rows)
             self._save(session, row, was, was.get(row.id))
             return self._info_after(session, row.id)
+
+    def _change_others(self, session: Session, row: db.Method, before: Sequence[Mapping[str, Any]]) -> None:
+        """What follows from other settings of a program's other values: what goes by one keeps what it is, and one
+        that's taken away goes out of the steps."""
+        now = {one["id"]: one for one in row.options["others"]}
+        gone_by = waiting.gone_by(session, self._registry, row.id)
+        for was in before:
+            users = ", ".join(gone_by.get(str(was.get("id")), ()))
+            its = now.get(was.get("id"))
+            if users and its is None:
+                raise NotAllowed(f'"{was.get("name")}" can\'t be taken away while something goes by it: {users}')
+            if (
+                users
+                and its is not None
+                and any(its[key] != was.get(key, _DEFAULTS[key]) for key in ("on_off", "kind"))
+            ):
+                raise NotAllowed(f'What "{was.get("name")}" is can\'t be changed while something goes by it: {users}')
+        if {str(one.get("id")) for one in before} - set(now):
+            for step in row.steps:
+                left = {id: value for id, value in (step.options.get("others") or {}).items() if id in now}
+                step.options = {**step.options, "others": left}
 
     def _keep_points(self, row: db.Method, before: Mapping[str, Any]) -> None:
         """Its points after its settings changed and they weren't given anew.
@@ -801,19 +891,23 @@ class MethodService:
         if "laid" in given:
             raise InvalidMethod("What's laid over a method is changed by itself, not with its settings")
         checked = _checked(_SETTINGS[type], {**stored, **given})
-        if checked["unit"]:
-            try:
-                fits = not checked["on_off"] and checked["unit"] in self.units_for(
-                    checked["kind"], checked["difference"]
-                )
-            except UnitError:
-                fits = False
-            if not fits and given.get("unit"):
+        if checked["unit"] and not self._shown_in(checked):
+            if given.get("unit"):
                 raise InvalidMethod("Its values can't be shown in that unit")
-            if not fits:
-                # Values of another kind now: the unit of the one before isn't one of theirs
-                checked["unit"] = ""
+            # Values of another kind now: the unit of the one before isn't one of theirs
+            checked["unit"] = ""
+        for one in checked.get("others", ()):
+            if one["unit"] and not self._shown_in(one):
+                one["unit"] = ""
         return checked
+
+    def _shown_in(self, values: Mapping[str, Any]) -> bool:
+        """Whether values of a kind can be shown in the unit that's set for them."""
+        try:
+            units = self.units_for(values["kind"], bool(values.get("difference")))
+        except UnitError:
+            return False
+        return not values["on_off"] and values["unit"] in units
 
     @staticmethod
     def _build(row: db.Method) -> methods.Method:
@@ -833,8 +927,8 @@ class MethodService:
         """Why a method can't be used as it is, with the methods there are, or nothing."""
         try:
             methods.check(method)
-            if method.kind:
-                self._registry.units.kind(method.kind)
+            for kind in _kinds(method):
+                self._registry.units.kind(kind)
             methods.check_laid(method, every)
         except (MethodError, UnitError) as error:
             return str(error)
@@ -844,9 +938,9 @@ class MethodService:
         """Why a method can't be saved like that, with the methods there are, or None."""
         try:
             methods.check(method)
-            if method.kind:
+            for kind in _kinds(method):
                 try:
-                    self._registry.units.kind(method.kind)
+                    self._registry.units.kind(kind)
                 except UnitError:
                     return InvalidMethod("Choose a kind of measurement that there is")
             methods.check_laid(method, every)
@@ -892,8 +986,9 @@ class MethodService:
             wrong = self._fault(holder, every)
             if wrong:
                 raise InvalidMethod(f"'{holder.name}' uses it: {wrong}")
-        if isinstance(now, Program) and methods.by_measurement(now) and not mending:
-            # Steps that wait for the measurement: who runs it has to know that, and hold it close enough
+        if isinstance(now, Program) and (methods.can_stand(now) or now.others) and not mending:
+            # Steps that wait for the measurement: who runs it has to know that, and hold it close enough. And what
+            # goes by one of its other values needs that one.
             had = waiting.program_problems(session, self._registry, now, was.get)
             for device_id, problem in waiting.program_problems(session, self._registry, now, every.get).items():
                 if device_id not in had:
@@ -979,6 +1074,12 @@ class MethodService:
 
 
 _DEFAULTS: Mapping[str, Any] = {"on_off": False, "kind": "", "difference": False}
+
+
+def _kinds(method: methods.Method) -> list[str]:
+    """The kinds of measurement a method's values are of."""
+    others = [one.kind for one in method.others] if isinstance(method, Program) else []
+    return [kind for kind in (method.kind, *others) if kind]
 
 
 def _last(rows: Sequence[db.Method]) -> int:

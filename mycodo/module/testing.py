@@ -384,6 +384,8 @@ class FakeContext:
         self.program_carried: dict[str, str] = {}
         # The value its step waits for, and whether the measurement it was given has one that's new enough
         self.program_goal: float | None = None
+        # The measurements it was given last, by the ID of the program's value that each is for
+        self.program_given: dict[str, str] = {}
         self.program_measured = True
         # What was to do in the steps before and wasn't done
         self.program_missed: list[Missed] = []
@@ -429,6 +431,8 @@ class FakeContext:
 
         def ask(do: str, given: Mapping[str, Any]) -> Mapping[str, Any]:
             if do == "look":
+                own = {"": given["measurement"]} if given.get("measurement") else {}
+                self.program_given = {**own, **(given.get("others") or {})}
                 answer = self.method(option)
                 if answer.stands is None:
                     return {"answer": answer.plain()}
@@ -441,7 +445,7 @@ class FakeContext:
                 }
                 found |= {
                     "goal": self.program_goal,
-                    "measured": bool(given.get("measurement")) and self.program_measured,
+                    "measured": answer.stands.by in self.program_given and self.program_measured,
                     "missed": [one.plain() for one in self.program_missed],
                 }
                 over_in = self.program_over_in

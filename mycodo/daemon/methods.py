@@ -165,7 +165,7 @@ def _needs_the_clock(one: Picked, kept: Mapping[str, Any] | None, run: str) -> b
         return True
     if kept is None or kept.get("method") != one.id:
         return one.chosen.starts_on is not None
-    if isinstance(one.method, Program) and calc.by_measurement(one.method):
+    if isinstance(one.method, Program) and calc.can_stand(one.method):
         record = kept.get("record")
         place = Record.from_plain(record) if isinstance(record, Mapping) else Record()
         step = next((step for step in one.method.steps if step.id == place.step), None)
@@ -332,7 +332,7 @@ def _happened(record: Record, found: Place) -> bool:
         return True
     if record.waiting != found.waiting or (record.finished is None) != (found.record.finished is None):
         return True
-    return (before.reached, before.line, before.late) != (now.reached, now.line, now.late)
+    return any(getattr(before, name) != getattr(now, name) for name in ("reached", "line", "late", "cut"))
 
 
 def _counts(record: Record) -> bool:
@@ -392,7 +392,7 @@ class DeviceMethods:
         the one of the device that's started after it, nor after what's saved of it was emptied."""
         with self._lock:
             for option, one in self._picked.items():
-                if not isinstance(one.method, Program) or not calc.by_measurement(one.method):
+                if not isinstance(one.method, Program) or not calc.can_stand(one.method):
                     continue
                 kept = self._kept(option)
                 if kept is None or kept.get("here") != self._methods.run:
@@ -662,7 +662,7 @@ class DeviceMethods:
         """What's kept of a program that's at a place now."""
         now = passed_too(kept, found.passed, len(program.steps))
         now = missed_before(program, found.record, now) | {"record": found.record.plain()}
-        if calc.by_measurement(program):
+        if calc.can_stand(program):
             now["here"] = self._methods.run
             if not found.cut:
                 now["ran"] = self._ran()
@@ -671,25 +671,33 @@ class DeviceMethods:
     def _ran(self) -> dict[str, Any]:
         return Ran.now(self._methods.run, self._now(), self._right).plain()
 
-    def waits_for(self, option: Any) -> str:
-        """The kind of measurement that steps of the program in an option wait for, or nothing."""
+    def waits_for(self, option: Any) -> dict[str, str]:
+        """What steps of the program in an option wait for: the kind of measurement of each such value, or nothing for
+        one that has none, by the value's ID. The program's own is under ""."""
         with self._lock:
             path = self.option_of(option) if option else None
             method = self._picked[path].method if path is not None else None
-        return method.kind if isinstance(method, Program) and calc.by_measurement(method) else ""
+        if not isinstance(method, Program):
+            return {}
+        found = {}
+        for value in {step.by for step in method.steps if calc.counts_near(step)}:
+            other = calc.other_of(method, value) if value else method
+            if other is not None:
+                found[value] = other.kind
+        return found
 
     def _tell_it(self, option: str, program: Program, one: Picked, given: Mapping[str, Any]) -> bool:
-        """Tell a program what's measured. Its place is kept in memory each time, where what reads by it finds it,
-        and written down when something happened to it and once in a while. Returns whether what reads by it has to
-        know: something did, or its time counts now, or doesn't any more."""
+        """Tell a program what's measured, or only that it's run. Its place is kept in memory each time, where what
+        reads by it finds it, and written down when something happened to it and once in a while. Returns whether what
+        reads by it has to know: something did, or its time counts now, or doesn't any more."""
         kept, now, steady = self._kept(option) or {}, self._now(), time.monotonic()
         last, self._told[option] = self._told.get(option), steady
         passed = steady - last if last is not None else None
         if passed is not None and passed > float(given.get("max_age") or 0.0) + TOLD_LATE:
             # What was in between isn't known
             passed = None
-        value, at = given.get("measured"), given.get("at")
-        measured = calc.Measured(float(value), float(at or 0.0)) if value is not None else None
+        came = given.get("measured") or {}
+        measured = {id: calc.Measured(float(value), float(at)) for id, (value, at) in came.items()}
         record = record_of(kept, now)
         begins = new_day(one.chosen, kept)
         found = calc.told(program, record, now, measured, passed, begins, most=STEPS_AT_ONCE)
@@ -727,7 +735,7 @@ class DeviceMethods:
             if method is None or kept is None:
                 raise ModuleError(one.fault or "It hasn't started")
             if do == "look":
-                if calc.by_measurement(method):
+                if calc.can_stand(method):
                     tells = self._tell_it(path, method, one, given)
                     kept = self._kept(path) or kept
                 looked = self._look(path, method, kept)

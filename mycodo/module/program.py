@@ -75,7 +75,8 @@ class Look:
     # When another program was picked and goes on at the place of the one before: the step it was in, by its ID,
     # and the step of the other program that goes on as that one
     carried: Mapping[str, str] = field(default_factory=dict)
-    # For a step that waits for the measurement that was given: its value, in the unit of that measurement
+    # For a step that waits for a measurement that was given: the value it waits for, in the unit of that measurement.
+    # Not for one that waits until something is on or off: ``answer.stands.to`` says which.
     goal: float | None = None
     # And whether there was a value of it that's new enough
     measured: bool = False
@@ -100,7 +101,9 @@ class Run:
         """What the program gives now, and where it stands: as ``self.method()``."""
         return self._answer("answer")
 
-    def look(self, measurement: Any = None, max_age: float = COUNTS_FOR) -> Look:
+    def look(
+        self, measurement: Any = None, max_age: float = COUNTS_FOR, others: Mapping[str, Any] | None = None
+    ) -> Look:
         """Where it stands, with the steps it passed since this was asked last, both of the same moment. While
         it can't be said where it stands (``answer.stands`` is None), the steps are kept for the next time.
 
@@ -109,9 +112,13 @@ class Run:
         step stands between two of those.
 
         :param max_age: seconds a value of it can be old. An older one is none, and nothing counts then
+        :param others: the measurements for the program's other values, by the ID of each value
         """
         named = getattr(measurement, "measurement", measurement)
-        found = self._ask("look", {"measurement": str(named), "max_age": float(max_age)} if named else {})
+        given: dict[str, Any] = {"measurement": str(named)} if named else {}
+        beside = {str(value): str(getattr(one, "measurement", one)) for value, one in (others or {}).items() if one}
+        given |= {"others": beside} if beside else {}
+        found = self._ask("look", given | ({"max_age": float(max_age)} if given else {}))
         passed = (Passed.from_plain(one) for one in found.get("passed") or ())
         return Look(
             Answer.from_plain(found.get("answer") or {}),
