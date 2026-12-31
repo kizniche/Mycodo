@@ -29,7 +29,7 @@ from starlette.exceptions import HTTPException
 
 from mycodo import __version__
 from mycodo.config import Config
-from mycodo.db import Database, Permission, current_revision, upgrade
+from mycodo.db import Database, DeviceKind, Permission, current_revision, upgrade
 from mycodo.measurements import InfluxDBStore, MeasurementStore
 from mycodo.registry import Registry
 from mycodo.registry.blueprints import Blueprints
@@ -49,6 +49,7 @@ from mycodo.services.making import BlueprintMaker
 from mycodo.services.notifications import NotificationService
 from mycodo.services.settings import SettingsService
 from mycodo.services.setups import SetupService
+from mycodo.services.statistics import Statistics
 from mycodo.services.users import DENSITIES, MENU_PLACES, NAME_MAX, OVERVIEW, THEMES
 from mycodo.text import is_sound, sound
 from mycodo.units.database import load_units
@@ -59,6 +60,7 @@ from mycodo.web import dashboards as dashboard_pages
 from mycodo.web import devices as device_pages
 from mycodo.web import methods as method_pages
 from mycodo.web import notifications as notification_pages
+from mycodo.web import statistics as statistics_pages
 from mycodo.web import system as system_pages
 from mycodo.web import updates as update_pages
 from mycodo.web.api import create_api
@@ -170,6 +172,7 @@ def create_app(
             upgrade(database)
     users = UserService(database, hasher=hasher)
     own_settings, updating = SettingsService(database), updating or Updating()
+    statistics = Statistics(own_settings, lambda: len(devices.all(DeviceKind.OUTPUT)), lambda: updating.installed)
     # Where past values are read from. Made when first asked for, inside the server's own loop, and
     # not at all where InfluxDB isn't set up.
     stores: dict[str, MeasurementStore] = {"store": store} if store is not None else {}
@@ -201,11 +204,14 @@ def create_app(
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        looking = asyncio.create_task(look_daily(updating, own_settings))
+        once_a_day = [
+            asyncio.create_task(look_daily(updating, own_settings)),
+            asyncio.create_task(statistics_pages.send_daily(statistics)),
+        ]
         yield
-        looking.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await looking
+        for task in once_a_day:
+            task.cancel()
+        await asyncio.gather(*once_a_day, return_exceptions=True)
         # The web server stops: so do its lines to the daemon and to InfluxDB
         for line in (daemon, stores.get("store")):
             close = getattr(line, "close", None)
@@ -528,7 +534,8 @@ def create_app(
     blueprint_file_pages.add_pages(app, site, setups, maker)
     blueprint_pages.add_pages(app, site, setups)
     notification_pages.add_pages(app, site, site.notifications)
-    system_pages.add_pages(app, site, config.data_dir, updating, own_settings)
+    system_pages.add_pages(app, site, config.data_dir, updating, own_settings, statistics)
+    statistics_pages.add_pages(app, site, statistics)
     update_pages.add_pages(app, site, updating, own_settings, config.database)
     # The API is an application of its own: its description lists its addresses and none of the pages'
     api = create_api(

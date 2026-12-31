@@ -610,27 +610,29 @@ async def test_one_that_asks_without_end_is_slowed_down(daemon, add, monkeypatch
 async def test_what_one_sends_in_one_go_doesnt_hold_up_the_rest(daemon, add, monkeypatch):
     device = await add()
     told = apart.Guest._told
+    # The time spent on reading before each turn of the rest: the reading alone, whatever else the computer is doing
+    turns = [0.0]
 
     def slowly(self, what, given):
         # As with a log that takes its time, on a slow system
         time.sleep(0.002)
+        turns[-1] += 0.002
         told(self, what, given)
 
     monkeypatch.setattr(apart.Guest, "_told", slowly)
-    loop, late = asyncio.get_running_loop(), [0.0]
 
     async def tick():
         while True:
-            before = loop.time()
-            await asyncio.sleep(0.005)
-            late[0] = max(late[0], loop.time() - before - 0.005)
+            await asyncio.sleep(0)
+            if turns[-1]:
+                turns.append(0.0)
 
     ticking = asyncio.ensure_future(tick())
     # Within what it can say at once, so nothing makes it wait: 400 lines are about 0.8 seconds of reading
     await do(daemon, device, "for one in range(400): self.log.warning('x' * 500)")
     await asyncio.sleep(0.3)
     ticking.cancel()
-    assert late[0] < 0.1, late
+    assert sum(turns) > 0.7 and max(turns) < 0.1, max(turns)
 
 
 async def test_threads_that_wait_for_edges_leave_room_for_the_rest(daemon, add, monkeypatch):

@@ -75,6 +75,7 @@ nav:
     - Writing a Blueprint: understand/blueprint-file.md
     - Notifications: understand/notifications.md
     - Updating Mycodo, and going back: understand/updating.md
+    - Anonymous statistics: understand/statistics.md
     - Holding a setpoint: understand/holding.md
     - "Methods: schedules and programs": understand/methods.md
     - Modules, and where their code runs: understand/modules.md

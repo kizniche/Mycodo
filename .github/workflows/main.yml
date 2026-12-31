@@ -141,6 +141,8 @@ jobs:
         run: pip install "uv==${UV_VERSION}"
       - name: Install nginx, which serves the web interface
         run: command -v nginx || (sudo apt-get update && sudo apt-get install -y nginx)
+      - name: Keep these installations out of Mycodo's statistics
+        run: echo "127.0.0.1 fungi.kylegabriel.com" | sudo tee -a /etc/hosts
       - name: Install Mycodo with the system's Python
         # Ports of its own: whatever the runner has on 80 doesn't decide where the checks below look
         run: >-
