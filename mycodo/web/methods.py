@@ -32,6 +32,7 @@ from mycodo.methods.schedule import MONTHS, WEEKDAYS
 from mycodo.methods.words import says
 from mycodo.module.program import PROGRAM as RUN_PROGRAM
 from mycodo.registry import LoadedModule
+from mycodo.registry.options import value_of
 from mycodo.services import DeviceInfo, InUse, LoginInfo, MethodInfo, NotFound, ServiceError, Standing
 from mycodo.services.methods import NEAR_AT_FIRST, PROGRAM, SCHEDULE, InvalidMethod, all_held, build
 from mycodo.text import lasts
@@ -65,6 +66,10 @@ BEZIER = ("shift_angle", "x0", "y0", "x1", "y1", "x2", "y2", "x3", "y3")
 _ROW = re.compile(r"row\.(\d{1,6})\.(\w+)")
 # In a step's row: something to do in it
 _TASK = re.compile(r"task(\d{1,3})_([a-z_]+)")
+# In a program's settings: a value it has beside its own
+_OTHER = re.compile(r"other\.(\d{1,3})\.([a-z_]+)")
+# What a task's being done does to its step
+WAITS, ENDS, GOES_ON = "wait", "end", "go"
 
 Typed = dict[str, str]
 
@@ -97,7 +102,6 @@ class Shown:
     def of_method(cls, units: Units, info: MethodInfo) -> "Shown":
         """How a method's values are shown: in its unit, or in the one they're stored in where one of them can't be
         in its unit, such as 0 in one that's a logarithm. Its page then opens, and its unit can be changed there."""
-        found = cls.of(units, info.settings)
         shape = info.settings.get("shape")
         numbers = [info.settings.get(name) for name in ("lowest", "highest", "end_value")]
         numbers += [row.options.get("value") for row in info.rows]
@@ -105,12 +109,18 @@ class Shown:
             numbers += [each for name, each in shape.items() if name[0] == "y"]
             if shape.get("type") == "sine" and all(map(_is_number, (shape.get("shift_y"), shape.get("amplitude")))):
                 numbers += [shape["shift_y"] - shape["amplitude"], shape["shift_y"] + shape["amplitude"]]
+        return cls.for_numbers(units, info.settings, numbers)
+
+    @classmethod
+    def for_numbers(cls, units: Units, settings: Mapping[str, Any], numbers: Sequence[Any]) -> "Shown":
+        """How such numbers are shown: in their unit, or in the one they're stored in where one can't be in that."""
+        found = cls.of(units, settings)
         try:
             for number in numbers:
-                if isinstance(number, int | float):
+                if _is_number(number):
                     found.out(float(number))
         except (ArithmeticError, ValueError):
-            return cls.of(units, {**info.settings, "unit": ""})
+            return cls.of(units, {**settings, "unit": ""})
         return found
 
     @classmethod
@@ -177,6 +187,56 @@ class Shown:
         return found
 
 
+@dataclass(frozen=True)
+class OtherValue:
+    """A value that a program has beside its own, and how it's shown and typed in a step."""
+
+    id: str
+    name: str
+    shown: Shown
+    # What's close enough for a step that waits for it and has none of its own
+    near: str = ""
+
+    @property
+    def waited_for(self) -> bool:
+        """Whether a step can wait until it's measured."""
+        return self.shown.on_off or bool(self.shown.kind)
+
+    def text(self, value: Any) -> str:
+        """What a step has of it. Nothing: it gives none."""
+        if self.shown.on_off:
+            return {True: "on", False: "off"}.get(value, "") if isinstance(value, bool) else ""
+        return self.shown.text(value) if _is_number(value) else ""
+
+    def number(self, typed: str) -> float | bool | None:
+        if not typed:
+            return None
+        if self.shown.on_off:
+            return typed == "on"
+        try:
+            return self.shown.number(typed)
+        except _Wrong:
+            raise _Wrong(f'"{self.name}" needs a number, or nothing') from None
+
+
+def others_of(units: Units, info: MethodInfo) -> list[OtherValue]:
+    """The values that a program has beside its own."""
+    found = []
+    for one in info.settings.get("others") or []:
+        numbers = [one.get("lowest"), one.get("highest")]
+        numbers += [(row.options.get("others") or {}).get(one["id"]) for row in info.rows]
+        shown = Shown.for_numbers(units, one, numbers)
+        near = shown.distance_text(one.get("near") or NEAR_AT_FIRST.get(shown.kind))
+        found.append(OtherValue(one["id"], one["name"], shown, near))
+    return found
+
+
+def waited_for(shown: Shown, others: Sequence[OtherValue]) -> list[tuple[str, str]]:
+    """The values that a step of a program can wait for, each as its field has it and by its name."""
+    own = [("", "the program's own value")] if shown.distance is not None else []
+    return own + [(str(index), one.name) for index, one in enumerate(others) if one.waited_for]
+
+
 def length_typed(seconds: float, days: bool = True) -> tuple[str, str]:
     """A length of time as it's typed: a number and the largest unit it reads well in. That's one that makes it
     a whole number, as in 90 minutes, or else the largest one, as in 29.53 days."""
@@ -212,8 +272,9 @@ def length_stored(number: str, unit: str) -> float:
 class Table:
     """The points or steps of a method as they're typed: each a row of texts, by the fields' names."""
 
-    def __init__(self, info: MethodInfo, shown: Shown) -> None:
-        self.info, self.shown = info, shown
+    def __init__(self, info: MethodInfo, shown: Shown, others: Sequence[OtherValue] = ()) -> None:
+        self.info, self.shown, self.others = info, shown, others
+        self.waited_for = [value for value, _ in waited_for(shown, others)]
         self.steps = info.type == PROGRAM
         self.cycle = str(info.settings.get("cycle", ""))
         self.named = "Step" if self.steps else "Point"
@@ -238,9 +299,20 @@ class Table:
             within, within_unit = length_typed(options.get("within") or 0, days=False)
             for index, task in enumerate(_tasks(options)):
                 found |= {f"task{index}_{name}": typed for name, typed in task_typed(task).items()}
+            has = options.get("others") or {}
+            found |= {f"other{index}": one.text(has.get(one.id)) for index, one in enumerate(self.others)}
+            by = next((str(index) for index, one in enumerate(self.others) if one.id == options.get("by")), "")
+            by = by or next(iter(self.waited_for), "")
+            longest, longest_unit = length_typed(options.get("longest") or 0, days=False)
             return found | {
                 "counts": str(options.get("counts") or "always"),
-                "near": self.shown.distance_text(options.get("near")),
+                "by": by,
+                "side": str(options.get("side") or "near"),
+                "near": self.waited(by).distance_text(options.get("near")),
+                "longest": longest if options.get("longest") else "",
+                "longest_unit": longest_unit,
+                "then": str(options.get("then") or "stop"),
+                "attended": "1" if options.get("attended") else "",
                 "within": within if options.get("within") else "",
                 "within_unit": within_unit,
                 "name": str(options.get("name") or ""),
@@ -259,6 +331,44 @@ class Table:
             "after": after,
             "after_unit": unit,
         }
+
+    def waited(self, by: str) -> Shown:
+        """How the value is shown that a step waits for, which its row has as ``by``."""
+        return self.others[int(by)].shown if by.isdecimal() and int(by) < len(self.others) else self.shown
+
+    def _waits_stored(self, row: Typed, before: Mapping[str, Any] | None, kept: Callable[..., bool]) -> dict[str, Any]:
+        """What a step waits for that's measured, and how."""
+        own = row["by"] == ""
+        # A step without a value has nothing to be at. Where that's all it could wait for, what its fields said goes
+        # with it: they aren't shown then
+        if row["counts"] != "near" or (own and row["does"] not in ("stay", "line") and len(self.waited_for) < 2):
+            return {"counts": "always", "by": "", "side": "near", "near": None, "within": 0.0}
+        if own and row["does"] not in ("stay", "line"):
+            raise _Wrong("it waits for the program's own value, and has none")
+        shown = self.waited(row["by"])
+        found: dict[str, Any] = {"counts": "near", "near": None, "within": 0.0}
+        # One that the program doesn't have is said by the check of the whole
+        found["by"] = self.others[int(row["by"])].id if shown is not self.shown else row["by"]
+        found["side"] = "near" if shown.on_off else row["side"]
+        if found["side"] == "near" and not shown.on_off:
+            same = before is not None and kept("near", "by")
+            found["near"] = before.get("near") if before and same else shown.distance_number(row["near"])
+        if row["within"]:
+            same = before is not None and kept("within", "within_unit")
+            typed = row["within"], row["within_unit"]
+            found["within"] = before.get("within") if before and same else length_stored(*typed)
+        return found
+
+    def _others_stored(
+        self, row: Typed, before: Mapping[str, Any] | None, kept: Callable[..., bool]
+    ) -> dict[str, float | bool]:
+        """What a step has of the program's other values, without those that it gives nothing of."""
+        had = (before or {}).get("others") or {}
+        found = {
+            one.id: had.get(one.id) if kept(f"other{index}") else one.number(row.get(f"other{index}", ""))
+            for index, one in enumerate(self.others)
+        }
+        return {id: value for id, value in found.items() if value is not None}
 
     def _tasks_stored(self, row: Typed, before: Mapping[str, Any] | None) -> list[dict[str, Any]]:
         saved = {str(task.get("id")): task for task in _tasks(before or {})}
@@ -282,7 +392,8 @@ class Table:
                     "text": task["text"],
                     "after": after,
                     "of": task["of"],
-                    "waits": task["waits"] == "wait",
+                    "waits": task["waits"] == WAITS,
+                    "ends": task["waits"] == ENDS,
                 }
             )
         return found
@@ -293,7 +404,7 @@ class Table:
         empty |= {"time": "", "after": "", "after_unit": "minutes"}
         empty["does"] = "on" if self.shown.on_off else "stay"
         if before is not None:
-            for name in ("weekday", "month", "day", "after_unit", "length_unit", "counts"):
+            for name in ("weekday", "month", "day", "after_unit", "length_unit", "counts", "by", "side"):
                 empty[name] = before.get(name, empty.get(name, ""))
             if before["does"] == "on":
                 empty["does"] = "off"
@@ -314,7 +425,9 @@ class Table:
         """A new row that nothing was typed in."""
         names = ("id", "name", "value", "length", "time", "at", "after", "schedule")
         return not any(row.get(name) for name in names) and not any(
-            text for key, text in row.items() if key.startswith("task") and key.endswith("_text")
+            typed
+            for key, typed in row.items()
+            if (key.startswith("task") and key.endswith("_text")) or key.removeprefix("other").isdecimal()
         )
 
     def stored(self, row: Typed) -> dict[str, Any]:
@@ -326,7 +439,7 @@ class Table:
         def kept(*names: str) -> bool:
             """Whether these are as they were shown. What's stored for them then stays: a value has digits
             that aren't shown, and a time can have a part of a second."""
-            return before is not None and all(row[name] == was[name] for name in names)
+            return before is not None and all(row.get(name, "") == was.get(name, "") for name in names)
 
         found: dict[str, Any] = {"id": row["id"]} if row["id"] else {}
         does = row["does"]
@@ -357,17 +470,13 @@ class Table:
                 found["length"] = seconds / DAY if in_days else seconds
             schedule = row["schedule"] if does == "follow" else ""
             found |= {"name": row["name"], "does": how, "schedule": schedule, "ends": row["ends"]}
-            # A step without a value has nothing to be at, and what its fields said goes with it
-            waits = row["counts"] == "near" and does in numbers
-            found["counts"] = "near" if waits else "always"
-            found |= {"near": None, "within": 0.0, "tasks": self._tasks_stored(row, before)}
-            if waits:
-                same = before is not None and kept("near")
-                found["near"] = before.get("near") if before and same else self.shown.distance_number(row["near"])
-                if row["within"]:
-                    same = kept("within", "within_unit")
-                    typed = row["within"], row["within_unit"]
-                    found["within"] = before.get("within") if before and same else length_stored(*typed)
+            found |= self._waits_stored(row, before, kept)
+            found |= {"others": self._others_stored(row, before, kept), "tasks": self._tasks_stored(row, before)}
+            found |= {"longest": 0.0, "then": row["then"], "attended": bool(row["attended"])}
+            if row["longest"]:
+                same = before is not None and kept("longest", "longest_unit")
+                typed = row["longest"], row["longest_unit"]
+                found["longest"] = before.get("longest") if before and same else length_stored(*typed)
             return found
         found["then"] = how
         if self.cycle == "once":
@@ -491,7 +600,7 @@ def task_typed(task: Mapping[str, Any]) -> Typed:
         "after": after,
         "after_unit": unit,
         "of": str(task.get("of") or "begin"),
-        "waits": "wait" if task.get("waits") else "go",
+        "waits": WAITS if task.get("waits") else ENDS if task.get("ends") else GOES_ON,
     }
 
 
@@ -541,6 +650,111 @@ def _settings_changed(info: MethodInfo, units: Units, form: FormData) -> bool:
 # Said when a change to a program would put something that runs in another step
 MOVES = "It puts what uses it in another step, as listed on this page. Save again to do that."
 CHANGED_ELSEWHERE = "Its settings were changed elsewhere since this page was loaded."
+
+
+# A program's other values, as they're typed
+
+
+def others_typed(info: MethodInfo, units: Units) -> list[Typed]:
+    """The values that a program has beside its own, as the form of its settings shows them."""
+    listed = info.settings.get("others") or []
+    return [_other_typed(one, value.shown) for one, value in zip(listed, others_of(units, info), strict=True)]
+
+
+def _other_typed(one: Mapping[str, Any], shown: Shown) -> Typed:
+    values = ON_OFF if shown.on_off else f"{shown.kind}|{shown.unit}" if shown.kind else PLAIN
+    return {
+        "id": str(one.get("id") or ""),
+        "name": str(one.get("name") or ""),
+        "values": values,
+        # What the numbers beside it are in, also when another is chosen
+        "was": values,
+        "near": shown.distance_text(one.get("near") or NEAR_AT_FIRST.get(shown.kind)),
+        "lowest": shown.text(one.get("lowest")),
+        "highest": shown.text(one.get("highest")),
+    }
+
+
+def _shown_as(units: Units, values: str) -> Shown:
+    """How values are shown that are what was chosen in a list of them."""
+    kind, _, unit = values.partition("|")
+    if values in (ON_OFF, PLAIN, ""):
+        return Shown.of(units, {"on_off": values == ON_OFF})
+    return Shown.of(units, {"kind": kind, "unit": unit})
+
+
+def others_sent(typed: Mapping[str, Any]) -> list[Typed]:
+    """The other values that a form of a program's settings has, in its order."""
+    found: dict[int, Typed] = {}
+    for key, value in typed.items():
+        if (match := _OTHER.fullmatch(key)) and isinstance(value, str):
+            found.setdefault(int(match[1]), {})[match[2]] = value.strip()
+    empty = dict.fromkeys(("id", "name", "values", "was", "near", "lowest", "highest"), "")
+    return [empty | one for _, one in sorted(found.items())]
+
+
+def _is_new_and_empty(one: Typed) -> bool:
+    return not (one["id"] or one["name"])
+
+
+def others_read(
+    typed: Mapping[str, Any], units: Units, info: MethodInfo | None, errors: dict[str, str]
+) -> list[dict[str, Any]]:
+    """The other values that a form has, as they're stored. What's wrong with one goes in ``errors`` by its field."""
+    saved = {one["id"]: one for one in (info.settings.get("others") or [])} if info is not None else {}
+    before = {one["id"]: one for one in others_typed(info, units)} if info is not None else {}
+    found = []
+    for number, one in enumerate(others_sent(typed)):
+        if _is_new_and_empty(one):
+            continue
+        if not one["name"]:
+            errors[f"other.{number}.name"] = "It needs a name"
+        its, was = _shown_as(units, one["values"]), before.get(one["id"], {})
+        made: dict[str, Any] = {"id": one["id"], "name": one["name"], "on_off": its.on_off}
+        made |= {"kind": its.kind, "unit": its.unit, "near": None, "lowest": None, "highest": None}
+        # Numbers of another kind say nothing of this one
+        beside = _shown_as(units, one["was"] or one["values"])
+        if not its.on_off and (beside.on_off, beside.kind) == (its.on_off, its.kind):
+            same = one["was"] == was.get("was")
+            for name in ("near", "lowest", "highest"):
+                if same and one[name] == was.get(name):
+                    made[name] = saved[one["id"]].get(name)
+                    continue
+                try:
+                    if name == "near":
+                        made[name] = beside.distance_number(one[name])
+                    elif one[name]:
+                        made[name] = beside.number(one[name])
+                except _Wrong as error:
+                    errors[f"other.{number}.{name}"] = str(error).capitalize()
+        found.append(made)
+    return found
+
+
+def others_changed(rows: list[Typed], do: str, units: Units) -> list[Typed]:
+    """The other values after one of their buttons, or after another kind or unit was chosen for one."""
+    what, _, which = do.partition(".")
+    if what == "remove" and which.isdecimal():
+        rows = [row for number, row in enumerate(rows) if number != int(which)]
+    found = []
+    for row in rows:
+        its, was, now = row["values"], _shown_as(units, row["was"] or row["values"]), _shown_as(units, row["values"])
+        if row["was"] != its:
+            for name in ("near", "lowest", "highest"):
+                try:
+                    if (was.on_off, was.kind) != (now.on_off, now.kind) or now.on_off:
+                        row[name] = now.distance_text(NEAR_AT_FIRST.get(now.kind)) if name == "near" else ""
+                    elif name == "near":
+                        row[name] = now.distance_text(was.distance_number(row[name]))
+                    elif row[name]:
+                        row[name] = now.text(was.number(row[name]))
+                except (_Wrong, ArithmeticError):
+                    # What was typed isn't a number: it's said when it's saved
+                    pass
+        found.append(row | {"was": its})
+    if what == "add":
+        found.append(others_sent({"other.0.values": ON_OFF})[0] | {"was": ON_OFF})
+    return found
 
 
 # The settings, as they're typed
@@ -757,6 +971,8 @@ def settings_read(
             found["until"] = moment("until")
         if typed.get("away"):
             found["away"] = typed["away"]
+        if "others" in typed:
+            found["others"] = others_read(typed, units, info, errors)
         if not same:
             # What was close enough for another kind of values says nothing of these
             found["near"] = None
@@ -865,6 +1081,13 @@ class Page:
         return seen_of(self.moved)
 
     @staticmethod
+    def waited(row: Typed, shown: Shown, others: Sequence[OtherValue]) -> tuple[Shown, str]:
+        """How the value is shown that a step waits for, and what's close enough to it where the step doesn't say."""
+        by = row.get("by", "")
+        one = others[int(by)] if by.isdecimal() and int(by) < len(others) else None
+        return (one.shown, one.near) if one is not None else (shown, "")
+
+    @staticmethod
     def tasks(row: Typed) -> list[tuple[int, Typed]]:
         return tasks_typed(row)
 
@@ -923,40 +1146,51 @@ def run_of(site: Site, run: DeviceInfo, waits: bool = False, kept: Mapping[str, 
             continue
         user = _device_user(device, device, one.option, site.registry.find(device.kind, device.module))
         if not waits:
-            its = Shown.of_method(site.registry.units, infos[one.method_id]).values if one.method_id in infos else None
-            user = dataclasses.replace(user, **_standing(one, isinstance(method, calculation.Program), its))
-            if isinstance(program, calculation.Program) and calculation.by_measurement(program):
-                user = dataclasses.replace(user, measures=_measures_another(site, device, one.option, run))
+            goal = goal_of(site.registry.units, infos[one.method_id], one.answer) if one.method_id in infos else ""
+            user = dataclasses.replace(user, **_standing(one, isinstance(method, calculation.Program), goal))
+            if isinstance(program, calculation.Program):
+                user = dataclasses.replace(user, measures=_measures_another(site, device, one.option, run, program))
         name = infos[one.method_id].name if one.method_id in infos else ""
         found.append(Reader(user, name, f"{PATH}/{one.method_id}", drawn))
-    values = Shown.of_method(site.registry.units, info).values
-    stands = says(stand.answer, goal_of(stand.answer, values)) if stand is not None else ""
+    stands = says(stand.answer, goal_of(site.registry.units, info, stand.answer)) if stand is not None else ""
     to_do = programs.shown(site.registry.units, stood, info) if stood is not None and stand is not None else None
     return Run(info.name, f"{PATH}/{info.id}", stands, picture, found, waits, to_do, f"/functions/{run.id}/run/done")
 
 
-def _measures_another(site: Site, reader: DeviceInfo, path: str, run: DeviceInfo) -> str:
-    """The measurement that something holds to a program's value, when the run waits for another one: that can be
-    meant, and can be a mistake."""
+def _measures_another(site: Site, reader: DeviceInfo, path: str, run: DeviceInfo, program: calculation.Program) -> str:
+    """The measurement that something holds to a program's value, when the run waits for another one to be at it: that
+    can be meant, and can be a mistake."""
     module = site.registry.find(reader.kind, reader.module)
     declared = next((one for one in (module.options if module is not None else []) if one["id"] == path), {})
     its = (reader.options.get(str(declared.get("values_of", ""))) or {}).get("measurement")
-    runs = (run.options.get("measurement") or {}).get("measurement")
+    which = value_of(module.options, reader.options, path) if module is not None else ""
+    if not any(calculation.counts_near(step) and step.by == which for step in program.steps):
+        return ""
+    waits_by = {str(one.get("value")): one.get("measurement") for one in run.options.get("others") or []}
+    runs = ((waits_by.get(which) if which else run.options.get("measurement")) or {}).get("measurement")
     if not its or not runs or its == runs:
         return ""
     picks = device_picks(site.registry.units, site.devices.all())
     return next((pick.label for pick in picks.measurements if pick.id == its), "another measurement")
 
 
-def goal_of(answer: calculation.Answer, values: Values) -> str:
-    """The value that's to be measured in the step something is in, for one that waits for that."""
-    waits = answer.stands is not None and answer.stands.near and answer.value is not None
-    return values.text(answer.value) if waits else ""
+def goal_of(units: Units, info: MethodInfo, answer: calculation.Answer) -> str:
+    """The value that's to be measured in the step something is in, for one that waits for that. On and off are said
+    in words of their own."""
+    stands = answer.stands
+    if stands is None or not stands.near:
+        return ""
+    if stands.by:
+        other = next((one for one in others_of(units, info) if one.id == stands.by), None)
+        return other.shown.values.text(stands.to) if other is not None and _is_number(stands.to) else ""
+    return Shown.of_method(units, info).values.text(answer.value) if answer.value is not None else ""
 
 
-def _standing(one: Standing, steps: bool, values: Values | None = None) -> dict[str, Any]:
-    """What a page says of where something is. Of what follows a schedule there's no step to say."""
-    goal = goal_of(one.answer, values) if values is not None else ""
+def _standing(one: Standing, steps: bool, goal: str = "") -> dict[str, Any]:
+    """What a page says of where something is. Of what follows a schedule there's no step to say.
+
+    :param goal: as ``goal_of()`` says it
+    """
     waits = one.answer.what is calculation.Is.NOT_STARTED
     return {
         "stands": says(one.answer, goal) if steps or waits else "",
@@ -988,7 +1222,9 @@ def summary_of(info: MethodInfo) -> str:
         "until": "repeated until a date",
         "forever": "repeated until it's stopped",
     }.get(repeat, "")
-    return f"{how}, {more}" if more else how
+    others = len(saved.get("others") or [])
+    beside = f"with {others} other value{'' if others == 1 else 's'}" if others else ""
+    return ", ".join(part for part in (how, more, beside) if part)
 
 
 def label_of(units: Units, info: MethodInfo) -> str:
@@ -1020,6 +1256,24 @@ def small_drawing(site: Site, method_id: str, every: Mapping[str, calculation.Me
     except calculation.MethodError as error:
         return Drawing(problem=str(error))
     return drawing.draw_small(method, all_held(method, every), datetime.now(system_zone()))
+
+
+def value_picks(site: Site) -> dict[str, list[forms.Pick]]:
+    """By the ID of each program that has other values beside its own: these, for an option that names one."""
+    units, found = site.registry.units, {}
+    for info in site.methods.all():
+        others = others_of(units, info)
+        if others:
+            found[info.id] = [
+                forms.Pick(
+                    one.id,
+                    f"{one.name} · {one.shown.words}",
+                    type=ON_OFF if one.shown.on_off else "number",
+                    kind=one.shown.kind,
+                )
+                for one in others
+            ]
+    return found
 
 
 def method_picks(site: Site) -> tuple[list[forms.Pick], Callable[[str], Markup]]:
@@ -1066,9 +1320,8 @@ def add_pages(app: FastAPI, site: Site) -> None:
 
     def users_of(method_id: str) -> list[User]:
         """What uses a method, one line each, a Function's option by the name it has on its page."""
-        found = []
+        found, info = [], methods.get(method_id)
         stand = {(one.device_id, one.option): one for one in site.places.of_method(method_id)}
-        values = Shown.of_method(units, methods.get(method_id)).values
         for use in methods.used_by(method_id):
             try:
                 if use.owner_kind == "method":
@@ -1082,7 +1335,9 @@ def add_pages(app: FastAPI, site: Site) -> None:
                 continue
             user = _device_user(device, top, use.option, site.registry.find(device.kind, device.module))
             one = stand.get((device.id, _by_its_id(device, use.option)))
-            found.append(dataclasses.replace(user, **_standing(one, True, values)) if one is not None else user)
+            if one is not None:
+                user = dataclasses.replace(user, **_standing(one, True, goal_of(units, info, one.answer)))
+            found.append(user)
         return found
 
     def drawn(
@@ -1095,9 +1350,12 @@ def add_pages(app: FastAPI, site: Site) -> None:
         places = [(one.along, one.device_name) for one in stand if one.along is not None]
         return drawing.draw(method, held, datetime.now(system_zone()), shown.values, span, places=places)
 
+    def table_of(info: MethodInfo, shown: Shown) -> Table:
+        return Table(info, shown, others_of(units, info))
+
     def page_of(info: MethodInfo, shown: Shown, span: str) -> Page:
         """The table and the drawing as they're saved."""
-        table = Table(info, shown)
+        table = table_of(info, shown)
         rows = table.rows()
         try:
             method, held = methods.built(info.id)
@@ -1109,7 +1367,7 @@ def add_pages(app: FastAPI, site: Site) -> None:
 
     def page_typed(info: MethodInfo, shown: Shown, rows: list[Typed], span: str) -> Page:
         """The table and the drawing as they'd be with these rows. Nothing is saved."""
-        table = Table(info, shown)
+        table = table_of(info, shown)
         made = Page(rows, Drawing(), unsaved=True, span=span, spans=table.spans(rows))
         try:
             kept, stored = table.all_stored(rows)
@@ -1122,6 +1380,11 @@ def add_pages(app: FastAPI, site: Site) -> None:
         except InvalidMethod as error:
             made.problem = str(error)
         return made
+
+    def other_rows(info: MethodInfo, typed: Typed | None) -> list[tuple[Typed, Shown]]:
+        """A program's other values as the form of its settings shows them, each with how its numbers are shown."""
+        rows = others_sent(typed) if typed is not None and "others" in typed else others_typed(info, units)
+        return [(row, _shown_as(units, row["was"])) for row in rows]
 
     def laid_choices(info: MethodInfo) -> dict[str, list[MethodInfo]]:
         """The methods that can scale this one, and those that can shift it."""
@@ -1170,6 +1433,8 @@ def add_pages(app: FastAPI, site: Site) -> None:
                 "shown": shown,
                 "page": page or page_of(info, shown, span if span in SPANS else ""),
                 "typed": settings_typed(info, shown) | (typed or {}),
+                "other_rows": other_rows(info, typed),
+                "other_choices": value_choices() if info.type == PROGRAM else [],
                 "users": users,
                 "laid_choices": laid_choices(info),
                 "summary": summary_of(info),
@@ -1254,7 +1519,7 @@ def add_pages(app: FastAPI, site: Site) -> None:
             # An empty table begins with a row to fill in
             shown = Shown.of_method(units, info)
             empty = "It has no steps yet." if info.type == PROGRAM else "It has no points yet."
-            page = Page([Table(info, shown).new(None)], Drawing(problem=empty), spans=[""])
+            page = Page([table_of(info, shown).new(None)], Drawing(problem=empty), spans=[""])
         steps = "steps" if info.type == PROGRAM else "points"
         note = f"The {info.type} is added. Fill in its {steps} and save them." if added else ""
         note = note or ("Saved." if saved else "This is the copy." if copied else "")
@@ -1362,13 +1627,28 @@ def add_pages(app: FastAPI, site: Site) -> None:
         other_cycle = options.get("cycle") != info.settings.get("cycle")
         return other_cycle or not sound([(row.id, row.options) for row in info.rows])
 
+    @app.post(PATH + "/{method_id}/others", response_class=HTMLResponse)
+    async def other_values(request: Request, method_id: str) -> Response:
+        """The other values in the form of a program's settings, with one more or less, or another unit. Nothing is
+        saved."""
+        login, form = await sent(request)
+        info = await run_in_threadpool(find, method_id)
+        rows = others_changed(others_sent(dict(form)), _text(form, "do"), units)
+        now = {f"other.{number}.{name}": typed for number, row in enumerate(rows) for name, typed in row.items()}
+        if not request.headers.get("HX-Request"):
+            typed = {key: text for key, text in form.items() if isinstance(text, str) and not _OTHER.fullmatch(key)}
+            return await method_page(request, login, info, typed=typed | now)
+        more = {"method": info, "other_rows": other_rows(info, now | {"others": "1"}), "errors": {}}
+        more["other_choices"] = await run_in_threadpool(value_choices)
+        return site.page(request, "partials/method_others.html", login, **context(login, **more))
+
     @app.post(PATH + "/{method_id}/rows", response_class=HTMLResponse)
     async def rows(request: Request, method_id: str) -> Response:
         """Its table: saved, or with ``do`` changed and drawn as it would be."""
         login, form = await sent(request)
         info = await run_in_threadpool(find, method_id)
         shown = Shown.of_method(units, info)
-        table = Table(info, shown)
+        table = table_of(info, shown)
         typed, do = table.read(form), _text(form, "do")
         span = _text(form, "span") if _text(form, "span") in SPANS else ""
         mark = _text(form, "mark")
@@ -1492,6 +1772,7 @@ def _fixed(info: MethodInfo, units: Units) -> dict[str, Any]:
     """What a method's page needs that's the same for every method."""
     first = info.settings.get("week_begins", 0)
     first = first if isinstance(first, int) else 0
+    shown, others = Shown.of_method(units, info), others_of(units, info)
     return {
         "mark": _mark(info, units),
         "zone": str(system_zone()),
@@ -1504,7 +1785,10 @@ def _fixed(info: MethodInfo, units: Units) -> dict[str, Any]:
         "months": list(enumerate(MONTHS))[1:],
         "bezier": BEZIER,
         # What's close enough for a step that has none of its own
-        "near": settings_typed(info, Shown.of_method(units, info))["near"],
+        "near": settings_typed(info, shown)["near"],
+        # A program's other values, and which of all it has a step can wait for
+        "others": others,
+        "waited_for": waited_for(shown, others),
     }
 
 

@@ -1,0 +1,37 @@
+{# The values that a program has beside its own, in the form of its settings #}
+{% import "partials/method_fields.html" as f with context %}
+{% set others_at = "/methods/" ~ method.id ~ "/others" %}
+{% macro again(do) %} hx-post="{{ others_at }}" hx-target="#others" hx-swap="outerHTML" hx-include="closest form" hx-vals='{"do": "{{ do }}"}'{% endmacro %}
+<div class="field" id="others">
+  <input type="hidden" name="others" value="1">
+  <span class="label">{{ _("Its other values") }}</span>
+  <span class="help">{{ _("What else is held or switched as its steps go by, such as a pump, or the hot water beside the mash. Each step has a field for each. What goes by the program chooses which of its values.") }}</span>
+  {% if other_rows %}
+  <div class="items">
+    {% for one, its in other_rows %}
+    {% set at = "other." ~ loop.index0 ~ "." %}
+    <fieldset class="item">
+      <legend>{{ one.name or _("Another value") }}</legend>
+      <input type="hidden" name="{{ at }}id" value="{{ one.id }}"><input type="hidden" name="{{ at }}was" value="{{ one.was }}">
+      {% if may_edit %}<button type="submit" class="item-remove always" formaction="{{ others_at }}" formnovalidate name="do" value="remove.{{ loop.index0 }}"{{ again("remove." ~ loop.index0) }}>{{ _("Remove") }}</button>{% endif %}
+      <div class="field{% if errors.get(at ~ 'name') %} invalid{% endif %}"><label>{{ _("Name") }}<input name="{{ at }}name" value="{{ one.name }}" maxlength="100" placeholder="{{ _('Such as: Pump') }}" autocomplete="off"></label>{{ f.wrong(at ~ "name") }}</div>
+      <div class="field"><label>{{ _("What it is") }}
+        <select name="{{ at }}values" id="other-{{ loop.index0 }}-values"{{ again("again") }} hx-trigger="change">
+          <option value="on_off"{% if one["values"] == "on_off" %} selected{% endif %}>{{ _("On and off") }}</option>
+          <option value="plain"{% if one["values"] == "plain" %} selected{% endif %}>{{ _("Plain numbers") }}</option>
+          {% for kind, units in other_choices %}<optgroup label="{{ kind }}">{{ f.options(units, one["values"]) }}</optgroup>{% endfor %}
+        </select></label>{% if one["values"] == "plain" %}<span class="help">{{ _("For how much power something gets, choose \"Duty cycle, %%\".") }}</span>{% endif %}</div>
+      {% if not its.on_off %}
+      <details class="advanced"{% if one.lowest or one.highest or errors.get(at ~ "near") or errors.get(at ~ "lowest") or errors.get(at ~ "highest") %} open{% endif %}>
+        <summary>{{ _("Close enough, and limits") if its.distance else _("Limits") }}</summary>
+        {% for name, label, unit in [("near", _("Close enough, for a step that waits for it"), its.distance.said if its.distance else none), ("lowest", _("The lowest it can be"), its.symbol), ("highest", _("The highest it can be"), its.symbol)] if unit is not none %}
+        <div class="field{% if errors.get(at ~ name) %} invalid{% endif %}"><label>{{ label }}<span class="with-unit"><input name="{{ at }}{{ name }}" value="{{ one[name] }}" inputmode="decimal" autocomplete="off">{% if unit %} <span class="muted">{{ unit }}</span>{% endif %}</span></label>{{ f.wrong(at ~ name) }}</div>
+        {% endfor %}
+      </details>
+      {% endif %}
+    </fieldset>
+    {% endfor %}
+  </div>
+  {% endif %}
+  {% if may_edit %}<div><button type="submit" class="primary" id="other-add" formaction="{{ others_at }}" formnovalidate name="do" value="add"{{ again("add") }}>{{ _("Add a value") }}</button></div>{% endif %}
+</div>

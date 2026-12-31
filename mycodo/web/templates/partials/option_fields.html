@@ -22,10 +22,10 @@
     <span class="label">{{ f.label }}</span>
     <code class="readonly">{{ f.value|tojson if f.value is not none else "–" }}</code>
     <span class="help">{{ _("Your role can't change code.") if f.type == "code" else _("Can't be changed on this page yet.") }}</span>
-  {% elif f.type in ("channel", "device", "measurement", "method") or (f.type == "text" and d.get("command_of")) %}
+  {% elif f.type in ("channel", "device", "measurement", "method") or (f.type == "text" and (d.get("command_of") or d.get("value_of"))) %}
     <label>{{ f.label }}{% if f.required %} <span class="needed">*</span>{% endif %}
       <select name="{{ f.name }}"{{ redraw(f) }}>
-        <option value="">{{ {"channel": _("Choose an output"), "device": _("Choose a device"), "measurement": _("Choose a measurement"), "method": {"program": _("Choose a program"), "schedule": _("Choose a schedule")}.get((d.get("kinds") or [""])|join(" "), _("Choose a method"))}.get(f.type, _("Choose a command")) }}</option>
+        <option value="">{% if d.get("value_of") %}{{ _("Choose a value") if f.required else _("None") if d.get("values_in") else _("The program's own value") }}{% else %}{{ {"channel": _("Choose an output"), "device": _("Choose a device"), "measurement": _("Choose a measurement"), "method": {"program": _("Choose a program"), "schedule": _("Choose a schedule")}.get((d.get("kinds") or [""])|join(" "), _("Choose a method"))}.get(f.type, _("Choose a command")) }}{% endif %}</option>
         {% for group in f.choices|map(attribute="group")|unique %}
         {% if group %}<optgroup label="{{ _(group) }}">{% endif %}
         {% for choice in f.choices if choice.group == group %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}

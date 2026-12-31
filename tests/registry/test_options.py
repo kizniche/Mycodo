@@ -284,6 +284,65 @@ def test_the_methods_in_use_are_found_by_where_theyre_picked():
     assert tools.methods_chosen(options, values | {"by": "number"}) == {"zones.z.plan": tools.Chosen("n")}
 
 
+# What a Function that runs a program has beside it
+PROGRAM = [
+    {"id": "program", "type": "method", "label": "Program", "kinds": ["program"], "others_by": "others"},
+    {"id": "value", "type": "text", "label": "Value", "value_of": "program"},
+    {"id": "or_own", "type": "boolean", "label": "Or its own", "show_if": {"option": "value", "given": True}},
+    {"id": "power", "type": "text", "label": "Power", "value_of": "program", "values_in": "percent"},
+    {
+        "id": "others",
+        "type": "group_list",
+        "label": "Its other values",
+        "options": [
+            {"id": "which", "type": "text", "label": "Which", "value_of": "program"},
+            {"id": "measurement", "type": "measurement", "label": "Measurement"},
+        ],
+    },
+]
+
+
+def test_the_values_of_a_program_that_are_gone_by_are_found():
+    assert tools.check_options(PROGRAM, "options") == []
+    listed = [
+        {"id": "a", "which": "hot", "measurement": {"measurement": M1}},
+        {"id": "b", "which": "pump"},
+        {"id": "c"},
+    ]
+    values = {"program": {"method": "m"}, "value": "hot", "power": "burner", "others": listed}
+    found = tools.methods_chosen(PROGRAM, values)["program"]
+    assert found.values == (
+        ("value", "hot"),
+        ("power", "burner"),
+        ("others.0.which", "hot"),
+        ("others.1.which", "pump"),
+    )
+    assert found.others_by == (("hot", M1),) and found.other_values == {"hot", "burner", "pump"}
+    # The power says for itself what it's in: it isn't what the method's own option is about
+    assert tools.value_of(PROGRAM, values, "program") == "hot"
+    assert tools.value_of(PROGRAM, values | {"value": ""}, "program") == ""
+    assert list(tools.given_in(PROGRAM, values)) == [("power", "m", "percent", "burner")]
+    # Shown once anything is given
+    assert "or_own" in tools.shown_options(PROGRAM, values)
+    assert "or_own" not in tools.shown_options(PROGRAM, values | {"value": ""})
+
+
+@pytest.mark.parametrize(
+    ("options", "message"),
+    [
+        ([PROGRAM[1]], "'value_of' names the method option whose value it is"),
+        ([PROGRAM[0] | {"others_by": "value"}, PROGRAM[1]], "'others_by'"),
+        ([PROGRAM[0], PROGRAM[4] | {"options": PROGRAM[4]["options"][:1]}], "'others_by' names a list"),
+        ([{"id": "a", "type": "text", "label": "A", "values_in": "percent"}], "'values_in' goes with 'value_of'"),
+        ([{"id": "a", "type": "text", "label": "A"},
+          {"id": "b", "type": "text", "label": "B", "show_if": {"option": "a", "given": False}}], "'given': True"),
+    ],
+)  # fmt: skip
+def test_what_names_a_programs_value_is_declared_right(options, message):
+    problems = tools.check_options(options, "options")
+    assert problems and message in " ".join(one.message for one in problems), problems
+
+
 def test_required_options_without_a_value_are_listed(model):
     stored = tools.to_stored(tools.validate(model, {"rules": [{"above": 1}, {"sensor": {"measurement": M1}}]}))
     assert tools.missing_required(OPTIONS, stored) == ["sensor", "rules.0.sensor"]

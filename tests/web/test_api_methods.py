@@ -242,7 +242,14 @@ def test_whats_to_do_in_a_step(api):  # noqa: F811
     steps = [{"length": 3600, "value": 66, "tasks": [{"text": "Add the grain", "waits": True}]}]
     [row] = api.ask("PUT", rows, json=steps).json()["rows"]
     [task] = row["tasks"]
-    assert task == {"id": task["id"], "text": "Add the grain", "after": 0.0, "of": "begin", "waits": True}
+    assert task == {
+        "id": task["id"],
+        "text": "Add the grain",
+        "after": 0.0,
+        "of": "begin",
+        "waits": True,
+        "ends": False,
+    }
     assert task["id"]
     # Sent back it stays the same one
     [again] = api.ask("PUT", rows, json=[row]).json()["rows"]
@@ -250,3 +257,25 @@ def test_whats_to_do_in_a_step(api):  # noqa: F811
     for wrong, why in (({"text": ""}, "say what"), ({"text": "A", "when": 5}, "isn't one of"), ("A", "tasks.0")):
         refused = api.ask("PUT", rows, json=[{"length": 60, "value": 1, "tasks": [wrong]}])
         assert refused.status_code == 400 and why in refused.json()["error"], refused.json()
+
+
+def test_a_program_has_other_values_beside_its_own(api):  # noqa: F811
+    settings = {
+        "kind": "temperature",
+        "others": [{"name": "Hot water", "kind": "temperature"}, {"name": "Pump", "on_off": True}],
+    }
+    mash = api.post("/methods", json={"type": "program", "name": "Mash", "settings": settings}).json()
+    others = mash["settings"]["others"]
+    assert [(one["id"], one["name"]) for one in others] == [("hot_water", "Hot water"), ("pump", "Pump")]
+    rows = f"/methods/{mash['id']}/rows"
+    step = {"length": 0, "value": 66, "others": {"hot_water": 75, "pump": True}, "counts": "near", "by": "hot_water"}
+    step |= {"side": "above", "longest": 3600, "attended": True}
+    [row] = api.ask("PUT", rows, json=[step]).json()["rows"]
+    assert {name: row[name] for name in step} == step and row["then"] == "stop"
+    refused = api.ask("PUT", rows, json=[step | {"by": "mash"}])
+    assert refused.status_code == 400 and "a value that the program doesn't have: mash" in refused.json()["error"]
+    # One that's taken away goes out of the steps, unless a step waits for it
+    refused = api.ask("PATCH", f"/methods/{mash['id']}", json={"settings": {"others": [others[1]]}})
+    assert refused.status_code == 400
+    gone = api.ask("PATCH", f"/methods/{mash['id']}", json={"settings": {"others": [others[0]]}}).json()
+    assert gone["rows"][0]["others"] == {"hot_water": 75}

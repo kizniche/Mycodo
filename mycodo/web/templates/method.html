@@ -17,6 +17,8 @@
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <input type="hidden" name="mark" value="{{ mark }}">
   <fieldset{% if not may_edit %} disabled{% endif %}>
+    {% if steps %}{# Enter in a field sends a form with its first button: that has to be Save #}
+    <button type="submit" class="unseen" tabindex="-1" aria-hidden="true">{{ _("Save the settings") }}</button>{% endif %}
     {{ f.name_field() }}
     {% if users %}
     {% if typed.get("difference") %}<input type="hidden" name="difference" value="1">{% endif %}
@@ -40,20 +42,23 @@
     </div>
     <div class="if-week field"><label>{{ _("The week begins on") }}<select name="week_begins">{{ f.options(all_weekdays, typed.get("week_begins")) }}</select></label></div>
     {% else %}
+    {% include "partials/method_others.html" %}
     <div class="field">
       <label>{{ _("It runs") }}<select name="repeat">{{ f.options([("once", _("Once")), ("times", _("A number of times")), ("for", _("Again and again, for so long")), ("until", _("Again and again, until a date")), ("forever", _("Again and again, until it's stopped"))], typed.get("repeat")) }}</select></label>
     </div>
     <div class="if-times field{% if errors.get('times') %} invalid{% endif %}"><label>{{ _("How many times") }}<input name="times" value="{{ typed.get('times', '') }}" inputmode="numeric" autocomplete="off"></label>{{ f.wrong("times") }}</div>
     <div class="if-for group-fields">{{ f.length_field("lasts", _("For")) }}</div>
     <div class="if-until field{% if errors.get('until') %} invalid{% endif %}"><label>{{ _("Until") }}<input type="datetime-local" step="1" name="until" value="{{ typed.get('until', '') }}"></label>{{ f.wrong("until") }}</div>
-    {% if shown.distance %}
-    <details class="advanced if-not-on-off"{% if "near" in method.rows|map(attribute="options.counts")|list or errors.get("near") %} open{% endif %}>
+    {% if waited_for %}
+    <details class="advanced{% if not others %} if-not-on-off{% endif %}"{% if "near" in method.rows|map(attribute="options.counts")|list or errors.get("near") %} open{% endif %}>
       <summary>{{ _("Steps that wait for the measurement") }}</summary>
-      <div class="field{% if errors.get('near') %} invalid{% endif %}">
+      {% if shown.distance %}
+      <div class="if-not-on-off field{% if errors.get('near') %} invalid{% endif %}">
         <label>{{ _("Close enough") }}<span class="with-unit"><input name="near" value="{{ typed.get('near', '') }}" inputmode="decimal" autocomplete="off"> <span class="muted">{{ shown.distance.said }}</span></span></label>
         <span class="help">{{ _("How far from its value the measurement can be for the time of a step to count. A step can have its own. It has to be more than what the PID or Bang-Bang Control leaves alone around its setpoint, or the step could wait for ever.") }}</span>
         {{ f.wrong("near") }}
       </div>
+      {% endif %}
       <div class="field">
         <label>{{ _("If it leaves that again") }}<select name="away">{{ f.options([("wait", _("The time waits until it's back")), ("go_on", _("The time goes on")), ("over", _("The time of the step starts over"))], typed.get("away")) }}</select></label>
         <span class="help">{{ _("It only starts over after a minute, so one wrong reading doesn't cost you a step. Without a new measurement the time always waits.") }}</span>

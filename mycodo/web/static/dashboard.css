@@ -173,6 +173,7 @@ main:has(> .grid-stack) > :not(.grid-stack) { margin-inline: calc(var(--pad) - 4
 .s-value, .s-long { font-weight: 400; color: var(--muted); }
 .now .s-long, .now .s-long b { color: var(--text); }
 /* How long it lasts goes under a name it doesn't fit beside */
+.s-others { display: block; font-weight: 400; font-size: .85rem; color: var(--muted); }
 .s-name { flex: 1 1 8em; min-width: 0; overflow-wrap: anywhere; }
 .s-long { margin-left: auto; }
 .s-why, .w-steps progress { flex: 1 0 80%; margin-left: calc(1.4em + 8px); }

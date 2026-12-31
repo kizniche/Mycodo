@@ -238,6 +238,7 @@ details.group[open] > summary { border-bottom: 1px solid var(--line); }
 .kind-head { margin: 0; padding: 8px var(--pad) 4px; color: var(--muted); }
 .kind-head a { color: inherit; }
 .pad { padding: 0 var(--pad); margin: 8px 0; }
+.explained p { margin: 0 0 6px; max-width: 110ch; }
 .bar form.search { display: flex; flex: 1; gap: 6px; min-width: 160px; }
 #arrangement, [data-sort-list="group"] { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap); align-content: start; }
 /* What uses a device, on its page: folded until it's asked for */
@@ -312,7 +313,7 @@ table.api-fields td:nth-child(2) { width: 9.5rem; }
 .items .item { position: relative; border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; }
 /* On the edge of its box, across from the title */
 /* What needs the script isn't there without it: a box to tick and an empty item take its place */
-@media (scripting: none) { .item-remove, [data-add-item] { display: none; } }
+@media (scripting: none) { .item-remove:not(.always), [data-add-item] { display: none; } }
 .items .item-remove { position: absolute; top: -13px; right: 10px; min-height: 24px; font-size: .85rem; }
 /* Items of many short fields, side by side where there's room */
 @media (min-width: 900px) {
@@ -413,7 +414,10 @@ select { min-width: 0; max-width: 100%; }
 .unseen { position: absolute; left: -9999px; }
 form.rows { position: relative; }
 .step-value { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
-.step-counts, .step-task { margin-top: 4px; }
+.step-counts, .step-task, .step-others, .step-more { margin-top: 4px; }
+.step-others { gap: 4px 14px; }
+.step-others label { display: inline-flex; align-items: center; gap: 6px; }
+.step-more > summary { cursor: pointer; color: var(--muted); font-size: .85rem; }
 /* Each thing to do is one block, however many lines its fields take */
 .step-value.step-task { margin-top: 8px; padding-left: 8px; border-left: 2px solid var(--accent); }
 table.points .step-task input.task { width: 16em; max-width: 100%; }
@@ -435,6 +439,7 @@ details.copy-day[open] { flex-basis: 100%; }
   .method-settings .if-for, .method-settings .if-until, .method-settings .if-sine, .method-settings .if-bezier,
   .method-settings .if-schedule, .method-settings .if-end-value, tr .if-follow { display: none; }
   tr:not(:has([name$=".counts"] [value="near"]:checked)) .if-near { display: none; }
+  tr:has([name$=".side"] [value="above"]:checked) .if-close, tr:has([name$=".side"] [value="below"]:checked) .if-close { display: none; }
   .method-settings:has([name="cycle"] [value="every"]:checked) .if-every,
   .method-settings:has([name="cycle"] [value="week"]:checked) .if-week,
   .method-settings:has([name="cycle"] [value="once"]:checked) .if-once:not(.if-end-value),

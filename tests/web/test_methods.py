@@ -740,3 +740,133 @@ def test_a_row_with_only_something_to_do_is_not_an_empty_one(client, methods):  
     form = table(client, mash) | {"row.2.task0_text": "Clean up", "row.2.does": "stay"}
     refused = client.post(f"/methods/{mash.id}/rows", data=form)
     assert refused.status_code == 400 and "Step 3: it needs a value" in said(refused)
+
+
+HOT, KETTLE = (
+    {"name": "Hot water", "kind": "temperature", "unit": "fahrenheit"},
+    {"name": "Kettle full", "on_off": True},
+)
+
+
+def test_a_program_gets_other_values_in_its_settings(client, methods):  # noqa: F811
+    mash = soaks(methods)
+    page, form = f"/methods/{mash.id}", settings(client, mash)
+    assert form["others"] == "1" and "other.0.name" not in form
+    # One more field for each, without anything saved
+    added = client.post(f"{page}/others", data=form | {"do": "add"}, headers=HTMX)
+    assert 'name="other.0.name"' in added.text and methods.get(mash.id).settings["others"] == []
+    hot = {"other.0.name": "Hot water", "other.0.values": "temperature|celsius", "other.0.was": "temperature|celsius"}
+    more = hot | {"other.0.near": "2", "other.0.highest": "80", "other.1.name": "Pump", "other.1.values": "on_off"}
+    # Another unit: what was typed is shown in it
+    other = client.post(
+        f"{page}/others", data=form | more | {"other.0.values": "temperature|fahrenheit", "do": "again"}, headers=HTMX
+    )
+    now = fields(f'<form id="x">{other.text}</form>', 'id="x"')
+    assert (now["other.0.near"], now["other.0.highest"], now["other.0.was"]) == ("3.6", "176", "temperature|fahrenheit")
+    assert now["other.1.name"] == "Pump" and "other.1.near" not in now
+    sent = client.post(page, data=form | now)
+    assert sent.status_code == 303, said(sent)
+    [water, pump] = methods.get(mash.id).settings["others"]
+    assert (water["id"], water["name"], water["kind"], water["unit"]) == (
+        "hot_water",
+        "Hot water",
+        "temperature",
+        "fahrenheit",
+    )
+    assert water["near"] == pytest.approx(2) and water["highest"] == pytest.approx(80)
+    assert (pump["id"], pump["on_off"], pump["near"]) == ("pump", True, None)
+    # As it was: to the last digit
+    client.post(page, data=settings(client, mash))
+    assert methods.get(mash.id).settings["others"] == [water, pump]
+    assert "2 steps, 2 h, with 2 other values" in said(client.get("/methods"))
+    for wrong, why in (
+        ({"other.0.name": ""}, "It needs a name"),
+        ({"other.0.near": "0"}, "A number above 0 is needed"),
+        ({"other.0.highest": "hot"}, "A number is needed"),
+        ({"other.1.name": "Hot water"}, 'Two of its other values are called "Hot water"'),
+    ):
+        refused = client.post(page, data=settings(client, mash) | wrong)
+        assert refused.status_code == 400 and why in said(refused), wrong
+        assert 'name="other.1.name"' in refused.text
+    # Without a script the whole page comes back, with what was typed
+    whole = client.post(f"{page}/others", data=settings(client, mash) | {"name": "Brew", "do": "remove.0"})
+    kept = fields(whole.text, 'id="settings"')
+    assert kept["name"] == "Brew" and kept["other.0.name"] == "Pump" and "other.1.name" not in kept
+    assert client.post(page, data=kept).status_code == 303
+    assert [one["id"] for one in methods.get(mash.id).settings["others"]] == ["pump"]
+
+
+def test_a_step_has_the_other_values_and_waits_for_one(client, methods):  # noqa: F811
+    mash = soaks(methods, others=[HOT, KETTLE, {"name": "Power"}])
+    rows, form = f"/methods/{mash.id}/rows", table(client, mash)
+    assert [form[f"row.0.other{number}"] for number in range(3)] == ["", "", ""]
+    # What can be waited for: nothing measures a plain number
+    assert client.get(f"/methods/{mash.id}").text.count(">Hot water</option>") == 2
+    assert ">Power</option>" not in client.get(f"/methods/{mash.id}").text
+    typed = {"row.0.other0": "167", "row.0.other1": "on", "row.0.other2": "75", "row.0.does": "nothing"}
+    typed |= {"row.0.counts": "near", "row.0.by": "0", "row.0.side": "above", "row.0.near": "9"}
+    typed |= {"row.0.longest": "2", "row.0.longest_unit": "hours", "row.0.attended": "1"}
+    again = client.post(rows, data=form | typed | {"do": "again"}, headers=HTMX)
+    assert fields(again.text, 'id="rows-form"')["row.0.other0"] == "167"
+    sent = client.post(rows, data=form | typed)
+    assert sent.status_code == 303, said(sent)
+    first = methods.get(mash.id).rows[0].options
+    assert first["others"] == {"hot_water": pytest.approx(75), "kettle_full": True, "power": 75.0}
+    assert (first["counts"], first["by"], first["side"], first["near"]) == ("near", "hot_water", "above", None)
+    assert (first["longest"], first["then"], first["attended"]) == (7200, "stop", True)
+    client.post(rows, data=table(client, mash))
+    assert methods.get(mash.id).rows[0].options == first
+    # A switch has no more and no less, and nothing is close to it
+    form = table(client, mash)
+    form.pop("row.0.attended")
+    sent = client.post(rows, data=form | {"row.0.by": "1", "row.0.longest": "", "row.0.then": "next"})
+    assert sent.status_code == 303, said(sent)
+    second = methods.get(mash.id).rows[0].options
+    assert (second["by"], second["side"], second["longest"]) == ("kettle_full", "near", 0.0)
+    assert (second["then"], second["attended"]) == ("next", False)
+    for wrong, why in (
+        ({"row.0.other1": ""}, 'Step 1 waits for "Kettle full", and says "nothing from here"'),
+        ({"row.0.other0": "warm"}, 'Step 1: "Hot water" needs a number, or nothing'),
+        ({"row.0.by": ""}, "Step 1: it waits for the program's own value, and has none"),
+        ({"row.0.longest": "long"}, "Step 1: it needs a length of time"),
+        ({"row.0.longest": "2", "row.0.attended": "1"}, "Step 1: somebody should be there, so after its longest time"),
+    ):
+        refused = client.post(rows, data=table(client, mash) | wrong)
+        assert refused.status_code == 400 and why in said(refused), wrong
+
+
+def test_a_step_is_over_once_something_is_done(client, methods):  # noqa: F811
+    mash = soaks(methods)
+    rows = f"/methods/{mash.id}/rows"
+    form = fields(client.post(rows, data=table(client, mash) | {"do": "task.0"}, headers=HTMX).text, 'id="rows-form"')
+    client.post(rows, data=form | {"row.0.task0_text": "All of it is in", "row.0.task0_waits": "end"})
+    [task] = methods.get(mash.id).rows[0].options["tasks"]
+    assert (task["waits"], task["ends"]) == (False, True)
+    assert table(client, mash)["row.0.task0_waits"] == "end"
+
+
+def test_which_value_of_a_program_is_chosen_on_a_devices_page(client, methods):  # noqa: F811
+    mash = soaks(methods, others=[HOT, KETTLE, {"name": "Power"}])
+    plain = soaks(methods)
+    device = client.devices.add("function", "pid", name="Kettle")
+    page = f"/functions/{device.id}"
+    csrf = token(client.get(page))
+
+    def shown(method, **more):
+        typed = {"shown.setpoint_source": "1", "option.setpoint_source": "method", "shown.setpoint_method": "1"}
+        typed |= {"option.setpoint_method": method.id, "csrf": csrf} | more
+        return client.post(f"{page}/form", data=typed, headers=HTMX).text
+
+    text = shown(mash)
+    assert text.count("Hot water · Temperature, °F") == 1 and "The program's own value" in text
+    # On and off is no setpoint, and can be a power
+    assert text.count("Kettle full · On and off") == 1 and text.count("Power · Numbers") == 2
+    assert "option.power_value" in text and "option.setpoint_or_own" not in text
+    assert "option.setpoint_or_own" in shown(
+        mash, **{"option.setpoint_value": "hot_water", "shown.setpoint_value": "1"}
+    )
+    # Nothing to choose from: nothing is asked
+    assert "option.setpoint_value" not in shown(plain) and "option.power_value" not in shown(plain)
+    # One that's chosen is there all the same
+    was = shown(plain, **{"option.setpoint_value": "hot_water", "shown.setpoint_value": "1"})
+    assert "hot_water · not a value of this program" in was

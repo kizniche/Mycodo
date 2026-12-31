@@ -87,6 +87,8 @@ class Picks:
     # By channel ID: what to say under a channel that another Function uses too
     shared: Mapping[str, str] = field(default_factory=dict)
     methods: Sequence[Pick] = ()
+    # By method ID: the values a program has beside its own
+    values: Mapping[str, Sequence[Pick]] = field(default_factory=dict)
     # Draws a method, by its ID, for under the option that has chosen it
     draw: Callable[[str], Markup] | None = None
     # By measurement ID: the unit its values are stored in, and the one it's shown in
@@ -197,6 +199,7 @@ def fields(
     if picks is not None:
         types = {pick.id: pick.type for pick in picks.channels}
         shown -= {option["id"] for option in options if _for_another_type(option, values, types)}
+        shown -= {option["id"] for option in options if _without_other_values(option, options, values, around, picks)}
     controlling = {option["show_if"]["option"] for option in options if option.get("show_if")}
     # The units offered depend on the kind chosen: the form is drawn again when it changes
     controlling |= {option["id"] for option in options if option["type"] == "kind"}
@@ -258,6 +261,11 @@ def fields(
                 if chosen_method is not None:
                     one.note = chosen_method.note
                     one.drawing = picks.draw(chosen_id) if picks.draw is not None else Markup("")
+        elif kind == "text" and option.get("value_of") and picks is not None:
+            listed_values = _values_offered(option, options, _method_of(option, values, around), picks, units)
+            one.choices = [Choice(pick.id, pick.label, pick.id == value) for pick in listed_values]
+            if value and not any(choice.selected for choice in one.choices):
+                one.choices.insert(0, Choice(str(value), f"{value} · not a value of this program", True))
         elif kind == "text" and option.get("command_of") and picks is not None:
             of = values.get(option["command_of"])
             device = str(of.get("device", "")) if isinstance(of, Mapping) else ""
@@ -344,6 +352,51 @@ def _for_another_type(option: Mapping[str, Any], values: Mapping[str, Any], type
     if "types" not in show_if or not isinstance(chosen, Mapping):
         return False
     return types.get(str(chosen.get("channel"))) not in show_if["types"]
+
+
+def _method_of(option: Mapping[str, Any], values: Mapping[str, Any], around: Mapping[str, Any]) -> str:
+    """The method whose value an option names: chosen beside it, or beside the list it's in."""
+    named = str(option["value_of"])
+    chosen = values.get(named) if named in values else around.get(named)
+    return str(chosen.get("method") or "") if isinstance(chosen, Mapping) else ""
+
+
+def _without_other_values(
+    option: Mapping[str, Any],
+    options: Sequence[Mapping[str, Any]],
+    values: Mapping[str, Any],
+    around: Mapping[str, Any],
+    picks: Picks,
+) -> bool:
+    """Whether an option is about a program's other values while the method that's chosen has none: there's nothing to
+    choose then. One that has something chosen is there all the same."""
+    if values.get(option["id"]):
+        return False
+    if option.get("value_of"):
+        return not picks.values.get(_method_of(option, values, around))
+    of = next((one for one in options if one.get("others_by") == option["id"]), None)
+    chosen = values.get(of["id"]) if of is not None else None
+    return of is not None and not (isinstance(chosen, Mapping) and picks.values.get(str(chosen.get("method"))))
+
+
+def _values_offered(
+    option: Mapping[str, Any], options: Sequence[Mapping[str, Any]], method: str, picks: Picks, units: Any
+) -> list[Pick]:
+    """The other values of a program that an option can name: those that can be in its unit, or that can be measured
+    where it goes with a measurement."""
+    beside = next((one for one in options if one["id"] == option["value_of"]), {})
+    found = []
+    for pick in picks.values.get(method, ()):
+        if beside.get("values_of") and "values_in" not in option and pick.type == "on_off":
+            continue
+        if option.get("values_in") and pick.kind and units is not None:
+            try:
+                if not units.convertible(units.values_in(pick.kind), option["values_in"]):
+                    continue
+            except UnitError:
+                continue
+        found.append(pick)
+    return found
 
 
 def _offered(option: Mapping[str, Any], picks: Picks, device_id: str | None) -> list[Pick]:

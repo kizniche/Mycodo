@@ -285,6 +285,7 @@ MODULE = {
     "options": [
         {"id": "measurement", "type": "measurement", "label": "Measurement"},
         {"id": "plan", "type": "method", "label": "Follows", "by": "plan_run", "values_of": "measurement"},
+        {"id": "which", "type": "text", "label": "Which value", "value_of": "plan"},
         {"id": "plan_run", "type": "device", "kinds": ["function"], "modules": ["run_program"], "reads": True,
          "label": "Goes by the run"},
     ],
@@ -359,6 +360,67 @@ def test_a_runs_page_says_when_something_holds_another_measurement(client, devic
     page = client.get(f"/functions/{run.id}/run")
     text = said(page)
     assert "It holds Room" in text and "It holds Kettle" not in text
+
+
+HOT = {"name": "Hot water", "kind": "temperature"}
+
+
+def test_a_button_adds_the_run_for_another_value_of_a_program(client, devices, methods, kettle):
+    made = methods.add("program", "Brew", {"kind": "temperature", "others": [HOT, {"name": "Full", "on_off": True}]})
+    step = {
+        "name": "Heat",
+        "length": 0,
+        "value": None,
+        "others": {"hot_water": 75},
+        "counts": "near",
+        "by": "hot_water",
+    }
+    methods.set_rows(made.id, [step])
+    heater = devices.add("function", "bang_bang", name="Tank heater", options={"measurement": kettle[1]})
+    page = f"/functions/{heater.id}"
+    form = fields(client.get(page).text, f'action="{page}"')
+    form |= {"option.setpoint_source": "method", "option.setpoint_method": made.id, "shown.setpoint_method": "1"}
+    form |= {"shown.setpoint_value": "1", "option.setpoint_value": "hot_water", "option.below": "0.5"}
+    refused = client.post(page, data=form)
+    button = re.search(r'name="run_it" value="([^"]*)"', refused.text)
+    assert refused.status_code == 400 and button, said(refused)
+    done = client.post(page, data=form | {"run_it": button[1]})
+    assert done.status_code == 303, said(done)
+    [run] = [one for one in devices.all() if one.module == "run_program"]
+    [listed] = run.options["others"]
+    assert (listed["value"], listed["measurement"], run.options.get("measurement")) == ("hot_water", kettle[1], None)
+    # Where it waits for something else besides, only the user knows what measures that
+    full = {"name": "Fill", "length": 0, "value": None, "others": {"full": True}, "counts": "near", "by": "full"}
+    devices.update(heater.id, options=heater.options)
+    devices.delete(run.id)
+    methods.set_rows(made.id, [step, full])
+    refused = client.post(page, data=form | {"run_it": button[1]})
+    assert refused.status_code == 400
+    assert 'steps that wait for "Full": add the measurement for that. Add the Function "Run a Program"' in said(refused)
+
+
+def test_a_runs_page_says_when_another_value_is_held_by_another_measurement(
+    client, devices, methods, kettle, write_module
+):
+    client.registry.add_file(write_module(HOLDS, "holds.py"), "builtin")
+    made = methods.add("program", "Brew", {"kind": "temperature", "others": [HOT]})
+    methods.set_rows(
+        made.id,
+        [{"length": 0, "value": 66, "others": {"hot_water": 75}, "counts": "near", "by": "hot_water", "side": "above"}],
+    )
+    options = {"program": {"method": made.id}, "others": [{"value": "hot_water", "measurement": kettle[1]}]}
+    run = devices.add("function", "run_program", name="Brew day", options=options)
+    for name, measured, which in (
+        ("Mash", kettle[0], ""),
+        ("Hot", kettle[0], "hot_water"),
+        ("Right", kettle[1], "hot_water"),
+    ):
+        held = {"measurement": measured, "plan": {"method": made.id}, "which": which, "plan_run": {"device": run.id}}
+        devices.update(devices.add("function", "holds", name=name, options=held).id, enabled=True)
+    text = client.get(f"/functions/{run.id}/run").text
+    rows = {name: row for row in text.split("<tr>") for name in re.findall(r'href="/functions/[^"]*">([^<]*)', row)}
+    # No step waits for the program's own value
+    assert {name: "It holds" in row for name, row in rows.items()} == {"Mash": False, "Hot": True, "Right": False}
 
 
 def test_a_runs_page_lists_whats_to_do_and_ticks_it_off(client, daemon, database, devices, methods):

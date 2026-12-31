@@ -27,7 +27,7 @@
   {% endif %}
   <div class="w-values p-two">
     {% call big(pid.now, _("Now")) %}{% if opts.get("show_time", true) and pid.now and pid.now.time %}<div class="muted w-time" data-size="{{ opts.get('time_size') or 1 }}"><time datetime="{{ pid.now.time }}">{{ pid.now.time|clock }}</time>{% if pid.now.old %} · {{ _("old") }}{% endif %}</div>{% endif %}{% endcall %}
-    {% call big(pid.setpoint or ({"text": pid.set_to} if pid.set_to else none), _("Set")) %}{% if opts.get("show_source", true) and pid.source %}<div class="muted w-time p-source" title="{{ pid.source }}">{{ pid.source }}</div>{% endif %}{% endcall %}
+    {% call big({"text": pid.power, "symbol": "%"} if pid.power else pid.setpoint or ({"text": pid.set_to} if pid.set_to else none), _("Power") if pid.power else _("Set")) %}{% if opts.get("show_source", true) and pid.source %}<div class="muted w-time p-source" title="{{ pid.source }}">{{ pid.source }}</div>{% endif %}{% endcall %}
   </div>
   {% if row.message %}<p class="bad-text small">{{ row.message }}</p>{% endif %}
   {% if pid.time and opts.get("show_left", true) %}
