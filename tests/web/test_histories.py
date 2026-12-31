@@ -151,6 +151,14 @@ def said_by(page):
     return re.sub(r"<[^>]+>", " ", page).replace("\u00a0", " ")
 
 
+def test_how_much_of_the_time_is_known(client, board, valves, store):  # noqa: F811
+    state = next(one for one in valves.measurements if one.storage_unit == "bool")
+    widget = client.boards.add_widget(board.id, "history", "", {"things": [chosen(state)], "length": 30})
+    points_of(store, state, (7200, 0))
+    found = " ".join(said_by(part(client, widget)).split())
+    assert "Off for 2 h" in found and "Never in the known 2 h of 30 d" in found
+
+
 def test_what_isnt_there_is_said(client, board, valves, store):  # noqa: F811
     empty = client.boards.add_widget(board.id, "history", "", {})
     assert "Nothing to look back on is chosen yet" in part(client, empty)

@@ -85,8 +85,9 @@ class ShownHistory:
     # The paths of the strip: where it's on, and where it isn't known
     on: str = ""
     unknown: str = ""
-    # Nothing is known of all of that time
+    # Nothing is known of all of that time, or only of this much of it
     nothing: bool = False
+    known: str = ""
 
 
 @dataclass
@@ -170,7 +171,9 @@ def _switched(item: Mapping[str, Any], convert: Callable[[float], float | None])
     return _range(low, high).has
 
 
-def _told(name: str, item: Mapping[str, Any], known: histories.History) -> ShownHistory:
+def _told(name: str, item: Mapping[str, Any], known: histories.History, span: float) -> ShownHistory:
+    """:param span: how many seconds it looks back"""
+
     def long(seconds: float) -> str:
         # A whole number of seconds: nothing that's stored says when something changed more exactly
         return unbroken(said(round(seconds) if seconds >= 1 else seconds, SECOND))
@@ -184,6 +187,8 @@ def _told(name: str, item: Mapping[str, Any], known: histories.History) -> Shown
     times = known.times
     found.times, found.total = len(times), long(known.total)
     if known.known:
+        # "Never in 30 days" would be wrong of a sensor that was added yesterday
+        found.known = long(known.known) if known.known < 0.98 * span else ""
         part = 100 * known.total / known.known
         found.part = "< 0.01\u00a0%" if 0 < part < 0.01 else f"{round_number(float(f'{part:.3g}'))}\u00a0%"
     if times:
@@ -424,7 +429,7 @@ class Views:
             one = self._of(found, item)
             if one is not None and known is not None and place in known:
                 name = str(item.get("name") or graphs.named(self.units, one))
-                shown.append(_told(name, item, known[place]))
+                shown.append(_told(name, item, known[place], span_of(options)))
         found.histories = shown if known is not None else None
 
     def _device_light(self, found: ShownWidget, item: Mapping[str, Any]) -> Light | None:

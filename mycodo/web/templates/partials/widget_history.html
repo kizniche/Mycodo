@@ -13,8 +13,9 @@
     <div class="muted small">{{ _("No values in the last %(span)s.", span=one.span) }}</div>
     {% else %}
     {% if opts.get("show_strip", true) %}<svg class="h-strip" viewBox="0 0 1000 10" preserveAspectRatio="none" aria-hidden="true"><path class="h-off" d="M0 0H1000V10H0Z"/>{% if thing.unknown %}<path class="h-unknown" d="{{ thing.unknown }}"/>{% endif %}{% if thing.on %}<path class="h-on c-{{ thing.color }}" d="{{ thing.on }}"/>{% endif %}</svg>{% endif %}
+    {% set span = _("the known %(known)s of %(span)s", known=thing.known, span=one.span) if thing.known else one.span %}
     <div class="h-said">
-      {% if opts.get("show_times", true) %}<span>{% if thing.about and thing.times %}{{ ngettext("At least %(num)d time in %(span)s", "At least %(num)d times in %(span)s", thing.times, span=one.span) }}{% elif thing.times %}{{ ngettext("%(num)d time in %(span)s", "%(num)d times in %(span)s", thing.times, span=one.span) }}{% else %}{{ _("Never in %(span)s", span=one.span) }}{% endif %}</span>{% endif %}
+      {% if opts.get("show_times", true) %}<span>{% if thing.about and thing.times %}{{ ngettext("At least %(num)d time in %(span)s", "At least %(num)d times in %(span)s", thing.times, span=span) }}{% elif thing.times %}{{ ngettext("%(num)d time in %(span)s", "%(num)d times in %(span)s", thing.times, span=span) }}{% else %}{{ _("Never in %(span)s", span=span) }}{% endif %}</span>{% endif %}
       {% if thing.times %}
       {% if opts.get("show_total", true) %}<span>{% if thing.about %}{{ _("about %(time)s in total", time=thing.total) }}{% else %}{{ _("%(time)s in total", time=thing.total) }}{% endif %}</span>{% endif %}
       {% if opts.get("show_part") %}<span>{{ _("%(part)s of the time", part=thing.part) }}</span>{% endif %}

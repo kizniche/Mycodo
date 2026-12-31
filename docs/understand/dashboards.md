@@ -117,7 +117,7 @@ For each thing you add, it shows whether it's on and since when, a strip in whic
 
 A thing is a measurement. As with an indicator, **On from** and **On up to** set for which values it counts as on, and if both are empty, that's anything but 0. The state of an Output works without setting anything, and "over 60 °C" works just as well. You can also write your own words for the two states, such as "Running" and "Standing still".
 
-Where the strip is empty, Mycodo doesn't know, because it wasn't running or the sensor didn't respond. That time doesn't count toward the share. If it was no more than 10 minutes, as during an update, and the thing was on both before and after it, it counts as having been on once.
+Where the strip is empty, Mycodo doesn't know, because it wasn't running or the sensor didn't respond. That time doesn't count toward the share, and the widget says how much is known: "3 times in the known 5 d of 30 d". If it was no more than 10 minutes, as during an update, and the thing was on both before and after it, it counts as having been on once.
 
 How exactly it can be told depends on the measurement. The state of an Output is recorded whenever it changes, so its times are right to the second. A temperature that's measured once a minute can't tell you about the seconds in between.
 
