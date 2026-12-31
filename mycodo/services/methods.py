@@ -47,12 +47,14 @@ from mycodo.methods import (
     How,
     Laid,
     MethodError,
+    Of,
     Point,
     Program,
     Repeat,
     Schedule,
     Sine,
     Step,
+    Task,
     Then,
 )
 from mycodo.methods.types import MOST_POINTS
@@ -197,6 +199,16 @@ class PointStored(_Stored):
     after: _Number = 0.0
 
 
+class TaskStored(_Stored):
+    # What it's marked as done by. One that's new gets one.
+    id: str = Field("", max_length=64)
+    text: str = Field("", max_length=NAME_MAX)
+    # Seconds after the step's beginning or before its end
+    after: _Number = 0.0
+    of: Of = Of.BEGIN
+    waits: StrictBool = False
+
+
 class StepStored(_Stored):
     name: str = Field("", max_length=NAME_MAX)
     # Seconds
@@ -212,6 +224,8 @@ class StepStored(_Stored):
     near: _Number | None = None
     # Seconds
     within: _Number = 0.0
+    # What's to do in it
+    tasks: list[TaskStored] = []
 
     @model_validator(mode="after")
     def _only_what_follows_names_one(self) -> "StepStored":
@@ -250,9 +264,13 @@ def _words(error: ValidationError, about: str = "") -> str:
 
 def _checked(model: type[_Stored], given: Mapping[str, Any], about: str = "", row: int | None = None) -> dict[str, Any]:
     try:
-        return model.model_validate(dict(given)).model_dump(mode="json")
+        checked = model.model_validate(dict(given))
     except ValidationError as error:
         raise InvalidMethod(_words(error, about), row) from None
+    if isinstance(checked, StepStored):
+        for task in checked.tasks:
+            task.id = task.id or new_id()
+    return checked.model_dump(mode="json")
 
 
 def build(
@@ -320,6 +338,7 @@ def build(
                 one.counts,
                 one.near,
                 one.within,
+                tuple(Task(task.id, task.text, task.after, task.of, task.waits) for task in one.tasks),
             )
             for (row_id, _), one in zip(rows, stored, strict=True)
         ),

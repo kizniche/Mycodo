@@ -16,6 +16,7 @@ from mycodo.db import Device, DeviceState
 from mycodo.module import ModuleError, uptime
 from mycodo.registry import InvalidOptions
 from mycodo.services.devices import METHOD_KEY, RECORDED_KEY, InUse
+from mycodo.services.places import Places
 
 from ..helpers import eventually
 from .test_builtin_actions import builtin, made  # noqa: F401
@@ -860,3 +861,92 @@ async def test_its_place_is_written_as_it_stops_and_not_once_its_deactivated(
     await daemon.stop()
     kept = saved(database, device)
     assert kept == {} if deactivated else kept["program"]["record"]["counted"] > written + 0.1
+
+
+# What's to do in a step
+
+
+@pytest.fixture
+def boil(service):
+    """An hour that waits at its end for the lid, with hops after 10 minutes, and then half an hour."""
+    made = service.add("program", "Boil", {"kind": "temperature"})
+    tasks = [{"text": "Add the hops", "after": 600}, {"text": "Take the lid off", "of": "end", "waits": True}]
+    steps = [
+        {"name": "Boil", "length": 3600, "value": 98, "tasks": tasks},
+        {"name": "Cool", "length": 1800, "value": 20},
+    ]
+    return service.set_rows(made.id, steps)
+
+
+def tells(devices, device):
+    note = devices.add("action", "notes", name="to do", parent_id=device.id, action_list="to_do")
+    devices.update(note.id, enabled=True)
+
+
+async def test_whats_to_do_is_told_and_done(daemon, devices, database, registry, service, notes, clock, boil):
+    device = run(devices, boil, enabled=False)
+    tells(devices, device)
+    devices.update(device.id, enabled=True)
+    await daemon.start()
+    await noted(notes, "Step 1, Boil, begins")
+    await on(daemon, device, clock, minutes=10)
+    await noted(notes, "To do in step 1, Boil: Add the hops")
+    await on(daemon, device, clock, minutes=60)
+    await noted(notes, "To do in step 1, Boil: Take the lid off")
+    await shows(daemon, device, 'waits until "Take the lid off" is done')
+    # The hops have waited longer than the lid
+    said = await daemon.command(device.id, "done", {})
+    assert said.startswith('"Add the hops" is done') and "waits until" in said
+    said = await daemon.command(device.id, "done", {"task": "Take the lid off"})
+    assert "Cool, until" in said
+    await noted(notes, "Step 1, Boil, ends", "Step 2, Cool, begins")
+    assert Places(database, registry, service, lambda: clock.now).of_run(device.id).missed == ()
+
+
+async def test_what_was_missed_stays_until_its_done(daemon, devices, database, registry, service, notes, clock, boil):
+    device = run(devices, boil)
+    await daemon.start()
+    await noted(notes, "Step 1, Boil, begins")
+    places = Places(database, registry, service, lambda: clock.now)
+    clock.on(minutes=15)
+    await daemon.command(device.id, "next_step", {})
+    # The lid hadn't come yet
+    assert [(one.text, one.number, one.name) for one in places.of_run(device.id).missed] == [
+        ("Add the hops", 1, "Boil")
+    ]
+    await daemon.command(device.id, "done", {})
+    await eventually(lambda: places.of_run(device.id).missed == ())
+    with pytest.raises(ModuleError, match="nothing to do now"):
+        await daemon.command(device.id, "done", {})
+    # Again, and it's gone with a new start
+    await daemon.command(device.id, "previous_step", {})
+    clock.on(minutes=15)
+    await daemon.command(device.id, "next_step", {})
+    await eventually(lambda: places.of_run(device.id).missed)
+    await daemon.command(device.id, "start_over", {})
+    await eventually(lambda: places.of_run(device.id).missed == ())
+    # And when it's finished
+    clock.on(minutes=15)
+    await daemon.command(device.id, "next_step", {})
+    await eventually(lambda: places.of_run(device.id).missed)
+    clock.on(hours=1)
+    assert places.of_run(device.id).answer.stands.finished and places.of_run(device.id).missed == ()
+
+
+async def test_a_step_that_waits_for_something_goes_on_after_a_restart(
+    daemon, devices, database, builtin, store, notes, clock, boil, tmp_path
+):
+    device = run(devices, boil)
+    await daemon.start()
+    await on(daemon, device, clock, minutes=70)
+    await shows(daemon, device, "waits until")
+    await daemon.stop()
+    clock.on(hours=3)
+    later = Daemon(database, builtin, store, pending_file=tmp_path / "other.jsonl", write_interval=0.02)
+    later.methods.now = lambda *_: clock.now
+    await later.start()
+    try:
+        await shows(later, device, 'waits until "Take the lid off" is done')
+        assert "Cool, until" in await later.command(device.id, "done", {"task": "Take the lid off"})
+    finally:
+        await later.stop()

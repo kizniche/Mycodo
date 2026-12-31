@@ -26,6 +26,28 @@ GOES_ON_WITHIN = 3600.0
 
 
 @dataclass(frozen=True)
+class Missed:
+    """Something that was to do in a step that's over, and wasn't done."""
+
+    task: str
+    text: str
+    # The step's number, from 1, and its name
+    number: int
+    name: str = ""
+
+    def plain(self) -> dict[str, Any]:
+        return {"task": self.task, "text": self.text, "number": self.number, "name": self.name}
+
+    @classmethod
+    def listed(cls, found: Any) -> "tuple[Missed, ...]":
+        return tuple(
+            cls(one["task"], str(one.get("text") or ""), int(one.get("number") or 0), str(one.get("name") or ""))
+            for one in (found if isinstance(found, list | tuple) else ())
+            if isinstance(one, Mapping) and isinstance(one.get("task"), str)
+        )
+
+
+@dataclass(frozen=True)
 class Look:
     """Where a program stands, and what happened to it since that was asked last."""
 
@@ -43,6 +65,9 @@ class Look:
     goal: float | None = None
     # And whether there was a value of it that's new enough
     measured: bool = False
+    # What was to do in the steps before and wasn't done, the oldest first. What's to do in the step it's in is in
+    # ``answer.stands.to_do``.
+    missed: tuple[Missed, ...] = ()
 
 
 class Run:
@@ -81,7 +106,13 @@ class Run:
             dict(found.get("carried") or {}),
             found.get("goal"),
             found.get("measured") is True,
+            Missed.listed(found.get("missed")),
         )
+
+    def done(self, task: str) -> Answer:
+        """Something that's to do in the step it's in is done, or something that was missed, by its ID. A step that
+        waited for it goes on."""
+        return self._answer("done", task=task)
 
     def freeze(self) -> Answer:
         """Let its time stand, until ``resume()``."""

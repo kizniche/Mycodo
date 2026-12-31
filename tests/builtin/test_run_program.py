@@ -6,8 +6,9 @@ import pytest
 
 from mycodo.builtin.functions import run_program
 from mycodo.methods import Answer as MethodAnswer
-from mycodo.methods import Is, Passed, Stands
+from mycodo.methods import Is, Passed, Stands, ToDo
 from mycodo.module import ModuleError
+from mycodo.module.program import Missed
 from mycodo.module.testing import FakeContext, create
 
 GROW = "0b7c3a52-6f0e-4d57-9d3e-3a1f6c2b9e10"
@@ -375,3 +376,47 @@ def test_more_time():
     function, context = made(waits(reached=True, counting=True), measurement=PROBE)
     assert function.more_time(5) == "Germinate, 1 h left"
     assert context.program_asked == [("more_time", {"seconds": 300})]
+
+
+# What's to do in a step
+
+GRAIN, STIR = ToDo("g", "Add the grain", due=True, waits=True), ToDo("s", "Stir", left=600.0)
+
+
+def test_each_thing_to_do_is_told_once_when_it_comes():
+    function, context = made(at(1, to_do=(STIR,)))
+    function.run()
+    assert ran(context) == [("begins", 1)]
+    come = ToDo("s", "Stir", due=True)
+    context.method_values[GROW] = at(1, to_do=(GRAIN, come))
+    function.run()
+    said = [(values["message"], values["task"]) for values in context.actions_run]
+    assert said == [
+        ("To do in step 1, Germinate: Add the grain", "Add the grain"),
+        ("To do in step 1, Germinate: Stir", "Stir"),
+    ]
+    assert ran(context) == [("to_do", 1), ("to_do", 1)]
+    assert goes(function, context, at(1, to_do=(GRAIN, come))) == []
+    # In the next round of the step they come again, but not one that was done before that
+    done = ToDo("g", "Add the grain", due=True, done=True)
+    again = goes(function, context, at(1, round=2, to_do=(done, come)), left(1))
+    assert again == [("ends", 1), ("begins", 1), ("to_do", 1)]
+
+
+def test_done_is_for_what_has_waited_longest():
+    function, context = made(at(1, to_do=(GRAIN, STIR)))
+    assert function.done().startswith('"Add the grain" is done. Day 1 of 91')
+    context.method_values[GROW] = at(1, to_do=(ToDo("g", "Add the grain", due=True, done=True), STIR))
+    # What was missed comes after that, and what hasn't come yet isn't guessed
+    context.program_missed = [Missed("l", "Take the lid off", 1)]
+    assert function.done().startswith('"Take the lid off" is done')
+    context.program_missed = []
+    with pytest.raises(ModuleError, match="nothing to do now"):
+        function.done()
+    # By what it's called, or its ID
+    function.done("stir")
+    function.done("s")
+    assert [given["task"] for do, given in context.program_asked if do == "done"] == ["g", "l", "s", "s"]
+    for wrong in ("Add the grain", "x"):
+        with pytest.raises(ModuleError, match=f'no "{wrong}" to do'):
+            function.done(wrong)

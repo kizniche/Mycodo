@@ -40,6 +40,7 @@ from mycodo.services.places import (
     along_with,
     day,
     gone_on,
+    missed_of,
     moment,
     new_day,
     passed_too,
@@ -756,6 +757,8 @@ class DeviceMethods:
         if told:
             self._keep(option, kept)
         over_in = calc.over_in(program, record_of(kept, self._now()))
+        if not answer.stands.finished:
+            found["missed"] = [one.plain() for one in missed_of(kept)]
         return found | told | ({"over_in": over_in.plain()} if over_in is not None else {})
 
     def _change(
@@ -778,6 +781,15 @@ class DeviceMethods:
         if found.what is not Is.VALUE and not (found.frozen or found.waiting):
             raise ModuleError(found.why or "It hasn't started")
         record, begins, said = found.record, new_day(one.chosen, kept), ""
+        if do == "done":
+            task, missed = str(given.get("task") or ""), missed_of(kept)
+            here = next((one for one in found.to_do if one.task == task), None)
+            if any(one.task == task for one in missed):
+                kept = {**kept, "missed": [one.plain() for one in missed if one.task != task]}
+                if here is None or not here.due:
+                    # That of a step before, or of the round before
+                    self._keep(option, kept)
+                    return said
         if found.cut and not self._right:
             record = self._by_this_clock(record, now)
         try:
@@ -788,6 +800,8 @@ class DeviceMethods:
                 done, said = calc.shifted(program, record, now, begins, seconds=seconds, days=days)
             elif do == "more_time":
                 done = calc.more_time(program, record, float(given.get("seconds") or 0.0), now, begins)
+            elif do == "done":
+                done = calc.done(program, record, str(given.get("task") or ""), now, begins)
             elif do in CHANGES:
                 done = CHANGES[do](program, record, now, begins)
             else:

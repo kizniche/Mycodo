@@ -700,3 +700,43 @@ def test_whats_close_enough_is_set_for_the_program(client, methods):  # noqa: F8
     # Another kind of values: that was close enough for a temperature
     assert client.post(f"/methods/{mash.id}", data=form | {"values": "humidity|percent"}).status_code == 303
     assert methods.get(mash.id).settings["near"] is None
+
+
+def test_whats_to_do_in_a_step(client, methods):  # noqa: F811
+    mash = soaks(methods)
+    rows = f"/methods/{mash.id}/rows"
+    form = table(client, mash)
+    added = client.post(rows, data=form | {"do": "task.0"}, headers=HTMX)
+    form = fields(added.text, 'id="rows-form"')
+    # In the unit of the step's length
+    assert form["row.0.task0_after_unit"] == form["row.0.length_unit"] == "hours" and form["row.0.task0_id"]
+    grain = {"row.0.task0_text": "Add the grain", "row.0.task0_waits": "wait"}
+    form = fields(client.post(rows, data=form | grain | {"do": "task.0"}, headers=HTMX).text, 'id="rows-form"')
+    stir = {"row.0.task1_text": "Stir", "row.0.task1_after": "10", "row.0.task1_after_unit": "minutes"}
+    form |= stir | {"row.0.task1_of": "end"}
+    sent = client.post(rows, data=form)
+    assert sent.status_code == 303, said(sent)
+    [first, second] = methods.get(mash.id).rows[0].options["tasks"]
+    assert (first["text"], first["after"], first["of"], first["waits"]) == ("Add the grain", 0.0, "begin", True)
+    assert (second["text"], second["after"], second["of"], second["waits"]) == ("Stir", 600.0, "end", False)
+    # Saved again it's the same, with the same IDs. One that's emptied goes, and so does one that's taken away.
+    client.post(rows, data=table(client, mash))
+    assert methods.get(mash.id).rows[0].options["tasks"] == [first, second]
+    refused = client.post(
+        rows, data=table(client, mash) | {"row.0.task1_after": "2", "row.0.task1_after_unit": "hours"}
+    )
+    assert refused.status_code == 400 and 'Step 1, "Stir" would come before the step' in said(refused)
+    refused = client.post(rows, data=table(client, mash) | {"row.0.task1_after": "soon"})
+    assert refused.status_code == 400 and 'when "Stir" comes needs a length of time' in said(refused)
+    client.post(rows, data=table(client, mash) | {"row.0.task0_text": ""})
+    assert methods.get(mash.id).rows[0].options["tasks"] == [second]
+    form = fields(client.post(rows, data=table(client, mash) | {"do": "untask.0.0"}, headers=HTMX).text, "rows-form")
+    client.post(rows, data=form)
+    assert methods.get(mash.id).rows[0].options["tasks"] == []
+
+
+def test_a_row_with_only_something_to_do_is_not_an_empty_one(client, methods):  # noqa: F811
+    mash = soaks(methods)
+    form = table(client, mash) | {"row.2.task0_text": "Clean up", "row.2.does": "stay"}
+    refused = client.post(f"/methods/{mash.id}/rows", data=form)
+    assert refused.status_code == 400 and "Step 3: it needs a value" in said(refused)

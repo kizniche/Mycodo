@@ -18,7 +18,7 @@ from mycodo.db import Database, Device, DeviceState, Reference
 from mycodo.methods import Answer, Is, Method, MethodError, Passed, Place, Program, Record
 from mycodo.methods.program import MOST_WALKED, round_length
 from mycodo.module import uptime
-from mycodo.module.program import PROGRAM, RUN_MODULE
+from mycodo.module.program import PROGRAM, RUN_MODULE, Missed
 from mycodo.registry import Registry
 from mycodo.registry import options as option_tools
 from mycodo.registry.options import Chosen
@@ -85,11 +85,28 @@ class GoneOn:
 
 
 def passed_too(kept: Mapping[str, Any], passed: Sequence[Passed], steps: int) -> dict[str, Any]:
-    """What's kept of a place, with steps it passed besides, for a module that wants to know them."""
-    if not passed or not kept.get("tells"):
-        return dict(kept)
-    # After a long time off, those of the last round
-    return {**kept, "passed": [*(kept.get("passed") or ()), *(one.plain() for one in passed)][-steps:]}
+    """What's kept of a place, with steps it passed besides: for a module that wants to know them, and what was to do
+    in them and wasn't done."""
+    now = dict(kept)
+    if not passed:
+        return now
+    missed = {one.task: one for one in missed_of(kept)}
+    for step in passed:
+        for task, text in step.undone:
+            # The one of the round before is no longer the one that's missing
+            missed.pop(task, None)
+            missed[task] = Missed(task, text, step.number + 1, step.name)
+    if missed:
+        now["missed"] = [one.plain() for one in missed.values()]
+    if kept.get("tells"):
+        # After a long time off, those of the last round
+        now["passed"] = [*(kept.get("passed") or ()), *(one.plain() for one in passed)][-steps:]
+    return now
+
+
+def missed_of(kept: Mapping[str, Any] | None) -> tuple[Missed, ...]:
+    """What was to do in steps that are over and wasn't done, the oldest first."""
+    return Missed.listed((kept or {}).get("missed"))
 
 
 def gone_on(
@@ -218,6 +235,8 @@ class Standing:
     along: float | None = None
     # It's read by a run, and in another step or on another day of it than the run is
     apart: bool = False
+    # What was to do in the steps before and wasn't done, until it's over
+    missed: tuple[Missed, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -373,7 +392,10 @@ class Places:
         along, length = None, round_length(one.method) if isinstance(one.method, Program) else 0.0
         if place is not None and answer.stands is not None and not answer.stands.finished and length > 0:
             along = max(place.time - (answer.stands.round - 1) * length, 0.0)
-        return Standing(one.device.id, one.device.name, one.option, one.chosen.method, answer, by, name, along, apart)
+        # Those of a run are the run's
+        missed = missed_of(one.kept) if not by and answer.stands is not None and not answer.stands.finished else ()
+        picked = one.chosen.method
+        return Standing(one.device.id, one.device.name, one.option, picked, answer, by, name, along, apart, missed)
 
 
 __all__ = [
@@ -385,6 +407,7 @@ __all__ = [
     "along_with",
     "day",
     "gone_on",
+    "missed_of",
     "moment",
     "new_day",
     "record_of",
