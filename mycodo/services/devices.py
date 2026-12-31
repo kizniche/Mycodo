@@ -12,6 +12,7 @@ import logging
 import math
 import re
 import uuid
+from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
@@ -88,9 +89,9 @@ class _ToCheck(Exception):
     """Raised in the middle of a write: the module has to look at these options first. Nothing is written, and the
     database is free while it does."""
 
-    def __init__(self, module: LoadedModule, options: BaseModel, key: str) -> None:
+    def __init__(self, device_id: str, module: LoadedModule, options: BaseModel, key: str) -> None:
         super().__init__(key)
-        self.module, self.options, self.key = module, options, key
+        self.device_id, self.module, self.options, self.key = device_id, module, options, key
 
 
 class _OnlyLooked(Exception):
@@ -1711,8 +1712,8 @@ class DeviceService:
         if self._database.is_together:
             # The database would be locked while a module looks at them: together() has that done, and begins anew
             return write(())
-        # What goes by a run is saved with it, and each of those can be of such a module
-        checked: set[str] = set()
+        # What goes by a run is saved with it, and each of those can be of such a module: how often was each looked at?
+        checked, looked = set[str](), Counter[str]()
         for _ in range(CHECKS_TOGETHER_MOST + 1):
             try:
                 return write(checked)
@@ -1722,6 +1723,9 @@ class DeviceService:
                         f"{wanted.module.name} checks its options itself, which can't be done here"
                     ) from None
                 module, options, key = wanted.module, wanted.options, wanted.key
+                looked[wanted.device_id] += 1
+            if max(looked.values()) > CHECKS_MOST + 1:
+                break
             self._checks.validate(module, options)
             checked.add(key)
         raise ServiceError("Someone else is saving this device's options too: try again")
@@ -1853,7 +1857,7 @@ class DeviceService:
             raise refused
         if module.cls is None and "validate" in module.methods and key not in checked and key not in seen:
             # Only now: a user's code isn't run for what can't be saved anyway
-            raise _ToCheck(module, validated, key)
+            raise _ToCheck(device.id, module, validated, key)
         if not by_itself:
             self._goes_on(session, device, module, before, stored)
         self._measures_a_method(session, device, module, stored)
