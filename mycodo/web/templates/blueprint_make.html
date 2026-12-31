@@ -4,7 +4,7 @@
 {% block content %}
 {% if problem %}<p class="error" role="alert">{{ problem }}</p>{% endif %}
 <p class="muted">{{ _("Makes a file from what you have here, for yourself or for others to set up the same. Passwords, keys, Python code, pins, addresses and places never go into it. You see the text of the file before it's saved.") }}</p>
-<form class="form" method="post" action="{{ path }}/make">
+<form class="form stack" method="post" action="{{ path }}/make">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <section class="card">
     <h2>{{ _("About it") }}</h2>

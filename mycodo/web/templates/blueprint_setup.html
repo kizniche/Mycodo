@@ -31,7 +31,7 @@
     {% for one in equipment %}
     <tr>
       <td>{{ one.question.label }}</td>
-      <td>{% if one.device %}{{ one.device.name }}{% else %}<span class="bad-text">{{ _("It was deleted") }}</span>{% endif %}</td>
+      <td>{% if one.device %}{{ called.get(only(one.value), one.device.name) }}{% else %}<span class="bad-text">{{ _("It was deleted") }}</span>{% endif %}</td>
       <td class="actions">{% if may_edit and info.draft is none %}<form method="post" action="{{ here }}/swap"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="question" value="{{ one.question.id }}"><button type="submit">{{ _("Change…") }}</button></form>{% endif %}</td>
     </tr>
     {% endfor %}

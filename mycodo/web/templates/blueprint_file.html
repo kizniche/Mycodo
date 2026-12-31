@@ -14,6 +14,7 @@
 <section class="card">
   <h2>{{ _("Before you give it to others") }}</h2>
   <p>{{ _("This is the file. Nothing is saved yet: read it, change what you like, and save it at the bottom.") }}</p>
+  {% if made.asks %}<p>{{ _("Its questions are called after your devices. A label that says what each is for, such as “What heats it”, is easier to answer.") }}</p>{% endif %}
   {% if made.typed %}
   <p>{{ _("These texts are yours and are in it. Is one of them something others shouldn't read?") }}</p>
   <ul>{% for one in made.typed %}<li>{{ one }}</li>{% endfor %}</ul>
@@ -32,7 +33,7 @@
     {% if not blueprint and not made %}
     <div class="field"><label>{{ _("File") }}<input type="file" name="file" accept=".py,text/x-python,text/plain"></label></div>
     {% endif %}
-    <div class="field"><label>{{ _("Text of the file") if blueprint or made else _("Or paste its text") }}<textarea name="text" class="code" rows="{{ 28 if text else 10 }}" spellcheck="false" wrap="off">{{ text }}</textarea></label></div>
+    <div class="field wide"><label>{{ _("Text of the file") if blueprint or made else _("Or paste its text") }}<textarea name="text" class="code" rows="{{ 28 if text else 10 }}" spellcheck="false" wrap="off">{{ text }}</textarea></label></div>
     {% if there %}
     <div class="error" role="alert">
       <p>{{ _("You have a Blueprint with this id already: %(name)s, version %(version)s.", name=there.name, version=there.version) }}</p>

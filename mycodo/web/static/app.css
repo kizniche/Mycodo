@@ -260,6 +260,9 @@ tr.left-out td:first-child { opacity: .55; }
 .board rect { fill: var(--bg); stroke: var(--line); }
 .board text { fill: var(--muted); font-size: 5px; }
 fieldset + p { margin: var(--gap) 0; }
+fieldset + .bar { margin-top: var(--gap); }
+form.stack { display: grid; gap: var(--gap); grid-template-columns: minmax(0, 1fr); }
+.form .field.wide { max-width: none; }
 .grid.blueprints { grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); margin-top: var(--gap); }
 /* What was just done, with what undoes it: in sight wherever on the page it was done */
 form.undo { position: sticky; top: 0; z-index: 2; background: var(--panel); padding: 6px 8px; margin-bottom: var(--gap); border-radius: var(--radius); box-shadow: 0 1px 4px rgba(0, 0, 0, .25); }
@@ -327,6 +330,8 @@ table.api-fields td:nth-child(2) { width: 9.5rem; }
 .inline-field { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .inline-field label { display: inline-flex; align-items: center; gap: 6px; margin: 0; }
 .inline-field input { width: 5.5em; }
+/* In a narrow widget the list gets narrower, and not wider than the widget */
+.o-controls > form, .o-controls label, .o-controls select { min-width: 0; max-width: 100%; }
 .good-text { color: var(--good); }
 .checks { display: flex; flex-direction: column; gap: 4px; }
 .interlock { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; }

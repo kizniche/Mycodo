@@ -164,6 +164,17 @@ def option_rows(option: Mapping[str, Any], options: Sequence[Mapping[str, Any]],
     return rows
 
 
+def id_rows(options: Sequence[Mapping[str, Any]], inside: str = "") -> list[list[str]]:
+    """The ID of each option, with those of the values it can be."""
+    rows = []
+    for option in options:
+        listed = option["type"] in ("select", "multi_select")
+        values = ", ".join(f"`{one}`" for one in choices(option)) if listed else ""
+        rows.append([f"{inside}{text(label(option))}", f"`{option['id']}`", values])
+        rows += id_rows(option.get("options", ()), f"{inside}{text(label(option))} › ")
+    return rows
+
+
 def options_table(options: Sequence[Mapping[str, Any]]) -> str:
     """The options in the order and under the headings they have on the page."""
     parts: list[str] = []
@@ -260,7 +271,14 @@ def device_page(module: LoadedModule, units: Units) -> str:
             parts += [" ".join(about)] if about else []
             if command.get("fields"):
                 parts.append(options_table(command["fields"]))
-    parts.append(f"Its ID, for the API and for modules: `{module.id}`.")
+    parts += [
+        "## In the API and in files",
+        f"Where it's named by its ID, such as in the API, a module or a "
+        f"[Blueprint](../../understand/blueprint-file.md), that's `{module.id}`.",
+    ]
+    rows = [*id_rows(module.options), *id_rows(said.get("channel_options", ()), "Each channel › ")]
+    if rows:
+        parts += ["Its settings by their IDs:", table(["Setting", "ID", "Values"], rows)]
     return "\n\n".join(parts) + "\n"
 
 

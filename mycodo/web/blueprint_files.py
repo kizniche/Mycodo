@@ -106,6 +106,7 @@ def add_pages(app: FastAPI, site: Site, setups: SetupService, maker: BlueprintMa
         more = context(
             login,
             blueprint=one,
+            asks=[one.get("label", one["id"]) for one in one.questions_of([part.id for part in one.parts])],
             shared=shared,
             parts=parts,
             missing=sorted(

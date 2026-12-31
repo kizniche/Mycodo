@@ -10,22 +10,22 @@
 </form>
 {% endif %}
 {% if plan.swap %}
-{% set before = plan.swap.held.device %}
+{% set old = plan.swap.held.device %}
 <section class="card">
   <h2>{{ plan.swap.held.question.label }}</h2>
-  <p>{% if before %}{{ _("%(name)s is replaced by %(new)s.", name=before.name, new=replacing) }}{% else %}{{ _("It becomes %(new)s.", new=replacing) }}{% endif %}</p>
+  <p>{% if before %}{{ _("%(name)s is replaced by %(new)s.", name=before, new=replacing) }}{% else %}{{ _("It becomes %(new)s.", new=replacing) }}{% endif %}</p>
   {% if goes_by %}
   <p>{{ _("These use the new one from then on:") }}</p>
   <ul>{% for name, kind in goes_by %}<li>{{ name }} <span class="muted">({{ kind }})</span></li>{% endfor %}</ul>
   {% else %}<p class="muted">{{ _("Nothing of this setup uses it.") }}</p>{% endif %}
   {% if stays_with %}
-  <p>{{ _("These aren't part of this setup, and go on using %(name)s:", name=before.name) }}</p>
+  <p>{{ _("These aren't part of this setup, and go on using %(name)s:", name=old.name) }}</p>
   <ul>{% for name, kind in stays_with %}<li>{{ name }} <span class="muted">({{ kind }})</span></li>{% endfor %}</ul>
   {% endif %}
   {% if plan.swap.can_go %}
   <form{{ sends("goes") }}>
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    <label class="check"><input type="checkbox" name="goes" value="1"{% if plan.swap.goes %} checked{% endif %} hx-post="{{ here }}/goes" hx-trigger="change" hx-include="closest form" hx-target="#plan" hx-swap="innerHTML"> {{ _("Delete %(name)s: nothing else uses it", name=before.name) }}</label>
+    <label class="check"><input type="checkbox" name="goes" value="1"{% if plan.swap.goes %} checked{% endif %} hx-post="{{ here }}/goes" hx-trigger="change" hx-include="closest form" hx-target="#plan" hx-swap="innerHTML"> {{ _("Delete %(name)s: nothing else uses it", name=old.name) }}</label>
     <span class="help">{{ _("What it has recorded so far stays stored.") }}</span>
     {% if not request.headers.get("HX-Request") %}<noscript><button type="submit">{{ _("Choose") }}</button></noscript>{% endif %}
   </form>

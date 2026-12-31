@@ -7,8 +7,11 @@ from typing import Any
 
 import pytest
 
+from mycodo.db import Database, upgrade
 from mycodo.registry import Registry, pre_output
-from mycodo.services import notifications, rescale
+from mycodo.registry.blueprints import Blueprints
+from mycodo.services import DashboardService, DeviceService, notifications, rescale
+from mycodo.services.setups import SetupService
 from mycodo.web.app import MENU
 from mycodo.widgets import WIDGETS
 from tools import manual_reference
@@ -68,6 +71,25 @@ def test_every_module_has_its_page(tmp_path: Path) -> None:
         assert page.read_text(encoding="utf-8").startswith(f"# {module.name}\n"), module.id
         # The list of its kind leads to it
         assert f"({module.id}.md)" in (tmp_path / f"{module.kind}s" / "index.md").read_text(encoding="utf-8")
+
+
+def test_the_example_of_a_blueprint_works(tmp_path: Path) -> None:
+    """As someone would who copies it: it can be imported, and answered it can be added."""
+    page = (DOCS / "understand" / "blueprint-file.md").read_text(encoding="utf-8")
+    (example,) = re.findall(r"```python\n(.*?)```", page, re.DOTALL)
+    database = Database(tmp_path / "mycodo.db")
+    upgrade(database)
+    registry = Registry.with_builtin()
+    blueprints = Blueprints(tmp_path / "blueprints")
+    blueprints.save(example)
+    devices = DeviceService(database, registry)
+    setups = SetupService(database, registry, blueprints, devices, DashboardService(database, registry))
+    begun = setups.begin("keep_humid")
+    sensor = {"new": "htu21d", "channel": 1}
+    setups.answer(begun.id, answers={"probe": sensor, "humidifier": {"new": "gpio_on_off", "channel": 0}})
+    plan = setups.look(begun.id)
+    assert [(one.title, one.problem) for one in plan.devices if one.problem] == []
+    assert len(setups.add(begun.id).pieces) == 4
 
 
 def test_every_page_is_in_the_menu() -> None:

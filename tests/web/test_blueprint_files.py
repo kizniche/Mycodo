@@ -157,6 +157,15 @@ def test_saving_a_group_as_a_blueprint(client, tmp_path):  # noqa: F811
     assert empty.status_code == 400 and "Choose what's to be in it" in text(empty) and "Keeps it warm." in empty.text
 
 
+def test_another_channel_of_a_new_one_is_for_the_other_questions(client):  # noqa: F811
+    at = begin(client, "keep_temperature")
+    shown = {f"shown.{one}": "1" for one in ("probe", "direction", "heater", "cooler")}
+    form = shown | {"option.probe": "", "option.direction": "both", "option.cooler": ""}
+    page = send(client, f"{at}/questions/form", **form | {"option.heater": "new:test_relays:0"}).text
+    heater, cooler = page.split('name="option.heater"')[1].split('name="option.cooler"')
+    assert "with:heater:1" in cooler and "with:heater" not in heater
+
+
 def climate(client):  # noqa: F811
     """What was set up with new devices, and its address."""
     client.blueprints._add(read(f"BLUEPRINT = {CLIMATE!r}", "climate.py"), "climate.py")
@@ -185,6 +194,27 @@ def test_the_value_of_a_question_is_in_the_unit_of_what_was_chosen(client):  # n
     assert of(client, "test_regulator").options["setpoint"] == 23.5
 
 
+def test_a_value_keeps_its_default_while_the_rest_is_answered(client):  # noqa: F811
+    """The form is drawn again after each choice, as a browser with a script has it."""
+    at = begin(client, "keep_temperature")
+
+    def fields(page):
+        found = dict(re.findall(r'<input[^>]* name="([^"]+)" value="([^"]*)"', page.text))
+        for name, listed in re.findall(r'<select name="([^"]+)".*?>(.*?)</select>', page.text, re.DOTALL):
+            chosen = re.search(r'value="([^"]*)" selected', listed)
+            found[name] = chosen[1] if chosen else ""
+        return found
+
+    form = fields(client.get(f"{at}/questions"))
+    assert "shown.target" not in form
+    for name, value in (("probe", "new:test_sensor:0"), ("direction", "both"), ("heater", "new:test_relays:0")):
+        form = fields(send(client, f"{at}/questions/form", **form | {f"option.{name}": value}))
+        assert (form["option.target"], form["option.apart"]) == ("21", "0.5"), name
+    # Emptied, it stays empty
+    form = fields(send(client, f"{at}/questions/form", **form | {"option.target": ""}))
+    assert (form["option.target"], form["option.apart"]) == ("", "0.5")
+
+
 def test_changing_the_sensor_on_its_page(client, daemon):  # noqa: F811
     at = climate(client)
     before, control = of(client, "test_sensor"), of(client, "test_regulator")
@@ -202,7 +232,7 @@ def test_changing_the_sensor_on_its_page(client, daemon):  # noqa: F811
     form["option.warm"] = measured(other, 0)["measurement"]
     assert send(client, f"{at}/questions", **form).headers["location"] == f"{at}/review"
     review = client.get(f"{at}/review")
-    assert "Kettle is replaced by Better one." in text(review) and "Change it</button>" in review.text
+    assert re.search("Kettle.* is replaced by Better one", text(review)) and "Change it</button>" in review.text
     assert re.search(r"<li>Control <span class=\"muted\">\(Function\)", review.text)
     # The humidity still comes from the one before, so it stays
     assert "nothing else uses it" not in review.text

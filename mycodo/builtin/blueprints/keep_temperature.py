@@ -126,13 +126,18 @@ BLUEPRINT = {
     "dashboard": {
         "rows": [
             {
-                "height": 9,
+                "height": 10,
                 "widgets": [
-                    {"kind": "gauge", "name": "Temperature", "options": {"measurement": {"answer": "probe"}}},
-                    {"kind": "pid", "name": "Setpoint", "options": {"device": {"device": "thermostat"}}},
-                    {"kind": "pid", "name": "Setpoint", "options": {"device": {"device": "pid"}}},
-                    {"kind": "output", "name": "Heating", "options": {"channel": {"answer": "heater"}}},
-                    {"kind": "output", "name": "Cooling", "options": {"channel": {"answer": "cooler"}}},
+                    {
+                        "kind": "gauge",
+                        "name": "Temperature",
+                        "width": 2,
+                        "options": {"measurement": {"answer": "probe"}},
+                    },
+                    {"kind": "pid", "name": "Setpoint", "width": 3, "options": {"device": {"device": "thermostat"}}},
+                    {"kind": "pid", "name": "Setpoint", "width": 3, "options": {"device": {"device": "pid"}}},
+                    {"kind": "output", "name": "Heating", "width": 2, "options": {"channel": {"answer": "heater"}}},
+                    {"kind": "output", "name": "Cooling", "width": 2, "options": {"channel": {"answer": "cooler"}}},
                 ],
             },
             {

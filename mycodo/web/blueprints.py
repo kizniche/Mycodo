@@ -98,7 +98,7 @@ def equipment_picks(units: Units, setups: SetupService, listed: Sequence[DeviceI
     for question in plan.questions:
         if question["type"] not in EQUIPMENT:
             continue
-        # Which fit is decided question by question, so each says for itself which kind or type its picks are of
+        # Each is for the questions it was found for: another of a new device isn't for the one that device is of
         offered = [(f"{WITH}{of}:{new.channel}", new, of) for of, new in setups.offered_with(plan, question)]
         for id, new, of in [
             *offered,
@@ -116,7 +116,9 @@ def equipment_picks(units: Units, setups: SetupService, listed: Sequence[DeviceI
                 pick = replace(pick, kind=one["kind"], device_kind=DeviceKind.INPUT)
                 stored = units.values_in(one["kind"])
                 measured[id] = (stored, stored)
-            found[question["type"]][pick.id] = pick
+            before = found[question["type"]].get(pick.id)
+            asked = frozenset({question["id"]}) | ((before.only_for or frozenset()) if before else frozenset())
+            found[question["type"]][pick.id] = replace(pick, only_for=asked)
     return replace(
         picks,
         measurements=[*picks.measurements, *found["measurement"].values()],
@@ -148,6 +150,11 @@ def _from_form(questions: Sequence[Mapping[str, Any]], values: Mapping[str, Any]
                     value = {name: of, "channel": int(channel) if channel.isascii() and channel.isdecimal() else 0}
         found[question["id"]] = value
     return found
+
+
+def only(value: Mapping[str, Any]) -> str:
+    """The id in {"measurement": id} or {"channel": id}."""
+    return str(next(iter(value.values()), ""))
 
 
 def planned_picks(units: Units, plan: Plan, picks: forms.Picks, but: str) -> forms.Picks:
@@ -307,7 +314,9 @@ def add_pages(app: FastAPI, site: Site, setups: SetupService) -> None:
         asked: Sequence[Mapping[str, Any]] = plan.questions
         if "parts" in given:
             asked = blueprint.questions_of(given["parts"])
-        before = _to_form(asked, (info.draft or {}).get("answers", {}))
+        # A value whose measurement isn't chosen yet can't be typed: it stays at its default
+        begins = {str(one["id"]): one["default"] for one in asked if "default" in one}
+        before = _to_form(asked, begins | (info.draft or {}).get("answers", {}))
         picks = await run_in_threadpool(lambda: equipment_picks(units, setups, devices.all(), plan))
         values = forms.read(asked, form, before, units=units, measured=picks.measured)
         shown = {name.removeprefix(forms.SHOWN) for name in form if name.startswith(forms.SHOWN)}
@@ -361,6 +370,11 @@ def add_pages(app: FastAPI, site: Site, setups: SetupService) -> None:
         state = "" if one.name not in trying else "now" if trying[0] == one.name else "waiting"
         return DeviceView(one, _NAMES.get(one.kind, one.kind), href, values, state)
 
+    def called(listed: Sequence[DeviceInfo]) -> dict[str, str]:
+        """What each measurement and channel is called, by its id."""
+        picks = device_picks(units, listed)
+        return {one.id: one.label for one in (*picks.measurements, *picks.channels)}
+
     def changes(plan: Plan) -> dict[str, Any]:
         """What another piece of hardware changes, for the page."""
         assert plan.swap is not None
@@ -376,15 +390,10 @@ def add_pages(app: FastAPI, site: Site, setups: SetupService) -> None:
             return list(dict.fromkeys(found))
 
         name = str(plan.swap.held.question["id"])
-        chosen, new = plan.answers.get(name) or {}, plan.device(name)
-        ids = set(chosen.values())
-        there = (
-            one
-            for one in every.values()
-            if ids & ({part.id for part in one.channels} | {part.id for part in one.measurements})
-        )
+        new, labels = plan.device(name), called(list(every.values()))
         return {
-            "replacing": new.title if new is not None else next((one.name for one in there), ""),
+            "before": labels.get(only(plan.swap.held.value), ""),
+            "replacing": new.title if new is not None else labels.get(only(plan.answers.get(name) or {}), ""),
             "goes_by": named(plan.swap.uses),
             "stays_with": named(plan.swap.others),
         }
@@ -676,6 +685,8 @@ def add_pages(app: FastAPI, site: Site, setups: SetupService) -> None:
             there=[part for part in blueprint.parts if part.id in info.parts] if blueprint else [],
             left=[part for part in blueprint.parts if part.id not in info.parts] if blueprint else [],
             equipment=await run_in_threadpool(setups.equipment, info),
+            called=await run_in_threadpool(lambda: called(devices.all())),
+            only=only,
             problem=problem,
             note=note,
         )
@@ -694,7 +705,8 @@ def add_pages(app: FastAPI, site: Site, setups: SetupService) -> None:
         elif active:
             note = "All that was added is active."
         elif changed:
-            note = "It's changed. A new device has to be activated before anything can use it."
+            idle = any(not one.enabled for one in await run_in_threadpool(setups.added, info))
+            note = "It's changed." + (" What isn't active yet has to be activated before it's used." if idle else "")
         return await setup_page(request, login, info, note=note)
 
     @app.get(SETUPS + "/{setup_id}/state", response_class=HTMLResponse)

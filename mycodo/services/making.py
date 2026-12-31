@@ -55,6 +55,8 @@ class Made:
     # What isn't in it, in words, and the texts of the user's that are
     left_out: list[str] = field(default_factory=list)
     typed: list[str] = field(default_factory=list)
+    # Whether it asks for something
+    asks: bool = False
 
 
 def asked_for(module: LoadedModule | None, kind: str) -> bool:
@@ -173,7 +175,7 @@ class _Making:
         for one in self._lost:
             self._say(f"{one.name}, an Action of {self._name_of(one.parent_id)}: that one is asked for")
         text = f'"""Made with Mycodo {__version__}. This file is read as data, and never run."""\n\nBLUEPRINT = '
-        return Made(text + _written(found) + "\n", list(self._out), list(self._typed))
+        return Made(text + _written(found) + "\n", list(self._out), list(self._typed), bool(self._questions))
 
     # What things are called in the file
 

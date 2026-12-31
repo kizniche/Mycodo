@@ -26,6 +26,10 @@
   </div>
 </section>
 <section class="card">
+  {% if asks %}
+  <h2>{{ _("What it asks") }}</h2>
+  <ul>{% for label in asks %}<li>{{ label }}</li>{% endfor %}</ul>
+  {% endif %}
   <h2>{{ _("What it adds") }}</h2>
   {% if shared %}{{ adds(shared) }}{% endif %}
   {% for part, items in parts %}
