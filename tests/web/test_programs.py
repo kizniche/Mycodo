@@ -435,3 +435,88 @@ def test_a_step_says_its_other_values_and_what_else_ends_it(run, devices):
     found = brew.shown(423)
     [task] = found.due
     assert found.step == "Drain" and task.ends and not task.waits and found.left == "9 min" and found.at_most == ""
+
+
+PUMP = {"name": "Pump", "on_off": True}
+
+
+def test_a_value_that_a_user_set_is_said_to_be(run, devices):
+    full = {"value": "kettle_full", "measurement": {"measurement": devices.add("input", "gauge").measurements[0].id}}
+    rows = [
+        {"name": "Mash", "length": 600, "value": 66, "others": {"hot_water": 75, "pump": True}},
+        {
+            "name": "Fill",
+            "length": 0,
+            "value": 66,
+            "counts": "near",
+            "by": "kettle_full",
+            "others": {"kettle_full": True},
+        },
+        {"name": "Rise", "length": 600, "value": 66, "does": "line"},
+        {"name": "Boil", "length": 600, "value": 98},
+    ]
+    brew = run(rows, others=[HOT, PUMP, FULL], options={"others": [full]})
+    found = brew.shown(60)
+    # A switch that a step waits for isn't among them
+    assert [(one.id, one.name, one.at, one.number, one.on) for one in found.settable] == [
+        ("", "Temperature", "66 °C", "66", False),
+        ("hot_water", "Hot water", "75 °C", "75", False),
+        ("pump", "Pump", "on", "", True),
+    ]
+    assert found.by_hand == ""
+
+    def sets(id, value, **more):
+        brew.record = calc.set_value(brew.program, brew.record, id, value, brew.now, **more).record
+
+    sets("", 70.0)
+    sets("pump", None, seconds=240)
+    found = brew.shown(61)
+    assert (found.value, found.others) == ("70 °C (by hand)", "Hot water 75 °C, Pump off (by hand, 4 min more)")
+    assert found.steps[0].value == "70 °C" and found.by_hand == "Temperature 70 °C, Pump off for 4 min more"
+    # It's drawn too, and only in this step
+    points = [point[1] for point in brew.drawn(options={"shows": "whole"})["lines"][0]["points"]]
+    assert 70 in points and points[-1] == 98
+    assert brew.shown(302).others == "Hot water 75 °C, Pump on"
+    # What changes in a line can't be
+    brew.does(calc.next_step)
+    brew.does(calc.next_step)
+    found = brew.shown()
+    assert found.step == "Rise" and [one.id for one in found.settable] == ["hot_water", "pump"]
+    assert found.not_settable == "The value of this step changes in a line, so it can't be set to another one."
+
+
+def test_it_says_what_it_goes_on_with(run):
+    rows = [
+        {"name": "Boil", "length": 3600, "value": 98, "others": {"pump": True}, "attended": True},
+        {"name": "Wait", "length": 0, "value": None, "tasks": [{"text": "Sit down", "waits": True}]},
+        {"name": "Cool", "length": 600, "value": 20},
+    ]
+    brew = run(rows, others=[PUMP])
+    brew.shown(1200)
+    brew.does(calc.freeze)
+    found = brew.shown(1300)
+    # The pump is off where somebody should be there, and comes on again
+    assert found.comes_on and found.goes_on == "It goes on with Boil: 98 °C, Pump on. 40 min left."
+    brew.does(calc.stop)
+    found = brew.shown(5000)
+    assert found.cut and found.comes_on and not found.settable
+    assert found.goes_on == "It goes on with Boil: 98 °C, Pump on. 40 min left."
+    # What comes after it is what it was
+    assert found.next == "Wait" and [one.text for one in found.later] == ["Sit down"]
+    brew.does(calc.resume)
+    brew.does(calc.next_step)
+    brew.does(calc.next_step)
+    brew.does(calc.freeze)
+    # All of it goes on while this one is frozen, so there's nothing to ask
+    found = brew.shown()
+    assert found.frozen and not found.comes_on
+
+
+def test_what_ticks_off_something_to_do_is_said(run, devices):
+    tasks = [{"text": "Full", "by": "kettle_full", "to": True}, {"text": "Hot", "by": "", "to": 78}, {"text": "Stir"}]
+    full = {"measurement": devices.add("input", "gauge").measurements[0].id}
+    of = {"measurement": devices.add("input", "gauge").measurements[0].id}
+    options = {"others": [{"value": "kettle_full", "measurement": full}], "measurement": of}
+    brew = run([{"name": "Fill", "length": 600, "value": 60, "tasks": tasks}], others=[FULL], options=options)
+    once = {one.text: one.once for one in brew.shown(1).due}
+    assert once == {"Full": '"Kettle full" is on', "Hot": "it is at 78 °C or more", "Stir": ""}

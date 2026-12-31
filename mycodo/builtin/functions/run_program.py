@@ -14,7 +14,7 @@ from mycodo.methods.words import beyond, says, switched, time_left
 from mycodo.module import Function, FunctionModule, Is, MethodAnswer, ModuleError, Option, Passed
 from mycodo.module.program import COUNTS_FOR, GOES_ON_WITHIN, Look
 
-# For the commands that leave a step: which one was meant
+# For the commands that leave a step or change something in it: which one was meant
 ONLY_IN: list[Option] = [
     {
         "id": "step",
@@ -341,6 +341,7 @@ MODULE: FunctionModule = {
                     "min": 0,
                     "help": "Without a time, until the step is over.",
                 },
+                *ONLY_IN,
             ],
         },
         {
@@ -510,14 +511,22 @@ class RunProgram(Function):
     def resume(self) -> str:
         return self._changed(lambda run: run.resume())
 
-    def set_value(self, value: str = "", how: str = "number", number: Any = None, seconds: Any = None) -> str:
+    def set_value(
+        self,
+        value: str = "",
+        how: str = "number",
+        number: Any = None,
+        seconds: Any = None,
+        step: int | None = None,
+        round: int | None = None,
+    ) -> str:
         named = (value or "").strip()
         if how == "program":
-            return self._changed(lambda run: run.as_it_says(named))
+            return self._changed(lambda run: run.as_it_says(named, step, round))
         if how == "number" and number is None:
             raise ModuleError("Say which number it's to be")
         to = {"on": True, "off": False, "nothing": None}.get(how, number)
-        return self._changed(lambda run: run.set_value(named, to, seconds or None))
+        return self._changed(lambda run: run.set_value(named, to, seconds or None, step, round))
 
     def begin(self, program: Any) -> str:
         stands = self._look().answer.stands

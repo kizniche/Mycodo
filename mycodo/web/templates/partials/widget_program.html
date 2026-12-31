@@ -38,11 +38,23 @@
   {% if not one.row.device.enabled %}{% include "partials/widget_activate.html" %}
   {% elif run and run.state == "running" %}
   {% set ask = opts.get("ask", true) %}
-  {% if run.frozen or run.cut %}{{ press("resume", _("Resume")) }}{% else %}{{ press("freeze", _("Freeze")) }}{% endif %}
+  {% if run.comes_on %}
+  <details class="drop r-ask"><summary class="button">{{ _("Resume") }}</summary><div class="r-sure"><span>{{ run.goes_on }}</span> {{ press("resume", _("Yes, go on"), true) }}</div></details>
+  {% elif run.frozen %}{{ press("resume", _("Resume"), true) }}
+  {% else %}{{ press("freeze", _("Freeze")) }}{% endif %}
+  {% if not run.cut %}{{ press("stop", _("Stop")) }}{% endif %}
   {{ leave("previous_step", _("Previous step"), _("Go back a step?") if run.number > 1 else _("Begin this step again?"), _("Yes, go back") if run.number > 1 else _("Yes, begin again"), ask) }}
   {{ leave("next_step", _("Next step"), _("End this step now?"), _("Yes, end it"), ask and not run.waits_for_you) }}
   {% set minutes = opts.get("add_minutes", 5) or 0 %}
   {% if minutes and not run.days %}{% call press("more_time", "+ " ~ minutes|plain ~ " min") %}<input type="hidden" name="shown.minutes" value="1"><input type="hidden" name="option.minutes" value="{{ minutes }}">{% endcall %}{% endif %}
+  {% if run.settable and opts.get("set_values", true) %}
+  {% set set_at, set_target = path ~ "/widgets/" ~ one.info.id ~ "/set", "closest .w-part" %}
+  <details class="drop r-ask"><summary class="button">{{ _("Set a value") }}</summary><div class="r-sure">{% include "partials/set_values.html" %}</div></details>
+  {% endif %}
+  {% endif %}
+  {% if one.programs and opts.get("pick_program", true) %}
+  {% set begin_at, begin_target, programs, run_method = path ~ "/widgets/" ~ one.info.id ~ "/begin", "closest .w-part", one.programs, one.program_id %}
+  <details class="drop r-ask"><summary class="button">{{ _("Another program") if run and run.state == "running" else _("Pick a program") }}</summary><div class="r-sure">{% include "partials/begin_program.html" %}</div></details>
   {% endif %}
 </div>
 {% endif %}

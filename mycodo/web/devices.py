@@ -1058,6 +1058,9 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
         """The commands of a device, each with the fields it asks for. "Measure now" has a button of its own."""
         found = []
         for command in offered(module, device.options):
+            if device.module == RUN_MODULE and command["id"] == "set_value":
+                # The run's own part has that, with the program's values by their names and in their units
+                continue
             fields = command.get("fields", [])
             begins = option_tools.to_stored(option_tools.validate(option_tools.build_model("fields", fields), {}))
             asked = forms.fields(
@@ -1898,21 +1901,33 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
 
     if kind.key == "function":
 
-        @app.post(base + "/{device_id}/run/done", response_class=HTMLResponse)
-        async def run_done(request: Request, device_id: str) -> Response:
-            """Something that's to do in a run's step was done: its part of the page again."""
+        @app.post(base + "/{device_id}/run/{what}", response_class=HTMLResponse)
+        async def run_changed(request: Request, device_id: str, what: str) -> Response:
+            """Something that's to do in a run's step was done, or a value is to be something else in it: its part of
+            the page again."""
             login = await run_in_threadpool(site.logged_in, request, Permission.EDIT_CONTROLLERS)
             form = await request.form()
             site.checked(request, login, _text(form, "csrf"))
             device = await run_in_threadpool(find, device_id)
             module = registry.find(device.kind, device.module)
             command = next((one for one in declared_commands(module) if one["id"] == "done"), None)
-            if command is None or device.module != RUN_MODULE:
+            if command is None or device.module != RUN_MODULE or what not in ("done", "set"):
                 raise site.refused("There's no such command", 404)
             by = f"the user {login.user.name}"
-            problem, _, _ = await operate.command(
-                daemon, registry.units, device.id, device.options, command, form, {}, by
-            )
+            if what == "set":
+                # Imported here: they use this module's parts
+                from mycodo.web.programs import set_by_form
+
+                wanted = str((device.options.get("program") or {}).get("method") or "")
+                try:
+                    program = await run_in_threadpool(site.methods.get, wanted)
+                except ServiceError:
+                    raise site.refused("It has no program that runs", 409) from None
+                problem = await set_by_form(daemon, registry.units, program, device.id, form, by)
+            else:
+                problem, _, _ = await operate.command(
+                    daemon, registry.units, device.id, device.options, command, form, {}, by
+                )
             if not request.headers.get("HX-Request") or not login.user.may(Permission.VIEW_SETTINGS):
                 if problem:
                     raise site.refused(problem, 400)

@@ -2,6 +2,8 @@
 <h2><a href="{{ run.method_href }}">{{ run.method }}</a></h2>
 {% if run.waits %}<p>{{ _("It waits until the system's clock is right. Where it is can be said then.") }}</p>
 {% elif run.stands %}<p>{{ run.stands }}</p>{% endif %}
+{% if run.to_do and run.to_do.by_hand %}<p>{{ _("Set by hand: %(what)s", what=run.to_do.by_hand) }}</p>{% endif %}
+{% if run.to_do and run.to_do.comes_on %}<p>{{ _('"Resume": %(what)s', what=run.to_do.goes_on) }}</p>{% endif %}
 {% if problem %}<p class="error" role="alert" data-refused>{{ problem }}</p>{% endif %}
 {% if run.to_do and run.to_do.has_tasks and run.to_do.state == "running" %}
 <h3>{{ _("To do") }}</h3>
@@ -12,6 +14,14 @@
 {% include "partials/to_do.html" %}
 {% set run = shown %}
 </div>
+{% endif %}
+{% if may_run and run.to_do and run.to_do.settable and run.to_do.state == "running" %}
+<details class="drop set-drop"><summary class="button">{{ _("Set a value") }}</summary><div class="drop-panel set-panel">
+{% set shown, run = run, run.to_do %}
+{% set set_at, set_target = shown.set_at, "#run-place" %}
+{% include "partials/set_values.html" %}
+{% set run = shown %}
+</div></details>
 {% endif %}
 {% if run.drawing.svg %}<div class="drawing-frame">{{ run.drawing.svg }}</div>
 <p class="readout small muted" aria-hidden="true">&nbsp;</p>

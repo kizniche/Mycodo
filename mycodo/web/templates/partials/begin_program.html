@@ -1,0 +1,8 @@
+{# Picking a program for a run and beginning it. Needs run (a ShownProgram, or none), programs (ID and name of each), begin_at
+   and begin_target #}
+<form class="set-values" method="post" action="{{ begin_at }}" hx-post="{{ begin_at }}" hx-target="{{ begin_target }}" hx-swap="innerHTML">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% if run and run.state == "running" %}<p class="small">{{ _("%(program)s ends, with what its Actions switched.", program=run.method) }}</p>{% endif %}
+  <span class="set-how"><select name="program" aria-label="{{ _('Program') }}" required>{% if run and run.state == "running" %}<option value="">{{ _("Choose a program") }}</option>{% set run_method = "" %}{% endif %}{% for id, name in programs %}<option value="{{ id }}"{% if id == run_method %} selected{% endif %}>{{ name }}</option>{% endfor %}</select>
+  <button type="submit">{% if run and run.state == "running" %}{{ _("End it and begin") }}{% else %}{{ _("Begin") }}{% endif %}</button></span>
+</form>

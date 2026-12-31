@@ -845,6 +845,42 @@ def test_a_step_is_over_once_something_is_done(client, methods):  # noqa: F811
     assert table(client, mash)["row.0.task0_waits"] == "end"
 
 
+def test_what_ticks_off_something_to_do(client, methods):  # noqa: F811
+    mash = soaks(methods, others=[HOT, KETTLE, {"name": "Power"}])
+    rows = f"/methods/{mash.id}/rows"
+
+    added = client.post(rows, data=table(client, mash) | {"do": "task.0"}, headers=HTMX)
+    form = fields(added.text, 'id="rows-form"')
+    # A user does at first. A plain number can't be measured
+    assert form["row.0.task0_by"] == "hand" and "row.0.task0_to" not in form
+    assert "done once the measurement is" in said(added) and 'done once "Kettle full" is' in said(added)
+    assert '"Power" is' not in said(added)
+    full = form | {"row.0.task0_text": "Full", "row.0.task0_by": "1"}
+    form = fields(client.post(rows, data=full | {"do": "again"}, headers=HTMX).text, 'id="rows-form"')
+    assert form["row.0.task0_to"] == "on"
+    client.post(rows, data=form)
+    [task] = methods.get(mash.id).rows[0].options["tasks"]
+    assert (task["by"], task["to"], task["side"]) == ("kettle_full", True, "above")
+    # In the unit of the value: 172.4 °F are 78 °C
+    hot = {"row.0.task0_by": "0", "row.0.task0_to": "172.4", "row.0.task0_side": "below"}
+    sent = client.post(rows, data=table(client, mash) | hot)
+    assert sent.status_code == 303, said(sent)
+    [task] = methods.get(mash.id).rows[0].options["tasks"]
+    assert (task["by"], task["side"]) == ("hot_water", "below") and task["to"] == pytest.approx(78)
+    form = table(client, mash)
+    assert (form["row.0.task0_by"], form["row.0.task0_to"], form["row.0.task0_side"]) == ("0", "172.4", "below")
+    client.post(rows, data=form)
+    assert methods.get(mash.id).rows[0].options["tasks"] == [task]
+    refused = client.post(rows, data=form | {"row.0.task0_to": "warm"})
+    assert refused.status_code == 400 and '"Full" needs the number it\'s done at' in said(refused)
+    # The program's own
+    client.post(rows, data=form | {"row.0.task0_by": "", "row.0.task0_side": "above"})
+    assert methods.get(mash.id).rows[0].options["tasks"][0]["by"] == ""
+    client.post(rows, data=table(client, mash) | {"row.0.task0_by": "hand"})
+    [task] = methods.get(mash.id).rows[0].options["tasks"]
+    assert (task["by"], task["to"], task["side"]) == (None, None, "above")
+
+
 def test_which_value_of_a_program_is_chosen_on_a_devices_page(client, methods):  # noqa: F811
     mash = soaks(methods, others=[HOT, KETTLE, {"name": "Power"}])
     plain = soaks(methods)

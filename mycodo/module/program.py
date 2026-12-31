@@ -152,18 +152,27 @@ class Run:
         (``stands.cut``)."""
         return self._answer("resume")
 
-    def set_value(self, value: str, to: float | bool | None, seconds: float | None = None) -> Answer:
+    def set_value(
+        self,
+        value: str,
+        to: float | bool | None,
+        seconds: float | None = None,
+        step: int | None = None,
+        round: int | None = None,
+    ) -> Answer:
         """Have one of its values be something else in the step it's in, this time only: the program stays as it is.
 
         :param value: its ID or name, and nothing for the program's own
         :param to: in the unit its kind is stored in. None: it gives nothing, so what goes by it is off
         :param seconds: for how long. Without them until the step is over
+        :param step: only when it's in this step, as in ``next_step()``
+        :param round: and only in this round
         """
-        return self._answer("set_value", value=value, to=to, seconds=seconds)
+        return self._answer("set_value", value=value, to=to, seconds=seconds, step=step, round=round)
 
-    def as_it_says(self, value: str) -> Answer:
+    def as_it_says(self, value: str, step: int | None = None, round: int | None = None) -> Answer:
         """Have a value that was set with ``set_value()`` be what the program says again."""
-        return self._answer("set_value", value=value, back=True)
+        return self._answer("set_value", value=value, back=True, step=step, round=round)
 
     def more_time(self, seconds: float) -> Answer:
         """Give the step it's in so much more time, this time only, or less with a minus."""

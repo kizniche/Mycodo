@@ -70,6 +70,8 @@ _TASK = re.compile(r"task(\d{1,3})_([a-z_]+)")
 _OTHER = re.compile(r"other\.(\d{1,3})\.([a-z_]+)")
 # What a task's being done does to its step
 WAITS, ENDS, GOES_ON = "wait", "end", "go"
+# What says that a task is done: a user, or else a value of the program that's measured, as a step waits for one
+BY_HAND = "hand"
 
 Typed = dict[str, str]
 
@@ -176,6 +178,13 @@ class Shown:
         except ValueError:
             raise _Wrong("a number is needed") from None
 
+    def typed_number(self, typed: str) -> float | None:
+        """The same. None: it's no number."""
+        try:
+            return self.number(typed)
+        except _Wrong:
+            return None
+
     def distance_text(self, value: Any) -> str:
         return self.distance.shown(float(value)) if self.distance is not None and _is_number(value) else ""
 
@@ -235,6 +244,12 @@ def waited_for(shown: Shown, others: Sequence[OtherValue]) -> list[tuple[str, st
     """The values that a step of a program can wait for, each as its field has it and by its name."""
     own = [("", "the program's own value")] if shown.distance is not None else []
     return own + [(str(index), one.name) for index, one in enumerate(others) if one.waited_for]
+
+
+def done_by(shown: Shown, others: Sequence[OtherValue]) -> list[tuple[str, str]]:
+    """The values that can tick off something to do, each as its field has it and by its name."""
+    own = [("", "the measurement")] if shown.on_off or shown.kind else []
+    return own + [(by, f'"{name}"') for by, name in waited_for(shown, others) if by]
 
 
 def length_typed(seconds: float, days: bool = True) -> tuple[str, str]:
@@ -298,10 +313,10 @@ class Table:
             number, unit = (plain(length), "days") if in_days else length_typed(length, days=False)
             within, within_unit = length_typed(options.get("within") or 0, days=False)
             for index, task in enumerate(_tasks(options)):
-                found |= {f"task{index}_{name}": typed for name, typed in task_typed(task).items()}
+                found |= {f"task{index}_{name}": typed for name, typed in self.task_typed(task).items()}
             has = options.get("others") or {}
             found |= {f"other{index}": one.text(has.get(one.id)) for index, one in enumerate(self.others)}
-            by = next((str(index) for index, one in enumerate(self.others) if one.id == options.get("by")), "")
+            by = self.by_typed(options.get("by"))
             by = by or next(iter(self.waited_for), "")
             longest, longest_unit = length_typed(options.get("longest") or 0, days=False)
             return found | {
@@ -331,6 +346,40 @@ class Table:
             "after": after,
             "after_unit": unit,
         }
+
+    def by_typed(self, value_id: Any) -> str:
+        """One of the program's values as a field has it. Nothing: its own."""
+        return next((str(index) for index, one in enumerate(self.others) if one.id == value_id), "")
+
+    def task_typed(self, task: Mapping[str, Any]) -> Typed:
+        """Something to do in a step, as it's typed."""
+        found = task_typed(task)
+        if task.get("by") is None:
+            return found
+        by, to = self.by_typed(task["by"]), task.get("to")
+        shown = self.waited(by)
+        if shown.on_off:
+            text = {True: "on", False: "off"}.get(to, "") if isinstance(to, bool) else ""
+        else:
+            text = shown.text(to) if _is_number(to) else ""
+        return found | {"by": by, "side": str(task.get("side") or "above"), "to": text}
+
+    def _done_by_stored(self, task: Typed, was: Mapping[str, Any] | None, shown: Typed) -> dict[str, Any]:
+        """What ticks off a task by itself, as it's stored."""
+        if task["by"] == BY_HAND:
+            return {"by": None, "to": None, "side": "above"}
+        about = self.waited(task["by"])
+        if was is not None and all(task[name] == shown[name] for name in ("by", "to")):
+            to = was.get("to")
+        elif about.on_off:
+            to = task["to"] != "off"
+        else:
+            try:
+                to = about.number(task["to"])
+            except _Wrong:
+                raise _Wrong(f'"{task["text"]}" needs the number it\'s done at') from None
+        by = self.others[int(task["by"])].id if about is not self.shown else ""
+        return {"by": by, "to": to, "side": "above" if about.on_off else task["side"]}
 
     def waited(self, by: str) -> Shown:
         """How the value is shown that a step waits for, which its row has as ``by``."""
@@ -378,7 +427,7 @@ class Table:
                 # Nothing was typed in it, or it was emptied
                 continue
             was = saved.get(task["id"])
-            shown = task_typed(was) if was is not None else {}
+            shown = self.task_typed(was) if was is not None else {}
             if was is not None and all(task[name] == shown[name] for name in ("after", "after_unit")):
                 after = was.get("after") or 0.0
             else:
@@ -395,6 +444,7 @@ class Table:
                     "waits": task["waits"] == WAITS,
                     "ends": task["waits"] == ENDS,
                 }
+                | self._done_by_stored(task, was, shown)
             )
         return found
 
@@ -601,6 +651,9 @@ def task_typed(task: Mapping[str, Any]) -> Typed:
         "after_unit": unit,
         "of": str(task.get("of") or "begin"),
         "waits": WAITS if task.get("waits") else ENDS if task.get("ends") else GOES_ON,
+        "by": BY_HAND,
+        "side": "above",
+        "to": "",
     }
 
 
@@ -1044,9 +1097,17 @@ class Run:
     readers: list[Reader]
     # It waits until the system's clock is right: before that it can't be said where it is
     waits: bool = False
-    # What's to do in it, and where Done is sent. None: nobody knows where it is
+    # What's to do in it and what can be set, and where that's sent. None: nobody knows where it is
     to_do: "ShownProgram | None" = None
-    done_at: str = ""
+    sent_to: str = ""
+
+    @property
+    def done_at(self) -> str:
+        return f"{self.sent_to}/done"
+
+    @property
+    def set_at(self) -> str:
+        return f"{self.sent_to}/set"
 
 
 @dataclass(frozen=True)
@@ -1090,6 +1151,10 @@ class Page:
     @staticmethod
     def tasks(row: Typed) -> list[tuple[int, Typed]]:
         return tasks_typed(row)
+
+    @staticmethod
+    def done_by(shown: Shown, others: Sequence[OtherValue]) -> list[tuple[str, str]]:
+        return done_by(shown, others)
 
 
 def seen_of(moved: Sequence[Moved]) -> str:
@@ -1154,7 +1219,7 @@ def run_of(site: Site, run: DeviceInfo, waits: bool = False, kept: Mapping[str, 
         found.append(Reader(user, name, f"{PATH}/{one.method_id}", drawn))
     stands = says(stand.answer, goal_of(site.registry.units, info, stand.answer)) if stand is not None else ""
     to_do = programs.shown(site.registry.units, stood, info) if stood is not None and stand is not None else None
-    return Run(info.name, f"{PATH}/{info.id}", stands, picture, found, waits, to_do, f"/functions/{run.id}/run/done")
+    return Run(info.name, f"{PATH}/{info.id}", stands, picture, found, waits, to_do, f"/functions/{run.id}/run")
 
 
 def _measures_another(site: Site, reader: DeviceInfo, path: str, run: DeviceInfo, program: calculation.Program) -> str:
