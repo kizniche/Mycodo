@@ -146,7 +146,8 @@ def test_the_system_is_measured_from_the_first_day(client, daemon):
     assert active.headers["location"] == f"{at}?active=1"
     assert all(one.enabled for one in client.devices.all()) and len(daemon.reloaded) == 7
     page = client.get(at).text
-    assert "Activate all" not in page and f'hx-get="{at}/state"' in page
+    # The page follows its devices live
+    assert "Activate all" not in page and f'hx-get="{at}/state"' in page and " data-live>" in page
     daemon.states[client.devices.all()[0].id] = {"state": "error", "message": "It has no sensor"}
     part = client.get(f"{at}/state", headers=HTMX).text
     assert "It has no sensor" in part and "<html" not in part and part.count("<tr>") == 7
