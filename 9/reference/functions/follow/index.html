@@ -522,6 +522,8 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
       
         
       
+        
+      
     
     
     
@@ -717,6 +719,34 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
     
   
     Blueprints
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../understand/blueprint-file/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Writing a Blueprint
   
 
     
@@ -1364,6 +1394,17 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#in-the-api-and-in-files" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        In the API and in files
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -1552,7 +1593,115 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <p>Goes on after Hold or Pause.</p>
 <h3 id="start-over">Start over<a class="headerlink" href="#start-over" title="Permanent link">&para;</a></h3>
 <p>Begins the method again from its start, as if this had been activated now.</p>
-<p>Its ID, for the API and for modules: <code>follow</code>.</p>
+<h2 id="in-the-api-and-in-files">In the API and in files<a class="headerlink" href="#in-the-api-and-in-files" title="Permanent link">&para;</a></h2>
+<p>Where it's named by its ID, such as in the API, a module or a <a href="../../../understand/blueprint-file/">Blueprint</a>, that's <code>follow</code>.</p>
+<p>Its settings by their IDs:</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>ID</th>
+<th>Values</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>It follows</td>
+<td><code>source</code></td>
+<td><code>method</code>, <code>measurement</code></td>
+</tr>
+<tr>
+<td>Method</td>
+<td><code>method</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Goes by the run</td>
+<td><code>run</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Wait until the clock is right</td>
+<td><code>wait_for_clock</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Measurement</td>
+<td><code>measurement</code></td>
+<td></td>
+</tr>
+<tr>
+<td>It gives</td>
+<td><code>scale</code></td>
+<td><code>points</code>, <code>as_it_is</code></td>
+</tr>
+<tr>
+<td>At</td>
+<td><code>from_value</code></td>
+<td></td>
+</tr>
+<tr>
+<td>It gives</td>
+<td><code>from_percent</code></td>
+<td></td>
+</tr>
+<tr>
+<td>And at</td>
+<td><code>to_value</code></td>
+<td></td>
+</tr>
+<tr>
+<td>It gives</td>
+<td><code>to_percent</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Output</td>
+<td><code>output</code></td>
+<td></td>
+</tr>
+<tr>
+<td>At least</td>
+<td><code>least</code></td>
+<td></td>
+</tr>
+<tr>
+<td>At most</td>
+<td><code>most</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Never off</td>
+<td><code>always</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Most per run</td>
+<td><code>amount</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Smallest amount</td>
+<td><code>dose</code></td>
+<td></td>
+</tr>
+<tr>
+<td>A measurement counts for</td>
+<td><code>max_age</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Without a value, the output</td>
+<td><code>without</code></td>
+<td><code>default</code>, <code>percent</code></td>
+</tr>
+<tr>
+<td>Percentage</td>
+<td><code>without_percent</code></td>
+<td></td>
+</tr>
+</tbody>
+</table>
 
 
 

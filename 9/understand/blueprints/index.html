@@ -18,7 +18,7 @@
         <link rel="prev" href="../dashboards/">
       
       
-        <link rel="next" href="../notifications/">
+        <link rel="next" href="../blueprint-file/">
       
       
         
@@ -528,6 +528,8 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
       
         
       
+        
+      
     
     
     
@@ -786,6 +788,17 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </li>
       
         <li class="md-nav__item">
+  <a href="#keep-a-temperature" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Keep a Temperature
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#before-anything-is-added" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -805,6 +818,23 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Your own hardware">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#changing-it-later" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changing it later
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -815,6 +845,34 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
       
     </span>
   </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#files-from-others" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Files from others
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Files from others">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#saving-your-own-setup" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Saving your own setup
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -833,6 +891,34 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   
 </nav>
       
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../blueprint-file/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Writing a Blueprint
+  
+
+    
+  </span>
+  
+  
+
+      </a>
     </li>
   
 
@@ -1362,6 +1448,17 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </li>
       
         <li class="md-nav__item">
+  <a href="#keep-a-temperature" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Keep a Temperature
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#before-anything-is-added" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1381,6 +1478,23 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Your own hardware">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#changing-it-later" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changing it later
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -1391,6 +1505,34 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
       
     </span>
   </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#files-from-others" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Files from others
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Files from others">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#saving-your-own-setup" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Saving your own setup
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -1438,6 +1580,10 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <li>Press <strong>Add all of it</strong>, and then <strong>Activate all of it</strong>.</li>
 <li><strong>Open its dashboard</strong>. The gauges show a value within a minute, and the graphs fill as time goes by.</li>
 </ol>
+<h2 id="keep-a-temperature">Keep a Temperature<a class="headerlink" href="#keep-a-temperature" title="Permanent link">&para;</a></h2>
+<p>This is a small one for something you'd actually build: a terrarium, a fermenter, a germination mat, a fridge. You tell it what measures the temperature, what heats or cools, and which temperature you want, and it adds the Function that connects them and a dashboard.</p>
+<p>It asks how closely the temperature should be held. A thermostat switches when it's too far off, needs no tuning, and is the right choice for most things. A PID gets closer, but you'll have to tune it. <a href="../holding/">Holding a setpoint</a> explains the difference.</p>
+<p>If you're cooling with a compressor, open the page of that Output afterwards and set <strong>Shortest time off</strong> to a few minutes, because a compressor doesn't like to be switched on again right after it stopped.</p>
 <h2 id="before-anything-is-added">Before anything is added<a class="headerlink" href="#before-anything-is-added" title="Permanent link">&para;</a></h2>
 <p>The page that lists what a Blueprint would add is where you make it fit your setup:</p>
 <ul>
@@ -1449,9 +1595,24 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <p>If a device needs a setting that only you know, the page names it. You can also do that later on the page of the device, since a device that's missing a setting is added but can't be activated.</p>
 <p>Then it's all or nothing: either everything on the page is added, or nothing is and you're told what's in the way. You can leave at any point and come back. A setup you haven't finished is listed at the top of <strong>Blueprints</strong>, where <strong>Go on</strong> takes you back to it and <strong>Discard</strong> forgets it.</p>
 <h2 id="your-own-hardware">Your own hardware<a class="headerlink" href="#your-own-hardware" title="Permanent link">&para;</a></h2>
-<p>A Blueprint only says what it needs, such as a temperature, or an output that can be turned on and off. It's up to you what that is. Such a question lists the measurements or outputs you already have, and below those every module that could do the job, including any you've added yourself. If you pick a module, it becomes one of the devices the Blueprint adds.</p>
+<p>A Blueprint only says what it needs, such as a temperature, or an output that can be turned on and off. It's up to you what that is. Such a question lists the measurements or outputs you already have, and below those every module that could do the job, including any you've added yourself. If you pick a module, it becomes one of the devices the Blueprint adds. A sensor or an output with several channels can answer more than one question, so a board with four relays only has to be added once.</p>
+<h3 id="changing-it-later">Changing it later<a class="headerlink" href="#changing-it-later" title="Permanent link">&para;</a></h3>
+<p>Sensors break, and sometimes you find a better one. On the page of a setup, <strong>Hardware</strong> lists what each question was answered with. Press <strong>Change…</strong>, choose another one you have or a new one, and you see everything that would use it from then on: the devices of the setup, their Actions, and the widgets on its dashboards. A Function you already had, and chose to have the setup use, is among them and marked as such. <strong>Change it</strong> changes all of that at once, or nothing if something is in the way.</p>
+<p>You can have the old device deleted along with it, as long as nothing else uses it and it has no Actions of its own. What it recorded remains stored, but a graph that shows the new sensor starts where the new sensor did. A new device isn't active until you activate it.</p>
+<p>Only what belongs to the setup changes. If something that isn't part of it uses the old sensor too, such as a Function you added on your own, it goes on doing so, and the page tells you about it. The same goes for an Output that's never on together with another one: that isn't carried over to the new Output, so set it there before you activate it.</p>
+<p>If you gave the same sensor as the answer to two questions, changing it for one changes it for both, because Mycodo can't tell which of the two a graph was meant for.</p>
+<p>Change a sensor before you delete it, if you can. If it's gone already, <strong>Change…</strong> still works: Mycodo looks up in the Blueprint what the sensor was used for, and fills in what has been empty since. Where that isn't clear, for example with two empty gauges that look the same, the page names them and you choose the measurement yourself. The same goes for a line, a condition, or a widget that you've changed since you set it up.</p>
 <h2 id="parts">Parts<a class="headerlink" href="#parts" title="Permanent link">&para;</a></h2>
 <p>A Blueprint for something larger can have several parts, each with a dashboard of its own, so you can take only the ones you need. Questions that concern all of them are asked once. You can add the others at any time on the page of the setup, under <strong>More of it</strong>, and your earlier answers are used again.</p>
+<h2 id="files-from-others">Files from others<a class="headerlink" href="#files-from-others" title="Permanent link">&para;</a></h2>
+<p>A Blueprint is a single file, so it's easy to pass on. <strong>Import a file</strong>, at the top of <strong>Blueprints</strong>, takes one from your computer or as text you've pasted. It's checked before it's saved, and an error is shown with the place it's in.</p>
+<p>You don't have to trust it the way you'd have to trust a module, because the file is only read and never run. It can't contain code either. If a Blueprint uses a Function that runs Python code, for example, the code is left for you to write. What it does decide is which devices are added and how they're set, so look at the page that lists them before you add anything, as you would with your own.</p>
+<p>A Blueprint can use a module that you don't have. It names the module, and you can set up the Blueprint once you've <a href="../modules/">added it</a>.</p>
+<p>Select a Blueprint in the list to see what it asks and what it adds, and to <strong>Download</strong> its file. One of your own can also be changed there with <strong>Edit the file</strong>, or deleted. Neither has an effect on what you've already set up with it. If you give a file another <code>id</code> while you edit it, it's saved as a second Blueprint, and the first remains. The files are in <code>/var/lib/mycodo/blueprints</code>, if you'd like to back them up or edit them there.</p>
+<h3 id="saving-your-own-setup">Saving your own setup<a class="headerlink" href="#saving-your-own-setup" title="Permanent link">&para;</a></h3>
+<p>If you've built something that works well, others may want it too, or you may want a second one. <strong>Save as a Blueprint</strong> makes a file from devices and dashboards you have. You'll find it on <strong>Blueprints</strong>, and next to each group under <strong>Arrange</strong>, where the devices of that group are already ticked.</p>
+<p>For every sensor and output, you choose whether the file should ask for it or add the same one again. Asking is usually best: whoever uses the file may not have your sensor, but they'll have one that measures the same.</p>
+<p>The next page shows the text of the file before it's saved. Settings that belong to your computer or to you are never in it: pins and addresses, the names of servers and accounts, passwords, Python code, and your location. The page lists what was left out, as well as every text of yours that is in it, such as the names of your devices or an MQTT topic. Read through those, since a name can say more than you'd like. The questions are called after your devices, so take a moment to give them a better label. <a href="../blueprint-file/">Writing a Blueprint</a> explains the format.</p>
 <h2 id="changing-and-removing-it">Changing and removing it<a class="headerlink" href="#changing-and-removing-it" title="Permanent link">&para;</a></h2>
 <p>Everything you set up is listed under <strong>Blueprints</strong>. Select one to see its devices and how each is doing.</p>
 <p><strong>Remove…</strong> shows what would be deleted before anything is. A device that was there before the Blueprint stays, and so does one that another part still uses. If something else of yours uses one of these devices, such as a graph on another dashboard, it's listed too, so you can decide with that in mind. As always, measurements that have been recorded remain stored.</p>
@@ -1508,13 +1669,13 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
         
         
           
-          <a href="../notifications/" class="md-footer__link md-footer__link--next" aria-label="Next: Notifications">
+          <a href="../blueprint-file/" class="md-footer__link md-footer__link--next" aria-label="Next: Writing a Blueprint">
             <div class="md-footer__title">
               <span class="md-footer__direction">
                 Next
               </span>
               <div class="md-ellipsis">
-                Notifications
+                Writing a Blueprint
               </div>
             </div>
             <div class="md-footer__button md-icon">

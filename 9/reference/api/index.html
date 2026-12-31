@@ -526,6 +526,8 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
       
         
       
+        
+      
     
     
     
@@ -721,6 +723,34 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
     
   
     Blueprints
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../understand/blueprint-file/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Writing a Blueprint
   
 
     
@@ -2100,10 +2130,54 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </li>
         
           <li class="md-nav__item">
+  <a href="#post-blueprints" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        POST /blueprints
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#get-blueprintsblueprint_id" class="md-nav__link">
     <span class="md-ellipsis">
       
         GET /blueprints/{blueprint_id}
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#delete-blueprintsblueprint_id" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        DELETE /blueprints/{blueprint_id}
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#get-blueprintsblueprint_idfile" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        GET /blueprints/{blueprint_id}/file
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#post-blueprintsmake" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        POST /blueprints/make
       
     </span>
   </a>
@@ -2203,6 +2277,17 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
     <span class="md-ellipsis">
       
         POST /setups/{setup_id}/activate
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#post-setupssetup_idequipment" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        POST /setups/{setup_id}/equipment
       
     </span>
   </a>
@@ -3181,10 +3266,54 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </li>
         
           <li class="md-nav__item">
+  <a href="#post-blueprints" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        POST /blueprints
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#get-blueprintsblueprint_id" class="md-nav__link">
     <span class="md-ellipsis">
       
         GET /blueprints/{blueprint_id}
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#delete-blueprintsblueprint_id" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        DELETE /blueprints/{blueprint_id}
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#get-blueprintsblueprint_idfile" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        GET /blueprints/{blueprint_id}/file
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#post-blueprintsmake" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        POST /blueprints/make
       
     </span>
   </a>
@@ -3284,6 +3413,17 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
     <span class="md-ellipsis">
       
         POST /setups/{setup_id}/activate
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#post-setupssetup_idequipment" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        POST /setups/{setup_id}/equipment
       
     </span>
   </a>
@@ -8617,6 +8757,93 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td></td>
 </tr>
 <tr>
+<td><code>own</code> (needed)</td>
+<td>boolean</td>
+<td>Whether it's one of your own, which can be replaced and deleted</td>
+</tr>
+<tr>
+<td><code>questions</code> (needed)</td>
+<td>list of object</td>
+<td>Asked whatever is chosen, in the form modules declare their options</td>
+</tr>
+<tr>
+<td><code>parts</code> (needed)</td>
+<td>list of PartOut</td>
+<td>Empty when it comes as a whole</td>
+</tr>
+</tbody>
+</table>
+<h3 id="post-blueprints">POST /blueprints<a class="headerlink" href="#post-blueprints" title="Permanent link">&para;</a></h3>
+<p>Save a Blueprint of your own, from the text of its file.</p>
+<p>The file is read as data and never run. When you have one with the same id the answer is 409, unless `replace` is true. Those that come with Mycodo can't be replaced.</p>
+<p>Takes: FileIn</p>
+<table>
+<thead>
+<tr>
+<th>Name</th>
+<th>Type</th>
+<th>What it is</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>text</code> (needed)</td>
+<td>string</td>
+<td></td>
+</tr>
+<tr>
+<td><code>replace</code></td>
+<td>boolean</td>
+<td>Also when you have one with the same id</td>
+</tr>
+</tbody>
+</table>
+<p>Gives: BlueprintOut</p>
+<table>
+<thead>
+<tr>
+<th>Name</th>
+<th>Type</th>
+<th>What it is</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>id</code> (needed)</td>
+<td>string</td>
+<td></td>
+</tr>
+<tr>
+<td><code>name</code> (needed)</td>
+<td>string</td>
+<td></td>
+</tr>
+<tr>
+<td><code>version</code> (needed)</td>
+<td>string</td>
+<td></td>
+</tr>
+<tr>
+<td><code>author</code> (needed)</td>
+<td>string</td>
+<td></td>
+</tr>
+<tr>
+<td><code>description</code> (needed)</td>
+<td>string</td>
+<td></td>
+</tr>
+<tr>
+<td><code>needs</code> (needed)</td>
+<td>string</td>
+<td></td>
+</tr>
+<tr>
+<td><code>own</code> (needed)</td>
+<td>boolean</td>
+<td>Whether it's one of your own, which can be replaced and deleted</td>
+</tr>
+<tr>
 <td><code>questions</code> (needed)</td>
 <td>list of object</td>
 <td>Asked whatever is chosen, in the form modules declare their options</td>
@@ -8688,6 +8915,11 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td></td>
 </tr>
 <tr>
+<td><code>own</code> (needed)</td>
+<td>boolean</td>
+<td>Whether it's one of your own, which can be replaced and deleted</td>
+</tr>
+<tr>
 <td><code>questions</code> (needed)</td>
 <td>list of object</td>
 <td>Asked whatever is chosen, in the form modules declare their options</td>
@@ -8696,6 +8928,134 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td><code>parts</code> (needed)</td>
 <td>list of PartOut</td>
 <td>Empty when it comes as a whole</td>
+</tr>
+</tbody>
+</table>
+<h3 id="delete-blueprintsblueprint_id">DELETE /blueprints/{blueprint_id}<a class="headerlink" href="#delete-blueprintsblueprint_id" title="Permanent link">&para;</a></h3>
+<p>Delete a Blueprint of your own.</p>
+<p>What was set up with it stays.</p>
+<p>In the address:</p>
+<table>
+<thead>
+<tr>
+<th>Name</th>
+<th>Type</th>
+<th>What it is</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>blueprint_id</code> (needed)</td>
+<td>string</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<h3 id="get-blueprintsblueprint_idfile">GET /blueprints/{blueprint_id}/file<a class="headerlink" href="#get-blueprintsblueprint_idfile" title="Permanent link">&para;</a></h3>
+<p>The file of a Blueprint, to keep or to share.</p>
+<p>In the address:</p>
+<table>
+<thead>
+<tr>
+<th>Name</th>
+<th>Type</th>
+<th>What it is</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>blueprint_id</code> (needed)</td>
+<td>string</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<p>Gives: FileOut</p>
+<table>
+<thead>
+<tr>
+<th>Name</th>
+<th>Type</th>
+<th>What it is</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>text</code> (needed)</td>
+<td>string</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<h3 id="post-blueprintsmake">POST /blueprints/make<a class="headerlink" href="#post-blueprintsmake" title="Permanent link">&para;</a></h3>
+<p>Make a Blueprint from what there is.</p>
+<p>Passwords, keys, code, pins, addresses and places aren't in it. Nothing is saved: the answer has the text of the file.</p>
+<p>Takes: MakeIn</p>
+<table>
+<thead>
+<tr>
+<th>Name</th>
+<th>Type</th>
+<th>What it is</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>name</code> (needed)</td>
+<td>string</td>
+<td></td>
+</tr>
+<tr>
+<td><code>description</code> (needed)</td>
+<td>string</td>
+<td></td>
+</tr>
+<tr>
+<td><code>author</code></td>
+<td>string</td>
+<td></td>
+</tr>
+<tr>
+<td><code>devices</code></td>
+<td>list of string</td>
+<td>The ids of those that are in it. Their Actions come along</td>
+</tr>
+<tr>
+<td><code>ask_for</code></td>
+<td>list of string or null</td>
+<td>The ids of the Inputs and Outputs among them that whoever uses it picks for themselves. null: those that are connected to something</td>
+</tr>
+<tr>
+<td><code>dashboards</code></td>
+<td>list of string</td>
+<td>Their ids. Each of several becomes a part</td>
+</tr>
+</tbody>
+</table>
+<p>Gives: MadeOut</p>
+<table>
+<thead>
+<tr>
+<th>Name</th>
+<th>Type</th>
+<th>What it is</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>text</code> (needed)</td>
+<td>string</td>
+<td>The file. Nothing is saved: see POST /blueprints</td>
+</tr>
+<tr>
+<td><code>left_out</code> (needed)</td>
+<td>list of string</td>
+<td>What isn't in it, as it's yours or of this computer</td>
+</tr>
+<tr>
+<td><code>your_texts</code> (needed)</td>
+<td>list of string</td>
+<td>What you typed and is in it: to look over before you share it</td>
 </tr>
 </tbody>
 </table>
@@ -8747,6 +9107,16 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td>The parts whose questions are being answered. null: it has been added</td>
 </tr>
 <tr>
+<td><code>changing</code> (needed)</td>
+<td>string or null</td>
+<td>The question whose piece of hardware is being changed</td>
+</tr>
+<tr>
+<td><code>equipment</code> (needed)</td>
+<td>list of EquipmentOut</td>
+<td>Its hardware, which can be changed in one place</td>
+</tr>
+<tr>
 <td><code>devices</code> (needed)</td>
 <td>object</td>
 <td>The ids of its devices, by their names in the Blueprint</td>
@@ -8789,7 +9159,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <tr>
 <td><code>answers</code></td>
 <td>object or null</td>
-<td>By the question. For one that asks for a sensor or an output: one that's there, as in a device's options, or a new one: {"new": "&lt;module&gt;", "channel": 0}</td>
+<td>By the question. For one that asks for a sensor or an output: one that's there, as in a device's options, or a new one: {"new": "&lt;module&gt;", "channel": 0}. Another measurement or channel of a new one that was chosen for another question: {"with": "&lt;question&gt;", "channel": 1}</td>
 </tr>
 <tr>
 <td><code>devices</code></td>
@@ -8842,6 +9212,16 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td><code>being_set_up</code> (needed)</td>
 <td>list of string or null</td>
 <td>The parts whose questions are being answered. null: it has been added</td>
+</tr>
+<tr>
+<td><code>changing</code> (needed)</td>
+<td>string or null</td>
+<td>The question whose piece of hardware is being changed</td>
+</tr>
+<tr>
+<td><code>equipment</code> (needed)</td>
+<td>list of EquipmentOut</td>
+<td>Its hardware, which can be changed in one place</td>
 </tr>
 <tr>
 <td><code>devices</code> (needed)</td>
@@ -8920,6 +9300,16 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td>The parts whose questions are being answered. null: it has been added</td>
 </tr>
 <tr>
+<td><code>changing</code> (needed)</td>
+<td>string or null</td>
+<td>The question whose piece of hardware is being changed</td>
+</tr>
+<tr>
+<td><code>equipment</code> (needed)</td>
+<td>list of EquipmentOut</td>
+<td>Its hardware, which can be changed in one place</td>
+</tr>
+<tr>
 <td><code>devices</code> (needed)</td>
 <td>object</td>
 <td>The ids of its devices, by their names in the Blueprint</td>
@@ -8980,6 +9370,11 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td>object or null</td>
 <td>Those given change. The rest stay</td>
 </tr>
+<tr>
+<td><code>delete_replaced</code></td>
+<td>boolean or null</td>
+<td>While its hardware is being changed: whether the device that's replaced is deleted, where nothing else uses it</td>
+</tr>
 </tbody>
 </table>
 <p>Gives: SetupOut</p>
@@ -9026,6 +9421,16 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td><code>being_set_up</code> (needed)</td>
 <td>list of string or null</td>
 <td>The parts whose questions are being answered. null: it has been added</td>
+</tr>
+<tr>
+<td><code>changing</code> (needed)</td>
+<td>string or null</td>
+<td>The question whose piece of hardware is being changed</td>
+</tr>
+<tr>
+<td><code>equipment</code> (needed)</td>
+<td>list of EquipmentOut</td>
+<td>Its hardware, which can be changed in one place</td>
 </tr>
 <tr>
 <td><code>devices</code> (needed)</td>
@@ -9155,6 +9560,41 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td>list of PlannedDashboardOut</td>
 <td></td>
 </tr>
+<tr>
+<td><code>replaces</code> (needed)</td>
+<td>string or null</td>
+<td>While its hardware is being changed: the id of the device there is now</td>
+</tr>
+<tr>
+<td><code>will_use_it</code> (needed)</td>
+<td>list of string</td>
+<td>Then: the ids of the devices and widgets that use the new one</td>
+</tr>
+<tr>
+<td><code>keep_the_old</code> (needed)</td>
+<td>list of string</td>
+<td>Then: of those that go on using the old one, as they aren't part of the setup or use something else of it</td>
+</tr>
+<tr>
+<td><code>may_be_empty</code> (needed)</td>
+<td>list of string</td>
+<td>Then, after the old one was deleted: the names of what may have nothing chosen since, and has to be set by hand</td>
+</tr>
+<tr>
+<td><code>back_in_lists</code> (needed)</td>
+<td>list of string</td>
+<td>Then, after the old one was deleted: the lists of measurements it's put into again, also when the old one had been taken out there</td>
+</tr>
+<tr>
+<td><code>never_together</code> (needed)</td>
+<td>list of string</td>
+<td>Then: the names of the Outputs that the old one is never on together with. The new one can be</td>
+</tr>
+<tr>
+<td><code>actions_of_the_old</code> (needed)</td>
+<td>list of string</td>
+<td>Then: the names of the Actions of the old one. They stay</td>
+</tr>
 </tbody>
 </table>
 <h3 id="post-setupssetup_idtry">POST /setups/{setup_id}/try<a class="headerlink" href="#post-setupssetup_idtry" title="Permanent link">&para;</a></h3>
@@ -9223,7 +9663,7 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </table>
 <h3 id="post-setupssetup_idadd">POST /setups/{setup_id}/add<a class="headerlink" href="#post-setupssetup_idadd" title="Permanent link">&para;</a></h3>
 <p>Add all of it, or nothing.</p>
-<p>Its devices aren't active yet: see /setups/{setup_id}/activate.</p>
+<p>Its devices aren't active yet: see /setups/{setup_id}/activate. While its hardware is being changed this is what changes it.</p>
 <p>In the address:</p>
 <table>
 <thead>
@@ -9287,6 +9727,16 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td>The parts whose questions are being answered. null: it has been added</td>
 </tr>
 <tr>
+<td><code>changing</code> (needed)</td>
+<td>string or null</td>
+<td>The question whose piece of hardware is being changed</td>
+</tr>
+<tr>
+<td><code>equipment</code> (needed)</td>
+<td>list of EquipmentOut</td>
+<td>Its hardware, which can be changed in one place</td>
+</tr>
+<tr>
 <td><code>devices</code> (needed)</td>
 <td>object</td>
 <td>The ids of its devices, by their names in the Blueprint</td>
@@ -9332,6 +9782,110 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td><code>problems</code> (needed)</td>
 <td>object</td>
 <td>Those that couldn't be activated, by their ids, with why</td>
+</tr>
+</tbody>
+</table>
+<h3 id="post-setupssetup_idequipment">POST /setups/{setup_id}/equipment<a class="headerlink" href="#post-setupssetup_idequipment" title="Permanent link">&para;</a></h3>
+<p>Begin to change a piece of its hardware.</p>
+<p>Then answer that question with another one, look at the plan, and add it: everything of the setup that used the one before uses the new one. /setups/{setup_id}/forget gives it up.</p>
+<p>In the address:</p>
+<table>
+<thead>
+<tr>
+<th>Name</th>
+<th>Type</th>
+<th>What it is</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>setup_id</code> (needed)</td>
+<td>string</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<p>Takes: SwapIn</p>
+<table>
+<thead>
+<tr>
+<th>Name</th>
+<th>Type</th>
+<th>What it is</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>question</code> (needed)</td>
+<td>string</td>
+<td>One of the setup's `equipment`</td>
+</tr>
+</tbody>
+</table>
+<p>Gives: SetupOut</p>
+<table>
+<thead>
+<tr>
+<th>Name</th>
+<th>Type</th>
+<th>What it is</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>id</code> (needed)</td>
+<td>string</td>
+<td></td>
+</tr>
+<tr>
+<td><code>blueprint</code> (needed)</td>
+<td>string</td>
+<td></td>
+</tr>
+<tr>
+<td><code>blueprint_version</code> (needed)</td>
+<td>string</td>
+<td></td>
+</tr>
+<tr>
+<td><code>name</code> (needed)</td>
+<td>string</td>
+<td></td>
+</tr>
+<tr>
+<td><code>added_at</code> (needed)</td>
+<td>date-time or null</td>
+<td>null: nothing of it is there yet</td>
+</tr>
+<tr>
+<td><code>parts</code> (needed)</td>
+<td>list of string</td>
+<td>The parts that are there</td>
+</tr>
+<tr>
+<td><code>being_set_up</code> (needed)</td>
+<td>list of string or null</td>
+<td>The parts whose questions are being answered. null: it has been added</td>
+</tr>
+<tr>
+<td><code>changing</code> (needed)</td>
+<td>string or null</td>
+<td>The question whose piece of hardware is being changed</td>
+</tr>
+<tr>
+<td><code>equipment</code> (needed)</td>
+<td>list of EquipmentOut</td>
+<td>Its hardware, which can be changed in one place</td>
+</tr>
+<tr>
+<td><code>devices</code> (needed)</td>
+<td>object</td>
+<td>The ids of its devices, by their names in the Blueprint</td>
+</tr>
+<tr>
+<td><code>dashboards</code> (needed)</td>
+<td>list of string</td>
+<td>The ids of its dashboards</td>
 </tr>
 </tbody>
 </table>
@@ -9415,6 +9969,16 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <td><code>being_set_up</code> (needed)</td>
 <td>list of string or null</td>
 <td>The parts whose questions are being answered. null: it has been added</td>
+</tr>
+<tr>
+<td><code>changing</code> (needed)</td>
+<td>string or null</td>
+<td>The question whose piece of hardware is being changed</td>
+</tr>
+<tr>
+<td><code>equipment</code> (needed)</td>
+<td>list of EquipmentOut</td>
+<td>Its hardware, which can be changed in one place</td>
 </tr>
 <tr>
 <td><code>devices</code> (needed)</td>

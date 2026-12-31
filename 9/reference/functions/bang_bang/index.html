@@ -522,6 +522,8 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
       
         
       
+        
+      
     
     
     
@@ -717,6 +719,34 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
     
   
     Blueprints
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../understand/blueprint-file/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Writing a Blueprint
   
 
     
@@ -1419,6 +1449,17 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#in-the-api-and-in-files" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        In the API and in files
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -1744,7 +1785,155 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 <p>Goes on after Hold or Pause.</p>
 <h3 id="start-over">Start over<a class="headerlink" href="#start-over" title="Permanent link">&para;</a></h3>
 <p>Begins the method again from its start, as if this had been activated now.</p>
-<p>Its ID, for the API and for modules: <code>bang_bang</code>.</p>
+<h2 id="in-the-api-and-in-files">In the API and in files<a class="headerlink" href="#in-the-api-and-in-files" title="Permanent link">&para;</a></h2>
+<p>Where it's named by its ID, such as in the API, a module or a <a href="../../../understand/blueprint-file/">Blueprint</a>, that's <code>bang_bang</code>.</p>
+<p>Its settings by their IDs:</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>ID</th>
+<th>Values</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Measurement</td>
+<td><code>measurement</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Setpoint from</td>
+<td><code>setpoint_source</code></td>
+<td><code>number</code>, <code>method</code>, <code>measurement</code></td>
+</tr>
+<tr>
+<td>Setpoint</td>
+<td><code>setpoint</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Method</td>
+<td><code>setpoint_method</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Goes by the run</td>
+<td><code>setpoint_run</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Wait until the clock is right</td>
+<td><code>setpoint_wait_for_clock</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Measurement to follow</td>
+<td><code>setpoint_measurement</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Offset</td>
+<td><code>setpoint_offset</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Maximum age</td>
+<td><code>setpoint_max_age</code></td>
+<td></td>
+</tr>
+<tr>
+<td>It can</td>
+<td><code>direction</code></td>
+<td><code>raise</code>, <code>lower</code>, <code>both</code>, <code>one</code></td>
+</tr>
+<tr>
+<td>Output that raises it</td>
+<td><code>raise_output</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Duty cycle when it's on</td>
+<td><code>raise_on</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Duty cycle when it isn't</td>
+<td><code>raise_idle</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Output that lowers it</td>
+<td><code>lower_output</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Duty cycle when it's on</td>
+<td><code>lower_on</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Duty cycle when it isn't</td>
+<td><code>lower_idle</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Output</td>
+<td><code>one_output</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Duty cycle to increase it</td>
+<td><code>one_increase</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Duty cycle to maintain it</td>
+<td><code>one_maintain</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Duty cycle to decrease it</td>
+<td><code>one_decrease</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Hysteresis below</td>
+<td><code>below</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Hysteresis above</td>
+<td><code>above</code></td>
+<td></td>
+</tr>
+<tr>
+<td>A measurement counts for</td>
+<td><code>max_age</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Without one, the outputs</td>
+<td><code>without</code></td>
+<td><code>default</code>, <code>percent</code></td>
+</tr>
+<tr>
+<td>The one that raises it</td>
+<td><code>raise_without</code></td>
+<td></td>
+</tr>
+<tr>
+<td>The one that lowers it</td>
+<td><code>lower_without</code></td>
+<td></td>
+</tr>
+<tr>
+<td>The one that does both</td>
+<td><code>one_without</code></td>
+<td></td>
+</tr>
+</tbody>
+</table>
 
 
 

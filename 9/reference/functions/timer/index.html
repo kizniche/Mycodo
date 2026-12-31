@@ -522,6 +522,8 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
       
         
       
+        
+      
     
     
     
@@ -717,6 +719,34 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
     
   
     Blueprints
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../understand/blueprint-file/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Writing a Blueprint
   
 
     
@@ -1264,6 +1294,17 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#in-the-api-and-in-files" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        In the API and in files
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -1341,7 +1382,60 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </table>
 <h2 id="its-actions">Its Actions<a class="headerlink" href="#its-actions" title="Permanent link">&para;</a></h2>
 <p>It runs the <a href="../../actions/">Actions</a> you add to it, in their order.</p>
-<p>Its ID, for the API and for modules: <code>timer</code>.</p>
+<h2 id="in-the-api-and-in-files">In the API and in files<a class="headerlink" href="#in-the-api-and-in-files" title="Permanent link">&para;</a></h2>
+<p>Where it's named by its ID, such as in the API, a module or a <a href="../../../understand/blueprint-file/">Blueprint</a>, that's <code>timer</code>.</p>
+<p>Its settings by their IDs:</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>ID</th>
+<th>Values</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Every</td>
+<td><code>every</code></td>
+<td></td>
+</tr>
+<tr>
+<td>First run</td>
+<td><code>first</code></td>
+<td><code>after</code>, <code>now</code>, <code>other</code></td>
+</tr>
+<tr>
+<td>First run after</td>
+<td><code>first_after</code></td>
+<td></td>
+</tr>
+<tr>
+<td>A run that came due while Mycodo was off</td>
+<td><code>missed</code></td>
+<td><code>once</code>, <code>skip</code></td>
+</tr>
+<tr>
+<td>Only between two times of day</td>
+<td><code>between</code></td>
+<td></td>
+</tr>
+<tr>
+<td>From</td>
+<td><code>from_time</code></td>
+<td></td>
+</tr>
+<tr>
+<td>To</td>
+<td><code>to_time</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Wait until the clock is right</td>
+<td><code>wait_for_clock</code></td>
+<td></td>
+</tr>
+</tbody>
+</table>
 
 
 

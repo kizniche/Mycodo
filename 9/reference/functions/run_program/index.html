@@ -522,6 +522,8 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
       
         
       
+        
+      
     
     
     
@@ -717,6 +719,34 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
     
   
     Blueprints
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../understand/blueprint-file/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Writing a Blueprint
   
 
     
@@ -1380,6 +1410,17 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#in-the-api-and-in-files" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        In the API and in files
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -1574,7 +1615,45 @@ The version to use today is <a href="https://kizniche.github.io/Mycodo/8/">Mycod
 </tr>
 </tbody>
 </table>
-<p>Its ID, for the API and for modules: <code>run_program</code>.</p>
+<h2 id="in-the-api-and-in-files">In the API and in files<a class="headerlink" href="#in-the-api-and-in-files" title="Permanent link">&para;</a></h2>
+<p>Where it's named by its ID, such as in the API, a module or a <a href="../../../understand/blueprint-file/">Blueprint</a>, that's <code>run_program</code>.</p>
+<p>Its settings by their IDs:</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>ID</th>
+<th>Values</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Program</td>
+<td><code>program</code></td>
+<td></td>
+</tr>
+<tr>
+<td>Starts on</td>
+<td><code>starts_on</code></td>
+<td></td>
+</tr>
+<tr>
+<td>A new day begins at</td>
+<td><code>day_begins</code></td>
+<td></td>
+</tr>
+<tr>
+<td>If several steps passed while Mycodo was off, run the Actions of</td>
+<td><code>after_time_off</code></td>
+<td><code>current</code>, <code>every</code>, <code>none</code></td>
+</tr>
+<tr>
+<td>Wait until the clock is right</td>
+<td><code>wait_for_clock</code></td>
+<td></td>
+</tr>
+</tbody>
+</table>
 
 
 
