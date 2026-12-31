@@ -327,6 +327,19 @@ def test_the_values_of_a_program_that_are_gone_by_are_found():
     assert "or_own" not in tools.shown_options(PROGRAM, values | {"value": ""})
 
 
+POWER = {"id": "power", "type": "text", "label": "Power", "value_of": "program", "values_in": "percent"}
+HEATER = {"id": "heater", "type": "channel", "label": "Heater"}
+AIR = {"id": "air", "type": "measurement", "label": "Air"}
+BAND = {"id": "band", "type": "measurement_value", "label": "Band", "of": "air", "holds_within": "program"}
+
+
+def test_what_a_power_drives_and_what_a_distance_does_are_declared_right():
+    program = {key: value for key, value in PROGRAM[0].items() if key != "others_by"}
+    good = [program, POWER | {"drives": ["heater"], "below_0": "heater", "only_on_off": True}, HEATER, AIR]
+    good += [BAND | {"goes_past": {"option": "power", "in": ["x"]}, "side": "above", "difference": True}]
+    assert tools.check_options(good, "options") == []
+
+
 @pytest.mark.parametrize(
     ("options", "message"),
     [
@@ -334,6 +347,12 @@ def test_the_values_of_a_program_that_are_gone_by_are_found():
         ([PROGRAM[0] | {"others_by": "value"}, PROGRAM[1]], "'others_by'"),
         ([PROGRAM[0], PROGRAM[4] | {"options": PROGRAM[4]["options"][:1]}], "'others_by' names a list"),
         ([{"id": "a", "type": "text", "label": "A", "values_in": "percent"}], "'values_in' goes with 'value_of'"),
+        ([PROGRAM[0], POWER | {"drives": ["value"]}, HEATER], "'drives' lists the channel options"),
+        ([PROGRAM[0], POWER | {"below_0": "heater"}, HEATER], "'drives' lists the channel options"),
+        ([PROGRAM[0], POWER | {"drives": ["heater"], "only_on_off": 1}, HEATER], "only_on_off is True or False"),
+        ([PROGRAM[0], AIR, BAND | {"goes_past": {"option": "gone", "equals": 1}}], "'goes_past' is"),
+        ([PROGRAM[0], AIR, BAND | {"goes_past": {"option": "air"}}], "'goes_past' is"),
+        ([PROGRAM[0], AIR, BAND | {"side": "left"}], "side is 'below' or 'above'"),
         ([{"id": "a", "type": "text", "label": "A"},
           {"id": "b", "type": "text", "label": "B", "show_if": {"option": "a", "given": False}}], "'given': True"),
     ],

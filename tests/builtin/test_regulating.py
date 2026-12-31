@@ -801,9 +801,9 @@ def test_without_a_value_and_paused(play):
 # A program with more values than one
 
 
-def gives(value=66.0, what=Is.VALUE, step="Mash", cut=False, **others):
-    stands = Stands("a", 1, 3, step, cut=cut)
-    return MethodAnswer(what, value if what is Is.VALUE else None, others=others, stands=stands)
+def gives(value=66.0, what=Is.VALUE, step="Mash", cut=False, off=(), **others):
+    stands = Stands("a", 1, 3, step, cut=cut, frozen=bool(off), attended=bool(off))
+    return MethodAnswer(what, value if what is Is.VALUE else None, others=others, off=off, stands=stands)
 
 
 BY_PLAN = {"setpoint_source": "method", "setpoint_method": PLAN}
@@ -820,7 +820,7 @@ def test_a_setpoint_is_one_of_the_programs_values(play):
     assert play.goes(70) is False and play.shown == 'Off: "Mash" has no setpoint for now'
     plan["setpoint_method"] = gives(what=Is.NOTHING, cut=True, hot=None)
     play.run(70)
-    assert "stands since Mycodo was off" in play.shown.lower().replace("mycodo", "Mycodo")
+    assert play.shown == 'Off: Mash, stands since Mycodo was off, waits for "Resume"'
     plan["setpoint_method"] = gives()
     play.run(70)
     assert "no value 'hot'" in play.problem
@@ -868,6 +868,32 @@ def test_a_step_says_how_much_the_output_gives(play):
     assert play.function.gave == {"raise": 0.0} and "power" not in play.context.details
 
 
+@pytest.mark.parametrize("module", ["pid", "on_off"])
+def test_a_power_thats_off_for_now_isnt_a_setpoint_to_hold(play, module):
+    more = {"kp": 10, "ki": 1} if module == "pid" else {"below": 1, "above": 1}
+    play.make(module, **BY_PLAN, power_value="power", types={"heater": "pwm"}, direction="raise", **more)
+    plan = play.context.method_values
+    plan["setpoint_method"] = gives(98.0, step="Boil", power=75.0)
+    assert play.goes(80) is True
+    # Frozen, where somebody should be there: with the setpoint held it would heat with all it has
+    plan["setpoint_method"] = gives(98.0, step="Boil", power=None, off=("power",))
+    assert play.goes(80) is False
+    assert play.shown == "Off: it's frozen in a step where somebody should be there" and not play.problem
+    with pytest.raises(ModuleError, match="Its outputs are off: it's frozen"):
+        play.function.by_hand(40)
+    # A step that has no power is held, frozen or not
+    plan["setpoint_method"] = gives(98.0, step="Heat", power=None, off=("pump",))
+    assert play.goes(80) is True
+
+
+def test_a_power_that_the_output_cant_give_is_off_and_said(play):
+    # Refused as it's saved: it's only so when the output is another one since
+    play.make("on_off", **BY_PLAN, power_value="power", below=1, above=1, direction="raise")
+    play.context.method_values["setpoint_method"] = gives(98.0, step="Boil", power=75.0)
+    assert play.goes(80) is False
+    assert play.problem.startswith("The program says 75 %. This output is only on or off here")
+
+
 def test_power_without_a_setpoint(play):
     play.make("on_off", **BY_PLAN, power_value="heater", below=1, above=1, direction="raise")
     plan = play.context.method_values
@@ -889,3 +915,5 @@ def test_it_follows_another_value_of_the_program(play):
     assert play.goes() is True
     plan["method"] = gives(pump=None)
     assert play.goes() is False and play.shown == 'Off, "Mash" has nothing for now'
+    plan["method"] = gives(pump=None, off=("pump",))
+    assert play.goes() is False and play.shown == "Off, it's frozen in a step where somebody should be there"

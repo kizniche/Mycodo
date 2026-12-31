@@ -860,6 +860,9 @@ class Answer:
     stands: Stands | None = None
     # For a program: what it gives beside its own value, by the ID of each. None: nothing from here.
     others: Mapping[str, Value] = field(default_factory=dict)
+    # And which of those its step has a value for that's kept back: it's frozen, and somebody should be there. What goes
+    # by one is off then, whatever else it would go by without it.
+    off: tuple[str, ...] = ()
 
     def other(self, id: str) -> "Answer":
         """What it gives for one of its other values, as an answer of its own. With no ID it's this one."""
@@ -867,10 +870,12 @@ class Answer:
             return self
         if id not in self.others:
             why = self.why if self.what is Is.NO_VALUE and not self.others else f"The program has no value {id!r}"
-            return dataclasses.replace(self, what=Is.NO_VALUE, value=None, why=why, moving=False, limit="", others={})
+            return dataclasses.replace(
+                self, what=Is.NO_VALUE, value=None, why=why, moving=False, limit="", others={}, off=()
+            )
         value, why, stands = self.others[id], "", self.stands
         if value is None and stands is not None:
-            why = self.why if stands.cut else FROZEN if stands.frozen and stands.attended else ""
+            why = self.why if stands.cut else FROZEN if id in self.off else ""
         return Answer(
             Is.NOTHING if value is None else Is.VALUE,
             value,
@@ -894,6 +899,7 @@ class Answer:
             "parts": [part.plain() for part in self.parts],
             "stands": self.stands.plain() if self.stands else None,
             "others": dict(self.others),
+            "off": list(self.off),
         }
 
     @classmethod
@@ -915,8 +921,7 @@ class Answer:
             return Is(found) if isinstance(found, str) and found in set(Is) else None
 
         parts = []
-        listed = data.get("parts")
-        for each in listed if isinstance(listed, list) else []:
+        for each in listed(data.get("parts")):
             # One that says something this version doesn't know is left out
             how = each.get("how") if isinstance(each, Mapping) else None
             if isinstance(how, str) and how in set(How):
@@ -948,4 +953,5 @@ class Answer:
             parts=tuple(parts),
             stands=Stands.from_plain(stands) if isinstance(stands, Mapping) else None,
             others={str(id): _value(one) for id, one in others.items()} if isinstance(others, Mapping) else {},
+            off=tuple(str(one) for one in listed(data.get("off"))),
         )

@@ -96,7 +96,18 @@ REFERENCES: dict[str, tuple[str, type[_Value]]] = {
 _COMMON = {"id", "type", "label", "help", "default", "required", "section", "advanced", "private", "show_if", "live"}
 # The fields each type of option can have besides the common ones
 TYPES: dict[str, set[str]] = {
-    "text": {"min_length", "max_length", "pattern", "command_of", "value_of", "values_in", "finds"},
+    "text": {
+        "min_length",
+        "max_length",
+        "pattern",
+        "command_of",
+        "value_of",
+        "values_in",
+        "drives",
+        "below_0",
+        "only_on_off",
+        "finds",
+    },
     "multiline_text": {"min_length", "max_length"},
     "secret": {"min_length", "max_length"},
     "integer": {"min", "max", "step", "unit"},
@@ -109,7 +120,17 @@ TYPES: dict[str, set[str]] = {
     "date": set(),
     "measurement": {"kinds", "device_kinds", "converts_to"},
     "measurements": {"kinds", "device_kinds", "min_items", "max_items"},
-    "measurement_value": {"of", "difference", "per", "unit", "min", "max", "holds_within"},
+    "measurement_value": {
+        "of",
+        "difference",
+        "per",
+        "unit",
+        "min",
+        "max",
+        "holds_within",
+        "goes_past",
+        "side",
+    },
     "channel": {"types", "controls"},
     "device": {"kinds", "modules", "reads"},
     "method": {
@@ -296,6 +317,12 @@ def check_options(
                 )
         elif option.get("type") == "text" and "values_in" in option:
             problems.append(Problem(f"{field}.{option.get('id')}", "'values_in' goes with 'value_of'"))
+        if "drives" in option or "below_0" in option:
+            named = [*(option.get("drives") or ()), option.get("below_0")]
+            channels = {o.get("id") for o in options if isinstance(o, Mapping) and o.get("type") == "channel"}
+            if not named[:-1] or not {one for one in named if one is not None} <= channels:
+                said = "'drives' lists the channel options that get so much, and 'below_0' names one for less than 0"
+                problems.append(Problem(f"{field}.{option.get('id')}", said))
         if option.get("type") == "measurement_value":
             here = [o for o in options if isinstance(o, Mapping)]
             target = next((o for o in (*here, *outside) if o.get("id") == option.get("of")), None)
@@ -308,6 +335,16 @@ def check_options(
             ):
                 said = "'holds_within' names the method option it's a distance from"
                 problems.append(Problem(f"{field}.{option.get('id')}", said))
+            past = option.get("goes_past")
+            if past is not None and not (
+                isinstance(past, Mapping)
+                and set(past) in ({"option", "equals"}, {"option", "in"})
+                and any(o.get("id") == past["option"] for o in here)
+            ):
+                said = "'goes_past' is {'option': id, 'equals': value} or {'option': id, 'in': [values]}"
+                problems.append(Problem(f"{field}.{option.get('id')}", said))
+            if option.get("side", "below") not in ("below", "above"):
+                problems.append(Problem(f"{field}.{option.get('id')}", "side is 'below' or 'above', or left out"))
             if option.get("per") and option.get("difference"):
                 problems.append(
                     Problem(f"{field}.{option.get('id')}", "It's a difference or something per unit, and not both")
@@ -414,7 +451,7 @@ def _check_type(
     for name in ("min", "max", "step", "min_length", "max_length", "min_items", "max_items"):
         if name in option and (isinstance(option[name], bool) or not isinstance(option[name], int | float)):
             problems.append(Problem(where, f"{name} is a number"))
-    for name in ("controls", "live", "difference", "per", "keeps_place", "reads", "finds", "private"):
+    for name in ("controls", "live", "difference", "per", "keeps_place", "reads", "finds", "private", "only_on_off"):
         if name in option and not isinstance(option[name], bool):
             problems.append(Problem(where, f"{name} is True or False"))
     if option.get("finds") and not top_level:

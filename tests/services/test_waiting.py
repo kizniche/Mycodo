@@ -66,6 +66,26 @@ def plain(methods, name="Plain"):
     return methods.set_rows(made.id, [{key: value for key, value in STEPS[0].items() if key != "counts"}])
 
 
+OUTPUTS = """
+from mycodo.module import Output
+
+MODULE = {
+    "kind": "output",
+    "id": "outputs",
+    "name": "Outputs",
+    "channels": [
+        {"channel": 0, "name": "Relay", "type": "on_off"},
+        {"channel": 1, "name": "Dimmer", "type": "pwm"},
+    ],
+}
+
+
+class Outputs(Output):
+    def set(self, channel, state=None, amount=None, duration=None):
+        pass
+"""
+
+
 def heats(method, kettle, run=None, **options):
     """Options of a Bang-Bang Control that holds what a method says."""
     given = {"measurement": kettle[0], "setpoint_source": "method", "setpoint_method": {"method": method.id}}
@@ -290,6 +310,81 @@ def test_each_value_that_steps_wait_for_is_measured(devices, methods, kettle):
     devices.add("function", "bang_bang", options=heats(made, kettle, run, below=3.0))
 
 
+def program_of(methods, *steps, name="Boil"):
+    others = [{"name": "Hot water", "kind": "temperature"}, {"name": "Power", "kind": "duty_cycle"}, {"name": "Plain"}]
+    made = methods.add("program", name, {"kind": "temperature", "others": others})
+    return methods.set_rows(made.id, list(steps))
+
+
+def test_a_step_that_waits_for_its_value_or_more_isnt_held_short_of_it(devices, methods, kettle):
+    heat = {"name": "Heat", "value": 72, "length": 0, "counts": "near"}
+    above, below = heat | {"side": "above"}, heat | {"side": "below"}
+    made = program_of(methods, above)
+    run = devices.add("function", "run_program", options={"program": {"method": made.id}, "measurement": kettle[0]})
+    pid = {key: value for key, value in heats(made, kettle, run).items() if key != "below"}
+    [(field, said)] = wrong(devices, "pid", pid | {"band": 0.1}).items()
+    assert field == "band" and "until it's at its value or more" in said and "Set it to 0" in said
+    heater = devices.add("function", "pid", name="Heater", options=pid)
+    # One that heats until it's above its setpoint gets there. One output that does both stops between the two.
+    past = devices.add("function", "bang_bang", options=heats(made, kettle, run, below=3.0, above=3.0))
+    one = heats(made, kettle, run, below=3.0, above=3.0) | {"direction": "one"}
+    assert set(wrong(devices, "bang_bang", one)) == {"below"}
+    short = devices.add("function", "bang_bang", options=one | {"below": 0.0})
+    devices.delete(short.id)
+    methods.set_rows(made.id, [below])
+    assert devices.get(past.id).options["above"] == 3.0
+    assert set(wrong(devices, "bang_bang", one)) == {"above"}
+    # And the program that gets such a step, with the band there already
+    devices.delete(past.id)
+    methods.set_rows(made.id, [heat | {"near": 3}])
+    devices.update(heater.id, options=pid | {"band": 2.0})
+    with pytest.raises(InvalidMethod, match='Heater: "Band" is 2 °C, and step 1 of the program waits until'):
+        methods.set_rows(made.id, [above])
+
+
+def test_where_the_program_gives_the_power_no_distance_is_too_much(devices, methods, kettle):
+    boil = {"name": "Boil", "value": 98, "length": 3600, "counts": "near", "others": {"power": 75}}
+    made = program_of(methods, boil)
+    run = devices.add("function", "run_program", options={"program": {"method": made.id}, "measurement": kettle[0]})
+    options = {key: value for key, value in heats(made, kettle, run).items() if key != "below"} | {"band": 5.0}
+    assert set(wrong(devices, "pid", options)) == {"band"}
+    devices.add("function", "pid", options=options | {"power_value": "power"})
+
+
+@pytest.mark.parametrize("value", ["power", "plain"])
+def test_a_power_that_the_output_cant_give_is_refused(devices, methods, kettle, registry, write_module, value):
+    registry.add_file(write_module(OUTPUTS, "outputs.py"), "builtin")
+    assert not registry.problems
+    outputs = devices.add("output", "outputs", name="Outputs").channels
+    relay, dimmer = ({"channel": one.id} for one in outputs)
+    made = program_of(methods, {"name": "Boil", "value": 98, "length": 3600, "others": {value: 75}})
+    base = heats(made, kettle) | {"power_value": value}
+    for percent, said in ((150, "the most is 100 %"), (-20, "there's none here")):
+        # Also before an output is chosen
+        methods.set_rows(made.id, [{"name": "Boil", "value": 98, "length": 3600, "others": {value: percent}}])
+        assert said in wrong(devices, "bang_bang", base)["power_value"]
+    methods.set_rows(made.id, [{"name": "Boil", "value": 98, "length": 3600, "others": {value: 75}}])
+    said = wrong(devices, "bang_bang", base | {"raise_output": relay})
+    assert "Step 1 of the program gives 75 %, and this output is only switched on or off" in said["power_value"]
+    devices.add("function", "bang_bang", name="Dimmed", options=base | {"raise_output": dimmer})
+    pid = {key: one for key, one in base.items() if key != "below"} | {"raise_output": relay}
+    # A PID switches a relay for a part of the time
+    heater = devices.add("function", "pid", name="Heater", options=pid)
+
+    def gives(percent):
+        return methods.set_rows(made.id, [{"name": "Boil", "value": 98, "length": 3600, "others": {value: percent}}])
+
+    with pytest.raises(InvalidMethod, match="Step 1 of the program gives 150 %, and the most is 100 %"):
+        gives(150)
+    with pytest.raises(InvalidMethod, match="gives -20 %, and below 0 is for an output that lowers"):
+        gives(-20)
+    devices.update(heater.id, options=pid | {"direction": "both", "lower_output": dimmer})
+    devices.delete(next(one.id for one in devices.all() if one.name == "Dimmed"))
+    gives(-20)
+    gives(100)
+    devices.add("function", "bang_bang", options=base | {"raise_output": relay})
+
+
 def test_a_value_that_somebody_can_say_is_there_neednt_be_measured(devices, methods):
     full = FILLS | {"tasks": [{"text": "The kettle is full", "ends": True}]}
     made = brew(methods, full)
@@ -369,6 +464,25 @@ def test_it_stands_after_any_time_off_where_somebody_should_be_there(boot):
         # Only in the step that says so
         assert not stands_in(attended("a", near=near), was, at).cut
         assert not stands_in(attended("c", near=near), was, at).cut
+
+
+def test_it_stands_at_its_beginning_when_that_came_meanwhile(boot):
+    was, midnight = kept(), NOW + timedelta(hours=8)
+    was["record"] = calc.begin(midnight, now=False).plain()
+    boot |= {"id": "two", "seconds": 30.0}
+    for near in (False, True):
+        program = attended("a", near=near)
+        # By a clock that isn't right yet it can't be said
+        early = NOW - timedelta(days=9)
+        assert after_off(program, CHOSEN, was, early, "now", False) is None
+        place = stands_in(program, was, midnight + timedelta(minutes=10))
+        assert (place.cut, place.record.step, place.step_time) == (True, "a", 0.0)
+        assert place.off == timedelta(hours=8, minutes=10).total_seconds()
+        # Not before its date, and then it's looked at once
+        looked = after_off(program, CHOSEN, was, midnight - timedelta(minutes=10), "now", True)
+        assert looked["record"] == was["record"] and looked["ran"]["run"] == "now"
+    # One without such a step begins, however long Mycodo was off
+    assert not stands_in(attended(near=True), was, midnight + timedelta(minutes=10)).cut
 
 
 def test_it_stands_when_it_came_to_such_a_step_meanwhile(boot):

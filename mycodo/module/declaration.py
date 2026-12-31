@@ -88,8 +88,13 @@ class Option(TypedDict, total=False):
     per: bool
     # For a measurement_value that's a difference, of a controller: the ID of the option of type method with its
     # setpoint. Within this distance of that it does nothing, so a program's step that waits for the measurement
-    # to be close enough has to allow more: it's refused otherwise.
+    # to be close enough has to allow more: it's refused otherwise. A step that waits until the setpoint is
+    # reached or passed can't have any such distance on the side it comes from, unless what the module does goes on
+    # past the setpoint once it has begun: ``goes_past`` says when that's so, as a show_if does. ``side`` is the side
+    # it's a distance on, "below" or "above". Without it it's both.
     holds_within: str
+    goes_past: dict[str, Any]
+    side: str
     # For a method: the ID of the option of type measurement that its values are for. One whose values can't
     # be converted to that measurement's unit isn't accepted. ``kinds`` can hold "schedule" and "program".
     values_of: str
@@ -127,6 +132,13 @@ class Option(TypedDict, total=False):
     # it. In a group_list it can also name an option that the list is beside. With ``values_in`` it has to be one
     # in that unit, or on and off.
     value_of: str
+    # For a text with ``value_of``, in percent: it's how much the outputs in these options of type channel give, and
+    # that option isn't held in a step that has one. Below 0 is for the one in ``below_0``. A step with a value they
+    # can't give is refused: more than 100, below 0 without such an output, and with ``only_on_off`` anything between
+    # for an output that's only on or off.
+    drives: list[str]
+    below_0: str
+    only_on_off: bool
     addresses: list[str]
     # For a gpio_pin: "pwm" to offer the pins PWM is set up for first
     can: str

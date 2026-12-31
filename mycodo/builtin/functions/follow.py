@@ -19,7 +19,8 @@ from mycodo.control.driving import (
     Driving,
     limits,
 )
-from mycodo.methods.words import says
+from mycodo.methods.types import FROZEN
+from mycodo.methods.words import says, says_after
 from mycodo.module import Function, FunctionModule, Is, ModuleError
 from mycodo.module.program import RUN_MODULE
 from mycodo.module.tracking import MAX_AGE
@@ -249,10 +250,12 @@ class Follow(Driving, Function):
         answer = self.method("method").other(self.options.value or "")
         if answer.what is Is.NO_VALUE:
             return None, "", answer.why
+        if answer.what is Is.NOTHING and answer.why == FROZEN:
+            return None, FROZEN[0].lower() + FROZEN[1:], ""
         if answer.what is not Is.VALUE or answer.value is None:
             nothing = answer.what is Is.NOTHING and not (answer.stands is not None and answer.stands.cut)
             where = f'"{answer.stands.name}"' if answer.stands is not None and answer.stands.name else "the method"
-            return None, f"{where} has nothing for now" if nothing else says(answer).lower(), ""
+            return None, f"{where} has nothing for now" if nothing else says_after(answer), ""
         said = says(answer) if answer.stands is not None else ""
         if isinstance(answer.value, bool):
             return 100.0 if answer.value else 0.0, said, ""

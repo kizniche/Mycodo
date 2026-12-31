@@ -72,6 +72,7 @@ class Run:
         self.record, self.passed, self.last = calc.begin(BEGAN), [], None
 
     def now(self, place):
+        self.last_place = place
         self.record = Record.from_plain(json.loads(json.dumps(place.record.plain())))
         self.passed += place.passed
         return place
@@ -252,6 +253,34 @@ def test_done_in_a_frozen_step_leaves_the_next_frozen():
     assert after.index == 1 and after.frozen
 
 
+@pytest.mark.parametrize("off", [5.0, None])
+def test_done_while_it_stands_is_over_once_that_goes_on(off):
+    run = Run(program(FILL, LAST))
+    run.told(full=0.0)
+    run.now(calc.cut(run.program, run.record, run.at, off, asks=off is None))
+    run.at += timedelta(minutes=5)
+    place = run.do(calc.done, "is_full")
+    assert (place.index, place.cut, place.off, place.to_do[0].done) == (0, True, off, True)
+    assert run.answer().other("pump").value is None and not run.passed
+    # However it goes on: since somebody says so, or since it turns out that Mycodo was off for a short while
+    if off is None:
+        run.record = calc.go_on(run.record)
+        place = run.do(calc.place)
+    else:
+        place = run.do(calc.resume)
+    assert place.index == 1 and not place.cut and [one.step for one in run.passed] == ["fill"]
+    assert run.passed[0].undone == ()
+
+
+def test_a_step_that_its_put_into_again_isnt_done():
+    run = Run(program(dataclasses.replace(FILL, length=600.0), LAST))
+    run.told(full=0.0)
+    run.now(calc.cut(run.program, run.record, run.at, 5.0))
+    run.do(calc.done, "is_full")
+    place = run.now(calc.shifted(run.program, run.record, run.at, seconds=60.0)[0])
+    assert place.index == 0 and not place.cut and not place.to_do[0].done
+
+
 # The longest it can last
 
 
@@ -275,7 +304,9 @@ def test_resume_gives_it_that_time_again():
     assert run.answer().other("pump").value is True
     assert not run.for_(15 * MINUTE - 10, full=0.0).cut
     assert run.told(full=0.0).cut
-    assert run.do(calc.done, "is_full").index == 1
+    # Somebody looked, and it's full: it's over once the program goes on
+    assert run.do(calc.done, "is_full").cut
+    assert run.do(calc.resume).index == 1
 
 
 def test_the_time_it_stands_doesnt_count():
@@ -300,6 +331,33 @@ def test_more_time_adds_to_it():
     run.for_(14 * MINUTE, full=0.0)
     run.do(calc.more_time, 5 * MINUTE)
     assert run.for_(5 * MINUTE, full=0.0).longest_left == MINUTE
+
+
+@pytest.mark.parametrize("minutes", [0, 20])
+@pytest.mark.parametrize("comes", [590, 700, 800, 890])
+def test_more_time_for_one_that_waits_is_more_to_wait(minutes, comes):
+    fill = step("fill", minutes, {"pump": True, "full": True}, by="full", longest=(10 + minutes) * MINUTE, **NEAR)
+    run = Run(program(fill, LAST))
+    run.for_(540, full=0.0)
+    place = run.do(calc.more_time, 5 * MINUTE)
+    assert place.left == minutes * MINUTE and place.longest_left == (6 + minutes) * MINUTE
+    run.for_(comes - 540 - 10, full=0.0)
+    # It's as long as it was from there on, and the time added is all there
+    run.for_(minutes * MINUTE, full=1.0)
+    assert run.told(full=1.0).index == 1
+    assert not run.last_place.cut
+
+
+def test_what_was_added_to_wait_can_be_taken_away():
+    run = Run(program(dataclasses.replace(FILL, longest=600.0), LAST))
+    run.for_(60, full=0.0)
+    with pytest.raises(MethodError, match="It still waits"):
+        run.do(calc.more_time, -MINUTE)
+    run.do(calc.more_time, 5 * MINUTE)
+    assert run.do(calc.more_time, -2 * MINUTE).longest_left == 12 * MINUTE
+    # Not further than it has lasted
+    run.for_(11 * MINUTE, full=0.0)
+    assert run.do(calc.more_time, -MINUTE * 9).too_long
 
 
 def test_it_goes_on_with_the_next_step():
@@ -359,6 +417,27 @@ def test_frozen_what_isnt_measured_is_off():
     assert calc.value(alone, BEGAN + timedelta(minutes=6), place=frozen).other("pump").value is True
 
 
+@pytest.mark.parametrize("kind", ["duty_cycle", "position_open", "brightness"])
+def test_frozen_so_is_what_drives_an_output_whatever_its_kind(kind):
+    power = Other("power", "Power", kind=kind)
+    damp = Other("damp", "Humidity", kind="humidity")
+    boil = step("boil", 60, {"power": 75.0, "damp": 60.0}, value=98.0, attended=True)
+    whole = program(boil, step("rest", 60, {"damp": 60.0}, value=66.0, attended=True), others=(power, damp))
+    frozen = calc.freeze(whole, calc.begin(BEGAN), BEGAN + timedelta(minutes=5))
+    answer = calc.value(whole, BEGAN + timedelta(minutes=6), place=frozen)
+    assert answer.value == 98.0 and answer.others == {"power": None, "damp": 60.0} and answer.off == ("power",)
+    assert Answer.from_plain(json.loads(json.dumps(answer.plain()))) == answer
+    assert "somebody should be there" in answer.other("power").why
+    # A step that has none has nothing that's off
+    later = calc.freeze(whole, calc.begin(BEGAN), BEGAN + timedelta(minutes=65))
+    answer = calc.value(whole, BEGAN + timedelta(minutes=66), place=later)
+    assert answer.value == 66.0 and answer.off == () and answer.other("power").why == ""
+    # A program of nothing but that
+    alone = Program(id="p", kind=kind, steps=(step("on", 60, value=75.0, attended=True),))
+    frozen = calc.freeze(alone, calc.begin(BEGAN), BEGAN + timedelta(minutes=5))
+    assert calc.value(alone, BEGAN + timedelta(minutes=6), place=frozen).what is Is.NOTHING
+
+
 def test_frozen_so_is_a_method_that_is_read_by_the_run():
     whole = program(step("sparge", 30, attended=True), LAST)
     frozen = calc.freeze(whole, calc.begin(BEGAN), BEGAN + timedelta(minutes=5))
@@ -390,6 +469,7 @@ def test_frozen_so_is_a_method_that_is_read_by_the_run():
         (program(step("a", 1, value=1.0, does=Does.LINE, side=Side.ABOVE, **NEAR), step("b", value=2.0)), "in a line"),
         (program(step("a", 1, longest=-1.0)), "longest"),
         (program(step("a", 1, longest=9.0, then=Overdue.NEXT, attended=True)), "only stop"),
+        (program(step("a", longest=0.001, then=Overdue.NEXT, value=9.0, **NEAR), repeat=Repeat.FOREVER), "a second"),
         (program(step("a", tasks=(IS_FULL,))), "lasts no time"),
         (program(step("a", 1, tasks=(dataclasses.replace(IS_FULL, waits=True),))), "not both"),
     ],

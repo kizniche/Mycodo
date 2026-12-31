@@ -93,7 +93,7 @@ def _told(program: Program, record: Record, index: int, measured: Measured | Non
         # it has had stays, and so do what was added to it, and what was to do in it and was done. None of the time
         # since the last telling is this one's.
         came = _came(program, record, index)
-        soak = Soak(of=reach, by=by, added=soak.added, stood=soak.stood, done=soak.done, came=came)
+        soak = Soak(of=reach, by=by, added=soak.added, longer=soak.longer, stood=soak.stood, done=soak.done, came=came)
         passed = 0.0
     if measured is None:
         # What was away isn't known to be so any more

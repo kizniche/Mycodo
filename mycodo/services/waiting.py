@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from mycodo import methods
-from mycodo.db import Device, Measurement, Reference
+from mycodo.db import Channel, Device, Measurement, Reference
 from mycodo.methods import Method, Other, Program, Side
 from mycodo.registry import LoadedModule, Registry
 from mycodo.registry import options as option_tools
@@ -46,6 +46,8 @@ def problems(
         for option, value in chosen.values:
             if program is not None and (not isinstance(program, Program) or not methods.other_of(program, value)):
                 found[_beside(path, option)] = NO_SUCH_VALUE
+        if isinstance(program, Program):
+            found |= _cant_give(session, registry, module, options, path, program)
         if not isinstance(program, Program) or not methods.can_stand(program):
             continue
         waits_for = waited_for(program)
@@ -176,8 +178,8 @@ def _too_far(
     program: Program,
 ) -> dict[str, str]:
     """What's wrong when a controller lets the measurement be as far from the program's value as is close enough, or
-    further: it does nothing there, and the step waits for ever. By the option with that distance
-    (``holds_within``)."""
+    further: it does nothing there, and the step waits for ever. For a step that waits until its value is reached or
+    passed, nothing before that is close enough. By the option with that distance (``holds_within``)."""
     units, shown = registry.units, option_tools.shown_options(module.options, options)
     found: dict[str, str] = {}
     # Which of the program's values it holds
@@ -185,6 +187,9 @@ def _too_far(
     of = methods.other_of(program, value) if value else program
     if of is None or not of.kind:
         return found
+    # In a step in which the program says how much it gives, it isn't held
+    power = {str(options[one["id"]]) for one in _drives(module, options, path)}
+    held = [(number, step) for number, step in enumerate(program.steps, 1) if not _given(step, power)]
     for option in module.options:
         distance = options.get(option["id"])
         if option.get("holds_within") != path or option["id"] not in shown or not distance:
@@ -198,19 +203,87 @@ def _too_far(
             to_its = units.conversion(units.values_in(of.kind), stored)
         except UnitError:
             continue
-        for number, step in enumerate(program.steps, 1):
-            close = methods.close_enough(program, step) * to_its.factor
-            waits = methods.counts_near(step) and step.by == value and step.side is Side.NEAR
-            if not waits or not to_its.linear or close > distance:
+        past = option.get("goes_past")
+        goes_past = past is not None and option_tools.holds(past, module.options, options)
+        for number, step in held:
+            if not methods.counts_near(step) or step.by != value:
                 continue
+            close = methods.close_enough(program, step) * to_its.factor
             how = in_unit(option, units, stored, measurement.display_unit or stored)
             allowed, near = (f"{how.shown(one)} {how.said}".rstrip() for one in (distance, close))
-            found[option["id"]] = (
-                f'"{option["label"]}" is {allowed}, and step {number} of the program only counts within {near} of its '
-                f"value, so it could wait for ever. What's close enough in the step has to be more than that"
-            )
-            break
+            why = ""
+            if step.side is not Side.NEAR:
+                short, more = ("below", "more") if step.side is Side.ABOVE else ("above", "less")
+                if not goes_past and option.get("side", short) == short:
+                    why = (
+                        f"waits until it's at its value or {more}. Within that distance nothing is done, so it could "
+                        'wait for ever. Set it to 0, or have the step count while the measurement "is near it"'
+                    )
+            elif to_its.linear and close <= distance:
+                why = (
+                    f"only counts within {near} of its value, so it could wait for ever. What's close enough in the "
+                    "step has to be more than that"
+                )
+            if why:
+                found[option["id"]] = f'"{option["label"]}" is {allowed}, and step {number} of the program {why}'
+                break
     return found
+
+
+def _drives(module: LoadedModule, options: Mapping[str, Any], path: str) -> list[Mapping[str, Any]]:
+    """The options with a value of the program at a path that says how much the outputs give, where one is chosen."""
+    shown = option_tools.shown_options(module.options, options)
+    return [
+        one
+        for one in module.options
+        if one.get("drives") and one.get("value_of") == path and one["id"] in shown and options.get(one["id"])
+    ]
+
+
+def _given(step: methods.Step, values: set[str]) -> bool:
+    """Whether a step gives one of these of the program's other values."""
+    return any(id in values and value is not None for id, value in step.others)
+
+
+def _cant_give(
+    session: Session,
+    registry: Registry,
+    module: LoadedModule,
+    options: Mapping[str, Any],
+    path: str,
+    program: Program,
+) -> dict[str, str]:
+    """What's wrong when a step says that the outputs give what they can't, by the option with that value."""
+    found: dict[str, str] = {}
+    shown = option_tools.shown_options(module.options, options)
+    for option in _drives(module, options, path):
+        below, name = option.get("below_0"), options[option["id"]]
+        there = {one: options.get(one) for one in option["drives"] if one in shown}
+        for number, step in enumerate(program.steps, 1):
+            value = dict(step.others).get(name)
+            if value is None or isinstance(value, bool):
+                continue
+            its = there.get(below) if value < 0 else None
+            its = its or next((chosen for one, chosen in there.items() if one != below or len(there) == 1), None)
+            why = ""
+            if abs(value) > 100:
+                why = "the most is 100 %"
+            elif value < 0 and there and below not in there:
+                why = "below 0 is for an output that lowers, and there's none here"
+            elif option.get("only_on_off") and abs(value) not in (0, 100) and _only_on_off(session, registry, its):
+                why = "this output is only switched on or off here: 100 % is on, and 0 % is off"
+            if why:
+                found[option["id"]] = f"Step {number} of the program gives {value:.4g} %, and {why}"
+                break
+    return found
+
+
+def _only_on_off(session: Session, registry: Registry, chosen: Any) -> bool:
+    channel = session.get(Channel, chosen["channel"]) if isinstance(chosen, Mapping) else None
+    output = registry.find(channel.device.kind, channel.device.module) if channel is not None else None
+    if channel is None or output is None:
+        return False
+    return any(one["channel"] == channel.number and one["type"] == "on_off" for one in output.declaration["channels"])
 
 
 def program_problems(session: Session, registry: Registry, program: Program, method_of: MethodOf) -> dict[str, str]:

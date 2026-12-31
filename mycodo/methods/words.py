@@ -107,3 +107,10 @@ def says(answer: Answer, goal: str = "") -> str:
         parts.append(f"at most {time_left(stands.longest_left)} more")
     line = ", ".join(parts)
     return line[0].upper() + line[1:]
+
+
+def says_after(answer: Answer) -> str:
+    """The same after "Off: ", so without a capital, but where it begins with a step's name."""
+    line, stands = says(answer), answer.stands
+    named = answer.what is not Is.NOT_STARTED and stands is not None and not stands.finished and not stands.run_days
+    return line if named and stands is not None and stands.name else line[:1].lower() + line[1:]

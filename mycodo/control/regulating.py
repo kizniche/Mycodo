@@ -21,7 +21,8 @@ from mycodo.control.driving import (
     limits,
 )
 from mycodo.methods import Away
-from mycodo.methods.words import says, time_left
+from mycodo.methods.types import FROZEN
+from mycodo.methods.words import says_after, time_left
 from mycodo.module import Is, MethodAnswer, ModuleError, Reading, tracking, uptime
 from mycodo.module.program import GOES_ON_WITHIN
 from mycodo.module.tracking import MEASUREMENT, METHOD, NUMBER
@@ -173,12 +174,14 @@ def options(
     lowered_by: str,
     driven_by: Callable[[str, str, str], list[Any]] = limits,
     one_by: Callable[[str, str, str], list[Any]] | None = None,
+    only_on_off: bool = False,
 ) -> tuple[list[Any], list[Any]]:
     """The options before and after those of the module itself.
 
     :param types: the types of output it can drive
     :param driven_by: gives the options that say how an output is driven, as ``limits()`` does
     :param one_by: the same for one output with a duty cycle that does both, for a module that can do that
+    :param only_on_off: an output that's only on or off isn't switched for a part of the time (``Regulating.steady``)
     """
     outputs: list[dict[str, Any]] = []
     for side, label, example in ((RAISE, "raises", raised_by), (LOWER, "lowers", lowered_by)):
@@ -221,6 +224,9 @@ def options(
         "live": True,
         "section": "Setpoint",
         "show_if": {"option": "setpoint_source", "equals": METHOD},
+        "drives": [f"{side}_output" for side in (RAISE, LOWER, *([ONE] if one_by is not None else []))],
+        "below_0": f"{LOWER}_output",
+        "only_on_off": only_on_off,
         "help": "One of the program's values that says how much the output gives, such as 75 % to keep a kettle "
         "boiling. In a step that has one, the output has that, whatever the setpoint is. In the others the setpoint "
         "is held.",
@@ -469,7 +475,7 @@ class Regulating(Driving):
         stands = setpoint.stands
         self._step = (stands.name or f"Step {stands.number}") if stands is not None and stands.number else ""
         self.power = self._power_now()
-        if self.power is None and setpoint.what in NO_SETPOINT:
+        if self.power is None and (setpoint.what in NO_SETPOINT or self._power_is_off()):
             self.problem("")
             self._off(setpoint, now)
             return
@@ -488,7 +494,12 @@ class Regulating(Driving):
                 self._save_by_hand()
         elif self.power is not None:
             self.begin_anew()
-            wanted = self._from_percent(self.power)
+            try:
+                wanted = self._from_percent(self.power)
+            except ModuleError as error:
+                # Refused as it was saved, unless the output is another one since
+                wanted = {}
+                self.problem(f"The program says {self.power:.3g} %. {error}")
         else:
             assert value is not None
             wanted = self.work_out(now, value, reading)
@@ -509,15 +520,25 @@ class Regulating(Driving):
             # Its time is over when it is, not at the next run
             self.run_again(self._time.left)
 
-    def _power_now(self) -> float | None:
-        """How much its program says that it gives, in percent. None: nothing for now, so the setpoint is held."""
+    def _its_power(self) -> MethodAnswer | None:
         o = self.options
         if o.setpoint_source != METHOD or not o.power_value or o.setpoint_method is None:
             return None
-        answer = self.method("setpoint_method").other(o.power_value)
-        if answer.what is not Is.VALUE or answer.value is None:
+        return self.method("setpoint_method").other(o.power_value)
+
+    def _power_now(self) -> float | None:
+        """How much its program says that it gives, in percent. None: nothing for now, so the setpoint is held, or
+        nothing at all (``_power_is_off()``)."""
+        answer = self._its_power()
+        if answer is None or answer.what is not Is.VALUE or answer.value is None:
             return None
         return float(answer.value) * 100 if isinstance(answer.value, bool) else float(answer.value)
+
+    def _power_is_off(self) -> bool:
+        """Whether its step has a power that's off for now, since it's frozen and somebody should be there. The setpoint
+        isn't held instead: that could take all the output has."""
+        answer = self._its_power()
+        return answer is not None and answer.what is Is.NOTHING and answer.why == FROZEN
 
     def _say(self, text: str, gives: str = "") -> None:
         """What it's doing: in a line, and for a page that shows it in parts.
@@ -628,7 +649,10 @@ class Regulating(Driving):
         nothing = setpoint.what is Is.NOTHING and not (stands is not None and stands.cut)
         whose = f'"{self._step}"' if self._step else "the schedule"
         self._not_by_hand()
-        self._say(f"Off: {f'{whose} has no setpoint for now' if nothing else says(setpoint).lower()}")
+        if setpoint.why == FROZEN or self._power_is_off():
+            self._say(f"Off: {FROZEN[0].lower()}{FROZEN[1:]}")
+            return
+        self._say(f"Off: {f'{whose} has no setpoint for now' if nothing else says_after(setpoint)}")
 
     def _switched_off(self, why: str, now: float) -> None:
         """Its set time is over, or it waits since Mycodo was off."""
@@ -755,6 +779,8 @@ class Regulating(Driving):
         setpoint = self.tracked("setpoint")
         if setpoint.what in NO_SETPOINT and self._power_now() is None:
             raise ModuleError("Its outputs are off, since there's no setpoint now")
+        if self._power_is_off():
+            raise ModuleError(f"Its outputs are off: {FROZEN[0].lower()}{FROZEN[1:]}")
         if percent is not None:
             wanted = self._from_percent(percent)
         else:

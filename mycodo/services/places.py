@@ -187,7 +187,8 @@ def after_off(
     after a short while it goes on, and after a longer one it stands until somebody says so. How long it was is
     known by the time the computer is on. When that was started again too, by the clock, once that's right; until
     then it stands as well. In a step where somebody should be there it stands however short that was, also when it
-    came to one meanwhile. None when there's nothing to say of it: it was looked at already.
+    came to one meanwhile, or began then: at its beginning. None when there's nothing to say of it: it was looked at
+    already.
 
     :param run: this start of the daemon
     :param right: whether the clock is right now
@@ -212,6 +213,15 @@ def after_off(
     if asks and soak.asks:
         return None
     since, begins = (ran.at or now).astimezone(zone), new_day(chosen, kept)
+    began = record.began
+    if began is not None and since < began:
+        # It hadn't begun. By a clock that isn't right it can't be said whether it has by now, and nothing reads it
+        # until that's right.
+        if asks:
+            return None
+        if not calc.attended_since(program, record, since, now, begins):
+            return looked
+        since = began.astimezone(zone)
     # One that goes by the clock alone goes on whatever time it was
     goes_on = not asks and (not calc.by_measurement(program) or (off is not None and off < chosen.goes_on_within))
     if goes_on and not calc.attended_since(program, record, since, now, begins):

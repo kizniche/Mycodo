@@ -1107,6 +1107,79 @@ async def test_where_somebody_should_be_there_it_stands_after_the_shortest_time_
         await again.stop()
 
 
+async def test_it_doesnt_begin_by_itself_where_somebody_should_be_there(
+    daemon, devices, database, builtin, store, notes, clock, service, kettle, tracks, tmp_path, computer
+):
+    method = brew_day(service, {"name": "Boil", "value": 98, "length": 3600, "attended": True})
+    begins = clock.now + timedelta(days=1)
+    device = brew(devices, method, SimpleNamespace(measurement=None), starts_on=f"{begins:%Y-%m-%d}")
+    goes_by(devices, kettle, device, method)
+    await daemon.start()
+    await shows(daemon, device, "Starts ")
+    await daemon.stop()
+    tracks.answers.clear()
+    # Its date comes while Mycodo is off
+    gap = begins.replace(hour=0, minute=10, second=0, microsecond=0) - clock.now
+    computer.seconds += gap.total_seconds()
+    clock.on(seconds=gap.total_seconds())
+    later = await later_on(daemon, database, builtin, store, clock, tmp_path)
+    try:
+        await shows(later, device, "Boil, stands since Mycodo was off for ")
+        await eventually(lambda: tracks.answers)
+        assert {answer.what for answer in tracks.answers} == {calc.Is.NOTHING}
+        assert "Boil, until" in await later.command(device.id, "resume", {})
+        await eventually(lambda: tracks.answers[-1].value == 98.0)
+    finally:
+        await later.stop()
+
+
+async def test_done_while_it_stands_doesnt_begin_the_next_step(
+    daemon, devices, database, builtin, store, notes, clock, service, kettle, tracks, tmp_path, computer
+):
+    empty = [{"text": "It's empty", "ends": True}]
+    drain = {"name": "Drain", "value": 60, "length": 3600, "attended": True, "tasks": empty}
+    method = brew_day(service, drain, {"name": "Boil", "value": 98, "length": 3600, "attended": True})
+    device = brew(devices, method, SimpleNamespace(measurement=None))
+    goes_by(devices, kettle, device, method)
+    await daemon.start()
+    await shows(daemon, device, "Drain, until")
+    await noted(notes, "Step 1, Drain, begins")
+    await daemon.stop()
+    notes.ran.clear()
+    tracks.answers.clear()
+    computer.seconds += 5
+    clock.on(seconds=5)
+    later = await later_on(daemon, database, builtin, store, clock, tmp_path)
+    try:
+        await shows(later, device, "Drain, stands since")
+        said = await later.command(device.id, "done", {})
+        assert said.startswith('"It\'s empty" is done. Drain, stands since Mycodo was off')
+        assert {answer.what for answer in tracks.answers} <= {calc.Is.NOTHING}
+        assert "Boil, until" in await later.command(device.id, "resume", {})
+        await eventually(lambda: tracks.answers[-1].value == 98.0)
+        off = 'Mycodo was off for 5 s. "Resume" goes on with step 1, Drain'
+        await noted(notes, off, "Step 1, Drain, ends", "Step 2, Boil, begins")
+    finally:
+        await later.stop()
+
+
+async def test_more_time_to_wait_for_a_switch(daemon, devices, notes, clock, service, kettle, tracks):
+    fill = {"name": "Fill", "value": None, "length": 0, "counts": "near", "by": "kettle_full", "longest": 600}
+    method = brew_day(service, fill | {"others": {"kettle_full": True}}, {"name": "Heat", "value": 66, "length": 3600})
+    full = {"measurement": kettle.device.measurements[1].id}
+    others = [{"value": "kettle_full", "measurement": full}]
+    device = brew(devices, method, SimpleNamespace(measurement=None), others=others)
+    kettle.cls.returns = {0: 68.0, 1: 0.0}
+    await daemon.start()
+    await shows(daemon, device, 'Fill, until "Kettle full" is on, at most 10 min more')
+    clock.on(minutes=9)
+    said = await daemon.command(device.id, "more_time", {"minutes": 5})
+    assert said == 'Fill, until "Kettle full" is on, at most 6 min more'
+    clock.on(minutes=2)
+    kettle.cls.returns = {0: 68.0, 1: 1.0}
+    await shows(daemon, device, "Heat, until")
+
+
 async def test_a_step_that_lasts_the_longest_it_can_stops_and_stays_so(
     daemon, devices, database, builtin, store, notes, clock, service, kettle, tracks, tmp_path, computer
 ):

@@ -93,7 +93,7 @@ The 60 minutes are 60 minutes, whatever the sensor says. How vigorously it boils
 
 Under **Longest time, and whether somebody should be there**, a step can have a limit. **It lasts at most** is counted from the beginning of the step, including the time it spends waiting, and not while you've frozen the program. When it's reached, one of two things happens:
 
-- **then it stops there, and what follows it is off** is for when something must have gone wrong. The pump that should have filled the kettle in 10 minutes is still running after 12, and the level switch hasn't said a word. The program stops where it is until you press **Resume**, which gives the step the same time again.
+- **then it stops there, and what follows it is off** is for when something must have gone wrong. The pump that should have filled the kettle in 10 minutes is still running after 12, and the level switch hasn't said a word. The program stops where it is until you press **Resume**, which gives the step the same time again. If you can see that it'll take longer, press **More time** before that: while the step is still waiting, what you add is added to its longest time.
 - **then the next step begins** is for when it doesn't matter that much, and going on is better than waiting.
 
 **Should be reached within** doesn't end or stop anything. It only lets you know, and you can use both: a message after 45 minutes, and a stop after 90.
@@ -102,8 +102,8 @@ Under **Longest time, and whether somebody should be there**, a step can have a 
 
 Mark a step with **Somebody should be there** if it shouldn't be running in an empty house, such as a boil, or a pump that empties one vessel into another. It changes two things:
 
-- After Mycodo was off, even for a few seconds, the program always waits for you to press **Resume**. The usual hour, during which it goes on by itself, isn't for steps like this.
-- While the program is frozen, whatever isn't held at a measurement is off, such as a pump or a heater that's set to 75 %. A temperature is still held.
+- After Mycodo was off, even for a few seconds, the program always waits for you to press **Resume**. The usual hour, during which it goes on by itself, isn't for steps like this. If you press **Done** in the meantime, that's ticked off, and the next step still doesn't begin before you've pressed **Resume**. A program that was to begin with such a step on a date waits as well if Mycodo was off when that date came.
+- While the program is frozen, whatever isn't held at a measurement is off, such as a pump or a heater that's set to 75 %. That includes a heater that has a temperature to hold as well. In a step with nothing but a temperature, it's still held. For a boil that's done with 105 °C, that means full power while it's frozen, so set a power for one that you'd like to be able to freeze.
 
 After its longest time, a step like that can only stop, and not go on to the next.
 
@@ -113,7 +113,7 @@ A program can't measure anything, so something has to tell it what the temperatu
 
 You don't have to do this by hand. Select the program in the PID and save it: the PID will say that the program has steps that wait for a measurement, and offers the button **Set that up, and save**. It adds the Function with the same measurement and selects it. Activate both of them to begin.
 
-What's close enough has to be more than the distance the controller leaves the measurement from its setpoint. A Bang-Bang Control that only turns the heater on 2 °C below the setpoint could leave the kettle at 64.5 °C, and a step that wants it within 1 °C of 66 °C would never end. Mycodo refuses to save a combination like that, and tells you which of the two to change.
+What's close enough has to be more than the distance the controller leaves the measurement from its setpoint. A Bang-Bang Control that only turns the heater on 2 °C below the setpoint could leave the kettle at 64.5 °C, and a step that wants it within 1 °C of 66 °C would never end. Mycodo refuses to save a combination like that, and tells you which of the two to change. The same goes for a step that waits for "66 °C or more" and a PID with a **Band**: the PID is content as soon as it's inside the band, so it might never get there.
 
 ### While it runs
 
@@ -136,7 +136,7 @@ A heater can be switched, but somebody has to add the hops. What you have to do 
 | Mash | Stir the mash | 0 minutes **after the step's beginning** | **the step goes on without it** |
 | Boil | Add the aroma hops | 10 minutes **before the step's end** | **the step goes on without it** |
 | Boil | Turn on the chiller | 0 minutes **before the step's end** | **the step waits until it's done** |
-| Drain the mash tun | It's empty | 0 minutes **after the step's beginning** | **the step is over once it's done** |
+| Drain the mash tun, 30 minutes at most | It's empty | 0 minutes **after the step's beginning** | **the step is over once it's done** |
 
 When it's time, it appears on the page of [Run a Program](../reference/functions/run_program.md) and in the [To Do widget](dashboards.md#a-program-and-its-steps), with the button **Done**. You aren't always looking at a screen, so add an Action under **When there's something to do** to have a message sent to your phone.
 
@@ -144,7 +144,7 @@ What happens if you don't get to it is up to you:
 
 - **the step goes on without it** is for whatever isn't worth stopping a boil for. If the step ends before you've pressed **Done**, the list keeps it as something that wasn't done in that step, until you tick it off or the program is over. If you put the program on another day or move it, what you skip that way isn't listed.
 - **the step waits until it's done** keeps the program at the end of the step, at the same value, until you press **Done**.
-- **the step is over once it's done** makes **Done** the end of the step. It's for what you can see and Mycodo can't: the tun is empty, so the pump can stop and the next step can begin. If the step has a time or waits for a measurement as well, whichever comes first ends it. That way a level switch and a person can back each other up.
+- **the step is over once it's done** makes **Done** the end of the step. It's for what you can see and Mycodo can't: the tun is empty, so the pump can stop and the next step can begin. If the step has a time or waits for a measurement as well, whichever comes first ends it. That way a level switch and a person can back each other up. A step without either needs a time that's long enough, or it would be over at once. To have no limit at all, enter 0 minutes and select **the step waits until it's done** instead.
 
 In a step that waits for the measurement, the time only counts once the measurement is there. "15 minutes after the step's beginning" is then 15 minutes into the mash, not 15 minutes after the heating began.
 
@@ -169,7 +169,7 @@ This isn't only for beer. A greenhouse can have the temperature, the light, and 
 
 - __What a step waits for__ can be any of these values. Select it beside **Its time counts while the measurement is there**. A value that's on and off can be waited for too, such as a level switch or a door contact.
 - __What follows the program__ selects one of its values. In a PID, a Bang-Bang Control, and a Follow, that's **Which value of the program**. So there's one PID for the mash, one for the hot water, and a Follow for the pump, and all of them have the same run under **Goes by the run**.
-- __A power instead of a temperature__ is what **Power from the program** in a PID is for. In a step that has a value for it, the output gets that much, and the PID doesn't calculate anything. In all other steps it holds its setpoint. So a single PID heats the kettle to the boil and then keeps it boiling at 75 %.
+- __A power instead of a temperature__ is what **Power from the program** in a PID is for. In a step that has a value for it, the output gets that much, and the PID doesn't calculate anything. In all other steps it holds its setpoint. So a single PID heats the kettle to the boil and then keeps it boiling at 75 %. The output has to be able to give that much: a Bang-Bang Control can only turn a relay on and off, so 75 % is refused there, while a PID turns it on for three quarters of the time.
 - __What measures them__ is selected in [Run a Program](../reference/functions/run_program.md), under **Measurements for its other values**. Only those that a step waits for need one.
 
 The program's own value is the one that's drawn. It's also the only one that can change in a line, follow a schedule, or be shifted by another method. The others stay the same for the whole step.

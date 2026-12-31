@@ -399,6 +399,48 @@ def test_a_button_adds_the_run_for_another_value_of_a_program(client, devices, m
     assert 'steps that wait for "Full": add the measurement for that. Add the Function "Run a Program"' in said(refused)
 
 
+def set_up(client, device, made, **more):
+    """Save it with a program, and press the button that comes with the refusal."""
+    page = f"/functions/{device.id}"
+    form = fields(client.get(page).text, f'action="{page}"') | {f"option.{name}": value for name, value in more.items()}
+    form |= {f"shown.{name}": "1" for name in more}
+    refused = client.post(page, data=form)
+    button = re.search(r'name="run_it" value="([^"]*)"', refused.text)
+    assert refused.status_code == 400 and button, said(refused)
+    return client.post(page, data=form | {"run_it": button[1]})
+
+
+def by(made, value=""):
+    return {"setpoint_source": "method", "setpoint_method": made.id, "setpoint_value": value, "below": "0.5"}
+
+
+@pytest.mark.parametrize("waits", [False, True])
+def test_one_run_does_for_all_that_go_by_the_program(client, devices, methods, kettle, waits):
+    others = [HOT, {"name": "Pump", "on_off": True}]
+    made = methods.add("program", "Brew", {"kind": "temperature", "others": others})
+    step = {"name": "Boil", "length": 3600, "value": 98, "others": {"hot_water": 78, "pump": True}, "attended": True}
+    methods.set_rows(made.id, [step | ({"counts": "near", "by": "hot_water"} if waits else {})])
+    tank = devices.add("function", "bang_bang", name="Tank heater", options={"measurement": kettle[1]})
+    mash = devices.add("function", "bang_bang", name="Mash heater", options={"measurement": kettle[0]})
+    pump = devices.add("function", "follow", name="Pump")
+    assert set_up(client, tank, made, **by(made, "hot_water")).status_code == 303
+    assert set_up(client, mash, made, **by(made)).status_code == 303
+    assert set_up(client, pump, made, method=made.id, value="pump").status_code == 303
+    [run] = [one for one in devices.all() if one.module == "run_program"]
+    assert devices.get(tank.id).options["setpoint_run"] == {"device": run.id}
+    assert devices.get(mash.id).options["setpoint_run"] == {"device": run.id}
+    assert devices.get(pump.id).options["run"] == {"device": run.id}
+    # Another tank has a run of its own, where it's waited for. Then the pump could go by either.
+    other = devices.add("function", "bang_bang", name="Other tank", options={"measurement": kettle[0]})
+    assert set_up(client, other, made, **by(made, "hot_water")).status_code == 303
+    runs = [one for one in devices.all() if one.module == "run_program"]
+    assert len(runs) == (2 if waits else 1)
+    if waits:
+        second = devices.add("function", "follow", name="Second pump")
+        refused = set_up(client, second, made, method=made.id, value="pump")
+        assert refused.status_code == 400 and "Several Functions run this program" in said(refused)
+
+
 def test_a_runs_page_says_when_another_value_is_held_by_another_measurement(
     client, devices, methods, kettle, write_module
 ):

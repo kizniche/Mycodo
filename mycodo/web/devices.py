@@ -30,6 +30,7 @@ from starlette.datastructures import FormData
 
 from mycodo.db import Permission
 from mycodo.hardware.i2c import identity
+from mycodo.methods import Program
 from mycodo.module.program import PROGRAM, RUN_MODULE
 from mycodo.registry import InvalidOptions, LoadedModule, Registry, pre_output
 from mycodo.registry import options as option_tools
@@ -48,6 +49,7 @@ from mycodo.services import (
     Places,
     ServiceError,
     rescale,
+    waiting,
 )
 from mycodo.services.devices import (
     START_OVER,
@@ -1305,35 +1307,42 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
         return await device_page(request, login, device, note=note)
 
     def add_run(module: LoadedModule, path: str, options: dict[str, Any]) -> tuple[DeviceInfo, bool] | None:
-        """Choose a Function that runs the program chosen in an option, with the measurement that's compared with its
-        values, as the run that goes by: one that's there, or one that's added, which the second says. None where
-        there's no such option, or nothing chosen. Raises InvalidOptions where that measurement can't be the one."""
+        """Choose a Function that runs the program chosen in an option as the run it goes by: one that's there, or one
+        that's added, which the second says. One that's there does unless it goes by another measurement for the value
+        this holds: that's another kettle. None where there's no such option, or nothing chosen. Raises InvalidOptions
+        where the measurement can't be the one, or several do."""
         declared = option_tools.option_at(module.options, path) or {}
         program = (options.get(path) or {}).get("method")
         if not program or not declared.get("by"):
             return None
         try:
-            name = site.methods.get(program).name
+            name, runs = site.methods.get(program).name, site.methods.built(program)[0]
         except NotFound:
             return None
         its: dict[str, Any] = {PROGRAM: {"method": program}}
         of = str(declared.get("values_of", ""))
         which = option_tools.value_of(module.options, options, path)
 
-        def fits(run: DeviceInfo) -> bool:
-            """Whether it runs the program, and has what's measured here for the value this goes by."""
-            if run.module != RUN_MODULE or run.options.get(PROGRAM) != its[PROGRAM]:
-                return False
+        def measures(run: DeviceInfo) -> Any:
+            """What a run has for the value that this goes by."""
             if not which:
-                return bool(run.options.get("measurement") == measured)
+                return run.options.get("measurement")
             listed = run.options.get("others") or []
-            return any(one.get("value") == which and one.get("measurement") == measured for one in listed)
+            return next((one.get("measurement") for one in listed if one.get("value") == which), None)
 
+        its_runs = [
+            one for one in devices.all() if one.module == RUN_MODULE and one.options.get(PROGRAM) == its[PROGRAM]
+        ]
+        waits = bool(of) and isinstance(runs, Program) and which in waiting.waited_for(runs)
         if measured := options.get(of):
             its |= {"others": [{"value": which, "measurement": measured}]} if which else {"measurement": measured}
-            if found := next((one for one in devices.all() if fits(one)), None):
-                options[declared["by"]] = {"device": found.id}
-                return found, False
+        same = [run for run in its_runs if measured and measures(run) == measured]
+        fits = same[:1] or [run for run in its_runs if not waits or (measured and measures(run) is None)]
+        if len(fits) > 1:
+            raise InvalidOptions({path: 'Several Functions run this program. Choose one under "Goes by the run"'})
+        if fits:
+            options[declared["by"]] = {"device": fits[0].id}
+            return fits[0], False
         try:
             run = devices.add("function", RUN_MODULE, name=name, options=its)
         except InvalidOptions as error:

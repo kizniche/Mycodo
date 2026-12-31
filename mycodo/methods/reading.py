@@ -66,6 +66,8 @@ NEAR = datetime.timedelta(microseconds=1)
 TOLD_AFTER = 1.0
 STANDS = "It stands since Mycodo was off"
 TOO_LONG = "It stands since its step lasted the longest it can"
+# The kinds that say how much an output gives, and not what's measured and held
+DRIVEN = {"duty_cycle", "brightness", "position_open"}
 
 Methods = Mapping[str, Method]
 
@@ -120,11 +122,13 @@ def value(
 
 def _frozen(method: Method, found: Answer) -> Answer:
     """What's given in a frozen step where somebody should be there: a temperature is held, and what's on or driven by
-    a percentage is off. A pump that fills a vessel would go on filling it."""
-    held = {one.id for one in method.others if one.kind} if isinstance(method, Program) else set()
+    a percentage is off. A pump that fills a vessel would go on filling it. ``off`` has what the step gives a value
+    for otherwise: what's held at a temperature with a power of 75 % isn't to heat with all it has instead."""
+    held = {one.id for one in method.others if _held(one.kind)} if isinstance(method, Program) else set()
     others = {id: value if id in held else None for id, value in found.others.items()}
-    if found.what is not Is.VALUE or method.kind:
-        return dataclasses.replace(found, others=others)
+    off = tuple(id for id, value in found.others.items() if value is not None and id not in held)
+    if found.what is not Is.VALUE or _held(method.kind):
+        return dataclasses.replace(found, others=others, off=off)
     return Answer(
         Is.NOTHING,
         why=FROZEN,
@@ -132,7 +136,13 @@ def _frozen(method: Method, found: Answer) -> Answer:
         finishes=found.finishes,
         stands=found.stands,
         others=others,
+        off=off,
     )
+
+
+def _held(kind: str) -> bool:
+    """Whether a value of a kind is one that a measurement is held at. The others drive something."""
+    return bool(kind) and kind not in DRIVEN
 
 
 class _Reading:
