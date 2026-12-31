@@ -185,6 +185,14 @@ class DaemonClient:
         except DaemonDown:
             return
 
+    async def runs(self) -> dict[str, dict[str, Any]]:
+        """What the daemon keeps of the place of each run, by its ID. Empty when it isn't running."""
+        try:
+            found: dict[str, dict[str, Any]] = await self._get("/runs")
+        except (DaemonDown, DaemonRefused):
+            return {}
+        return found
+
     async def reload_actions(self, device_id: str) -> None:
         """Tell the daemon that an Action of a Function or an Input was added, deleted or put in another
         order. Its Actions are taken up, and the device itself isn't started again. Not an error when the

@@ -164,7 +164,7 @@ h3 { font-size: .95rem; margin: var(--gap) 0 4px; font-weight: 600; }
 .bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gap); }
 .bar form { display: inline; }
 .bar input[type="search"] { flex: 1; min-width: 160px; }
-a.button { display: inline-flex; align-items: center; min-height: var(--row); padding: 0 12px; border: 1px solid var(--line); border-radius: var(--radius); text-decoration: none; color: var(--text); background: var(--panel); }
+a.button, summary.button { display: inline-flex; align-items: center; min-height: var(--row); padding: 0 12px; border: 1px solid var(--line); border-radius: var(--radius); text-decoration: none; color: var(--text); background: var(--panel); }
 a.button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
 button.danger { background: var(--bad); border-color: var(--bad); color: #fff; font-weight: 600; }
 button:disabled { opacity: .55; cursor: default; }

@@ -746,12 +746,14 @@
   // What a device has measured is drawn when it would be seen: a pixel of a graph of a week stands for minutes. The
   // time counts from the last answer, and nothing is asked while one is on its way: a busy Raspberry Pi may take
   // longer to answer than the next measurement takes to come.
-  Graph.prototype.news = function () {
+  // Of a program it's drawn at once when it was put elsewhere: with a button of the widget, for example.
+  Graph.prototype.news = function (soon) {
+    if (soon && this.due) { window.clearTimeout(this.due); this.due = 0; }
     if (this.base || this.window || this.due || document.hidden) { return; }
     if (this.asking) { this.again = true; return; }
     var self = this;
     var pixel = this.got ? (this.got.to - this.got.from) / Math.max(100, this.width) : 0;
-    var wait = this.answered + Math.min(300000, Math.max(this.failed ? 15000 : 2000, pixel)) - Date.now();
+    var wait = this.answered + (soon ? 500 : Math.min(300000, Math.max(this.failed ? 15000 : 2000, pixel))) - Date.now();
     this.due = window.setTimeout(function () {
       self.due = 0;
       if (!self.base && !self.window && !document.hidden) { self.load(); }
@@ -903,14 +905,15 @@
     var now = this.widget.querySelector("[data-graph-now]");
     if (now) {
       now.hidden = !this.base && !this.window;
-      this.widget.querySelector("[data-graph-go=\"1\"]").disabled = !this.base && !this.window;
+      var later = this.widget.querySelector("[data-graph-go=\"1\"]");
+      if (later) { later.disabled = !this.base && !this.window; }
     }
     var pointed = this.pointed;
     this.names();
     // What's under the pointer stays there when new values come
     if (pointed) { this.point(pointed); } else { this.tell(null); }
     var some = got.lines.some(function (line) { return line.points.length; });
-    this.say(some || !got.lines.length ? "" : "No values in this time.");
+    this.say(got.note || (some || !got.lines.length ? "" : "No values in this time."));
   };
 
   // The ends and the steps of an axis of time, from the values that are seen on it
@@ -949,7 +952,8 @@
     // A low one is only its lines: no times under it, and thinner strips
     var low = height < 75;
     var below = low ? 2 : size + 14 + (look.slider && height >= 120 ? SLIDER : 0);
-    var top = low ? 2 : 8;
+    // With the names of the steps above the lines
+    var top = low ? 2 : got.steps ? size + 10 : 8;
     var strip = Math.min(STRIP, Math.max(4, (height - below) * 0.4 / Math.max(1, strips.length)));
     var stripsHigh = !strips.length ? 0 : axes.length ? strips.length * strip + 6 : Math.max(8, height - below - top);
     // The titles of the axes are along them, and only where there's room to read them
@@ -1078,6 +1082,7 @@
       }
       series.push(one);
     });
+    if (got.steps && axes.length) { this.stepsOf(got, series, yAxes, size); }
     var every = xAxes.map(function (_, place) { return place; });
     var seen = this.window || range;
     var zoom = [{
@@ -1098,6 +1103,45 @@
       tooltip: { trigger: "axis", showContent: false },
       dataZoom: zoom
     };
+  };
+
+  // What a program's drawing has besides: its steps with their names above them and the one it's in shaded, a line at
+  // now, and what's to do as marks along the bottom
+  Graph.prototype.stepsOf = function (got, series, yAxes, size) {
+    var self = this;
+    var seen = this.window || [got.from, got.to];
+    var wide = Math.max(1, this.plot.clientWidth - 60) / (seen[1] - seen[0]);
+    var rule = css("--line");
+    var areas = got.steps.map(function (step) {
+      // The name, or the number where it's too narrow for that, or nothing
+      var room = (Math.min(step.to, seen[1]) - Math.max(step.from, seen[0])) * wide;
+      var name = room >= step.name.length * size * 0.56 + 6 ? step.name : room >= size * 1.4 ? String(step.number) : "";
+      return [{
+        xAxis: step.from, name: name, itemStyle: { color: step.now ? css("--accent") : "transparent", opacity: step.now ? 0.1 : 0 },
+        label: { show: !!name, position: "top", distance: 3, color: css(step.now ? "--text" : "--muted"), fontSize: size, fontWeight: step.now ? "bold" : "normal" }
+      }, { xAxis: step.to }];
+    });
+    var lines = got.steps.map(function (step) {
+      return { xAxis: step.from, lineStyle: { color: rule, type: "solid", width: 1 }, label: { show: false } };
+    });
+    if (got.now) { lines.push({ xAxis: got.now, lineStyle: { color: css("--text"), type: "solid", width: 1.5 }, label: { show: false } }); }
+    yAxes.push({ type: "value", gridIndex: 0, show: false, min: 0, max: 1, axisPointer: { show: false } });
+    series.push({
+      type: "scatter", name: "to do", xAxisIndex: 0, yAxisIndex: yAxes.length - 1, silent: true, z: 5, symbol: "triangle", symbolSize: 9,
+      itemStyle: { color: css("--text") }, data: got.tasks.map(function (task) { return [task.at, 0.03]; }),
+      markArea: { silent: true, animation: false, data: areas },
+      markLine: { silent: true, symbol: "none", animation: false, data: lines }
+    });
+    self.stepped = wide;
+  };
+  // The step a moment is in, and what's to do about then
+  Graph.prototype.saysOf = function (time) {
+    var got = this.got;
+    if (!got.steps) { return ""; }
+    var step = got.steps.filter(function (one) { return one.from <= time && time < one.to; }).pop();
+    var near = 7 / (this.stepped || 1);
+    var tasks = got.tasks.filter(function (one) { return Math.abs(one.at - time) <= near; }).map(function (one) { return one.text; });
+    return [step ? step.name : ""].concat(tasks).filter(Boolean).map(function (one) { return ", " + one; }).join("");
   };
 
   // The names under the graph, each a button that hides its line
@@ -1161,7 +1205,13 @@
     this.got.lines.forEach(function (line) {
       var points = self.valuesOf(line, "points");
       var point = null;
-      if (time === null) {
+      if (time === null && self.got.now) {
+        // A program's line goes on after now
+        var past = points.filter(function (one) { return one[0] < self.got.now; });
+        point = near(past.length ? past : points, self.got.now, true);
+      } else if (time === null && self.got.begun === false && line.id === "plan") {
+        point = null;
+      } else if (time === null) {
         point = points.filter(function (one) { return one[1] !== null; }).pop();
       } else {
         point = near(points, time, line.drawn === "steps" || line.drawn === "strip");
@@ -1174,7 +1224,7 @@
       }
       self.values[line.id].textContent = text;
     });
-    this.at.textContent = time === null ? "" : whenText(time, this.got.to - this.got.from > 5 * 86400000);
+    this.at.textContent = time === null ? "" : whenText(time, this.got.to - this.got.from > 5 * 86400000) + this.saysOf(time);
   };
 
   // The point at a moment: the last one before it for a value that holds, and the nearest for any other
@@ -1256,8 +1306,12 @@
   document.addEventListener("pointercancel", function () { graphs.forEach(function (one) { one.pressed = false; }); });
   // A device has measured, which app.js hears of
   document.addEventListener("mycodo:news", function (event) {
-    if (event.detail.kind !== "measurements" && event.detail.kind !== "channel") { return; }
-    graphs.forEach(function (one) { if (one.devices.indexOf(event.detail.device) >= 0) { one.news(); } });
+    var status = event.detail.kind === "status";
+    if (!status && event.detail.kind !== "measurements" && event.detail.kind !== "channel") { return; }
+    graphs.forEach(function (one) {
+      if (one.devices.indexOf(event.detail.device) < 0 || (status && one.got && !one.got.steps)) { return; }
+      one.news(status);
+    });
   });
   // Time goes on also while nothing is measured, and what happened while the page wasn't looked at wasn't heard
   window.setInterval(function () { graphs.forEach(function (one) { one.news(); }); }, 60000);

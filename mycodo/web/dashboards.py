@@ -27,8 +27,10 @@ from mycodo.registry import InvalidOptions
 from mycodo.registry.commands import offered
 from mycodo.services import DashboardInfo, DashboardService, DeviceInfo, LoginInfo, NotFound, ServiceError, WidgetInfo
 from mycodo.services.dashboards import PHONE_HEIGHTS, ROW_HEIGHTS
+from mycodo.services.methods import MethodInfo
+from mycodo.services.places import RunNow
 from mycodo.units import Units
-from mycodo.web import forms, graphs, operate
+from mycodo.web import forms, graphs, operate, programs
 from mycodo.web.devices import Site, device_picks, ways
 from mycodo.web.histories import Histories
 from mycodo.web.operate import text as _text
@@ -55,8 +57,12 @@ UNDONE_KEPT = 50
 WIDTH_LEAST, WIDTH_MOST, WIDTH = 50, 8000, 1000
 # The lists of a widget's settings that have an empty box to fill in from the start
 READY = ("lines", "values", "lights", "things")
-# The commands of a PID that its widget has buttons for
-COMMANDS = ("hold", "pause", "resume")
+# The commands that a kind of widget has buttons for
+COMMANDS = {
+    "pid": ("hold", "pause", "resume", "set_setpoint"),
+    "program": ("freeze", "resume", "previous_step", "next_step", "more_time"),
+    "to_do": ("done",),
+}
 NO_STORE = "InfluxDB isn't set up, so there are no past values to show."
 
 
@@ -149,7 +155,8 @@ def add_pages(
 
     async def views_of(login: LoginInfo) -> Views:
         devices = await run_in_threadpool(site.devices.all)
-        return Views(site.registry, devices, names=login.user.may(Permission.VIEW_SETTINGS))
+        names = login.user.may(Permission.VIEW_SETTINGS)
+        return Views(site.registry, devices, site.methods, site.places, names=names)
 
     def context(login: LoginInfo, **more: Any) -> dict[str, Any]:
         user = login.user
@@ -476,7 +483,7 @@ def add_pages(
 
     @app.post(PATH + "/widgets/{widget_id}/active", response_class=HTMLResponse)
     async def operate_active(request: Request, widget_id: str) -> Response:
-        login, form, info = await operated(request, widget_id, "device pid")
+        login, form, info = await operated(request, widget_id, "device pid program")
         device = await device_of(info)
         problem, missing = await operate.activate(site.daemon, site.devices, device.id, _text(form, "active") == "on")
         if missing:
@@ -485,11 +492,11 @@ def add_pages(
 
     @app.post(PATH + "/widgets/{widget_id}/command/{command_id}", response_class=HTMLResponse)
     async def operate_command(request: Request, widget_id: str, command_id: str) -> Response:
-        login, form, info = await operated(request, widget_id, "pid")
+        login, form, info = await operated(request, widget_id, " ".join(COMMANDS))
         device = await device_of(info)
         module = site.registry.find(device.kind, device.module)
         command = next((one for one in offered(module, device.options) if one["id"] == command_id), None)
-        if command is None or command_id not in (*COMMANDS, "set_setpoint"):
+        if command is None or command_id not in COMMANDS[info.kind]:
             raise site.refused("This widget has no such button", 404)
         measured = (await run_in_threadpool(picks_of)).measured
         problem, _, wrong = await operate.command(
@@ -511,6 +518,8 @@ def add_pages(
         await run_in_threadpool(looks, request)
         info = await run_in_threadpool(find_widget, widget_id)
         store = past_values()
+        if info.kind == "program":
+            return await program_values(info, store, start, end, width)
         if store is None:
             return JSONResponse({"problem": NO_STORE, "look": look(info)}, 503)
         measured = await run_in_threadpool(known)
@@ -522,6 +531,33 @@ def add_pages(
             logger.warning("A graph has no values: %s", error)
             return JSONResponse({"problem": "InfluxDB didn't give the values.", "look": look(info)}, 503)
         return JSONResponse(found | {"look": look(info)})
+
+    async def program_values(
+        info: WidgetInfo, store: MeasurementStore | None, start: float | None, end: float | None, width: int
+    ) -> Response:
+        """What a Program widget draws. Without past values it draws what's to come, and says why."""
+        run_id, kept = chosen(info.options, "device"), await site.daemon.runs()
+
+        def read() -> tuple[DeviceInfo, RunNow, MethodInfo] | None:
+            run = site.places.run_now(run_id, kept.get(run_id))
+            method = next((one for one in site.methods.all() if run is not None and one.id == run.program.id), None)
+            return (site.devices.get(run_id), run, method) if run is not None and method is not None else None
+
+        try:
+            found = await run_in_threadpool(read)
+        except ServiceError:
+            found = None
+        if found is None:
+            return JSONResponse({"problem": "It has no program that can be drawn.", "look": look(info)}, 409)
+        measured, asked, why = await run_in_threadpool(known), None, NO_STORE if store is None else ""
+        width = min(WIDTH_MOST, max(WIDTH_LEAST, width))
+        try:
+            if start is not None and end is not None:
+                asked = (datetime.fromtimestamp(start, UTC), datetime.fromtimestamp(end, UTC))
+            drawn = await programs.drawn(store, units, measured, *found, info.options, asked, width, why)
+        except (graphs.NotATime, OverflowError, OSError, ValueError):
+            return JSONResponse({"problem": graphs.NOT_A_TIME, "look": look(info)}, 400)
+        return JSONResponse(drawn | {"look": look(info)})
 
     # A dashboard
 
@@ -542,7 +578,8 @@ def add_pages(
             "widgets": widgets,
             "editing": bool(edit),
             "full": bool(full) and not edit,
-            "graphs": any(one.info.kind == "graph" for one in widgets),
+            "graphs": any(one.info.kind in ("graph", "program") for one in widgets),
+            "spans_graphs": any(one.info.kind == "graph" for one in widgets),
             "spans": SPANS,
             "columns": COLUMNS,
             "row_heights": ROW_HEIGHTS,

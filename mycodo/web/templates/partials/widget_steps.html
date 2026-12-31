@@ -1,0 +1,23 @@
+{# The steps of a program that runs #}
+{% set run, opts = one.program, one.options %}
+<div class="w-steps" data-size="{{ opts.get('value_size') or 1 }}">
+{% if not one.title %}<div class="w-of">{% if may_open %}<a href="{{ one.href }}">{{ one.row.device.name }}</a>{% else %}{{ one.row.device.name }}{% endif %}</div>{% endif %}
+{% if not run or run.state != "running" or one.row.waits_for_clock %}{% include "partials/widget_run_state.html" %}{% endif %}
+{% if run %}
+<ol>
+  {% for step in run.steps if step.state != "over" or run.state == "finished" or opts.get("show_over", true) %}
+  <li class="{{ step.state }}"{% if step.state == "now" %} aria-current="step"{% endif %}>
+    <span class="s-at" aria-hidden="true">{{ "✓" if step.state == "over" else step.number }}</span>
+    <span class="s-name">{{ step.name }}{% if step.state == "over" %}<span class="unseen"> ({{ _("over") }})</span>{% endif %}{% if opts.get("show_value", true) and step.value %}, <span class="s-value">{{ step.value }}</span>{% endif %}</span>
+    {% if step.state == "now" and run.days %}<span class="s-long"><b>{{ _("Day %(day)s", day=run.day) }}</b> {{ _("of %(days)s", days=run.days) }}</span>
+    {% elif step.state == "now" and step.left %}<span class="s-long"><b>{{ step.left }}</b> {{ _("left") }}</span>
+    {% elif opts.get("show_length", true) and step.lasts and not (step.state == "now" and run.why) %}<span class="s-long">{% if step.at_least and step.state != "over" %}{{ _("at least %(time)s", time=step.lasts) }}{% else %}{{ step.lasts }}{% endif %}</span>{% endif %}
+    {% if step.state == "now" %}
+    {% if run.why %}<span class="s-why{% if run.late %} warn-text{% endif %}">{{ run.why[0]|upper }}{{ run.why[1:] }}{% if run.late %}, {{ _("later than it should be") }}{% endif %}</span>{% endif %}
+    {% if step.part is not none %}<progress value="{{ step.part }}" max="100" aria-label="{{ _('How much of the step is over') }}">{{ step.part }} %</progress>{% endif %}
+    {% endif %}
+  </li>
+  {% endfor %}
+</ol>
+{% endif %}
+</div>

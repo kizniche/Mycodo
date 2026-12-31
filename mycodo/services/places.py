@@ -240,6 +240,19 @@ class Standing:
 
 
 @dataclass(frozen=True, slots=True)
+class RunNow:
+    """A run as it is now, with what its program is drawn from."""
+
+    program: Program
+    held: Mapping[str, Method]
+    now: datetime
+    # None for both while it isn't active, and the place also before anything is known of it
+    standing: Standing | None = None
+    place: Place | None = None
+    day_begins: time_of_day | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class _One:
     """A method that's picked in an option of an active device, and what's kept of its place."""
 
@@ -298,10 +311,29 @@ class Places:
 
     def of_run(self, run_id: str) -> Standing | None:
         """Where a run stands. None for one that isn't active, or isn't one."""
+        found = self.run_now(run_id)
+        return found.standing if found is not None else None
+
+    def run_now(self, run_id: str, kept: Mapping[str, Any] | None = None) -> RunNow | None:
+        """A run as it is now. None for a device that isn't one, or has no program.
+
+        :param kept: what the daemon keeps of its place. What's in the database can be a minute behind for a step
+            that counts by what's measured.
+        """
         now = self._now()
         with self._database.read() as session:
-            run = self._run(session, run_id)
-            return self._stands(session, run, now) if run is not None else None
+            device = session.get(Device, run_id)
+            chosen = self._chosen(device).get(PROGRAM) if device is not None and device.module == RUN_MODULE else None
+            one = self._one(session, device, PROGRAM, chosen) if device is not None and chosen is not None else None
+            if one is None or not isinstance(one.method, Program):
+                return None
+            program = one.method
+            if not one.device.enabled:
+                return RunNow(program, one.held, now, day_begins=one.chosen.day_begins)
+            if kept is not None and kept.get("method") == one.chosen.method:
+                one = replace(one, kept=kept)
+            begins = new_day(one.chosen, one.kept or {})
+            return RunNow(program, one.held, now, self._stands(session, one, now), self._place(one, now), begins)
 
     def readers(self, run_id: str) -> list[Standing]:
         """Where each active device stands that reads a method by this run. One that reads a schedule by it
@@ -402,6 +434,7 @@ __all__ = [
     "MethodError",
     "Places",
     "Ran",
+    "RunNow",
     "Standing",
     "after_off",
     "along_with",

@@ -54,7 +54,7 @@
   <a class="button" href="{{ path }}/manage">{{ _("Manage dashboards") }}</a>
   <a class="button" href="{{ path }}/{{ dashboard.id }}">{{ _("Done") }}</a>
   {% else %}
-  {% if graphs %}
+  {% if spans_graphs %}
   <label class="inline-label"><span>{{ _("Graphs show") }}</span>
     <select data-dash-span autocomplete="off">
       <option value="">{{ _("as each is set") }}</option>
@@ -81,6 +81,7 @@
   {% for one in widgets %}
   {% set info = one.info %}
   {% set is_graph = info.kind == "graph" %}
+  {% set is_drawn = is_graph or info.kind == "program" %}
   <section class="grid-stack-item" id="w-{{ info.id }}" gs-id="{{ info.id }}" gs-x="{{ info.x }}" gs-y="{{ info.y }}" gs-w="{{ info.width }}" gs-h="{{ info.height }}" aria-label="{{ one.called }}" data-id="{{ info.id }}" data-phone-at="{{ phone_at[info.id] }}"{% if info.phone_height %} data-phone-height="{{ info.phone_height }}"{% endif %}{% if info.phone_hidden %} data-phone-hidden{% endif %}>
     {% if editing %}
     <div class="w-tools">
@@ -98,33 +99,33 @@
     </div>
     {% endif %}
     <div class="grid-stack-item-content w kind-{{ info.kind }}{% if one.options.get("frame") is sameas false %} bare-w{% endif %}">
-      {% if one.title or (is_graph and one.options.get("buttons", true)) %}
+      {% if one.title or (is_drawn and one.options.get("buttons", true)) %}
       <header class="w-head">
         <h2 class="w-name"{% if one.title %} data-size="{{ one.options.get('title_size') or 1 }}"{% endif %}>{{ one.title }}</h2>
-        {% if is_graph and not editing and one.options.get("buttons", true) %}
+        {% if is_drawn and not editing and not one.empty and one.options.get("buttons", true) %}
         <span class="w-buttons">
-          <button type="button" data-graph-now hidden>{{ _("Back to now") }}</button>
+          <button type="button" data-graph-now hidden>{{ _("Back to now") if is_graph else _("Show all of it") }}</button>
+          {% if is_graph %}
           <button type="button" data-graph-go="-1" title="{{ _('Earlier') }}" aria-label="{{ _('Earlier') }}">‹</button>
           <button type="button" data-graph-go="1" title="{{ _('Later') }}" aria-label="{{ _('Later') }}" disabled>›</button>
+          {% endif %}
           <button type="button" data-graph-picture title="{{ _('Save as a picture') }}" aria-label="{{ _('Save as a picture') }}">{{ icon("picture") }}</button>
         </span>
         {% endif %}
       </header>
       {% endif %}
       <div class="w-body">
-        {% if is_graph %}
-        {% if not one.empty %}
+        {% if not is_graph and one.devices %}
+        <div class="w-part" data-devices="{{ one.devices|join(' ') }}" data-on="measurements channel status" hx-get="{{ path }}/widgets/{{ info.id }}/part" hx-trigger="{{ 'load, ' if info.kind == 'history' }}refresh" data-every="60" hx-swap="innerHTML">{% include "partials/widget_values.html" %}</div>
+        {% else %}
+        {% include "partials/widget_values.html" %}
+        {% endif %}
+        {% if is_drawn and not one.empty %}
         <div class="w-graph" data-graph="{{ path }}/widgets/{{ info.id }}/values" data-graph-devices="{{ one.devices|join(' ') }}" data-name="{{ one.called }}">
           <div class="w-plot" role="img" aria-label="{{ _('Graph: %(name)s', name=one.called) }}"></div>
           <p class="w-said muted" role="status" hidden></p>
           <div class="w-legend" data-hide-all="{{ _("Hide all") }}" data-show-all="{{ _("Show all") }}" hidden></div>
         </div>
-        {% endif %}
-        {% include "partials/widget_values.html" %}
-        {% elif one.devices %}
-        <div class="w-part" data-devices="{{ one.devices|join(' ') }}" data-on="measurements channel status" hx-get="{{ path }}/widgets/{{ info.id }}/part" hx-trigger="{{ 'load, ' if info.kind == 'history' }}refresh" data-every="60" hx-swap="innerHTML">{% include "partials/widget_values.html" %}</div>
-        {% else %}
-        {% include "partials/widget_values.html" %}
         {% endif %}
       </div>
     </div>

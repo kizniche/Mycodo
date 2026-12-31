@@ -11,7 +11,7 @@ A method doesn't do anything on its own. It's only the plan, and it takes a Func
 | __Consists of__ | points in time that repeat | steps that follow one another |
 | __Begins__ | never, since it's always under way | when the Function that uses it starts it |
 | __Ends__ | never, or after a number of repetitions | after the last step |
-| __Used for__ | day and night, days of the week, seasons, the phases of the moon | a grow, an incubation, a fermentation, a mash |
+| __Used for__ | day and night, days of the week, seasons, the phases of the moon | a grow, an incubation, a mash |
 
 If you're not sure which one you need, ask whether it matters when it was started. A light that turns on at 6:00 does so no matter when you set it up, so it's a schedule. The first 14 days of a grow have to be counted from the day it began, so that's a program.
 
