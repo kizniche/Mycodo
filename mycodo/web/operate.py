@@ -155,10 +155,10 @@ async def begin(daemon: DaemonClient, devices: DeviceService, run: DeviceInfo, p
         except DaemonRefused as error:
             return str(error)
         return ""
+    # It begins now: with a date that's past it would be at a later day of the program at once
+    options = {**run.options, "program": program, "starts_on": None}
     try:
-        await run_in_threadpool(
-            lambda: devices.update(run.id, options={**run.options, "program": program}, enabled=True)
-        )
+        await run_in_threadpool(lambda: devices.update(run.id, options=options, enabled=True))
     except Incomplete:
         return "Not begun: something isn't set yet that it needs. Set it on its own page first."
     except (ServiceError, InvalidOptions) as error:

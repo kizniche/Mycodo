@@ -758,12 +758,14 @@ def test_another_program_is_picked_there(client, board, brew, daemon):
     assert send(client, at, program=clean.id).status_code in (200, 303)
     assert daemon.asked_for[-1][1:4] == (brew.device.id, "begin", {"program": {"method": clean.id}})
     # One that isn't active is activated with it
-    client.devices.update(brew.device.id, enabled=False)
+    dated = {**client.devices.get(brew.device.id).options, "starts_on": "2026-01-01"}
+    client.devices.update(brew.device.id, options=dated, enabled=False)
     assert "Pick a program" in seen(client.get(part)) and "Begin" in seen(client.get(part))
     daemon.reloaded.clear()
     assert send(client, at, program=clean.id).status_code in (200, 303)
     device = client.devices.get(brew.device.id)
     assert device.enabled and device.options["program"] == {"method": clean.id} and daemon.reloaded == [device.id]
+    assert not device.options["starts_on"], "it begins now, and not at the day it would be at since that date"
     headers = {"HX-Request": "true"}
     answer = client.post(f"/dashboards{at}", data={"csrf": client.csrf, "program": ""}, headers=headers)
     assert "Choose a program first" in seen(answer)
