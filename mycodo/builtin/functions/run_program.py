@@ -197,7 +197,7 @@ MODULE: FunctionModule = {
                 {"id": "measurement", "type": "measurement", "label": "Measurement", "required": True},
             ],
             "help": "For a program with a step that waits for another value than its own, such as the hot water beside "
-            "the mash, or a switch.",
+            "the mash, or a switch. One that only another program has can stay, for when you pick that again.",
         },
         {
             "id": "max_age",
@@ -509,6 +509,8 @@ class RunProgram(Function):
         look = self._look()
         self._follow(look)
         if look.answer.stands is not None and look.answer.stands.finished:
+            # Also those that ran because it's finished
+            self.end_actions()
             return "It's finished already, and what its Actions were at was ended"
         return self._changed(lambda run: run.stop())
 

@@ -41,9 +41,13 @@ def problems(
     :param options: its options, as they are or as they're about to be saved
     """
     found: dict[str, str] = {}
+    had = {value for _, value in _listed(module, device.options or {})}
     for path, chosen in option_tools.methods_chosen(module.options, options).items():
         program = method_of(chosen.method)
         for option, value in chosen.values:
+            if "." in option and value in had:
+                # What's measured for a value that only the program before had: it's of use once that's picked again
+                continue
             if program is not None and (not isinstance(program, Program) or not methods.other_of(program, value)):
                 found[_beside(path, option)] = NO_SUCH_VALUE
         if isinstance(program, Program):
@@ -179,6 +183,28 @@ def same_values(
         alike = [one.id for one in after.others if had is not None and one.name.casefold() == had.name.casefold()]
         found[_beside(path, option)] = alike[0] if alike else value
     return found
+
+
+def measured_alike(module: LoadedModule, options: Mapping[str, Any], before: Program, after: Program) -> dict[str, str]:
+    """What a run's list of what's measured for a program's other values is with another program: the ID of the value
+    of the same name, for each that the new program doesn't have by its ID. By the path of the option in the list."""
+    listed, found = list(_listed(module, options)), {}
+    taken = {value for _, value in listed}
+    for path, value in listed:
+        had = methods.other_of(before, value)
+        if had is None or methods.other_of(after, value) is not None:
+            continue
+        alike = [one.id for one in after.others if one.name.casefold() == had.name.casefold() and one.id not in taken]
+        if alike:
+            found[path] = alike[0]
+            taken.add(alike[0])
+    return found
+
+
+def _listed(module: LoadedModule, options: Mapping[str, Any]) -> Iterator[tuple[str, str]]:
+    """The other values of a program that something is measured for in a list, by the path of the option there."""
+    for chosen in option_tools.methods_chosen(module.options, options).values():
+        yield from ((option, value) for option, value in chosen.values if "." in option)
 
 
 def _of_another_kind(session: Session, registry: Registry, measurement_id: str, program: Program | Other) -> str:

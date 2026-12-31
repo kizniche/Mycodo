@@ -194,7 +194,7 @@ These only reach what goes by the run and what its Actions switched. If you turn
 
 A run isn't tied to one program. Keep a program for each recipe, one for cleaning, and one for a trial with plain water, and start whichever you need with **Another program** in the widget. The one that's running ends, and the new one begins with its first step, right away, whatever the date under **Starts on** is.
 
-The PIDs and Follows that go by the run and had the same program get the new one too, so you don't have to change each of them. For this the programs have to have the same values: if a PID goes by "Hot water" and the new program has nothing of that name, it's refused, and nothing changes. The simplest way to get there is to copy a program that works and change its steps. A Function that has a program of its own keeps it.
+The PIDs and Follows that go by the run and had the same program get the new one too, so you don't have to change each of them. For this the programs have to have the same values: if a PID goes by "Hot water" and the new program has nothing of that name, it's refused, and nothing changes. The simplest way to get there is to copy a program that works and change its steps. What Run a Program has under **Measurements for its other values** stays there, even if the new program has no use for it, so your brew still finds its level switch after you've run the one for cleaning. A Function that has a program of its own keeps it.
 
 ## Several programs in step with each other
 

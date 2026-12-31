@@ -561,20 +561,20 @@ class FunctionRunner(Runner):
         return self.lists
 
     def _start_noted(self) -> None:
+        noted: list[tuple[bool, list[tuple[str, Mapping[str, Any]]]]] = []
+        noted += [(False, [one]) for one in self._lists_noted.items()]
+        self._after_ending += noted
+        self._after_ending.append((True, list(self._line_noted)))
+        self._forget_noted()
         if self._outputs.ending:
             return
-        waited, self._after_ending = self._after_ending, []
-        noted, line = dict(self._lists_noted), list(self._line_noted)
-        self._forget_noted()
+        waiting, self._after_ending = self._after_ending, []
         if self.lists is not None and not self.lists.closed:
-            for in_order, runs in waited:
+            for in_order, runs in waiting:
                 if in_order:
                     self.lists.run_in_order(runs)
                 else:
                     self.lists.run(*runs[0])
-            for which, values in noted.items():
-                self.lists.run(which, values)
-            self.lists.run_in_order(line)
 
     def _forget_noted(self) -> None:
         self._lists_noted.clear()

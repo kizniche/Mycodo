@@ -563,6 +563,37 @@ def test_the_value_of_the_same_name_is_gone_by_in_another_program(devices, metho
         assert (has["setpoint_method"], has["setpoint_value"]) == ({"method": to.id}, value)
 
 
+def test_whats_measured_for_a_value_that_another_program_lacks_stays(devices, methods, kettle):
+    made = brew(methods)
+    clean = methods.set_rows(methods.add("program", "Clean", {"kind": "temperature"}).id, [STEPS[1]])
+    listed = [{"value": id, "measurement": kettle[0]} for id in ("hot_water", "kettle_full")]
+    run = devices.add("function", "run_program", options={"program": {"method": made.id}, "others": listed})
+
+    def now():
+        return [one["value"] for one in devices.get(run.id).options["others"]]
+
+    devices.change_options(run.id, {"program": {"method": clean.id}})
+    assert now() == ["hot_water", "kettle_full"]
+    # It can be saved as it is, with one that nothing has it's refused
+    options = devices.get(run.id).options
+    devices.update(run.id, options=options)
+    added = options | {"others": [*options["others"], listed[0] | {"value": "gone"}]}
+    with pytest.raises(InvalidOptions) as error:
+        devices.update(run.id, options=added)
+    assert error.value.errors == {"others.2.value": waiting.NO_SUCH_VALUE}
+    # And the one that needs them can be picked again
+    devices.change_options(run.id, {"program": {"method": made.id}})
+    assert now() == ["hot_water", "kettle_full"]
+    # One with the same name and another ID is measured by the same
+    first = [one | {"name": f"First {one['name']}"} for one in BREW["others"]]
+    other = methods.add("program", "Renamed", BREW | {"others": first})
+    renamed = [dict(one) | {"name": one["name"].removeprefix("First ")} for one in other.settings["others"]]
+    other = methods.change(other.id, settings={"others": renamed})
+    methods.set_rows(other.id, [HEATS | {"by": "first_hot_water", "others": {"first_hot_water": 78}}])
+    devices.change_options(run.id, {"program": {"method": other.id}})
+    assert now() == ["first_hot_water", "first_kettle_full"]
+
+
 def test_it_stands_when_it_came_to_such_a_step_meanwhile(boot):
     was, program = kept(), attended("c")
     boot |= {"id": "two", "seconds": 30.0}

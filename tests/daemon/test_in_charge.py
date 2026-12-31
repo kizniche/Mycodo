@@ -3,6 +3,7 @@
 """What a user does with a program that runs, in the daemon: Stop, a value for this step, a sensor that ticks off, and
 another program."""
 
+import asyncio
 import threading
 from datetime import timedelta
 from types import SimpleNamespace
@@ -145,17 +146,50 @@ async def test_what_comes_after_an_action_that_takes_a_moment_to_end_isnt_lost(
         await at(daemon, tank, "on", by="Brew")
 
 
+async def test_whats_begun_while_its_failing_and_its_actions_are_ending_runs(
+    daemon, devices, builtin, valves, notes, clock, service, monkeypatch
+):
+    method = brew_day(service, BOIL, COOL)
+    clean = service.copy(method.id, "Clean")
+    service.set_rows(clean.id, [{"name": "Rinse", "value": 50, "length": 6000}])
+    device = brew(devices, method, NOTHING)
+    hold, returns = notes.hold, notes.returns = threading.Event(), threading.Event()
+    await daemon.start()
+    await eventually(lambda: notes.ran)
+    await daemon.command(device.id, "stop", {})
+    runner = daemon._runners[device.id]
+    with monkeypatch.context() as broken:
+        broken.setattr(builtin.find("function", "run_program").cls, "run", lambda self: 1 / 0)
+        for failures in (1, 2):
+            runner.look_again()
+            await eventually(lambda wanted=failures: runner._failures >= wanted)
+    await daemon.command(device.id, "begin", {"program": {"method": clean.id}})
+    runner.look_again()
+    await eventually(lambda: not runner.outputs.failing)
+    assert runner.outputs.ending
+    notes.ran.clear()
+    hold.set()
+    returns.set()
+    await noted(notes, "Step 1, Rinse, begins")
+
+
+@pytest.mark.parametrize("seen", [True, False])
 async def test_stop_ends_what_the_actions_of_a_finished_one_switched(
-    daemon, devices, builtin, valves, notes, clock, service
+    daemon, devices, builtin, valves, notes, clock, service, seen
 ):
     tank = add(devices)
     device = brew(devices, brew_day(service, COOL), NOTHING)
     switches(devices, device, "finished", tank.channels[0], name="Fan on")
     await daemon.start()
-    await on(daemon, device, clock, minutes=61)
-    await at(daemon, tank, "on", by="Brew")
+    await noted(notes, "Step 1, Cool, begins")
+    clock.on(minutes=61)
+    if seen:
+        daemon._runners[device.id].look_again()
+        await at(daemon, tank, "on", by="Brew")
     said = await daemon.command(device.id, "stop", {})
     assert said == "It's finished already, and what its Actions were at was ended"
+    # Also a while later: what ran because it's finished could have switched it on after that
+    await asyncio.sleep(0.5)
     await at(daemon, tank, "off")
 
 
