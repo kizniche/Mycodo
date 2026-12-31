@@ -61,3 +61,5 @@ __Run__: A program that's in progress, at a particular step and day.
 __Schedule__: A method that consists of points in time, which repeat.
 
 __Setpoint__: The value that a measurement should be held at, such as 24 °C.
+
+__Soak__: Holding a value for a certain time, counted from when it's been reached, such as a mash at 66 °C for an hour. [More](understand/methods.md#steps-that-wait-for-the-measurement)

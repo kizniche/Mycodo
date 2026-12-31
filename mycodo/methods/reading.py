@@ -34,6 +34,7 @@ from mycodo.methods.types import (
     MOST_LAID,
     After,
     Answer,
+    Counted,
     Cycle,
     Does,
     End,
@@ -58,6 +59,10 @@ from mycodo.methods.types import (
 UTC = datetime.UTC
 # How far from a jump that can't be written exactly its two sides are asked for
 NEAR = datetime.timedelta(microseconds=1)
+# Seconds after which a step that counts by what's measured is asked again at the soonest, near its end: it's told
+# what's measured, and that can come a little later
+TOLD_AFTER = 1.0
+STANDS = "It stands since Mycodo was off"
 
 Methods = Mapping[str, Method]
 
@@ -96,7 +101,12 @@ def value(
         raise ValueError("A time needs its zone")
     if place is not None and by is not None:
         raise ValueError("A reading goes by its own place or by a run's, not by both")
-    return _Reading(at, start, before, methods or {}, method.id, place, by).of(method.id, method)
+    found = _Reading(at, start, before, methods or {}, method.id, place, by).of(method.id, method)
+    leads = by or place
+    if leads is not None and leads.cut and found.what is not Is.NO_VALUE:
+        # A schedule that's read by the run too: what it switches is off until somebody says that it goes on
+        return Answer(Is.NOTHING, why=STANDS, stands=found.stands)
+    return found
 
 
 class _Reading:
@@ -120,8 +130,8 @@ class _Reading:
         self.place = place
         self.by = by
         # What every program without a place of its own goes by: the time of the program that has the
-        # place, when that one entered its step, and whether it's asked from before (while it waits at a
-        # step's end, its time is the step's end from before it)
+        # place, when that one entered its step, and whether it's asked from before (while it's still in a step
+        # whose end it's at, its time is that end from before it)
         self.time: float | None = None
         self.entered: datetime.datetime | None = None
         self.time_before = before
@@ -135,7 +145,7 @@ class _Reading:
             if leads.what in (Is.VALUE, Is.FINISHED):
                 self.time = leads.time
                 self.entered = leads.record.entered
-                self.time_before = before or leads.waiting
+                self.time_before = before or leads.at_end
             start = start or leads.record.began
         elif start is not None and at >= start:
             # No program has a place: by the clock, since the start of what reads
@@ -223,7 +233,9 @@ class _Reading:
         # When to ask again, where that's sooner than its step's end or that end isn't known
         change: datetime.datetime | None = None
         finishes: datetime.datetime | None = None
-        frozen = waiting = False
+        frozen = waiting = near = reached = away = late = False
+        counting = True
+        left: float | None
         if id == self.top and self.place is not None:
             # Its own place
             stands = self.place
@@ -232,6 +244,9 @@ class _Reading:
                 return Answer(stands.what, why=stands.why, next_change=began)
             index, time, round = stands.index, stands.step_time, stands.record.round
             finished = stands.what is Is.FINISHED
+            left, near = stands.left, programs.counts_near(steps[index])
+            change = self._told_again(stands, left)
+            counting, reached, away, late = stands.counting, stands.reached, stands.away, stands.late
             entered, ends, finishes = stands.record.entered, stands.ends, stands.record.finished
             frozen, waiting = stands.frozen, stands.waiting
             day = stands.day
@@ -257,7 +272,7 @@ class _Reading:
                 ends = its_end
             else:
                 entered = self.entered
-                frozen, waiting = leads.frozen, leads.waiting
+                frozen, waiting, counting = leads.frozen, leads.waiting, leads.counting
                 # Its own steps end with no change to the run's record, so it says when itself. Up to
                 # where the run's time goes by the clock that's known; past it, it's asked again there.
                 if its_end is not None and leads.steady_until is not None:
@@ -265,6 +280,11 @@ class _Reading:
                         ends = its_end
                     else:
                         change = leads.steady_until
+                elif leads.at_end and leads.steady_until is not None:
+                    # Its step's end, which the run is at and in all the same, for so much longer
+                    change = leads.steady_until
+                else:
+                    change = self._told_again(leads, left)
             if program.repeat is Repeat.UNTIL:
                 assert program.until is not None
                 finishes = program.until
@@ -273,6 +293,7 @@ class _Reading:
                     change = min(change or finishes, finishes)
             if finished:
                 ends = change = None
+            left = max(left, 0.0) if steps[index].counted is Counted.TIME else None
             day = programs.day_in(steps[index], time)
         step = steps[index]
         run_day, run_days = programs.run_day(program, index, day)
@@ -290,6 +311,15 @@ class _Reading:
             frozen=frozen,
             waiting=waiting,
             finished=finished,
+            left=None if finished else left,
+            near=near,
+            line=near and programs.is_line(program, index),
+            counting=counting and not finished,
+            reached=reached,
+            away=away,
+            late=late,
+            cut=self.leads is not None and self.leads.cut,
+            off=self.leads.off if self.leads is not None else None,
         )
         if finished:
             if program.end is End.VALUE and program.end_value is not None:
@@ -298,7 +328,7 @@ class _Reading:
                 return Answer(Is.FINISHED, finishes=finishes, stands=where)
             # Its last value goes on: what the step it ended in gives at its end
 
-        stands_still = finished or frozen or waiting
+        stands_still = finished or not counting
         length = programs.nominal(step)
         if step.does is Does.FOLLOW:
             answer = self._follows(id, program, step, index, entered)
@@ -316,6 +346,12 @@ class _Reading:
             finishes=finishes,
             stands=where,
         )
+
+    def _told_again(self, leads: Place, left: float | None) -> datetime.datetime | None:
+        """When to ask again of a time that goes on as what's measured lets it: when its step would be over."""
+        if not leads.counting or leads.steady_until is not None or left is None:
+            return None
+        return self.at.astimezone(UTC) + datetime.timedelta(seconds=max(left, TOLD_AFTER))
 
     def _follows(self, id: str, program: Program, step: Step, index: int, entered: datetime.datetime | None) -> Answer:
         """What the schedule of a step gives. A cycle of any length in it counts from when the step was entered."""

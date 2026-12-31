@@ -33,7 +33,18 @@ from mycodo.module.program import PROGRAM
 from mycodo.registry.options import Chosen
 from mycodo.services import MethodService, ServiceError
 from mycodo.services.devices import METHOD_KEY
-from mycodo.services.places import GoneOn, day, gone_on, moment, new_day, passed_too, record_of
+from mycodo.services.places import (
+    GoneOn,
+    Ran,
+    after_off,
+    along_with,
+    day,
+    gone_on,
+    moment,
+    new_day,
+    passed_too,
+    record_of,
+)
 from mycodo.zone import system_zone
 
 if TYPE_CHECKING:
@@ -48,6 +59,9 @@ FOLLOWS_EVERY = 15.0
 STEPS_AT_ONCE, WALK_ON_AFTER = 1000, 1.0
 # Seconds after the moment something changes that it's asked: a timer can be a little early
 AFTER = 0.01
+# Seconds after which the place of a program that's told what's measured is written down at the latest, and how much
+# later than a measurement counts for the next telling can come for the time in between to count
+SAVED_EVERY, TOLD_LATE = 60.0, 60.0
 # Seconds the system's clock has to jump for what goes by it to be worked out again
 CLOCK_JUMP = 2.0
 
@@ -124,6 +138,8 @@ def _moved(kept: dict[str, Any], seconds: float, was_right: bool, right: bool) -
     kept = dict(kept)
     record = Record.from_plain(kept["record"]) if isinstance(kept.get("record"), Mapping) else None
     written_right = kept.get("clock_right") is not False
+    if seconds and (ran := Ran.of(kept)) is not None and ran.at is not None and (was_right or not ran.right):
+        kept["ran"] = dataclasses.replace(ran, at=ran.at + timedelta(seconds=seconds)).plain()
     if seconds and (was_right or not written_right):
         start = moment(kept.get("start"))
         if start is not None and not kept.get("starts"):
@@ -147,6 +163,13 @@ def _needs_the_clock(one: Picked, kept: Mapping[str, Any] | None, run: str) -> b
         return True
     if kept is None or kept.get("method") != one.id:
         return one.chosen.starts_on is not None
+    if isinstance(one.method, Program) and calc.by_measurement(one.method):
+        record = kept.get("record")
+        place = Record.from_plain(record) if isinstance(record, Mapping) else Record()
+        step = next((step for step in one.method.steps if step.id == place.step), None)
+        if kept.get("here") == run or calc.Soak.of_more(place.more).cut or (step and calc.counts_near(step)):
+            # It stands, or its step's time doesn't go by the clock, or did since this start of Mycodo
+            return False
     return bool(kept.get("starts")) or kept.get("by") != run
 
 
@@ -270,6 +293,12 @@ class Methods:
             kept = row.value if row is not None and isinstance(row.value, dict) else None
             before = self.runs.get(run_id)
             old = before.picked if before is not None else None
+            if row is not None and kept is not None and picked is not None and kept.get("method") == picked.id:
+                now, right = self.now(jumped), self.seen.right
+                looked = after_off(picked.method, picked.chosen, kept, now, self.run, right)
+                if looked is not None:
+                    # Before anything reads by it: after a long time off nothing is switched on
+                    row.value = kept = looked
             if row is not None and kept is not None and picked is not None and old is not None:
                 gone = _gone_on(old, picked, kept, self.now(jumped))
                 if gone is not None:
@@ -291,6 +320,16 @@ class Methods:
         if self.runs.get(run_id) is run and run.kept is not None:
             kept = {**run.kept, "record": found.record.plain()}
             self.runs[run_id] = dataclasses.replace(run, kept=kept)
+
+
+def _happened(record: Record, found: Place) -> bool:
+    """Whether something became of a program as it was told what's measured: more than that time went on."""
+    before, now = calc.Soak.of_more(record.more), calc.Soak.of_more(found.record.more)
+    if (record.step, record.round, record.entered) != (found.record.step, found.record.round, found.record.entered):
+        return True
+    if record.waiting != found.waiting or (record.finished is None) != (found.record.finished is None):
+        return True
+    return (before.reached, before.on, before.line, before.late) != (now.reached, now.on, now.line, now.late)
 
 
 def _steps(method: Method | None) -> int:
@@ -331,6 +370,10 @@ class DeviceMethods:
         self._shares = True
         # When each that was asked wants to be asked again
         self._again: dict[str, datetime] = {}
+        # For a program that's told what's measured, by the clock that never jumps: when it was told last, and when
+        # its place was written down last
+        self._told: dict[str, float] = {}
+        self._saved: dict[str, float] = {}
         # The options whose module wants to know which steps were passed
         self._tells = {option for option in self._places() if (self._kept(option) or {}).get("tells")}
 
@@ -341,6 +384,15 @@ class DeviceMethods:
         """The device is being stopped. A call of its module that outlasts that doesn't write its place over
         the one of the device that's started after it, nor after what's saved of it was emptied."""
         with self._lock:
+            for option, one in self._picked.items():
+                if not isinstance(one.method, Program) or not calc.by_measurement(one.method):
+                    continue
+                kept = self._kept(option)
+                if kept is None or kept.get("here") != self._methods.run:
+                    continue
+                # Until when it ran, and the time since it was written last
+                stands = calc.Soak.of_more(record_of(kept, self._now()).more).cut
+                self._keep(option, kept if stands else kept | {"ran": self._ran()}, changes=True)
             self._closed = True
 
     # Which methods it has
@@ -393,7 +445,9 @@ class DeviceMethods:
                         "from before that",
                         f" {one.method.name}" if one.method is not None else "",
                     )
-                    self._keep(option, _moved(kept, 0.0, False, True))
+                    self._keep(option, kept := _moved(kept, 0.0, False, True))
+                if option not in before and not another:
+                    self._look_after_off(option, one, kept, now)
                 if before.get(option) is not None and not another:
                     self._go_on(option, before[option], one, now)
             chosen = self._chosen()
@@ -405,6 +459,15 @@ class DeviceMethods:
             self._share()
         self._tell()
         return self._picked != before
+
+    def _look_after_off(self, option: str, one: Picked, kept: Mapping[str, Any], now: datetime) -> bool:
+        """See whether a program that waits for the measurement goes on by itself after Mycodo was off, and write
+        that down. Returns whether there was something to see."""
+        looked = after_off(one.method, one.chosen, kept, now, self._methods.run, self._right)
+        if looked is None:
+            return False
+        self._keep(option, looked)
+        return True
 
     def _go_on(self, option: str, old: Picked, new: Picked, now: datetime) -> dict[str, Any] | None:
         """A program was changed, or another picked that goes on at its place: it stays in its step with the
@@ -444,10 +507,14 @@ class DeviceMethods:
         kept = self._state.get(METHOD_KEY + option)
         return kept if isinstance(kept, dict) else None
 
-    def _keep(self, option: str, kept: dict[str, Any] | None) -> None:
+    def _keep(self, option: str, kept: dict[str, Any] | None, changes: bool = False) -> None:
+        """
+        :param changes: only when there's a place still: it's emptied as the device is deactivated
+        """
         if self._closed:
             return
-        writing = self._state.save(METHOD_KEY + option, kept, gone=kept is None)
+        self._saved[option] = time.monotonic()
+        writing = self._state.save(METHOD_KEY + option, kept, gone=kept is None, changes=changes)
         # Not waited for: whoever waits for the lock can be the daemon's loop
         writing.add_done_callback(self._state.written)
         self._share()
@@ -568,7 +635,7 @@ class DeviceMethods:
             self._methods.walked(one.chosen.by, run, found)
         if found.what is Is.NOT_STARTED:
             return Answer(Is.NOT_STARTED, why=f"Waiting for {name}", next_change=moment(run.kept.get("start"))), False
-        return calc.value(method, now, by=found, methods=one.held), found.behind
+        return along_with(method, run.picked.method, found, now, one.held), found.behind
 
     # A program's place
 
@@ -582,11 +649,56 @@ class DeviceMethods:
 
     def _put(self, option: str, program: Program, kept: dict[str, Any], found: Place) -> None:
         """Write a place down, with the steps it passed for a module that wants to know them."""
-        self._keep(option, passed_too(kept, found.passed, len(program.steps)) | {"record": found.record.plain()})
+        self._keep(option, self._with(program, kept, found))
+
+    def _with(self, program: Program, kept: dict[str, Any], found: Place) -> dict[str, Any]:
+        """What's kept of a program that's at a place now."""
+        now = passed_too(kept, found.passed, len(program.steps)) | {"record": found.record.plain()}
+        if calc.by_measurement(program):
+            now["here"] = self._methods.run
+            if not found.cut:
+                now["ran"] = self._ran()
+        return now
+
+    def _ran(self) -> dict[str, Any]:
+        return Ran.now(self._methods.run, self._now(), self._right).plain()
+
+    def waits_for(self, option: Any) -> str:
+        """The kind of measurement that steps of the program in an option wait for, or nothing."""
+        with self._lock:
+            path = self.option_of(option) if option else None
+            method = self._picked[path].method if path is not None else None
+        return method.kind if isinstance(method, Program) and calc.by_measurement(method) else ""
+
+    def _tell_it(self, option: str, program: Program, one: Picked, given: Mapping[str, Any]) -> bool:
+        """Tell a program what's measured. Its place is kept in memory each time, where what reads by it finds it,
+        and written down when something happened to it and once in a while. Returns whether something did."""
+        kept, now, steady = self._kept(option) or {}, self._now(), time.monotonic()
+        last, self._told[option] = self._told.get(option), steady
+        passed = steady - last if last is not None else None
+        if passed is not None and passed > float(given.get("max_age") or 0.0) + TOLD_LATE:
+            # What was in between isn't known
+            passed = None
+        value, at = given.get("measured"), given.get("at")
+        measured = calc.Measured(float(value), float(at or 0.0)) if value is not None else None
+        record = record_of(kept, now)
+        begins = new_day(one.chosen, kept)
+        found = calc.told(program, record, now, measured, passed, begins, most=STEPS_AT_ONCE)
+        happened = _happened(record, found)
+        if found.record != record or "record" not in kept:
+            kept = self._with(program, kept, found)
+            self._state.hold(METHOD_KEY + option, kept)
+            self._share()
+        due = steady - self._saved.get(option, float("-inf")) >= SAVED_EVERY
+        # While it stands, when it ran last stays: how long Mycodo was off goes by that
+        if happened or (due and found.what is Is.VALUE and not found.cut):
+            self._keep(option, kept if found.cut else kept | {"ran": self._ran()}, changes=True)
+        return happened
 
     def program(self, option: Any, do: str, given: Mapping[str, Any]) -> dict[str, Any]:
         """What a module asks of a program at its own place, or does with it (see ``mycodo.module.program``).
         Returns plain data. Raises ModuleError for what can't be done."""
+        happened = False
         with self._lock:
             path = self.option_of(option) if option else None
             if path is None:
@@ -606,12 +718,20 @@ class DeviceMethods:
             if method is None or kept is None:
                 raise ModuleError(one.fault or "It hasn't started")
             if do == "look":
-                return self._look(path, method, kept)
-            if do == "start_over":
+                if calc.by_measurement(method):
+                    happened = self._tell_it(path, method, one, given)
+                    kept = self._kept(path) or kept
+                looked = self._look(path, method, kept)
+            elif do == "start_over":
                 self._begin(path, one, now, day(given.get("on")))
             else:
                 said = self._change(path, method, one, kept, now, do, given)
-            answer = self._asked(path).plain()
+            answer = self._asked(path).plain() if do != "look" else {}
+        if do == "look":
+            if happened:
+                # What reads by it knows nothing of when that is
+                self._tell()
+            return looked
         self._tell()
         return {"answer": answer, "said": said}
 
@@ -652,12 +772,16 @@ class DeviceMethods:
         if found.what is not Is.VALUE and not (found.frozen or found.waiting):
             raise ModuleError(found.why or "It hasn't started")
         record, begins, said = found.record, new_day(one.chosen, kept), ""
+        if found.cut and not self._right:
+            record = self._by_this_clock(record, now)
         try:
             if do == "at_day":
                 done = calc.at_day(program, record, int(given["day"]), now, begins)
             elif do == "moved":
                 seconds, days = float(given.get("seconds") or 0.0), int(given.get("days") or 0)
                 done, said = calc.shifted(program, record, now, begins, seconds=seconds, days=days)
+            elif do == "more_time":
+                done = calc.more_time(program, record, float(given.get("seconds") or 0.0), now, begins)
             elif do in CHANGES:
                 done = CHANGES[do](program, record, now, begins)
             else:
@@ -666,10 +790,19 @@ class DeviceMethods:
             raise ModuleError(str(error)) from None
         if not self._right and kept.get("clock_right") is not False:
             # Its place was written with the right clock, and this wasn't
-            changed = {name for name in calc.MOMENTS if getattr(done.record, name) != getattr(record, name)}
+            before = found.record
+            changed = {name for name in calc.MOMENTS if getattr(done.record, name) != getattr(before, name)}
             kept = {**kept, "wrong": sorted(changed | set(kept.get("wrong") or ()))}
         self._put(option, program, kept, done)
         return said
+
+    @staticmethod
+    def _by_this_clock(record: Record, now: datetime) -> Record:
+        """The record of a place from before the computer was started, by a clock that's behind since: its moments
+        are moved to before now, or the time of the step would stand until the clock has come that far."""
+        there = [when for when in (getattr(record, name) for name in calc.MOMENTS) if when is not None]
+        ahead = max(((when - now).total_seconds() for when in there), default=0.0)
+        return calc.moved(dataclasses.replace(record, began_now=True), -ahead) if ahead > 0 else record
 
     # When it's asked
 
@@ -707,5 +840,7 @@ class DeviceMethods:
             for option in self._places():
                 kept = self._kept(option)
                 if kept is not None and (seconds or kept.get("clock_right") is False or kept.get("wrong")):
-                    self._keep(option, _moved(kept, seconds, was_right, self._right))
+                    self._keep(option, kept := _moved(kept, seconds, was_right, self._right))
+                if kept is not None and (one := self._picked.get(option)) is not None:
+                    self._look_after_off(option, one, kept, self._now())
             self._share()

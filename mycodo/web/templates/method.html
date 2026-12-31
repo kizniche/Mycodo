@@ -46,6 +46,20 @@
     <div class="if-times field{% if errors.get('times') %} invalid{% endif %}"><label>{{ _("How many times") }}<input name="times" value="{{ typed.get('times', '') }}" inputmode="numeric" autocomplete="off"></label>{{ f.wrong("times") }}</div>
     <div class="if-for group-fields">{{ f.length_field("lasts", _("For")) }}</div>
     <div class="if-until field{% if errors.get('until') %} invalid{% endif %}"><label>{{ _("Until") }}<input type="datetime-local" step="1" name="until" value="{{ typed.get('until', '') }}"></label>{{ f.wrong("until") }}</div>
+    {% if shown.distance %}
+    <details class="advanced if-not-on-off"{% if "near" in method.rows|map(attribute="options.counts")|list or errors.get("near") %} open{% endif %}>
+      <summary>{{ _("Steps that wait for the measurement") }}</summary>
+      <div class="field{% if errors.get('near') %} invalid{% endif %}">
+        <label>{{ _("Close enough") }}<span class="with-unit"><input name="near" value="{{ typed.get('near', '') }}" inputmode="decimal" autocomplete="off"> <span class="muted">{{ shown.distance.said }}</span></span></label>
+        <span class="help">{{ _("How far from its value the measurement can be for the time of a step to count. A step can have its own. It has to be more than what the PID or Bang-Bang Control leaves alone around its setpoint, or the step could wait for ever.") }}</span>
+        {{ f.wrong("near") }}
+      </div>
+      <div class="field">
+        <label>{{ _("If it leaves that again") }}<select name="away">{{ f.options([("wait", _("The time waits until it's back")), ("go_on", _("The time goes on")), ("over", _("The time of the step starts over"))], typed.get("away")) }}</select></label>
+        <span class="help">{{ _("It only starts over after a minute, so one wrong reading doesn't cost you a step. Without a new measurement the time always waits.") }}</span>
+      </div>
+    </details>
+    {% endif %}
     {% endif %}
     <div class="{% if not steps %}if-once {% endif %}field">
       <label>{{ _("When it's over") if steps else _("After its last point") }}<select name="end">{{ f.options([("finished", _("It's finished: what follows it turns its outputs off")), ("last", _("Its last value goes on")), ("value", _("Another value goes on"))], typed.get("end")) }}</select></label>
@@ -98,7 +112,12 @@
 {% if not shown.on_off %}
 <section class="card" id="laid">
   <h2>{{ _("Scaled or shifted by others") }}</h2>
+  {% set waits = "near" in method.rows|map(attribute="options.counts")|list %}
+  {% if waits %}
+  <p class="muted small">{{ _("No other method can be laid over a program with steps that wait for the measurement.") }}</p>
+  {% else %}
   <p class="muted small">{{ _("Another method can be laid over this one: a percentage scales it, as moonlight does a night, and a difference shifts it, as the seasons do a day.") }}</p>
+  {% endif %}
   {% if method.laid %}
   <table class="list">
     <thead><tr><th>{{ _("How") }}</th><th>{{ _("Method") }}</th><th>{{ _("When that one has finished") }}</th><th></th></tr></thead>
@@ -130,7 +149,7 @@
     </select>
     <button type="submit" class="primary">{{ _("Lay it over") }}</button>
   </form>
-  {% else %}
+  {% elif not waits %}
   <p class="muted small">{{ _("There's no method that can: one that scales has plain numbers, and one that shifts has differences of the same kind.") }}</p>
   {% endif %}
   {% endif %}

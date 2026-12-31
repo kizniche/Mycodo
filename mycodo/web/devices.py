@@ -24,12 +24,13 @@ from urllib.parse import urlencode
 
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response, StreamingResponse
+from markupsafe import Markup
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import FormData
 
 from mycodo.db import Permission
 from mycodo.hardware.i2c import identity
-from mycodo.module.program import RUN_MODULE
+from mycodo.module.program import PROGRAM, RUN_MODULE
 from mycodo.registry import InvalidOptions, LoadedModule, Registry, pre_output
 from mycodo.registry import options as option_tools
 from mycodo.registry.commands import commands as declared_commands
@@ -1270,6 +1271,15 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
                 403,
             )
 
+    def added_run(device: DeviceInfo, run_id: str) -> DeviceInfo | None:
+        """The run that was added as this was saved, if this goes by it."""
+        if not any(value == {"device": run_id} for value in device.options.values()):
+            return None
+        try:
+            return devices.get(run_id)
+        except NotFound:
+            return None
+
     @app.get(base + "/{device_id}", response_class=HTMLResponse)
     async def show(request: Request, device_id: str, added: str = "", saved: str = "") -> Response:
         login = await run_in_threadpool(may_see, request)
@@ -1279,9 +1289,43 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
             note = f"The {kind.singular} is added. Set it up below, then activate it."
         elif saved:
             note = "Saved and activated." if saved == "active" else "Saved."
+            run = await run_in_threadpool(added_run, device, request.query_params.get("run", ""))
+            if run is not None:
+                goes_by = Markup('{} This goes by the Function <a href="/functions/{}">{}</a>, which runs the program.')
+                note = goes_by.format(note, run.id, run.name)
+                if not run.enabled:
+                    note += " Activate that to begin it."
         elif request.query_params.get("deleted"):
             note = "The Action is deleted."
         return await device_page(request, login, device, note=note)
+
+    def add_run(module: LoadedModule, path: str, options: dict[str, Any]) -> tuple[DeviceInfo, bool] | None:
+        """Choose a Function that runs the program chosen in an option, with the measurement that's compared with its
+        values, as the run that goes by: one that's there, or one that's added, which the second says. None where
+        there's no such option, or nothing chosen. Raises InvalidOptions where that measurement can't be the one."""
+        declared = option_tools.option_at(module.options, path) or {}
+        program = (options.get(path) or {}).get("method")
+        if not program or not declared.get("by"):
+            return None
+        try:
+            name = site.methods.get(program).name
+        except NotFound:
+            return None
+        its = {PROGRAM: {"method": program}}
+        of = str(declared.get("values_of", ""))
+        if measured := options.get(of):
+            its["measurement"] = measured
+            for one in devices.all():
+                if one.module == RUN_MODULE and all(one.options.get(key) == value for key, value in its.items()):
+                    options[declared["by"]] = {"device": one.id}
+                    return one, False
+        try:
+            run = devices.add("function", RUN_MODULE, name=name, options=its)
+        except InvalidOptions as error:
+            wrong = {of if which == "measurement" else path: why for which, why in error.errors.items()}
+            raise InvalidOptions(wrong) from None
+        options[declared["by"]] = {"device": run.id}
+        return run, True
 
     @app.post(base + "/{device_id}", response_class=HTMLResponse)
     async def save(request: Request, device_id: str) -> Response:
@@ -1324,6 +1368,14 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
                 module.options, form, device.options, may_code, units=registry.units, measured=measured, wrong=errors
             )
             changes["options"] = typed["options"]
+        run, before = None, dict(typed.get("options") or {})
+        new_run = False
+        if module is not None and (path := _text(form, "run_it")) and not errors:
+            try:
+                if chosen := await run_in_threadpool(add_run, module, path, typed["options"]):
+                    run, new_run = chosen
+            except InvalidOptions as error:
+                errors = dict(error.errors)
         if not errors:
             try:
                 await run_in_threadpool(lambda: devices.update(device.id, edit_code=may_code, **changes))
@@ -1337,6 +1389,11 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
                 if not at:
                     return await device_page(request, login, device, 400, typed, problem=said)
                 errors = {at: said}
+        if errors and run is not None:
+            if new_run:
+                # Nothing goes by it
+                await run_in_threadpool(devices.delete, run.id)
+            typed["options"] = before
         if errors:
             # What's wrong with the options together, as the module's own check says it, has no field of its own
             together = errors.pop("options", "")
@@ -1362,7 +1419,8 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
                 device = await run_in_threadpool(find, device_id)
                 return await device_page(request, login, device, 400, errors=missing, problem=problem)
         await daemon.reload(device.id)
-        return RedirectResponse(f"{base}/{device.id}?saved={'active' if activate else '1'}", 303)
+        by = f"&run={run.id}" if run is not None else ""
+        return RedirectResponse(f"{base}/{device.id}?saved={'active' if activate else '1'}{by}", 303)
 
     @app.post(base + "/{device_id}/form", response_class=HTMLResponse)
     async def redraw(request: Request, device_id: str) -> Response:

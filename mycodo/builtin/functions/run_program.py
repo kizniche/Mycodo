@@ -5,13 +5,14 @@ Mycodo keeps where it is (``self.program()``), also over a restart. This shows t
 Actions as steps begin and end, and has the commands that change it.
 """
 
+import time
 from collections.abc import Mapping
 from datetime import date
 from typing import Any
 
-from mycodo.methods.words import says
+from mycodo.methods.words import says, time_left
 from mycodo.module import Function, FunctionModule, Is, MethodAnswer, ModuleError, Passed
-from mycodo.module.program import Look
+from mycodo.module.program import COUNTS_FOR, GOES_ON_WITHIN, Look
 
 MODULE: FunctionModule = {
     "kind": "function",
@@ -29,16 +30,33 @@ MODULE: FunctionModule = {
         "Other Functions can go by it, so all of them are at the same day of the grow: choose this Function under "
         '"Goes by the run" of a PID, a Bang-Bang Control or a Follow Function. Freeze it, or put it on another day, '
         "and they follow.",
+        "A step can wait for a measurement: 60 minutes at 66 °C, counted from when it's 66 °C, however long the "
+        'heating takes. You set that in the step, under "Its time counts". This Function then needs to know what '
+        "measures it: choose it under Measurement.",
         "To set it up: make a program under Methods, pick it on this Function's page under Program, and save. Add the "
         "Actions you want and activate each of them. Activate this Function last: it begins at once, or on the date "
         "you set, and an Action for the first step's beginning that's added later has missed it.",
     ],
     # It runs at every change besides
     "period": 60,
-    "period_help": "How often it records the day, the step and the value. A step begins on time whatever this is.",
+    "on_change": True,
+    "period_help": "How often it records the day, the step and the value. A step begins on time whatever this is, and "
+    "it looks at each new value of its measurement at once.",
     "clock": "wait_for_clock",
     "actions": [
         {"id": "begins", "label": "When a step begins"},
+        {
+            "id": "reached",
+            "label": "When it's reached",
+            "help": "For a step whose time counts while the measurement is there: when it is, for the first time in "
+            "this step. A step whose value goes in a line has none to be reached.",
+        },
+        {
+            "id": "late",
+            "label": "When a step isn't reached in time",
+            "help": 'After the time that\'s set in the step under "Should be reached within". Once each time the step '
+            "begins. It goes on waiting.",
+        },
         {
             "id": "ends",
             "label": "When a step ends",
@@ -48,6 +66,12 @@ MODULE: FunctionModule = {
             "unless the Actions of the step it goes on with see to it.",
         },
         {"id": "finished", "label": "When it's finished"},
+        {
+            "id": "stands",
+            "label": "When it waits after Mycodo was off",
+            "help": 'It gives nothing then, so what goes by it is off, until you press "Resume". Only for a program '
+            "with steps that wait for the measurement.",
+        },
     ],
     "measurements": [
         {
@@ -79,6 +103,14 @@ MODULE: FunctionModule = {
             "values_of": "program",
             "help": "What the program says now, such as the temperature of this step.",
         },
+        {
+            "channel": 4,
+            "kind": "unitless",
+            "unit": "none",
+            "name": "Its time counts",
+            "help": "1 while the time of the step goes on, and 0 while it waits. Only recorded in a step that waits "
+            "for the measurement.",
+        },
     ],
     "options": [
         {
@@ -91,8 +123,29 @@ MODULE: FunctionModule = {
             "day_begins": "day_begins",
             "starts_on": "starts_on",
             "keeps_place": True,
+            "measured_by": "measurement",
+            "goes_on_within": "goes_on_within",
             "help": "The one to run. You make programs under Methods. If you pick another while it runs, that one goes "
             'on in the step of the same number, at the same day of that step. "Start over" begins it from its start.',
+        },
+        {
+            "id": "measurement",
+            "type": "measurement",
+            "label": "Measurement",
+            "live": True,
+            "help": "What the steps of the program wait for, such as the temperature of the kettle. Only needed for a "
+            "program with a step whose time counts while the measurement is there. Choose the one that the PID holds "
+            "too, if one goes by this.",
+        },
+        {
+            "id": "max_age",
+            "type": "duration",
+            "label": "A measurement counts for",
+            "min": 1,
+            "default": COUNTS_FOR,
+            "live": True,
+            "help": "When the newest value is older than this, the step waits. Set it to more than twice the time "
+            "between two values of the sensor.",
         },
         {
             "id": "starts_on",
@@ -128,6 +181,17 @@ MODULE: FunctionModule = {
             "default": "current",
         },
         {
+            "id": "goes_on_within",
+            "type": "duration",
+            "label": "Goes on by itself if Mycodo was off for less than",
+            "min": 0,
+            "default": GOES_ON_WITHIN,
+            "live": True,
+            "help": "For a program with a step that waits for the measurement. After a short power cut a mash goes on "
+            "with the time it had left. After a longer one it waits, and what goes by it is off, until you press "
+            '"Resume": nobody may be there any more. 0 to always wait.',
+        },
+        {
             "id": "wait_for_clock",
             "type": "boolean",
             "label": "Wait until the clock is right",
@@ -146,7 +210,23 @@ MODULE: FunctionModule = {
         {
             "id": "resume",
             "label": "Resume",
-            "help": "Lets its time go on after a freeze, from where it stopped.",
+            "help": "Lets its time go on after a freeze, or after Mycodo was off, from where it stopped. A value that "
+            "goes in a line goes on from what's measured by then, if the step waits for the measurement.",
+        },
+        {
+            "id": "more_time",
+            "label": "More time",
+            "help": "Gives the step it's in more time, this time only: the program stays as it is.",
+            "fields": [
+                {
+                    "id": "minutes",
+                    "type": "number",
+                    "label": "Minutes",
+                    "default": 5,
+                    "required": True,
+                    "help": "Less time with a minus: -5.",
+                }
+            ],
         },
         {
             "id": "next_step",
@@ -210,21 +290,57 @@ MODULE: FunctionModule = {
     ],
 }
 
-DAY, STEP, STEP_DAY, VALUE = range(4)
+DAY, STEP, STEP_DAY, VALUE, COUNTING = range(5)
 SECONDS = {"hours": 3600.0, "minutes": 60.0}
 # What it had seen to last, kept in run_state: the step and round whose beginning it was, or that it was over
 AT, OVER = "at", "over"
+# And whether it had run the Actions for these: a step that's reached and one that's late, by step and round, and that
+# it stands since Mycodo was off
+REACHED, LATE, STANDS = "reached", "late", "stands"
+# Seconds it waits with those when it isn't known yet how long Mycodo was off: once the clock is right, it can go on
+# by itself
+CLOCK_COMES_WITHIN = 300.0
 
 
 class RunProgram(Function):
+    # Since when it stands without knowing for how long Mycodo was off
+    _unknown_since: float | None = None
+    # Since when it waits for its first measurement. None: it doesn't yet, or it had one
+    _first_since: float | None = None
+    _had_one = False
+
     def run(self) -> None:
-        look = self.program(self.options.program).look()
+        look = self._look()
         gives_nothing = look.answer.what is Is.NO_VALUE
         if gives_nothing and look.answer.stands is None:
             raise ModuleError(look.answer.why)
         self._follow(look)
+        if look.measured and look.answer.stands is not None and look.answer.stands.near:
+            # A sensor that says nothing any more doesn't have this run
+            self.run_again(self.options.max_age)
         # It's known where it is, though not what it gives: a step that follows a schedule without points
-        self.problem(look.answer.why if gives_nothing else "")
+        self.problem(look.answer.why if gives_nothing else self._unmeasured(look))
+
+    def _look(self) -> Look:
+        return self.program(self.options.program).look(self.options.measurement, self.options.max_age)
+
+    def _unmeasured(self, look: Look) -> str:
+        """What's wrong when a step waits for a measurement that doesn't come, or nothing."""
+        self._had_one = self._had_one or look.measured
+        stands = look.answer.stands
+        if stands is None or not stands.near or stands.frozen or stands.waiting or stands.cut or look.measured:
+            return ""
+        if self.options.measurement is None:
+            return "The step waits for a measurement, and none is chosen"
+        if not self._had_one:
+            # As it starts, its sensor may not have measured yet
+            now = time.monotonic()
+            self._first_since = self._first_since if self._first_since is not None else now
+            left = self._first_since + self.options.max_age - now
+            if left > 0:
+                self.run_again(left)
+                return ""
+        return "The step waits: its measurement has no value that's new enough"
 
     # Its commands
 
@@ -233,6 +349,9 @@ class RunProgram(Function):
 
     def resume(self) -> str:
         return self._changed(lambda run: run.resume())
+
+    def more_time(self, minutes: float) -> str:
+        return self._changed(lambda run: run.more_time(minutes * 60))
 
     def next_step(self) -> str:
         return self._changed(lambda run: run.next_step())
@@ -262,17 +381,20 @@ class RunProgram(Function):
         """
         run = self.program(self.options.program)
         # What passed before that is seen to first
-        self._follow(run.look())
+        self._follow(self._look())
         change(run)
-        said, look = run.said, run.look()
+        said, look = run.said, self._look()
         self._follow(look, again, elsewhere)
-        return ". ".join(part for part in (says(look.answer), said) if part)
+        return ". ".join(part for part in (says(look.answer, self._goal(look)), said) if part)
+
+    def _goal(self, look: Look) -> str:
+        return "" if look.goal is None else str(self.with_unit(self.options.measurement, look.goal))
 
     # What it does as it goes
 
     def _follow(self, look: Look, again: bool = False, elsewhere: bool = False) -> None:
         lists = self._lists(look, again, elsewhere)
-        self.show(says(look.answer))
+        self.show(says(look.answer, self._goal(look)))
         self._record(look.answer)
         if lists:
             self.run_actions_in_order(*lists)
@@ -298,6 +420,9 @@ class RunProgram(Function):
             for one in passed:
                 if was != [one.step, one.round + 1]:
                     lists.append(("begins", self._values(answer, "begins", one)))
+                    self._seen_to(REACHED, None)
+                if one.reached and self._seen_to(REACHED, [one.step, one.round + 1]):
+                    lists.append(("reached", self._values(answer, "reached", one)))
                 lists.append(("ends", self._values(answer, "ends", one)))
                 was = None
         if now != was or again:
@@ -305,7 +430,41 @@ class RunProgram(Function):
                 about = "finished" if stands.finished else "begins"
                 lists.append((about, self._values(answer, about)))
             self.run_state[AT] = now
+            for each in (REACHED, LATE):
+                self._seen_to(each, None)
+        return [*lists, *self._of_the_measurement(look)]
+
+    def _of_the_measurement(self, look: Look) -> list[tuple[str, Mapping[str, Any]]]:
+        """The lists that are due in the step it's in, for one that waits for a measurement: each once."""
+        answer, stands = look.answer, look.answer.stands
+        assert stands is not None
+        here = [stands.step, stands.round]
+        lists: list[tuple[str, Mapping[str, Any]]] = []
+        if stands.reached and not stands.finished and self._seen_to(REACHED, here):
+            lists.append(("reached", self._values(answer, "reached", goal=self._goal(look))))
+        if stands.late and not stands.finished and self._seen_to(LATE, here):
+            lists.append(("late", self._values(answer, "late", goal=self._goal(look))))
+        if not stands.cut:
+            self._unknown_since = None
+            self._seen_to(STANDS, None)
+            return lists
+        if stands.off is None and self._unknown_since is None:
+            self._unknown_since = time.monotonic()
+        waits = stands.off is None and time.monotonic() - (self._unknown_since or 0.0) < CLOCK_COMES_WITHIN
+        if not waits and self._seen_to(STANDS, True):
+            lists.append(("stands", self._values(answer, "stands")))
         return lists
+
+    def _seen_to(self, what: str, now: Any) -> bool:
+        """Note that the Actions for something run now, or with None that they're to run again. Returns whether
+        they hadn't."""
+        if self.run_state.get(what) == now:
+            return False
+        if now is None:
+            del self.run_state[what]
+        else:
+            self.run_state[what] = now
+        return True
 
     @staticmethod
     def _with_the_last(look: Look) -> tuple[Passed, ...]:
@@ -317,8 +476,11 @@ class RunProgram(Function):
             return look.passed
         return (*look.passed, last)
 
-    def _values(self, answer: MethodAnswer, about: str, passed: Passed | None = None) -> dict[str, Any]:
-        """What the Actions are given."""
+    def _values(self, answer: MethodAnswer, about: str, passed: Passed | None = None, goal: str = "") -> dict[str, Any]:
+        """What the Actions are given.
+
+        :param goal: the value the step waits for, with its unit
+        """
         stands = answer.stands
         assert stands is not None
         number, name, round = (
@@ -327,12 +489,19 @@ class RunProgram(Function):
             else (passed.number + 1, passed.name, passed.round + 1)
         )
         step = f"step {number}{f', {name},' if name else ''}"
+        said = {
+            "reached": f"{step} is at {goal}" if goal else f"{step} is at its value",
+            "late": f"{step} isn't at {goal} yet" if goal and not stands.line else f"{step} takes too long",
+        }.get(about, f"{step} {about}")
+        if about == "stands":
+            off = f" for {time_left(stands.off)}" if stands.off else ""
+            said = f'mycodo was off{off}. "Resume" goes on with step {number}{f", {name}" if name else ""}'
         values: dict[str, Any] = {
             "step": number,
             "step_name": name,
             "round": round,
             "run_day": stands.run_day,
-            "message": "It's finished" if about == "finished" else f"{step[0].upper()}{step[1:]} {about}",
+            "message": "It's finished" if about == "finished" else f"{said[0].upper()}{said[1:]}",
         }
         if passed is None:
             values |= {"day": stands.day, "value": answer.value}
@@ -353,5 +522,7 @@ class RunProgram(Function):
                 values[STEP_DAY] = stands.day
         if answer.what is Is.VALUE and answer.value is not None:
             values[VALUE] = float(answer.value)
+        if stands.near and not stands.finished:
+            values[COUNTING] = 1.0 if stands.counting else 0.0
         if values:
             self.store(values)

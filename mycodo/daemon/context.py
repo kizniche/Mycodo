@@ -126,16 +126,25 @@ class SavedState(MutableMapping[str, Any]):
             raise KeyError(key)
         self._wait_for(self.save(key, None, gone=True))
 
-    def save(self, key: str, value: Any, gone: bool = False) -> "concurrent.futures.Future[None]":
+    def hold(self, key: str, value: Any) -> None:
+        """Set a value without having it written: for what changes all the time, and is saved once in a while."""
+        self._values[key] = value
+
+    def save(
+        self, key: str, value: Any, gone: bool = False, changes: bool = False
+    ) -> "concurrent.futures.Future[None]":
         """Set a value, or take it away with ``gone``, and have it written: for whoever wants to know
-        when it is. Raises at once for a value that can't be saved."""
+        when it is. Raises at once for a value that can't be saved.
+
+        :param changes: only where one is saved: not when it was taken away meanwhile, as the device was deactivated
+        """
         # As it is now: what's assigned can be changed before it's written
         written = json.loads(json.dumps(value))
         writing: concurrent.futures.Future[None] = concurrent.futures.Future()
         if self._worker is not None:
-            writing = self._worker.submit(self._write, key, written, gone)
+            writing = self._worker.submit(self._write, key, written, gone, changes)
         else:
-            self._write(key, written, gone)
+            self._write(key, written, gone, changes)
             writing.set_result(None)
         if gone:
             self._values.pop(key, None)
@@ -143,7 +152,7 @@ class SavedState(MutableMapping[str, Any]):
             self._values[key] = value
         return writing
 
-    def _write(self, key: str, value: Any, gone: bool) -> None:
+    def _write(self, key: str, value: Any, gone: bool, changes: bool) -> None:
         with self._database.write() as session:
             row = session.get(DeviceState, (self._device_id, key))
             if gone:
@@ -151,7 +160,7 @@ class SavedState(MutableMapping[str, Any]):
                     session.delete(row)
             elif row is not None:
                 row.value = value
-            elif session.get(DeviceRow, self._device_id) is not None:
+            elif not changes and session.get(DeviceRow, self._device_id) is not None:
                 # Not for a device that was deleted meanwhile: nothing is saved for it any more
                 session.add(DeviceState(device_id=self._device_id, key=key, value=value))
 
@@ -747,7 +756,29 @@ class DeviceContext:
         return tracking.read(self, name, of_method, of_measurement)
 
     def program(self, option: Any) -> Run:
-        return Run(lambda do, given: self.methods.program(option, do, given))
+        return Run(lambda do, given: self.asked_of_program(option, do, given))
+
+    def asked_of_program(self, option: Any, do: str, given: Mapping[str, Any]) -> dict[str, Any]:
+        """What a module asks of its program, with the value of the measurement that its steps wait for."""
+        kind = self.methods.waits_for(option) if do == "look" and given.get("measurement") else ""
+        if not kind:
+            return self.methods.program(option, do, given)
+        measurement_id, max_age = str(given["measurement"]), float(given.get("max_age") or 0.0)
+        newest = self.reading(measurement_id, max_age)
+        try:
+            unit, its = self.units.values_in(kind), self._stored_in(measurement_id) or ""
+            back = self.units.conversion(unit, its)
+            told: dict[str, Any] = {"max_age": max_age}
+            if newest is not None:
+                told |= {"measured": self.units.convert(newest.value, its, unit), "at": newest.time.timestamp()}
+        except UnitError as error:
+            raise ModuleError(f"The measurement can't be compared with the program's values: {error}") from None
+        found: dict[str, Any] = self.methods.program(option, do, told)
+        found["measured"] = newest is not None
+        value, stands = found["answer"].get("value"), found["answer"].get("stands") or {}
+        if stands.get("near") and isinstance(value, float):
+            found["goal"] = back(value)
+        return found
 
     def run_again(self, when: float | datetime) -> None:
         if isinstance(when, datetime):

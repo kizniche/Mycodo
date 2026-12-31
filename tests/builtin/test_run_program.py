@@ -257,3 +257,121 @@ def test_its_commands(grow):
     function.start_over(date(2031, 5, 4))
     assert ran(context) == [("begins", 1)]
     assert context.program_asked[-1] == ("start_over", {"on": "2031-05-04"})
+
+
+# Steps that wait for the measurement
+
+PROBE = {"measurement": "0b7c3a52-6f0e-4d57-9d3e-3a1f6c2b9e11"}
+
+
+def waits(number=1, round=1, **more):
+    """An answer of a program in such a step, with an hour left."""
+    step, name, _ = STEPS[number - 1]
+    stands = Stands(step, number, 3, name, round, **{"near": True, "left": 3600.0} | more)
+    return MethodAnswer(Is.VALUE, 66.0, stands=stands)
+
+
+def test_its_reached_once_for_each_time_the_step_begins():
+    function, context = made(waits(), measurement=PROBE)
+    context.program_goal = 66.0
+    function.run()
+    assert ran(context) == [("begins", 1)] and context.shown.endswith("Germinate, until it's at 66")
+    assert context.stored[-1][0][run_program.COUNTING] == 0.0
+    there = waits(reached=True, counting=True)
+    context.method_values[GROW] = there
+    function.run()
+    assert context.actions_run[0]["message"] == "Step 1, Germinate, is at 66"
+    assert ran(context) == [("reached", 1)] and context.shown.endswith("Germinate, 1 h left")
+    assert context.stored[-1][0][run_program.COUNTING] == 1.0
+    assert goes(function, context, there) == []
+    # Away again, and back: that's not another time
+    assert goes(function, context, waits(reached=True, away=True)) == []
+    assert context.shown.endswith("waits until it's back at 66, 1 h left")
+    # Without a measurement it isn't known to be away
+    assert goes(function, context, waits(reached=True)) == []
+    assert context.shown.endswith("waits for the measurement, 1 h left")
+    assert goes(function, context, there) == []
+    assert goes(function, context, waits(2, reached=True), left(1)) == [("ends", 1), ("begins", 2), ("reached", 2)]
+    assert goes(function, context, waits(1, round=2), left(2)) == [("ends", 2), ("begins", 1)]
+    assert goes(function, context, waits(1, round=2, reached=True)) == [("reached", 1)]
+    # Started over by a user: from the beginning
+    context.run_state.clear()
+    assert goes(function, context, there) == [("begins", 1), ("reached", 1)]
+
+
+def test_one_that_was_reached_and_over_between_two_runs():
+    function, context = made(waits(), measurement=PROBE)
+    function.run()
+    ran(context)
+    [passed] = left(1)
+    passed = Passed(passed.step, passed.number, passed.round, passed.entered, passed.left, passed.name, True)
+    assert goes(function, context, waits(2), [passed]) == [("reached", 1), ("ends", 1), ("begins", 2)]
+
+
+def test_late_is_said_once_and_it_goes_on_waiting():
+    function, context = made(waits(), measurement=PROBE)
+    function.run()
+    ran(context)
+    context.program_goal = 66.0
+    late = waits(late=True)
+    context.method_values[GROW] = late
+    function.run()
+    assert context.actions_run[0]["message"] == "Step 1, Germinate, isn't at 66 yet"
+    assert ran(context) == [("late", 1)] and context.shown.endswith("until it's at 66, later than it should be")
+    assert goes(function, context, late) == []
+
+
+def test_what_it_waits_for_isnt_there():
+    function, context = made(waits(), measurement=PROBE)
+    context.program_measured = False
+    # Not at once: as it starts, its sensor may not have measured yet
+    function.run()
+    assert context.problems[-1] == "" and 119 < context.again <= 120
+    function._first_since -= 121
+    function.run()
+    assert context.problems[-1] == "The step waits: its measurement has no value that's new enough"
+    # It had one, which is too old now: that's said at once
+    context.program_measured = True
+    function.run()
+    assert context.problems[-1] == ""
+    function._first_since = None
+    context.program_measured = False
+    function.run()
+    assert "new enough" in context.problems[-1]
+    function, context = made(waits())
+    function.run()
+    assert context.problems[-1] == "The step waits for a measurement, and none is chosen"
+    # Not while it stands for another reason, nor for a step by the clock
+    for answer in (waits(frozen=True), waits(waiting=True), at(1, counting=True)):
+        function, context = made(answer)
+        function.run()
+        assert not any(context.problems)
+
+
+def test_it_stands_since_mycodo_was_off(monkeypatch):
+    def stands(off):
+        found = waits(cut=True, off=off)
+        return MethodAnswer(Is.NOTHING, stands=found.stands)
+
+    function, context = made(stands(10_800.0), measurement=PROBE)
+    context.run_state["seen"] = ["a", 1]
+    function.run()
+    assert context.actions_run[-1]["message"] == 'Mycodo was off for 3 h. "Resume" goes on with step 1, Germinate'
+    assert ran(context)[-1] == ("stands", 1)
+    assert context.shown.endswith('Germinate, stands since Mycodo was off for 3 h, waits for "Resume"')
+    assert goes(function, context, stands(10_800.0)) == []
+    assert goes(function, context, waits()) == []
+    # It isn't known how long it was: that can come with the right time, and it goes on by itself
+    now = 1000.0
+    monkeypatch.setattr(run_program.time, "monotonic", lambda: now)
+    assert goes(function, context, stands(None)) == []
+    now += 299
+    assert goes(function, context, stands(None)) == []
+    now += 2
+    assert goes(function, context, stands(None)) == [("stands", 1)]
+
+
+def test_more_time():
+    function, context = made(waits(reached=True, counting=True), measurement=PROBE)
+    assert function.more_time(5) == "Germinate, 1 h left"
+    assert context.program_asked == [("more_time", {"seconds": 300})]

@@ -36,8 +36,10 @@ from mycodo.db import models as db
 from mycodo.db.base import new_id
 from mycodo.methods import (
     After,
+    Away,
     Bezier,
     Counted,
+    Counts,
     Cycle,
     Does,
     End,
@@ -55,6 +57,7 @@ from mycodo.methods import (
 )
 from mycodo.methods.types import MOST_POINTS
 from mycodo.registry import Registry
+from mycodo.services import waiting
 from mycodo.services.devices import (
     NAME_MAX,
     UNSET,
@@ -161,6 +164,11 @@ class ScheduleSettings(_Settings):
     end_value: _Value = None
 
 
+# How far from its value is close enough for a step that waits for the measurement, where nothing else is set: by the
+# kind of its values, in the unit they're stored in. For any other kind it has to be said.
+NEAR_AT_FIRST = {"temperature": 1.0}
+
+
 class ProgramSettings(_Settings):
     repeat: Repeat = Repeat.ONCE
     times: StrictInt = 1
@@ -169,6 +177,9 @@ class ProgramSettings(_Settings):
     until: AwareDatetime | None = None
     end: End = End.FINISHED
     end_value: _Value = None
+    # For steps that count by what's measured
+    near: _Number | None = None
+    away: Away = Away.WAIT
 
 
 class PointStored(_Stored):
@@ -196,6 +207,11 @@ class StepStored(_Stored):
     # A schedule's ID, for a step that follows one
     schedule: str = ""
     ends: Ends = Ends.TIME
+    counts: Counts = Counts.ALWAYS
+    # In the storage unit of the method's kind, as a difference. None: the program's
+    near: _Number | None = None
+    # Seconds
+    within: _Number = 0.0
 
     @model_validator(mode="after")
     def _only_what_follows_names_one(self) -> "StepStored":
@@ -292,7 +308,19 @@ def build(
     assert isinstance(settings, ProgramSettings)
     return Program(
         steps=tuple(
-            Step(row_id, one.name, one.length, one.counted, one.does, one.value, one.schedule, one.ends)
+            Step(
+                row_id,
+                one.name,
+                one.length,
+                one.counted,
+                one.does,
+                one.value,
+                one.schedule,
+                one.ends,
+                one.counts,
+                one.near,
+                one.within,
+            )
             for (row_id, _), one in zip(rows, stored, strict=True)
         ),
         repeat=settings.repeat,
@@ -301,6 +329,8 @@ def build(
         until=settings.until,
         end=settings.end,
         end_value=settings.end_value,
+        near=settings.near if settings.near is not None else NEAR_AT_FIRST.get(settings.kind),
+        away=settings.away,
         **common,
     )
 
@@ -843,6 +873,12 @@ class MethodService:
             wrong = self._fault(holder, every)
             if wrong:
                 raise InvalidMethod(f"'{holder.name}' uses it: {wrong}")
+        if isinstance(now, Program) and methods.by_measurement(now) and not mending:
+            # Steps that wait for the measurement: who runs it has to know that, and hold it close enough
+            had = waiting.program_problems(session, self._registry, now, was.get)
+            for device_id, problem in waiting.program_problems(session, self._registry, now, every.get).items():
+                if device_id not in had:
+                    raise InvalidMethod(problem)
         # Checked always, also while mending: a row that says who uses what has to point at a method
         # that's there, or the database refuses the whole save without a word for the user
         there = set(session.scalars(select(db.Method.id)))

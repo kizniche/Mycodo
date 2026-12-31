@@ -142,7 +142,7 @@ def mash():
 
 def test_a_program_is_drawn_whole_with_its_steps_named():
     drawn = draw(mash(), {}, NOON, CELSIUS)
-    assert drawn.about == "It lasts 1 h 25 min. 1 of its steps waits for you, which isn't drawn."
+    assert drawn.about == "It lasts at least 1 h 25 min. 1 of its steps waits for you, which isn't drawn."
     assert re.findall(r'class="step-name"[^>]*>([^<]*)', drawn.svg) == [
         "Rest",
         "Heat",

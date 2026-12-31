@@ -44,6 +44,48 @@ A step can stay at a value, change gradually to the value of the next step, foll
 
 What happens after the last step is up to you. The program can end, which turns off whatever was following it, continue with its last value, or start over. These are the settings **It runs** and **When it's over**.
 
+## Steps that wait for the measurement
+
+A mash is supposed to be at 66 °C for an hour. That hour begins when the water reaches 66 °C, and how long the heating takes depends on the kettle, the amount of water, and how cold it was to begin with. If the time of the step were simply counted from its beginning, a slow kettle would shorten the mash. Holding a value for a certain time once it's been reached is called a *soak*, and besides brewing it's used for kilns, incubators, and pasteurization.
+
+In the steps of a program that has temperatures or other values that can be measured, change **Its time counts all the time** to **Its time counts while the measurement is there**. The step then sets the value, waits until the measurement reaches it, and counts from that moment on.
+
+| Step | Lasts | What it does | Its time counts |
+| --- | --- | --- | --- |
+| Heat the water | 0 minutes | **Stays at** 68 °C | while the measurement is there |
+| Mash | 60 minutes | **Stays at** 66 °C | while the measurement is there |
+| Mash out | 10 minutes | **Stays at** 76 °C | while the measurement is there |
+| Boil | 60 minutes | **Stays at** 98 °C | while the measurement is there |
+
+The first step lasts 0 minutes, so it's over as soon as the water is at 68 °C. If you have to add the malt before the mash can begin, set that step to **then it waits for you**.
+
+- **Close enough** is how far from its value the measurement can be for the time to count. It's 1 °C unless you change it, either for the whole program in its settings or for a single step.
+- **Should be reached within** is optional. If the measurement takes longer than that to get there, the Actions you've added under **When a step isn't reached in time** run, so you can be told that the heater isn't working or was never turned on.
+- **If it leaves that again** determines what happens when the measurement drifts away after it was reached, for instance because you've added cold water. The time can wait until it's back, which is the default, go on regardless, or start over. It only starts over after a full minute, so that a single wrong reading doesn't cost you a step.
+
+A step that **Goes in a line from** one value to the next can wait as well. The setpoint then never gets further ahead of the measurement than what's close enough, so a kiln that's supposed to heat by 100 °C per hour but can't keep up will take longer, rather than having the setpoint run away from it.
+
+!!! tip "The boil"
+    Water boils at a lower temperature the higher up you are: at about 95 °C at an altitude of 1,500 meters. A step that waits for 98 °C would wait forever there. Set it to a value the kettle will actually reach.
+
+### Setting it up
+
+A program can't measure anything, so something has to tell it what the temperature is. That's [Run a Program](../reference/functions/run_program.md), which has the setting **Measurement**. The PID or Bang-Bang Control that heats the kettle follows it under **Goes by the run**.
+
+You don't have to do this by hand. Select the program in the PID and save it: the PID will say that the program has steps that wait for a measurement, and offers the button **Set that up, and save**. It adds the Function with the same measurement and selects it. Activate both of them to begin.
+
+What's close enough has to be more than the distance the controller leaves the measurement from its setpoint. A Bang-Bang Control that only turns the heater on 2 °C below the setpoint could leave the kettle at 64.5 °C, and a step that wants it within 1 °C of 66 °C would never end. Mycodo refuses to save a combination like that, and tells you which of the two to change.
+
+### While it runs
+
+The page of the Function shows what it's doing: "Mash, until it's at 66 °C", "Mash, 42 min left", or "Mash, waits until it's back at 66 °C, 42 min left". If you need another ten minutes, press **More time**. That applies to this run only and leaves the program as it is. Its Actions can tell you **When it's reached**, which is when you'd want to know that it's time to add the malt.
+
+If the sensor stops working, the Function says "waits for the measurement", and the time waits until there is one again, whatever you've selected for when the measurement drifts away.
+
+After a power outage, it continues with the time that was left, provided that Mycodo was off for less than an hour. If it was off for longer, it waits with everything that follows it off until you press **Resume**, because a kettle shouldn't start heating at night when nobody expects it to. You can change how long under **Goes on by itself if Mycodo was off for less than**.
+
+The time counts whenever the measurement is close enough, regardless of whether anything is heating. If you pause the PID of a well-insulated kettle, the mash continues for as long as the kettle stays warm.
+
 ## Several programs in step with each other
 
 In a grow, the temperature, the humidity, and the light all change from one phase to the next. Each needs its own program, because each has its own values, but they have to agree on which day it is. And if the plants need another week in the current phase, that shouldn't have to be changed in three places.
@@ -58,5 +100,6 @@ One method can shift or scale another. Say your day and night schedule is meant 
 
 - __The graph__ on the page of a method shows what will happen, calculated in the same way as the Function calculates it. Check it before you use the method.
 - __Changes take effect immediately__ in everything that uses the method. A program that's running stays in its current step.
+- __A program with steps that wait for the measurement__ is drawn as if the measurement were there at once, since nobody knows how long the heating will take. No other method can shift or scale it.
 - __Times of day__ are those of the computer's clock, including daylight saving time.
 - __A program that's followed by a PID directly__, without a run, begins when the PID is activated. **Start over** begins it again.

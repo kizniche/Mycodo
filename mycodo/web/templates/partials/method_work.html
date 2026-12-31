@@ -71,7 +71,17 @@
           {% if not on_off %}{{ value }}{% endif %}
           {{ schedule_choice(at, row) }}
           {{ choices(at ~ "ends", [("time", _("then the next step")), ("user", _("then it waits for you"))], row.ends, _("Then")) }}
-        </div></td>
+        </div>
+        {% if shown.distance %}
+        <div class="step-value step-counts if-value">
+          {{ choices(at ~ "counts", [("always", _("Its time counts all the time")), ("near", _("Its time counts while the measurement is there"))], row.counts, _("When its time counts")) }}
+          <span class="if-near step-value">
+            <label>{{ _("Close enough") }} <span class="with-unit"><input class="short" name="{{ at }}near" value="{{ row.near }}" placeholder="{{ near }}" inputmode="decimal" autocomplete="off"> <span class="muted">{{ shown.distance.said }}</span></span></label>
+            <label>{{ _("Should be reached within") }} <span class="with-unit"><input class="short" name="{{ at }}within" value="{{ row.within }}" inputmode="decimal" autocomplete="off">
+            {{ choices(at ~ "within_unit", [("seconds", _("seconds")), ("minutes", _("minutes")), ("hours", _("hours"))], row.within_unit, _("Unit")) }}</span></label>
+          </span>
+        </div>
+        {% endif %}</td>
         {% else %}
         <td>{{ choices(at ~ "does", does + [("nothing", _("Nothing from here"))], row.does, _("What it does")) }}</td>
         {% if not on_off %}<td>{{ value }}</td>{% endif %}
@@ -113,6 +123,7 @@
   </fieldset>
   <p class="pad muted small">
     {% if steps %}{{ _("A step of whole days is over when the day changes after its last one. Hours, minutes and seconds are counted exactly. A step that waits for you stands at its end until you say \"next step\".") }}
+    {% if shown.distance %}{{ _("A step whose time counts while the measurement is there waits until that's at its value: 60 minutes at 66 °C, however long the heating takes. One that goes in a line waits while the measurement is behind the line. Run it with the Function \"Run a Program\", where you choose the measurement. What's close enough and how long it should take can be left empty.") }}{% endif %}
     {% elif cycle == "every" %}{{ _("They're put in order when they're saved.") }}
     {% else %}{{ _("Times are those of the system's clock, %(zone)s. They're put in order when they're saved.", zone=zone) }}{% if cycle == "month" %} {{ _("In a month without that day, it's the last day.") }}{% endif %}{% endif %}
   </p>

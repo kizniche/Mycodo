@@ -26,7 +26,7 @@ from pydantic_core import SchemaError
 
 from mycodo.methods.types import YEARS
 from mycodo.module.loading import Problem
-from mycodo.module.program import RUN_MODULE
+from mycodo.module.program import GOES_ON_WITHIN, RUN_MODULE
 from mycodo.module.values import Values
 
 ID_PATTERN = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
@@ -109,10 +109,20 @@ TYPES: dict[str, set[str]] = {
     "date": set(),
     "measurement": {"kinds", "device_kinds", "converts_to"},
     "measurements": {"kinds", "device_kinds", "min_items", "max_items"},
-    "measurement_value": {"of", "difference", "per", "unit", "min", "max"},
+    "measurement_value": {"of", "difference", "per", "unit", "min", "max", "holds_within"},
     "channel": {"types", "controls"},
     "device": {"kinds", "modules", "reads"},
-    "method": {"kinds", "values_of", "values_in", "day_begins", "starts_on", "keeps_place", "by"},
+    "method": {
+        "kinds",
+        "values_of",
+        "values_in",
+        "day_begins",
+        "starts_on",
+        "keeps_place",
+        "by",
+        "measured_by",
+        "goes_on_within",
+    },
     "gpio_pin": {"can"},
     "i2c": {"addresses"},
     "spi": set(),
@@ -280,6 +290,11 @@ def check_options(options: Any, field: str, top_level: bool = True, around: Any 
                 problems.append(
                     Problem(f"{field}.{option.get('id')}", "'of' names the measurement option its value belongs to")
                 )
+            if "holds_within" in option and not any(
+                o.get("id") == option["holds_within"] and o.get("type") == "method" for o in here
+            ):
+                said = "'holds_within' names the method option it's a distance from"
+                problems.append(Problem(f"{field}.{option.get('id')}", said))
             if option.get("per") and option.get("difference"):
                 problems.append(
                     Problem(f"{field}.{option.get('id')}", "It's a difference or something per unit, and not both")
@@ -296,6 +311,8 @@ def check_options(options: Any, field: str, top_level: bool = True, around: Any 
             ("day_begins", "time_of_day", "the time a new day begins at"),
             ("starts_on", "date", "the date it begins on"),
             ("by", "device", "the run it's read by"),
+            ("measured_by", "measurement", "the measurement its steps can wait for"),
+            ("goes_on_within", "duration", "how long Mycodo can have been off for it to go on by itself"),
         ):
             if option.get("type") == "method" and key in option:
                 target = next((o for o in options if isinstance(o, Mapping) and o.get("id") == option[key]), None)
@@ -599,6 +616,10 @@ class Chosen:
     keeps_place: bool = False
     # The ID of the run it's read by. Without one it's at a place of its own.
     by: str = ""
+    # For a program with steps that wait for the measurement: the ID of the one they wait for, and for how many
+    # seconds Mycodo can have been off for it to go on by itself
+    measured_by: str = ""
+    goes_on_within: float = GOES_ON_WITHIN
 
 
 def _chosen(
@@ -610,12 +631,15 @@ def _chosen(
         return values.get(option[key]) if option.get(key) in shown else None
 
     begins, on, by = given("day_begins"), given("starts_on"), given("by")
+    measured_by, within = given("measured_by"), given("goes_on_within")
     return Chosen(
         method,
         datetime.time.fromisoformat(begins) if begins else None,
         datetime.date.fromisoformat(on) if on else None,
         bool(option.get("keeps_place")),
         str(by["device"]) if by else "",
+        str(measured_by["measurement"]) if measured_by else "",
+        float(within) if isinstance(within, int | float) else GOES_ON_WITHIN,
     )
 
 

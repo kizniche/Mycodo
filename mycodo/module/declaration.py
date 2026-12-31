@@ -86,6 +86,10 @@ class Option(TypedDict, total=False):
     # For a measurement_value: it's something per unit of the measurement, such as a gain in percent per
     # degree. ``unit`` then says what, with {unit} for the measurement's: "% per {unit}".
     per: bool
+    # For a measurement_value that's a difference, of a controller: the ID of the option of type method with its
+    # setpoint. Within this distance of that it does nothing, so a program's step that waits for the measurement
+    # to be close enough has to allow more: it's refused otherwise.
+    holds_within: str
     # For a method: the ID of the option of type measurement that its values are for. One whose values can't
     # be converted to that measurement's unit isn't accepted. ``kinds`` can hold "schedule" and "program".
     values_of: str
@@ -101,6 +105,12 @@ class Option(TypedDict, total=False):
     keeps_place: bool
     # For a method: the ID of the option of type device with the run it's read by, where one is picked
     by: str
+    # For a method, for a program with steps that wait for the measurement ("66 °C, and then 60 minutes"): the ID
+    # of the option of type measurement with the one they wait for. Without this, such a program isn't accepted:
+    # nobody would measure. The module tells its program what's measured with program().look(). And the ID of the
+    # option of type duration that says how long Mycodo can have been off for it to go on by itself.
+    measured_by: str
+    goes_on_within: str
     # For a device: it's only read from, and neither activated nor given commands
     reads: bool
     # For a measurement: the ID of the option with another one, which it has to convert to

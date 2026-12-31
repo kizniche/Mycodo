@@ -240,7 +240,8 @@ class Follow(Driving, Function):
         if answer.what is Is.NO_VALUE:
             return None, "", answer.why
         if answer.what is not Is.VALUE or answer.value is None:
-            return None, "the method has nothing for now" if answer.what is Is.NOTHING else says(answer).lower(), ""
+            nothing = answer.what is Is.NOTHING and not (answer.stands is not None and answer.stands.cut)
+            return None, "the method has nothing for now" if nothing else says(answer).lower(), ""
         said = says(answer) if answer.stands is not None else ""
         if isinstance(answer.value, bool):
             return 100.0 if answer.value else 0.0, said, ""

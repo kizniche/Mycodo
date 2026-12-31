@@ -745,3 +745,41 @@ async def test_what_a_regulating_one_asks_from_a_process_of_its_own(daemon, add,
     await daemon.switch(channel.id, state="on")
     await ran(steps)
     assert daemon._channel_state(channel.id) == "on"
+
+
+SOAKS = PLANNED.replace('"id": "planned", "name": "Planned"', '"id": "soaks", "name": "Soaks"').replace(
+    '"type": "method", "label": "Plan"}',
+    '"type": "method", "label": "Plan", "kinds": ["program"], "keeps_place": True, "measured_by": "level"}',
+)
+
+
+async def test_it_tells_a_program_what_its_steps_wait_for(daemon, registry, steps, write_module, database):
+    registry.add_file(write_module(SOAKS, "soaks.py"))
+    assert registry.problems == {}
+    service = MethodService(database, registry)
+    mash = service.add("program", "Mash", {"kind": "temperature"})
+    service.set_rows(mash.id, [{"length": 3600, "value": value, "counts": "near"} for value in (100, 50)])
+    # It measures 212 °F, which is 100 °C
+    probe = daemon.devices.add("input", "probe", name="Kettle")
+    steps.does("")
+    level = {"measurement": probe.measurements[0].id}
+    options = {"folder": str(steps.folder), "plan": {"method": mash.id}, "level": level, "target": 20}
+    device = daemon.devices.add("function", "soaks", options=options)
+    for one in (probe, device):
+        daemon.devices.update(one.id, enabled=True)
+        await daemon.reload(one.id)
+    await eventually(lambda: daemon.status_of(device.id).state == RUNNING)
+    look = (
+        "look = self.program('plan').look(self.options.level); stands = look.answer.stands; "
+        "said = f'{look.measured} {look.goal:.1f} {stands.number} {stands.reached}'"
+    )
+    await eventually(lambda: daemon.latest([level["measurement"]]))
+    # What it waits for is in the unit it reads the measurement in
+    assert await do(daemon, device, look) == "True 100.0 1 True"
+    assert await do(daemon, device, "said = self.latest(self.options.level)") == "100.0"
+    # Without the measurement nothing is known of it
+    assert await do(daemon, device, "said = self.program('plan').look().measured") == "False"
+    assert await do(daemon, device, look.replace("look = ", "self.program('plan').next_step(); look = ")) == (
+        "True 50.0 2 False"
+    )
+    assert await do(daemon, device, "said = self.program('plan').more_time(60).stands.number") == "2"

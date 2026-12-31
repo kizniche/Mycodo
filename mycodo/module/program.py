@@ -19,6 +19,10 @@ from mycodo.methods import Answer, Passed
 # The Function that comes with Mycodo and runs a program that others read by, and its options for the program
 # and for the time of day a new day begins at
 RUN_MODULE, PROGRAM, DAY_BEGINS, WAIT_FOR_CLOCK = "run_program", "program", "day_begins", "wait_for_clock"
+# Seconds a measurement that a step waits for counts, until a user sets something else
+COUNTS_FOR = 120.0
+# Seconds Mycodo can have been off for such a program to go on by itself, as long
+GOES_ON_WITHIN = 3600.0
 
 
 @dataclass(frozen=True)
@@ -35,6 +39,10 @@ class Look:
     # When another program was picked and goes on at the place of the one before: the step it was in, by its ID,
     # and the step of the other program that goes on as that one
     carried: Mapping[str, str] = field(default_factory=dict)
+    # For a step that waits for the measurement that was given: its value, in the unit of that measurement
+    goal: float | None = None
+    # And whether there was a value of it that's new enough
+    measured: bool = False
 
 
 class Run:
@@ -53,16 +61,26 @@ class Run:
         """What the program gives now, and where it stands: as ``self.method()``."""
         return self._answer("answer")
 
-    def look(self) -> Look:
+    def look(self, measurement: Any = None, max_age: float = COUNTS_FOR) -> Look:
         """Where it stands, with the steps it passed since this was asked last, both of the same moment. While
-        it can't be said where it stands (``answer.stands`` is None), the steps are kept for the next time."""
-        found = self._ask("look", {})
+        it can't be said where it stands (``answer.stands`` is None), the steps are kept for the next time.
+
+        For a program with steps that wait for the measurement, give the option of type ``measurement`` with it:
+        its newest value is what they go by. Ask so at each new value (``on_change``) and once a period. Such a
+        step stands between two of those.
+
+        :param max_age: seconds a value of it can be old. An older one is none, and nothing counts then
+        """
+        named = getattr(measurement, "measurement", measurement)
+        found = self._ask("look", {"measurement": str(named), "max_age": float(max_age)} if named else {})
         passed = (Passed.from_plain(one) for one in found.get("passed") or ())
         return Look(
             Answer.from_plain(found.get("answer") or {}),
             tuple(one for one in passed if one is not None),
             Passed.from_plain(found.get("over_in") or {}),
             dict(found.get("carried") or {}),
+            found.get("goal"),
+            found.get("measured") is True,
         )
 
     def freeze(self) -> Answer:
@@ -70,7 +88,12 @@ class Run:
         return self._answer("freeze")
 
     def resume(self) -> Answer:
+        """Let its time go on, after ``freeze()`` and when it stands since Mycodo was off (``stands.cut``)."""
         return self._answer("resume")
+
+    def more_time(self, seconds: float) -> Answer:
+        """Give the step it's in so much more time, this time only, or less with a minus."""
+        return self._answer("more_time", seconds=seconds)
 
     def next_step(self) -> Answer:
         """Go to the beginning of the next step now. After the last one it's finished, or goes round."""

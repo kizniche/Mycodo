@@ -543,7 +543,7 @@ async def test_an_override_that_cant_be_saved_is_said_to_the_user(daemon, device
     await running(daemon, pump)
     channel = pump.channels[0].id
 
-    def full(self, key, value, gone):
+    def full(self, *what):
         raise OSError("No space left on device")
 
     monkeypatch.setattr(SavedState, "_write", full)
