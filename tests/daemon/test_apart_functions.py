@@ -156,7 +156,8 @@ async def limit(daemon, device, steps, seconds):
 async def test_it_runs_in_a_process_of_its_own(daemon, add, fan, steps, caplog):
     caplog.set_level(logging.DEBUG)
     pid = await add(
-        "answer = outputs.set(fan, 'on')\nassert answer.done, answer\nself.show(f'Run {min(self.runs, 2)}', mode='on')\n"
+        "answer = outputs.set(fan, 'on')\nassert answer.done, answer\n"
+        "self.show(f'Run {min(self.runs, 2)}', mode='on')\n"
         "self.log.debug('Every detail')",
         fan=fan.channels[0],
     )

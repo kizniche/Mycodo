@@ -382,6 +382,7 @@ class Regulating(Driving):
         self._hand_saved_at = float("-inf")
         super().setup()
         # Whether what it's held at was set by hand
+        self._step = ""
         self.hand = False
         if (before := self._as_it_was_by_hand()) is not None:
             self.held, self.hand = before, True
@@ -441,6 +442,8 @@ class Regulating(Driving):
             self._switched_off(why, now)
             return
         setpoint = self.tracked("setpoint")
+        stands = setpoint.stands
+        self._step = (stands.name or f"Step {stands.number}") if stands is not None and stands.number else ""
         if setpoint.what in (Is.NOTHING, Is.NOT_STARTED, Is.FINISHED):
             self.problem("")
             self._off(setpoint, now)
@@ -468,17 +471,23 @@ class Regulating(Driving):
         ]
         how = "by hand" if self.hand else "held" if self.held is not None else ""
         line = ", ".join(one for one in (*parts, how, self._time_in_words()) if one)
-        self._say(line + (f". {said}" if said else ""))
+        more = f". {said}" if said else ""
+        self._say(line + more, self._in_words(wanted) + more)
         if self._time is not None and self._time.counts and self._time.left > 0:
             # Its time is over when it is, not at the next run
             self.run_again(self._time.left)
 
-    def _say(self, text: str) -> None:
-        """What it's doing: in a line, and for a page that shows it in parts."""
+    def _say(self, text: str, gives: str = "") -> None:
+        """What it's doing: in a line, and for a page that shows it in parts.
+
+        :param gives: only what it asks of its outputs, for a page that shows the rest beside it
+        """
         mode = "paused" if self.paused else "by_hand" if self.hand else "hold" if self.held is not None else "auto"
-        details: dict[str, Any] = {"mode": mode}
-        if self.hand and not self.paused:
-            details["percent"] = self._percent_by_hand(self.held or {})
+        details: dict[str, Any] = {"mode": mode} | ({"gives": gives} if gives else {})
+        if mode == "by_hand":
+            details |= {"percent": self._percent_by_hand(self.held or {}), "only_on_off": self._only_on_off()}
+        if self._step and not self.paused:
+            details["step"] = self._step
         if self._time is not None:
             its = self._time
             details |= {
@@ -731,6 +740,10 @@ class Regulating(Driving):
         if len(self._driven) == 1:
             return next(iter(wanted.values()), 0.0)
         return wanted.get(RAISE, 0.0) or -wanted.get(LOWER, 0.0)
+
+    def _only_on_off(self) -> bool:
+        """Whether it only takes 100 and 0 by hand."""
+        return self.steady and all(one.about().type == ON_OFF for one in self._driven.values())
 
     def _not_by_hand(self) -> None:
         if self.hand:

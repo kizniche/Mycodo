@@ -123,6 +123,27 @@ main:has(> .grid-stack) > :not(.grid-stack) { margin-inline: calc(var(--pad) - 4
 .o-slide input[type="range"] { flex: 1; min-width: 60px; width: 100%; padding: 0; border: 0; background: none; accent-color: var(--accent); touch-action: pan-y; }
 .o-slide output { flex: none; min-width: 3.6em; text-align: right; font-family: var(--mono); }
 .p-two { flex: none; grid-template-columns: 1fr 1fr; }
+/* What's measured is what's looked at first */
+.p-two .w-value:nth-child(2) .w-big b { font-size: calc(var(--size, 1) * .75em); }
+.p-source { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.p-left { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.p-left > span { flex: 1 1 auto; }
+.p-trend { flex: 1 1 60px; min-height: 60px; display: flex; flex-direction: column; }
+.p-trend svg { display: block; flex: 1; min-height: 0; width: 100%; overflow: visible; }
+.p-trend path { fill: none; vector-effect: non-scaling-stroke; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.p-trend .t-near { fill: var(--orange); fill-opacity: .16; stroke: none; }
+.p-trend .t-set { stroke: var(--orange); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.p-trend .t-now { stroke: var(--blue); }
+.p-hand { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.p-type [data-step] { min-width: 34px; font-size: 1.1rem; line-height: 1; }
+.p-type .with-unit input { text-align: right; }
+/* One of the four is on: they're one thing to choose */
+.p-modes { display: inline-flex; flex-wrap: wrap; }
+.w-pid .p-modes form { gap: 0; }
+.w-pid .p-modes button { border-radius: 0; margin: 0 0 0 -1px; }
+.w-pid .p-modes form:first-child button { border-radius: var(--radius) 0 0 var(--radius); margin: 0; }
+.w-pid .p-modes form:last-child button { border-radius: 0 var(--radius) var(--radius) 0; }
+.w-pid [aria-pressed="true"] { position: relative; background: var(--menu-hover); box-shadow: inset 0 -2px 0 var(--accent); }
 .d-says { overflow-wrap: anywhere; }
 .d-values { font-size: calc(var(--size, 1) * .92em); }
 .w :is(.w-output, .w-device, .w-pid) .state-line > form { margin-left: auto; }
@@ -193,6 +214,40 @@ a.full-out { display: none; }
    the place on the grid, 8 pixels more than the widget's own: 28, 56, 84 and 112 with 1 to 4 rows as they come. */
 :root:not(.dash-phone) .grid-stack[data-ready] > .grid-stack-item { container-type: size; }
 /* What a program is at and its buttons matter more than its drawing, and that more than the names under it */
+@container (height >= 150px) {
+  /* The two names, the two values and what's under them are on a line each */
+  .p-two { grid-template-rows: repeat(3, auto); row-gap: 0; }
+  .p-two .w-value { display: grid; grid-template-rows: subgrid; grid-row: span 3; align-items: baseline; }
+}
+.dash-phone .p-two { grid-template-rows: repeat(3, auto); row-gap: 0; }
+.dash-phone .p-two .w-value { display: grid; grid-template-rows: subgrid; grid-row: span 3; align-items: baseline; }
+.dash-phone .p-trend { min-height: 100px; }
+/* What there's too little room for, from the least needed on: it's on the Function's own page */
+@container (height < 300px) {
+  .p-trend { min-height: 40px; flex-basis: 40px; }
+  .p-trend p { display: none; }
+  .w-pid:has(.p-left) .p-doing { display: none; }
+}
+@container (height < 230px) {
+  .w-pid :is(.p-trend, .p-doing, .p-info) { display: none; }
+}
+@container (height < 230px) or (width < 240px) {
+  .w .w-pid .state-line > form { display: none; }
+}
+@container (width < 240px) {
+  .p-type [data-step], .p-hand span.muted { display: none; }
+  .w-pid .p-modes { flex-wrap: nowrap; }
+  .w-pid .p-modes button { padding-inline: 6px; font-size: .88rem; }
+  .p-type .with-unit input { width: 4.4em; }
+}
+@container (width < 200px) {
+  .p-two .w-big { white-space: nowrap; }
+  .p-two .w-big b { font-size: min(calc(var(--size, 1) * 1em), 11cqw); }
+  .p-two .w-value:nth-child(2) .w-big b { font-size: min(calc(var(--size, 1) * .75em), 8.5cqw); }
+}
+@container (height < 230px) and (width < 240px) {
+  .w-pid :is(.p-set, .p-hand, .p-left form, .p-modes) { display: none; }
+}
 @container (height < 210px) {
   .kind-program .w-legend { display: none; }
   .kind-program .w-graph { min-height: 50px; }
@@ -214,7 +269,7 @@ a.full-out { display: none; }
   .w .w-big span { font-size: min(calc(var(--size, 1) * 1em), var(--wide)); }
   .w-of { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* What's typed and said at length is on the device's own page */
-  .o-timed, .p-info, .p-doing, .p-controls { display: none !important; }
+  .o-timed, .p-info, .p-doing, .p-controls, .p-trend, .p-left, .p-hand { display: none !important; }
   .w-gauge { --drawn: calc(100cqh - 18px); flex-direction: row; align-items: center; justify-content: center; gap: 10px; }
   .w-head + .w-body .w-gauge { --drawn: calc(100cqh - 42px); }
   .w-gauge svg { flex: none; min-height: 0; height: var(--drawn); width: min(55cqw, calc(1.25 * var(--drawn))); }

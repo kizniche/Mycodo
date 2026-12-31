@@ -64,6 +64,33 @@ If you have a tuned PID in Mycodo 8, its gains can't be copied as they are. Ther
 
 When there's one output that raises and another that lowers, select **Do both, with an output for each**, and set a **Band**. As long as the measurement is within that distance of the setpoint, neither output is used. Without a band, a small overshoot from the heater would turn on the air conditioner, whose own overshoot would turn on the heater, and you'd be paying for both of them to fight each other.
 
+## Holding it for a set time
+
+Some things only need a temperature for so long: a mash for an hour, a sous-vide steak for two, a part in an annealing oven for four. Under **How long**, set **Holds it** to **For a set time, from when it's there**, and enter the time under **For**. The time doesn't begin when you press a button. It begins once the temperature is there, however long the heating takes.
+
+**Close enough** defines what "there" means, such as 1 °C. The time counts while the measurement is within that distance of the setpoint. If someone opens the lid and the temperature drops further than that, the time waits until it's back, unless you select something else under **If it leaves that again, the time**. The distance has to be larger than the hysteresis or the band, because the controller does nothing within those.
+
+When the time is over, the outputs go off and stay off, also if Mycodo is restarted. Under **After that** you can have it go on holding the setpoint instead. Either way you can have a message sent when it gets there and when it's done, with the Actions of the Function.
+
+If you need longer, **More time** adds to it, even once it's over. A new setpoint while it's running keeps the time it already had, and after the time is over, it begins a new one. **Start its time over** begins again with the same setpoint.
+
+After a power cut of less than an hour it goes on by itself where it was. If it was longer than that, a mash has cooled down and the oven is cold, so Mycodo leaves the outputs off and waits for you to press **Resume**. How long is too long can be changed as well.
+
+This is for a single temperature. If you need several one after the other, use a [program](methods.md#programs), whose steps can wait in the same way.
+
+## Setting the output by hand
+
+A controller only knows the temperature. You know that the water should boil vigorously rather than just sit at 100 °C, or that you're about to add ten liters of cold water. With **Set by hand** you decide how much the output gives, such as 80 %, and the controller stops calculating until you press **Resume**.
+
+- If there's one output that raises and another that lowers, a value below 0 is for the one that lowers.
+- A relay that's controlled by a Bang-Bang Control can only be on or off, so it takes 100 % and 0 %. With a PID, a relay is on for that portion of each period, as usual.
+- The limits you've set for the output still apply, and so does the need for a measurement. Without one, the output does what you selected under **Without a measurement**.
+- When a PID takes over again, it starts from what you had set, so that the output doesn't jump.
+
+If Mycodo is restarted, your setting stays, unless it was off for more than 10 minutes. After that nobody knows whether it's still what you want, and the controller regulates again.
+
+This differs from **Hold**, which keeps the output at whatever the controller last gave, and from **Pause**, which lets go of the output altogether.
+
 ## Dosing pumps
 
 Regulating the pH or the nutrients of a reservoir differs from regulating a temperature in one important respect: a tent cools down again on its own, but acid that's been added to a reservoir stays there. A PID that isn't configured for this will overdose. Therefore:

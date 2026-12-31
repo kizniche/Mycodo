@@ -34,6 +34,7 @@ from mycodo.web import forms, graphs, operate, programs
 from mycodo.web.devices import Site, device_picks, ways
 from mycodo.web.histories import Histories
 from mycodo.web.operate import text as _text
+from mycodo.web.trends import Trends
 from mycodo.web.widget_views import ShownWidget, Views, chosen, nameless
 from mycodo.widgets import COLUMNS, SPAN_MOST, WIDGETS, span_of
 
@@ -59,7 +60,7 @@ WIDTH_LEAST, WIDTH_MOST, WIDTH = 50, 8000, 1000
 READY = ("lines", "values", "lights", "things")
 # The commands that a kind of widget has buttons for
 COMMANDS = {
-    "pid": ("hold", "pause", "resume", "set_setpoint"),
+    "pid": ("hold", "pause", "resume", "set_setpoint", "by_hand", "more_time", "start_time_over"),
     "program": ("freeze", "resume", "previous_step", "next_step", "more_time"),
     "to_do": ("done",),
 }
@@ -105,6 +106,7 @@ def add_pages(
     # What can be undone: a widget that was removed, and what a phone showed of a dashboard before it was automatic
     undone: OrderedDict[str, WidgetInfo | DashboardInfo] = OrderedDict()
     looked_back = Histories()
+    small_drawings = Trends()
 
     def undoable(was: WidgetInfo | DashboardInfo) -> str:
         token = secrets.token_urlsafe(12)
@@ -400,11 +402,24 @@ def add_pages(
         problem = ""
         if info.kind == "history":
             found, problem = await with_history(login, info)
+        elif info.kind == "pid":
+            found = await with_trend(login, info, past_values())
         else:
             (found,) = await shown(login, [info])
         return site.page(
             request, "partials/widget_values.html", login, **context(login, one=found, widget_problem=problem)
         )
+
+    async def with_trend(login: LoginInfo, info: WidgetInfo, store: MeasurementStore | None) -> ShownWidget:
+        """A Control widget with its small drawing. A dashboard opens without, as an On/Off History does. Without past
+        values there's none, and all the rest is as it is."""
+        views = await views_of(login)
+        await views.ask(site.daemon, [info])
+        try:
+            await views.look_at_trend(info, store, small_drawings)
+        except StoreError as error:
+            logger.warning("A Control widget has no drawing: %s", error)
+        return views.show(info)
 
     async def with_history(login: LoginInfo, info: WidgetInfo) -> tuple[ShownWidget, str]:
         """An On/Off History with what it says, or with why it can't. A dashboard opens without, as reading a month of
@@ -459,7 +474,8 @@ def add_pages(
             if problem or confirm:
                 raise site.refused(problem or "Something keeps it off: switch it on its Output's page", 409)
             return RedirectResponse(f"{PATH}/{info.dashboard_id}", 303)
-        (found,) = await shown(login, [info])
+        # The drawing as it was read last: an answer doesn't wait for another one
+        found = await with_trend(login, info, None) if info.kind == "pid" else (await shown(login, [info]))[0]
         more = context(login, one=found, widget_problem=problem, channel_confirm=confirm)
         return site.page(request, "partials/widget_values.html", login, **more)
 

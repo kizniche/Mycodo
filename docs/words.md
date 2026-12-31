@@ -24,7 +24,7 @@ __Gain__: How strongly each part of a PID controller responds, set by Kp, Ki, an
 
 __GPIO__: General-purpose input/output, the pins of a Raspberry Pi and similar boards that software can read or switch. GPIO17 is the name of a pin, not its position on the header.
 
-__Hold__: Keeps an output on or off until it's released, regardless of what's requested of it. A PID that's on hold continues with its last output.
+__Hold__: Keeps an output on or off until it's released, regardless of what's requested of it. A PID that's on hold continues with its last output. [More](understand/holding.md)
 
 __Hysteresis__: The distance from the setpoint at which a Bang-Bang Control switches, which keeps it from switching at every small fluctuation. [More](understand/holding.md)
 

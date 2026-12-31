@@ -95,6 +95,7 @@ def test_it_holds_the_setpoint_for_a_set_time(play):
     assert play.context.actions_run == [{"message": "It's at 24", "setpoint": 24}]
     assert play.context.details == {
         "mode": "auto",
+        "gives": "raising at 10 %",
         "time_left": 3600,
         "time_counts": True,
         "time_reached": True,
@@ -218,7 +219,8 @@ def test_the_output_is_set_by_hand(play):
     assert play.function.by_hand(75) == "By hand: raising at 75 %"
     assert play.run(30) == [("set", "heater", None, 75, 35)]
     assert play.shown == "30, setpoint 24, raising at 75 %, by hand"
-    assert play.context.details == {"mode": "by_hand", "percent": 75}
+    said = {"mode": "by_hand", "percent": 75, "only_on_off": False}
+    assert play.context.details == said | {"gives": "raising at 75 %"}
     # No more than it's set to give at most
     assert play.function.by_hand(100) == "By hand: raising at 90 %"
     assert "once you press Resume" in play.function.set_setpoint(24)
@@ -248,6 +250,8 @@ def test_a_bang_bang_control_sets_a_relay_on_or_off(play):
     with pytest.raises(ModuleError, match="only on or off"):
         play.function.by_hand(50)
     assert play.function.by_hand(100) == "By hand: raising"
+    play.run(40)
+    assert play.context.details["only_on_off"] is True
     assert play.run(40) == [("set", "heater", "on", None, 35)]
     play.function.resume()
     assert play.run(24) == [("off", "heater")]
