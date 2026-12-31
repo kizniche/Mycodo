@@ -597,7 +597,13 @@ _HISTORY: list[dict[str, Any]] = [
                 "max_length": 50,
                 "help": 'Such as "Closed" or "All right". Empty: Off.',
             },
-            _signal("color", "Color when on", "green", help="Off is gray."),
+            _signal("color", "Color when on", "green"),
+            _signal(
+                "off_color",
+                "Color when off",
+                "gray",
+                help="Of the dot beside it, such as green where on means trouble. In the strip off is always gray.",
+            ),
         ],
     },
     {

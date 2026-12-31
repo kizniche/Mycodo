@@ -13,7 +13,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from mycodo.db import Dashboard, Database, User, Widget
+from mycodo.db import Dashboard, Database, Measurement, User, Widget
 from mycodo.registry import InvalidOptions, Registry
 from mycodo.registry import options as option_tools
 from mycodo.services.devices import (
@@ -379,10 +379,24 @@ class DashboardService:
             declared = option_tools.option_at(kind.options, reference.option) or {}
             if problem := check_target(session, self._registry, reference.target, reference.id, declared):
                 errors[reference.option] = problem
+        if not errors and not may_lack and "maximum_of" in stored:
+            errors |= self._same_kind(session, stored, "measurement", "maximum_of")
         if errors:
             raise InvalidOptions(errors)
         row.options, row.module_options_version = stored, kind.options_version
         index_uses(row, found)
+
+    def _same_kind(self, session: Session, stored: Mapping[str, Any], *names: str) -> dict[str, str]:
+        """What's wrong with a gauge whose maximum measures something else than it shows, such as liters and percent."""
+        ids = [(stored.get(name) or {}).get("measurement") for name in names]
+        both = [session.get(Measurement, id) if id else None for id in ids]
+        if None in both:
+            return {}
+        units = self._registry.units
+        shown, most = (units.storage_unit(one.kind, one.source_unit) for one in both if one is not None)
+        if units.convertible(most, shown):
+            return {}
+        return {names[1]: f"This is measured in {most}, and the gauge shows {shown}: they can't be compared"}
 
 
 def _arrange(rows: Sequence[Dashboard]) -> None:

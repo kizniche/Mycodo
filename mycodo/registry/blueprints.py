@@ -49,7 +49,9 @@ _ITEM = {
 }  # fmt: skip
 # What can be set of a channel and of a measurement of a device
 CHANNEL_FIELDS, MEASUREMENT_FIELDS = {"name", "options", "settings"}, {"name", "enabled"}
-_WIDGET = {"kind", "name", "options", "if"}
+_WIDGET = {"kind", "name", "options", "if", "phone"}
+# On a phone, where the widgets are one below the other: the place among them, how high in pixels, and left out or not
+_PHONE = {"position": (1, 200), "height": (50, 2000)}
 _CHANNEL = re.compile(r"[0-9]{1,4}")
 _LINK = re.compile(r"https?://[^\s/]+(/\S*)?")
 # What's somebody's own: it's a question or a setting, and never in the file
@@ -99,6 +101,8 @@ class BlueprintWidget:
     only_if: Mapping[str, Any] | None
     # Where it is, in a dashboard that isn't made of rows: column, row, width, height
     place: tuple[int, int, int, int] | None = None
+    # What's its own on a phone: position (from 1), height and hidden
+    phone: Mapping[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -669,12 +673,25 @@ class _Check:
         if not _whole(widget.get("width", 1), WIDTH_MOST):
             self._wrong(f"{where}.width", f"This is its share of the row: a whole number up to {WIDTH_MOST}")
         self._condition(widget.get("if"), f"{where}.if")
+        self._phone(widget.get("phone"), f"{where}.phone")
         options, kind = widget.get("options", {}), WIDGETS.get(str(widget.get("kind")))
         self._options(options, f"{where}.options")
         if kind is not None and isinstance(options, Mapping):
             known = [str(one["id"]) for one in kind.options]
             for name in options.keys() - set(known):
                 self._wrong(f"{where}.options.{name}", f"This widget has no such option. It has: {', '.join(known)}")
+
+    def _phone(self, phone: Any, where: str) -> None:
+        if phone is None:
+            return
+        if not isinstance(phone, Mapping):
+            self._wrong(where, "This is {'position': 1, 'height': 120, 'hidden': False}, each only if it's needed")
+            return
+        self._known(phone, f"{where}.", {*_PHONE, "hidden"})
+        self._flag(phone, "hidden", f"{where}.hidden")
+        for name, (least, most) in _PHONE.items():
+            if name in phone and not (_whole(phone[name], most) and phone[name] >= least):
+                self._wrong(f"{where}.{name}", f"This is a whole number from {least} to {most}")
 
     def _condition(self, condition: Any, where: str) -> None:
         if condition is None:
@@ -717,6 +734,8 @@ class _Check:
                     waiting += [(f"{here}.{name}", one) for name, one in value.items()]
             elif isinstance(value, list | tuple):
                 waiting += [(f"{here}.{index}", one) for index, one in enumerate(value)]
+            elif value is not None and not isinstance(value, str | int | float):
+                self._wrong(here, "This is text, a number, True, False, None, a list or a dict")
 
     def _state(self, name: Any, where: str) -> None:
         """What an Output's channel is at: of one that's asked for, or of an Output of this file."""
@@ -800,7 +819,12 @@ def _part_of(part: Mapping[str, Any]) -> Part:
                 row["height"],
                 tuple(
                     BlueprintWidget(
-                        one["kind"], one.get("name", ""), one.get("width", 1), one.get("options", {}), one.get("if")
+                        one["kind"],
+                        one.get("name", ""),
+                        one.get("width", 1),
+                        one.get("options", {}),
+                        one.get("if"),
+                        phone=one.get("phone", {}),
                     )
                     for one in row["widgets"]
                 ),
@@ -809,7 +833,13 @@ def _part_of(part: Mapping[str, Any]) -> Part:
         ),
         placed=tuple(
             BlueprintWidget(
-                one["kind"], one.get("name", ""), 1, one.get("options", {}), one.get("if"), tuple(one["place"])
+                one["kind"],
+                one.get("name", ""),
+                1,
+                one.get("options", {}),
+                one.get("if"),
+                tuple(one["place"]),
+                one.get("phone", {}),
             )
             for one in dashboard.get("widgets", ())
         ),

@@ -66,7 +66,7 @@ def test_a_short_time_that_isnt_known_ends_nothing(relay):
     """Mycodo was updated: the Output isn't known for a minute, and is as it was after that."""
     found = look(relay, [(2 * DAY, 1), (5000, -1), (4940, 1)])
     assert (found.now, found.lasted, found.longer, len(found.times)) == (True, DAY, True, 1)
-    assert found.total == found.known == DAY - 60
+    assert found.total == found.known == found.times[0].seconds == DAY - 60
     # An hour is long enough for anything to have happened
     found = look(relay, [(2 * DAY, 1), (5000, -1), (1400, 1)])
     assert (found.lasted, found.longer, len(found.times)) == (1400, False, 2)
@@ -87,6 +87,27 @@ def test_a_value_thats_measured_every_so_often(warm):
     assert found.now is None and found.total == 4.5 * period
 
 
+def test_the_newest_value_is_there_before_it_is_stored(relay):
+    """The store has a value some seconds later than the daemon, and an answer that's kept is older still."""
+    asked = look(relay, [(2 * DAY, 0), (7200, 0)])
+    later = NOON + timedelta(seconds=30)
+
+    def newest(point, one=relay, found=asked):
+        return histories.brought_up(found, one, point, later - timedelta(seconds=DAY), later, bool)
+
+    found = newest(Point(relay.measurement.id, NOON + timedelta(seconds=10), 1))
+    assert (found.now, found.lasted, len(found.times), found.known) == (True, 20, 1, DAY)
+    # The same once it's stored too, and when nothing has changed
+    found = newest(Point(relay.measurement.id, at(7200), 0))
+    assert (found.now, found.longer, found.known, len(found.stretches)) == (False, True, DAY, 1)
+    # Not known from then on, and nothing to be had of the daemon
+    assert newest(Point(relay.measurement.id, NOON, -1)).now is None
+    assert newest(None).now is False
+    # Older than all that's looked at: it has been so all along
+    old = look(relay, [])
+    assert newest(Point(relay.measurement.id, at(9 * DAY), 1), found=old).total == DAY
+
+
 def test_too_many_values_are_looked_at_from_time_to_time(relay, monkeypatch):
     points = [(n * 60, n % 2) for n in range(1440, 0, -1)]
     exact = look(relay, points)
@@ -94,6 +115,9 @@ def test_too_many_values_are_looked_at_from_time_to_time(relay, monkeypatch):
     found = look(relay, points, most=700, monkeypatch=monkeypatch)
     assert found.about and 100 < len(found.times) < 720
     assert abs(found.total - exact.total) < 0.1 * exact.total
+    # What it says of now is right
+    for last in (0, 1):
+        assert look(relay, [*points[:-1], (20, last)], most=700, monkeypatch=monkeypatch).now is bool(last)
 
 
 def test_the_strip_shows_what_was_only_short(relay):
@@ -127,6 +151,37 @@ def test_an_answer_stands_for_a_while(relay):
     moment[0] += 10.1
     ask()
     assert len(asked) == 3
+    # The one that had run out isn't kept
+    assert len(kept._found) == 1
+
+
+def test_those_who_ask_at_once_get_one_answer(relay):
+    asked = []
+
+    class Slow(MemoryStore):
+        async def range(self, *given, **more):
+            asked.append(1)
+            await asyncio.sleep(0.02)
+            if len(asked) > 1:
+                raise StoreError("Not there")
+            return await super().range(*given, **more)
+
+    async def all_at_once():
+        kept, slow = Histories(), Slow()
+
+        def ask(span):
+            return kept.of(slow, relay, span, NOON, bool, ())
+
+        given_up = asyncio.create_task(ask(DAY))
+        others = asyncio.gather(*(ask(DAY) for _ in range(8)))
+        await asyncio.sleep(0)
+        given_up.cancel()
+        found = await others
+        assert len(asked) == 1 and all(one is found[0] for one in found)
+        failed = await asyncio.gather(*(ask(60) for _ in range(3)), return_exceptions=True)
+        assert len(asked) == 2 and all(isinstance(one, StoreError) for one in failed) and not kept._reading
+
+    asyncio.run(all_at_once())
 
 
 def points_of(store, measurement, *values):  # noqa: F811
@@ -151,6 +206,19 @@ def said_by(page):
     return re.sub(r"<[^>]+>", " ", page).replace("\u00a0", " ")
 
 
+def test_a_switch_is_seen_at_once(client, board, valves, store, daemon):  # noqa: F811
+    state = next(one for one in valves.measurements if one.storage_unit == "bool")
+    thing = {**chosen(state), "off_color": "yellow"}
+    widget = client.boards.add_widget(board.id, "history", "", {"things": [thing]})
+    points_of(store, state, (9 * DAY, 0))
+    page = part(client, widget)
+    assert "Off for more than 7 d" in " ".join(said_by(page).split()) and "dot c-yellow" in page
+    daemon.values = {state.id: {"time": (datetime.now(UTC) - timedelta(seconds=5)).isoformat(), "value": 1.0}}
+    page = part(client, widget)
+    found = " ".join(said_by(page).split())
+    assert "On for 5 s" in found and "1 time in 7 d" in found and "dot c-green" in page
+
+
 def test_how_much_of_the_time_is_known(client, board, valves, store):  # noqa: F811
     state = next(one for one in valves.measurements if one.storage_unit == "bool")
     widget = client.boards.add_widget(board.id, "history", "", {"things": [chosen(state)], "length": 30})
@@ -171,6 +239,7 @@ def test_what_isnt_there_is_said(client, board, valves, store):  # noqa: F811
 
     store.range = store.before = down
     other = client.boards.add_widget(board.id, "history", "", {"things": [chosen(state)], "length": 3})
-    assert "InfluxDB didn" in part(client, other)
+    page = part(client, other)
+    assert "InfluxDB didn" in page and "Reading the past" not in page
     client.devices.delete(valves.id, clear_uses=True)
     assert "1 measurement isn" in part(client, widget)

@@ -155,6 +155,27 @@ def test_it_keeps_the_file_it_was_made_with(make, database):
         assert not session.query(SetupFile).count()
 
 
+def test_a_dashboard_is_arranged_for_a_phone(make, boards):
+    blueprint = copy.deepcopy(BREWING)
+    gauge, relay, control = blueprint["parts"][0]["dashboard"]["rows"][0]["widgets"]
+    relay["phone"], control["phone"] = {"position": 3, "height": 90}, {"position": 1, "hidden": True}
+    setups = make(blueprint)
+    started = answered(setups)
+    setups.answer(started.id, parts=["boil"])
+    (board,) = setups.dashboards_of(setups.add(started.id))
+    named = {one.id: one for one in boards.get(board.id).widgets}
+    found = [named[id] for id in boards.get(board.id).phone_order]
+    # The one without a position is after those that have one
+    assert [one.name for one in found] == ["Control", "Relay", "Wort"]
+    assert [(one.phone_height, one.phone_hidden) for one in found] == [(None, True), (90, False), (None, False)]
+    # Without any it follows the grid
+    setups = make()
+    started = answered(setups)
+    setups.answer(started.id, parts=["boil"])
+    (board,) = setups.dashboards_of(setups.add(started.id))
+    assert not boards.get(board.id).phone_own
+
+
 def everything(devices, boards):
     return (
         [one.name for one in devices.all()],

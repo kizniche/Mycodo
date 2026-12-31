@@ -75,9 +75,12 @@ BLUEPRINT = {
                 "widgets": [
                     {
                         "kind": "gauge",
-                        "name": "CPU temperature",
+                        "name": "CPU",
+                        "phone": {"position": 1},
                         "options": {
                             "measurement": {"measurement": "heat.0"},
+                            "show_name": False,
+                            "show_measurement": False,
                             "minimum": 20,
                             "maximum": 100,
                             "ranges": [
@@ -89,23 +92,16 @@ BLUEPRINT = {
                     },
                     {
                         "kind": "gauge",
-                        "name": "CPU use",
-                        "options": {
-                            "measurement": {"measurement": "load.3"},
-                            "style": "arc",
-                            "minimum": 0,
-                            "maximum": 100,
-                        },
-                    },
-                    {
-                        "kind": "gauge",
                         "name": "Memory",
+                        "phone": {"position": 3},
                         "options": {
                             "measurement": {"measurement": "memory.1"},
                             "style": "arc",
                             "minimum": 0,
                             "maximum_of": {"measurement": "memory.5"},
                             "show_maximum": True,
+                            "show_name": False,
+                            "show_measurement": False,
                             "ranges": [
                                 {"counted": "part", "to_part": 80, "color": "green"},
                                 {"counted": "part", "from_part": 80, "to_part": 90, "color": "yellow"},
@@ -116,17 +112,49 @@ BLUEPRINT = {
                     {
                         "kind": "gauge",
                         "name": "Disk",
+                        "phone": {"position": 5},
                         "options": {
                             "measurement": {"measurement": "disk.1"},
                             "style": "arc",
                             "minimum": 0,
                             "maximum_of": {"measurement": "disk.3"},
                             "show_maximum": True,
+                            "show_name": False,
+                            "show_measurement": False,
                             "ranges": [
                                 {"counted": "part", "to_part": 80, "color": "green"},
                                 {"counted": "part", "from_part": 80, "to_part": 90, "color": "yellow"},
                                 {"counted": "part", "from_part": 90, "color": "red", "name": "Nearly full"},
                             ],
+                        },
+                    },
+                ],
+            },
+            {
+                "height": 3,
+                "widgets": [
+                    {
+                        "kind": "measurement",
+                        "phone": {"position": 2},
+                        "options": {
+                            "values": [{"measurement": {"measurement": "load.3"}, "name": "CPU use", "decimals": 0}],
+                            "show_time": False,
+                        },
+                    },
+                    {
+                        "kind": "measurement",
+                        "phone": {"position": 4},
+                        "options": {
+                            "values": [{"measurement": {"measurement": "memory.0"}, "name": "Free memory"}],
+                            "show_time": False,
+                        },
+                    },
+                    {
+                        "kind": "measurement",
+                        "phone": {"position": 6},
+                        "options": {
+                            "values": [{"measurement": {"measurement": "disk.0"}, "name": "Free on the disk"}],
+                            "show_time": False,
                         },
                     },
                 ],
@@ -142,8 +170,6 @@ BLUEPRINT = {
                             "show_time": False,
                             "values": [
                                 {"measurement": {"measurement": "uptime.0"}, "name": "Uptime"},
-                                {"measurement": {"measurement": "disk.0"}, "name": "Free on the disk"},
-                                {"measurement": {"measurement": "memory.0"}, "name": "Free memory"},
                                 {"measurement": {"measurement": "fan.0"}, "name": "Fan", "decimals": 0},
                             ],
                         },
@@ -160,6 +186,7 @@ BLUEPRINT = {
                                     "on_text": "Too low",
                                     "off_text": "All right",
                                     "color": "red",
+                                    "off_color": "green",
                                 },
                             ],
                             "length": 30,

@@ -4,11 +4,12 @@ The values of the time it looks at are made into stretches in which it was on, w
 stored when it changes holds until the next one. Any other holds until its device has missed three measurements.
 """
 
+import asyncio
 import math
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
 from mycodo.measurements import Function, MeasurementStore, Point
@@ -32,10 +33,12 @@ class Stretch:
     end: datetime
     # None: it isn't known
     on: bool | None
+    # How many seconds in it aren't known: not counted
+    without: float = 0.0
 
     @property
     def seconds(self) -> float:
-        return (self.end - self.start).total_seconds()
+        return (self.end - self.start).total_seconds() - self.without
 
 
 @dataclass(frozen=True)
@@ -82,14 +85,14 @@ class History:
             if one.on is None:
                 unknown = one.seconds
                 continue
+            before = found[-1] if found else None
             if (
                 one.on
-                and found
-                and unknown
-                and unknown <= BRIDGED
-                and (one.start - found[-1].end).total_seconds() <= unknown
+                and before is not None
+                and 0 < unknown <= BRIDGED
+                and (one.start - before.end).total_seconds() <= unknown
             ):
-                found[-1] = Stretch(found[-1].start, one.end, True)
+                found[-1] = Stretch(before.start, one.end, True, before.without + unknown)
             elif one.on:
                 found.append(one)
             unknown = 0.0
@@ -133,14 +136,22 @@ def stretches(
     return found
 
 
+def _read_as(
+    one: Measured, is_on: Callable[[float], bool | None]
+) -> tuple[Callable[[float], bool | None], float | None]:
+    """What a stored value of a measurement says, and for how many seconds it stands."""
+    measurement, period = one.measurement, one.device.period
+    holds = None if measurement.on_change or not period else MISSED * period
+    return ((lambda value: None if value < 0 else is_on(value)) if measurement.on_change else is_on), holds
+
+
 async def history(
     store: MeasurementStore, one: Measured, start: datetime, now: datetime, is_on: Callable[[float], bool | None]
 ) -> History:
     """How a measurement was from ``start`` up to now. Raises StoreError."""
     measurement, period = one.measurement, one.device.period
     seconds = (now - start).total_seconds()
-    holds = None if measurement.on_change or not period else MISSED * period
-    known = (lambda value: None if value < 0 else is_on(value)) if measurement.on_change else is_on
+    known, holds = _read_as(one, is_on)
     points = None
     if measurement.on_change or not period or seconds / period <= 2 * VALUES_MOST:
         points = await read_values(
@@ -149,10 +160,50 @@ async def history(
     if points is not None and len(points) <= VALUES_MOST:
         return History(stretches(points, start, now, known, holds))
     apart = moments_apart(math.ceil(seconds / VALUES_MOST))
-    points = await store.aggregate(measurement.id, start, now, timedelta(seconds=apart), Function.LAST)
+    windows = await store.aggregate(measurement.id, start, now, timedelta(seconds=apart), Function.LAST)
+    # Each has the time its window ended: the last one ends now, and would say nothing of now
+    points = [
+        replace(point, time=max(windows[at - 1].time if at else start, point.time - timedelta(seconds=apart)))
+        for at, point in enumerate(windows)
+    ]
     before = await store.before(measurement.id, start) if measurement.on_change else None
     found = [before, *points] if before is not None else points
     return History(stretches(found, start, now, known, holds and max(holds, 1.5 * apart)), about=True)
+
+
+def brought_up(
+    found: History,
+    one: Measured,
+    newest: Point | None,
+    start: datetime,
+    now: datetime,
+    is_on: Callable[[float], bool | None],
+) -> History:
+    """A history with the newest value there is, which the store has a few seconds later, and up to now.
+
+    :param newest: from its time on, nothing but this value says how it was. None: it isn't known
+    """
+    if not found.stretches:
+        return found
+    ends = found.stretches[-1].end
+    since = None if newest is None else max(start, min(newest.time, now - timedelta(milliseconds=1)))
+    until = ends if since is None else min(ends, since)
+    parts = [
+        replace(part, start=max(part.start, start), end=min(part.end, until))
+        for part in found.stretches
+        if part.end > start and part.start < until
+    ]
+    if newest is not None and since is not None:
+        if parts and parts[-1].end < since:
+            # An answer that was kept ends before the newest value
+            parts[-1] = replace(parts[-1], end=since)
+        known, holds = _read_as(one, is_on)
+        for new in stretches([newest], since, now, known, holds):
+            if parts and parts[-1].on is new.on:
+                parts[-1] = replace(parts[-1], end=new.end)
+            else:
+                parts.append(new)
+    return History(parts, found.about)
 
 
 def drawn(found: History, on: bool | None) -> str:
@@ -181,11 +232,13 @@ def drawn(found: History, on: bool | None) -> str:
 
 class Histories:
     """The histories that were worked out last. A device that measures every second has news as often, and reading a
-    month for each would keep a Raspberry Pi busy: an answer stands for a multiple of the time that it took."""
+    month for each would keep a Raspberry Pi busy: an answer stands for a multiple of the time that it took. Who asks
+    while it's being read waits for the same answer."""
 
     def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
         self._clock = clock
         self._found: OrderedDict[tuple[object, ...], tuple[float, History]] = OrderedDict()
+        self._reading: dict[tuple[object, ...], asyncio.Task[History]] = {}
 
     async def of(
         self,
@@ -199,14 +252,26 @@ class Histories:
         """:param span: how many seconds up to now
         :param by: what ``is_on`` goes by, which tells one from another"""
         key = (one.measurement.id, one.device.period, span, *by)
-        until, found = self._found.get(key, (0.0, None))
+        # A long one can take a megabyte or two: none stays after its time
         began = self._clock()
-        if found is not None and began < until:
+        for old in [old for old, (until, _) in self._found.items() if until <= began]:
+            del self._found[old]
+        if key in self._found:
+            return self._found[key][1]
+
+        async def read() -> History:
+            try:
+                found = await history(store, one, now - timedelta(seconds=span), now, is_on)
+            finally:
+                del self._reading[key]
+            done = self._clock()
+            self._found[key] = done + min(KEPT_MOST, max(KEPT_LEAST, TIMES * (done - began))), found
+            while len(self._found) > KEPT:
+                self._found.popitem(last=False)
             return found
-        found = await history(store, one, now - timedelta(seconds=span), now, is_on)
-        done = self._clock()
-        self._found[key] = done + min(KEPT_MOST, max(KEPT_LEAST, TIMES * (done - began))), found
-        self._found.move_to_end(key)
-        while len(self._found) > KEPT:
-            self._found.popitem(last=False)
-        return found
+
+        if key not in self._reading:
+            self._reading[key] = asyncio.create_task(read(), name="on-off-history")
+            # Whoever asked can be gone by then, and an error with nobody to hear it isn't one
+            self._reading[key].add_done_callback(lambda task: task.cancelled() or task.exception())
+        return await asyncio.shield(self._reading[key])

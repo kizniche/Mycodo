@@ -160,6 +160,7 @@ class PlannedWidget:
     name: str
     place: tuple[int, int, int, int]
     options: Mapping[str, Any]
+    phone: Mapping[str, Any]
 
 
 @dataclass(frozen=True, slots=True)
@@ -692,9 +693,13 @@ class SetupService:
         for board in plan.dashboards:
             try:
                 made_board = self._dashboards.add(board.name)
+                own: dict[str, Mapping[str, Any]] = {}
                 for widget in board.widgets:
                     options = _settled(widget.options, made)
-                    self._dashboards.add_widget(made_board.id, widget.kind, widget.name, options, widget.place)
+                    place = widget.place
+                    added = self._dashboards.add_widget(made_board.id, widget.kind, widget.name, options, place)
+                    own[added.id] = widget.phone
+                self._for_a_phone(made_board.id, own)
                 boards.append((board.part, made_board.id))
             except (InvalidOptions, ServiceError, _LeftOut) as error:
                 if not plan.problems:
@@ -720,6 +725,20 @@ class SetupService:
                 raise _LeftOut(f"It measures nothing on channel {number}")
             device = self._devices.update_measurement(measurement.id, **given)
         return device
+
+    def _for_a_phone(self, dashboard_id: str, own: Mapping[str, Mapping[str, Any]]) -> None:
+        """Arrange a dashboard for a phone, as its Blueprint has it. Those without a position are after the others.
+
+        :param own: by the widget's ID, in the order of the grid
+        """
+        if any(own.values()):
+            placed = [id for id, one in own.items() if "position" in one]
+            self._dashboards.arrange_phone(
+                dashboard_id,
+                order=sorted(placed, key=lambda id: int(own[id]["position"])),
+                heights={id: int(one["height"]) for id, one in own.items() if "height" in one},
+                hidden={id: True for id, one in own.items() if one.get("hidden")},
+            )
 
     def _have_it_use(self, plan: Plan, swap: Swap, info: SetupInfo | None, made: Mapping[str, DeviceInfo]) -> None:
         """Put the new piece of equipment where the setup has the one before."""
@@ -1337,7 +1356,9 @@ class _Planner:
         for widget, options in there:
             assert widget.place is not None
             x, y, wide, high = widget.place
-            yield PlannedWidget(widget.kind, widget.name, (x, y - sum(row < y for row in empty), wide, high), options)
+            yield PlannedWidget(
+                widget.kind, widget.name, (x, y - sum(row < y for row in empty), wide, high), options, widget.phone
+            )
 
     def _widgets(self, rows: Sequence[Row]) -> Iterator[PlannedWidget]:
         """Those that have something to show, where the others leave their room to them."""
@@ -1347,7 +1368,7 @@ class _Planner:
             shares, x = sum(widget.width for widget, _ in there), 0
             for index, (widget, options) in enumerate(there):
                 ends = round(COLUMNS * sum(one.width for one, _ in there[: index + 1]) / shares)
-                yield PlannedWidget(widget.kind, widget.name, (x, y, ends - x, row.height), options)
+                yield PlannedWidget(widget.kind, widget.name, (x, y, ends - x, row.height), options, widget.phone)
                 x = ends
             y += row.height if there else 0
 

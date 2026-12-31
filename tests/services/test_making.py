@@ -291,4 +291,10 @@ def test_what_a_blueprint_of_mycodo_adds_can_be_saved_as_one(database, tmp_path,
         dashboards=[one.id for one in setups.dashboards_of(done)],
     )
     again = read(made.text, "again.py")
+    # Also what's its own on a phone
+    was, now = (
+        [dict(one.phone) for row in found.parts[0].rows for one in row.widgets if one.phone]
+        for found in (setups.blueprint(blueprint), again)
+    )
+    assert now == was
     assert len(again.parts[0].widgets) == len(boards.get(setups.dashboards_of(done)[0].id).widgets)

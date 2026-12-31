@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from mycodo.registry import Registry
+from mycodo.registry import InvalidOptions, Registry
 from mycodo.registry import options as option_tools
 from mycodo.web.daemon import DaemonRefused
 from mycodo.widgets import WIDGETS
@@ -111,6 +111,13 @@ def test_a_gauge_shows_how_much_of_how_much(client, board, daemon):  # noqa: F81
     del daemon.values[by[5].id]
     found = part(client, widget).replace("\u00a0", " ")
     assert ">3.70<" in found and ">GB<" in found
+    # Then nothing says how full it is
+    assert "Nearly full" not in found and 'g-filled "' in found
+    daemon.values[by[5].id] = value(now(), 0)
+    assert ">of 0 MB<" in part(client, widget).replace("\u00a0", " ")
+    # A maximum that measures something else is refused
+    with pytest.raises(InvalidOptions, match="maximum_of"):
+        client.boards.update_widget(widget.id, options=options | {"maximum_of": {"measurement": by[4].id}})
     # One that's set, with a unit that isn't automatic
     fan = client.devices.add("input", "fan_speed").measurements[0]
     options = {**chosen(fan), "maximum": 6000, "show_maximum": True}
@@ -129,6 +136,11 @@ def test_a_length_of_time_is_written_as_people_say_it(client, board, daemon):  #
     # The numbers of its scale are those of a calendar
     assert ">12\u00a0h<" in part(client, gauge)
     assert "1\u00a0d 1\u00a0h 36\u00a0min" in client.get("/inputs").text
+    # Only such a length is written smaller, however long a number is
+    other = client.devices.add("input", "system_temperature").measurements[0]
+    plain = client.boards.add_widget(board.id, "measurement", "", {"values": [chosen(other)], "show_unit": False})
+    daemon.values[other.id] = value(now(), 1234567890.0)
+    assert '<b data-size="1.7">1,234,567,890</b>' in part(client, plain)
     # On its page that's a choice beside the units
     page = client.get(f"/inputs/{uptime.id}").text
     assert '<option value="">Automatic, by how large it is</option>' in page and '<option value="second">' in page

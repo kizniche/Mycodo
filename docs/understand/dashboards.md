@@ -94,7 +94,7 @@ A gauge shows one value on a scale, so you can tell from a distance whether it's
 
 **Minimum** and **Maximum** are the ends of the scale. If you leave them empty, Mycodo picks ends that suit what's measured, such as 0 to 100 for a humidity in percent.
 
-The end of the scale can be a measurement as well. Select one under **Maximum from a measurement** for anything that has a limit which isn't the same everywhere: the used and the total size of a disk, or the weight of a keg and what it weighed when it was full. With **Show the maximum beside the value** the gauge then reads "24 of 30 GB".
+The end of the scale can be a measurement as well. Select one under **Maximum from a measurement** for anything that has a limit which isn't the same everywhere: the used and the total size of a disk, or the weight of a keg and what it weighed when it was full. It has to measure the same kind of thing as the gauge. With **Show the maximum beside the value** the gauge then reads "24 of 30 GB".
 
 Under **Color ranges** you define which values are good and which aren't, with as many ranges as you need. For a tent, that could be blue up to 18 °C, green from 18 to 26 °C, and red from 26 °C. If you give a range a name, such as "Too warm", it's shown whenever the value is in that range. Where two ranges meet, the value belongs to the later one in the list. A range can also go by **How full the gauge is, in %**, so that "from 90" is right for a disk of any size.
 
@@ -115,7 +115,7 @@ An indicator tells you what's the case right now. For many things that isn't the
 
 For each thing you add, it shows whether it's on and since when, a strip in which you can see when it was on, how often that was, and for how long in total. The share of the time and the longest time can be added, and anything you don't need can be turned off.
 
-A thing is a measurement. As with an indicator, **On from** and **On up to** set for which values it counts as on, and if both are empty, that's anything but 0. The state of an Output works without setting anything, and "over 60 °C" works just as well. You can also write your own words for the two states, such as "Running" and "Standing still".
+A thing is a measurement. As with an indicator, **On from** and **On up to** set for which values it counts as on, and if both are empty, that's anything but 0. The state of an Output works without setting anything, and "over 60 °C" works just as well. You can also write your own words for the two states, such as "Running" and "Standing still", and choose their colors.
 
 Where the strip is empty, Mycodo doesn't know, because it wasn't running or the sensor didn't respond. That time doesn't count toward the share, and the widget says how much is known: "3 times in the known 5 d of 30 d". If it was no more than 10 minutes, as during an update, and the thing was on both before and after it, it counts as having been on once.
 

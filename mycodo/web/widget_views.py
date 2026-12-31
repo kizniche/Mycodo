@@ -6,10 +6,10 @@ A graph's values aren't here: it asks for them itself (see ``mycodo.web.graphs``
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
-from mycodo.measurements import MeasurementStore
+from mycodo.measurements import MeasurementStore, Point
 from mycodo.registry import Registry
 from mycodo.registry.commands import offered
 from mycodo.services import DeviceInfo, WidgetInfo
@@ -45,6 +45,8 @@ class ShownValue:
     old: bool = False
     # As a number, in the unit it's shown in
     number: float | None = None
+    # A length of time of several units, which is written smaller
+    long: bool = False
 
 
 @dataclass
@@ -67,6 +69,8 @@ class ShownHistory:
 
     name: str
     color: str
+    # That of the dot beside what it's at now
+    dot: str = "gray"
     # on, off or unknown, and what the user calls it
     state: str = "unknown"
     called: str = ""
@@ -183,6 +187,7 @@ def _told(name: str, item: Mapping[str, Any], known: histories.History, span: fl
     if known.now is not None:
         found.state = "on" if known.now else "off"
         found.called = str(item.get("on_text" if known.now else "off_text") or "")
+        found.dot = found.color if known.now else str(item.get("off_color") or "gray")
     found.lasted, found.longer = long(known.lasted), known.longer
     times = known.times
     found.times, found.total = len(times), long(known.total)
@@ -250,6 +255,8 @@ class Views:
             return [chosen(options), chosen(options, option="maximum_of")]
         if info.kind == "indicator":
             return [chosen(item) for item in items(options, "lights")]
+        if info.kind == "history":
+            return [chosen(item) for item in items(options, "things")]
         device = self.devices.get(chosen(options, "device"))
         if device is None or (info.kind == "device" and not options.get("show_values")):
             return []
@@ -325,6 +332,9 @@ class Views:
         low, high = gauges.scale(end(options.get("minimum")), most, fixed, self._usual(one, unit, at), at)
         ranges = []
         for item in items(options, "ranges"):
+            if item.get("counted") == "part" and most is None and chosen(options, option="maximum_of"):
+                # How full it is can't be told
+                continue
             color, name = str(item.get("color") or "green"), str(item.get("name") or "")
             ends = [end(item.get("from_value")), end(item.get("to_value"))]
             if item.get("counted") == "part":
@@ -334,9 +344,9 @@ class Views:
         if options.get("show_maximum") and at is not None and most is not None:
             decimals = options.get("decimals")
             if by_size:
-                shown.text, beside = written_of(at, high, by_size, decimals)
+                shown.text, beside = written_of(at, most, by_size, decimals)
             else:
-                beside = f"of {round_number(high)} {symbol if options.get('show_unit', True) else ''}".rstrip()
+                beside = f"of {round_number(most)} {symbol if options.get('show_unit', True) else ''}".rstrip()
             shown.text, shown.symbol = unbroken(shown.text), unbroken(beside)
         found.gauge = gauges.draw(
             options.get("style") != "arc",
@@ -409,14 +419,26 @@ class Views:
         self, info: WidgetInfo, store: MeasurementStore, kept: histories.Histories, now: datetime
     ) -> None:
         """Work out what an On/Off History shows. Raises StoreError."""
-        found = {}
+        found, span = {}, span_of(info.options)
+        start = now - timedelta(seconds=span)
         for place, item in enumerate(items(info.options, "things")):
             one = self.measured.get(chosen(item))
             if one is not None:
                 by = (item.get("on_from"), item.get("on_to"))
                 is_on = _switched(item, lambda value: value)
-                found[place] = await kept.of(store, one, span_of(info.options), now, is_on, by)
+                known = await kept.of(store, one, span, now, is_on, by)
+                found[place] = histories.brought_up(known, one, self._newest(one), start, now, is_on)
         self.histories[info.id] = found
+
+    def _newest(self, one: graphs.Measured) -> Point | None:
+        """The newest value the daemon has of a measurement, as it's stored."""
+        point = self.latest.get(one.measurement.id)
+        try:
+            if point is not None:
+                return Point(one.measurement.id, datetime.fromisoformat(str(point["time"])), float(point["value"]))
+        except (KeyError, ValueError, TypeError):
+            pass
+        return None
 
     def _history(self, found: ShownWidget) -> None:
         options = found.options
@@ -543,6 +565,7 @@ class Views:
         if by_size := graphs.by_size(measurement):
             found.text, unit = written(value, by_size, decimals)
             found.text, found.symbol = unbroken(found.text), unit if options.get("show_unit", True) else ""
+            found.long = not unit
         elif decimals is not None:
             found.text = f"{value:,.{int(decimals)}f}"
         elif graphs.is_on_off(measurement):

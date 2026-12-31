@@ -406,6 +406,7 @@ def add_pages(
         problem = "" if store is not None else NO_STORE
         if store is not None:
             try:
+                await views.ask(site.daemon, [info])
                 await views.look_back(info, store, looked_back, datetime.now(UTC))
             except StoreError as error:
                 logger.warning("An On/Off History has no values: %s", error)

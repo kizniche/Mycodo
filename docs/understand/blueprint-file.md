@@ -146,6 +146,8 @@ A dashboard is made of `rows`. Each has a `height`, and its widgets share the wi
 
 If you need every widget in one exact spot, leave out `rows` and give the dashboard a list of `widgets`, each with a `place`: its column, its row, its width, and its height, on a grid of 24 columns.
 
+On a phone the widgets are one below the other, from left to right and from top to bottom. Where another order is better there, such as each value right after its own gauge, give the widgets a `phone` with a `position`, counted from 1. Those without one follow after them. It can also have a `height` in pixels, and `hidden` leaves the widget out on a phone.
+
 ## Parts
 
 For something larger, replace `add` and `dashboard` with `parts`. Each has an `id`, a `name`, its own `questions`, `add`, and `dashboard`, and can be set up without the others. Questions and devices that several parts need go above the parts, where they're asked and added once. `"chosen": False` leaves a part unticked until someone wants it.
