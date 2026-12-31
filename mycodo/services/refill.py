@@ -15,14 +15,20 @@ from mycodo.registry import options as option_tools
 from mycodo.registry.blueprints import referred
 
 _EMPTY: tuple[Any, ...] = (None, "", [], {})
-# In what's expected: a value that a user gave, which may be another one by now
-ANY = object()
+
+
+@dataclass(frozen=True, slots=True)
+class Given:
+    """In what's expected: a value that a user gave as an answer. It may be another one by now."""
+
+    value: Any
 
 
 @dataclass(frozen=True, slots=True)
 class Wanted:
     """In what's expected: the equipment that a question had, which was deleted."""
 
+    # "": it isn't a question's, but another device of the setup that was deleted
     question: str
     # What records the state of the channel, and not the channel
     state: bool = False
@@ -157,8 +163,11 @@ def _is_item(value: Any) -> bool:
 
 def _alike(expected: Mapping[str, Any], other: Any) -> bool:
     """Whether what the file sets of it is the same, apart from what it names."""
+    if not isinstance(other, Mapping):
+        return False
     plain = {name: one for name, one in expected.items() if isinstance(one, str | int | float) or one is None}
-    return isinstance(other, Mapping) and all(name in other and other[name] == one for name, one in plain.items())
+    now = {name: one.value if isinstance(one, Given) else one for name, one in other.items()}
+    return all(name in now and now[name] == one for name, one in plain.items())
 
 
 def _fits(expected: Any, now: Any) -> bool:

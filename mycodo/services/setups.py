@@ -610,8 +610,9 @@ class SetupService:
         isn't clear by that is named."""
         blueprint, there = self.blueprint(info.blueprint_id), self.there(info)
         every, questions = self.equipment(info), blueprint.questions_of(info.parts)
-        deleted = {str(one.question["id"]) for one in every if one.device is None}
-        # The same equipment can be the answer to several
+        # The same equipment can be the answer to several, and is wanted under the name of the first
+        named = [(str(one.question["id"]), one.value) for one in every if one.device is None]
+        deleted = {name: next(first for first, of in named if of == value) for name, value in named}
         these = {str(one.question["id"]) for one in every if one.value == swap.held.value}
         target = str(swap.held.question["type"])
         plan = Plan(blueprint, info.name, list(info.parts), questions, _known(info))
@@ -632,6 +633,8 @@ class SetupService:
             device = there[name]
             module = self.module(device.kind, device.module)
             labels = {str(one["id"]): str(one.get("label", one["id"])) for one in module.options} if module else {}
+            # The file can have been changed since, and set one that there isn't
+            options = {id: one for id, one in options.items() if id in labels}
             for gap in note("device", device.id, device.name, options, device.options):
                 if gap.taken_out:
                     option = gap.path.partition(".")[0]
@@ -1006,10 +1009,10 @@ class _Planner:
         info: SetupInfo,
         questions: Sequence[Mapping[str, Any]],
         chosen: Mapping[str, Mapping[str, Any]],
-        deleted: Collection[str] | None = None,
+        deleted: Mapping[str, str] | None = None,
     ) -> None:
         """
-        :param deleted: for ``as_it_was``: the questions whose equipment was deleted
+        :param deleted: for ``as_it_was``: the questions whose equipment was deleted, each with the one it's wanted as
         """
         self._service, self._plan, self._info, self._deleted = service, plan, info, deleted
         self._questions, self._chosen = {str(one["id"]): one for one in questions}, chosen
@@ -1233,6 +1236,13 @@ class _Planner:
             raise _LeftOut(f"It needs {found.title}, which {how}")
         return found
 
+    def _was_deleted(self, name: str) -> bool:
+        """For ``as_it_was``: whether a device of the file isn't there, though the answers don't leave it out."""
+        if self._deleted is None or name in self._by_name:
+            return False
+        items = self._plan.blueprint.items_of(self._plan.parts)
+        return any(item.name == name and self._holds(item.only_if) for _, item in items)
+
     def _resolved(self, value: Any) -> Any:
         """A value of the file with the answers in it, and Stands for other devices. Raises _LeftOut when it's
         nothing without what's left out."""
@@ -1243,6 +1253,8 @@ class _Planner:
                 return self._state(str(value["state"]))
             if (named := referred(value)) is not None:
                 target, _, channel = named[1].partition(".")
+                if self._was_deleted(target):
+                    return refill.Wanted("")
                 self._need(target)
                 return Stands(named[0], target, int(channel or 0))
             return {name: self._resolved(one) for name, one in value.items()}
@@ -1268,6 +1280,8 @@ class _Planner:
         """The measurement that records what a channel is at."""
         if name not in self._questions:
             of, _, number = name.partition(".")
+            if self._was_deleted(of):
+                return refill.Wanted("")
             self._need(of)
             return Stands("state", of, int(number or 0))
         value = self._answered(name)
@@ -1285,9 +1299,9 @@ class _Planner:
         question = self._questions[name]
         value = self._plan.answers.get(name) if name in self._shown else None
         if question["type"] not in EQUIPMENT:
-            return value if self._deleted is None else refill.ANY
+            return value if self._deleted is None else refill.Given(value)
         if value and self._deleted is not None and name in self._deleted:
-            return refill.Wanted(name)
+            return refill.Wanted(self._deleted[name])
         if not value:
             raise _LeftOut(f"It needs an answer to “{question.get('label', name)}”")
         if "new" not in value and "with" not in value:

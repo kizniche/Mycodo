@@ -345,6 +345,50 @@ def test_the_second_of_two_isnt_put_where_the_first_was(two, devices, boards):  
     assert [one["measurement"] for one in options["conditions"]] == [measured(one, 0) for one in probes[2:]]
 
 
+def test_what_cant_be_the_other_one_by_an_answer_or_another_device(make, devices, boards):  # noqa: F811
+    """Two conditions with the same number, one of them by an answer. Two gauges, one for a device of the file."""
+    of_air = {"measurement": {"answer": "air"}, "above": 5}
+    of_water = {"measurement": {"answer": "water"}, "above": {"answer": "limit"}}
+    control = {**TWO["add"][0], "options": {"conditions": [of_air, of_water]}}
+    extra = {"as": "extra", "input": "test_sensor", "name": "Extra", "options": {"city": "Gent"}}
+    first, second = TWO["dashboard"]["widgets"]
+    second = second | {"options": {"measurement": {"measurement": "extra.0"}}}
+    limit = {"id": "limit", "type": "number", "label": "Limit"}
+    changed = {"questions": [*TWO["questions"], limit], "add": [control, extra]}
+    setups = make(TWO | changed | {"dashboard": {"widgets": [first, second]}})  # noqa: F811
+    probes = [devices.add("input", "test_sensor", name="Probe", options=CITY["options"]) for _ in range(3)]
+    started = setups.begin("two")
+    answers = {"air": measured(probes[0], 0), "water": measured(probes[1], 0), "limit": 5}
+    setups.answer(started.id, answers=answers)
+    info = setups.add(started.id)
+    there = setups.there(info)
+    conditions = there["control"].options["conditions"]
+    devices.update(there["control"].id, options=there["control"].options | {"conditions": conditions[1:]})
+    (board,) = setups.dashboards_of(info)
+    air, other = sorted(boards.get(board.id).widgets, key=lambda one: one.x)
+    boards.delete_widget(air.id)
+    for one in (*probes[:2], there["extra"]):
+        devices.delete(one.id, clear_uses=True)
+    plan, info = swap_sensor(setups, info, "air", measured(probes[2], 0))
+    assert plan.swap.unclear == ["Control", "Gauge (dashboard Two)"]
+    assert boards.widget(other.id).options["measurement"] is None
+    assert setups.there(info)["control"].options["conditions"][0]["measurement"] is None
+
+
+def test_one_sensor_for_two_questions_is_put_wherever_it_was(make, devices, boards):  # noqa: F811
+    setups = make(TWO)  # noqa: F811
+    old, new = (devices.add("input", "test_sensor", name="Probe", options=CITY["options"]) for _ in range(2))
+    started = setups.begin("two")
+    setups.answer(started.id, answers={"air": measured(old, 0), "water": measured(old, 0)})
+    info = setups.add(started.id)
+    devices.delete(old.id, clear_uses=True)
+    plan, info = swap_sensor(setups, info, "water", measured(new, 0))
+    assert plan.swap.unclear == []
+    (board,) = setups.dashboards_of(info)
+    assert [one.options["measurement"] for one in boards.get(board.id).widgets] == [measured(new, 0)] * 2
+    assert [one["measurement"] for one in setups.there(info)["control"].options["conditions"]] == [measured(new, 0)] * 2
+
+
 def test_what_was_changed_since_and_is_empty_is_named(two, devices):  # noqa: F811
     setups, info, probes = two  # noqa: F811
     control = setups.there(info)["control"]
