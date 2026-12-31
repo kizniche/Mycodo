@@ -192,13 +192,19 @@ a.full-out { display: none; }
 /* What a widget shows follows from the room it has, whatever the height of a row is. The heights here are those of
    the place on the grid, 8 pixels more than the widget's own: 28, 56, 84 and 112 with 1 to 4 rows as they come. */
 :root:not(.dash-phone) .grid-stack[data-ready] > .grid-stack-item { container-type: size; }
+/* What a program is at and its buttons matter more than its drawing, and that more than the names under it */
+@container (height < 210px) {
+  .kind-program .w-legend { display: none; }
+  .kind-program .w-graph { min-height: 50px; }
+}
+@container (height < 170px) {
+  .kind-program .w-graph { display: none; }
+}
 @container (height < 150px) {
   /* The names and values under a graph would leave no room for the graph */
   .w-legend { display: none; }
   .w-plot { min-height: 0; }
   .kind-graph .w-body { padding-block: 2px; overflow: hidden; }
-  /* A low program is what's said of it, and its buttons */
-  .kind-program .w-graph { display: none; }
   /* Several values are beside each other in a narrow one too, and smaller for it */
   .w-values { --wide: 100cqw; grid-template-columns: repeat(auto-fit, minmax(min(56px, 100%), 1fr)); }
   .w-values:has(> :nth-child(2)) { --wide: 8.5cqw; }
