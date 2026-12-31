@@ -4,6 +4,8 @@ __Action__: A single thing that's done when a Function runs, or when an Input st
 
 __Active__: The state of a device that's been activated. An inactive device does nothing, but keeps its settings.
 
+__Blueprint__: Sets up several devices and a dashboard that belong together, after asking a few questions. [More](understand/blueprints.md)
+
 __Channel__: One of the things an Output can switch. A power strip with six outlets is one Output with six channels.
 
 __Daemon__: The part of Mycodo that's always running in the background. It takes the measurements, switches the outputs, and runs the Functions, whether or not a browser is open.

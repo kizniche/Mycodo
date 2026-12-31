@@ -1,0 +1,101 @@
+{# What a Blueprint would add, with what came of trying it. Drawn again after each choice and each try #}
+{% set here = setups_path ~ "/" ~ info.id %}
+{% macro sends(where) %} method="post" action="{{ here }}/{{ where }}" hx-post="{{ here }}/{{ where }}" hx-target="#plan" hx-swap="innerHTML" hx-status:40x="swap:innerHTML"{% endmacro %}
+{% if problem %}<p class="error" role="alert">{{ problem }}</p>{% endif %}
+{% if trying %}
+{# The next one is asked for as soon as this is on the page #}
+<form hx-post="{{ here }}/try" hx-target="#plan" hx-swap="innerHTML" hx-trigger="load">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% for name in trying %}<input type="hidden" name="device" value="{{ name }}">{% endfor %}
+</form>
+{% endif %}
+<section class="card flush">
+  <div class="padded">
+    <h2>{{ _("Devices") }}</h2>
+    {% if can_try and may_run %}
+    <p class="muted">{{ _("Trying sets each Input up as it would be added, measures once, and lets go of it. Nothing is stored, and no Output is switched.") }}</p>
+    <div class="bar">
+      <form{{ sends("try") }}>
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="begin" value="1">
+        {% for name in can_try %}<input type="hidden" name="device" value="{{ name }}">{% endfor %}
+        <button type="submit"{% if trying %} disabled{% endif %}>{{ _("Try the Inputs") }}</button>
+      </form>
+      {% if failed and not trying %}
+      <form{{ sends("take") }}>
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="take" value="leave_out">
+        {% for name in failed %}<input type="hidden" name="device" value="{{ name }}">{% endfor %}
+        <button type="submit">{{ _("Leave out what doesn't work") }}</button>
+      </form>
+      {% endif %}
+    </div>
+    {% endif %}
+  </div>
+  <table class="list plan"><tbody>
+    {% for view in views %}
+    {% set one = view.one %}
+    <tr{% if one.take == "leave_out" %} class="left-out"{% endif %}>
+      <td>
+        {% if view.href %}<a href="{{ view.href }}">{{ one.device.name }}</a>{% else %}<b>{{ one.title }}</b>{% endif %}
+        <div class="muted small">{{ view.kind }}{% if one.module and one.module.name != one.title %} · {{ one.module.name }}{% endif %}</div>
+        {% if one.about %}<div class="small">{{ one.about }}</div>{% endif %}
+      </td>
+      <td>
+        {% if one.problem %}<p class="error" role="alert">{{ one.problem }}</p>{% endif %}
+        {% if one.take == "leave_out" %}<span class="muted">{{ one.why or _("Left out") }}</span>
+        {% elif one.take == "there" %}<span class="muted">{{ _("There already") }}</span>
+        {% elif one.take == "use" %}<span class="muted">{{ _("The one you have is used") }}{% if one.period and one.device and one.period != one.device.period %}. {{ _("It keeps its own period: %(seconds)s seconds", seconds=one.device.period|int) }}{% endif %}</span>
+        {% elif view.trying == "now" %}<span role="status">{{ _("Trying…") }}</span>
+        {% elif view.trying == "waiting" %}<span class="muted">{{ _("Tried next") }}</span>
+        {% elif one.tried %}
+          <span class="tag {{ 'running' if one.tried.works else 'error' }}">{{ _("Works") if one.tried.works else _("Doesn't work") }}</span>
+          {% if one.tried.said %}<div class="small{% if not one.tried.works %} bad-text{% endif %}">{{ one.tried.said }}</div>{% endif %}
+          {% if view.values %}<div class="values">{% for name, value, symbol in view.values %}<span class="value"><span class="muted">{{ name }}</span> <b>{{ value }}</b> {{ symbol }}</span>{% endfor %}</div>{% endif %}
+        {% elif one.can_be_tried and not one.problem %}<span class="muted">{{ _("Not tried") }}</span>{% endif %}
+        {% if one.take == "add" and one.missing %}<div class="warn-text small">{{ _("Set first: %(options)s", options=one.missing|join(", ")) }}</div>{% endif %}
+      </td>
+      <td class="actions">
+        {% if one.take != "there" and (one.optional or one.instead or one.take != "add") %}
+        <form class="inline-field"{{ sends("take") }}>
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="device" value="{{ one.name }}">
+          <select name="take" aria-label="{{ _('What to do with %(name)s', name=one.title) }}" hx-post="{{ here }}/take" hx-trigger="change" hx-include="closest form" hx-target="#plan" hx-swap="innerHTML"{% if trying %} disabled{% endif %}>
+            <option value="add"{% if one.take == "add" %} selected{% endif %}>{{ _("Add it") }}</option>
+            {% for each in one.instead %}<option value="use:{{ each.id }}"{% if one.take == "use" and one.device and one.device.id == each.id %} selected{% endif %}>{{ _("Use %(name)s", name=each.name) }}</option>{% endfor %}
+            {% if one.optional %}<option value="leave_out"{% if one.take == "leave_out" %} selected{% endif %}>{{ _("Leave it out") }}</option>{% endif %}
+          </select>
+          {% if not request.headers.get("HX-Request") %}<noscript><button type="submit">{{ _("Choose") }}</button></noscript>{% endif %}
+        </form>
+        {% endif %}
+        {% if one.name in can_try and may_run %}
+        <form class="inline-field"{{ sends("try") }}>
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="begin" value="1">
+          <input type="hidden" name="device" value="{{ one.name }}">
+          <button type="submit"{% if trying %} disabled{% endif %}>{{ _("Try again") if one.tried else _("Try") }}</button>
+        </form>
+        {% endif %}
+        {% if one.take == "add" and one.module %}<a class="button" href="{{ here }}/devices/{{ one.name }}">{{ _("Settings") }}</a>{% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody></table>
+</section>
+{% for board in boards %}
+<section class="card">
+  <h2>{{ _("Dashboard: %(name)s", name=board.name) }}</h2>
+  <svg class="board" viewBox="0 0 240 {{ board.height }}" role="img" aria-label="{{ _('How the widgets are arranged') }}">
+    {% for x, y, w, h, name in board.widgets %}
+    <svg x="{{ x + 1 }}" y="{{ y + 1 }}" width="{{ w - 2 }}" height="{{ h - 2 }}"><rect x=".5" y=".5" width="{{ w - 3 }}" height="{{ h - 3 }}" rx="1"/><text x="4" y="9">{{ name }}</text></svg>
+    {% endfor %}
+  </svg>
+</section>
+{% endfor %}
+{% for said in problems %}<p class="error" role="alert">{{ said }}</p>{% endfor %}
+<form class="bar" method="post" action="{{ here }}/add">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <button type="submit" class="primary"{% if wrong or trying %} disabled{% endif %}>{{ _("Add all of it") }}</button>
+  <a class="button" href="{{ here }}/questions">{{ _("Back") }}</a>
+  <span class="muted small">{{ _("All of it is added or none. Nothing is active until you activate it.") }}</span>
+</form>

@@ -1,0 +1,12 @@
+{# The devices of a setup and how each is doing. Asked for again as that changes #}
+{% for row in pieces %}
+<tr>
+  <td><a href="{{ row.href }}">{{ row.device.name }}</a><div class="muted small">{{ row.kind }}{% if not row.added %} · {{ _("was there before") }}{% endif %}</div></td>
+  <td>
+    {% if row.state == "ready" %}<span class="tag">{{ _("Active") }}</span>{% else %}{% include "partials/state_tag.html" %}{% endif %}
+    {% if row.message %}<div class="small bad-text">{{ row.message }}</div>{% endif %}
+    {% if row.missing %}<div class="small warn-text">{{ _("Set first: %(options)s", options=row.missing|join(", ")) }}</div>{% endif %}
+  </td>
+</tr>
+{% else %}<tr><td class="muted">{{ _("None of its devices is there any more.") }}</td></tr>
+{% endfor %}

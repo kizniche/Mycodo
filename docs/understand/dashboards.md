@@ -4,6 +4,8 @@ A device's page tells you everything about one device. A dashboard shows you wha
 
 You can create as many as you need, such as one for each tent and another one for the computer itself. All users share the same dashboards, but each user decides which one opens after logging in.
 
+If you'd like to have one right away, the [System Measurements Blueprint](blueprints.md) creates a dashboard for the computer Mycodo runs on.
+
 ## Creating one
 
 1. Open **Dashboards** in the menu, and **Manage dashboards** if you already have one. Enter a name, and press **Add dashboard**.

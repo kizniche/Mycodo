@@ -45,6 +45,7 @@ from mycodo.services import (
 from mycodo.services import rescale as rescaling
 from mycodo.services.devices import UNSET, commands_of
 from mycodo.services.notifications import WAYS, NotificationService
+from mycodo.services.setups import SetupService
 from mycodo.text import all_sound, json_bytes
 from mycodo.web.ages import age_of, is_old
 from mycodo.web.daemon import DaemonClient, DaemonDown, DaemonRefused
@@ -529,6 +530,7 @@ def create_api(
     store: Callable[[], MeasurementStore | None],
     version: str,
     notifications: NotificationService,
+    setups: SetupService,
     arranged: Callable[[], None] = lambda: None,
 ) -> FastAPI:
     """The API, to be mounted at /api/v1.
@@ -1401,11 +1403,13 @@ def create_api(
         return GroupDeleted(name=gone.name, after=gone.after, devices=list(gone.devices))
 
     # Here, since that file takes what a request sends as this one does
+    from mycodo.web.api_blueprints import add_blueprints
     from mycodo.web.api_dashboards import add_dashboards
     from mycodo.web.api_methods import add_methods
 
     add_methods(api, methods, daemon, user_of, ApiError)
     add_dashboards(api, dashboards, devices, registry, store, user_of, ApiError)
+    add_blueprints(api, setups, devices, registry, daemon, user_of, ApiError, arranged)
     return api
 
 

@@ -96,7 +96,7 @@ REFERENCES: dict[str, tuple[str, type[_Value]]] = {
 _COMMON = {"id", "type", "label", "help", "default", "required", "section", "advanced", "show_if", "live"}
 # The fields each type of option can have besides the common ones
 TYPES: dict[str, set[str]] = {
-    "text": {"min_length", "max_length", "pattern", "command_of"},
+    "text": {"min_length", "max_length", "pattern", "command_of", "finds"},
     "multiline_text": {"min_length", "max_length"},
     "secret": {"min_length", "max_length"},
     "integer": {"min", "max", "step", "unit"},
@@ -366,9 +366,11 @@ def _check_type(option: Mapping[str, Any], option_type: str, where: str, top_lev
     for name in ("min", "max", "step", "min_length", "max_length", "min_items", "max_items"):
         if name in option and (isinstance(option[name], bool) or not isinstance(option[name], int | float)):
             problems.append(Problem(where, f"{name} is a number"))
-    for name in ("controls", "live", "difference", "per", "keeps_place", "reads"):
+    for name in ("controls", "live", "difference", "per", "keeps_place", "reads", "finds"):
         if name in option and not isinstance(option[name], bool):
             problems.append(Problem(where, f"{name} is True or False"))
+    if option.get("finds") and not top_level:
+        problems.append(Problem(where, "finds is for an option of the module itself, not for one in a group_list"))
     if option.get("live") and not top_level:
         problems.append(Problem(where, "live is for the group_list itself, not for an option in it"))
     if option.get("live") and _holds_a_channel(option):

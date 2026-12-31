@@ -319,6 +319,11 @@ class UserFiles:
         async with self._module(module, "The module's check of its options", wait=False) as line:
             await line.ask(do="check", options=option_tools.finished(options))
 
+    async def find(self, module: LoadedModule, option: str) -> Any:
+        """Have a module say what's there to choose from for an option. Raises what its find() raises, and NotDone."""
+        async with self._module(module, "Looking for what's there", wait=False) as line:
+            return await line.ask(do="check", find=option)
+
     async def upgrade_options(self, module: LoadedModule, version: int, options: Mapping[str, Any]) -> Any:
         """Have a module convert options that an older version of it saved. Raises what its upgrade_options()
         raises, and NotDone."""

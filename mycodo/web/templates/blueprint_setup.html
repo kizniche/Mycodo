@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% set here = setups_path ~ "/" ~ info.id %}
+{% block title %}{{ info.name }} · {{ _("Blueprints") }} · Mycodo{% endblock %}
+{% block heading %}<a href="{{ path }}">{{ _("Blueprints") }}</a> › {{ info.name }}{% endblock %}
+{% block content %}
+{% if note %}<p class="note" role="status">{{ note }}</p>{% endif %}
+{% if problem %}<p class="error" role="alert">{{ problem }}</p>{% endif %}
+{% if info.draft is not none %}
+<p class="notice">{{ _("More parts were begun, and aren't added yet.") }} <a href="{{ here }}/questions">{{ _("Go on") }}</a></p>
+{% endif %}
+<div class="bar">
+  {% if idle and may_run %}
+  <form method="post" action="{{ here }}/activate"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="primary">{{ _("Activate all of it") }}</button></form>
+  {% endif %}
+  {% for board in boards %}<a class="button" href="/dashboards/{{ board.id }}">{{ _("Open the dashboard %(name)s", name=board.name) if boards|length > 1 else _("Open its dashboard") }}</a>{% endfor %}
+</div>
+{% if resting %}<p class="notice">{{ _("Not active, and it was there before: %(names)s. You can activate it on its own page.", names=resting|join(", ")) }}</p>{% endif %}
+<section class="card flush" data-live>
+  <h2 class="padded">{{ _("Devices") }}</h2>
+  <table class="list"><tbody id="pieces" data-devices="{{ pieces|map(attribute='device.id')|join(' ') }}" data-on="status" hx-get="{{ here }}/state" hx-trigger="refresh" data-every="10" hx-swap="innerHTML">
+    {% include "partials/blueprint_pieces.html" %}
+  </tbody></table>
+</section>
+{% if left and may_edit and info.draft is none %}
+<form class="card form" method="post" action="{{ here }}/more">
+  <h2>{{ _("More of it") }}</h2>
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="checks">
+    {% for part in left %}<label class="check"><input type="checkbox" name="part" value="{{ part.id }}"> {{ part.name }}</label>{% if part.description %}<span class="help">{{ part.description }}</span>{% endif %}{% endfor %}
+  </div>
+  <div class="bar"><button type="submit">{{ _("Set these up") }}</button></div>
+</form>
+{% endif %}
+{% if may_edit %}
+<form class="card form" method="get" action="{{ here }}/remove">
+  <h2>{{ _("Taking it away") }}</h2>
+  {% if there|length > 1 %}
+  <p class="muted">{{ _("Tick what should go. Nothing ticked means all of it.") }}</p>
+  <div class="checks">{% for part in there %}<label class="check"><input type="checkbox" name="part" value="{{ part.id }}"> {{ part.name }}</label>{% endfor %}</div>
+  {% endif %}
+  <p class="muted">{{ _("You see what would go before anything does.") }}</p>
+  <div class="bar"><button type="submit">{{ _("Remove…") }}</button></div>
+</form>
+{% endif %}
+<p class="muted small">{{ _("Set up with the Blueprint %(name)s, version %(version)s.", name=blueprint.name if blueprint else info.blueprint_id, version=info.blueprint_version) }}</p>
+{% endblock %}

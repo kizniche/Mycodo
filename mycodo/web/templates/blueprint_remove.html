@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Delete") }} · {{ info.name }} · Mycodo{% endblock %}
+{% block heading %}<a href="{{ path }}">{{ _("Blueprints") }}</a> › <a href="{{ setups_path }}/{{ info.id }}">{{ info.name }}</a> › {{ _("Delete") }}{% endblock %}
+{% block content %}
+<form class="card" method="post" action="{{ setups_path }}/{{ info.id }}/remove">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% for part in parts %}<input type="hidden" name="part" value="{{ part }}">{% endfor %}
+  <h2>{{ _("Delete %(parts)s of %(name)s?", parts=named|join(", "), name=info.name) if parts else _("Delete %(name)s?", name=info.name) }}</h2>
+  {% if going.devices or going.dashboards %}
+  <p>{{ _("These go, with their settings and what was changed in them since. What they have recorded so far stays stored.") }}</p>
+  <ul>
+    {% for one in going.devices %}<li>{{ one.name }} <span class="muted">({{ kinds.get(one.kind, one.kind) }})</span></li>{% endfor %}
+    {% for _id, name in going.dashboards %}<li>{{ name }} <span class="muted">({{ _("Dashboard") }})</span></li>{% endfor %}
+  </ul>
+  {% endif %}
+  {% if going.staying %}
+  <p>{{ _("These stay, as they were there before or another part uses them:") }}</p>
+  <ul>{% for one in going.staying %}<li>{{ one.name }}</li>{% endfor %}</ul>
+  {% endif %}
+  {% if going.uses %}
+  <input type="hidden" name="clear" value="1">
+  <p class="error" role="alert">{{ _("Something else uses what goes, and loses it. One that can't run without it is deactivated:") }}</p>
+  <ul>{% for use in going.uses %}<li>{{ use.owner_name }} <span class="muted">({{ use.option }})</span></li>{% endfor %}</ul>
+  {% endif %}
+  <div class="bar">
+    <button type="submit" class="danger">{{ _("Delete, and empty those options") if going.uses else _("Delete") }}</button>
+    <a class="button" href="{{ setups_path }}/{{ info.id }}">{{ _("Keep it") }}</a>
+  </div>
+</form>
+{% endblock %}

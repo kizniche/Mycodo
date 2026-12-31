@@ -34,7 +34,11 @@ class Registry:
     def with_builtin(cls, units: Units | None = None) -> "Registry":
         """The modules that come with Mycodo."""
         registry = cls(units)
-        registry.add_directory(Path(mycodo.builtin.__file__).parent, "builtin")
+        folder = Path(mycodo.builtin.__file__).parent
+        for path in module_files(folder):
+            # Blueprints are there too: those are read, and aren't modules
+            if path.relative_to(folder).parts[0] != "blueprints":
+                registry.add_file(path, "builtin")
         return registry
 
     @property

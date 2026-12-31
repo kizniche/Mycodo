@@ -70,6 +70,8 @@ class Option(TypedDict, total=False):
     min_length: int
     max_length: int
     pattern: str
+    # For text: the module's find() says what's there to choose from, such as the fans of the computer
+    finds: bool
     choices: list[Any]
     kinds: list[str]
     device_kinds: list[str]

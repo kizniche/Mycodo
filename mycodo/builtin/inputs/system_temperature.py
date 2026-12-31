@@ -20,6 +20,7 @@ MODULE: InputModule = {
             "type": "text",
             "label": "Sensor",
             "max_length": 100,
+            "finds": True,
             "advanced": True,
             "help": "Empty for the processor's. For another of the computer's own sensors, its name in "
             "/sys/class/thermal (the file type in each thermal_zone).",
@@ -33,6 +34,16 @@ PROCESSORS = ("cpu", "x86_pkg", "soc", "acpitz")
 
 
 class SystemTemperature(Input):
+    @classmethod
+    def find(cls, option: str) -> list[tuple[str, str]]:
+        found = []
+        for name, path in _zones():
+            try:
+                found.append((name, f"{name} ({int((path / 'temp').read_text()) / 1000:.0f} °C)"))
+            except (OSError, ValueError):
+                found.append((name, name))
+        return found
+
     def setup(self) -> None:
         zones = _zones()
         if not zones:

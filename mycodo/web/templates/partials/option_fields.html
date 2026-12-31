@@ -13,6 +13,8 @@
   {% if f.was is not none %}<input type="hidden" name="was.{{ f.id }}" value="{{ f.was }}">{% endif %}
   {% if f.in_unit %}<input type="hidden" name="unit.{{ f.id }}" value="{{ f.in_unit.unit }}">{% endif %}
   {% set d = f.declared %}
+  {# What the module can find on this computer, asked for once the field is on the page #}
+  {% set finds = d.get("finds") and finds_at is defined and finds_at and may_edit %}
   {% if f.type == "measurement_value" and not f.editable and f.note %}
     <span class="label">{{ f.label }}</span>
     <span class="help">{{ f.note }}</span>
@@ -24,7 +26,11 @@
     <label>{{ f.label }}{% if f.required %} <span class="needed">*</span>{% endif %}
       <select name="{{ f.name }}"{{ redraw(f) }}>
         <option value="">{{ {"channel": _("Choose an output"), "device": _("Choose a device"), "measurement": _("Choose a measurement"), "method": {"program": _("Choose a program"), "schedule": _("Choose a schedule")}.get((d.get("kinds") or [""])|join(" "), _("Choose a method"))}.get(f.type, _("Choose a command")) }}</option>
-        {% for choice in f.choices %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
+        {% for group in f.choices|map(attribute="group")|unique %}
+        {% if group %}<optgroup label="{{ _(group) }}">{% endif %}
+        {% for choice in f.choices if choice.group == group %}<option value="{{ choice.value }}"{% if choice.selected %} selected{% endif %}>{{ choice.label }}</option>{% endfor %}
+        {% if group %}</optgroup>{% endif %}
+        {% endfor %}
       </select>
     </label>
     {% if f.note %}<span class="help{% if f.type == "channel" %} shared{% endif %}">{{ f.note }}</span>{% endif %}
@@ -145,7 +151,7 @@
     </div>
     {% if f.buses and may_run and "." not in f.id %}
     <div>
-      <button type="button" hx-post="/{{ kind.path }}/{{ device.id }}/bus/{{ f.id }}" hx-include="closest form" hx-target="next .answers" hx-swap="innerHTML" hx-disable="this">{{ _("See what answers") }}</button>
+      <button type="button" hx-post="{{ bus_at if bus_at is defined and bus_at else "/" ~ kind.path ~ "/" ~ device.id ~ "/bus" }}/{{ f.id }}" hx-include="closest form" hx-target="next .answers" hx-swap="innerHTML" hx-disable="this">{{ _("See what answers") }}</button>
       <div class="answers" aria-live="polite"></div>
     </div>
     {% endif %}
@@ -173,8 +179,9 @@
     </div>
   {% else %}
     <label>{{ f.label }}{% if f.required %} <span class="needed">*</span>{% endif %}
-      <input name="{{ f.name }}" value="{{ text_value(f.value) }}" autocomplete="off"{% if d.get("max_length") %} maxlength="{{ d.get('max_length') }}"{% endif %}{% if f.type == "gpio_pin" %} placeholder="GPIO17" autocapitalize="none"{% endif %}{{ redraw(f) }}>
+      <input name="{{ f.name }}" value="{{ text_value(f.value) }}" autocomplete="off"{% if d.get("max_length") %} maxlength="{{ d.get('max_length') }}"{% endif %}{% if f.type == "gpio_pin" %} placeholder="GPIO17" autocapitalize="none"{% endif %}{% if finds %} list="found-{{ f.id }}"{% endif %}{{ redraw(f) }}>
     </label>
+    {% if finds %}<div hx-get="{{ finds_at }}/{{ f.id }}" hx-trigger="load" hx-swap="innerHTML"></div>{% endif %}
   {% endif %}
   {% if f.retype %}<span class="help needed">{{ _("Type it again: what's typed here isn't sent back to the page.") }}</span>{% endif %}
   {% if f.help and f.editable %}<span class="help">{{ f.help }}</span>{% endif %}

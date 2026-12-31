@@ -66,6 +66,7 @@ MODULE: InputModule = {
             "type": "text",
             "label": "Fan",
             "max_length": 100,
+            "finds": True,
             "advanced": True,
             "help": "Only needed when the computer has several. Left empty, the error names them.",
         },
@@ -137,6 +138,10 @@ class Fan(NamedTuple):
 
 
 class FanSpeed(Input):
+    @classmethod
+    def find(cls, option: str) -> list[tuple[str, str]]:
+        return [(fan.name, fan.described()) for fan in _fans()]
+
     def setup(self) -> None:
         fans = _fans()
         if not fans:

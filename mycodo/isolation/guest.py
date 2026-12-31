@@ -237,8 +237,10 @@ class Guest:
         return {"methods": self._methods}
 
     def _check(self, message: Mapping[str, Any]) -> Any:
-        """validate() and upgrade_options(), which need no device."""
+        """validate(), upgrade_options() and find(), which need no device."""
         assert self._cls is not None
+        if "find" in message:
+            return [[str(value), str(shown)] for value, shown in self._cls.find(message["find"])]
         if "version" in message:
             return self._cls.upgrade_options(message["version"], message["options"])
         self._cls.validate(message["options"])

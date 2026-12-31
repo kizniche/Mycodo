@@ -27,7 +27,7 @@ from mycodo.isolation.libraries import LibraryError
 from mycodo.measurements.types import check_id
 from mycodo.module import ModuleError
 from mycodo.registry import InvalidOptions
-from mycodo.services.devices import CantCheck
+from mycodo.services.devices import CantCheck, ServiceError
 from mycodo.text import json_bytes
 
 # Seconds between comment lines on an idle event stream, which keep the connection open
@@ -180,6 +180,44 @@ def create_app(daemon: Daemon) -> Starlette:
         except CantCheck as error:
             return _error(502, str(error))
         return JSONResponse({"right": True})
+
+    async def find(request: Request) -> Response:
+        """What's there to choose from for an option of a module."""
+        try:
+            return JSONResponse({"found": await daemon.find(**request.path_params)})
+        except LookupError as error:
+            return _error(404, str(error))
+        except ModuleError as error:
+            return _error(502, str(error))
+
+    async def try_input(request: Request) -> Response:
+        """Have an Input that isn't there yet measure once."""
+        asked = await _asked(request)
+        if isinstance(asked, Response):
+            return asked
+        options = asked.get("options")
+        try:
+            tried, device = await daemon.try_input(
+                str(asked.get("module", "")), options if isinstance(options, dict) else {}
+            )
+        except InvalidOptions as error:
+            return JSONResponse({"error": "Some options aren't right", "errors": dict(error.errors)}, status_code=400)
+        except LookupError as error:
+            return _error(404, str(error))
+        except (ModuleError, ServiceError) as error:
+            return _error(502, str(error))
+        values = [
+            {
+                "channel": one.channel,
+                "kind": one.kind,
+                "name": one.name,
+                "unit": one.storage_unit,
+                "value": tried.values[one.id],
+            }
+            for one in device.measurements
+            if one.id in tried.values
+        ]
+        return JSONResponse({"works": tried.works, "said": tried.said, "values": values})
 
     async def libraries(request: Request) -> Response:
         """The libraries of users' modules: which each one has, and the versions."""
@@ -390,6 +428,8 @@ def create_app(daemon: Daemon) -> Starlette:
             Route("/notifications/test/{way}", test_notification, methods=["POST"]),
             Route("/i2c/{bus:int}/ask", bus, methods=["POST"]),
             Route("/modules/check", check, methods=["POST"]),
+            Route("/modules/{kind}/{module_id}/find/{option_id}", find),
+            Route("/inputs/try", try_input, methods=["POST"]),
             Route("/libraries", libraries),
             Route("/libraries/typed", typed_libraries, methods=["POST"]),
             Route("/libraries/index", libraries_index, methods=["POST"]),

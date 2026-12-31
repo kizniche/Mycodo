@@ -29,6 +29,9 @@ SWITCH_TIMEOUT = 20.0
 CHECK_TIMEOUT = 45.0
 # Seconds a command is waited for: it may take a minute, after what its device is doing
 COMMAND_TIMEOUT = 140.0
+# And for a try of an Input, which can wait for the one before it: less than the minute after which a web server in
+# front, such as nginx, gives a request up
+TRY_TIMEOUT = 55.0
 
 
 class DaemonDown(Exception):
@@ -203,6 +206,20 @@ class DaemonClient:
             raise
         return {}
 
+    async def find(self, kind: str, module: str, option: str) -> list[dict[str, str]]:
+        """What's there to choose from for an option of a module, each with its "value" and "label". Raises
+        DaemonDown, or DaemonRefused with why it can't be looked for."""
+        answer = await self._send("GET", f"/modules/{kind}/{module}/find/{option}", timeout=20.0)
+        found: list[dict[str, str]] = answer["found"]
+        return found
+
+    async def try_input(self, module: str, options: Mapping[str, Any]) -> dict[str, Any]:
+        """Have an Input that isn't there yet measure once: whether it "works", what's "said" about it, and its
+        "values". Raises DaemonDown or DaemonRefused."""
+        asked = {"module": module, "options": dict(options)}
+        answer: dict[str, Any] = await self._send("POST", "/inputs/try", json=asked, timeout=TRY_TIMEOUT)
+        return answer
+
     async def measure(self, device_id: str, takes: float = 0.0) -> dict[str, float]:
         """Have a device measure now. Raises DaemonDown, or DaemonRefused with the device's reason.
 
@@ -324,6 +341,8 @@ class DaemonClient:
             if more.get("timeout") == SWITCH_TIMEOUT:
                 # It has the request, and one that switches others waits for the slowest of them
                 raise DaemonRefused(SLOW, slow=True) from None
+            if more.get("timeout") == TRY_TIMEOUT:
+                raise DaemonRefused(f"It wasn't done after {TRY_TIMEOUT:g} seconds", slow=True) from None
             raise DaemonDown from None
         except httpx.TransportError:
             raise DaemonDown from None

@@ -21,7 +21,9 @@ from mycodo.module.base import Action, Function, Input, Module, Output
 
 BASES: dict[str, type[Module]] = {"input": Input, "output": Output, "function": Function, "action": Action}
 # What Mycodo calls of a module, besides its commands
-CALLED = ("setup", "teardown", "measure", "listen", "set", "get", "run", "changed", "validate", "upgrade_options")
+CALLED = (
+    "setup", "teardown", "measure", "listen", "set", "get", "run", "changed", "validate", "upgrade_options", "find",
+)  # fmt: skip
 _MYCODO_8 = re.compile(r"^(INPUT|OUTPUT|FUNCTION|ACTION|WIDGET)_INFORMATION\s*=", re.MULTILINE)
 
 
@@ -188,6 +190,8 @@ def _check_class(cls: type[Module], base: type[Module], declaration: Mapping[str
                 )
     elif not _has(cls, base, "run"):
         problems.append(Problem("class", f"{name} needs a run() method, which does what the Action is for"))
+    if any(option.get("finds") for option in declaration.get("options", ())) and not _has(cls, base, "find"):
+        problems.append(Problem("class", f"{name} needs a find() method, for the option declared with 'finds'"))
     for command in declaration.get("commands", []):
         own = getattr(cls, command["id"], None)
         # Its own method: sleep and store are there for every module, and aren't commands

@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 from mycodo.daemon import sending
+from mycodo.daemon.calling import in_a_thread
 from mycodo.daemon.context import named_log
 from mycodo.daemon.runner import ERROR, RUNNING, Status, in_words
 from mycodo.daemon.sending import Mail, NotSent, SomeRefused, without_addresses
@@ -260,7 +261,7 @@ class Notifier:
         await self.settings_changed()
         try:
             async with asyncio.timeout(FILE_TIMEOUT):
-                kept = await _in_a_thread("read-notifications", self._load)
+                kept = await in_a_thread("read-notifications", self._load)
         except TimeoutError:
             logger.error("%s can't be read: what was to be sent isn't known", self._file)
             self._may_write = True
@@ -760,7 +761,7 @@ class Notifier:
     async def _send_now(self, way: str, mail: Mail) -> None:
         settings = dict(self._settings)
         try:
-            await _in_a_thread(f"send-{way}", lambda: self._send(way, settings, mail))
+            await in_a_thread(f"send-{way}", lambda: self._send(way, settings, mail))
         except (NotSent, SomeRefused):
             raise
         except Exception as error:
@@ -907,7 +908,7 @@ class Notifier:
         self._asked_to_write += 1
         text, number = json.dumps(kept), self._asked_to_write
         try:
-            await _in_a_thread("write-notifications", lambda: self._write_file(text, number))
+            await in_a_thread("write-notifications", lambda: self._write_file(text, number))
         except OSError as error:
             logger.warning("%s couldn't be written: %s", self._file, error)
 
@@ -928,36 +929,6 @@ class Notifier:
 _NAMES = {NTFY: "ntfy", EMAIL: "email"}
 # What comes of a file that isn't as it was written
 _NOT_AS_WRITTEN = (KeyError, IndexError, TypeError, ValueError, OverflowError)
-
-
-async def _in_a_thread(name: str, call: Callable[[], T]) -> T:
-    """Run something that may never return in a thread that ends with the daemon: it doesn't hold up its stop, and
-    takes no thread from others."""
-    loop = asyncio.get_running_loop()
-    done: asyncio.Future[T] = loop.create_future()
-
-    def finish(result: T | None, error: Exception | None) -> None:
-        if done.done():
-            return
-        if error is None:
-            done.set_result(result)  # type: ignore[arg-type]
-        else:
-            done.set_exception(error)
-
-    def work() -> None:
-        result, error = None, None
-        try:
-            result = call()
-        except Exception as wrong:
-            error = wrong
-        try:
-            loop.call_soon_threadsafe(finish, result, error)
-        except RuntimeError:
-            # The daemon has stopped meanwhile
-            return
-
-    threading.Thread(target=work, name=name, daemon=True).start()
-    return await done
 
 
 def _wait(tries: int) -> float:

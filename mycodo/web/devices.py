@@ -632,12 +632,75 @@ def shown_values(
     return found
 
 
+async def look_on_bus(
+    site: Site, module: LoadedModule | None, now: Mapping[str, Any], option_id: str, form: FormData
+) -> dict[str, Any]:
+    """What answers on the I2C bus that's chosen in a form, for partials/bus.html.
+
+    :param now: the options as they are, saved or planned
+    """
+    options = [one for one in module.options if one["id"] == option_id] if module is not None else []
+    if not options or options[0]["type"] != "i2c":
+        raise site.refused("There's no such option", 404)
+    saved: Any = now.get(option_id)
+    chosen: Mapping[str, Any] = forms.read(options, form, now).get(option_id) or {}
+    number, address = chosen.get("bus"), str(chosen.get("address") or "")
+    # The bus the device was set up on is followed by what it is, under whatever number
+    path = chosen.get("path")
+    if not path and isinstance(saved, Mapping) and saved.get("bus") == number:
+        path = saved.get("path")
+    problem, found = "", None
+    if not isinstance(number, int) or number < 0:
+        problem = "Choose a bus first."
+    else:
+        try:
+            found = await site.daemon.bus(number, path)
+        except DaemonDown:
+            problem = "The daemon isn't running, so nothing can be asked."
+        except DaemonRefused as error:
+            problem = str(error)
+    users = await run_in_threadpool(_on_bus, site, found["bus"]) if found else {}
+    return {"problem": problem, "found": found, "address": address, "users": users}
+
+
+def _on_bus(site: Site, number: int) -> dict[str, list[DeviceInfo]]:
+    """Mycodo's own devices on a bus, by address."""
+    users: dict[str, list[DeviceInfo]] = {}
+    here = identity(number)
+    for one in site.devices.all():
+        module = site.registry.find(one.kind, one.module)
+        for option in module.options if module is not None else []:
+            value = one.options.get(option["id"]) if option["type"] == "i2c" else None
+            if not isinstance(value, Mapping) or not value.get("address"):
+                continue
+            # A device follows its bus by what it is, whatever number it was saved with
+            if value["path"] == here if value.get("path") else value.get("bus") == number:
+                users.setdefault(str(value["address"]), []).append(one)
+    return users
+
+
 def add_pages(app: FastAPI, site: Site) -> None:
     rows = None
     for kind in KINDS:
         rows = _kind_pages(app, site, kind)
     assert rows is not None
     _arrangement_pages(app, site, rows)
+
+    @app.get("/find/{kind}/{module_id}/{option_id}", response_class=HTMLResponse)
+    async def finds(request: Request, kind: str, module_id: str, option_id: str) -> Response:
+        """What a module finds on this computer that one of its options can be set to."""
+        login = await run_in_threadpool(site.logged_in, request, Permission.EDIT_SETTINGS)
+        module = site.registry.find(kind, module_id)
+        if module is None or not any(one["id"] == option_id and one.get("finds") for one in module.options):
+            raise site.refused("There's no such option", 404)
+        found, problem = [], ""
+        try:
+            found = await site.daemon.find(kind, module_id, option_id)
+        except DaemonDown:
+            problem = "The daemon isn't running, so what's there can't be listed."
+        except DaemonRefused as error:
+            problem = str(error)
+        return site.page(request, "partials/finds.html", login, found=found, problem=problem, option=option_id)
 
     @app.post("/clock/right")
     async def clock_right(request: Request) -> Response:
@@ -1001,10 +1064,12 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
         return found
 
     def context(login: LoginInfo, **more: Any) -> dict[str, Any]:
-        user = login.user
+        user, form_of = login.user, more.get("action") or more.get("device")
         return {
             "active": kind.path,
             "kind": kind,
+            # Where the form asks what's there to choose from, for a module that finds it
+            "finds_at": f"/find/{form_of.kind}/{form_of.module}" if isinstance(form_of, DeviceInfo) else "",
             "may_edit": user.may(Permission.EDIT_SETTINGS),
             "may_run": user.may(Permission.EDIT_CONTROLLERS),
         } | more
@@ -1464,45 +1529,8 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
         form = await request.form()
         site.checked(request, login, _text(form, "csrf"))
         device = await run_in_threadpool(find, device_id)
-        module = registry.find(device.kind, device.module)
-        options = [one for one in module.options if one["id"] == option_id] if module is not None else []
-        if not options or options[0]["type"] != "i2c":
-            raise site.refused("There's no such option", 404)
-        saved: Any = device.options.get(option_id)
-        chosen: Mapping[str, Any] = forms.read(options, form, device.options).get(option_id) or {}
-        number, address = chosen.get("bus"), str(chosen.get("address") or "")
-        # The bus the device was set up on is followed by what it is, under whatever number
-        path = chosen.get("path")
-        if not path and isinstance(saved, Mapping) and saved.get("bus") == number:
-            path = saved.get("path")
-        problem, found = "", None
-        if not isinstance(number, int) or number < 0:
-            problem = "Choose a bus first."
-        else:
-            try:
-                found = await daemon.bus(number, path)
-            except DaemonDown:
-                problem = "The daemon isn't running, so nothing can be asked."
-            except DaemonRefused as error:
-                problem = str(error)
-        users = await run_in_threadpool(on_bus, found["bus"]) if found else {}
-        more = context(login, problem=problem, found=found, address=address, users=users, device=device)
-        return site.page(request, "partials/bus.html", login, **more)
-
-    def on_bus(number: int) -> dict[str, list[DeviceInfo]]:
-        """Mycodo's own devices on a bus, by address."""
-        users: dict[str, list[DeviceInfo]] = {}
-        here = identity(number)
-        for one in devices.all():
-            module = registry.find(one.kind, one.module)
-            for option in module.options if module is not None else []:
-                value = one.options.get(option["id"]) if option["type"] == "i2c" else None
-                if not isinstance(value, Mapping) or not value.get("address"):
-                    continue
-                # A device follows its bus by what it is, whatever number it was saved with
-                if value["path"] == here if value.get("path") else value.get("bus") == number:
-                    users.setdefault(str(value["address"]), []).append(one)
-        return users
+        found = await look_on_bus(site, registry.find(device.kind, device.module), device.options, option_id, form)
+        return site.page(request, "partials/bus.html", login, **context(login, device=device, **found))
 
     @app.get(base + "/{device_id}/delete", response_class=HTMLResponse)
     async def delete_page(request: Request, device_id: str) -> Response:

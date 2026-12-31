@@ -1,18 +1,19 @@
 """Switching an Output's channel, running a device's commands and activating it, as a form asked for it: for the
-devices' pages and for the widgets of a dashboard.
+devices' pages and for the widgets of a dashboard. And what a Blueprint's pages and the API do alike.
 
 Each gives what's wrong, or "" when it was done: a page shows it where the button is.
 """
 
 import math
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import FormData
 
-from mycodo.registry import InvalidOptions
-from mycodo.services import DeviceService, Incomplete, ServiceError
+from mycodo.registry import InvalidOptions, Registry
+from mycodo.services import DeviceInfo, DeviceService, Incomplete, ServiceError
+from mycodo.services.setups import ACTIVATED, ADD, SetupService, to_try, tried_with
 from mycodo.units import Units
 from mycodo.web import forms
 from mycodo.web.daemon import DaemonClient, DaemonDown, DaemonRefused
@@ -154,3 +155,40 @@ async def activate(
         return f"Not activated. {error}", {}
     await daemon.reload(device_id)
     return "", {}
+
+
+async def activate_all(
+    daemon: DaemonClient, devices: DeviceService, registry: Registry, listed: Iterable[DeviceInfo]
+) -> dict[str, str]:
+    """Activate those that aren't, what's read and switched before what does that. One that can't be doesn't keep
+    the others from it: why, by its ID."""
+    listed, wrong = list(listed), {}
+    for kind in ACTIVATED:
+        for one in listed:
+            if one.kind != kind or one.enabled:
+                continue
+            problem, missing = await activate(daemon, devices, one.id, True)
+            if missing:
+                module = registry.find(one.kind, one.module)
+                labels = {each["id"]: str(each.get("label", each["id"])) for each in (module.options if module else ())}
+                problem = f"Set first: {', '.join(labels.get(each, each) for each in missing)}"
+            if problem:
+                wrong[one.id] = problem.removeprefix("Not activated. ")
+    return wrong
+
+
+async def try_planned(daemon: DaemonClient, setups: SetupService, setup_id: str, name: str, edit_code: bool) -> bool:
+    """Have an Input that a setup would add measure once, and keep what came of it with the setup. False: it's none
+    that can be tried. Raises ServiceError when the setup was added or given up meanwhile."""
+    one = (await run_in_threadpool(setups.look, setup_id, edit_code)).device(name)
+    if one is None or one.take != ADD or not one.can_be_tried or one.problem:
+        return False
+    try:
+        found = await daemon.try_input(one.module_id, to_try(one))
+    except DaemonDown:
+        found = {"works": False, "said": "The daemon isn't running, so nothing can be tried.", "values": []}
+    except DaemonRefused as error:
+        found = {"works": False, "said": str(error), "values": []}
+    kept = {name: {"tried": {"of": tried_with(one)} | found}}
+    await run_in_threadpool(lambda: setups.answer(setup_id, devices=kept))
+    return True

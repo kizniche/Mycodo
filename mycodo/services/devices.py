@@ -4,13 +4,16 @@ Every rule about devices is here once. Sessions stay inside: callers get plain o
 (DeviceInfo), never rows, so nothing outside can change the database by accident.
 """
 
+import contextlib
 import copy
 import functools
 import json
 import logging
 import math
 import re
+import uuid
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import datetime, time
 from enum import Enum
@@ -36,7 +39,7 @@ from mycodo.db import (
     Reference,
     Widget,
 )
-from mycodo.db.base import new_id, utcnow
+from mycodo.db.base import ids_from, new_id, utcnow
 from mycodo.hardware.i2c import SYS
 from mycodo.hardware.i2c import buses as i2c_buses
 from mycodo.hardware.i2c import identity as bus_identity
@@ -89,10 +92,19 @@ class _ToCheck(Exception):
         self.module, self.options, self.key = module, options, key
 
 
+class _OnlyLooked(Exception):
+    """Raised at the end of a write that isn't to be saved."""
+
+
 logger = logging.getLogger(__name__)
 T = TypeVar("T")
 # How often options are checked anew when others save the same device meanwhile
 CHECKS_MOST = 3
+# And how many devices of users' modules can be added or changed together
+CHECKS_TOGETHER_MOST = 100
+# Options that users' modules have looked at already, while several devices are written together (see together())
+# each with what was wrong with them
+_seen: ContextVar[Mapping[str, Exception | None] | None] = ContextVar("seen", default=None)
 # The first channel number of a measurement the user lists. The module's own are below it
 LISTED_FROM = 100
 
@@ -1673,6 +1685,9 @@ class DeviceService:
     def _with_checks(self, write: Callable[[str | None], T]) -> T:
         """Do a write in which a module that isn't Mycodo's own may have to check options. It does so between two
         tries: what's checked is compared in the write, so nothing is saved that it hasn't seen."""
+        if self._database.is_together:
+            # The database would be locked while a module looks at them: together() has that done, and begins anew
+            return write(None)
         checked = None
         for _ in range(CHECKS_MOST + 1):
             try:
@@ -1685,6 +1700,45 @@ class DeviceService:
                 module, options, checked = wanted.module, wanted.options, wanted.key
             self._checks.validate(module, options)
         raise ServiceError("Someone else is saving this device's options too: try again")
+
+    def as_added(self, kind: str, module_id: str, options: Mapping[str, Any]) -> DeviceInfo:
+        """A device as it would be once it's added, with its passwords and keys. It isn't there afterwards."""
+        made: list[DeviceInfo] = []
+
+        def do() -> None:
+            made.append(self.get(self.add(kind, module_id, options=options, edit_code=True).id, secrets=True))
+            raise _OnlyLooked
+
+        with contextlib.suppress(_OnlyLooked):
+            self.together(do)
+        return made[-1]
+
+    def together(self, do: Callable[[], T]) -> T:
+        """Do several changes as one, by whichever services: all of them are saved, or none if it raises.
+
+        :param do: does them. It's done again from the beginning when a user's module has to look at options first,
+            and the first time is taken back then: so it may do nothing but read and write the database
+        """
+        seed, seen = uuid.uuid4(), dict[str, Exception | None]()
+        for _ in range(CHECKS_TOGETHER_MOST + 1):
+            before = _seen.set(seen)
+            try:
+                # With the same IDs: what a module has looked at can have one of a device that's added too
+                with ids_from(seed), self._database.together():
+                    return do()
+            except _ToCheck as wanted:
+                module, options, key = wanted.module, wanted.options, wanted.key
+            finally:
+                _seen.reset(before)
+            if self._checks is None:
+                raise CantCheck(f"{module.name} checks its options itself, which can't be done here")
+            try:
+                self._checks.validate(module, options)
+                seen[key] = None
+            except (InvalidOptions, CantCheck) as error:
+                # Raised where the options are set, by whichever of the changes sets them
+                seen[key] = error
+        raise ServiceError(f"{CHECKS_TOGETHER_MOST} devices of users' modules can be added together at most")
 
     def _module(self, kind: str, module_id: str) -> LoadedModule:
         try:
@@ -1762,7 +1816,10 @@ class DeviceService:
             errors |= self._circles(session, device, found) or self._kept_apart(session, device, stored)
         if errors:
             raise InvalidOptions(errors)
-        if module.cls is None and "validate" in module.methods and key != checked:
+        seen = _seen.get() or {}
+        if (refused := seen.get(key)) is not None:
+            raise refused
+        if module.cls is None and "validate" in module.methods and key != checked and key not in seen:
             # Only now: a user's code isn't run for what can't be saved anyway
             raise _ToCheck(module, validated, key)
         self._goes_on(session, device, module, before, stored)

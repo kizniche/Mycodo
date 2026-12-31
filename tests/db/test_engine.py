@@ -1,10 +1,13 @@
 """Opening the settings database: what every connection is set to, and how sessions save."""
 
+import uuid
+
 import pytest
 from sqlalchemy import select, text
 from sqlalchemy.exc import OperationalError
 
 from mycodo.db import Database, Device
+from mycodo.db.base import ids_from, new_id
 
 
 def test_connections_enforce_foreign_keys_use_wal_and_wait_for_writes(database):
@@ -76,3 +79,48 @@ def test_a_write_holds_the_write_lock_from_its_start_and_reading_goes_on(databas
             assert len(other_session.scalars(select(Device)).all()) == 1
     finally:
         other.close()
+
+
+def names(database):
+    with database.read() as session:
+        return sorted(session.scalars(select(Device.name)))
+
+
+def add(database, name, problem=None):
+    with database.write() as session:
+        session.add(Device(kind="input", module="any", name=name))
+        session.flush()
+        if problem:
+            raise problem
+
+
+def test_several_writes_together_are_saved_together(database):
+    with database.together():
+        assert database.is_together
+        add(database, "one")
+        # Read by a service that knows nothing of it
+        assert names(database) == ["one"]
+        add(database, "two")
+    assert not database.is_together and names(database) == ["one", "two"]
+    with pytest.raises(ValueError, match="no"), database.together():
+        add(database, "three")
+        raise ValueError("no")
+    assert not database.is_together and names(database) == ["one", "two"]
+
+
+def test_one_of_them_that_fails_takes_only_itself_back(database):
+    with database.together():
+        add(database, "one")
+        with pytest.raises(ValueError, match="no"):
+            add(database, "two", ValueError("no"))
+        add(database, "three")
+    assert names(database) == ["one", "three"]
+
+
+def test_ids_that_are_the_same_the_second_time(database):
+    seed = uuid.uuid4()
+    with ids_from(seed):
+        first = [new_id(), new_id()]
+    with ids_from(seed):
+        assert [new_id(), new_id()] == first
+    assert len({*first, new_id(), new_id()}) == 4

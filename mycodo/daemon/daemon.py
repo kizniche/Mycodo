@@ -29,6 +29,7 @@ from mycodo.boards import BoardError, choose
 from mycodo.config import Config
 from mycodo.daemon.actions import ActionRunner, Lists
 from mycodo.daemon.apart import Apart
+from mycodo.daemon.calling import in_a_thread
 from mycodo.daemon.clock import Clock
 from mycodo.daemon.context import DeviceContext, DeviceOutputs, NoOutputs, OtherDevices, SavedState, log_of
 from mycodo.daemon.devicelog import DEVICE_LOGGER, DeviceLog, Line
@@ -56,6 +57,7 @@ from mycodo.daemon.outputs import (
 from mycodo.daemon.pre_output import PreOutput
 from mycodo.daemon.runner import ERROR, RUNNING, STOP_TIMEOUT, STOPPED, InputRunner, Runner, Status, in_words, reason
 from mycodo.daemon.sharing import Sharing
+from mycodo.daemon.trying import TURN_TIMEOUT, Forgetful, Heard, Trial, Tried, found_of, same_hardware, taken, try_out
 from mycodo.db import Database, DeviceKind, current_revision, head_revision, upgrade
 from mycodo.hardware.gpio import Pins
 from mycodo.hardware.i2c import Answers, Buses, ask
@@ -109,6 +111,8 @@ UNSET_FILE = "unset-outputs"
 STOP_OUTPUT_TIMEOUT = 30.0
 # Seconds an Output waits then for its module's file to be read, when that's new or has changed
 READING_TIMEOUT = 30.0
+# Seconds a module gets to look for what's there to choose from
+FIND_TIMEOUT = 15.0
 
 Event = dict[str, Any]
 T = TypeVar("T")
@@ -186,8 +190,16 @@ class Daemon:
         self._runners: dict[str, Runner] = {}
         # Devices that are active but couldn't be started, with the reason
         self._not_running: dict[str, Status] = {}
-        # Devices that were stopped while a call of their module hadn't returned
+        # Devices that are being stopped, and those that were while a call of their module hadn't returned
+        self._leaving: dict[str, Runner] = {}
         self._stuck: dict[str, Runner] = {}
+        # The Input that's tried now, before it's added
+        self._trial: Trial | None = None
+        self._one_try = asyncio.Lock()
+        # Those that were tried, and are among the stuck now
+        self._tried_stuck: set[str] = set()
+        # What a module's find() is looking for now, by the module
+        self._finding: dict[tuple[str, str], asyncio.Future[Any]] = {}
         self._running_file = running_file
         # The Outputs that were deactivated, and couldn't be set to what they stop as then, each with the
         # pins it had. Kept in a file until they are: what one switches may be on, whether or not the
@@ -568,6 +580,7 @@ class Daemon:
         results = await asyncio.gather(*(runner.stop() for runner in runners.values()), return_exceptions=True)
         for device_id, runner in runners.items():
             self._not_known_from_now(runner, held.get(device_id, ()))
+        await self._trial_over()
         owed = list(self._stuck.values())
         self._stuck = {}
         for runner, result in zip(runners.values(), results, strict=True):
@@ -1169,6 +1182,7 @@ class Daemon:
                 and runner.drives_same(changed)
             )
             if runner is not None:
+                self._leaving[device_id] = runner
                 try:
                     stopped = await (
                         runner.stop(keep=True) if keep and isinstance(runner, OutputRunner) else runner.stop()
@@ -1177,6 +1191,8 @@ class Daemon:
                     # Cut off, as when the daemon is stopping: its teardown() is still owed
                     self._stuck[device_id] = runner
                     raise
+                finally:
+                    del self._leaving[device_id]
                 if not stopped:
                     self._stuck[device_id] = runner
                 if isinstance(runner, FunctionRunner):
@@ -1679,6 +1695,140 @@ class Daemon:
         found = {measurement_id: self.writer.latest(measurement_id) for measurement_id in measurement_ids}
         return {measurement_id: point for measurement_id, point in found.items() if point is not None}
 
+    async def find(self, kind: str, module_id: str, option_id: str) -> list[dict[str, str]]:
+        """What's there to choose from for an option of a module that says so with its find(). Raises LookupError,
+        and ModuleError with what's in the way."""
+        module = self.registry.get(kind, module_id)
+        if not any(option["id"] == option_id and option.get("finds") for option in module.options):
+            raise LookupError(f"{module.name} finds nothing for {option_id}")
+        try:
+            async with asyncio.timeout(FIND_TIMEOUT):
+                if module.isolated or module.cls is None:
+                    return found_of(await self.files.find(module, option_id))
+                return found_of(await self._find_once(module, functools.partial(module.cls.find, option_id)))
+        except TimeoutError:
+            raise ModuleError(f"{module.name} was still looking after {FIND_TIMEOUT:g} seconds") from None
+        except (ModuleError, NotDone) as error:
+            raise ModuleError(str(error)) from None
+        except Exception as error:
+            raise ModuleError(reason(error)) from None
+
+    async def _find_once(self, module: LoadedModule, look: Callable[[], Any]) -> Any:
+        """Have one of Mycodo's own modules look for something, in a thread of its own: one that hangs keeps none of
+        those that the daemon needs. And one at a time of each module: the next waits until it has returned."""
+        key = (module.kind, module.id)
+        while (before := self._finding.get(key)) is not None and not before.done():
+            await asyncio.wait({before})
+        looking = self._finding[key] = asyncio.ensure_future(in_a_thread(f"find-{module.id}", look))
+        # It may be that nobody waits any more when it ends with an error
+        looking.add_done_callback(lambda done: done.cancelled() or done.exception())
+        return await asyncio.shield(looking)
+
+    async def try_input(self, module_id: str, options: Mapping[str, Any]) -> tuple[Tried, DeviceInfo]:
+        """Set an Input up as it would be, have it measure once, and let go of it. Nothing of it is stored, and its
+        Pre Output isn't switched. Raises InvalidOptions, CantCheck and LookupError."""
+        module = self.registry.get(DeviceKind.INPUT, module_id)
+        device = await self._in_database(self.devices.as_added, DeviceKind.INPUT, module_id, options)
+        if module.isolated and self._modules is None:
+            return Tried(False, "Modules that aren't Mycodo's own can't be run on this system"), device
+        if missing := option_tools.missing_required(module.options, device.options):
+            labels = {str(one["id"]): str(one.get("label", one["id"])) for one in module.options}
+            return Tried(False, f"Set first: {', '.join(labels.get(one, one) for one in missing)}"), device
+        # One at a time: two can want the same bus or pin, and a small computer has enough with one
+        try:
+            async with asyncio.timeout(TURN_TIMEOUT):
+                await self._one_try.acquire()
+        except TimeoutError:
+            return Tried(False, "Another Input is being tried. Try this one again in a moment"), device
+        try:
+            if self._stopped:
+                return Tried(False, "Mycodo is stopping"), device
+            # One that was cut off is let go of without anyone who waits
+            await self._trial_over()
+            for one in list(self._tried_stuck):
+                before = self._stuck.get(one)
+                if before is not None and not before.stuck:
+                    # It has returned since: it's let go of now
+                    await self.reload(one)
+                if one not in self._stuck:
+                    self._tried_stuck.discard(one)
+                elif self._stuck[one].device.module == module_id:
+                    said = "It still hasn't returned from the last time it was tried"
+                    return Tried(False, said), device
+            heard = Heard(self.writer)
+            state = await self._in_database(Forgetful, self.database, device.id)
+            context = DeviceContext(
+                device,
+                module,
+                self.database,
+                heard,  # type: ignore[arg-type]
+                self.store,
+                self.registry.units,
+                asyncio.get_running_loop(),
+                state=state,
+                buses=self.buses,
+                pins=self.pins,
+                on_change=self._is_on_change,
+                clock_right=lambda: self.clock.right,
+                methods=self.methods,
+                stored_in=self._stored_in.get,
+                shown_in=self._shown_in.get,
+            )
+            # Now, and not before it waited: either can have become so meanwhile
+            others = []
+            for other in (*self._runners.values(), *self._leaving.values(), *self._stuck.values()):
+                of = self.registry.find(other.device.kind, other.device.module)
+                if of is not None:
+                    others.append((of, other.device))
+            if user := taken(module, device, others):
+                return Tried(False, f"{user} uses the same sensor or port already"), device
+            if self._stopped:
+                return Tried(False, "Mycodo is stopping"), device
+            runner = InputRunner(module, context, stop_timeout=self._stop_timeout, calls=self._apart(module, context))
+            # Ended with the others if Mycodo is stopped meanwhile
+            trial = self._trial = Trial(runner, module)
+            try:
+                tried = await try_out(runner, heard, bool(module.declaration.get("listens")))
+                if trial.gives_way_to:
+                    tried = Tried(
+                        False, f"{trial.gives_way_to} was started meanwhile, and uses the same sensor or port"
+                    )
+                return tried, device
+            finally:
+                await self._trial_over()
+        finally:
+            self._one_try.release()
+
+    async def _trial_over(self) -> None:
+        """End the try there is, if there's one, and wait until its module has let go of everything."""
+        trial = self._trial
+        if trial is None:
+            return
+        if trial.ending is None:
+            trial.ending = asyncio.create_task(self._let_go_of_trial(trial))
+        # It goes on when what waits for it is cut off
+        await asyncio.shield(trial.ending)
+
+    async def _let_go_of_trial(self, trial: Trial) -> None:
+        stopped = False
+        try:
+            trial.runner.close_methods()
+            stopped = await trial.runner.stop()
+        except Exception:
+            logger.exception("%s didn't stop cleanly after it was tried", trial.device.name)
+        finally:
+            if not stopped:
+                # Its teardown() is still owed
+                self._stuck[trial.device.id] = trial.runner
+                self._tried_stuck.add(trial.device.id)
+            self._trial = None
+
+    async def _comes_first(self, device: DeviceInfo, module: LoadedModule) -> None:
+        """End the try of an Input that has the hardware of a device that's about to start."""
+        while (trial := self._trial) is not None and same_hardware(module, device, trial.module, trial.device):
+            trial.gives_way_to = device.name
+            await self._trial_over()
+
     def bus_answers(self, bus: int, path: str | None = None) -> tuple[Answers, dict[int, list[str]]]:
         """What answers on an I2C bus, and the IDs of Mycodo's devices that are reading an address of it
         now, which isn't asked. One in error is: whether it answers is what one wants to know then.
@@ -1909,6 +2059,7 @@ class Daemon:
         except Exception as error:
             self._cant_run(device, reason(error))
             return
+        await self._comes_first(device, module)
         runner: Runner
         apart = self._apart(module, context)
         if device.kind == DeviceKind.OUTPUT:
