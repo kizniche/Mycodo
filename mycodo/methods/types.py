@@ -1,5 +1,6 @@
 """What the methods package is made of."""
 
+import dataclasses
 import datetime
 from collections.abc import Mapping
 from dataclasses import dataclass, field, fields
@@ -13,6 +14,8 @@ Value = float | bool | None
 MOST_POINTS = 1000
 # The most things to do that a step of a program can have
 MOST_TASKS = 20
+# The most values a program can have beside its own
+MOST_OTHERS = 20
 # The longest a cycle, a program's round or its running for so long can be, in seconds: 100 years. And the years a
 # date can be in. Far past what anyone needs, and far within what a date can be counted to: a year typed as 0026
 # isn't one, and what's worked out from one leaves the calendar.
@@ -21,6 +24,10 @@ YEARS = (1900, 2200)
 # The most methods that can be laid over one, and how many deep they can be laid over each other
 MOST_LAID = 20
 MOST_DEEP = 10
+
+
+# Why something is off in a frozen step where somebody should be there
+FROZEN = "It's frozen in a step where somebody should be there"
 
 
 class MethodError(ValueError):
@@ -255,6 +262,25 @@ class Counts(StrEnum):
     NEAR = "near"
 
 
+class Side(StrEnum):
+    """Where what's measured has to be for a step that waits for it."""
+
+    # Close enough to the value
+    NEAR = "near"
+    # At the value or further that way, however far: water that boils is at 96 degrees or more
+    ABOVE = "above"
+    BELOW = "below"
+
+
+class Overdue(StrEnum):
+    """What a program does when the longest time of a step is over."""
+
+    # It stands and gives nothing, until somebody says that it goes on
+    STOP = "stop"
+    # It goes on with the next step
+    NEXT = "next"
+
+
 class Of(StrEnum):
     """What the moment of a task is counted from, by the step's time."""
 
@@ -292,8 +318,26 @@ class Task:
     # Seconds after the step's beginning or before its end
     after: float = 0.0
     of: Of = Of.BEGIN
-    # The step doesn't end before it's done
+    # The step doesn't end before it's done, or ends once it's done: one of the two or neither
     waits: bool = False
+    ends: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class Other:
+    """A value that a program has beside its own: the hot water's temperature, whether a pump is on. Each step has one
+    of it, or nothing, for all of the step."""
+
+    # What it's found by: the same in every program that has a value of this name
+    id: str
+    name: str = ""
+    # As a method's own: on and off, or numbers, of a kind of measurement or plain ones
+    on_off: bool = False
+    kind: str = ""
+    lowest: float | None = None
+    highest: float | None = None
+    # How far from it is close enough, for the steps that wait for it and don't say
+    near: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -318,6 +362,17 @@ class Step:
     # Near: seconds in which it should be reached, or in a line how long it can be behind in all. 0: no matter.
     within: float = 0.0
     tasks: tuple[Task, ...] = ()
+    # Near: which value has to be measured, by its ID, where that's not the program's own, and on which side of it
+    by: str = ""
+    side: Side = Side.NEAR
+    # The program's other values in this step, by their IDs. One that isn't here says "nothing from here".
+    others: tuple[tuple[str, Value], ...] = ()
+    # The longest it can last in all, in seconds from its beginning, also while it waits. 0: as long as it takes.
+    longest: float = 0.0
+    then: Overdue = Overdue.STOP
+    # Somebody should be there: what isn't measured is off while it's frozen, and it never goes on by itself after
+    # Mycodo was off
+    attended: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -337,9 +392,11 @@ class Program(Method):
     # what the time does when that's left again
     near: float | None = None
     away: Away = Away.WAIT
+    # The values it has beside its own
+    others: tuple[Other, ...] = ()
 
     def __post_init__(self) -> None:
-        self._tuples("steps")
+        self._tuples("steps", "others")
 
     def __hash__(self) -> int:
         return self._hash_once()
@@ -357,6 +414,10 @@ def _when(text: Any) -> datetime.datetime | None:
 
 def _number(found: Any) -> float | None:
     return float(found) if isinstance(found, int | float) and not isinstance(found, bool) else None
+
+
+def _value(found: Any) -> Value:
+    return found if isinstance(found, bool) else _number(found)
 
 
 def _whole(found: Any) -> int:
@@ -493,6 +554,8 @@ class Passed:
     reached: bool = False
     # What was to do in it by then and wasn't done: the ID and the text of each task
     undone: tuple[tuple[str, str], ...] = ()
+    # It was over since it lasted the longest it can
+    overdue: bool = False
 
     def plain(self) -> dict[str, Any]:
         entered = self.entered.isoformat() if self.entered else None
@@ -505,6 +568,7 @@ class Passed:
             "name": self.name,
             "reached": self.reached,
             "undone": [list(one) for one in self.undone],
+            "overdue": self.overdue,
         }
 
     @classmethod
@@ -522,6 +586,7 @@ class Passed:
             str(data.get("name") or ""),
             data.get("reached") is True,
             tuple((str(one[0]), str(one[1])) for one in listed(data.get("undone")) if len(listed(one)) == 2),
+            data.get("overdue") is True,
         )
 
 
@@ -545,6 +610,8 @@ class ToDo:
     # has come, or that isn't known.
     at: datetime.datetime | None = None
     left: float | None = None
+    # The step is over once it's done
+    ends: bool = False
 
     def plain(self) -> dict[str, Any]:
         return {
@@ -555,6 +622,7 @@ class ToDo:
             "waits": self.waits,
             "at": self.at.isoformat() if self.at else None,
             "left": self.left,
+            "ends": self.ends,
         }
 
     @classmethod
@@ -567,6 +635,7 @@ class ToDo:
             data.get("waits") is True,
             _when(data.get("at")),
             _number(data.get("left")),
+            data.get("ends") is True,
         )
 
 
@@ -617,8 +686,15 @@ class Place:
     away: bool = False
     late: bool = False
     # It stands since Mycodo was off, and gives nothing. ``off``: for how many seconds that was, if it's known.
+    # ``too_long``: it stands so since its step lasted the longest it can, and not for that.
     cut: bool = False
     off: float | None = None
+    too_long: bool = False
+    # When its step will have lasted the longest it can, while that goes on, and the seconds until then
+    longest_at: datetime.datetime | None = None
+    longest_left: float | None = None
+    # Somebody should be there in its step
+    attended: bool = False
     # What's to do in the step, in the order it comes. ``waits_for``: it waits at the step's end until these are done,
     # each by its text.
     to_do: tuple[ToDo, ...] = ()
@@ -672,12 +748,23 @@ class Stands:
     away: bool = False
     late: bool = False
     # It stands since Mycodo was off, and gives nothing: "Resume" goes on with it. For how many seconds that was,
-    # if it's known.
+    # if it's known. ``too_long``: it stands so since the step lasted the longest it can.
     cut: bool = False
     off: float | None = None
+    too_long: bool = False
     # What's to do in the step, in the order it comes, and the texts of those that it waits for at its end
     to_do: tuple[ToDo, ...] = ()
     waits_for: tuple[str, ...] = ()
+    # For a step whose time counts by what's measured: the ID and the name of the value that's to be measured, where
+    # that isn't the program's own, what it's to be, and on which side of it
+    by: str = ""
+    by_name: str = ""
+    to: Value = None
+    side: Side = Side.NEAR
+    # Seconds until the step has lasted the longest it can. None: it can last as long as it takes.
+    longest_left: float | None = None
+    # Somebody should be there
+    attended: bool = False
 
     def plain(self) -> dict[str, Any]:
         return {
@@ -703,8 +790,15 @@ class Stands:
             "late": self.late,
             "cut": self.cut,
             "off": self.off,
+            "too_long": self.too_long,
             "to_do": [one.plain() for one in self.to_do],
             "waits_for": list(self.waits_for),
+            "by": self.by,
+            "by_name": self.by_name,
+            "to": self.to,
+            "side": self.side.value,
+            "longest_left": self.longest_left,
+            "attended": self.attended,
         }
 
     @classmethod
@@ -734,6 +828,13 @@ class Stands:
             off=_number(data.get("off")),
             to_do=tuple(ToDo.from_plain(one) for one in listed(data.get("to_do")) if isinstance(one, Mapping)),
             waits_for=tuple(str(one) for one in listed(data.get("waits_for"))),
+            too_long=data.get("too_long") is True,
+            by=str(data.get("by") or ""),
+            by_name=str(data.get("by_name") or ""),
+            to=_value(data.get("to")),
+            side=Side(data["side"]) if data.get("side") in set(Side) else Side.NEAR,
+            longest_left=_number(data.get("longest_left")),
+            attended=data.get("attended") is True,
         )
 
 
@@ -757,6 +858,27 @@ class Answer:
     parts: tuple[Part, ...] = ()
     # For a program: where it stands
     stands: Stands | None = None
+    # For a program: what it gives beside its own value, by the ID of each. None: nothing from here.
+    others: Mapping[str, Value] = field(default_factory=dict)
+
+    def other(self, id: str) -> "Answer":
+        """What it gives for one of its other values, as an answer of its own. With no ID it's this one."""
+        if not id or self.what in (Is.NOT_STARTED, Is.FINISHED):
+            return self
+        if id not in self.others:
+            why = self.why if self.what is Is.NO_VALUE and not self.others else f"The program has no value {id!r}"
+            return dataclasses.replace(self, what=Is.NO_VALUE, value=None, why=why, moving=False, limit="", others={})
+        value, why, stands = self.others[id], "", self.stands
+        if value is None and stands is not None:
+            why = self.why if stands.cut else FROZEN if stands.frozen and stands.attended else ""
+        return Answer(
+            Is.NOTHING if value is None else Is.VALUE,
+            value,
+            why=why,
+            next_change=self.next_change,
+            finishes=self.finishes,
+            stands=self.stands,
+        )
 
     def plain(self) -> dict[str, Any]:
         """As plain data, for the socket to a user's module and for the web API."""
@@ -771,6 +893,7 @@ class Answer:
             "own": self.own,
             "parts": [part.plain() for part in self.parts],
             "stands": self.stands.plain() if self.stands else None,
+            "others": dict(self.others),
         }
 
     @classmethod
@@ -812,7 +935,7 @@ class Answer:
         if not isinstance(value, bool):
             value = number(value)
         limit = data.get("limit")
-        stands = data.get("stands")
+        stands, others = data.get("stands"), data.get("others")
         return cls(
             what=kind(what) or Is.NO_VALUE,
             value=value,
@@ -824,4 +947,5 @@ class Answer:
             own=number(data.get("own")),
             parts=tuple(parts),
             stands=Stands.from_plain(stands) if isinstance(stands, Mapping) else None,
+            others={str(id): _value(one) for id, one in others.items()} if isinstance(others, Mapping) else {},
         )

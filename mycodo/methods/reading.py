@@ -30,6 +30,7 @@ from collections.abc import Iterable, Mapping
 from mycodo.methods import program as programs
 from mycodo.methods import schedule as by_itself
 from mycodo.methods.types import (
+    FROZEN,
     MOST_DEEP,
     MOST_LAID,
     After,
@@ -64,6 +65,7 @@ NEAR = datetime.timedelta(microseconds=1)
 # what's measured, and that can come a little later
 TOLD_AFTER = 1.0
 STANDS = "It stands since Mycodo was off"
+TOO_LONG = "It stands since its step lasted the longest it can"
 
 Methods = Mapping[str, Method]
 
@@ -102,12 +104,35 @@ def value(
         raise ValueError("A time needs its zone")
     if place is not None and by is not None:
         raise ValueError("A reading goes by its own place or by a run's, not by both")
-    found = _Reading(at, start, before, methods or {}, method.id, place, by).of(method.id, method)
+    reading = _Reading(at, start, before, methods or {}, method.id, place, by)
+    found = reading.of(method.id, method)
+    if reading.others:
+        found = dataclasses.replace(found, others=reading.others)
     leads = by or place
     if leads is not None and leads.cut and found.what is not Is.NO_VALUE:
         # A schedule that's read by the run too: what it switches is off until somebody says that it goes on
-        return Answer(Is.NOTHING, why=STANDS, stands=found.stands)
+        why, others = TOO_LONG if leads.too_long else STANDS, dict.fromkeys(found.others)
+        return Answer(Is.NOTHING, why=why, stands=found.stands, others=others)
+    if leads is not None and leads.frozen and leads.attended:
+        return _frozen(method, found)
     return found
+
+
+def _frozen(method: Method, found: Answer) -> Answer:
+    """What's given in a frozen step where somebody should be there: a temperature is held, and what's on or driven by
+    a percentage is off. A pump that fills a vessel would go on filling it."""
+    held = {one.id for one in method.others if one.kind} if isinstance(method, Program) else set()
+    others = {id: value if id in held else None for id, value in found.others.items()}
+    if found.what is not Is.VALUE or method.kind:
+        return dataclasses.replace(found, others=others)
+    return Answer(
+        Is.NOTHING,
+        why=FROZEN,
+        next_change=found.next_change,
+        finishes=found.finishes,
+        stands=found.stands,
+        others=others,
+    )
 
 
 class _Reading:
@@ -151,6 +176,8 @@ class _Reading:
         self.start = start
         # What a method gave, by its ID, whether its last value was to go on, and the start it went by
         self.given: dict[tuple[str, bool, datetime.datetime | None], Answer] = {}
+        # What the one the reading is of gives beside its own value
+        self.others: dict[str, Value] = {}
         # The methods on the way down to the one that's being worked out
         self.open: list[str] = []
 
@@ -233,7 +260,7 @@ class _Reading:
         finishes: datetime.datetime | None = None
         frozen = waiting = near = reached = away = late = False
         to_do: tuple[ToDo, ...] = ()
-        counting = True
+        counting, longest = True, None
         left: float | None
         if id == self.top and self.place is not None:
             # Its own place
@@ -248,9 +275,9 @@ class _Reading:
             counting, reached, away, late = stands.counting, stands.reached, stands.away, stands.late
             entered, ends, finishes = stands.record.entered, stands.ends, stands.record.finished
             frozen, waiting = stands.frozen, stands.waiting
-            day, to_do = stands.day, stands.to_do
-            # Something to do comes sooner than its end
-            comes = [one.at for one in to_do if one.at is not None]
+            day, to_do, longest = stands.day, stands.to_do, stands.longest_left
+            # Something to do comes sooner than its end, or its longest time does
+            comes = [one for one in (*(each.at for each in to_do), stands.longest_at) if one is not None]
             change = min([*comes, *([change] if change is not None else [])], default=None)
         else:
             if self.lost:
@@ -290,6 +317,8 @@ class _Reading:
                     change = leads.steady_until
                 else:
                     change = self._told_again(leads, left)
+                if leads.longest_at is not None:
+                    change = min(change or leads.longest_at, leads.longest_at)
             if program.repeat is Repeat.UNTIL:
                 assert program.until is not None
                 finishes = program.until
@@ -302,6 +331,7 @@ class _Reading:
             day = programs.day_in(steps[index], time)
         step = steps[index]
         run_day, run_days = programs.run_day(program, index, day)
+        other = programs.other_of(program, step.by) if near else None
         where = Stands(
             step=step.id,
             number=index + 1,
@@ -327,7 +357,18 @@ class _Reading:
             off=self.leads.off if self.leads is not None else None,
             to_do=to_do,
             waits_for=self.leads.waits_for if self.leads is not None else (),
+            too_long=self.leads is not None and self.leads.too_long,
+            by=other.id if other is not None else "",
+            by_name=other.name if other is not None else "",
+            to=programs.waited_value(step) if near and not finished else None,
+            side=step.side,
+            longest_left=longest,
+            attended=step.attended and not finished,
         )
+        if id == self.top:
+            goes_on = not finished or program.end is End.LAST or last_goes_on
+            its = programs.others_of(program, step)
+            self.others = its if goes_on else dict.fromkeys(its)
         if finished:
             if program.end is End.VALUE and program.end_value is not None:
                 return dataclasses.replace(by_itself.plain(program.end_value), finishes=finishes, stands=where)

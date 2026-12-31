@@ -12,11 +12,16 @@ on, or starts over, as the program says.
 below one that rises, above one that falls. So its value is never further ahead than that. It begins where the
 measurement is: a kiln that's still at 80 degrees goes on from there, on a line that begins at 20.
 
+A step can wait for another value of the program than its own, each with its own measurement, and it can be reached at
+the value or beyond it, on one side: water that boils is at 96 degrees or more. Then it's away again once it's further
+back than close enough.
+
 No measurement isn't a wrong one: nothing counts then, whatever the program says of one that's away.
 """
 
 import dataclasses
 import datetime
+from collections.abc import Mapping
 
 from mycodo.methods.program import (
     MOST_WALKED,
@@ -28,9 +33,11 @@ from mycodo.methods.program import (
     length_now,
     place,
     to_reach,
+    waited_value,
+    waits_by,
 )
 from mycodo.methods.soak import NOT_YET, PLACED, Soak
-from mycodo.methods.types import Away, Is, Place, Program, Record
+from mycodo.methods.types import Away, Is, Place, Program, Record, Side
 
 # Seconds it has to be away for its time to start over: one wrong reading in 55 minutes isn't that
 AWAY_FOR = 60.0
@@ -38,7 +45,7 @@ AWAY_FOR = 60.0
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class Measured:
-    """A value that was measured, in the program's own unit, and when: in seconds since 1970."""
+    """A value that was measured, in the unit of the program's value it's for, and when: in seconds since 1970."""
 
     value: float
     at: float
@@ -48,7 +55,7 @@ def told(
     program: Program,
     record: Record,
     at: datetime.datetime,
-    measured: Measured | None,
+    measured: Measured | Mapping[str, Measured] | None,
     passed: float | None,
     day_begins: datetime.time | None = None,
     *,
@@ -59,7 +66,8 @@ def told(
     At most one step that counts by it is entered at one telling. What was left over of the time at the end of one
     isn't given to the next: that has to be reached first, or begins now.
 
-    :param measured: the newest value, or None when there's none that's new enough
+    :param measured: the newest value for the program's own, or None when there's none that's new enough. Or the newest
+        ones by the ID of the program's value that each is for, its own under ""
     :param passed: seconds since it was told last, by a clock that never jumps. None: it wasn't, since Mycodo started
     """
     found = place(program, record, at, day_begins, most=most)
@@ -68,7 +76,9 @@ def told(
     index = found.index
     if not counts_near(program.steps[index]):
         return found
-    moved = _told(program, found.record, index, measured, max(passed or 0.0, 0.0))
+    by = program.steps[index].by
+    its = measured.get(by) if isinstance(measured, Mapping) else measured if not by else None
+    moved = _told(program, found.record, index, its, max(passed or 0.0, 0.0))
     # It stands at what it has until it's told again. When it's over by that, it's over now, and the next begins now.
     assert moved.counting_since is not None
     moved = dataclasses.replace(moved, counting_since=max(at.astimezone(datetime.UTC), moved.counting_since))
@@ -77,13 +87,14 @@ def told(
 
 
 def _told(program: Program, record: Record, index: int, measured: Measured | None, passed: float) -> Record:
-    soak, reach = Soak.of_more(record.more), to_reach(program, index)
-    if soak.of != reach:
+    soak, reach, by = Soak.of_more(record.more), to_reach(program, index), waits_by(program.steps[index])
+    if (soak.of, soak.by) != (reach, by):
         # The step begins, or its value is another one since the program was changed: that's to be reached. The time
         # it has had stays, and so do what was added to it, and what was to do in it and was done. None of the time
         # since the last telling is this one's.
         came = _came(program, record, index)
-        soak, passed = Soak(of=reach, added=soak.added, done=soak.done, came=came), 0.0
+        soak = Soak(of=reach, by=by, added=soak.added, stood=soak.stood, done=soak.done, came=came)
+        passed = 0.0
     if measured is None:
         # What was away isn't known to be so any more
         soak = dataclasses.replace(soak, fits=False, on=False, away=None)
@@ -112,9 +123,14 @@ def _at_a_value(
     program: Program, record: Record, index: int, soak: Soak, measured: Measured, passed: float, most: float
 ) -> tuple[Soak, float]:
     step, counted = program.steps[index], record.counted
-    value, near = float(step.value or 0.0), close_enough(program, step)
-    there = abs(measured.value - value) <= near
-    crossed = soak.seen is not None and (soak.seen - value) * (measured.value - value) < 0
+    value, near = float(waited_value(step) or 0.0), close_enough(program, step)
+    crossed = False
+    if step.side is Side.NEAR:
+        there = abs(measured.value - value) <= near
+        crossed = soak.seen is not None and (soak.seen - value) * (measured.value - value) < 0
+    else:
+        beyond = measured.value - value if step.side is Side.ABOVE else value - measured.value
+        there = beyond >= (-near if soak.reached else 0.0)
     if not soak.reached:
         if not (there or crossed):
             return dataclasses.replace(soak, fits=False, on=False, waited=soak.waited + passed), counted

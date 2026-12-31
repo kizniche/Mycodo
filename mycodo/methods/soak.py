@@ -37,6 +37,8 @@ class Soak:
     # What it's to be: the step's value, or a line's two values and its length. Another one, since the program was
     # changed, isn't reached yet.
     of: tuple[float, ...] | None = None
+    # Which value that is and on which side of it, where that's not the program's own and near it
+    by: str = ""
     line: str = NOT_YET
     # What was measured last in this step, and when, in seconds since 1970
     seen: float | None = None
@@ -53,6 +55,12 @@ class Soak:
     cut: bool = False
     off: float | None = None
     asks: bool = False
+    # It stands so since the step lasted the longest it can, and not since Mycodo was off
+    too_long: bool = False
+    # Seconds that it stood since it was entered, frozen or cut, which its longest time doesn't count. And how much of
+    # that it had when it was cut: None while it isn't.
+    stood: float = 0.0
+    spent: float | None = None
     # Its tasks that were done, by their IDs, and those that had come as the user gave the step more time: they stay
     done: tuple[str, ...] = ()
     came: tuple[str, ...] = ()
@@ -72,6 +80,7 @@ class Soak:
             fits=more.get("fits") is True,
             on=more.get("on") is True,
             of=tuple(one for one in numbers if one is not None) if numbers else None,
+            by=str(more.get("by") or ""),
             line=line if line in (BACK, PLACED) else NOT_YET,
             seen=_number(more.get("seen")),
             seen_at=_number(more.get("seen_at")),
@@ -82,6 +91,9 @@ class Soak:
             cut=more.get("cut") is True,
             off=_number(more.get("off")),
             asks=more.get("asks") is True,
+            too_long=more.get("too_long") is True,
+            stood=max(_number(more.get("stood")) or 0.0, 0.0),
+            spent=_number(more.get("spent")),
             done=_names(more.get("done")),
             came=_names(more.get("came")),
             held=more.get("held") is True,
@@ -110,11 +122,15 @@ class Soak:
             cut=False,
             off=None,
             asks=False,
+            too_long=False,
+            spent=None,
         )
 
     def only_cut(self) -> "Soak":
         """In another program's step: only that it stands is still so."""
-        return Soak(cut=self.cut, off=self.off, asks=self.asks)
+        return Soak(
+            cut=self.cut, off=self.off, asks=self.asks, too_long=self.too_long, stood=self.stood, spent=self.spent
+        )
 
 
 NOTHING = Soak()
