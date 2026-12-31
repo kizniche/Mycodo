@@ -525,6 +525,49 @@ class SetupFile(Base):
     pieces: Mapped[list[str]] = mapped_column(JSON, default=list)
 
 
+class ProgramRun(Base):
+    """A run of a program by a Function, kept as a log also once it's over. See ``mycodo.services.runs``."""
+
+    __tablename__ = "program_run"
+    __table_args__ = (Index(None, "device_id", "began"),)
+
+    id: Mapped[str] = mapped_column(String(ID_LENGTH), primary_key=True, default=new_id)
+    device_id: Mapped[str] = mapped_column(String(ID_LENGTH), ForeignKey("device.id", ondelete="CASCADE"))
+    # The program as it was called, its settings, which say what its values are, and its ID. It can be deleted since.
+    method_id: Mapped[str]
+    program: Mapped[str]
+    settings: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    began: Mapped[datetime] = mapped_column(UTCDateTime)
+    # NULL: it still runs. And how it was over: see mycodo.services.runs.Over
+    ended: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    how: Mapped[str] = mapped_column(default="")
+    # The IDs of the measurements its values went by
+    measured: Mapped[list[str]] = mapped_column(JSON, default=list)
+    # How many entries it ever had: the number of the last one
+    entries: Mapped[int] = mapped_column(default=0)
+    # What a user wrote about it
+    note: Mapped[str] = mapped_column(default="")
+
+
+class RunEntry(Base):
+    """Something that happened in a run of a program."""
+
+    __tablename__ = "run_entry"
+
+    run_id: Mapped[str] = mapped_column(
+        String(ID_LENGTH), ForeignKey("program_run.id", ondelete="CASCADE"), primary_key=True
+    )
+    number: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    at: Mapped[datetime] = mapped_column(UTCDateTime)
+    what: Mapped[str]
+    # The step's ID, its number and the round, both from 1, and what it was called
+    step_id: Mapped[str] = mapped_column(default="")
+    step: Mapped[int] = mapped_column(default=0)
+    round: Mapped[int] = mapped_column(default=0)
+    name: Mapped[str] = mapped_column(default="")
+    more: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+
+
 note_tag = Table(
     "note_tag",
     Base.metadata,

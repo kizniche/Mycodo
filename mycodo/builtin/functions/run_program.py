@@ -13,7 +13,7 @@ from typing import Any
 from mycodo.methods import ToDo
 from mycodo.methods.words import beyond, says, switched, time_left
 from mycodo.module import Function, FunctionModule, Is, MethodAnswer, ModuleError, Option, Passed
-from mycodo.module.program import COUNTS_FOR, GOES_ON_WITHIN, Look, Missed
+from mycodo.module.program import COUNTS_FOR, GOES_ON_WITHIN, KEEP_RUNS, Look, Missed
 
 # For the commands that leave a step or change something in it: which one was meant
 ONLY_IN: list[Option] = [
@@ -278,6 +278,17 @@ MODULE: FunctionModule = {
             "default": True,
             "help": "A computer without a clock of its own doesn't know the time until it has it from the network. "
             "What goes by this waits with it.",
+        },
+        {
+            "id": KEEP_RUNS,
+            "type": "integer",
+            "label": "Runs kept in the log",
+            "min": 0,
+            "max": 1000,
+            "default": 50,
+            "live": True,
+            "help": 'What happened in each run, step by step, is on this page under "Runs". With more than this the '
+            "oldest goes. 0 to log none.",
         },
     ],
     "commands": [

@@ -47,6 +47,7 @@ from mycodo.services import (
 )
 from mycodo.services.making import BlueprintMaker
 from mycodo.services.notifications import NotificationService
+from mycodo.services.runs import RunLog
 from mycodo.services.settings import SettingsService
 from mycodo.services.setups import SetupService
 from mycodo.services.statistics import Statistics
@@ -60,6 +61,7 @@ from mycodo.web import dashboards as dashboard_pages
 from mycodo.web import devices as device_pages
 from mycodo.web import methods as method_pages
 from mycodo.web import notifications as notification_pages
+from mycodo.web import runs as run_pages
 from mycodo.web import statistics as statistics_pages
 from mycodo.web import system as system_pages
 from mycodo.web import updates as update_pages
@@ -527,6 +529,8 @@ def create_app(
     dashboard_pages.add_pages(app, site, dashboards, past_values)
     device_pages.add_pages(app, site)
     method_pages.add_pages(app, site)
+    runs = RunLog(database)
+    run_pages.add_pages(app, site, runs, past_values)
     setups = SetupService(
         database, registry, blueprints or Blueprints.with_builtin(config.blueprints), devices, dashboards
     )
@@ -550,6 +554,7 @@ def create_app(
         site.notifications,
         setups,
         site.told.tell,
+        runs,
     )
     account_pages.add_pages(
         app, site, users, dashboards, lambda request: request.cookies.get(LOGIN_COOKIE), _browser_cookie, api.openapi

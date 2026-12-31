@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Runs") }} · {{ device.name }} · Mycodo{% endblock %}
+{% block heading %}<a href="/functions">{{ _("Functions") }}</a> › <a href="{{ here }}">{{ device.name }}</a> › {{ _("Runs") }}{% endblock %}
+{% block content %}
+{% if note %}<p class="note" role="status">{{ _(note) }}</p>{% endif %}
+<section class="card">{% include "partials/runs.html" %}</section>
+{% endblock %}

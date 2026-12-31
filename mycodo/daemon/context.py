@@ -33,7 +33,7 @@ from mycodo.hardware.i2c import Buses, Device
 from mycodo.measurements import MeasurementStore, MeasurementWriter, Point, StoreError, read_values
 from mycodo.methods import Program, other_of
 from mycodo.module import Answer, MethodAnswer, ModuleError, Reading, Run, tracking
-from mycodo.module.program import RUN_MODULE, WAIT_FOR_CLOCK
+from mycodo.module.program import KEEP_RUNS, RUN_MODULE, WAIT_FOR_CLOCK
 from mycodo.module.values import Values
 from mycodo.registry import InvalidOptions, LoadedModule
 from mycodo.registry import options as option_tools
@@ -171,6 +171,23 @@ class SavedState(MutableMapping[str, Any]):
         else:
             self._values[key] = value
         return writing
+
+    def after(self, work: Callable[[], None]) -> None:
+        """Have something else written to the database, after what's saved until now. Not waited for: when it fails
+        that's a line in the device's log."""
+
+        def done() -> None:
+            try:
+                work()
+            except Exception as error:
+                self.log.error("What happened in its run couldn't be logged: %s", error)
+
+        if self._worker is None:
+            done()
+            return
+        # The daemon is being stopped, and its database's thread is gone
+        with contextlib.suppress(RuntimeError):
+            self._worker.submit(done)
 
     def _write(self, key: str, value: Any, gone: bool, changes: bool) -> None:
         with self._database.write() as session:
@@ -656,6 +673,7 @@ class DeviceContext:
             (lambda: (device.id, self.device.name, bool(getattr(self.options, WAIT_FOR_CLOCK))))
             if (module.kind, module.id) == ("function", RUN_MODULE)
             else None,
+            keep=lambda: int(getattr(self.options, KEEP_RUNS, 0) or 0),
         )
         self.units = units
         self._loop = loop

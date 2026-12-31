@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}{{ _("Delete") }} · {{ run.info.program }} · Mycodo{% endblock %}
+{% block heading %}<a href="/functions">{{ _("Functions") }}</a> › <a href="{{ here }}">{{ device.name }}</a> › <a href="{{ here }}/runs">{{ _("Runs") }}</a> › {{ _("Delete") }}{% endblock %}
+{% block content %}
+<form class="card" method="post" action="{{ here }}/runs/{{ run.info.id }}/delete">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <h2>{{ _("Delete this run of %(name)s?", name=run.info.program) }}</h2>
+  <p>{{ _("Its log and its note go. What was measured in it stays.") }}</p>
+  <div class="bar">
+    <button type="submit" class="danger">{{ _("Delete") }}</button>
+    <a class="button" href="{{ here }}/runs/{{ run.info.id }}">{{ _("Keep it") }}</a>
+  </div>
+</form>
+{% endblock %}

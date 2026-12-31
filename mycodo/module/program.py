@@ -19,6 +19,8 @@ from mycodo.methods import Answer, Passed
 # The Function that comes with Mycodo and runs a program that others read by, and its options for the program
 # and for the time of day a new day begins at
 RUN_MODULE, PROGRAM, DAY_BEGINS, WAIT_FOR_CLOCK = "run_program", "program", "day_begins", "wait_for_clock"
+# The option of how many of its runs are kept in the log
+KEEP_RUNS = "keep_runs"
 # Seconds a measurement that a step waits for counts, until a user sets something else
 COUNTS_FOR = 120.0
 # Seconds Mycodo can have been off for such a program to go on by itself, as long

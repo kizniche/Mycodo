@@ -45,6 +45,7 @@ from mycodo.services import (
 from mycodo.services import rescale as rescaling
 from mycodo.services.devices import UNSET, commands_of
 from mycodo.services.notifications import WAYS, NotificationService
+from mycodo.services.runs import RunLog
 from mycodo.services.setups import SetupService
 from mycodo.text import all_sound, json_bytes
 from mycodo.web.ages import age_of, is_old
@@ -542,12 +543,14 @@ def create_api(
     notifications: NotificationService,
     setups: SetupService,
     arranged: Callable[[], None] = lambda: None,
+    runs: RunLog | None = None,
 ) -> FastAPI:
     """The API, to be mounted at /api/v1.
 
     :param store: gives where past values are read from, or None when InfluxDB isn't set up
     :param arranged: called when what the lists show has changed: where a device or a group is, or which
         there are. The open pages are told.
+    :param runs: the log of the programs' runs
     """
     api = FastAPI(
         title="Mycodo API",
@@ -1418,8 +1421,11 @@ def create_api(
     from mycodo.web.api_blueprints import add_blueprints
     from mycodo.web.api_dashboards import add_dashboards
     from mycodo.web.api_methods import add_methods
+    from mycodo.web.api_runs import add_runs
 
     add_methods(api, methods, daemon, user_of, ApiError)
+    if runs is not None:
+        add_runs(api, runs, devices, user_of)
     add_dashboards(api, dashboards, devices, registry, store, user_of, ApiError)
     maker = BlueprintMaker(registry, devices, dashboards)
     add_blueprints(api, setups, maker, devices, registry, daemon, user_of, ApiError, arranged)
