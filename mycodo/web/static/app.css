@@ -414,6 +414,8 @@ select { min-width: 0; max-width: 100%; }
 form.rows { position: relative; }
 .step-value { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .step-counts, .step-task { margin-top: 4px; }
+/* Each thing to do is one block, however many lines its fields take */
+.step-value.step-task { margin-top: 8px; padding-left: 8px; border-left: 2px solid var(--accent); }
 table.points .step-task input.task { width: 16em; max-width: 100%; }
 .step-counts label { display: inline-flex; align-items: center; gap: 6px; }
 table.points input[name$=".name"] { width: 11em; }
