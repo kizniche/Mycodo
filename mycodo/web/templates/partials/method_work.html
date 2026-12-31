@@ -123,7 +123,7 @@
   </fieldset>
   <p class="pad muted small">
     {% if steps %}{{ _("A step of whole days is over when the day changes after its last one. Hours, minutes and seconds are counted exactly. A step that waits for you stands at its end until you say \"next step\".") }}
-    {% if shown.distance %}{{ _("A step whose time counts while the measurement is there waits until that's at its value: 60 minutes at 66 °C, however long the heating takes. One that goes in a line waits while the measurement is behind the line. Run it with the Function \"Run a Program\", where you choose the measurement. What's close enough and how long it should take can be left empty.") }}{% endif %}
+    {% if shown.distance %}{{ _("A step whose time counts while the measurement is there waits until that's at its value: 60 minutes at 66 °C, however long the heating takes. One that goes in a line waits while the measurement is behind the line. Run it with the Function \"Run a Program\", where you choose the measurement. What's close enough and how long it should take can be left empty. For a line in a kiln, 5 to 10 °C is a good start: the setpoint is never further ahead of the measurement than that, and with only 1 °C the PID may hardly heat.") }}{% endif %}
     {% elif cycle == "every" %}{{ _("They're put in order when they're saved.") }}
     {% else %}{{ _("Times are those of the system's clock, %(zone)s. They're put in order when they're saved.", zone=zone) }}{% if cycle == "month" %} {{ _("In a month without that day, it's the last day.") }}{% endif %}{% endif %}
   </p>

@@ -533,6 +533,8 @@ class Place:
     # It's at the end of its step's time as the program has it, and in it all the same: it waits for the user, or
     # got more time. What goes by its time is asked from before that end.
     at_end: bool = False
+    # How long each step of the program lasts. Another one with the same steps goes by the number of the step.
+    lengths: tuple[float, ...] = ()
     # Seconds of the step that are left, whether or not they count now. None in a step of days.
     left: float | None = None
     # In a step that counts by what's measured: that was at its value, which a line has none of, it's away from that

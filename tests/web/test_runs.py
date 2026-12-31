@@ -320,6 +320,10 @@ def test_a_button_adds_the_run_that_a_program_needs(client, devices, mash, kettl
     assert "This program has steps that wait for a measurement" in said(refused)
     button = re.search(r'name="run_it" value="([^"]*)"', refused.text)
     assert button and "Set that up, and save" in said(refused)
+    # Nothing is left of the run when something else can't be saved, also where that has no field here
+    for wrong in ({"start_offset": "-1"}, {"period": "-1"}, {"name": ""}):
+        assert client.post(page, data=form | {"run_it": button[1]} | wrong).status_code == 400
+        assert not [one for one in devices.all() if one.module == "run_program"]
     done = client.post(page, data=form | {"run_it": button[1]})
     assert done.status_code == 303, said(done)
     [run] = [one for one in devices.all() if one.module == "run_program"]

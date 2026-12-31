@@ -164,7 +164,7 @@ def test_until_its_reached_and_then_for_you():
     run = Run(program(near("heat", 72.0, 0, ends=Ends.USER), near("mash", 66.0)))
     assert run.for_(600, 40.0).waiting is False
     place = run.told(71.4)
-    assert place.waiting and place.reached and not place.at_end
+    assert place.waiting and place.reached and place.at_end
     assert run.for_(600, 30.0).waiting
     assert run.do(calc.next_step).index == 1
 
@@ -274,6 +274,15 @@ def test_a_line_is_late_when_its_behind_for_too_long_in_all():
         assert not run.told(20 + (minute + 1) * 100 / 60).late
     assert run.for_(20 * 60, 220).late is False
     assert run.for_(20 * 60, 220).late is True
+
+
+def test_a_line_is_late_too_before_its_known_where_it_begins():
+    """A kiln that cools by more than close enough between two readings: no two of them agree on where that is."""
+    steps = (near("rise", 20.0, 60, does=Does.LINE, within=10 * MINUTE), near("top", 620.0))
+    run = Run(program(*steps))
+    for reading in range(60):
+        assert not run.told(600.0 - 5 * reading).late
+    assert run.told(300.0).late and run.record.counted == 0
 
 
 def test_a_line_between_two_equal_values_stays():
@@ -431,6 +440,23 @@ def test_more_time_for_a_step_by_the_clock_and_in_a_program_that_runs_for_so_lon
         assert calc.place(whole, run.record, BEGAN + datetime.timedelta(minutes=70)).what is Is.FINISHED
 
 
+@pytest.mark.parametrize("by", ["less time", "next step"])
+def test_a_program_that_runs_for_so_long_begins_no_step_it_has_no_time_for(by):
+    a, b = (Step(name, name, HOUR, value=20.0) for name in "ab")
+    run = Run(program(a, b, repeat=Repeat.FOR, lasts=90 * MINUTE))
+    run.at += datetime.timedelta(minutes=74)
+    if by == "next step":
+        place = run.do(calc.next_step)
+    else:
+        run.do(lambda program, record, at: calc.more_time(program, record, -40 * MINUTE, at))
+        run.at += datetime.timedelta(minutes=6)
+        place = run.now(calc.place(run.program, run.record, run.at))
+    assert (place.what, place.index, place.record.round) == (Is.FINISHED, 1, 0)
+    assert (place.record.finished, place.time) == (run.at, 90 * MINUTE)
+    assert [one.step for one in run.passed] == ["a", "b"]
+    assert calc.over_in(run.program, run.record).step == "b"
+
+
 @pytest.mark.parametrize(
     ("step", "why"),
     [
@@ -551,6 +577,73 @@ def test_whoever_reads_by_it_is_at_its_very_step():
     run.told(66.0)
     place = run.for_(HOUR, 66.0)
     assert place.index == 1 and run.value().value == 100.0
+
+
+WAITS = {"for you": {"ends": Ends.USER}, "to be reached": {"counts": Counts.NEAR}}
+
+
+@pytest.mark.parametrize("waits", WAITS)
+@pytest.mark.parametrize("repeat", [Repeat.ONCE, Repeat.FOREVER])
+@pytest.mark.parametrize(("minutes", "which"), [((0, 60), 0), ((30, 0, 60), 1), ((30, 60, 0), 2), ((30, 60), 0)])
+def test_another_program_with_the_same_steps_waits_with_it(minutes, which, repeat, waits):
+    """A pump that's on from the second step on isn't on before the run is there."""
+    steps = [Step(str(n), "", m * MINUTE, value=60.0 + n) for n, m in enumerate(minutes)]
+    steps[which] = dataclasses.replace(steps[which], **WAITS[waits])
+    run = Run(program(*steps, repeat=repeat), every=MINUTE)
+    pump = Program(
+        id="pump",
+        on_off=True,
+        steps=tuple(Step(str(n), "", m * MINUTE, value=n > which) for n, m in enumerate(minutes)),
+    )
+    # More time than any of the steps has, far from every value
+    for _ in range(150):
+        place = run.told(20.0)
+        its = calc.value(pump, run.at, by=place)
+        assert (its.stands.number, its.stands.finished) == (place.index + 1, False)
+        assert its.value is False
+    assert place.index == which
+    if waits == "for you" and which + 1 < len(minutes):
+        place = run.do(calc.next_step)
+        assert calc.value(pump, run.at, by=place).value is True
+
+
+def test_another_program_with_the_same_steps_in_other_rounds():
+    """It's as often over as it goes around itself, whatever the run does."""
+    steps = (near("a", 60.0, 0), Step("b", "", 30 * MINUTE, value=70.0))
+    run = Run(program(*steps, repeat=Repeat.TIMES, times=3))
+    held = {
+        "once": program(*steps, id="once", end=End.FINISHED),
+        "twice": program(*steps, id="twice", repeat=Repeat.TIMES, times=2),
+        "for": program(*steps, id="for", repeat=Repeat.FOR, lasts=45 * MINUTE),
+    }
+
+    def stands():
+        place = calc.place(run.program, run.record, run.at)
+        found = {name: calc.value(one, run.at, by=place) for name, one in held.items()}
+        return {name: "over" if one.what is Is.FINISHED else one.stands.number for name, one in found.items()}
+
+    run.told(20.0)
+    assert stands() == {"once": 1, "twice": 1, "for": 1}
+    run.told(60.0)
+    assert stands() == {"once": 2, "twice": 2, "for": 2}
+    run.at += datetime.timedelta(minutes=31)
+    run.told(20.0)
+    assert run.record.round == 1 and stands() == {"once": "over", "twice": 1, "for": 1}
+    run.told(60.0)
+    run.at += datetime.timedelta(minutes=16)
+    assert stands() == {"once": "over", "twice": 2, "for": "over"}
+    run.at += datetime.timedelta(minutes=20)
+    run.told(20.0)
+    assert run.record.round == 2 and stands() == {"once": "over", "twice": "over", "for": "over"}
+
+
+def test_a_program_with_other_steps_goes_by_the_time():
+    run = Run(program(near("a", 60.0, 0), Step("b", "", HOUR, value=70.0)))
+    other = Program(id="other", steps=tuple(Step(str(n), "", 20 * MINUTE, value=float(n)) for n in range(3)))
+    assert calc.value(other, run.at, by=run.told(20.0)).value == 0.0
+    run.told(60.0)
+    run.at += datetime.timedelta(minutes=25)
+    assert calc.value(other, run.at, by=calc.place(run.program, run.record, run.at)).value == 1.0
 
 
 def test_its_asked_again_when_its_step_would_be_over():

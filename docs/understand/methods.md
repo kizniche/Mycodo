@@ -65,6 +65,8 @@ The first step lasts 0 minutes, so it's over as soon as the water is at 68 °C. 
 
 A step that **Goes in a line from** one value to the next can wait as well. The setpoint then never gets further ahead of the measurement than what's close enough, so a kiln that's supposed to heat by 100 °C per hour but can't keep up will take longer, rather than having the setpoint run away from it.
 
+Allow more than 1 °C for a line like that. A PID heats harder the further the measurement is below its setpoint, and here that's never further than what's close enough. In a simulation of a kiln that was to rise by 580 °C in 5.8 hours, it took between 6.2 and 12.5 hours with 1 °C, depending on how the PID was tuned, and 6 hours at most with 5 °C. For a kiln, 5 to 10 °C is a good start. A PID that uses only its P part can stand still with 1 °C.
+
 !!! tip "The boil"
     Water boils at a lower temperature the higher up you are: at about 95 °C at an altitude of 1,500 meters. A step that waits for 98 °C would wait forever there. Set it to a value the kettle will actually reach.
 

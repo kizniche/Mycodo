@@ -759,6 +759,88 @@ async def test_its_place_is_written_when_something_happens_and_once_a_minute(
     await eventually(lambda: saved(database, device)["program"]["record"]["counted"] > written)
 
 
+async def test_a_sensor_with_noise_isnt_written_down_each_time(
+    daemon, devices, database, notes, clock, service, kettle, tracks
+):
+    method = soaks(service, length=3600)
+    device = brew(devices, method, kettle)
+    options = {"measurement": kettle.measurement, "setpoint_source": "method"}
+    options |= {"setpoint_method": {"method": method.id}, "setpoint_run": {"device": device.id}}
+    devices.update(devices.add("function", "tracks", options=options).id, enabled=True)
+    kettle.reads(66)
+    await daemon.start()
+    await shows(daemon, device, "Mash, 1 h left")
+    await eventually(lambda: tracks.answers and tracks.answers[-1].stands.counting)
+    written = saved(database, device)["program"]["record"]
+    for celsius in (60, 66, 60, 66):
+        kettle.reads(celsius)
+        # What goes by it knows at once
+        await eventually(lambda now=celsius == 66: tracks.answers[-1].stands.counting is now)
+    assert saved(database, device)["program"]["record"] == written
+
+
+@pytest.mark.parametrize(("off", "resumed"), [(600, False), (7200, False), (7200, True)])
+async def test_the_computer_was_off_and_its_clock_is_behind_at_first(
+    daemon,
+    devices,
+    database,
+    builtin,
+    store,
+    notes,
+    clock,
+    service,
+    kettle,
+    tracks,
+    tmp_path,
+    monkeypatch,
+    system,
+    off,
+    resumed,
+):
+    start = SimpleNamespace(name="one", seconds=1000.0)
+    monkeypatch.setattr(uptime, "now", lambda: uptime.Moment(start.name, start.seconds))
+    method = soaks(service, length=3600)
+    device = brew(devices, method, kettle)
+    options = {"measurement": kettle.measurement, "setpoint_source": "method"}
+    options |= {"setpoint_method": {"method": method.id}, "setpoint_run": {"device": device.id}}
+    devices.update(devices.add("function", "tracks", options=options).id, enabled=True)
+    kettle.reads(66)
+    await daemon.start()
+    await shows(daemon, device, "Mash, 1 h left")
+    await eventually(lambda: tracks.answers and tracks.answers[-1].value == 66.0)
+    await daemon.stop()
+    notes.ran.clear()
+    tracks.answers.clear()
+
+    # A Pi without a clock of its own begins at the time it was switched off
+    start.name, start.seconds = "two", 20.0
+    later = Daemon(database, builtin, store, pending_file=tmp_path / "other.jsonl", write_interval=0.02)
+    later.methods.now = lambda *_: clock.now
+    later.clock = system.clock()
+    await later.start()
+    try:
+        await shows(later, device, "Mash, stands since Mycodo was off")
+        await asyncio.sleep(0.3)
+        assert not notes.ran and {answer.what for answer in tracks.answers} <= {calc.Is.NOTHING}
+        if resumed:
+            assert "Mash, 1 h left" in await later.command(device.id, "resume", {})
+        clock.on(seconds=off)
+        for one in (later.methods, *(runner._context.methods for runner in later._runners.values())):
+            if one is not None:
+                one.clock_was_set(float(off), one is later.methods)
+        await later.clock_is_right()
+        if off == 7200 and not resumed:
+            await shows(later, device, 'Mash, stands since Mycodo was off for 2 h, waits for "Resume"')
+            await noted(notes, 'Mycodo was off for 2 h. "Resume" goes on with step 1, Mash')
+            await eventually(lambda: tracks.answers and tracks.answers[-1].what is calc.Is.NOTHING)
+        else:
+            # None of the time it was off, nor of what the clock was set by, is taken from the hour
+            await eventually(lambda: tracks.answers and tracks.answers[-1].value == 66.0)
+            await shows(later, device, "Mash, 1 h left")
+    finally:
+        await later.stop()
+
+
 @pytest.mark.parametrize("deactivated", [False, True])
 async def test_its_place_is_written_as_it_stops_and_not_once_its_deactivated(
     daemon, devices, database, notes, clock, service, kettle, deactivated

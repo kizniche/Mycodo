@@ -70,6 +70,11 @@ def round_length(program: Program) -> float:
     return sum(nominal(step) for step in program.steps)
 
 
+def lengths(program: Program) -> tuple[float, ...]:
+    """How long each step lasts as the program has it, in seconds."""
+    return tuple(nominal(step) for step in program.steps)
+
+
 def counts_near(step: Step) -> bool:
     """Whether a step's time counts by what's measured."""
     return step.counts is Counts.NEAR
@@ -281,6 +286,24 @@ def where(program: Program, time: float, *, before: bool = False) -> Spot:
     return _spot(program, max(time, 0.0), before)
 
 
+def beside(program: Program, leads: Place, *, before: bool = False) -> Spot:
+    """The step a program is in that goes by the place of another, for one that has steps.
+
+    One whose steps last as long as the other's is in the same step, whatever that waits for: by the time alone a
+    step of no time would be over already. Any other goes by the other's time.
+    """
+    spot = where(program, leads.time, before=before or leads.at_end)
+    if leads.what is not Is.VALUE or leads.lengths != lengths(program):
+        return spot
+    round, over = leads.record.round, limit(program)
+    if program.repeat is Repeat.FOR:
+        if spot.finished:
+            return spot
+    elif over is not None and round >= (program.times if program.repeat is Repeat.TIMES else 1):
+        return where(program, over)
+    return Spot(leads.index, round, min(leads.step_time, nominal(program.steps[leads.index])))
+
+
 def _spot(program: Program, time: float, before: bool) -> Spot:
     steps = program.steps
     last = len(steps) - 1
@@ -488,22 +511,34 @@ def _after(program: Program, record: Record, index: int, at: datetime.datetime) 
     """The record after the step it's in: at the beginning of the next, or over."""
     steps = program.steps
     if index + 1 < len(steps):
-        return _entered(record, steps[index + 1], index + 1, record.round, at)
+        return _begun(program, record, index, index + 1, record.round, at)
     round = record.round + 1
     if program.repeat is Repeat.ONCE or (program.repeat is Repeat.TIMES and round >= program.times):
-        # It stands at the end of its last step, however that was left: its time is its end
-        last = steps[index]
-        return dataclasses.replace(
-            record,
-            finished=at,
-            counting_since=at,
-            counted=length_now(last, record) if last.counted is Counted.TIME else record.counted,
-            days=int(last.length) if last.counted is Counted.DAYS else record.days,
-            waiting=False,
-            frozen_since=None,
-            more=_standing_no_more(record).more(),
-        )
-    return _entered(record, steps[0], 0, round, at)
+        return _over_at(record, steps[index], at)
+    return _begun(program, record, index, 0, round, at)
+
+
+def _begun(program: Program, record: Record, index: int, next: int, round: int, at: datetime.datetime) -> Record:
+    """The record at the beginning of the next step, or over in the one it's in, where a program that runs for so
+    long has nothing left for another."""
+    if program.repeat is Repeat.FOR and time_at(program, next, round, 0.0) >= program.lasts:
+        return _over_at(record, program.steps[index], at)
+    return _entered(record, program.steps[next], next, round, at)
+
+
+def _over_at(record: Record, last: Step, at: datetime.datetime) -> Record:
+    """The record of a program that's over with the step it's in."""
+    # It stands at the end of its last step, however that was left: its time is its end
+    return dataclasses.replace(
+        record,
+        finished=at,
+        counting_since=at,
+        counted=length_now(last, record) if last.counted is Counted.TIME else record.counted,
+        days=int(last.length) if last.counted is Counted.DAYS else record.days,
+        waiting=False,
+        frozen_since=None,
+        more=_standing_no_more(record).more(),
+    )
 
 
 def _standing_no_more(record: Record) -> Soak:
@@ -737,8 +772,11 @@ def _stands(program: Program, record: Record, passed: tuple[Passed, ...], now: d
         frozen=record.frozen_since is not None,
         waiting=record.waiting,
         counting=running and (soak.on or not counts_near(step)),
-        # A step of no time has no end to be at, but as the last: the ones before it are passed
-        at_end=runs and step_time >= nominal(step) and (nominal(step) > 0 or (over is not None and time >= over)),
+        # A step of no time has no end to be at, but where it waits, or as the last: the ones before it are passed
+        at_end=runs
+        and step_time >= nominal(step)
+        and (nominal(step) > 0 or record.waiting or counts_near(step) or (over is not None and time >= over)),
+        lengths=lengths(program),
         left=None if left is None else max(left, 0.0),
         reached=_was_reached(program, record, index),
         away=soak.away is not None and counts_near(step),

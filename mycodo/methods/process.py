@@ -138,7 +138,7 @@ def _in_a_line(
         agrees = soak.seen is not None and soak.seen_at != measured.at and abs(soak.seen - measured.value) <= near
         elsewhere = begins or (far and there < counted)
         if elsewhere and far and not agrees:
-            return dataclasses.replace(soak, fits=False, on=False), counted
+            return dataclasses.replace(soak, fits=False, on=False, waited=soak.waited + passed), counted
         if elsewhere:
             counted = there
         soak = dataclasses.replace(soak, line=PLACED, fits=False)

@@ -323,13 +323,18 @@ class Methods:
 
 
 def _happened(record: Record, found: Place) -> bool:
-    """Whether something became of a program as it was told what's measured: more than that time went on."""
+    """Whether something became of a program as it was told what's measured that's to be written down: more than that
+    its time went on, or does so again. With a noisy sensor that one changes all the time."""
     before, now = calc.Soak.of_more(record.more), calc.Soak.of_more(found.record.more)
     if (record.step, record.round, record.entered) != (found.record.step, found.record.round, found.record.entered):
         return True
     if record.waiting != found.waiting or (record.finished is None) != (found.record.finished is None):
         return True
-    return (before.reached, before.on, before.line, before.late) != (now.reached, now.on, now.line, now.late)
+    return (before.reached, before.line, before.late) != (now.reached, now.line, now.late)
+
+
+def _counts(record: Record) -> bool:
+    return calc.Soak.of_more(record.more).on
 
 
 def _steps(method: Method | None) -> int:
@@ -672,7 +677,8 @@ class DeviceMethods:
 
     def _tell_it(self, option: str, program: Program, one: Picked, given: Mapping[str, Any]) -> bool:
         """Tell a program what's measured. Its place is kept in memory each time, where what reads by it finds it,
-        and written down when something happened to it and once in a while. Returns whether something did."""
+        and written down when something happened to it and once in a while. Returns whether what reads by it has to
+        know: something did, or its time counts now, or doesn't any more."""
         kept, now, steady = self._kept(option) or {}, self._now(), time.monotonic()
         last, self._told[option] = self._told.get(option), steady
         passed = steady - last if last is not None else None
@@ -693,12 +699,12 @@ class DeviceMethods:
         # While it stands, when it ran last stays: how long Mycodo was off goes by that
         if happened or (due and found.what is Is.VALUE and not found.cut):
             self._keep(option, kept if found.cut else kept | {"ran": self._ran()}, changes=True)
-        return happened
+        return happened or _counts(record) != _counts(found.record)
 
     def program(self, option: Any, do: str, given: Mapping[str, Any]) -> dict[str, Any]:
         """What a module asks of a program at its own place, or does with it (see ``mycodo.module.program``).
         Returns plain data. Raises ModuleError for what can't be done."""
-        happened = False
+        tells = False
         with self._lock:
             path = self.option_of(option) if option else None
             if path is None:
@@ -719,7 +725,7 @@ class DeviceMethods:
                 raise ModuleError(one.fault or "It hasn't started")
             if do == "look":
                 if calc.by_measurement(method):
-                    happened = self._tell_it(path, method, one, given)
+                    tells = self._tell_it(path, method, one, given)
                     kept = self._kept(path) or kept
                 looked = self._look(path, method, kept)
             elif do == "start_over":
@@ -728,7 +734,7 @@ class DeviceMethods:
                 said = self._change(path, method, one, kept, now, do, given)
             answer = self._asked(path).plain() if do != "look" else {}
         if do == "look":
-            if happened:
+            if tells:
                 # What reads by it knows nothing of when that is
                 self._tell()
             return looked

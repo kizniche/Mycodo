@@ -130,11 +130,9 @@ class _Reading:
         self.place = place
         self.by = by
         # What every program without a place of its own goes by: the time of the program that has the
-        # place, when that one entered its step, and whether it's asked from before (while it's still in a step
-        # whose end it's at, its time is that end from before it)
+        # place, and when that one entered its step
         self.time: float | None = None
         self.entered: datetime.datetime | None = None
-        self.time_before = before
         # Why the program that has the place can't say where it is, if it can't
         self.lost = ""
         leads = by or place
@@ -145,7 +143,6 @@ class _Reading:
             if leads.what in (Is.VALUE, Is.FINISHED):
                 self.time = leads.time
                 self.entered = leads.record.entered
-                self.time_before = before or leads.at_end
             start = start or leads.record.began
         elif start is not None and at >= start:
             # No program has a place: by the clock, since the start of what reads
@@ -257,7 +254,11 @@ class _Reading:
                 alone = id == self.top and self.by is None
                 return Answer(Is.NOT_STARTED, why="It hasn't started" if alone else "What it reads by hasn't started")
             # By the time of the program that has the place, or by the clock since the start
-            spot = programs.where(program, self.time, before=self.time_before)
+            leads = self.leads
+            if leads is None:
+                spot = programs.where(program, self.time, before=self.before)
+            else:
+                spot = programs.beside(program, leads, before=self.before)
             index, time, round, finished = spot.index, spot.time, spot.round, spot.finished
             now = self.at.astimezone(UTC)
             # How much of that time is left of its step, or of the program if that's less
@@ -266,7 +267,6 @@ class _Reading:
             if over is not None:
                 left = min(left, over - self.time)
             its_end = now + datetime.timedelta(seconds=left) if left > 0 and not finished else None
-            leads = self.leads
             if leads is None:
                 entered = now - datetime.timedelta(seconds=time)
                 ends = its_end

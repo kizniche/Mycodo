@@ -1385,10 +1385,7 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
                 errors = dict.fromkeys(error.missing, "The device is active and can't run without this")
             except ServiceError as error:
                 said = str(error)
-                at = "period" if "period" in said else "name" if "name" in said else ""
-                if not at:
-                    return await device_page(request, login, device, 400, typed, problem=said)
-                errors = {at: said}
+                errors = {"period" if "period" in said else "name" if "name" in said else "refused": said}
         if errors and run is not None:
             if new_run:
                 # Nothing goes by it
@@ -1396,8 +1393,10 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
             typed["options"] = before
         if errors:
             # What's wrong with the options together, as the module's own check says it, has no field of its own
-            together = errors.pop("options", "")
-            problem = f"Not saved: {together}" if together else "Not saved: see what's marked below."
+            together, refused = errors.pop("options", ""), errors.pop("refused", "")
+            problem = (
+                refused if refused else f"Not saved: {together}" if together else "Not saved: see what's marked below."
+            )
             return await device_page(request, login, device, 400, typed, errors, problem=problem)
         if "left_out" in typed:
             leave = typed["left_out"]
