@@ -215,3 +215,22 @@ def test_a_role_that_may_change_settings_and_not_see_them_is_not_given_a_method(
     assert refused.status_code == 403 and "view_settings" in refused.json()["error"]
     assert api.post("/methods", key=blind, json={"type": "schedule", "name": "X"}).status_code == 403
     assert api.get(f"/methods/{day['id']}").json() == day
+
+
+def test_a_program_that_waits_for_the_measurement(api):  # noqa: F811
+    settings = {"kind": "temperature", "near": 2, "away": "over"}
+    mash = api.post("/methods", json={"type": "program", "name": "Mash", "settings": settings}).json()
+    assert (mash["settings"]["near"], mash["settings"]["away"]) == (2, "over")
+    steps = [{"length": 3600, "value": 66, "counts": "near", "within": 1800}, {"length": 3600, "value": 98}]
+    made = api.ask("PUT", f"/methods/{mash['id']}/rows", json=steps).json()
+    assert [(row["counts"], row["near"], row["within"]) for row in made["rows"]] == [
+        ("near", None, 1800),
+        ("always", None, 0),
+    ]
+    # Drawn as if it were at each value at once
+    found = api.get(f"/methods/{mash['id']}/curve", params={"begin": DAY, "end": NEXT_DAY}).json()["points"]
+    assert {value for _, value in found} == {66, 98, None}
+    refused = api.ask(
+        "PUT", f"/methods/{mash['id']}/rows", json=[{"length": 60, "value": 66, "counts": "near", "near": 0}]
+    )
+    assert refused.status_code == 400 and "close enough" in refused.json()["error"]

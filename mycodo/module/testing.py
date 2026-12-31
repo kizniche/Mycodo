@@ -381,6 +381,9 @@ class FakeContext:
         self.program_over_in: Passed | None = None
         # The step of a program that was picked instead, by the ID of the one it goes on as
         self.program_carried: dict[str, str] = {}
+        # The value its step waits for, and whether the measurement it was given has one that's new enough
+        self.program_goal: float | None = None
+        self.program_measured = True
         # What the module recorded with store(), slept for, and passed to its Actions
         self.stored: list[tuple[dict[int, float], datetime | None]] = []
         # Those of them that the module said are late
@@ -428,7 +431,15 @@ class FakeContext:
                     return {"answer": answer.plain()}
                 passed, self.program_passed = self.program_passed, []
                 carried, self.program_carried = self.program_carried, {}
-                found = {"answer": answer.plain(), "passed": [one.plain() for one in passed], "carried": carried}
+                found: dict[str, Any] = {
+                    "answer": answer.plain(),
+                    "passed": [one.plain() for one in passed],
+                    "carried": carried,
+                }
+                found |= {
+                    "goal": self.program_goal,
+                    "measured": bool(given.get("measurement")) and self.program_measured,
+                }
                 over_in = self.program_over_in
                 return found | ({"over_in": over_in.plain()} if over_in is not None else {})
             if do != "answer":

@@ -186,6 +186,7 @@
   {% if f.retype %}<span class="help needed">{{ _("Type it again: what's typed here isn't sent back to the page.") }}</span>{% endif %}
   {% if f.help and f.editable %}<span class="help">{{ f.help }}</span>{% endif %}
   {% if f.error %}<span class="error" role="alert">{{ f.error }}</span>{% endif %}
+  {% if f.needs_run and may_edit %}<div><button type="submit" class="primary" name="run_it" value="{{ f.id }}">{{ _("Set that up, and save") }}</button></div>{% endif %}
 </div>
 {% endmacro %}
 {% set ns = namespace(section="") %}

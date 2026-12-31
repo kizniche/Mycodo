@@ -642,3 +642,61 @@ def test_a_page_whose_unit_is_another_one_now_is_not_saved(client, methods, day,
     other = classmethod(lambda cls, units, info: dataclasses.replace(real(cls, units, info), unit="other"))
     monkeypatch.setattr(pages.Shown, "of_method", other)
     assert client.post(f"/methods/{day.id}/rows", data=form).status_code == 409
+
+
+def soaks(methods, **options):
+    made = methods.add("program", "Mash day", {"kind": "temperature", "unit": "fahrenheit"} | options)
+    steps = [{"name": "Mash", "length": 3600, "value": 66}, {"name": "Boil", "length": 3600, "value": 98}]
+    return methods.set_rows(made.id, steps)
+
+
+def test_a_step_that_waits_for_the_measurement(client, methods, grow, day):  # noqa: F811
+    mash = soaks(methods)
+    form = table(client, mash)
+    assert (form["row.0.counts"], form["row.0.near"], form["row.0.within"]) == ("always", "", "")
+    near = {"row.0.counts": "near", "row.0.near": "3.6", "row.0.within": "45", "row.0.within_unit": "minutes"}
+    drawn = client.post(f"/methods/{mash.id}/rows", data=form | near | {"do": "draw"}, headers=HTMX)
+    assert "1 of its steps waits for the measurement: it's drawn as if that were there at once" in said(drawn)
+    sent = client.post(f"/methods/{mash.id}/rows", data=form | near)
+    assert sent.status_code == 303, said(sent)
+    mashed, boil = methods.get(mash.id).rows
+    assert "2 steps, at least 2 h" in said(client.get("/methods"))
+    # 3.6 °F apart are 2 °C apart
+    assert mashed.options["near"] == pytest.approx(2) and mashed.options["within"] == 2700
+    assert (mashed.options["counts"], boil.options["counts"], boil.options["near"]) == ("near", "always", None)
+    form = table(client, mash)
+    assert (form["row.0.near"], form["row.0.within"], form["row.0.within_unit"]) == ("3.6", "45", "minutes")
+    # As it was: to the last digit
+    client.post(f"/methods/{mash.id}/rows", data=form)
+    assert methods.get(mash.id).rows[0].options == mashed.options
+    assert "No other method can be laid over a program with steps that wait" in said(client.get(f"/methods/{mash.id}"))
+    # Without a value there's nothing to be at
+    client.post(f"/methods/{mash.id}/rows", data=form | {"row.0.does": "nothing"})
+    assert methods.get(mash.id).rows[0].options["counts"] == "always"
+    whole = {"row.0.does": "stay", "row.0.value": "150"}
+    for wrong in ({"row.0.near": "-1"}, {"row.0.near": "x"}, {"row.0.within": "soon"}):
+        refused = client.post(f"/methods/{mash.id}/rows", data=table(client, mash) | whole | near | wrong)
+        assert refused.status_code == 400 and "Step 1: " in said(refused), wrong
+    # Values that nothing measured can be compared with have no such choice
+    plain = methods.add("program", "Plain", {})
+    assert ".counts" not in client.get(f"/methods/{plain.id}").text
+    form = table(client, methods.set_rows(plain.id, [{"length": 60, "value": 5}]))
+    refused = client.post(f"/methods/{plain.id}/rows", data=form | {"row.0.counts": "near", "row.0.near": "1"})
+    assert refused.status_code == 400
+
+
+def test_whats_close_enough_is_set_for_the_program(client, methods):  # noqa: F811
+    mash = soaks(methods)
+    form = settings(client, mash)
+    # A degree Celsius, unless another is set
+    assert (form["near"], form["away"]) == ("1.8", "wait")
+    assert client.post(f"/methods/{mash.id}", data=form | {"near": "3.6", "away": "over"}).status_code == 303
+    now = methods.get(mash.id).settings
+    assert now["near"] == pytest.approx(2) and now["away"] == "over"
+    assert 'placeholder="3.6"' in client.get(f"/methods/{mash.id}").text
+    form = settings(client, mash)
+    refused = client.post(f"/methods/{mash.id}", data=form | {"near": "0"})
+    assert refused.status_code == 400 and "A number above 0 is needed" in said(refused)
+    # Another kind of values: that was close enough for a temperature
+    assert client.post(f"/methods/{mash.id}", data=form | {"values": "humidity|percent"}).status_code == 303
+    assert methods.get(mash.id).settings["near"] is None

@@ -32,11 +32,12 @@ from mycodo.methods.words import says
 from mycodo.module.program import PROGRAM as RUN_PROGRAM
 from mycodo.registry import LoadedModule
 from mycodo.services import DeviceInfo, InUse, LoginInfo, MethodInfo, NotFound, ServiceError, Standing
-from mycodo.services.methods import PROGRAM, SCHEDULE, InvalidMethod, all_held, build
+from mycodo.services.methods import NEAR_AT_FIRST, PROGRAM, SCHEDULE, InvalidMethod, all_held, build
 from mycodo.text import lasts
 from mycodo.units import UnitError, Units
+from mycodo.units.shown import InUnit, in_unit
 from mycodo.web import drawing, forms
-from mycodo.web.devices import KINDS, Site, plain
+from mycodo.web.devices import KINDS, Site, device_picks, plain
 from mycodo.web.drawing import DAY, HOUR, MINUTE, SPANS, Drawing, Values
 from mycodo.web.operate import text as _text
 from mycodo.web.operate import typed_number as _number
@@ -83,6 +84,8 @@ class Shown:
     back: Callable[[float], float] = float
     # Whether a line stays a line in the unit
     linear: bool = True
+    # How a distance from a value is shown. None: a measurement can't be compared with its values
+    distance: InUnit | None = None
 
     @classmethod
     def of_method(cls, units: Units, info: MethodInfo) -> "Shown":
@@ -127,7 +130,8 @@ class Shown:
         if difference:
             # 2 above is 3.6 above, not 35.6: a difference is converted without the offset
             return cls(False, kind, name, True, unit, symbol, lambda x: x * out.factor, lambda x: x * back.factor)
-        return cls(False, kind, name, False, unit, symbol, out, back, out.linear)
+        distance = in_unit({"difference": True}, units, stored, unit)
+        return cls(False, kind, name, False, unit, symbol, out, back, out.linear, distance)
 
     @property
     def values(self) -> Values:
@@ -155,6 +159,16 @@ class Shown:
             return float(f"{self.back(_number(typed)):.12g}")
         except ValueError:
             raise _Wrong("a number is needed") from None
+
+    def distance_text(self, value: Any) -> str:
+        return self.distance.shown(float(value)) if self.distance is not None and _is_number(value) else ""
+
+    def distance_number(self, typed: str) -> float | None:
+        """What a distance that was typed is stored as. None: nothing was."""
+        found = self.distance.typed(typed) if self.distance is not None else None
+        if isinstance(found, str) or (found is not None and not found > 0):
+            raise _Wrong("a number above 0 is needed")
+        return found
 
 
 def length_typed(seconds: float, days: bool = True) -> tuple[str, str]:
@@ -215,7 +229,12 @@ class Table:
             length = options.get("length") or 0
             in_days = options.get("counted") == "days"
             number, unit = (plain(length), "days") if in_days else length_typed(length, days=False)
+            within, within_unit = length_typed(options.get("within") or 0, days=False)
             return found | {
+                "counts": str(options.get("counts") or "always"),
+                "near": self.shown.distance_text(options.get("near")),
+                "within": within if options.get("within") else "",
+                "within_unit": within_unit,
                 "name": str(options.get("name") or ""),
                 "length": number,
                 "length_unit": unit,
@@ -239,7 +258,7 @@ class Table:
         empty |= {"time": "", "after": "", "after_unit": "minutes"}
         empty["does"] = "on" if self.shown.on_off else "stay"
         if before is not None:
-            for name in ("weekday", "month", "day", "after_unit", "length_unit"):
+            for name in ("weekday", "month", "day", "after_unit", "length_unit", "counts"):
                 empty[name] = before.get(name, empty.get(name, ""))
             if before["does"] == "on":
                 empty["does"] = "off"
@@ -299,7 +318,19 @@ class Table:
                 found["counted"] = "days" if in_days else "time"
                 found["length"] = seconds / DAY if in_days else seconds
             schedule = row["schedule"] if does == "follow" else ""
-            return found | {"name": row["name"], "does": how, "schedule": schedule, "ends": row["ends"]}
+            found |= {"name": row["name"], "does": how, "schedule": schedule, "ends": row["ends"]}
+            # A step without a value has nothing to be at, and what its fields said goes with it
+            waits = row["counts"] == "near" and does in numbers
+            found["counts"] = "near" if waits else "always"
+            found |= {"near": None, "within": 0.0}
+            if waits:
+                same = before is not None and kept("near")
+                found["near"] = before.get("near") if before and same else self.shown.distance_number(row["near"])
+                if row["within"]:
+                    same = kept("within", "within_unit")
+                    typed = row["within"], row["within_unit"]
+                    found["within"] = before.get("within") if before and same else length_stored(*typed)
+            return found
         found["then"] = how
         if self.cycle == "once":
             if not row["at"]:
@@ -470,6 +501,8 @@ def settings_typed(info: MethodInfo, shown: Shown) -> Typed:
         "lasts": lasts if saved.get("lasts") else "",
         "lasts_unit": lasts_unit,
         "until": moment("until"),
+        "near": shown.distance_text(saved.get("near") or NEAR_AT_FIRST.get(shown.kind)),
+        "away": str(saved.get("away") or "wait"),
         "end": str(saved.get("end", "")),
         "end_value": ("on" if end_value else "off") if isinstance(end_value, bool) else shown.text(end_value),
         "shape": "points",
@@ -647,6 +680,16 @@ def settings_read(
             length("lasts")
         elif repeat == "until" and not kept("until"):
             found["until"] = moment("until")
+        if typed.get("away"):
+            found["away"] = typed["away"]
+        if not same:
+            # What was close enough for another kind of values says nothing of these
+            found["near"] = None
+        elif "near" in typed and not kept("near"):
+            try:
+                found["near"] = shown.distance_number(typed["near"])
+            except _Wrong as error:
+                errors["near"] = str(error).capitalize()
     if typed.get("end") and (type == PROGRAM or found.get("cycle") == "once"):
         found["end"] = typed["end"]
         if typed["end"] == "value" and not (same and kept("end_value")):
@@ -674,6 +717,8 @@ class User:
     run: str = ""
     run_href: str = ""
     apart: bool = False
+    # The measurement it holds, when the run it goes by waits for another
+    measures: str = ""
 
 
 @dataclass(frozen=True)
@@ -791,18 +836,42 @@ def run_of(site: Site, run: DeviceInfo, waits: bool = False) -> Run | None:
             continue
         user = _device_user(device, device, one.option, site.registry.find(device.kind, device.module))
         if not waits:
-            user = dataclasses.replace(user, **_standing(one, isinstance(method, calculation.Program)))
+            its = Shown.of_method(site.registry.units, infos[one.method_id]).values if one.method_id in infos else None
+            user = dataclasses.replace(user, **_standing(one, isinstance(method, calculation.Program), its))
+            if isinstance(program, calculation.Program) and calculation.by_measurement(program):
+                user = dataclasses.replace(user, measures=_measures_another(site, device, one.option, run))
         name = infos[one.method_id].name if one.method_id in infos else ""
         found.append(Reader(user, name, f"{PATH}/{one.method_id}", drawn))
-    stands = says(stand.answer) if stand is not None else ""
+    values = Shown.of_method(site.registry.units, info).values
+    stands = says(stand.answer, goal_of(stand.answer, values)) if stand is not None else ""
     return Run(info.name, f"{PATH}/{info.id}", stands, picture, found, waits)
 
 
-def _standing(one: Standing, steps: bool) -> dict[str, Any]:
+def _measures_another(site: Site, reader: DeviceInfo, path: str, run: DeviceInfo) -> str:
+    """The measurement that something holds to a program's value, when the run waits for another one: that can be
+    meant, and can be a mistake."""
+    module = site.registry.find(reader.kind, reader.module)
+    declared = next((one for one in (module.options if module is not None else []) if one["id"] == path), {})
+    its = (reader.options.get(str(declared.get("values_of", ""))) or {}).get("measurement")
+    runs = (run.options.get("measurement") or {}).get("measurement")
+    if not its or not runs or its == runs:
+        return ""
+    picks = device_picks(site.registry.units, site.devices.all())
+    return next((pick.label for pick in picks.measurements if pick.id == its), "another measurement")
+
+
+def goal_of(answer: calculation.Answer, values: Values) -> str:
+    """The value that's to be measured in the step something is in, for one that waits for that."""
+    waits = answer.stands is not None and answer.stands.near and answer.value is not None
+    return values.text(answer.value) if waits else ""
+
+
+def _standing(one: Standing, steps: bool, values: Values | None = None) -> dict[str, Any]:
     """What a page says of where something is. Of what follows a schedule there's no step to say."""
+    goal = goal_of(one.answer, values) if values is not None else ""
     waits = one.answer.what is calculation.Is.NOT_STARTED
     return {
-        "stands": says(one.answer) if steps or waits else "",
+        "stands": says(one.answer, goal) if steps or waits else "",
         "run": one.run_name,
         "run_href": f"/functions/{one.run_id}" if one.run_id else "",
         "apart": one.apart,
@@ -822,7 +891,8 @@ def summary_of(info: MethodInfo) -> str:
     seconds = sum(
         (row.options.get("length") or 0) * (DAY if row.options.get("counted") == "days" else 1) for row in info.rows
     )
-    how = f"{count} step{'' if count == 1 else 's'}, {lasts(seconds)}"
+    longer = any(row.options.get("ends") == "user" or row.options.get("counts") == "near" for row in info.rows)
+    how = f"{count} step{'' if count == 1 else 's'}, {'at least ' if longer else ''}{lasts(seconds)}"
     repeat = str(saved.get("repeat", "once"))
     more = {
         "times": f"{saved.get('times')} times",
@@ -910,6 +980,7 @@ def add_pages(app: FastAPI, site: Site) -> None:
         """What uses a method, one line each, a Function's option by the name it has on its page."""
         found = []
         stand = {(one.device_id, one.option): one for one in site.places.of_method(method_id)}
+        values = Shown.of_method(units, methods.get(method_id)).values
         for use in methods.used_by(method_id):
             try:
                 if use.owner_kind == "method":
@@ -923,7 +994,7 @@ def add_pages(app: FastAPI, site: Site) -> None:
                 continue
             user = _device_user(device, top, use.option, site.registry.find(device.kind, device.module))
             one = stand.get((device.id, _by_its_id(device, use.option)))
-            found.append(dataclasses.replace(user, **_standing(one, True)) if one is not None else user)
+            found.append(dataclasses.replace(user, **_standing(one, True, values)) if one is not None else user)
         return found
 
     def drawn(
@@ -1344,6 +1415,8 @@ def _fixed(info: MethodInfo, units: Units) -> dict[str, Any]:
         "all_weekdays": list(enumerate(WEEKDAYS)),
         "months": list(enumerate(MONTHS))[1:],
         "bezier": BEZIER,
+        # What's close enough for a step that has none of its own
+        "near": settings_typed(info, Shown.of_method(units, info))["near"],
     }
 
 

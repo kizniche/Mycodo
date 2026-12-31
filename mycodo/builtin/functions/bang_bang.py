@@ -68,6 +68,7 @@ DISTANCE: Any = {
     "type": "measurement_value",
     "of": "measurement",
     "difference": True,
+    "holds_within": "setpoint_method",
     "min": 0,
     "required": True,
     "live": True,

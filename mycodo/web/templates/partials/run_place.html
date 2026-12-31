@@ -14,7 +14,7 @@
     <tr>
       <td>{% if one.user.href %}<a href="{{ one.user.href }}">{{ one.user.name }}</a>{% else %}{{ one.user.name }}{% endif %}<div class="muted small">{{ one.user.where }}</div></td>
       <td><a href="{{ one.method_href }}">{{ one.method }}</a><div>{{ one.drawing.svg }}</div></td>
-      <td>{% if run.waits %}{{ _("Waits with this run") }}{% endif %}{{ one.user.stands }}{% if one.user.apart %}<div class="small warn-text">{{ _("Not where this run is: the steps of the two programs differ") }}</div>{% endif %}</td>
+      <td>{% if run.waits %}{{ _("Waits with this run") }}{% endif %}{{ one.user.stands }}{% if one.user.apart %}<div class="small warn-text">{{ _("Not where this run is: the steps of the two programs differ") }}</div>{% endif %}{% if one.user.measures %}<div class="small warn-text">{{ _("It holds %(measurement)s, and this run waits for another measurement", measurement=one.user.measures) }}</div>{% endif %}</td>
     </tr>
     {% endfor %}
   </tbody>

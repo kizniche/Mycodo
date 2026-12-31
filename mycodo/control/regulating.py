@@ -300,7 +300,9 @@ class Regulating(Driving):
         """Its schedule says nothing for now, or its program hasn't begun or is over."""
         self._give({}, now)
         self._record(None, {}, {})
-        why = "the schedule has no setpoint for now" if setpoint.what is Is.NOTHING else says(setpoint).lower()
+        stands = setpoint.stands
+        nothing = setpoint.what is Is.NOTHING and not (stands is not None and stands.cut)
+        why = "the schedule has no setpoint for now" if nothing else says(setpoint).lower()
         self.show(f"Off: {why}")
 
     def _go_without(self, setpoint: MethodAnswer, reading: Reading | None, now: float) -> None:

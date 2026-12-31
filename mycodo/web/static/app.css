@@ -399,6 +399,8 @@ select { min-width: 0; max-width: 100%; }
 .unseen { position: absolute; left: -9999px; }
 form.rows { position: relative; }
 .step-value { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.step-counts { margin-top: 4px; }
+.step-counts label { display: inline-flex; align-items: center; gap: 6px; }
 table.points input[name$=".name"] { width: 11em; }
 table.points td { padding: 4px 6px; }
 table.points td:first-child, table.points th:first-child { padding-left: var(--pad); }
@@ -415,6 +417,7 @@ details.copy-day[open] { flex-basis: 100%; }
   .method-settings .if-every, .method-settings .if-week, .method-settings .if-once, .method-settings .if-times,
   .method-settings .if-for, .method-settings .if-until, .method-settings .if-sine, .method-settings .if-bezier,
   .method-settings .if-schedule, .method-settings .if-end-value, tr .if-follow { display: none; }
+  tr:not(:has([name$=".counts"] [value="near"]:checked)) .if-near { display: none; }
   .method-settings:has([name="cycle"] [value="every"]:checked) .if-every,
   .method-settings:has([name="cycle"] [value="week"]:checked) .if-week,
   .method-settings:has([name="cycle"] [value="once"]:checked) .if-once:not(.if-end-value),

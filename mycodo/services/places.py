@@ -6,7 +6,7 @@ can say where a run is, also while it isn't running. Nothing here writes.
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from datetime import time as time_of_day
 from typing import Any
 
@@ -17,6 +17,7 @@ from mycodo import methods as calc
 from mycodo.db import Database, Device, DeviceState, Reference
 from mycodo.methods import Answer, Is, Method, MethodError, Passed, Place, Program, Record
 from mycodo.methods.program import MOST_WALKED, round_length
+from mycodo.module import uptime
 from mycodo.module.program import PROGRAM, RUN_MODULE
 from mycodo.registry import Registry
 from mycodo.registry import options as option_tools
@@ -118,6 +119,83 @@ def gone_on(
     record = found.record if found.behind else calc.settled(was, found.record, now, begins)
     after = calc.place(to, record, now, new_day(chosen, kept), most=most)
     return GoneOn(after.record, (*found.passed, *after.passed))
+
+
+# After Mycodo was off
+
+
+@dataclass(frozen=True, slots=True)
+class Ran:
+    """When something that has a program with steps that wait for the measurement ran last, as it's kept under
+    ``ran``: by the time the computer is on, and by the clock."""
+
+    # Which start of the daemon it was
+    run: str
+    up: Any
+    at: datetime | None
+    # Whether the clock was right then
+    right: bool
+
+    @classmethod
+    def now(cls, run: str, now: datetime, right: bool) -> "Ran":
+        return cls(run, uptime.now().plain(), now, right)
+
+    @classmethod
+    def of(cls, kept: Mapping[str, Any]) -> "Ran | None":
+        ran = kept.get("ran")
+        if not isinstance(ran, Mapping):
+            return None
+        return cls(str(ran.get("run") or ""), ran.get("up"), moment(ran.get("at")), ran.get("right") is True)
+
+    def plain(self) -> dict[str, Any]:
+        at = self.at.astimezone(UTC).isoformat() if self.at is not None else None
+        return {"run": self.run, "up": self.up, "at": at, "right": self.right}
+
+
+def after_off(
+    program: Method | None, chosen: Chosen, kept: Mapping[str, Any], now: datetime, run: str, right: bool
+) -> dict[str, Any] | None:
+    """What's to be kept of a place after Mycodo was off, for a program with steps that wait for the measurement:
+    after a short while it goes on, and after a longer one it stands until somebody says so. How long it was is
+    known by the time the computer is on. When that was started again too, by the clock, once that's right; until
+    then it stands as well. None when there's nothing to say of it: it was looked at already.
+
+    :param run: this start of the daemon
+    :param right: whether the clock is right now
+    """
+    ran = Ran.of(kept)
+    if ran is None or not isinstance(program, Program) or not calc.by_measurement(program):
+        return None
+    record, zone = record_of(kept, now), now.tzinfo
+    soak = calc.Soak.of_more(record.more)
+    if ran.run == run and not soak.asks:
+        return None
+    looked = dict(kept) | {"ran": replace(ran, run=run).plain()}
+    if soak.cut and not soak.asks:
+        # It stood already
+        return looked
+    off = uptime.since(ran.up)
+    if off is None and ran.at is not None and ran.right and right:
+        off = max((now - ran.at).total_seconds(), 0.0)
+    asks = off is None and ran.at is not None and ran.right
+    if asks and soak.asks:
+        return None
+    if off is not None and off < chosen.goes_on_within:
+        return looked | {"record": calc.go_on(record).plain()}
+    since = (ran.at or now).astimezone(zone)
+    found = calc.cut(program, record, since, off, new_day(chosen, kept), asks=asks)
+    return passed_too(looked, found.passed, len(program.steps)) | {"record": found.record.plain()}
+
+
+def along_with(method: Method, runs: Method | None, place: Place, now: datetime, held: Mapping[str, Method]) -> Answer:
+    """What a method gives that's read by a run.
+
+    :param runs: the run's own program. The same one is at the run's very place: a step of no time that waits to be
+        reached can't be found by the program's time
+    """
+    if method == runs:
+        return calc.value(method, now, place=place, methods=held)
+    return calc.value(method, now, by=place, methods=held)
 
 
 # Where each stands
@@ -281,7 +359,7 @@ class Places:
             if place is None or place.what is Is.NOT_STARTED:
                 answer = Answer(Is.NOT_STARTED, why=f"Waiting for {name}")
             else:
-                answer = calc.value(one.method, now, by=place, methods=one.held)
+                answer = along_with(one.method, run.method if run is not None else None, place, now, one.held)
                 its = calc.value(run.method, now, place=place, methods=run.held).stands if run is not None else None
                 stands = answer.stands
                 if stands is not None and its is not None:
@@ -298,4 +376,16 @@ class Places:
         return Standing(one.device.id, one.device.name, one.option, one.chosen.method, answer, by, name, along, apart)
 
 
-__all__ = ["MethodError", "Places", "Standing", "day", "gone_on", "moment", "new_day", "record_of"]
+__all__ = [
+    "MethodError",
+    "Places",
+    "Ran",
+    "Standing",
+    "after_off",
+    "along_with",
+    "day",
+    "gone_on",
+    "moment",
+    "new_day",
+    "record_of",
+]

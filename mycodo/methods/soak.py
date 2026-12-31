@@ -1,0 +1,108 @@
+"""What's kept of the step a program is in, beside its time: a record's ``more``.
+
+A step that counts by what's measured keeps here whether that was reached and is there now, a line where it stands
+with what's measured, and every step the time that was added to it. That a program stands since Mycodo was off is
+here too: the next step begins without any of it.
+"""
+
+import dataclasses
+import math
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any
+
+# How a line that counts by what's measured stands on it: not placed yet; to go back to where the measurement is,
+# if it's behind, after it stood for a while; and placed
+NOT_YET, BACK, PLACED = "", "back", "placed"
+
+
+def _number(found: Any) -> float | None:
+    if isinstance(found, bool) or not isinstance(found, int | float) or not math.isfinite(found):
+        return None
+    return float(found)
+
+
+@dataclass(frozen=True, slots=True)
+class Soak:
+    # What's measured was at the step's value. It was as it has to be when it was told last, so the time up to the
+    # next telling can count. And its time goes on now, to say so: in a line that isn't the same, which can stand as
+    # far ahead as it may.
+    reached: bool = False
+    fits: bool = False
+    on: bool = False
+    # What it's to be: the step's value, or a line's two values and its length. Another one, since the program was
+    # changed, isn't reached yet.
+    of: tuple[float, ...] | None = None
+    line: str = NOT_YET
+    # What was measured last in this step, and when, in seconds since 1970
+    seen: float | None = None
+    seen_at: float | None = None
+    # For how long it's away again. None: it isn't
+    away: float | None = None
+    # How long it waited to be reached, or a line to go on, and that this was longer than it should be
+    waited: float = 0.0
+    late: bool = False
+    # Seconds that a user added to the step this time
+    added: float = 0.0
+    # It stands since Mycodo was off, for so many seconds if that's known. ``asks``: how long that was is still to
+    # be found out, once the clock is right.
+    cut: bool = False
+    off: float | None = None
+    asks: bool = False
+
+    @classmethod
+    def of_more(cls, more: Mapping[str, Any]) -> "Soak":
+        """From what's kept. What's missing or isn't what it should be has its default."""
+        if not more:
+            return NOTHING
+        of = more.get("of")
+        numbers = [_number(one) for one in of] if isinstance(of, list | tuple) else None
+        line = more.get("line")
+        return cls(
+            reached=more.get("reached") is True,
+            fits=more.get("fits") is True,
+            on=more.get("on") is True,
+            of=tuple(one for one in numbers if one is not None) if numbers else None,
+            line=line if line in (BACK, PLACED) else NOT_YET,
+            seen=_number(more.get("seen")),
+            seen_at=_number(more.get("seen_at")),
+            away=_number(more.get("away")),
+            waited=max(_number(more.get("waited")) or 0.0, 0.0),
+            late=more.get("late") is True,
+            added=_number(more.get("added")) or 0.0,
+            cut=more.get("cut") is True,
+            off=_number(more.get("off")),
+            asks=more.get("asks") is True,
+        )
+
+    def more(self) -> dict[str, Any]:
+        """To keep it: what isn't as it is at first."""
+        kept = {}
+        for each in dataclasses.fields(self):
+            value = getattr(self, each.name)
+            if value != each.default:
+                kept[each.name] = list(value) if isinstance(value, tuple) else value
+        return kept
+
+    def going_on(self) -> "Soak":
+        """After it stood for a while: what's measured has to be seen again before any time counts, and a line
+        that's behind by then goes back to where that is."""
+        return dataclasses.replace(
+            self,
+            fits=False,
+            on=False,
+            line=BACK if self.line == PLACED else self.line,
+            seen=None,
+            seen_at=None,
+            away=None,
+            cut=False,
+            off=None,
+            asks=False,
+        )
+
+    def only_cut(self) -> "Soak":
+        """In another program's step: only that it stands is still so."""
+        return Soak(cut=self.cut, off=self.off, asks=self.asks)
+
+
+NOTHING = Soak()

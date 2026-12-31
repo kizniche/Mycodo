@@ -17,6 +17,7 @@ from starlette.datastructures import FormData
 
 from mycodo.hardware.i2c import SYS, buses, identity, what
 from mycodo.registry import options as option_tools
+from mycodo.services.waiting import RUN_IT
 from mycodo.units import UnitError
 from mycodo.units.shown import InUnit, in_unit
 
@@ -138,6 +139,11 @@ class Field:
     in_unit: InUnit | None = None
     # What the saved value is on this form, sent back with it. None: nothing to send
     was: str | None = None
+
+    @property
+    def needs_run(self) -> bool:
+        """Whether the method that's chosen has steps that wait for a measurement, and this can go by a run of it."""
+        return self.error is not None and self.error.endswith(RUN_IT)
 
     @property
     def text(self) -> str:

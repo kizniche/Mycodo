@@ -244,6 +244,23 @@ class Ends(StrEnum):
     USER = "user"
 
 
+class Counts(StrEnum):
+    """When a step's time counts."""
+
+    # From when the step begins
+    ALWAYS = "always"
+    # While what's measured is at the step's value: 60 minutes at 66 degrees, however long the heating takes
+    NEAR = "near"
+
+
+class Away(StrEnum):
+    """What the time of a step does when what's measured leaves its value again."""
+
+    WAIT = "wait"
+    GO_ON = "go_on"
+    OVER = "over"
+
+
 class Repeat(StrEnum):
     """How often a program runs."""
 
@@ -271,6 +288,11 @@ class Step:
     # Follow: the ID of the schedule
     schedule: str = ""
     ends: Ends = Ends.TIME
+    # Near: how far from the value is still close enough, where that's another than the program's
+    counts: Counts = Counts.ALWAYS
+    near: float | None = None
+    # Near: seconds in which it should be reached, or in a line how long it can be behind in all. 0: no matter.
+    within: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -286,6 +308,10 @@ class Program(Method):
     # What it gives when it's over
     end: End = End.FINISHED
     end_value: float | bool | None = None
+    # For its steps that count by what's measured: how far from the value is close enough, in its own unit, and
+    # what the time does when that's left again
+    near: float | None = None
+    away: Away = Away.WAIT
 
     def __post_init__(self) -> None:
         self._tuples("steps")
@@ -345,7 +371,7 @@ class Record:
     waiting: bool = False
     # When it was over
     finished: datetime.datetime | None = None
-    # The step's part, read with defaults: steps that wait for the process put more into it
+    # The step's part, read with defaults (``Soak`` in process.py), and that it stands after Mycodo was off
     more: Mapping[str, Any] = field(default_factory=dict)
 
     def plain(self) -> dict[str, Any]:
@@ -438,6 +464,8 @@ class Passed:
     entered: datetime.datetime | None
     left: datetime.datetime
     name: str = ""
+    # It counted by what's measured, and that was at its value
+    reached: bool = False
 
     def plain(self) -> dict[str, Any]:
         entered = self.entered.isoformat() if self.entered else None
@@ -448,6 +476,7 @@ class Passed:
             "entered": entered,
             "left": self.left.isoformat(),
             "name": self.name,
+            "reached": self.reached,
         }
 
     @classmethod
@@ -463,6 +492,7 @@ class Passed:
             _when(data.get("entered")),
             left,
             str(data.get("name") or ""),
+            data.get("reached") is True,
         )
 
 
@@ -498,6 +528,23 @@ class Place:
     # It was walked through as many steps as it was to be at most, and isn't at the moment yet: the
     # record is to be written down and walked on
     behind: bool = False
+    # Its time goes on now: by the clock, or for a step that counts by what's measured, as that's there
+    counting: bool = False
+    # It's at the end of its step's time as the program has it, and in it all the same: it waits for the user, or
+    # got more time. What goes by its time is asked from before that end.
+    at_end: bool = False
+    # How long each step of the program lasts. Another one with the same steps goes by the number of the step.
+    lengths: tuple[float, ...] = ()
+    # Seconds of the step that are left, whether or not they count now. None in a step of days.
+    left: float | None = None
+    # In a step that counts by what's measured: that was at its value, which a line has none of, it's away from that
+    # again as far as is known, and it wasn't in time
+    reached: bool = False
+    away: bool = False
+    late: bool = False
+    # It stands since Mycodo was off, and gives nothing. ``off``: for how many seconds that was, if it's known.
+    cut: bool = False
+    off: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -534,6 +581,21 @@ class Stands:
     waiting: bool = False
     # It's over, also where it still gives a value: its last, or the one it has for its end
     finished: bool = False
+    # Seconds of the step that are left, whether or not they count now. None: a step of days, or it's over.
+    left: float | None = None
+    # Whether the step's time counts by what's measured (``near``), and its value goes in a line. Then whether what's
+    # measured was at its value yet, is known to be away from that again, and wasn't there in time. For every step
+    # whether its time goes on now.
+    near: bool = False
+    line: bool = False
+    counting: bool = False
+    reached: bool = False
+    away: bool = False
+    late: bool = False
+    # It stands since Mycodo was off, and gives nothing: "Resume" goes on with it. For how many seconds that was,
+    # if it's known.
+    cut: bool = False
+    off: float | None = None
 
     def plain(self) -> dict[str, Any]:
         return {
@@ -550,6 +612,15 @@ class Stands:
             "frozen": self.frozen,
             "waiting": self.waiting,
             "finished": self.finished,
+            "left": self.left,
+            "near": self.near,
+            "line": self.line,
+            "counting": self.counting,
+            "reached": self.reached,
+            "away": self.away,
+            "late": self.late,
+            "cut": self.cut,
+            "off": self.off,
         }
 
     @classmethod
@@ -568,6 +639,15 @@ class Stands:
             frozen=data.get("frozen") is True,
             waiting=data.get("waiting") is True,
             finished=data.get("finished") is True,
+            left=_number(data.get("left")),
+            near=data.get("near") is True,
+            line=data.get("line") is True,
+            counting=data.get("counting") is True,
+            reached=data.get("reached") is True,
+            away=data.get("away") is True,
+            late=data.get("late") is True,
+            cut=data.get("cut") is True,
+            off=_number(data.get("off")),
         )
 
 

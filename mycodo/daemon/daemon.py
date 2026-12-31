@@ -578,6 +578,12 @@ class Daemon:
         runners, self._runners = self._runners, {}
         held, self._held, self._holding = self._held, {}, frozenset()
         results = await asyncio.gather(*(runner.stop() for runner in runners.values()), return_exceptions=True)
+        for runner in runners.values():
+            try:
+                # Where each program is, and until when it ran
+                runner.close_methods()
+            except Exception:
+                logger.exception("Where the programs of %s are wasn't saved", runner.device.name)
         for device_id, runner in runners.items():
             self._not_known_from_now(runner, held.get(device_id, ()))
         await self._trial_over()

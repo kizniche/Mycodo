@@ -271,3 +271,90 @@ def test_a_commands_field_begins_with_its_default(client, begun):
     page = client.get(f"/functions/{begun(1).id}").text
     form = page[page.index("/commands/move") :]
     assert re.search(r'<option value="days" selected>', form[: form.index("</form>")])
+
+
+# Steps that wait for the measurement
+
+
+HOLDS = """
+from mycodo.module import Function
+
+MODULE = {
+    "kind": "function", "id": "holds", "name": "Holds", "period": 10,
+    "options": [
+        {"id": "measurement", "type": "measurement", "label": "Measurement"},
+        {"id": "plan", "type": "method", "label": "Follows", "by": "plan_run", "values_of": "measurement"},
+        {"id": "plan_run", "type": "device", "kinds": ["function"], "modules": ["run_program"], "reads": True,
+         "label": "Goes by the run"},
+    ],
+}
+
+
+class Holds(Function):
+    def run(self):
+        pass
+"""
+
+
+@pytest.fixture
+def mash(methods):
+    made = methods.add("program", "Mash day", {"kind": "temperature"})
+    return methods.set_rows(made.id, [{"name": "Mash", "length": 3600, "value": 66, "counts": "near"}])
+
+
+@pytest.fixture
+def kettle(devices):
+    """Two thermometers."""
+    names = ("Kettle", "Room")
+    return [{"measurement": devices.add("input", "gauge", name=name).measurements[0].id} for name in names]
+
+
+def test_a_button_adds_the_run_that_a_program_needs(client, devices, mash, kettle, daemon):
+    heater = devices.add("function", "bang_bang", name="Heater", options={"measurement": kettle[0]})
+    page = f"/functions/{heater.id}"
+    form = fields(client.get(page).text, f'action="{page}"')
+    form |= {"option.setpoint_source": "method"}
+    form |= {"option.setpoint_method": mash.id, "shown.setpoint_method": "1", "option.below": "0.5"}
+    refused = client.post(page, data=form)
+    assert refused.status_code == 400
+    assert "This program has steps that wait for a measurement" in said(refused)
+    button = re.search(r'name="run_it" value="([^"]*)"', refused.text)
+    assert button and "Set that up, and save" in said(refused)
+    # Nothing is left of the run when something else can't be saved, also where that has no field here
+    for wrong in ({"start_offset": "-1"}, {"period": "-1"}, {"name": ""}):
+        assert client.post(page, data=form | {"run_it": button[1]} | wrong).status_code == 400
+        assert not [one for one in devices.all() if one.module == "run_program"]
+    done = client.post(page, data=form | {"run_it": button[1]})
+    assert done.status_code == 303, said(done)
+    [run] = [one for one in devices.all() if one.module == "run_program"]
+    assert (run.name, run.enabled, run.options["program"]) == ("Mash day", False, {"method": mash.id})
+    assert run.options["measurement"] == kettle[0]
+    now = devices.get(heater.id).options
+    assert now["setpoint_method"] == {"method": mash.id} and now["setpoint_run"] == {"device": run.id}
+    shown = client.get(done.headers["location"])
+    assert f'<a href="/functions/{run.id}">Mash day</a>, which runs the program. Activate that' in shown.text
+    # Without a measurement there's nothing to wait for
+    bare = client.post(page, data=form | {"option.measurement": "", "run_it": button[1]})
+    assert bare.status_code == 400 and "choose which one" in said(bare)
+    # Nothing is left of one when what's typed can't be saved with it
+    other = devices.add("function", "bang_bang", name="Other", options={"measurement": kettle[0]})
+    page = f"/functions/{other.id}"
+    wrong = client.post(page, data=form | {"option.below": "2", "run_it": button[1]})
+    assert wrong.status_code == 400 and "so it could wait for ever" in said(wrong)
+    assert len([one for one in devices.all() if one.module == "run_program"]) == 1
+    # The one that's there is used, and no second one added
+    again = client.post(page, data=form | {"run_it": button[1]})
+    assert again.status_code == 303 and devices.get(other.id).options["setpoint_run"] == {"device": run.id}
+    assert len([one for one in devices.all() if one.module == "run_program"]) == 1
+
+
+def test_a_runs_page_says_when_something_holds_another_measurement(client, devices, mash, kettle, write_module):
+    client.registry.add_file(write_module(HOLDS, "holds.py"), "builtin")
+    options = {"program": {"method": mash.id}, "measurement": kettle[0]}
+    run = devices.add("function", "run_program", name="Mash day", options=options)
+    for name, measured in zip(("Heater", "Fan"), kettle, strict=True):
+        held = {"measurement": measured, "plan": {"method": mash.id}, "plan_run": {"device": run.id}}
+        devices.update(devices.add("function", "holds", name=name, options=held).id, enabled=True)
+    page = client.get(f"/functions/{run.id}/run")
+    text = said(page)
+    assert "It holds Room" in text and "It holds Kettle" not in text

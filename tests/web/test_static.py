@@ -49,7 +49,7 @@ def test_buttons_that_do_the_same_have_the_same_colour():
     """Green adds, saves or activates, red deletes for good, and the rest are plain."""
     # What isn't named for what it does, and a group's deletion, which Undo takes back
     green = {"Log in", "Create the Admin", "Change password", "Make a key", "Make a copy", "Lay it over"}
-    green |= {"Update…", "Update Mycodo", "Go back", "Change it"}
+    green |= {"Update…", "Update Mycodo", "Go back", "Change it", "Set that up, and save"}
     # And what only leads to the page that saves
     plain = {"Delete group", "Save as a Blueprint"}
     seen = 0

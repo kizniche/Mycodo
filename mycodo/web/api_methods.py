@@ -244,7 +244,8 @@ def add_methods(
         "/methods/{method_id}/curve",
         summary="What a method gives between two moments, to draw it",
         description="A schedule is drawn as it goes by the clock in the zone. A program is drawn as it would "
-        "go when started at `start`, each day beginning at that time of day. For a stretch with too many "
+        "go when started at `start`, each day beginning at that time of day, and with what's measured at each "
+        "step's value at once. For a stretch with too many "
         "points to draw one by one, the answer has `band` in place of `points`. `begin`, `end` and `start` "
         "have their offset; in an address its + is written %2B.",
         tags=["Methods"],
@@ -268,6 +269,8 @@ def add_methods(
 
         def draw() -> CurveOut:
             method, held = methods.built(method_id)
+            if isinstance(method, Program):
+                method = calculation.as_if_there(method)
             record = calculation.begin(starts, now=False) if isinstance(method, Program) else None
             try:
                 points = calculation.curve(method, first, last, starts, methods=held, record=record)

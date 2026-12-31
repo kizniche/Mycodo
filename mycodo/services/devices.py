@@ -48,7 +48,7 @@ from mycodo.registry import InvalidOptions, LoadedModule, Registry, UnknownModul
 from mycodo.registry import options as option_tools
 from mycodo.registry.check import PERIOD_MAX
 from mycodo.registry.commands import commands as declared_commands
-from mycodo.services import rescale
+from mycodo.services import rescale, waiting
 from mycodo.services.linked import Link, links, switches_others
 from mycodo.units import UnitError, Units
 from mycodo.widgets import WIDGETS
@@ -1832,6 +1832,9 @@ class DeviceService:
         for path, chosen, unit in option_tools.given_in(module.options, stored):
             if path not in errors and (problem := self._not_in(session, chosen, unit)):
                 errors[path] = problem
+        if not errors:
+            method_of = functools.partial(_method_of, session)
+            errors |= waiting.problems(session, self._registry, device, module, stored, method_of)
         if switches_others(module):
             errors |= self._circles(session, device, found) or self._kept_apart(session, device, stored)
         if errors:
@@ -2509,6 +2512,15 @@ def _method(row: Method) -> methods.Method:
     from mycodo.services.methods import build
 
     return build(row.type, row.id, row.name, row.options, [(step.id, step.options) for step in row.steps])
+
+
+def _method_of(session: Session, method_id: str) -> methods.Method | None:
+    """A method by its ID. None: it isn't there, or isn't stored as one is."""
+    row = session.get(Method, method_id)
+    try:
+        return _method(row) if row is not None else None
+    except ServiceError:
+        return None
 
 
 def _measures_methods(module: LoadedModule) -> bool:

@@ -6,13 +6,14 @@ import asyncio
 import contextlib
 import threading
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
 from mycodo import methods as calc
 from mycodo.daemon.daemon import Daemon
 from mycodo.db import Device, DeviceState
-from mycodo.module import ModuleError
+from mycodo.module import ModuleError, uptime
 from mycodo.registry import InvalidOptions
 from mycodo.services.devices import METHOD_KEY, RECORDED_KEY, InUse
 
@@ -595,3 +596,270 @@ async def test_what_is_done_while_the_clock_is_wrong_is_moved_alone(unset, devic
     after = saved(database, device)["program"]["record"]
     assert datetime.fromisoformat(after["frozen_since"]) == froze + timedelta(hours=3)
     assert datetime.fromisoformat(after["began"]) == datetime.fromisoformat(after["entered"]) == began
+
+
+# Steps that wait for the measurement
+
+
+@pytest.fixture
+def kettle(registry, devices, probe):
+    """Its temperature, which the test sets with ``reads()``."""
+    devices.update(probe.id, enabled=True)
+    cls = registry.find("input", "probe").cls
+
+    def reads(celsius):
+        cls.returns = {0: celsius * 1.8 + 32}
+
+    reads(20)
+    return SimpleNamespace(reads=reads, measurement=temperature(probe), device=probe, cls=cls)
+
+
+@pytest.fixture
+def computer(monkeypatch):
+    """How long the computer has been on, set by the test."""
+    now = SimpleNamespace(seconds=1000.0)
+    monkeypatch.setattr(uptime, "now", lambda: uptime.Moment("this start", now.seconds))
+    return now
+
+
+def soaks(service, length=0.4, **options):
+    """A short mash at 66, and then an hour at 98 by the clock."""
+    made = service.add("program", "Mash day", {"kind": "temperature"} | options)
+    rows = [
+        {"name": "Mash", "length": length, "value": 66, "counts": "near"},
+        {"name": "Boil", "length": 3600, "value": 98},
+    ]
+    return service.set_rows(made.id, rows)
+
+
+def brew(devices, method, kettle, **options):
+    made = run(devices, method, "Brew", enabled=False, measurement=kettle.measurement, **options)
+    for which in ("reached", "stands"):
+        note = devices.add("action", "notes", name=which, parent_id=made.id, action_list=which)
+        devices.update(note.id, enabled=True)
+    return devices.update(made.id, enabled=True)
+
+
+async def later_on(daemon, database, builtin, store, clock, tmp_path):
+    """Another start of the daemon."""
+    later = Daemon(database, builtin, store, pending_file=tmp_path / "other.jsonl", write_interval=0.02)
+    later.methods.now = lambda *_: clock.now
+    await later.start()
+    return later
+
+
+async def test_a_step_waits_for_the_kettle(daemon, devices, database, notes, clock, service, kettle, store):
+    device = brew(devices, soaks(service), kettle)
+    await daemon.start()
+    await shows(daemon, device, "Mash, until it's at 66 °C")
+    await noted(notes, "Step 1, Mash, begins")
+    # However long that takes, by any clock
+    clock.on(hours=5)
+    await asyncio.sleep(0.6)
+    await shows(daemon, device, "Mash, until it's at 66 °C")
+    kettle.reads(65.4)
+    await noted(notes, "Step 1, Mash, is at 66 °C", "Step 1, Mash, ends", "Step 2, Boil, begins")
+    await shows(daemon, device, "Boil, until ")
+    counts = devices.get(device.id).measurements[4]
+    assert counts.name == "Its time counts"
+    await eventually(lambda: set(store._series.get(counts.id, {}).values()) == {0.0, 1.0})
+
+
+async def test_it_says_when_there_is_no_measurement(daemon, devices, notes, clock, service, kettle):
+    device = brew(devices, soaks(service, length=3600), kettle, max_age=1)
+    kettle.reads(66)
+    await daemon.start()
+    await shows(daemon, device, "Mash, 1 h left")
+    kettle.cls.returns = {}
+    await eventually(lambda: "no value that's new enough" in daemon.status_of(device.id).message)
+    await shows(daemon, device, "Mash, waits for the measurement, 1 h left")
+    kettle.reads(66)
+    await eventually(lambda: "new enough" not in daemon.status_of(device.id).message)
+    await shows(daemon, device, "Mash, 1 h left")
+
+
+async def test_what_goes_by_it_has_its_value_and_none_after_a_long_cut(
+    daemon, devices, database, builtin, store, notes, clock, service, kettle, tracks, tmp_path, computer
+):
+    method = soaks(service, length=3600)
+    device = brew(devices, method, kettle)
+    options = {"measurement": kettle.measurement, "setpoint_source": "method"}
+    options |= {"setpoint_method": {"method": method.id}, "setpoint_run": {"device": device.id}}
+    reader = devices.add("function", "tracks", options=options)
+    devices.update(reader.id, enabled=True)
+    kettle.reads(66)
+    await daemon.start()
+    await shows(daemon, device, "Mash, 1 h left")
+    await eventually(lambda: tracks.answers and tracks.answers[-1].value == 66.0)
+    await daemon.command(device.id, "more_time", {"minutes": 30})
+    await shows(daemon, device, "Mash, 1 h 30 min left")
+    await daemon.stop()
+    notes.ran.clear()
+    assert saved(database, device)["program"]["ran"]["run"] == daemon.methods.run
+
+    # Off for longer than it goes on by itself after
+    computer.seconds += 7200
+    tracks.answers.clear()
+    clock.on(hours=2)
+    later = await later_on(daemon, database, builtin, store, clock, tmp_path)
+    try:
+        await shows(later, device, 'Mash, stands since Mycodo was off for 2 h, waits for "Resume"')
+        await noted(notes, 'Mycodo was off for 2 h. "Resume" goes on with step 1, Mash')
+        await eventually(lambda: tracks.answers)
+        # Nothing was switched on before that was seen
+        assert {answer.what for answer in tracks.answers} == {calc.Is.NOTHING}
+        # Until the sensor has measured since this start, it says that it waits for that
+        assert "1 h 30 min left" in await later.command(device.id, "resume", {})
+        await shows(later, device, "Mash, 1 h 30 min left")
+        await eventually(lambda: tracks.answers[-1].value == 66.0)
+    finally:
+        await later.stop()
+    # A short one: it goes on with what it had left
+    computer.seconds += 60
+    again = await later_on(daemon, database, builtin, store, clock, tmp_path)
+    try:
+        await shows(again, device, "Mash, 1 h 30 min left")
+    finally:
+        await again.stop()
+
+
+async def test_a_step_by_the_clock_stands_after_a_long_cut(
+    daemon, devices, database, builtin, store, notes, clock, service, kettle, tmp_path, monkeypatch
+):
+    device = brew(devices, soaks(service, length=0), kettle, goes_on_within=0)
+    kettle.reads(66)
+    await daemon.start()
+    await shows(daemon, device, "Boil, until ")
+    clock.on(minutes=20)
+    daemon._runners[device.id].look_again()
+    await daemon.stop()
+    clock.on(hours=3)
+    later = await later_on(daemon, database, builtin, store, clock, tmp_path)
+    try:
+        await shows(later, device, "Boil, stands since Mycodo was off")
+        said = await later.command(device.id, "resume", {})
+        assert said == f"Boil, until {clock.now.astimezone() + timedelta(minutes=40):%Y-%m-%d %H:%M}"
+    finally:
+        await later.stop()
+
+
+async def test_its_place_is_written_when_something_happens_and_once_a_minute(
+    daemon, devices, database, notes, clock, service, kettle, monkeypatch
+):
+    device = brew(devices, soaks(service, length=3600), kettle)
+    kettle.reads(66)
+    await daemon.start()
+    await shows(daemon, device, "Mash, 1 h left")
+    its = daemon.methods.runs[device.id]
+    written = saved(database, device)["program"]["record"]["counted"]
+    await asyncio.sleep(0.5)
+    # In memory it goes on, and what reads by it finds that
+    assert saved(database, device)["program"]["record"]["counted"] == written
+    now = daemon.methods.runs[device.id].kept["record"]["counted"]
+    assert now > its.kept["record"]["counted"] or now > written + 0.2
+    monkeypatch.setattr("mycodo.daemon.methods.SAVED_EVERY", 0.0)
+    await eventually(lambda: saved(database, device)["program"]["record"]["counted"] > written)
+
+
+async def test_a_sensor_with_noise_isnt_written_down_each_time(
+    daemon, devices, database, notes, clock, service, kettle, tracks
+):
+    method = soaks(service, length=3600)
+    device = brew(devices, method, kettle)
+    options = {"measurement": kettle.measurement, "setpoint_source": "method"}
+    options |= {"setpoint_method": {"method": method.id}, "setpoint_run": {"device": device.id}}
+    devices.update(devices.add("function", "tracks", options=options).id, enabled=True)
+    kettle.reads(66)
+    await daemon.start()
+    await shows(daemon, device, "Mash, 1 h left")
+    await eventually(lambda: tracks.answers and tracks.answers[-1].stands.counting)
+    written = saved(database, device)["program"]["record"]
+    for celsius in (60, 66, 60, 66):
+        kettle.reads(celsius)
+        # What goes by it knows at once
+        await eventually(lambda now=celsius == 66: tracks.answers[-1].stands.counting is now)
+    assert saved(database, device)["program"]["record"] == written
+
+
+@pytest.mark.parametrize(("off", "resumed"), [(600, False), (7200, False), (7200, True)])
+async def test_the_computer_was_off_and_its_clock_is_behind_at_first(
+    daemon,
+    devices,
+    database,
+    builtin,
+    store,
+    notes,
+    clock,
+    service,
+    kettle,
+    tracks,
+    tmp_path,
+    monkeypatch,
+    system,
+    off,
+    resumed,
+):
+    start = SimpleNamespace(name="one", seconds=1000.0)
+    monkeypatch.setattr(uptime, "now", lambda: uptime.Moment(start.name, start.seconds))
+    method = soaks(service, length=3600)
+    device = brew(devices, method, kettle)
+    options = {"measurement": kettle.measurement, "setpoint_source": "method"}
+    options |= {"setpoint_method": {"method": method.id}, "setpoint_run": {"device": device.id}}
+    devices.update(devices.add("function", "tracks", options=options).id, enabled=True)
+    kettle.reads(66)
+    await daemon.start()
+    await shows(daemon, device, "Mash, 1 h left")
+    await eventually(lambda: tracks.answers and tracks.answers[-1].value == 66.0)
+    await daemon.stop()
+    notes.ran.clear()
+    tracks.answers.clear()
+
+    # A Pi without a clock of its own begins at the time it was switched off
+    start.name, start.seconds = "two", 20.0
+    later = Daemon(database, builtin, store, pending_file=tmp_path / "other.jsonl", write_interval=0.02)
+    later.methods.now = lambda *_: clock.now
+    later.clock = system.clock()
+    await later.start()
+    try:
+        await shows(later, device, "Mash, stands since Mycodo was off")
+        await asyncio.sleep(0.3)
+        assert not notes.ran and {answer.what for answer in tracks.answers} <= {calc.Is.NOTHING}
+        if resumed:
+            assert "1 h left" in await later.command(device.id, "resume", {})
+            await shows(later, device, "Mash, 1 h left")
+        clock.on(seconds=off)
+        for one in (later.methods, *(runner._context.methods for runner in later._runners.values())):
+            if one is not None:
+                one.clock_was_set(float(off), one is later.methods)
+        await later.clock_is_right()
+        if off == 7200 and not resumed:
+            await shows(later, device, 'Mash, stands since Mycodo was off for 2 h, waits for "Resume"')
+            await noted(notes, 'Mycodo was off for 2 h. "Resume" goes on with step 1, Mash')
+            await eventually(lambda: tracks.answers and tracks.answers[-1].what is calc.Is.NOTHING)
+        else:
+            # None of the time it was off, nor of what the clock was set by, is taken from the hour
+            await eventually(lambda: tracks.answers and tracks.answers[-1].value == 66.0)
+            await shows(later, device, "Mash, 1 h left")
+    finally:
+        await later.stop()
+
+
+@pytest.mark.parametrize("deactivated", [False, True])
+async def test_its_place_is_written_as_it_stops_and_not_once_its_deactivated(
+    daemon, devices, database, notes, clock, service, kettle, deactivated
+):
+    device = brew(devices, soaks(service, length=3600), kettle)
+    kettle.reads(66)
+    await daemon.start()
+    await shows(daemon, device, "Mash, 1 h left")
+    written = saved(database, device)["program"]["record"]["counted"]
+    await eventually(lambda: daemon.methods.runs[device.id].kept["record"]["counted"] > written + 0.1)
+    assert saved(database, device)["program"]["record"]["counted"] == written
+    if deactivated:
+        # Its place is emptied then, and what runs of it still doesn't bring that back
+        devices.update(device.id, enabled=False)
+        await asyncio.sleep(0.2)
+        await daemon.reload(device.id)
+    await daemon.stop()
+    kept = saved(database, device)
+    assert kept == {} if deactivated else kept["program"]["record"]["counted"] > written + 0.1

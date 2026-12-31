@@ -1,8 +1,10 @@
 """Where a program stands, in words: what a run shows, and the pages of what uses a program."""
 
+import math
 from datetime import datetime
 
-from mycodo.methods.types import Answer, Is
+from mycodo.methods.types import Answer, Is, Stands
+from mycodo.text import lasts
 
 
 def _when(moment: datetime) -> str:
@@ -11,8 +13,31 @@ def _when(moment: datetime) -> str:
     return local.strftime("%H:%M" if local.date() == datetime.now().date() else "%Y-%m-%d %H:%M")
 
 
-def says(answer: Answer) -> str:
-    """Where a program stands, in a line."""
+def time_left(seconds: float) -> str:
+    """What's left of a step, in whole minutes, and in seconds for the last one."""
+    return lasts(math.ceil(seconds / 60) * 60 if seconds > 60 else math.ceil(seconds))
+
+
+def _by_the_measurement(stands: Stands, goal: str) -> list[str]:
+    """What a step says that counts by what's measured."""
+    left = [f"{time_left(stands.left)} left"] if stands.left else []
+    if not stands.line and not stands.reached:
+        said = [f"until it's at {goal}" if goal else "until its value is reached"]
+    elif stands.counting:
+        said = left
+    elif stands.line or not stands.away:
+        # Also where nothing is measured: whether it's away isn't known then
+        said = ["waits for the measurement", *left]
+    else:
+        said = [f"waits until it's back at {goal}" if goal else "waits until it's back at its value", *left]
+    return [*said, "later than it should be"] if stands.late and not stands.reached else said
+
+
+def says(answer: Answer, goal: str = "") -> str:
+    """Where a program stands, in a line.
+
+    :param goal: the value that's to be measured in the step, with its unit, where that's known
+    """
     stands = answer.stands
     if answer.what is Is.NOT_STARTED:
         return f"Starts {_when(answer.next_change)}" if answer.next_change else answer.why or "It hasn't started"
@@ -27,10 +52,15 @@ def says(answer: Answer) -> str:
         parts.append(f"round {stands.round}")
     if stands.days:
         parts.append(f"day {stands.day} of {stands.days}")
-    if stands.frozen:
+    if stands.cut:
+        parts.append(f"stands since Mycodo was off{f' for {time_left(stands.off)}' if stands.off else ''}")
+        parts.append('waits for "Resume"')
+    elif stands.frozen:
         parts.append("frozen")
     elif stands.waiting:
         parts.append('waits for "Next step"')
+    elif stands.near:
+        parts += _by_the_measurement(stands, goal)
     elif stands.ends is not None:
         parts.append(f"until {_when(stands.ends)}")
     line = ", ".join(parts)

@@ -66,7 +66,7 @@ class Heard:
 class Forgetful(SavedState):
     """The saved state of a device that isn't one: it's there for as long as the module runs."""
 
-    def _write(self, key: str, value: Any, gone: bool) -> None:
+    def _write(self, key: str, value: Any, gone: bool, changes: bool) -> None:
         return
 
 

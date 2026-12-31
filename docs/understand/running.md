@@ -8,7 +8,7 @@ A system that regulates something around the clock has to be judged by what it d
 2. The Inputs begin to measure.
 3. The Functions start, and take control of their outputs.
 
-Functions remember what they need in order to continue. A program resumes at the day it would have reached by now, a Timer knows when it last ran, and a PID that was stopped for less than ten minutes keeps the integral it had built up.
+Functions remember what they need in order to continue. A program resumes at the day it would have reached by now, unless it has [steps that wait for the measurement](methods.md#steps-that-wait-for-the-measurement), which continue with the time they had left. A Timer knows when it last ran, and a PID that was stopped for less than ten minutes keeps the integral it had built up.
 
 ## The time of day
 

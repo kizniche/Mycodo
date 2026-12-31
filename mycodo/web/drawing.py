@@ -234,7 +234,7 @@ def _whole(method: Program) -> Program:
                 counted=Counted.TIME,
                 length=step.length * (DAY if step.counted is Counted.DAYS else 1),
             )
-            for step in method.steps
+            for step in methods.as_if_there(method).steps
         ),
     )
 
@@ -284,18 +284,23 @@ def _program(
 
 
 def _rounds(method: Program, length: float) -> str:
-    said = f"It lasts {lasts(length)}."
-    if method.repeat is Repeat.TIMES and method.times > 1:
-        said = f"One round lasts {lasts(length)}. It runs {method.times} times."
-    elif method.repeat is Repeat.FOR:
-        said = f"One round lasts {lasts(length)}. It repeats until it has run for {lasts(method.lasts)}."
-    elif method.repeat is Repeat.UNTIL and method.until is not None:
-        said = f"One round lasts {lasts(length)}. It repeats until a date."
-    elif method.repeat is Repeat.FOREVER:
-        said = f"One round lasts {lasts(length)}. It repeats until it's stopped."
     waits = sum(step.ends is Ends.USER for step in method.steps)
+    near = sum(methods.counts_near(step) for step in method.steps)
+    long = f"at least {lasts(length)}" if waits or near else lasts(length)
+    said = f"It lasts {long}."
+    if method.repeat is Repeat.TIMES and method.times > 1:
+        said = f"One round lasts {long}. It runs {method.times} times."
+    elif method.repeat is Repeat.FOR:
+        said = f"One round lasts {long}. It repeats until it has run for {lasts(method.lasts)}."
+    elif method.repeat is Repeat.UNTIL and method.until is not None:
+        said = f"One round lasts {long}. It repeats until a date."
+    elif method.repeat is Repeat.FOREVER:
+        said = f"One round lasts {long}. It repeats until it's stopped."
     if waits:
         said += f" {waits} of its steps {'waits' if waits == 1 else 'wait'} for you, which isn't drawn."
+    if near:
+        them = f"{near} of its steps {'waits' if near == 1 else 'wait'}"
+        said += f" {them} for the measurement: it's drawn as if that were there at once."
     return said
 
 

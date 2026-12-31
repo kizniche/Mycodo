@@ -109,7 +109,7 @@ class Questions:
             "reading": lambda measurement, max_age: context.reading(str(measurement), max_age),
             "method": lambda option: context.method(option if option is None else str(option)).plain(),
             "tracked": lambda name: context.tracked(str(name)).plain(),
-            "program": lambda option, do, given: context.methods.program(str(option), str(do), _named(given)),
+            "program": lambda option, do, given: context.asked_of_program(str(option), str(do), _named(given)),
             "store": lambda values, time, late: context.store(values, time, bool(late)),
             "outputs.set": lambda channel, state, amount, duration, going_on, lapses: context.outputs.set(
                 str(channel), state=state, amount=amount, duration=duration, going_on=bool(going_on), lapses=lapses
