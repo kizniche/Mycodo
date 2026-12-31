@@ -105,6 +105,8 @@ def takes(option: Mapping[str, Any]) -> str:
         said.append("A list")
     elif option["type"] == "method" and option.get("kinds"):
         said.append("A " + " or a ".join(option["kinds"]))
+    elif option.get("value_of"):
+        said.append("One of the program's values")
     elif option["type"] == "measurement_value" and option.get("per"):
         said.append("A number")
     elif option["type"] == "measurement_value" and option.get("difference"):
@@ -138,6 +140,8 @@ def shown_when(show_if: Mapping[str, Any] | None, options: Sequence[Mapping[str,
     if "types" in show_if:
         kinds = " or ".join(CHANNEL_TYPES[one].lower() for one in show_if["types"])
         return f'Shown when the channel under "{label(other)}" is one for: {kinds}.'
+    if "given" in show_if:
+        return f'Shown when something is chosen under "{label(other)}".'
     values = [show_if["equals"]] if "equals" in show_if else show_if["in"]
     if other["type"] == "boolean":
         return f'Shown when "{label(other)}" is {"on" if values[0] else "off"}.'
