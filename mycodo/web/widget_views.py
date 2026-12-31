@@ -702,7 +702,7 @@ class Views:
         span, distance = _trend_span(info.options), _close_enough(device.options)
         setpoint = next((each for each in device.measurements if each.channel == 0), None)
         shows = one.measurement.display_unit, one.device.period, device.period
-        key = (info.id, one.measurement.id, *shows, span, *distance)
+        key = (info.id, device.id, one.measurement.id, *shows, span, *distance)
         found = kept.last(key)
         if store is not None:
             of = graphs.Measured(device, setpoint) if setpoint is not None else None

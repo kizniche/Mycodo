@@ -106,6 +106,60 @@ def test_another_setpoint(clock: Clock) -> None:
     assert look(one, clock, 75.0, 10, setpoint=75.0).news == (REACHED,)
 
 
+def test_its_told_again_when_another_setpoint_is_reached(clock: Clock) -> None:
+    one = Timed({})
+    assert look(one, clock, 66.0).news == (REACHED,)
+    assert look(one, clock, 66.0, 60, setpoint=70.0).news == ()
+    assert look(one, clock, 70.0, 60, setpoint=70.0).news == (REACHED,)
+    # And when it starts over, but not when it only was away
+    for away, news in ((Away.OVER, (REACHED,)), (Away.WAIT, ())):
+        one, settings = Timed({}), Settings(3600.0, 1.0, away)
+        look(one, clock, 66.0, settings=settings)
+        for _ in range(4):
+            look(one, clock, 50.0, 60, settings=settings)
+        assert look(one, clock, 66.0, 60, settings=settings).news == news
+
+
+@pytest.mark.parametrize("looks", [0, 1])
+@pytest.mark.parametrize("what", ["more_time", "start_over", "resume", "setpoint"])
+def test_a_power_cut_right_after_something_was_done(
+    clock: Clock, monkeypatch: pytest.MonkeyPatch, what: str, looks: int
+) -> None:
+    kept = off_for(clock, monkeypatch, 7200)
+    one, setpoint = Timed(kept), 66.0
+    assert look(one, clock, 66.0).stands
+    if what == "start_over":
+        one.start_over()
+    else:
+        assert one.resume(HOUR, 66.0)
+    if what == "more_time":
+        look(one, clock, 66.0, 61)
+        one.more_time(HOUR, 66.0, 300)
+    if what == "setpoint":
+        look(one, clock, 66.0), look(one, clock, 66.0, 3600)
+        assert one.over
+        setpoint = 70.0
+    for _ in range(looks):
+        look(one, clock, 50.0, 20, setpoint=setpoint)
+    # Nothing saves it as the power goes. How long that was is known by the computer's uptime, or it isn't
+    before = dict(kept)
+    for boot, off in (("first", 18000.0), ("another", None)):
+        clock.boot = boot
+        monkeypatch.setattr(timed, "RUN", f"after that, {boot}")
+        found = look(Timed(dict(before)), clock, 20.0, 18000 if off else 0, setpoint=setpoint, clock_right=False)
+        assert found.stands and (off is None or found.off >= off)
+
+
+def test_more_time_while_its_not_known_how_long_mycodo_was_off(clock: Clock, monkeypatch: pytest.MonkeyPatch) -> None:
+    one = Timed(off_for(clock, monkeypatch, 60, boot="second"))
+    assert look(one, clock, 66.0, clock_right=False).stands
+    one.more_time(HOUR, 66.0, 300)
+    assert look(one, clock, 66.0, 5, clock_right=False).stands
+    # It was a minute
+    found = look(one, clock, 66.0, 5)
+    assert (found.stands, found.left) == (False, 3300.0)
+
+
 def test_starting_the_device_again_isnt_being_off(clock: Clock) -> None:
     kept: dict[str, Any] = {}
     one, never = Timed(kept), Settings(3600.0, 1.0, goes_on_within=0.0)

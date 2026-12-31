@@ -309,7 +309,8 @@ def options(
             "min": 0,
             "default": GOES_ON_WITHIN,
             "show_if": FOR_A_TIME,
-            "help": 'After a longer time its outputs stay off until you press "Resume". 0 to always wait.',
+            "help": 'After a longer time its outputs stay off until you press "Resume". 0 to always wait. Once its '
+            "time is over and it goes on holding the setpoint, it always goes on by itself.",
         },
         {
             "id": "max_age",
@@ -591,6 +592,8 @@ class Regulating(Driving):
         self._give({}, now)
         self._record(None, {}, {})
         self._not_by_hand()
+        # And not held any more: what it gave then isn't for another setpoint, or for more time
+        self.held = None
         self._say(f"Off: {why}")
 
     def _go_without(self, setpoint: MethodAnswer, reading: Reading | None, now: float) -> None:
@@ -690,6 +693,7 @@ class Regulating(Driving):
         return super().resume()
 
     def hold(self) -> str:
+        self._isnt_off_by_its_time()
         if self.hand:
             # It goes on giving that
             self.hand = False
@@ -703,9 +707,7 @@ class Regulating(Driving):
     # By hand
 
     def by_hand(self, percent: float | None = None) -> str:
-        self._time = self._look_at_its_time()
-        if why := self._why_its_off():
-            raise ModuleError(f"Its outputs are off: {why}")
+        self._isnt_off_by_its_time()
         setpoint = self.tracked("setpoint")
         if setpoint.what in (Is.NOTHING, Is.NOT_STARTED, Is.FINISHED):
             raise ModuleError("Its outputs are off, since there's no setpoint now")
@@ -720,12 +722,19 @@ class Regulating(Driving):
         self.run_again(0)
         return f"By hand: {self._in_words(wanted)}"
 
+    def _isnt_off_by_its_time(self) -> None:
+        self._time = self._look_at_its_time()
+        if why := self._why_its_off():
+            raise ModuleError(f"Its outputs are off: {why}")
+
     def _from_percent(self, percent: float) -> dict[str, float]:
         """What's asked of each output for what a user typed."""
         if len(self._driven) == 1:
             ((side, one),) = self._driven.items()
             if percent < 0 and side == ONE:
                 raise ModuleError("One output that does both takes 0 to 100 %")
+            if percent < 0 and side == RAISE:
+                raise ModuleError("Below 0 is for an output that lowers, and there's none here: it takes 0 to 100 %")
             found = {side: abs(percent)}
         else:
             found = {RAISE: max(percent, 0.0), LOWER: max(-percent, 0.0)}

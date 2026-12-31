@@ -419,6 +419,9 @@ def add_pages(
             await views.look_at_trend(info, store, small_drawings)
         except StoreError as error:
             logger.warning("A Control widget has no drawing: %s", error)
+        except Exception:
+            # Its buttons switch things off: they're there whatever becomes of the drawing
+            logger.exception("The drawing of a Control widget failed")
         return views.show(info)
 
     async def with_history(login: LoginInfo, info: WidgetInfo) -> tuple[ShownWidget, str]:

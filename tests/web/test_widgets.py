@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from mycodo.measurements import Point
+from mycodo.measurements import Point, StoreError
 from mycodo.registry import InvalidOptions, Registry
 from mycodo.registry import options as option_tools
 from mycodo.services import MethodService
@@ -416,8 +416,27 @@ def test_a_control_draws_the_last_while(client, board, heat, tank, daemon, store
     # An answer to a press has what was read last
     daemon.states = says(heat, mode="hold")
     assert 'class="t-now"' in press(client, widget, "command/hold").text
+    # Another Function with the same measurement has its own setpoint
+    other = client.devices.add("function", "pid", name="Other")
+    other = client.devices.update(
+        other.id, options=client.devices.get(heat.id).options | {"setpoint": 50}, enabled=True
+    )
+    client.boards.update_widget(widget.id, options=widget.options | {"device": {"device": other.id}})
+    shown = part(client, widget)
+    assert 'class="t-now"' in shown and 'class="t-set"' not in shown
     client.boards.update_widget(widget.id, options=widget.options | {"show_trend": False})
     assert "p-trend" not in part(client, widget)
+
+
+@pytest.mark.parametrize("error", [StoreError("gone"), ValueError("unexpected")])
+def test_a_control_is_there_without_its_drawing(client, board, heat, daemon, store, monkeypatch, error):  # noqa: F811
+    async def fails(*given):
+        raise error
+
+    monkeypatch.setattr("mycodo.web.trends.read", fails)
+    widget = client.boards.add_widget(board.id, "pid", "", {"device": {"device": heat.id}})
+    shown = part(client, widget)
+    assert "<svg viewBox" not in shown and "command/pause" in shown and "Deactivate" in shown
 
 
 def test_a_device_is_watched_and_activated(client, board, tank, daemon):  # noqa: F811

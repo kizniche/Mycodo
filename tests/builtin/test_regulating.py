@@ -142,6 +142,19 @@ def test_more_time_another_setpoint_and_starting_over(play):
     assert play.shown.endswith("1 min from when it's there")
 
 
+def test_hold_ends_with_its_time(play):
+    play.make("pid", kp=10, ki=0, types={"heater": "pwm"}, **an_hour(time_for=2))
+    play.run(23)
+    play.function.hold()
+    assert play.run(23.5)[0][3] == 10 and play.shown.endswith("held, 1 min left")
+    assert play.run(23) == [("off", "heater")]
+    with pytest.raises(ModuleError, match="Its outputs are off: its time at 24 is over"):
+        play.function.hold()
+    # Another setpoint is regulated to, not held at what it gave for the one before
+    play.function.set_setpoint(60)
+    assert play.run(58)[0][3] == 20 and play.run(80) == [("off", "heater")]
+
+
 def test_more_time_is_only_for_a_set_time(play):
     play.make("pid")
     for command in (lambda: play.function.more_time(5), play.function.start_time_over):
@@ -237,6 +250,14 @@ def test_with_an_output_for_each_below_0_lowers(play):
     assert play.function.by_hand(-30) == "By hand: lowering at 30 %"
     assert play.run(20) == [("off", "heater"), ("set", "fan", None, 30, 35)]
     assert play.context.details["percent"] == -30
+
+
+@pytest.mark.parametrize("module", ["pid", "on_off"])
+def test_the_one_that_raises_takes_nothing_below_0(play, module):
+    play.make(module, types={"heater": "pwm"})
+    with pytest.raises(ModuleError, match="Below 0 is for an output that lowers"):
+        play.function.by_hand(-50)
+    assert not play.function.hand
 
 
 def test_the_one_that_lowers_takes_either_sign(play):

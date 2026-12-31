@@ -74,7 +74,7 @@ When the time is over, the outputs go off and stay off, also if Mycodo is restar
 
 If you need longer, **More time** adds to it, even once it's over. A new setpoint while it's running keeps the time it already had, and after the time is over, it begins a new one. **Start its time over** begins again with the same setpoint.
 
-After a power cut of less than an hour it goes on by itself where it was. If it was longer than that, a mash has cooled down and the oven is cold, so Mycodo leaves the outputs off and waits for you to press **Resume**. How long is too long can be changed as well.
+After a power cut of less than an hour it goes on by itself where it was. If it was longer than that, a mash has cooled down and the oven is cold, so Mycodo leaves the outputs off and waits for you to press **Resume**. How long is too long can be changed as well. If its time was already over and it goes on holding the setpoint, it does so after any power cut, like a controller without a set time.
 
 This is for a single temperature. If you need several one after the other, use a [program](methods.md#programs), whose steps can wait in the same way.
 

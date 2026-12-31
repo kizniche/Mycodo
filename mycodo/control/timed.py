@@ -74,11 +74,13 @@ class Timed:
     def look(self, settings: Settings, setpoint: float, reading: Reading | None, clock_right: bool) -> Now:
         """Tell it what's measured, and get how it stands."""
         now, program = time.monotonic(), _program(settings, setpoint)
-        self._after_off(program, settings, clock_right)
         record = self._record()
         if record.waiting and Soak.of_more(record.more).of != (setpoint,):
-            # It was over, and is to be at something else now
-            record = self._begin()
+            # It was over, and is to be at something else now. Before the look at how long Mycodo was off: a power cut
+            # right after that is one like any other.
+            self._begin()
+        self._after_off(program, settings, clock_right)
+        record = self._record()
         measured = Measured(reading.value, reading.time.timestamp()) if reading is not None else None
         passed = None if self._asked_at is None else now - self._asked_at
         place = methods.told(program, record, MOMENT, measured, passed)
@@ -137,24 +139,25 @@ class Timed:
         self._state = {key: value for key, value in self._state.items() if key == RAN}
         record = methods.begin(MOMENT)
         self._state[RECORD] = record.plain()
+        # With the next look, not in a minute
+        self._saved_at = float("-inf")
         return record
 
     def _put(self, record: Record) -> None:
-        """What a user did with it: how long Mycodo was off is of no matter from then on."""
+        """What a user did with it. How long Mycodo was off before is of no matter from then on, unless that's still
+        to be found out. It's kept with when that was: the power can go right after it."""
         self._state[RECORD] = record.plain()
-        self._state.pop(RAN, None)
+        if not Soak.of_more(record.more).asks:
+            self._state[RAN] = _ran(False)
         self._kept[self._key] = dict(self._state)
+        # The next look keeps it again, as that knows whether the clock is right
+        self._saved_at = float("-inf")
 
     def _keep(self, record: Record, clock_right: bool, now: float, at_once: bool) -> None:
         self._state[RECORD] = record.plain()
         if not Soak.of_more(record.more).asks:
             # Until it's known how long Mycodo was off, it's when it ran before that
-            self._state[RAN] = {
-                "run": RUN,
-                "up": uptime.now().plain(),
-                "at": datetime.now(UTC).isoformat(),
-                "right": clock_right,
-            }
+            self._state[RAN] = _ran(clock_right)
         if at_once or now - self._saved_at >= SAVED_EVERY:
             self._kept[self._key] = dict(self._state)
             self._saved_at = now
@@ -193,6 +196,9 @@ class Timed:
         for what, is_so in states:
             if is_so and self._told(what, True):
                 news.append(what)
+        if not soak.reached:
+            # Another setpoint, or it starts over: that's to be reached again
+            self._told(REACHED, False)
         if not soak.cut:
             self._told(STANDS, False)
         if not place.waiting:
@@ -218,6 +224,11 @@ class Timed:
             return False
         self._state[TOLD] = [*told, what] if is_so else [one for one in told if one != what]
         return True
+
+
+def _ran(clock_right: bool) -> dict[str, Any]:
+    """When it ran last, which is now."""
+    return {"run": RUN, "up": uptime.now().plain(), "at": datetime.now(UTC).isoformat(), "right": clock_right}
 
 
 def _program(settings: Settings, setpoint: float) -> Program:
