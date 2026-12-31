@@ -12,7 +12,7 @@ from mycodo.widgets import WIDGETS
 from tests.daemon.test_outputs import VALVES
 
 from .test_dashboards import board, chosen, client, daemon, send, store, tank, text, value  # noqa: F401
-from .test_devices import RUNNING, as_role
+from .test_devices import RUNNING, as_role, custom_role
 
 
 def now():
@@ -269,7 +269,7 @@ def test_who_may_only_look_has_no_buttons(client, board, tank, valves, heat, dae
     assert client.devices.get(heat.id).enabled
 
 
-def test_who_only_sees_dashboards_isnt_told_which_user_did_it(client, board, valves, heat, daemon):  # noqa: F811
+def test_who_only_sees_dashboards_isnt_told_which_user_did_it(client, database, board, valves, heat, daemon):  # noqa: F811
     inlet, dimmer = valves.channels[0], valves.channels[2]
     daemon.states = {valves.id: RUNNING, heat.id: RUNNING | {"doing": "Inlet is overridden by the user jo.b-1"}}
     daemon.channel_states = {
@@ -283,6 +283,11 @@ def test_who_only_sees_dashboards_isnt_told_which_user_did_it(client, board, val
     switched, held, doing = (part(client, one) for one in widgets)
     assert "by a user, through the API" in switched and "Held on by a user" in held
     assert "Inlet is overridden by a user" in doing
+    # One that may switch as well, but not see the settings: a refusal has no name in it either
+    custom_role(client, database, "Switcher", "view_stats", "edit_controllers")
+    daemon.refuse = DaemonRefused("Inlet is held off by the user jo.b-1: release it first")
+    refused = press(client, widgets[0], "channel/set", state="on").text
+    assert "Inlet is held off by a user: release it first" in refused and "jo.b" not in refused
     assert "jo.b" not in switched + held + doing + client.get(f"/dashboards/{board.id}").text.split("<main")[1]
 
 

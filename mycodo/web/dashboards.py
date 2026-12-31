@@ -31,7 +31,7 @@ from mycodo.units import Units
 from mycodo.web import forms, graphs, operate
 from mycodo.web.devices import Site, device_picks, ways
 from mycodo.web.operate import text as _text
-from mycodo.web.widget_views import ShownWidget, Views, chosen
+from mycodo.web.widget_views import ShownWidget, Views, chosen, nameless
 from mycodo.widgets import COLUMNS, SPAN_MOST, WIDGETS, span_of
 
 logger = logging.getLogger("mycodo.web")
@@ -419,6 +419,8 @@ def add_pages(
         problem: str = "",
         confirm: Mapping[str, Any] | None = None,
     ) -> Response:
+        if not login.user.may(Permission.VIEW_SETTINGS):
+            problem = nameless(problem)
         if not request.headers.get("HX-Request"):
             # Without the page's script
             if problem or confirm:
