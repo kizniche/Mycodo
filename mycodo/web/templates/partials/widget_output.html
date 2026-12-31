@@ -36,7 +36,7 @@
   {% endif %}
   {% set slides = switches and type == "pwm" and opts.get("slider", true) %}
   {% if slides and not wanted.get("controlled") %}
-  <form class="o-slide" method="post" action="{{ where }}/set" hx-post="{{ where }}/set" hx-trigger="change delay:150ms, submit" hx-target="{{ part }}" hx-swap="innerHTML">
+  <form class="o-slide" method="post" action="{{ where }}/set" hx-post="{{ where }}/set" hx-trigger="slid, submit" hx-target="{{ part }}" hx-swap="innerHTML">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="range" name="amount" min="0" max="100" step="1" value="{{ (amount or 0)|round|int }}" aria-label="{{ _('Duty cycle of %(what)s', what=one.channel_name) }}" data-slides autocomplete="off">
     <output>{{ (amount or 0)|round|int }} %</output>

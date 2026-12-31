@@ -16,23 +16,104 @@
   }
   sizes(document);
 
-  // A duty cycle that's set by dragging: its number is said on the way, and it's sent when it's let go of. With the
-  // keyboard it stays the one that's used, though its widget is drawn again with each answer.
-  var slides = "";
+  // A duty cycle that's set by dragging: its number is said on the way, and it's sent when it's let go of. One is
+  // sent at a time, and the newest after it. The answer draws the widget again, but not under someone who has moved
+  // the slider on meanwhile: then it's drawn after the last one. With the keyboard the slider stays the one in use.
+  var SLIDE_WAIT = 150;
+  var pressed = null;
+  function slideOf(form) {
+    return form.slide || (form.slide = { sent: null, waiting: false, dropped: false, timer: 0 });
+  }
+  function slidOn(form, slide) {
+    var slider = form.querySelector("[data-slides]");
+    return slide.waiting || slider === pressed || (slide.sent !== null && slider.value !== slide.sent);
+  }
+  function sendSlide(form) {
+    var slide = slideOf(form);
+    window.clearTimeout(slide.timer);
+    slide.timer = 0;
+    // It was drawn again meanwhile
+    if (!form.isConnected || slide.sent !== null || !slide.waiting) { return; }
+    slide.waiting = false;
+    slide.dropped = false;
+    slide.sent = form.querySelector("[data-slides]").value;
+    window.htmx.trigger(form, "slid");
+  }
+  function drawAgain(form) {
+    var slide = slideOf(form);
+    if (!form.isConnected || !slide.dropped || slide.sent !== null || slidOn(form, slide)) { return; }
+    slide.dropped = false;
+    form.removeAttribute("data-typed");
+    window.htmx.trigger(form.closest("[hx-get]"), "refresh");
+  }
   document.addEventListener("input", function (event) {
     if (event.target.matches("[data-slides]")) { event.target.nextElementSibling.textContent = event.target.value + " %"; }
   });
   document.addEventListener("change", function (event) {
-    if (!event.target.matches("[data-slides]")) { return; }
-    var item = event.target.closest(".grid-stack-item");
-    slides = item && event.target.matches(":focus-visible") ? item.id : "";
-    if (event.target.closest("form[hx-trigger]")) { event.target.form.removeAttribute("data-typed"); }
+    var form = event.target.matches("[data-slides]") && event.target.closest("form.o-slide");
+    if (!form) { return; }
+    var slide = slideOf(form);
+    slide.waiting = true;
+    // Until it's answered, news don't draw the widget again. Also when it's back at where it was.
+    form.setAttribute("data-typed", "");
+    window.clearTimeout(slide.timer);
+    slide.timer = window.setTimeout(sendSlide, SLIDE_WAIT, form);
+  });
+  // Another button of the widget, such as Off: what came last counts, so nothing of the slider is sent after it
+  document.addEventListener("submit", function (event) {
+    var part = event.target.closest(".w-part");
+    var form = part && part.querySelector("form.o-slide");
+    if (!form || form === event.target) { return; }
+    var slide = slideOf(form);
+    window.clearTimeout(slide.timer);
+    slide.timer = 0;
+    slide.waiting = false;
+    if (slide.sent !== null) { slide.sent = form.querySelector("[data-slides]").value; }
+    form.removeAttribute("data-typed");
+  });
+  document.addEventListener("pointerdown", function (event) {
+    pressed = event.target.matches("[data-slides]") ? event.target : null;
+  });
+  ["pointerup", "pointercancel"].forEach(function (kind) {
+    document.addEventListener(kind, function () {
+      var form = pressed && pressed.closest("form.o-slide");
+      pressed = null;
+      // After its "change", if it was moved
+      if (form) { window.setTimeout(drawAgain, 0, form); }
+    });
+  });
+  function slideForm(event) {
+    var form = event.detail && event.detail.ctx && event.detail.ctx.sourceElement;
+    return form && form.matches && form.matches("form.o-slide") ? form : null;
+  }
+  var keyed = "";
+  document.addEventListener("htmx:before:swap", function (event) {
+    var form = slideForm(event);
+    if (!form) { return; }
+    if (slidOn(form, slideOf(form))) {
+      event.preventDefault();
+      slideOf(form).dropped = true;
+      return;
+    }
+    var item = form.closest(".grid-stack-item");
+    keyed = item && form.querySelector("[data-slides]:focus-visible") ? item.id : "";
+    form.closest("[hx-get]").removeAttribute("data-behind");
+  });
+  document.addEventListener("htmx:finally:request", function (event) {
+    var form = slideForm(event);
+    if (!form || !form.isConnected) { return; }
+    // It's still here: its answer wasn't drawn, or there was none
+    var slide = slideOf(form);
+    slide.sent = null;
+    slide.dropped = true;
+    if (slide.waiting) { if (!slide.timer) { sendSlide(form); } } else { drawAgain(form); }
   });
   document.addEventListener("htmx:after:swap", function (event) {
     sizes(event.target || document);
-    var slider = slides && document.querySelector("#" + CSS.escape(slides) + " [data-slides]");
-    if (slider && document.activeElement === document.body) { slider.focus({ preventScroll: true }); }
-    slides = "";
+    var slider = keyed && document.querySelector("#" + CSS.escape(keyed) + " [data-slides]");
+    if (!slider) { return; }
+    keyed = "";
+    if (document.activeElement === document.body) { slider.focus({ preventScroll: true }); }
   });
 
   // Full screen: without the menu and the bar, and where the browser can, without the browser's own. It's in the

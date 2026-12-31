@@ -541,7 +541,7 @@ _PID: list[dict[str, Any]] = [
         "label": "PID",
         "help": "A PID or a Bang-Bang Control Function.",
     },
-    _shown("show_status", "Enable Status", "Whether it's running, and what it's doing."),
+    _shown("show_status", "Enable Status", "Whether it's running, and what it's doing. An error is always shown."),
     _shown("show_info", "Show PID Info", "How much it asks of its outputs. With P, I and D where these are recorded."),
     _shown("set_setpoint", "Show Set Setpoint", f"A field for another setpoint, where it's a number. {_ONLY_FOR_SOME}"),
     _shown("controls", "Enable Controls", f"Activate, Deactivate, Hold, Pause and Resume. {_ONLY_FOR_SOME}"),
@@ -555,7 +555,7 @@ _PID: list[dict[str, Any]] = [
 _DEVICE: list[dict[str, Any]] = [
     {"id": "device", "type": "device", "label": "Device", "help": "An Input, an Output or a Function."},
     _shown("controls", "Enable Controls", f"Activate and Deactivate. {_ONLY_FOR_SOME}"),
-    _shown("show_doing", "Show what it's doing", "What it says of itself, and what's wrong with it."),
+    _shown("show_doing", "Show what it's doing", "What it says of itself. An error is always shown."),
     _shown("show_values", "Show its values", "The newest value of each of its measurements.", default=False),
     _SIZE | {"id": "value_size", "label": "Value Font Size", "default": 1.0},
 ]

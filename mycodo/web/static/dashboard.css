@@ -177,7 +177,7 @@ a.full-out { display: none; }
   .g-beside { display: block; white-space: nowrap; }
   .w-output .w-time, .w-output .small, .o-manual, .p-set, .w-pid .w-time, .w-device .small { display: none !important; }
   .w .w-pid .w-values { flex: 1 1 0; flex-wrap: nowrap; }
-  .w-output .o-state { flex-wrap: nowrap; }
+  .w-output .o-state { flex-wrap: nowrap; white-space: nowrap; }
   .w .state-line > form { flex: none; white-space: nowrap; }
   .w .o-state .tag + .tag { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .d-says p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -215,6 +215,8 @@ a.full-out { display: none; }
   .w :is(.w-output, .w-pid, .w-device) :is(.tag, form) { flex: none; }
   .w-output .o-slide, .w .w-output form.o-slide { flex: 1 1 60px; }
   .w-output { flex-flow: row; align-items: center; justify-content: space-between; overflow: hidden; }
+  /* The name gives way first */
+  .w .w-output > .w-of { flex-shrink: 100; }
   .w-output .o-state { flex: 1 1 auto; min-width: 0; }
   .w-output .o-slide output { display: none; }
   .w-pid, .w :is(.w-pid, .w-device) .state-line { flex-wrap: nowrap; min-width: 0; }
@@ -236,6 +238,10 @@ a.full-out { display: none; }
 }
 @container (height < 74px) and (width < 340px) {
   .w-head + .w-body .w-time { display: none; }
+}
+/* On and Off matter more than the slider */
+@container (height < 74px) and (width < 420px) {
+  .w-output .o-slide, .w .w-output form.o-slide { display: none; }
 }
 /* On one line, a few letters of a name say nothing */
 @container (height < 74px) and (width < 300px) {
@@ -275,6 +281,14 @@ a.full-out { display: none; }
   .w .w-big b, .w-head + .w-body .w-big b { font-size: min(calc(var(--size, 1) * 1em), 58cqh, var(--wide)); line-height: inherit; }
 }
 
+/* Very narrow: which button is green, or what it would do, says what the word in front of it did */
+@container (height < 74px) and (width < 180px) {
+  .w :is(.w-output, .w-pid, .w-device) :is(button, .tag) { padding-inline: 5px; }
+  .w-device .state-line:has(form) > .tag.running { display: none; }
+}
+@container (height < 44px) and (width < 180px) {
+  .w-output .o-state:has(form) > .tag:first-child { display: none; }
+}
 @container (height < 44px) and (width < 240px) {
   .w:has(.w-values > :nth-child(2)) .w-head { display: none; }
   .w-values:has(> :nth-child(2)) .w-of { display: none; }
