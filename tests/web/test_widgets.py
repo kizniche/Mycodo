@@ -376,12 +376,14 @@ def test_a_dashboard_is_shown_without_the_menu(client, board, tank):  # noqa: F8
     assert not re.search(r"<html[^>]* data-full>", client.get(f"/dashboards/{board.id}?full=1&edit=1").text)
 
 
-def test_builtin_pid_has_the_commands_the_widget_uses():
+def test_the_functions_have_the_commands_their_widgets_use():
     from mycodo.registry.commands import commands
     from mycodo.web.dashboards import COMMANDS
-    from mycodo.widgets import REGULATING
+    from mycodo.widgets import REGULATING, RUNS
 
-    registry = Registry.with_builtin()
-    for module in REGULATING:
-        found = {one["id"] for one in commands(registry.find("function", module))}
-        assert {*COMMANDS, "set_setpoint"} <= found, module
+    registry, modules = Registry.with_builtin(), {"pid": REGULATING, "program": RUNS, "to_do": RUNS}
+    assert modules.keys() == COMMANDS.keys()
+    for kind, used in COMMANDS.items():
+        for module in modules[kind]:
+            found = {one["id"] for one in commands(registry.find("function", module))}
+            assert {*used} <= found, (kind, module)
