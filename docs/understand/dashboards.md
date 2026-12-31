@@ -1,6 +1,6 @@
 # Dashboards
 
-A device's page tells you everything about one device. A dashboard shows you what you want to see at a glance, from as many devices as you like: the temperature of the tent over the last day, whether the lights came on, and the humidity in large digits you can read from across the room.
+A device's page tells you everything about one device. A dashboard shows you what you want to see at a glance, from as many devices as you like: the temperature of the tent over the last day, whether the lights came on, and the humidity in large digits you can read from across the room. It can also have the buttons to switch your outputs and to change the setpoint of a PID.
 
 You can create as many as you need, such as one for each tent and another one for the computer itself. All users share the same dashboards, but each user decides which one opens after logging in.
 
@@ -8,7 +8,7 @@ You can create as many as you need, such as one for each tent and another one fo
 
 1. Open **Dashboards** in the menu, and **Manage dashboards** if you already have one. Enter a name, and press **Add dashboard**.
 2. Press **Add widget** and select what to add. A widget is one of the boxes on a dashboard.
-3. Choose the measurement it should show. Press **Add measurement** for each further one, and then **Save**.
+3. Choose what it should show, such as a measurement or an Output, and then press **Save**. A graph can have several measurements: press **Add measurement** for each further one.
 4. Drag the widget to where you want it, and drag one of its lower corners to change its size. It's saved as you go.
 5. Press **Done**.
 
@@ -84,6 +84,43 @@ This widget shows the newest value of one or more measurements, as large as you 
 
 In a low widget the values are written on one line, with their names in front of them. If it's too narrow for both, the names are shortened or left out, since the values matter more.
 
+## Gauge
+
+A gauge shows one value on a scale, so you can tell from a distance whether it's low or high without reading the number. **Style** decides how: **A needle** that points at the value, or **An arc that fills**.
+
+**Minimum** and **Maximum** are the ends of the scale. If you leave them empty, Mycodo picks ends that suit what's measured, such as 0 to 100 for a humidity in percent.
+
+Under **Color ranges** you define which values are good and which aren't, with as many ranges as you need. For a tent, that could be blue up to 18 °C, green from 18 to 26 °C, and red from 26 °C. If you give a range a name, such as "Too warm", it's shown whenever the value is in that range. Where two ranges meet, the value belongs to the later one in the list.
+
+## Indicator
+
+An indicator is a light that's on or off, or a whole panel of them if you add several. What a light goes by is up to you:
+
+- __The value of a measurement__. With **On from** and **On up to** you set for which values the light is on, such as from 26 °C. If both are empty, it's on for anything but 0, which is right for a float switch, or for the measurement of an Output that records whether it's on.
+- __Whether a device is running__. The light is on while the device is running, off while it's inactive, and always red if it has an error.
+
+A light that's on is filled, and one that's off is a ring, so you don't have to rely on the colors. You can choose both of them: green and red are the default, but gray is often better for something that's off most of the time, like a pump. **Invert Colors** swaps them for a single light. Use it when off is the good state, such as for a leak sensor.
+
+A yellow light means that Mycodo doesn't know, because the newest value is too old or there isn't any.
+
+## Output
+
+This widget shows what an Output is at, since when, and what switched it. It has the buttons to switch it, too: **On** and **Off**, a field for how many seconds it should stay on, and a slider if it has a duty cycle. The duty cycle is set when you let go of the slider, not while you're dragging it.
+
+If a Function controls the Output, the buttons are a manual override, just like on the Output's own page: you decide for how long yours applies, and then the Function takes over again. If something keeps the Output off, you're asked before it's switched on anyway.
+
+To only see the state, turn off **Enable Output Controls**.
+
+## PID
+
+The setpoint and the current value of a PID, side by side, with what it's doing at the moment. **Show PID Info** adds how much it asks of its outputs. If you've turned on the recording of its P, I, and D values, these are shown as well.
+
+You can change the setpoint right there, as long as it's a number and not a method. The buttons activate and deactivate the PID, or let you hold, pause, and resume it. A Bang-Bang Control Function can be shown the same way.
+
+## Device
+
+This one tells you how any Input, Output, or Function is doing: whether it's running, what it's doing, and what's wrong if it has an error. The button beside it activates or deactivates it. Turn on **Show its values** to list the newest value of each of its measurements.
+
 ## Text
 
 Text can be a heading for a group of widgets, or a note about what to do when the reservoir is empty. Turn off **Frame and background** to have it stand on its own, and leave the text empty to use it as a spacer. **Where it stands** and **At what height** determine its place in the widget.
@@ -96,10 +133,16 @@ At the end of the list, **Manage dashboards** opens the page where you can add, 
 
 On the page of your account, **Opens after login** determines what you see first: a certain dashboard, the first one in the list, or the **Overview**. Each user has their own setting.
 
-A user with the role Kiosk can look at the dashboards, but can't change them, or anything else. That makes it the right one for a tablet on the wall.
+## On a display on the wall
+
+Press **Full screen** at the top of a dashboard to see only its widgets, without the menu and the bar. Move the mouse or touch the screen to bring up **Leave full screen**, or press Escape. As long as it's shown this way, the display stays on, if the browser is able to do that. Browsers only allow this over HTTPS.
+
+The address of the page then ends with `?full=1`. If you set that address as the start page of the browser on your display, the dashboard opens this way by itself.
+
+Log in there as a user with the role Kiosk. That user can look at the dashboards, but can't change them, or anything else: the widgets have no buttons then. If you do want to switch your lights at that display, it takes the role Editor, which can change the settings as well.
 
 ## When a device is deleted or changed
 
-A dashboard doesn't keep you from deleting a device, though you're told beforehand which dashboards show it. Its widgets stay, along with the rest of their settings, and ask you to choose another measurement. If you replaced a broken sensor by adding a new Input, that's all you have to do.
+A dashboard doesn't keep you from deleting a device, though you're told beforehand which dashboards show it. Its widgets stay, along with the rest of their settings, and ask you to choose another one. If you replaced a broken sensor by adding a new Input, that's all you have to do.
 
-If you rescale a measurement to another unit, such as from volts to pH, its marked values and the ends of its axis are emptied, since 1.65 V isn't a pH of 1.65. The page on which you rescale it lists the widgets this applies to.
+If you rescale a measurement to another unit, such as from volts to pH, its marked values, its color ranges, and the ends of its axis or gauge are emptied, since 1.65 V isn't a pH of 1.65. The page on which you rescale it lists the widgets this applies to.

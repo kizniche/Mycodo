@@ -36,6 +36,7 @@ def client(database, daemon, store, tmp_path, write_module):
     config = Config(data_dir=tmp_path, run_dir=tmp_path / "run")
     app = create_app(config, database=database, daemon=daemon, hasher=QUICK, registry=registry, store=store)
     client = Browser(app)
+    client.registry = registry
     client.users = UserService(database, hasher=QUICK)
     client.devices = DeviceService(database, registry)
     client.boards = DashboardService(database, registry)

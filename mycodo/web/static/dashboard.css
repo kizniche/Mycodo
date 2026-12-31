@@ -49,6 +49,74 @@ main:has(> .grid-stack) > :not(.grid-stack) { margin-inline: calc(var(--pad) - 4
 .w-legend b { font-family: var(--mono); font-weight: 600; }
 .w-legend .at { color: var(--muted); font-family: var(--mono); align-self: center; }
 
+/* The colors that say how something is */
+:root { --red: var(--bad); --gray: var(--muted); }
+.c-green { color: var(--green); } .c-yellow { color: var(--yellow); } .c-orange { color: var(--orange); }
+.c-red { color: var(--red); } .c-blue { color: var(--blue); } .c-gray { color: var(--gray); }
+
+.w-gauge { flex: 1; min-height: 0; display: flex; flex-direction: column; text-align: center; }
+/* As high as there is room for, and never the reason that a widget scrolls */
+.w-gauge svg { flex: 1 1 0; height: 0; min-height: 40px; width: 100%; display: block; }
+.w-gauge path { fill: none; }
+.g-track { stroke: var(--line); stroke-width: 9; }
+.g-range { stroke: currentColor; stroke-width: 9; }
+.g-wide, .g-filled { stroke-width: 18; }
+.g-filled { stroke: currentColor; }
+.g-filled:not([class*="c-"]) { color: var(--accent); }
+.g-thin { stroke: currentColor; stroke-width: 4; }
+.g-tick { stroke: var(--muted); stroke-width: 1.2; }
+.w-gauge text { text-anchor: middle; fill: var(--text); }
+.w-gauge .g-number { fill: var(--muted); }
+.w-gauge .g-value { font-family: var(--mono); font-weight: 600; }
+.w-gauge .g-unit { fill: var(--muted); font-family: system-ui, "Segoe UI", Roboto, sans-serif; font-weight: 400; }
+.w-gauge .g-needle, .g-hub { fill: var(--text); }
+.w-gauge.old .g-value, .w-gauge.old .g-needle { fill: var(--muted); }
+.w-gauge.old .g-filled { opacity: .45; }
+.g-beside { display: none; }
+.g-beside b { font-family: var(--mono); font-size: 1.4rem; }
+.g-said { flex: none; line-height: 1.3; }
+.g-within { font-weight: 600; font-size: .92rem; }
+.w .dot[class*="c-"] { display: inline-block; background: currentColor; }
+
+/* A light is full when it's on and a ring when it's off, so it says so without its color too */
+.w-lights { list-style: none; margin: auto 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr)); gap: 8px 14px; }
+.w-lights li { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.w-lights li:only-child { justify-content: center; }
+.w .lamp { flex: none; width: 1.15em; height: 1.15em; border-radius: 50%; border: .22em solid currentColor; }
+.lamp.on, .lamp.wrong { background: currentColor; box-shadow: 0 0 .5em color-mix(in srgb, currentColor 55%, transparent); }
+.lamp.unknown { border-style: dotted; }
+.l-said { min-width: 0; line-height: 1.25; overflow-wrap: anywhere; }
+.l-name { color: var(--muted); font-size: .9em; }
+.l-value { font-weight: 600; white-space: nowrap; }
+
+.w-output, .w-device, .w-pid { flex: 1; display: flex; flex-direction: column; gap: 4px; justify-content: safe center; }
+.w-output p, .w-device p, .w-pid p { margin: 0; }
+.w-output .state-line, .w-device .state-line, .w-pid .state-line { flex-wrap: wrap; gap: 4px 8px; margin: 0; }
+.w-output form, .w-device form, .w-pid form { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: 0; }
+.w-output .notice { display: block; }
+.w-output .notice ul { margin: 4px 0; padding-left: 18px; }
+.o-amount { font-family: var(--mono); }
+.o-controls, .p-controls { gap: 4px 10px; }
+.w-output .o-slide { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; }
+.o-slide input[type="range"] { min-height: 20px; height: 20px; margin: 0; }
+.w-output .inline-field .o-slide { flex: 1 1 100%; }
+.o-slide input[type="range"] { flex: 1; min-width: 60px; width: 100%; padding: 0; border: 0; background: none; accent-color: var(--accent); touch-action: pan-y; }
+.o-slide output { flex: none; min-width: 3.6em; text-align: right; font-family: var(--mono); }
+.p-two { flex: none; grid-template-columns: 1fr 1fr; }
+.d-says { overflow-wrap: anywhere; }
+.d-values { font-size: calc(var(--size, 1) * .92em); }
+.w :is(.w-output, .w-device, .w-pid) .state-line > form { margin-left: auto; }
+/* The minutes are asked for once they're chosen */
+.w-output form:has(option[value="minutes"]:not(:checked)) [name="minutes"] { display: none; }
+
+/* Full screen: the dashboard and nothing else. The way out is there while the pointer moves. */
+a.full-out { display: none; }
+:root[data-full] :is(.menu, .top, .dash-tools) { display: none; }
+:root[data-full] main { padding-block: 4px; }
+:root[data-full] a.full-out { display: inline-flex; align-items: center; position: fixed; z-index: 40; top: 8px; right: 8px; background: var(--panel); box-shadow: 0 2px 8px rgba(0, 0, 0, .3); }
+:root[data-full="quiet"] .full-out:not(:focus-visible) { opacity: 0; pointer-events: none; }
+:root[data-full="quiet"] { cursor: none; }
+
 /* While editing a widget looks as it will afterwards, with its buttons on top of it. With a mouse it's dragged
    anywhere, and with a finger by its grip: elsewhere that scrolls the page. */
 .w-tools { position: absolute; z-index: 5; top: 5px; right: 5px; display: flex; background: var(--panel); border-radius: var(--radius); }
@@ -85,8 +153,34 @@ main:has(> .grid-stack) > :not(.grid-stack) { margin-inline: calc(var(--pad) - 4
   .w .w-big b { font-size: min(calc(var(--size, 1) * 1em), var(--wide)); }
   .w .w-big span { font-size: min(calc(var(--size, 1) * 1em), var(--wide)); }
   .w-of { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* What's typed and said at length is on the device's own page */
+  .o-timed, .p-info, .p-doing, .p-controls { display: none !important; }
+  .w-gauge { --drawn: calc(100cqh - 18px); flex-direction: row; align-items: center; justify-content: center; gap: 10px; }
+  .w-head + .w-body .w-gauge { --drawn: calc(100cqh - 42px); }
+  .w-gauge svg { flex: none; min-height: 0; height: var(--drawn); width: min(55cqw, calc(1.25 * var(--drawn))); }
+  .g-said { text-align: left; min-width: 0; }
+  .w :is(.w-output, .w-pid, .w-device) { gap: 2px; }
+  .w :is(.w-output, .w-pid, .w-device) :is(button, select, input) { min-height: 24px; height: 24px; padding-block: 0; }
+  :is(.kind-output, .kind-pid, .kind-device) > .w-head { min-height: 0; padding-block: 2px 0; }
+  .w-output .w-time { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .w-pid { flex-flow: row wrap; align-items: center; align-content: safe center; }
+  .w-pid .w-values { flex: 1 1 60%; }
+  .w-pid .p-set { flex: 1 0 100%; justify-content: center; }
+  .d-says { line-height: 1.25; }
+  .w .w-pid .w-of, .w .w-pid .w-time { line-height: 1.1; }
+  .w .o-state .tag { line-height: 1.15; padding-block: 1px; }
+  .w-output:has(.o-manual) .w-time { display: none; }
 }
 @container (height < 100px) {
+  /* The numbers of a gauge would be too small to read: the value is beside it */
+  .w-gauge text, .g-tick, .g-said .w-time { display: none; }
+  .g-beside { display: block; white-space: nowrap; }
+  .w-output .w-time, .w-output .small, .o-manual, .p-set, .w-pid .w-time, .w-device .small { display: none !important; }
+  .w .w-pid .w-values { flex: 1 1 0; flex-wrap: nowrap; }
+  .w-output .o-state { flex-wrap: nowrap; }
+  .w .state-line > form { flex: none; white-space: nowrap; }
+  .w .o-state .tag + .tag { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .d-says p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .w-head { min-height: 0; padding-block: 2px 0; line-height: 1.3; }
   .w-head button { min-height: 18px; }
   .w-body { padding-block: 2px; }
@@ -108,6 +202,23 @@ main:has(> .grid-stack) > :not(.grid-stack) { margin-inline: calc(var(--pad) - 4
   .w-values:has(> :nth-child(4)) .w-time { display: none; }
 }
 @container (height < 74px) {
+  /* One line: what it is, and the switch beside it */
+  .w-gauge svg, .d-says { display: none; }
+  .g-beside b { font-size: 1.1rem; line-height: 1; }
+  .g-said { display: flex; gap: 0 8px; white-space: nowrap; }
+  .g-said .w-of { flex: 0 1 auto; width: auto; }
+  .w-lights { display: flex; gap: 0 14px; }
+  .w-lights li { flex: 0 1 auto; }
+  .w-lights li:only-child { flex: 1; }
+  .l-said { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .w :is(.w-output, .w-pid, .w-device) .state-line > .w-of, .w-output > .w-of { flex: 0 1 auto; width: auto; min-width: 0; }
+  .w :is(.w-output, .w-pid, .w-device) :is(.tag, form) { flex: none; }
+  .w-output .o-slide, .w .w-output form.o-slide { flex: 1 1 60px; }
+  .w-output { flex-flow: row; align-items: center; justify-content: space-between; overflow: hidden; }
+  .w-output .o-state { flex: 1 1 auto; min-width: 0; }
+  .w-output .o-slide output { display: none; }
+  .w-pid, .w :is(.w-pid, .w-device) .state-line { flex-wrap: nowrap; min-width: 0; }
+  .w :is(.w-output, .w-pid, .w-device) :is(button, .tag) { min-height: 0; height: 21px; line-height: 18px; padding: 0 8px; font-size: .9rem; }
   .kind-graph .w-head { display: none; }
   .w-body { padding-block: 0; }
   .w-text { line-height: 1.25; }
@@ -115,6 +226,10 @@ main:has(> .grid-stack) > :not(.grid-stack) { margin-inline: calc(var(--pad) - 4
   .w-head + .w-body .w-value { flex-wrap: nowrap; }
   .w-head + .w-body .w-of { flex: 1 1 0; min-width: 0; max-width: max-content; }
   .w-head + .w-body .w-big b { font-size: min(calc(var(--size, 1) * 1em), 32cqh, var(--wide)); }
+}
+@container (height < 100px) and (width < 260px) {
+  .g-said, .w-pid .tag.running { display: none; }
+  .w-pid .w-value .w-of { width: auto; }
 }
 @container (height < 74px) and (width < 260px) {
   .w-time { display: none; }
@@ -124,6 +239,7 @@ main:has(> .grid-stack) > :not(.grid-stack) { margin-inline: calc(var(--pad) - 4
 }
 /* On one line, a few letters of a name say nothing */
 @container (height < 74px) and (width < 300px) {
+  .w .w-pid .w-value .w-of { display: none; }
   .w-head + .w-body .w-values:has(> :nth-child(2)) .w-of { display: none; }
 }
 @container (height < 74px) and (width < 440px) {
@@ -147,6 +263,11 @@ main:has(> .grid-stack) > :not(.grid-stack) { margin-inline: calc(var(--pad) - 4
   .w .w-of, .w .w-time { font-size: min(.85rem, 50cqh); }
   .w .w-text { font-size: min(calc(var(--size, 1) * 1em), 54cqh); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .w .w-name { font-size: min(calc(var(--size, 1) * 1em), 54cqh); }
+  .w :is(.w-output, .w-pid, .w-device) :is(button, .tag) { height: calc(100cqh - 11px); line-height: calc(100cqh - 13px); font-size: min(.85rem, 50cqh); }
+  .w-lights, .o-amount { font-size: min(.95rem, 54cqh); }
+  .g-beside b { font-size: 58cqh; }
+  .w-head + .w-body { padding-left: 12px; }
+  .w-gauge, .w-lights, .w-output, .w-device { line-height: 1; }
   .kind-measurement .w-head { flex: 0 1000 auto; min-width: 0; }
   .kind-measurement .w-body { flex: 1 1 auto; }
   .w-value { flex-wrap: nowrap; }
@@ -179,6 +300,9 @@ main:has(> .grid-stack) > :not(.grid-stack) { margin-inline: calc(var(--pad) - 4
 .dash-phone .grid-stack > .grid-stack-item > .w { position: relative !important; inset: auto !important; height: auto !important; }
 .dash-phone .w-plot { flex: none; height: 240px; }
 .dash-phone .w-values { grid-template-columns: repeat(auto-fit, minmax(min(105px, 100%), 1fr)); }
+.dash-phone .w-gauge svg { flex: none; height: 170px; }
+.dash-phone .phone-high .w-gauge svg { flex: 1 1 0; height: 0; }
+.dash-phone .d-values { grid-template-columns: max-content 1fr; }
 .dash-phone .grid-stack .ui-resizable-handle { display: none !important; }
 .dash-phone .w-head button, .dash-phone .w-legend button { min-height: 32px; }
 .dash-phone .grid-stack > .phone-high > .w { height: var(--phone-height) !important; container-type: size; }

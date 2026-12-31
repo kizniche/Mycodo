@@ -4,6 +4,7 @@ import asyncio
 from datetime import UTC, datetime, timedelta
 
 from mycodo.measurements import Point
+from mycodo.widgets import WIDGETS
 
 from .test_api import api, daemon, key_of, store  # noqa: F401
 
@@ -34,7 +35,7 @@ def test_dashboards_are_added_changed_and_deleted(api):  # noqa: F811
 
 def test_widgets_are_added_changed_and_removed(api):  # noqa: F811
     kinds = {one["id"]: one for one in api.get("/widget_kinds").json()}
-    assert set(kinds) == {"graph", "measurement", "text"}
+    assert set(kinds) == set(WIDGETS)
     assert "lines" in [option["id"] for option in kinds["graph"]["options"]]
     tank, tent = gauge(api), api.post("/dashboards", json={"name": "Tent"}).json()
     line = {"measurement": {"measurement": tank["measurements"][0]["id"]}, "color": "teal"}

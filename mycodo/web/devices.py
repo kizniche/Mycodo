@@ -14,10 +14,9 @@ import contextlib
 import hmac
 import json
 import logging
-import math
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
 from urllib.parse import urlencode
@@ -63,9 +62,11 @@ from mycodo.services.devices import (
 )
 from mycodo.services.notifications import NotificationService
 from mycodo.units import UnitError, Units
-from mycodo.web import forms, graphs
+from mycodo.web import forms, graphs, operate
 from mycodo.web.ages import age_of, is_old
 from mycodo.web.daemon import DaemonClient, DaemonDown, DaemonRefused
+from mycodo.web.operate import text as _text
+from mycodo.web.operate import typed_number as _number
 
 logger = logging.getLogger("mycodo.web")
 
@@ -363,6 +364,25 @@ def measurement_picks(units: Units, listed: Sequence[DeviceInfo]) -> forms.Picks
         for measurement in one.measurements
     ]
     return forms.Picks(measurements=found, measured=_measured_units(listed))
+
+
+def device_picks(units: Units, listed: Sequence[DeviceInfo]) -> forms.Picks:
+    """The devices there are, their Outputs' channels and their measurements, for a form that chooses some."""
+    top = [one for one in listed if one.parent_id is None]
+    called = {one.key: one.singular for one in KINDS}
+    channels = [
+        forms.Pick(
+            channel.id, channel_label(one.name, len(one.channels), channel.name, channel.number), type=channel.type
+        )
+        for one in top
+        if one.kind == "output"
+        for channel in one.channels
+    ]
+    names = [
+        forms.Pick(one.id, f"{one.name} · {called.get(one.kind, one.kind)}", kind=one.kind, module=one.module)
+        for one in top
+    ]
+    return replace(measurement_picks(units, top), devices=names, channels=channels)
 
 
 def ways(ids: Sequence[str]) -> dict[str, tuple[str | None, str | None]]:
@@ -884,16 +904,7 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
         module = registry.find(device.kind, device.module)
         listed_methods, draw = method_picks(site) if chooses_a(module, "method") else ([], None)
         top = [one for one in devices.all() if one.parent_id is None]
-        called = {one.key: one.singular for one in KINDS}
-        channels = [
-            forms.Pick(
-                channel.id, channel_label(one.name, len(one.channels), channel.name, channel.number), type=channel.type
-            )
-            for one in top
-            if one.kind == "output"
-            for channel in one.channels
-        ]
-        measurements = measurement_picks(registry.units, top).measurements
+        picks = device_picks(registry.units, top)
         commands = {one.id: commands_of(one.kind, registry.find(one.kind, one.module)) for one in top}
         function, shared = parent or device, {}
         # Only a Function's request is shared with the others': an Input's Action switches once
@@ -902,7 +913,7 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
             orders = {
                 channel.id: (channel.settings or {}).get("order") or () for one in top for channel in one.channels
             }
-            using = devices.others_using([pick.id for pick in channels], function.id)
+            using = devices.others_using([pick.id for pick in picks.channels], function.id)
             for channel_id, others in using.items():
                 # Of those that use it: one that chose another output since is still in the order, and
                 # decides nothing here
@@ -910,12 +921,7 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
                 first = next((one for one in orders.get(channel_id, ()) if one in users), "")
                 decides = "This Function" if first == function.id else names.get(first, "")
                 shared[channel_id] = shared_text([name for _, name in others], decides)
-        listed = [
-            forms.Pick(one.id, f"{one.name} · {called.get(one.kind, one.kind)}", kind=one.kind, module=one.module)
-            for one in top
-        ]
-        measured = _measured_units(top)
-        return forms.Picks(listed, channels, measurements, commands, shared, listed_methods, draw, measured)
+        return replace(picks, commands=commands, shared=shared, methods=listed_methods, draw=draw)
 
     def units_for(options: Sequence[Mapping[str, Any]]) -> Mapping[str, tuple[str, str]]:
         """The units of the measurements there are, for a form with values of one."""
@@ -1427,16 +1433,9 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
         form = await request.form()
         site.checked(request, login, _text(form, "csrf"))
         device = await run_in_threadpool(find, device_id)
-        try:
-            await run_in_threadpool(lambda: devices.update(device.id, enabled=_text(form, "active") == "on"))
-        except Incomplete as error:
-            missing = dict.fromkeys(error.missing, "Needed before the device can be activated")
-            return await device_page(
-                request, login, device, 400, errors=missing, problem="Not activated: set what's marked below first."
-            )
-        except (ServiceError, InvalidOptions) as error:
-            return await device_page(request, login, device, 400, problem=f"Not activated. {error}")
-        await daemon.reload(device.id)
+        problem, missing = await operate.activate(daemon, devices, device.id, _text(form, "active") == "on")
+        if problem:
+            return await device_page(request, login, device, 400, errors=missing, problem=problem)
         back = _text(form, "back")
         known = (base, f"{base}/{device.id}", f"/{OVERVIEW}")
         return RedirectResponse(back if back in known else f"{base}/{device.id}", 303)
@@ -1542,32 +1541,11 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
         command = next((one for one in declared_commands(module) if one["id"] == command_id), None)
         if command is None:
             raise site.refused("There's no such command", 404)
-        problem, said = "", ""
-        wrong: dict[str, str] = {}
-        asked = command.get("fields", [])
-        fields = forms.read(
-            asked,
-            form,
-            {},
-            units=registry.units,
-            measured=await run_in_threadpool(units_for, asked),
-            around=device.options,
-            wrong=wrong,
+        measured = await run_in_threadpool(units_for, command.get("fields", []))
+        problem, said, wrong = await operate.command(
+            daemon, registry.units, device.id, device.options, command, form, measured, f"the user {login.user.name}"
         )
-        if command.get("confirm") and "sure" not in form:
-            problem = "Tick the box first: it's asked before this runs."
-        elif wrong:
-            problem = "Not run. Open the page again: a measurement is shown in another unit now."
-        else:
-            try:
-                said = await daemon.command(device.id, command_id, fields, by=f"the user {login.user.name}")
-            except DaemonDown:
-                problem = "The daemon isn't running, so nothing can be run."
-            except DaemonRefused as error:
-                problem, wrong = str(error), dict(error.errors or {})
-        labels = {one["id"]: str(one.get("label") or one["id"]) for one in command.get("fields", [])}
-        wrong = {labels.get(name.split(".")[0], name): text for name, text in wrong.items()}
-        more = context(login, problem=problem, said=said or "Done.", wrong=wrong)
+        more = context(login, problem=problem, said=said, wrong=wrong)
         return site.page(request, "partials/said.html", login, **more)
 
     if kind.key in WITH_ACTIONS:
@@ -1634,25 +1612,7 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
             site.checked(request, login, _text(form, "csrf"))
             device = await run_in_threadpool(find, device_id)
             own_channel(device, channel_id)
-            asked: dict[str, Any] = {"state": _text(form, "state") or None}
-            problem = ""
-            for name in ("amount", "duration"):
-                typed = _text(form, name)
-                if typed:
-                    try:
-                        asked[name] = float(typed)
-                    except ValueError:
-                        problem = "A duty cycle and a time are numbers"
-                    else:
-                        if not math.isfinite(asked[name]):
-                            problem = "A duty cycle and a time are numbers"
-            if not problem:
-                try:
-                    await daemon.switch(channel_id, by=f"the user {login.user.name}", **asked)
-                except DaemonDown:
-                    problem = "The daemon isn't running, so nothing can be switched."
-                except DaemonRefused as error:
-                    problem = str(error)
+            problem = await operate.switch(daemon, channel_id, form, f"the user {login.user.name}")
             return await channels_answer(request, login, device, problem)
 
         @app.post(base + "/{device_id}/channels/{channel_id}/hold", response_class=HTMLResponse)
@@ -1662,14 +1622,7 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
             site.checked(request, login, _text(form, "csrf"))
             device = await run_in_threadpool(find, device_id)
             own_channel(device, channel_id)
-            wanted = _text(form, "hold") or None
-            problem = ""
-            try:
-                await daemon.hold(channel_id, wanted, by=f"the user {login.user.name}")
-            except DaemonDown:
-                problem = "The daemon isn't running, so nothing can be held."
-            except DaemonRefused as error:
-                problem = str(error)
+            problem = await operate.hold(daemon, channel_id, form, f"the user {login.user.name}")
             return await channels_answer(request, login, device, problem)
 
         @app.post(base + "/{device_id}/channels/{channel_id}/override", response_class=HTMLResponse)
@@ -1680,41 +1633,7 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
             site.checked(request, login, _text(form, "csrf"))
             device = await run_in_threadpool(find, device_id)
             own_channel(device, channel_id)
-            state, amount, how_long = _text(form, "state"), _text(form, "amount"), _text(form, "for")
-            despite = [one for one in form.getlist("despite") if isinstance(one, str)]
-            confirm: dict[str, Any] | None = None
-            problem = ""
-            try:
-                if _text(form, "end"):
-                    await daemon.give_back(channel_id)
-                else:
-                    asked: dict[str, Any] = {"state": state or None}
-                    if amount and state != "off":
-                        asked["amount"] = _number(amount)
-                    minutes = _text(form, "minutes")
-                    if how_long == "minutes" or (how_long == "hour" and minutes):
-                        # Minutes that were typed count, also when the choice beside them wasn't changed
-                        asked["duration"] = _number(minutes) * 60
-                    elif how_long == "hour":
-                        asked["duration"] = 3600.0
-                    elif how_long != "given_back":
-                        raise ValueError
-                    live = (await daemon.channels()).get(channel_id, {})
-                    keeping = (live.get("wanted") or {}).get("kept_off_by", [])
-                    if state != "off" and any(one["function"] not in despite for one in keeping):
-                        confirm = {
-                            "channel": channel_id,
-                            "keeping": keeping,
-                            "form": {"state": state, "amount": amount, "for": how_long} | {"minutes": minutes},
-                        }
-                    else:
-                        await daemon.override(channel_id, by=f"the user {login.user.name}", despite=despite, **asked)
-            except ValueError:
-                problem = "Say for how long, and give a duty cycle and a time as numbers"
-            except DaemonDown:
-                problem = "The daemon isn't running, so nothing can be switched."
-            except DaemonRefused as error:
-                problem = str(error)
+            problem, confirm = await operate.override(daemon, channel_id, form, f"the user {login.user.name}")
             return await channels_answer(request, login, device, problem, confirm=confirm)
 
         @app.post(base + "/{device_id}/channels/{channel_id}/allow", response_class=HTMLResponse)
@@ -1724,13 +1643,7 @@ def _kind_pages(app: FastAPI, site: Site, kind: Kind) -> Callable[[list[DeviceIn
             site.checked(request, login, _text(form, "csrf"))
             device = await run_in_threadpool(find, device_id)
             own_channel(device, channel_id)
-            problem = ""
-            try:
-                await daemon.allow(channel_id)
-            except DaemonDown:
-                problem = "The daemon isn't running, so nothing can be switched."
-            except DaemonRefused as error:
-                problem = str(error)
+            problem = await operate.allow(daemon, channel_id)
             return await channels_answer(request, login, device, problem)
 
         @app.post(base + "/{device_id}/channels/{channel_id}/order")
@@ -2234,19 +2147,6 @@ def _action_pages(
             return response
         lines = await daemon.log(action.id)
         return site.page(request, "partials/device_log.html", login, **context(login, lines=lines, device=action))
-
-
-def _number(typed: str) -> float:
-    """A number that was typed. Raises ValueError for anything else."""
-    number = float(typed)
-    if not math.isfinite(number):
-        raise ValueError(typed)
-    return number
-
-
-def _text(form: FormData, name: str) -> str:
-    typed = form.get(name)
-    return typed.strip() if isinstance(typed, str) else ""
 
 
 def _matches(module: LoadedModule, words: list[str]) -> bool:

@@ -1,0 +1,80 @@
+{# An Output's channel: what it's at, and switching it. The Output's own page has all there is to it. #}
+{% from "partials/channel_parts.html" import word, marks, since, limits, anyway, ends, how_long %}
+{% set view = one.channel %}
+{% set live = view.live or {} %}
+{% set wanted = live.get("wanted") or {} %}
+{% set opts = one.options %}
+{% set type = view.channel.type %}
+{% set at = path ~ "/widgets/" ~ one.info.id %}
+{% set where = at ~ "/channel" %}
+{% set amount = live.get("amount") %}
+{% set part = "closest .w-part" %}
+{% set switches = may_run and view.live and not live.get("hold") and opts.get("controls", true) %}
+<div class="w-output">
+  {% if not one.title %}<div class="w-of">{% if may_open %}<a href="{{ one.href }}">{{ one.channel_name }}</a>{% else %}{{ one.channel_name }}{% endif %}</div>{% endif %}
+  {% if not one.row.device.enabled %}
+  <p class="muted">{{ _("This Output isn't active.") }}</p>
+  {% else %}
+  <div class="state-line o-state">
+    {% if opts.get("show_status", true) %}<span class="tag {{ 'running' if view.state == 'on' else 'inactive' }}" data-size="{{ opts.get('value_size') or 1 }}">{{ word(view.state) }}</span>{% endif %}
+    {% if opts.get("show_value", true) and view.state == "on" and amount is not none and type != "on_off" %}<b class="o-amount" data-size="{{ opts.get('value_size') or 1 }}">{% if opts.get("decimals") is not none %}{{ "%.*f"|format(opts.get("decimals"), amount) }}{% elif type == "pwm" %}{{ amount|round(1)|plain }}{% else %}{{ amount|round(3)|plain }}{% endif %}{% if type == "pwm" and opts.get("show_unit", true) %} %{% endif %}</b>{% endif %}
+    {% if opts.get("show_status", true) %}{{ marks(view) }}{% endif %}
+    {% if switches %}{{ ends(live, where, csrf, part) }}{% endif %}
+    {% if switches and not wanted.get("controlled") %}
+    <form method="post" action="{{ where }}/set" hx-post="{{ where }}/set" hx-target="{{ part }}" hx-swap="innerHTML">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      {% if type != "amount" %}<button type="submit" name="state" value="on"{% if view.state == "on" %} class="primary"{% endif %}>{{ _("On") }}</button>{% endif %}
+      <button type="submit" name="state" value="off"{% if view.state == "off" %} class="primary"{% endif %}>{{ _("Off") }}</button>
+    </form>
+    {% endif %}
+  </div>
+  {% if opts.get("show_time", true) and view.live and not wanted.get("override") %}<p class="muted w-time" data-size="{{ opts.get('time_size') or 1 }}">{{ since(live) }}</p>{% endif %}
+  {% if opts.get("show_status", true) %}{{ limits(live) }}{% elif live.get("problem") %}<p class="error small" role="alert">{{ live.get("problem") }}</p>{% endif %}
+  {% if may_run and view.live and not live.get("hold") %}
+  {% if channel_confirm %}
+  {% call anyway(channel_confirm, where, csrf, part) %}<a class="button" href="{{ path }}/{{ one.info.dashboard_id }}" hx-get="{{ at }}/part" hx-target="{{ part }}" hx-swap="innerHTML">{{ _("Leave it off") }}</a>{% endcall %}
+  {% endif %}
+  {% set slides = switches and type == "pwm" and opts.get("slider", true) %}
+  {% if slides and not wanted.get("controlled") %}
+  <form class="o-slide" method="post" action="{{ where }}/set" hx-post="{{ where }}/set" hx-trigger="change delay:150ms, submit" hx-target="{{ part }}" hx-swap="innerHTML">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="range" name="amount" min="0" max="100" step="1" value="{{ (amount or 0)|round|int }}" aria-label="{{ _('Duty cycle of %(what)s', what=one.channel_name) }}" data-slides autocomplete="off">
+    <output>{{ (amount or 0)|round|int }} %</output>
+  </form>
+  {% endif %}
+  {% if opts.get("controls", true) %}
+  <div class="bar o-controls{% if wanted.get('controlled') %} o-manual{% endif %}">
+    {% if wanted.get("controlled") %}
+    <form method="post" action="{{ where }}/override" hx-post="{{ where }}/override" hx-target="{{ part }}" hx-swap="innerHTML" class="inline-field">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button type="submit" disabled hidden></button>
+      {% if not wanted.get("override") %}<span class="muted small o-timed">{{ _("Controlled by %(who)s. Manual override:", who=wanted.controllers|join(_(" and "))) }}</span>{% endif %}
+      {% if type == "pwm" %}
+      {% if slides %}<span class="o-slide"><input type="range" name="amount" min="0" max="100" step="1" value="{{ (amount or 50)|round|int }}" aria-label="{{ _('Duty cycle of %(what)s', what=one.channel_name) }}" data-slides autocomplete="off"><output>{{ (amount or 50)|round|int }} %</output></span>
+      {% else %}<label class="with-unit">{{ _("At") }} <input name="amount" value="{{ (amount or 50)|round(1)|plain }}" inputmode="decimal" size="4" aria-label="{{ _('Duty cycle') }}" autocomplete="off"> %</label>{% endif %}
+      {% endif %}
+      {{ how_long() }}
+      <button type="submit" name="state" value="on">{{ _("On") }}</button>
+      <button type="submit" name="state" value="off">{{ _("Off") }}</button>
+    </form>
+    {% else %}
+    {% if type != "on_off" or opts.get("timed", true) %}
+    <form method="post" action="{{ where }}/set" hx-post="{{ where }}/set" hx-target="{{ part }}" hx-swap="innerHTML" class="inline-field o-timed">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="state" value="on">
+      {% if type != "on_off" %}<label class="with-unit">{{ _("At") }} <input name="amount" value="{{ (amount or 50)|round(1)|plain if type == "pwm" else amount|round(3)|plain if amount is not none else "" }}" inputmode="decimal" size="4" aria-label="{{ _('Duty cycle') if type == 'pwm' else _('Amount') }}" autocomplete="off">{% if type == "pwm" %} %{% endif %}</label>{% endif %}
+      {% if opts.get("timed", true) %}<label class="with-unit">{{ _("for") }} <input name="duration" inputmode="decimal" size="5" aria-label="{{ _('Seconds on') }}" autocomplete="off"{% if type == "on_off" %} required{% endif %}> {{ _("seconds") }}</label>{% endif %}
+      <button type="submit">{{ _("Set") if type != "on_off" else _("On for that long") }}</button>
+    </form>
+    {% endif %}
+    {% endif %}
+  </div>
+  {% endif %}
+  {% elif may_run and live.get("hold") and opts.get("controls", true) %}
+  <form method="post" action="{{ where }}/hold" hx-post="{{ where }}/hold" hx-target="{{ part }}" hx-swap="innerHTML">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button type="submit" name="hold" value="">{{ _("Release") }}</button>
+  </form>
+  {% endif %}
+  {% endif %}
+</div>

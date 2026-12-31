@@ -1,0 +1,400 @@
+"""What each kind of widget shows: put together from its settings, the devices there are and what the daemon says.
+
+A graph's values aren't here: it asks for them itself (see ``mycodo.web.graphs``).
+"""
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+from mycodo.registry import Registry
+from mycodo.registry.commands import offered
+from mycodo.services import DeviceInfo, WidgetInfo
+from mycodo.services.devices import ChannelInfo, channel_label
+from mycodo.units import UnitError, Units
+from mycodo.web import forms, gauges, graphs
+from mycodo.web.ages import age_of, is_old
+from mycodo.web.daemon import DaemonClient
+from mycodo.web.devices import KINDS, ChannelView, Row, Value, number, row_of, shown_values
+from mycodo.widgets import WIDGETS, WidgetKind
+
+# Where a gauge begins and ends by itself, by what's measured: the unit these are in, and the two ends
+USUAL = {
+    "temperature": ("celsius", 0.0, 50.0),
+    "ion_concentration": ("ph", 0.0, 14.0),
+}
+PATHS = {one.key: one.path for one in KINDS}
+
+
+@dataclass
+class ShownValue:
+    """One value of a widget."""
+
+    name: str
+    # What it's of, as far as the widget shows it: the device, what's measured, the channel
+    of: str = ""
+    text: str = ""
+    symbol: str = ""
+    time: str = ""
+    old: bool = False
+    # As a number, in the unit it's shown in
+    number: float | None = None
+
+
+@dataclass
+class Light:
+    """One light of an Indicator."""
+
+    name: str
+    # on, off, wrong (a device that failed), or unknown
+    state: str
+    color: str
+    text: str = ""
+    time: str = ""
+    # The page of the device, for one that shows how a device is doing
+    href: str = ""
+
+
+@dataclass
+class ShownPID:
+    row: Row
+    setpoint: ShownValue | None = None
+    # The setpoint that's set on its page, while it doesn't run
+    set_to: str = ""
+    now: ShownValue | None = None
+    # How much it asks of its outputs, and what makes that up
+    asks: list[Value] = field(default_factory=list)
+    parts: list[Value] = field(default_factory=list)
+    # The field for another setpoint, where it goes by a number
+    to: forms.Field | None = None
+
+
+@dataclass
+class ShownWidget:
+    """A widget as the page shows it."""
+
+    info: WidgetInfo
+    kind: WidgetKind | None
+    title: str
+    options: Mapping[str, Any]
+    # The devices whose news it shows
+    devices: list[str] = field(default_factory=list)
+    values: list[ShownValue] = field(default_factory=list)
+    # How many of its measurements aren't there any more, or weren't chosen yet
+    missing: int = 0
+    # Whether nothing was chosen for it at all
+    empty: bool = False
+    # By the kind of widget: a gauge's drawing, an Indicator's lights, an Output's channel with its name and its
+    # device, how a device is doing, and a PID
+    gauge: gauges.Drawing | None = None
+    lights: list[Light] = field(default_factory=list)
+    channel: ChannelView | None = None
+    channel_name: str = ""
+    row: Row | None = None
+    pid: ShownPID | None = None
+    # The page of the device it's of
+    href: str = ""
+
+    @property
+    def called(self) -> str:
+        """What it's called where it has to have a name."""
+        return self.info.name or (self.kind.name if self.kind else self.info.kind)
+
+
+def chosen(item: Mapping[str, Any], what: str = "measurement") -> str:
+    """The ID of what an option chose, "" for nothing."""
+    one = item.get(what)
+    return str(one.get(what) or "") if isinstance(one, Mapping) else ""
+
+
+def items(options: Mapping[str, Any], name: str) -> list[Mapping[str, Any]]:
+    return [item for item in options.get(name) or [] if isinstance(item, Mapping)]
+
+
+def _range(low: float | None, high: float | None, color: str = "", name: str = "") -> gauges.Range:
+    """From one value to another, whichever of them is the higher: a unit can count the other way round."""
+    if low is not None and high is not None and low > high:
+        low, high = high, low
+    return gauges.Range(low, high, color, name)
+
+
+class Views:
+    """The devices there are, and what the daemon says of them, for some widgets."""
+
+    def __init__(self, registry: Registry, devices: Sequence[DeviceInfo]) -> None:
+        self.registry = registry
+        self.units: Units = registry.units
+        self.measured = graphs.measured_by_id(devices)
+        self.devices = {one.id: one for one in devices}
+        self.channels: dict[str, tuple[DeviceInfo, ChannelInfo]] = {
+            channel.id: (one, channel) for one in devices if one.kind == "output" for channel in one.channels
+        }
+        self.latest: Mapping[str, Mapping[str, Any]] = {}
+        self.states: Mapping[str, Mapping[str, Any]] = {}
+        self.live: Mapping[str, Mapping[str, Any]] = {}
+
+    async def ask(self, daemon: DaemonClient, widgets: Sequence[WidgetInfo]) -> None:
+        """Ask the daemon for what these widgets show, and for nothing else."""
+        ids = sorted({one for widget in widgets for one in self._measurements(widget)} & self.measured.keys())
+        kinds = {widget.kind for widget in widgets}
+        if ids:
+            self.latest = await daemon.latest(ids)
+        if ids or kinds & {"indicator", "pid", "device", "output"}:
+            self.states = await daemon.devices()
+        if "output" in kinds:
+            self.live = await daemon.channels()
+
+    def _measurements(self, info: WidgetInfo) -> list[str]:
+        options = info.options
+        if info.kind == "measurement":
+            return [chosen(item) for item in items(options, "values")]
+        if info.kind == "gauge":
+            return [chosen(options)]
+        if info.kind == "indicator":
+            return [chosen(item) for item in items(options, "lights")]
+        device = self.devices.get(chosen(options, "device"))
+        if device is None or (info.kind == "device" and not options.get("show_values")):
+            return []
+        own = [one.id for one in device.measurements]
+        return [*own, chosen(device.options)] if info.kind == "pid" else own
+
+    def show(self, info: WidgetInfo) -> ShownWidget:
+        kind, options = WIDGETS.get(info.kind), info.options
+        found = ShownWidget(info, kind, info.name if options.get("show_title", True) else "", options)
+        draw = {
+            "graph": self._graph,
+            "measurement": self._measurement,
+            "gauge": self._gauge,
+            "indicator": self._indicator,
+            "output": self._output,
+            "pid": self._pid,
+            "device": self._device,
+        }.get(info.kind)
+        if draw is not None:
+            draw(found)
+        return found
+
+    def _state(self, device_id: str) -> str:
+        return str((self.states.get(device_id) or {}).get("state", "unknown"))
+
+    def _of(self, found: ShownWidget, item: Mapping[str, Any]) -> graphs.Measured | None:
+        """The measurement an item shows, whose device's news the widget then waits for."""
+        one = self.measured.get(chosen(item))
+        if one is None:
+            found.missing += 1
+        elif one.device.id not in found.devices:
+            found.devices.append(one.device.id)
+        return one
+
+    # By the kind of widget
+
+    def _graph(self, found: ShownWidget) -> None:
+        lines = items(found.options, "lines")
+        found.empty = not lines
+        for item in lines:
+            self._of(found, item)
+
+    def _measurement(self, found: ShownWidget) -> None:
+        values = items(found.options, "values")
+        found.empty = not values
+        for item in values:
+            one = self._of(found, item)
+            if one is not None:
+                found.values.append(self.value(item, found.options, one))
+
+    def _gauge(self, found: ShownWidget) -> None:
+        options = found.options
+        one = self.measured.get(chosen(options))
+        if one is None:
+            found.empty = True
+            return
+        found.devices = [one.device.id]
+        shown = self.value(options, options, one)
+        found.values = [shown]
+        unit, _, convert = graphs.shown_in(self.units, one.measurement)
+
+        def end(value: Any) -> float | None:
+            return convert(float(value)) if value is not None else None
+
+        ranges = []
+        for item in items(options, "ranges"):
+            color, name = str(item.get("color") or "green"), str(item.get("name") or "")
+            ranges.append(_range(end(item.get("from_value")), end(item.get("to_value")), color, name))
+        at = shown.number if shown.text else None
+        low, high = gauges.scale(
+            end(options.get("minimum")), end(options.get("maximum")), ranges, self._usual(one, unit), at
+        )
+        found.gauge = gauges.draw(
+            options.get("style") != "arc",
+            low,
+            high,
+            ranges,
+            at,
+            shown.text or "–",
+            shown.symbol,
+            bool(options.get("show_scale", True)),
+            float(options.get("value_size") or 1),
+            float(options.get("unit_size") or 1),
+        )
+
+    def _usual(self, one: graphs.Measured, unit: str) -> tuple[float, float] | None:
+        if unit in ("percent", "bool"):
+            return 0.0, 100.0 if unit == "percent" else 1.0
+        stored, low, high = USUAL.get(one.measurement.kind, ("", 0.0, 0.0))
+        try:
+            convert = self.units.conversion(stored, unit)
+        except UnitError:
+            return None
+        ends = sorted((convert(low), convert(high)))
+        return ends[0], ends[1]
+
+    def _indicator(self, found: ShownWidget) -> None:
+        options = found.options
+        lights = items(options, "lights")
+        found.empty = not lights
+        for item in lights:
+            light = self._device_light(found, item) if item.get("shows") == "device" else self._light(found, item)
+            if light is None:
+                continue
+            on, off = str(options.get("on_color") or "green"), str(options.get("off_color") or "red")
+            if item.get("invert"):
+                on, off = off, on
+            light.color = {"on": on, "off": off, "wrong": "red"}.get(light.state, "yellow")
+            found.lights.append(light)
+
+    def _light(self, found: ShownWidget, item: Mapping[str, Any]) -> Light | None:
+        one = self._of(found, item)
+        if one is None:
+            return None
+        shown = self.value(item, {"show_unit": found.options.get("show_unit", True)}, one)
+        if shown.number is None or shown.old:
+            return Light(shown.of, "unknown", "", time=shown.time)
+        _, _, convert = graphs.shown_in(self.units, one.measurement)
+        low, high = (convert(float(item[end])) if item.get(end) is not None else None for end in ("on_from", "on_to"))
+        anything = low is None and high is None
+        on = shown.number != 0 if anything else _range(low, high).has(shown.number)
+        text = f"{shown.text} {shown.symbol}".strip()
+        return Light(shown.of, "on" if on else "off", "", text, shown.time)
+
+    def _device_light(self, found: ShownWidget, item: Mapping[str, Any]) -> Light | None:
+        device = self.devices.get(chosen(item, "device"))
+        if device is None:
+            found.missing += 1
+            return None
+        if device.id not in found.devices:
+            found.devices.append(device.id)
+        row = self.row(device)
+        states = {"running": "on", "inactive": "off", "stopped": "off", "error": "wrong"}
+        name = str(item.get("name") or device.name)
+        # The page writes what each state is called
+        return Light(name, states.get(row.state, "unknown"), "", row.state, href=self.page(device))
+
+    def _output(self, found: ShownWidget) -> None:
+        device, channel = self.channels.get(chosen(found.options, "channel"), (None, None))
+        if device is None or channel is None:
+            found.empty = True
+            return
+        found.devices = [device.id]
+        found.channel = ChannelView(channel, self.live.get(channel.id) if device.enabled else None)
+        found.channel_name = channel_label(device.name, len(device.channels), channel.name, channel.number)
+        found.row, found.href = self.row(device), self.page(device)
+
+    def _device(self, found: ShownWidget) -> None:
+        device = self.devices.get(chosen(found.options, "device"))
+        if device is None:
+            found.empty = True
+            return
+        found.devices = [device.id]
+        found.row, found.href = self.row(device), self.page(device)
+
+    def _pid(self, found: ShownWidget) -> None:
+        options = found.options
+        device = self.devices.get(chosen(options, "device"))
+        if device is None:
+            found.empty = True
+            return
+        found.devices, found.href = [device.id], self.page(device)
+        row = self.row(device)
+        shown = ShownPID(row)
+        found.pid, found.row = shown, row
+        by_channel = {one.measurement.channel: one for one in row.values if one.text and not one.old}
+        if 0 in by_channel:
+            shown.setpoint = self.value(options, {}, graphs.Measured(device, by_channel[0].measurement))
+        shown.asks = [one for at, one in sorted(by_channel.items(), key=lambda two: two[0] or 0) if at in (1, 2)]
+        shown.parts = [one for at, one in sorted(by_channel.items(), key=lambda two: two[0] or 0) if at in (3, 4, 5)]
+        one = self.measured.get(chosen(device.options))
+        if one is not None:
+            if one.device.id not in found.devices:
+                found.devices.append(one.device.id)
+            shown.now = self.value(options, {}, one)
+        command = next((one for one in offered(row.module, device.options) if one["id"] == "set_setpoint"), None)
+        if command is not None:
+            before = {"to": device.options.get("setpoint")}
+            (shown.to,) = forms.fields(
+                command["fields"], before, units=self.units, picks=self._picks(), around=device.options
+            )
+            unit = shown.to.in_unit
+            shown.set_to = f"{shown.to.text} {unit.said}".strip() if unit is not None and shown.to.text else ""
+
+    def _picks(self) -> forms.Picks:
+        units = {
+            one: (each.measurement.storage_unit, each.measurement.display_unit or each.measurement.storage_unit)
+            for one, each in self.measured.items()
+        }
+        return forms.Picks(measured=units)
+
+    # What they're put together from
+
+    def page(self, device: DeviceInfo) -> str:
+        return f"/{PATHS[device.kind]}/{device.id}" if device.kind in PATHS else ""
+
+    def row(self, device: DeviceInfo) -> Row:
+        """A device as its own page shows it."""
+        module, status = self.registry.find(device.kind, device.module), self.states.get(device.id)
+        values = shown_values(self.units, device, self.latest, status["state"] if status else "unknown")
+        return row_of(device, module, status, values, [])
+
+    def value(self, item: Mapping[str, Any], options: Mapping[str, Any], one: graphs.Measured) -> ShownValue:
+        """The newest value of a measurement.
+
+        :param item: the settings for this one: its name, decimal places and Max Age
+        :param options: those for all of the widget: what's written beside a value
+        """
+        measurement, device = one.measurement, one.device
+        _, symbol, convert = graphs.shown_in(self.units, measurement)
+        parts = []
+        if item.get("name"):
+            parts.append(str(item["name"]))
+        else:
+            if options.get("show_name", True):
+                parts.append(device.name)
+            if options.get("show_measurement", True):
+                parts.append(graphs.measures(self.units, device, measurement))
+        if options.get("show_channel") and measurement.channel is not None:
+            parts.append(f"CH{measurement.channel}")
+        found = ShownValue(
+            graphs.named(self.units, one), ", ".join(parts), symbol=symbol if options.get("show_unit", True) else ""
+        )
+        point = self.latest.get(measurement.id)
+        if point is None or (measurement.on_change and float(point["value"]) < 0):
+            # It has none since Mycodo's start, or it isn't known from then on
+            return found
+        value = convert(float(point["value"]))
+        if value is None:
+            return found
+        found.number = value
+        decimals = item.get("decimals")
+        if decimals is not None:
+            found.text = f"{value:,.{int(decimals)}f}"
+        elif graphs.is_on_off(measurement):
+            found.text = "On" if value else "Off"
+        else:
+            found.text = number(value)
+        found.time = str(point.get("time", ""))
+        try:
+            age = age_of(found.time)
+        except (ValueError, TypeError):
+            return found
+        most, state = item.get("max_age"), self._state(device.id)
+        found.old = age > float(most) if most else is_old(age, state, device.period, measurement.on_change)
+        return found

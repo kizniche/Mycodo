@@ -15,7 +15,77 @@
     });
   }
   sizes(document);
-  document.addEventListener("htmx:after:swap", function (event) { sizes(event.target || document); });
+
+  // A duty cycle that's set by dragging: its number is said on the way, and it's sent when it's let go of. With the
+  // keyboard it stays the one that's used, though its widget is drawn again with each answer.
+  var slides = "";
+  document.addEventListener("input", function (event) {
+    if (event.target.matches("[data-slides]")) { event.target.nextElementSibling.textContent = event.target.value + " %"; }
+  });
+  document.addEventListener("change", function (event) {
+    if (!event.target.matches("[data-slides]")) { return; }
+    var item = event.target.closest(".grid-stack-item");
+    slides = item && event.target.matches(":focus-visible") ? item.id : "";
+    if (event.target.closest("form[hx-trigger]")) { event.target.form.removeAttribute("data-typed"); }
+  });
+  document.addEventListener("htmx:after:swap", function (event) {
+    sizes(event.target || document);
+    var slider = slides && document.querySelector("#" + CSS.escape(slides) + " [data-slides]");
+    if (slider && document.activeElement === document.body) { slider.focus({ preventScroll: true }); }
+    slides = "";
+  });
+
+  // Full screen: without the menu and the bar, and where the browser can, without the browser's own. It's in the
+  // address too, so a display on the wall can open it that way.
+  var awake = null;
+  var lit = null;
+  function isFull() { return root.hasAttribute("data-full"); }
+  function quiet() {
+    if (!isFull()) { return; }
+    root.setAttribute("data-full", "");
+    window.clearTimeout(awake);
+    awake = window.setTimeout(function () { if (isFull()) { root.setAttribute("data-full", "quiet"); } }, 3000);
+  }
+  // The screen stays on meanwhile, where the browser can do that
+  function light() {
+    if (!isFull() || document.hidden || !navigator.wakeLock) { return; }
+    navigator.wakeLock.request("screen").then(function (lock) {
+      if (lit) { lit.release(); }
+      lit = lock;
+      if (!isFull()) { lock.release(); lit = null; }
+    }).catch(function () { /* not now, such as with little battery left */ });
+  }
+  function address(full) {
+    var at = new URL(window.location.href);
+    if (full) { at.searchParams.set("full", "1"); } else { at.searchParams.delete("full"); }
+    history.replaceState(null, "", at);
+  }
+  function leave() {
+    if (!isFull()) { return; }
+    root.removeAttribute("data-full");
+    window.clearTimeout(awake);
+    address(false);
+    if (lit) { lit.release(); lit = null; }
+    if (document.fullscreenElement) { document.exitFullscreen(); }
+    window.dispatchEvent(new Event("resize"));
+  }
+  document.addEventListener("click", function (event) {
+    if (event.target.closest("[data-full-leave]")) { event.preventDefault(); leave(); return; }
+    if (!event.target.closest("[data-full-open]") || event.ctrlKey || event.metaKey || event.shiftKey) { return; }
+    event.preventDefault();
+    root.setAttribute("data-full", "");
+    address(true);
+    quiet();
+    light();
+    if (root.requestFullscreen) { root.requestFullscreen().catch(function () { /* it's without the menu at least */ }); }
+    window.dispatchEvent(new Event("resize"));
+  });
+  document.addEventListener("fullscreenchange", function () { if (!document.fullscreenElement) { leave(); } });
+  document.addEventListener("keydown", function (event) { if (event.key === "Escape") { leave(); } else { quiet(); } });
+  ["pointermove", "pointerdown"].forEach(function (kind) { document.addEventListener(kind, quiet); });
+  document.addEventListener("visibilitychange", light);
+  quiet();
+  light();
 
   // The grid of a wide screen, there also while nothing is moved: what's looked at is what was arranged. A phone has
   // none, since the grid puts the widgets in its own order in the page.

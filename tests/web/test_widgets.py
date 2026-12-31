@@ -1,0 +1,299 @@
+"""The widgets that show a gauge, lights, an Output, a PID or a device, and what can be switched with them."""
+
+import re
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from mycodo.registry import Registry
+from mycodo.registry import options as option_tools
+from mycodo.web.daemon import DaemonRefused
+from mycodo.widgets import WIDGETS
+from tests.daemon.test_outputs import VALVES
+
+from .test_dashboards import board, chosen, client, daemon, send, store, tank, text, value  # noqa: F401
+from .test_devices import RUNNING, as_role
+
+
+def now():
+    # Asked for by each test: a value of when the file was read would be old by the time a long run gets here
+    return datetime.now(UTC)
+
+
+@pytest.fixture
+def valves(client, write_module):  # noqa: F811
+    client.registry.add_file(write_module(VALVES, "valves.py"))
+    return client.devices.update(client.devices.add("output", "valves", name="Valves").id, enabled=True)
+
+
+@pytest.fixture
+def heat(client, tank, valves):  # noqa: F811
+    device = client.devices.add("function", "pid", name="Heat")
+    raises = {"channel": valves.channels[2].id}
+    options = {"measurement": {"measurement": tank.measurements[0].id}, "setpoint": 24, "raise_output": raises}
+    return client.devices.update(device.id, options=options, enabled=True)
+
+
+def part(client, widget):  # noqa: F811
+    answer = client.get(f"/dashboards/widgets/{widget.id}/part", headers={"HX-Request": "true"})
+    assert answer.status_code == 200
+    return answer.text
+
+
+def press(client, widget, what, **form):  # noqa: F811
+    form = {"csrf": client.csrf, **form}
+    return client.post(f"/dashboards/widgets/{widget.id}/{what}", data=form, headers={"HX-Request": "true"})
+
+
+def an_output(client, board, channel, **options):  # noqa: F811
+    return client.boards.add_widget(board.id, "output", "", {"channel": {"channel": channel.id}, **options})
+
+
+def test_what_the_widgets_declare_is_right():
+    for kind in WIDGETS.values():
+        for option in kind.options:
+            if option["type"] == "group_list":
+                assert not option_tools.check_options(option["options"], {}, False, around=kind.options), kind.key
+        plain = [one for one in kind.options if one["type"] != "group_list"]
+        assert not option_tools.check_options(plain, {}, False), kind.key
+
+
+def test_every_kind_is_offered_and_says_what_to_choose(client, board):  # noqa: F811
+    offered = client.get(f"/dashboards/{board.id}/add").text
+    for kind in ("Gauge", "Indicator", "Output", "PID", "Device"):
+        assert f"<h2>{kind}</h2>" in offered
+    for kind, said in (
+        ("gauge", "No measurement is chosen yet"),
+        ("indicator", "No light is set up yet"),
+        ("output", "No output is chosen yet"),
+        ("pid", "No PID is chosen yet"),
+        ("device", "No device is chosen yet"),
+    ):
+        widget = client.boards.add_widget(board.id, kind, "", {})
+        assert said in part(client, widget)
+        assert client.get(f"/dashboards/widgets/{widget.id}").status_code == 200
+
+
+def test_a_gauge_is_drawn_with_its_ranges(client, board, tank, daemon):  # noqa: F811
+    warm = {"from_value": 24, "color": "red", "name": "Too <warm>"}
+    options = {**chosen(tank.measurements[0]), "minimum": 10, "maximum": 35, "ranges": [warm]}
+    needle = client.boards.add_widget(board.id, "gauge", "", options)
+    arc = client.boards.add_widget(board.id, "gauge", "", {**options, "style": "arc"})
+    daemon.values = {tank.measurements[0].id: value(now(), 22.5)}
+    assert "g-needle" in part(client, needle) and "rotate(0.0 100 100)" in part(client, needle)
+    assert "Too" not in part(client, needle)
+    assert "g-needle" not in part(client, arc) and "g-filled" in part(client, arc)
+    daemon.values = {tank.measurements[0].id: value(now(), 30)}
+    assert "Too &lt;warm&gt;" in part(client, needle) and "g-filled c-red" in part(client, arc)
+    # Without a value there's a scale and no needle
+    daemon.values = {}
+    empty = part(client, needle)
+    assert "g-needle" not in empty and "g-number" in empty and "no value" in empty
+    # The settings page has a field for each end, in the unit that's shown
+    page = client.get(f"/dashboards/widgets/{needle.id}").text
+    assert 'value="24"' in page and "Add color range" in page
+
+
+def test_lights_go_by_a_value_or_by_how_a_device_is_doing(client, board, tank, daemon):  # noqa: F811
+    temperature, humidity = tank.measurements
+    lights = [
+        {"shows": "value", **chosen(temperature), "on_from": 23, "name": "Warm"},
+        {"shows": "value", **chosen(humidity), "name": "Wet", "invert": True},
+        {"shows": "device", "device": {"device": tank.id}},
+    ]
+    widget = client.boards.add_widget(board.id, "indicator", "", {"lights": lights})
+    client.devices.update(tank.id, options={"label": "x"}, enabled=True)
+
+    def lamps():
+        return re.findall(r'class="lamp (\w+) c-(\w+)"', part(client, widget))
+
+    daemon.states = {tank.id: RUNNING}
+    daemon.values = {temperature.id: value(now(), 23), humidity.id: value(now(), 40)}
+    assert lamps() == [("on", "green"), ("on", "red"), ("on", "green")]
+    daemon.values = {temperature.id: value(now(), 22.9), humidity.id: value(now(), 0)}
+    daemon.states = {tank.id: RUNNING | {"state": "error", "message": "No answer"}}
+    assert lamps() == [("off", "red"), ("off", "green"), ("wrong", "red")]
+    # A value that's too old says nothing about now, and neither does one that's missing
+    daemon.values = {temperature.id: value(now() - timedelta(days=2), 23)}
+    daemon.states = {}
+    assert lamps() == [("unknown", "yellow")] * 3
+    # What a light goes by was deleted
+    client.devices.delete(tank.id, clear_uses=True)
+    assert "What 3 lights go by isn" in part(client, widget)
+
+
+def test_an_output_is_switched_from_its_widget(client, board, valves, daemon):  # noqa: F811
+    inlet, _, dimmer = valves.channels
+    switch, slider = an_output(client, board, inlet), an_output(client, board, dimmer)
+    daemon.states = {valves.id: RUNNING}
+    daemon.channel_states = {
+        inlet.id: {"channel": inlet.id, "state": "off", "amount": None, "since": now().isoformat(), "by": "startup"},
+        dimmer.id: {"channel": dimmer.id, "state": "on", "amount": 41.26, "since": now().isoformat(), "by": "a user"},
+    }
+    page = client.get(f"/dashboards/{board.id}").text
+    assert f"/dashboards/widgets/{switch.id}/channel/set" in page and "Valves: Inlet" in page
+    assert "41.3 %" in " ".join(part(client, slider).split()).replace("</b>", "") and 'type="range"' in page
+    assert 'type="range"' not in part(client, switch)
+
+    done = press(client, switch, "channel/set", state="on", duration="30")
+    assert done.status_code == 200 and "running" in done.text
+    assert press(client, slider, "channel/set", amount="70").status_code == 200
+    assert daemon.switched == [
+        (inlet.id, {"state": "on", "amount": None, "duration": 30.0, "by": "the user kyle"}),
+        (dimmer.id, {"state": None, "amount": 70.0, "duration": None, "by": "the user kyle"}),
+    ]
+    # What's wrong is said on the widget
+    assert "are numbers" in press(client, switch, "channel/set", state="on", duration="soon").text
+    daemon.refuse = DaemonRefused("The pump is empty")
+    assert "The pump is empty" in press(client, switch, "channel/set", state="on").text
+    assert press(client, switch, "channel/hold", hold="off").status_code == 200
+    held = part(client, switch)
+    assert "Held off by" in held and "Release" in held and "/channel/set" not in held
+    # Only what the widget has a button for
+    assert press(client, switch, "channel/order").status_code == 404
+    assert press(client, switch, "active", active="off").status_code == 404
+    assert press(client, switch, "command/pause").status_code == 404
+
+    # Without the page's script the dashboard is opened again, or a page says what's wrong
+    plain = send(client, f"/widgets/{switch.id}/channel/set", state="off")
+    assert (plain.status_code, plain.headers["location"]) == (303, f"/dashboards/{board.id}")
+    daemon.refuse = DaemonRefused("The pump is empty")
+    refused = send(client, f"/widgets/{switch.id}/channel/set", state="on")
+    assert refused.status_code == 409 and "The pump is empty" in refused.text
+
+
+def test_a_controlled_output_is_overridden_and_asked_about_first(client, board, valves, daemon):  # noqa: F811
+    dimmer = valves.channels[2]
+    widget = an_output(client, board, dimmer)
+    keeping = [{"function": "f1", "name": "Frost guard", "why": "It's <too> cold"}]
+    wanted = {"state": "off", "controlled": True, "controllers": ["Heat"], "asking": [], "kept_off_by": keeping}
+    daemon.channel_states = {dimmer.id: {"channel": dimmer.id, "state": "off", "amount": None, "wanted": wanted}}
+    shown = part(client, widget)
+    assert "Controlled by Heat. Manual override:" in shown and "Frost guard" in shown
+    assert f"/widgets/{widget.id}/channel/set" not in shown
+    asked = press(client, widget, "channel/override", state="on", amount="50", **{"for": "hour"})
+    assert "Switch it on anyway?" in asked.text and "It&#39;s &lt;too&gt; cold" in asked.text
+    assert "data-typed" in asked.text and f"/widgets/{widget.id}/part" in asked.text
+    assert not hasattr(daemon, "overridden")
+    form = {"state": "on", "amount": "50", "for": "hour", "despite": "f1"}
+    assert "anyway?" not in press(client, widget, "channel/override", **form).text
+    (override,) = daemon.overridden
+    assert override[1]["duration"] == 3600 and override[1]["despite"] == ["f1"] and override[1]["amount"] == 50
+    until = {"override": {"state": "on", "amount": 50, "until": None}}
+    daemon.channel_states[dimmer.id]["wanted"] = wanted | until
+    assert "until it" in part(client, widget) and "Give back now" in part(client, widget)
+    press(client, widget, "channel/override", end="1")
+    assert daemon.given_back == [(dimmer.id, {})]
+
+
+def test_a_widget_shows_only_what_was_left_on(client, board, valves, daemon):  # noqa: F811
+    inlet = valves.channels[0]
+    daemon.channel_states = {inlet.id: {"channel": inlet.id, "state": "on", "amount": None, "since": now().isoformat()}}
+    off = {"controls": False, "show_status": False, "show_time": False, "timed": False}
+    plain = part(client, an_output(client, board, inlet, **off))
+    assert "<button" not in plain and "Since" not in plain and "tag running" not in plain
+    assert "for that long" not in part(client, an_output(client, board, inlet, timed=False))
+    # Without the controls there's no slider either
+    dimmer = valves.channels[2]
+    daemon.channel_states[dimmer.id] = {"channel": dimmer.id, "state": "on", "amount": 40}
+    assert "<input" in part(client, an_output(client, board, dimmer))
+    assert "<input" not in part(client, an_output(client, board, dimmer, controls=False))
+    # An Output that isn't active has nothing to switch
+    client.devices.update(valves.id, enabled=False)
+    inactive = part(client, an_output(client, board, inlet))
+    assert "active" in inactive and "<button" not in inactive
+
+
+def test_a_pid_is_read_set_and_paused(client, board, tank, heat, daemon):  # noqa: F811
+    widget = client.boards.add_widget(board.id, "pid", "", {"device": {"device": heat.id}})
+    daemon.states = {heat.id: RUNNING | {"doing": "21 °C, setpoint 24 °C"}, tank.id: RUNNING}
+    daemon.values = {tank.measurements[0].id: value(now(), 21.04)}
+    shown = text(client.get(f"/dashboards/{board.id}"))
+    assert "Heat" in shown and "Set 24" in shown and "21.0" in shown and "21 °C, setpoint 24 °C" in shown
+    # The news of its Input is news for it too
+    assert f'data-devices="{heat.id} {tank.id}"' in client.get(f"/dashboards/{board.id}").text
+    fields = dict(re.findall(r'name="((?:shown|unit)[^"]*)" value="([^"]*)"', part(client, widget)))
+    assert press(client, widget, "command/set_setpoint", **{"option.to": "22.5"}, **fields).status_code == 200
+    assert press(client, widget, "command/pause").status_code == 200
+    commands = [one[2:4] for one in daemon.asked_for]
+    assert commands[0][0] == "set_setpoint" and commands[0][1]["to"] == pytest.approx(22.5)
+    assert commands[1] == ("pause", {})
+    # A command of the PID that this widget has no button for, and one there isn't
+    assert press(client, widget, "command/change_setpoint").status_code == 404
+    assert press(client, widget, "command/nothing").status_code == 404
+    daemon.refuse = DaemonRefused("It isn't running")
+    assert "It isn&#39;t running" in press(client, widget, "command/resume").text
+    # Deactivated from here, and activated again
+    assert press(client, widget, "active", active="off").status_code == 200
+    assert not client.devices.get(heat.id).enabled and daemon.reloaded == [heat.id]
+    inactive = part(client, widget)
+    assert "Activate" in inactive and "Pause" not in inactive
+
+
+def test_a_device_is_watched_and_activated(client, board, tank, daemon):  # noqa: F811
+    widget = client.boards.add_widget(board.id, "device", "", {"device": {"device": tank.id}, "show_values": True})
+    assert "Inactive" in text(client.get(f"/dashboards/{board.id}"))
+    # Its label isn't set yet
+    refused = press(client, widget, "active", active="on")
+    assert refused.status_code == 200 and "Not activated" in refused.text and not daemon.reloaded
+    client.devices.update(tank.id, options={"label": "x"})
+    assert "Not activated" not in press(client, widget, "active", active="on").text
+    assert client.devices.get(tank.id).enabled and daemon.reloaded == [tank.id]
+    daemon.states = {tank.id: RUNNING | {"state": "error", "message": "No <answer>"}}
+    daemon.values = {tank.measurements[0].id: value(now(), 21)}
+    shown = part(client, widget)
+    assert "No &lt;answer&gt;" in shown and "Deactivate" in shown and "21" in shown
+    client.devices.delete(tank.id, clear_uses=True)
+    assert "No device is chosen yet" in part(client, widget)
+    assert press(client, widget, "active", active="on").status_code == 404
+
+
+def test_who_may_only_look_has_no_buttons(client, board, tank, valves, heat, daemon):  # noqa: F811
+    inlet = valves.channels[0]
+    daemon.states = {one.id: RUNNING for one in (tank, valves, heat)}
+    daemon.channel_states = {inlet.id: {"channel": inlet.id, "state": "on", "amount": None}}
+    output = an_output(client, board, inlet)
+    pid = client.boards.add_widget(board.id, "pid", "", {"device": {"device": heat.id}})
+    device = client.boards.add_widget(board.id, "device", "", {"device": {"device": tank.id}})
+    assert "<button" in part(client, output) and f"/outputs/{valves.id}" in part(client, output)
+    as_role(client, "kiosk")
+    for widget in (output, pid, device):
+        shown = part(client, widget)
+        assert not re.search(r"<(button|form|input|a) ", shown), widget.kind
+    assert "On" in part(client, output)
+    for widget, what in ((output, "channel/set"), (pid, "command/pause"), (pid, "active"), (device, "active")):
+        assert press(client, widget, what, state="off", active="off").status_code == 403
+    assert not hasattr(daemon, "switched") and client.devices.get(tank.id).id == tank.id
+    assert client.devices.get(heat.id).enabled
+
+
+def test_switching_needs_the_token_of_the_page(client, board, valves, daemon):  # noqa: F811
+    inlet = valves.channels[0]
+    widget = an_output(client, board, inlet)
+    for token in ("", "wrong"):
+        assert press(client, widget, "channel/set", state="on", csrf=token).status_code == 403
+    assert not hasattr(daemon, "switched")
+    # A widget of nothing switches nothing
+    client.devices.delete(valves.id, clear_uses=True)
+    assert press(client, widget, "channel/set", state="on").status_code == 404
+
+
+def test_a_dashboard_is_shown_without_the_menu(client, board, tank):  # noqa: F811
+    client.boards.add_widget(board.id, "device", "", {"device": {"device": tank.id}})
+    usual = client.get(f"/dashboards/{board.id}").text
+    assert "data-full>" not in usual and f"/dashboards/{board.id}?full=1" in usual
+    full = client.get(f"/dashboards/{board.id}?full=1").text
+    assert re.search(r"<html[^>]* data-full>", full) and "Leave full screen" in full
+    # Arranging it needs the bar
+    assert not re.search(r"<html[^>]* data-full>", client.get(f"/dashboards/{board.id}?full=1&edit=1").text)
+
+
+def test_builtin_pid_has_the_commands_the_widget_uses():
+    from mycodo.registry.commands import commands
+    from mycodo.web.dashboards import COMMANDS
+    from mycodo.widgets import REGULATING
+
+    registry = Registry.with_builtin()
+    for module in REGULATING:
+        found = {one["id"] for one in commands(registry.find("function", module))}
+        assert {*COMMANDS, "set_setpoint"} <= found, module

@@ -5,8 +5,9 @@
 <div class="w-text at-{{ one.options.get('align') or 'left' }} up-{{ one.options.get('height') or 'middle' }}" data-size="{{ one.options.get('size') or 1 }}">{{ one.options.get("text") or "" }}</div>
 {% if editing and not one.options.get("text") and not one.title %}<p class="muted small">{{ _("Empty text") }}</p>{% endif %}
 {% elif one.empty %}
-<p class="muted">{{ _("No measurement is chosen yet.") }}{% if may_edit %} <a href="{{ path }}/widgets/{{ one.info.id }}">{{ _("Choose one") }}</a>{% endif %}</p>
+<p class="muted">{{ {"output": _("No output is chosen yet."), "pid": _("No PID is chosen yet."), "device": _("No device is chosen yet."), "indicator": _("No light is set up yet.")}.get(one.info.kind, _("No measurement is chosen yet.")) }}{% if may_edit %} <a href="{{ path }}/widgets/{{ one.info.id }}">{{ _("Choose one") }}</a>{% endif %}</p>
 {% else %}
+{% if widget_problem %}<p class="error small" role="alert">{{ widget_problem }}</p>{% endif %}
 {% if one.info.kind == "measurement" %}
 <div class="w-values">
   {% for value in one.values %}
@@ -17,8 +18,11 @@
   </div>
   {% endfor %}
 </div>
+{% elif one.info.kind != "graph" %}
+{% include "partials/widget_" ~ one.info.kind ~ ".html" %}
+{% if may_run and one.info.kind in ("output", "pid") %}<p class="behind-note muted small" role="status">{{ _("Not brought up to date while a field of it is used.") }}</p>{% endif %}
 {% endif %}
 {% if one.missing %}
-<p class="warn-text small">{{ ngettext("%(num)d measurement isn't there any more.", "%(num)d measurements aren't there any more.", one.missing) }}{% if may_edit %} <a href="{{ path }}/widgets/{{ one.info.id }}">{{ _("Choose another") }}</a>{% endif %}</p>
+<p class="warn-text small">{% if one.info.kind == "indicator" %}{{ ngettext("What %(num)d light goes by isn't there any more.", "What %(num)d lights go by isn't there any more.", one.missing) }}{% else %}{{ ngettext("%(num)d measurement isn't there any more.", "%(num)d measurements aren't there any more.", one.missing) }}{% endif %}{% if may_edit %} <a href="{{ path }}/widgets/{{ one.info.id }}">{{ _("Choose another") }}</a>{% endif %}</p>
 {% endif %}
 {% endif %}

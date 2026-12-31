@@ -4,7 +4,7 @@ The web interface has a menu at the side, which on a phone is opened with the bu
 
 | Page | What's on it |
 | --- | --- |
-| **Dashboards** | Graphs and values that you select and arrange yourself. [More](../understand/dashboards.md) |
+| **Dashboards** | Graphs, values, and the buttons to switch your outputs, selected and arranged by you. [More](../understand/dashboards.md) |
 | **Overview** | All your devices in their groups, with the state of each and its latest measurements. |
 | **Inputs**, **Outputs**, **Functions** | The same, for one kind of device at a time. |
 | **Methods** | Schedules and programs, which change a value over time for a Function to follow. |

@@ -36,8 +36,10 @@ from mycodo.services.methods import PROGRAM, SCHEDULE, InvalidMethod, all_held, 
 from mycodo.text import lasts
 from mycodo.units import UnitError, Units
 from mycodo.web import drawing, forms
-from mycodo.web.devices import KINDS, Site, _number, _text, plain
+from mycodo.web.devices import KINDS, Site, plain
 from mycodo.web.drawing import DAY, HOUR, MINUTE, SPANS, Drawing, Values
+from mycodo.web.operate import text as _text
+from mycodo.web.operate import typed_number as _number
 from mycodo.zone import system_zone
 
 PATH = "/methods"

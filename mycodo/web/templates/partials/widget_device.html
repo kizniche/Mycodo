@@ -1,0 +1,23 @@
+{# How a device is doing #}
+{% set row = one.row %}
+{% set opts = one.options %}
+<div class="w-device">
+  <div class="state-line">{% if not one.title %}<span class="w-of">{% if may_open %}<a href="{{ one.href }}">{{ row.device.name }}</a>{% else %}{{ row.device.name }}{% endif %}</span>{% endif %}
+    {% include "partials/state_tag.html" %}
+    {% if may_run and opts.get("controls", true) %}{% include "partials/widget_activate.html" %}{% endif %}
+  </div>
+  {% if opts.get("show_doing", true) %}
+  <div class="d-says" data-size="{{ opts.get('value_size') or 1 }}">
+    {% if row.message %}<p class="bad-text">{{ row.message }}</p>{% endif %}
+    {% if row.waiting %}<p class="muted">{{ row.waiting }}</p>{% elif row.doing %}<p>{{ row.doing }}</p>{% endif %}
+    {% if row.note %}<p class="muted">{{ row.note }}</p>{% endif %}
+  </div>
+  {% elif row.message %}<p class="bad-text small">{{ row.message }}</p>{% endif %}
+  {% if opts.get("show_values") %}
+  <dl class="facts d-values" data-size="{{ opts.get('value_size') or 1 }}">
+    {% for value in row.values if value.measurement.enabled %}
+    <dt>{{ value.name }}</dt><dd{% if value.old %} class="old"{% endif %}>{% if value.text %}<b>{{ value.text }}</b> {{ value.symbol }}{% if value.old %} <span class="muted">{{ _("old") }}</span>{% endif %}{% else %}–{% endif %}</dd>
+    {% endfor %}
+  </dl>
+  {% endif %}
+</div>

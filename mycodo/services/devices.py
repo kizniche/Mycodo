@@ -2526,7 +2526,7 @@ def _before(listed: Sequence[Any], one: Any) -> str | None:
 
 def _values_beside(row: Reference) -> list[str]:
     """The options of a widget that hold a value of the measurement this line is for, by their paths: those declared
-    as ``of`` its option, in the same item of a list."""
+    as ``of`` its option, in the same item of a list, or in the items of a list beside it."""
     widget = row.from_widget
     kind = WIDGETS.get(widget.module) if widget is not None else None
     if widget is None or kind is None:
@@ -2534,11 +2534,18 @@ def _values_beside(row: Reference) -> list[str]:
     within, _, chosen = row.option.rpartition(".")
     item = option_tools.get_path(widget.options, within) if within else widget.options
     found = []
-    for name, value in (item or {}).items():
-        path = f"{within}.{name}" if within else name
-        declared = option_tools.option_at(kind.options, path)
-        if value is not None and declared and declared["type"] == "measurement_value" and declared.get("of") == chosen:
-            found.append(path)
+
+    def look(values: Mapping[str, Any], at: str) -> None:
+        for name, value in values.items():
+            path = f"{at}{name}"
+            declared = option_tools.option_at(kind.options, path) or {}
+            if value is not None and declared.get("type") == "measurement_value" and declared.get("of") == chosen:
+                found.append(path)
+            elif declared.get("type") == "group_list" and all(one["id"] != chosen for one in declared["options"]):
+                for place, inside in enumerate(value or []):
+                    look(inside, f"{path}.{place}.")
+
+    look(item or {}, f"{within}." if within else "")
     return found
 
 
