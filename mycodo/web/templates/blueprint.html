@@ -21,7 +21,7 @@
     <a class="button" href="{{ files }}/{{ blueprint.id }}/download" download="{{ blueprint.id }}.py">{{ _("Download") }}</a>
     {% if own and may_edit %}
     <a class="button" href="{{ files }}/{{ blueprint.id }}/edit">{{ _("Edit the file") }}</a>
-    <a class="button" href="{{ files }}/{{ blueprint.id }}/delete">{{ _("Delete…") }}</a>
+    <a class="button danger" href="{{ files }}/{{ blueprint.id }}/delete">{{ _("Delete…") }}</a>
     {% endif %}
   </div>
 </section>
