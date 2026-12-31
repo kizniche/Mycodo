@@ -156,12 +156,13 @@ async def limit(daemon, device, steps, seconds):
 async def test_it_runs_in_a_process_of_its_own(daemon, add, fan, steps, caplog):
     caplog.set_level(logging.DEBUG)
     pid = await add(
-        "answer = outputs.set(fan, 'on')\nassert answer.done, answer\nself.show(f'Run {min(self.runs, 2)}')\n"
+        "answer = outputs.set(fan, 'on')\nassert answer.done, answer\nself.show(f'Run {min(self.runs, 2)}', mode='on')\n"
         "self.log.debug('Every detail')",
         fan=fan.channels[0],
     )
     await at(daemon, fan, "on", "Told")
     await eventually(lambda: daemon.status_of(pid.id).doing == "Run 2")
+    assert daemon.status_of(pid.id).details == {"mode": "on"}
     assert wanted(daemon, fan)["controllers"] == ["Told"] and "Fan: Inlet on" in caplog.text
     process = int(await do(daemon, pid, "said = os.getpid()"))
     assert process != os.getpid() and is_there(process)

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from mycodo.builtin.functions import bang_bang, follow, pid
-from mycodo.control import driving, regulating
+from mycodo.control import driving, regulating, timed
 from mycodo.methods import Answer as MethodAnswer
 from mycodo.methods import Is
 from mycodo.module import About, Answer, ModuleError, uptime
@@ -32,7 +32,7 @@ class Run:
         self.boot = tmp_path / "boot_id"
         self.boot.write_text("one")
         clock = SimpleNamespace(monotonic=lambda: self.now)
-        for module in (driving, regulating, pid, follow, uptime):
+        for module in (driving, regulating, timed, pid, follow, uptime):
             monkeypatch.setattr(module, "time", clock)
         monkeypatch.setattr(uptime, "BOOT_ID", self.boot)
         self.context = FakeContext(latest={_id("air"): 20.0})
@@ -75,6 +75,239 @@ class Run:
 @pytest.fixture
 def play(monkeypatch, tmp_path):
     return Run(monkeypatch, tmp_path)
+
+
+# A set time at the setpoint: both have it
+
+
+def an_hour(**options):
+    return {"lasts": "for", "time_for": 3600, "time_near": 2, "period": 60.0} | options
+
+
+def test_it_holds_the_setpoint_for_a_set_time(play):
+    play.make("pid", kp=10, ki=0, **an_hour())
+    play.run(20)
+    assert play.shown == "20, setpoint 24, raising at 40 %, 1 h from when it's there"
+    play.run(23)
+    assert play.shown == "23, setpoint 24, raising at 10 %, 1 h left"
+    assert play.context.again == 3600
+    assert play.context.lists_run == ["reached"]
+    assert play.context.actions_run == [{"message": "It's at 24", "setpoint": 24}]
+    assert play.context.details == {
+        "mode": "auto",
+        "time_left": 3600,
+        "time_counts": True,
+        "time_reached": True,
+        "time_over": False,
+        "time_stands": False,
+    }
+    for _ in range(30):
+        play.run(23)
+    assert play.shown.endswith("30 min left")
+    # A door was opened
+    play.run(20)
+    assert play.shown.endswith("30 min left, waits until it's back")
+    for _ in range(31):
+        play.run(23)
+    assert play.shown == "Off: its time at 24 is over"
+    assert play.run(20) == [("off", "heater")] and not play.problem
+    assert play.context.lists_run == ["reached", "over"]
+    assert play.context.actions_run[1] == {"message": "Its time at 24 is over", "setpoint": 24}
+
+
+def test_after_its_time_it_can_go_on_holding(play):
+    play.make("pid", kp=10, ki=0, **an_hour(time_then="go_on", time_for=60))
+    play.run(23), play.run(23)
+    assert play.run(20) == [("set", "heater", "on", None, pytest.approx(24))]
+    assert play.shown == "20, setpoint 24, raising at 40 %, its time is over"
+
+
+def test_more_time_another_setpoint_and_starting_over(play):
+    play.make("pid", kp=10, ki=0, **an_hour(time_for=60))
+    play.run(23), play.run(23)
+    assert play.shown.startswith("Off")
+    assert play.function.more_time(5) == "5 min left"
+    assert play.run(23) != [("off", "heater")] and play.shown.endswith("5 min left")
+    for _ in range(6):
+        play.run(23)
+    assert play.function.start_time_over() == "1 min left"
+    play.run(23), play.run(23)
+    assert (
+        play.function.set_setpoint(24)
+        == 'The setpoint is 24, as before, and its time is over. "Start its time over" begins it again'
+    )
+    assert play.function.set_setpoint(30) == "The setpoint is 30"
+    play.run(23)
+    assert play.shown.endswith("1 min from when it's there")
+
+
+def test_more_time_is_only_for_a_set_time(play):
+    play.make("pid")
+    for command in (lambda: play.function.more_time(5), play.function.start_time_over):
+        with pytest.raises(ModuleError, match="It holds the setpoint all the time"):
+            command()
+    # And one that's left over from before a method was chosen isn't one
+    play.make("pid", setpoint_source="method", setpoint_method=PLAN, **an_hour())
+    with pytest.raises(ModuleError, match="It holds the setpoint all the time"):
+        play.function.start_time_over()
+
+
+def test_after_mycodo_was_off_for_long_a_set_time_waits(play, monkeypatch):
+    options = {"kp": 10, "ki": 0} | an_hour()
+    play.make("pid", **options)
+    play.run(23), play.run(23)
+    play.function.teardown()
+    monkeypatch.setattr(timed, "RUN", "another start")
+    play.now += 7200
+    context = FakeContext(latest={_id("air"): 23.0})
+    context.run_state = json.loads(json.dumps(play.context.run_state))
+    play.make("pid", context, **options)
+    assert play.run() == [("off", "heater")]
+    assert play.shown == 'Off: Mycodo was off for 2 h. "Resume" goes on, with 59 min left'
+    assert play.context.lists_run == ["stands"]
+    with pytest.raises(ModuleError, match="Its outputs are off: Mycodo was off"):
+        play.function.by_hand(50)
+    assert play.function.resume() == "59 min left"
+    play.run()
+    assert play.shown.endswith("59 min left")
+
+
+@pytest.mark.parametrize(
+    ("module", "distance", "says"),
+    [
+        ("pid", {"band": 2}, "Band"),
+        ("on_off", {"below": 2, "above": 0.5}, "Hysteresis below"),
+        ("on_off", {"below": 0.5, "above": 3}, "Hysteresis above"),
+    ],
+)
+def test_close_enough_is_more_than_where_it_does_nothing(play, module, distance, says):
+    found = Registry.with_builtin().get("function", {"pid": "pid", "on_off": "bang_bang"}[module])
+
+    def saved(**options):
+        given = {"measurement": AIR, "setpoint": 24, "lasts": "for", "time_for": 3600, "time_near": 2}
+        found.cls.validate(found.validate(given | distance | options))
+
+    with pytest.raises(ModuleError, match=f'more than "{says}"'):
+        saved()
+    saved(time_near=3.5)
+    # Without a set time it's of no matter
+    saved(lasts="always")
+    saved(setpoint_source="method", setpoint_method=PLAN)
+    with pytest.raises(ModuleError, match="more than 0"):
+        saved(time_near=0)
+
+
+def test_a_set_time_counts_by_the_measurement_whatever_is_done_by_hand(play):
+    play.make("on_off", below=0.5, above=0.5, **an_hour())
+    play.run(23.8)
+    play.function.pause()
+    play.run(), play.run()
+    assert play.context.details["mode"] == "paused" and play.context.details["time_left"] == 3480
+    play.function.by_hand(100)
+    assert play.run() == [("set", "heater", "on", None, pytest.approx(66))]
+    assert play.shown == "23.8, setpoint 24, raising, by hand, 57 min left"
+
+
+# Set by hand: both have it
+
+
+def test_the_output_is_set_by_hand(play):
+    play.make("pid", kp=10, ki=0, types={"heater": "pwm"}, raise_most=90)
+    play.run(20)
+    assert play.function.by_hand() == "By hand: raising at 40 %"
+    assert play.function.by_hand(75) == "By hand: raising at 75 %"
+    assert play.run(30) == [("set", "heater", None, 75, 35)]
+    assert play.shown == "30, setpoint 24, raising at 75 %, by hand"
+    assert play.context.details == {"mode": "by_hand", "percent": 75}
+    # No more than it's set to give at most
+    assert play.function.by_hand(100) == "By hand: raising at 90 %"
+    assert "once you press Resume" in play.function.set_setpoint(24)
+    play.function.hold()
+    assert play.run(30) == [("set", "heater", None, 90, 35)] and play.shown.endswith("held")
+    play.function.by_hand(0)
+    assert play.run(10) == [("off", "heater")]
+    assert play.function.resume() == "It goes on"
+    assert play.run(20) == [("set", "heater", None, 40, 35)]
+
+
+def test_with_an_output_for_each_below_0_lowers(play):
+    play.make("pid", kp=10, ki=0, direction="both", types={"heater": "pwm", "fan": "pwm"})
+    assert play.function.by_hand(-30) == "By hand: lowering at 30 %"
+    assert play.run(20) == [("off", "heater"), ("set", "fan", None, 30, 35)]
+    assert play.context.details["percent"] == -30
+
+
+def test_the_one_that_lowers_takes_either_sign(play):
+    play.make("pid", direction="lower", types={"fan": "pwm"})
+    for typed in (40, -40):
+        assert play.function.by_hand(typed) == "By hand: lowering at 40 %"
+
+
+def test_a_bang_bang_control_sets_a_relay_on_or_off(play):
+    play.make("on_off", below=0.5, above=0.5)
+    with pytest.raises(ModuleError, match="only on or off"):
+        play.function.by_hand(50)
+    assert play.function.by_hand(100) == "By hand: raising"
+    assert play.run(40) == [("set", "heater", "on", None, 35)]
+    play.function.resume()
+    assert play.run(24) == [("off", "heater")]
+    # A duty cycle can be any
+    play.make("on_off", below=0.5, above=0.5, types={"heater": "pwm"})
+    play.function.by_hand(35)
+    assert play.run(40) == [("set", "heater", None, 35, 35)]
+
+
+def test_one_output_that_does_both_by_hand(play):
+    play.make("on_off", below=1, above=1, direction="one", one_output=HEATER, types={"heater": "pwm"})
+    assert play.function.by_hand(70) == "By hand: the output at 70 %"
+    assert play.run(20) == [("set", "heater", None, 70, 35)]
+    with pytest.raises(ModuleError, match="takes 0 to 100"):
+        play.function.by_hand(-10)
+
+
+def test_by_hand_stops_without_a_measurement_and_a_setpoint(play):
+    play.make("pid", setpoint_source="method", setpoint_method=PLAN, types={"heater": "pwm"})
+    play.context.method_values["setpoint_method"] = MethodAnswer(what=Is.VALUE, value=24)
+    play.function.by_hand(80)
+    assert play.run(20) == [("set", "heater", None, 80, 35)]
+    play.context.latest_values.clear()
+    assert play.run() == [] and play.context.stands_down
+    # It's by hand still, once there's one again
+    assert play.run(20) == [("set", "heater", None, 80, 35)]
+    play.context.method_values["setpoint_method"] = MethodAnswer(what=Is.FINISHED)
+    assert play.run(20) == [("off", "heater")] and play.context.details == {"mode": "auto"}
+    with pytest.raises(ModuleError, match="no setpoint now"):
+        play.function.by_hand(80)
+
+
+@pytest.mark.parametrize(("off", "goes_on"), [(300, True), (700, False)])
+def test_by_hand_over_a_restart(play, off, goes_on):
+    play.make("pid", kp=10, ki=0, types={"heater": "pwm"})
+    play.run(20)
+    play.function.by_hand(80)
+    play.run()
+    play.function.teardown()
+    play.now += off
+    context = FakeContext()
+    context.run_state = json.loads(json.dumps(play.context.run_state))
+    play.make("pid", context, kp=10, ki=0, types={"heater": "pwm"})
+    assert play.run(20) == [("set", "heater", None, 80 if goes_on else 40, 35)]
+    assert play.function.hand is goes_on
+
+
+def test_the_integral_begins_with_what_was_given_by_hand(play):
+    play.make("pid", kp=10, ki=0.5, types={"heater": "pwm"})
+    play.function.by_hand(80)
+    play.run(22)
+    play.function.resume()
+    # 20 of it are P's: there's no jump
+    assert play.run(22, wait=0) == [("set", "heater", None, pytest.approx(80, abs=1), 35)]
+    # Above the setpoint nothing goes on heating, and no more is kept than was given
+    play.function.by_hand(80)
+    play.run(60)
+    play.function.resume()
+    assert play.run(60) == [("off", "heater")]
+    assert play.stored()[4] <= 80
 
 
 # The PID

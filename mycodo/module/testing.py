@@ -355,6 +355,7 @@ class FakeContext:
         # asked to be run again at
         self.run_state: dict[str, Any] = {}
         self.shown = self.waits = ""
+        self.details: dict[str, Any] = {}
         self.again: float | datetime | None = None
         # Why it wants no say over its channels, whether a run is its period's own, and the options it saved
         self.stands_down = ""
@@ -454,8 +455,8 @@ class FakeContext:
     def run_again(self, when: float | datetime) -> None:
         self.again = when
 
-    def show(self, text: str) -> None:
-        self.shown = text
+    def show(self, text: str, details: Mapping[str, Any] | None = None) -> None:
+        self.shown, self.details = text, dict(details or {})
 
     def waiting(self, why: str) -> None:
         self.waits = why

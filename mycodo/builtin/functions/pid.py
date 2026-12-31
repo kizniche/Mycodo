@@ -9,7 +9,7 @@ from typing import Any
 
 from mycodo.control import pid, regulating
 from mycodo.control.driving import AMOUNT, ON_OFF, PWM
-from mycodo.control.regulating import COMMANDS, LOWER, MEASUREMENTS, RAISE, Regulating
+from mycodo.control.regulating import ACTIONS, COMMANDS, LOWER, MEASUREMENTS, RAISE, Regulating
 from mycodo.module import FunctionModule, ModuleError, Reading, uptime
 
 TUNING = "How strongly it acts"
@@ -68,6 +68,7 @@ MODULE: FunctionModule = {
     "minutes for a tank after a dose, which has to mix first. A relay is switched on once in each period at most, "
     "so a longer one is kinder to it.",
     "clock": "setpoint_wait_for_clock",
+    "actions": ACTIONS,
     "measurements": [
         *MEASUREMENTS,
         *PARTS,
@@ -160,6 +161,8 @@ INTEGRAL, POINTS, SAVED_EVERY = "integral", 1.0, 300.0
 
 
 class PID(Regulating):
+    idle_within = {"band": "Band"}
+
     def setup(self) -> None:
         super().setup()
         self._saved_at, self._saved = float("-inf"), 0.0
@@ -167,21 +170,25 @@ class PID(Regulating):
         self._pid = self._as_it_was()
 
     def teardown(self) -> None:
+        super().teardown()
         if hasattr(self, "_pid"):
             self._save(time.monotonic())
 
-    def work_out(self, now: float, setpoint: float, reading: Reading) -> dict[str, float]:
+    def _settings(self) -> pid.Settings:
         o, driven = self.options, self.driven()
         raising, lowering = driven.get(RAISE), driven.get(LOWER)
-        settings = pid.Settings(
+        return pid.Settings(
             pid.Gains(o.kp or 0.0, o.ki or 0.0, o.kd or 0.0),
             self.period or 30.0,
             o.band or 0.0,
             raising.reach() if raising is not None else None,
             lowering.reach() if lowering is not None else None,
         )
+
+    def work_out(self, now: float, setpoint: float, reading: Reading) -> dict[str, float]:
+        raising, lowering = self.driven().get(RAISE), self.driven().get(LOWER)
         result = pid.step(
-            settings,
+            self._settings(),
             self._pid,
             now,
             setpoint,
@@ -196,8 +203,13 @@ class PID(Regulating):
             self._save(now)
         return {RAISE: result.raising, LOWER: result.lowering}
 
-    def hold_on(self, now: float, reading: Reading) -> None:
-        self._pid = pid.held(self._pid, now, _value(reading, now))
+    def hold_on(self, now: float, setpoint: float, reading: Reading) -> None:
+        value = _value(reading, now)
+        if self.hand and self.held is not None:
+            given = self.held.get(RAISE, 0.0) - self.held.get(LOWER, 0.0)
+            self._pid = pid.by_hand(self._settings(), self._pid, now, setpoint, value, given)
+        else:
+            self._pid = pid.held(self._pid, now, value)
 
     def more_to_record(self) -> dict[int, float]:
         parts, self._parts = self._parts, {}
@@ -206,7 +218,7 @@ class PID(Regulating):
     # The integral, over a restart of Mycodo or of this
 
     def _is_of(self) -> list[Any]:
-        """What the integral belongs to: with another measurement or output it's another one."""
+        """What the integral and what's set by hand belong to: with another measurement or output it's another one."""
         o = self.options
         chosen = [getattr(o.measurement, "measurement", None), self.stored_in(o.measurement), o.direction]
         outputs = (getattr(o, f"{side}_output") for side in self.driven())

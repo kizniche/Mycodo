@@ -367,8 +367,8 @@ class GuestContext:
     def run_again(self, when: float | datetime) -> None:
         self._guest.ask("run_again", when)
 
-    def show(self, text: str) -> None:
-        self._guest.ask("show", str(text))
+    def show(self, text: str, details: Mapping[str, Any] | None = None) -> None:
+        self._guest.ask("show", str(text), dict(details or {}))
 
     def waiting(self, why: str) -> None:
         self._guest.ask("waiting", str(why))

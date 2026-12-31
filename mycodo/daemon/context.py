@@ -8,6 +8,7 @@ module's saved state in the database, and answers for other devices' latest valu
 import asyncio
 import concurrent.futures
 import contextlib
+import itertools
 import json
 import logging
 import math
@@ -63,6 +64,24 @@ STANDS_DOWN_KEY = f"{RUN_KEY}mycodo:stands_down"
 NOT_ITS_OWN = ("measurement", "measurements", "device", "channel", "secret", "code", "group_list")
 # Characters of the line a Function says of what it's doing
 SHOWN_MOST = 300
+# And how many details it can say beside that
+DETAILS_MOST = 20
+LARGEST = 1e300
+
+
+def _plain(details: Mapping[str, Any]) -> dict[str, Any]:
+    """What can be sent on of what a Function says: numbers, texts, yes or no, and nothing."""
+    found: dict[str, Any] = {}
+    for name, value in itertools.islice(details.items(), DETAILS_MOST):
+        if isinstance(value, str):
+            value = value[:SHOWN_MOST]
+        elif isinstance(value, int | float) and not isinstance(value, bool):
+            if not abs(value) < LARGEST:
+                continue
+        elif value is not None and not isinstance(value, bool):
+            continue
+        found[str(name)[:SHOWN_MOST]] = value
+    return found
 
 
 class _Named(logging.LoggerAdapter[logging.Logger]):
@@ -619,6 +638,7 @@ class DeviceContext:
         # can't know yet what it wants, and the time it asked to be run again at. Its runner reads them.
         self.run_state = RunState(self.state)
         self.shown = self.waits = ""
+        self.details: dict[str, Any] = {}
         self.again: float | datetime | None = None
         # Why it wants no say over its channels, and whether this run is its period's own
         self.stands_down = ""
@@ -788,8 +808,9 @@ class DeviceContext:
             raise ModuleError("run_again() takes the seconds from now, or a time")
         self.again = when
 
-    def show(self, text: str) -> None:
+    def show(self, text: str, details: Mapping[str, Any] | None = None) -> None:
         self.shown = str(text)[:SHOWN_MOST]
+        self.details = _plain(details or {})
 
     def waiting(self, why: str) -> None:
         self.waits = str(why)[:SHOWN_MOST] or "It can't know yet what it wants"

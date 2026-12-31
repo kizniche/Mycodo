@@ -260,6 +260,9 @@ class DeviceOut(BaseModel):
         "run. skip or start_over"
     )
     doing: str = Field(description="What a Function says it's doing, or what an Action's last run said")
+    details: dict[str, Any] = Field(
+        description="The same in parts, by names of its module: a PID says its mode, and how long its set time still is"
+    )
     waiting: str = Field(description="Why a Function can't know yet what it wants. Empty when it can")
     waits_for_clock: bool = Field(description="It waits for the system's clock to be right: see /clock/right")
     note: str = Field(description="What Mycodo says of how it's used: asked too often, started over too often")
@@ -684,6 +687,7 @@ def create_api(
             no_wait=device.no_wait,
             actions_again=device.actions_again,
             doing=str(status.get("doing") or ""),
+            details=dict(status.get("details") or {}),
             waiting=str(status.get("waiting") or ""),
             waits_for_clock=bool(status.get("waits_for_clock")),
             note=str(status.get("note") or ""),

@@ -167,6 +167,18 @@ def held(state: State, now: float, value: Value) -> State:
     return replace(state, slope=0.0, used=value, ran_at=now)
 
 
+def by_hand(settings: Settings, state: State, now: float, setpoint: float, value: Value, given: float) -> State:
+    """A run while a user sets the output. The integral becomes what goes on giving that beside P, so there's no jump
+    when it's automatic again. No more than what was given, though: where it's too warm by then, that would heat on.
+
+    :param given: in percent, below 0 for lowering
+    """
+    error = setpoint - value.value
+    error = 0.0 if abs(error) <= settings.band else error - math.copysign(settings.band, error)
+    integral = min(max(given - settings.gains.p * error, min(given, 0.0)), max(given, 0.0))
+    return replace(held(state, now, value), integral=integral, side=(given > 0) - (given < 0))
+
+
 def _moved_on(state: State, value: Value) -> State:
     """The slope to a new value. While there's no new one, it stays."""
     if state.used is None:

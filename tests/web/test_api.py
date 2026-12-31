@@ -672,9 +672,14 @@ def test_functions_and_their_actions_through_the_api(api, daemon):
         assert api.patch(f"/devices/{function['id']}", json=wrong).status_code == 400, wrong
     assert api.patch(f"/devices/{relay['id']}", json={"actions_again": "skip"}).status_code == 400
     # How it's doing, as the daemon says
-    daemon.states[wait["id"]] = RUNNING | {"doing": "Waited 5 s", "last_run_at": "2026-12-27T10:00:05+00:00"}
+    daemon.states[wait["id"]] = RUNNING | {
+        "doing": "Waited 5 s",
+        "details": {"left": 5},
+        "last_run_at": "2026-12-27T10:00:05+00:00",
+    }
     shown = api.get(f"/devices/{wait['id']}").json()
     assert (shown["state"], shown["doing"], shown["last_run_at"]) == ("running", "Waited 5 s", "2026-12-27T10:00:05Z")
+    assert shown["details"] == {"left": 5} and function["details"] == {}
 
     # What it uses, itself or in an Action
     assert api.get(f"/devices/{function['id']}/uses").json() == [

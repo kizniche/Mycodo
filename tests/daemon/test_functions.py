@@ -383,6 +383,12 @@ async def test_waiting_leaves_its_outputs_as_they_are(daemon, devices, valves, s
     status = daemon.status_of(pid.id)
     assert (status.waiting, status.doing) == ("", "21 °C, enough")
     assert json.loads(json.dumps(status.as_dict()))["doing"] == "21 °C, enough"
+    # And in parts, for a program: only what can be sent on, and no more than so much
+    steered.does["PID"] = lambda self: self.show(
+        "Held", mode="hold", left=5, on=None, no=float("nan"), more=[1], far=10**400
+    )
+    await eventually(lambda: daemon.status_of(pid.id).doing == "Held")
+    assert daemon.status_of(pid.id).as_dict()["details"] == {"mode": "hold", "left": 5, "on": None}
 
 
 async def test_what_it_did_is_a_line_with_why(daemon, devices, valves, steered):

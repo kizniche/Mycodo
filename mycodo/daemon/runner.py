@@ -69,6 +69,8 @@ class Status:
     waiting: str = ""
     note: str = ""
     waits_for_clock: bool = False
+    # And what it says of that for a program: numbers, texts, yes or no
+    details: dict[str, Any] = field(default_factory=dict)
     last_run_at: datetime | None = None
     # When an Output that couldn't be set up is tried again
     next_try_at: datetime | None = None
@@ -79,6 +81,7 @@ class Status:
             "waiting": self.waiting,
             "note": self.note,
             "waits_for_clock": self.waits_for_clock,
+            "details": dict(self.details),
             "last_run_at": self.last_run_at.isoformat() if self.last_run_at else None,
             "next_try_at": self.next_try_at.isoformat() if self.next_try_at else None,
             "state": self.state,

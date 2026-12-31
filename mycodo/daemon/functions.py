@@ -1011,9 +1011,9 @@ class FunctionRunner(Runner):
         status, context = self.status, self._context
         note = SLOWED_TEXT if self._slowed else LEFT_OUT_TEXT if self._left_out else self._remark
         clock = context.waits == CLOCK_TEXT
-        said = (context.shown, context.waits, note, clock)
-        if said != (status.doing, status.waiting, status.note, status.waits_for_clock):
-            status.doing, status.waiting, status.note, status.waits_for_clock = said
+        said = (context.shown, context.waits, note, clock, context.details)
+        if said != (status.doing, status.waiting, status.note, status.waits_for_clock, status.details):
+            status.doing, status.waiting, status.note, status.waits_for_clock, status.details = said
             if self._on_change is not None and not self._stopped:
                 self._on_change(self.device.id, status)
 
