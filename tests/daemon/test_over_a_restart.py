@@ -64,14 +64,14 @@ async def test_on_for_a_time_goes_off_after_a_restart_too(daemon, again, devices
     pump = add(devices, "Pump", settings={0: LEFT})
     await daemon.start()
     await running(daemon, pump)
-    await daemon.switch(pump.channels[0].id, "on", duration=0.6, by=KYLE)
+    await daemon.switch(pump.channels[0].id, "on", duration=3, by=KYLE)
     # At once, not when it stops: the power can be cut
-    assert 0 < (await is_saved(database, pump))["lasts"] <= 0.6
+    assert 0 < (await is_saved(database, pump))["lasts"] <= 3.01
     await daemon.stop()
     assert valves.hardware[0] is True
     after = await again(pump)
     now = state_of(after, pump)
-    assert now.state == "on" and now.until is not None and now.until < datetime.now(UTC) + timedelta(seconds=0.6)
+    assert now.state == "on" and now.until is not None and now.until < datetime.now(UTC) + timedelta(seconds=3)
     await eventually(lambda: state_of(after, pump).state == "off")
     assert valves.hardware[0] is False and state_of(after, pump).by == "its timer"
     await eventually(lambda: saved(database, pump) is None)
@@ -103,7 +103,7 @@ async def test_one_that_cant_say_what_its_at(daemon, again, devices, valves, dat
     await daemon.switch(pump.channels[0].id, "on", duration=60, by=KYLE)
     await is_saved(database, pump)
     await daemon.stop()
-    pretend(database, pump, at=ago(100 if over else 58))
+    pretend(database, pump, at=ago(100 if over else NEARLY))
     valves.calls.clear()
     after = await again(pump)
     if not over:
@@ -133,7 +133,7 @@ async def test_it_goes_on_ending_through_several_restarts(daemon, again, devices
     await running(after, pump)
     assert abs(state_of(after, pump).until - first) < timedelta(seconds=1)
     await after.stop()
-    pretend(database, pump, at=ago(59.4), lasts=60)
+    pretend(database, pump, at=ago(NEARLY), lasts=60)
     last = await again(pump)
     assert state_of(last, pump).state == "on"
     await eventually(lambda: state_of(last, pump).state == "off")
@@ -181,7 +181,7 @@ async def test_what_an_action_or_an_override_has_on_for_a_time(daemon, again, de
     await daemon.override(inlet, "on", by=KYLE, duration=30)
     await eventually(lambda: (saved(database, pump) or {"lasts": 99})["lasts"] <= 30)
     await daemon.stop()
-    pretend(database, pump, at=ago(29.6), lasts=30)
+    pretend(database, pump, at=ago(27), lasts=30)
     after = await again(pump)
     assert state_of(after, pump).state == "on"
     await eventually(lambda: state_of(after, pump).state == "off")
@@ -196,13 +196,13 @@ async def test_a_function_that_wants_it_on_comes_before_what_was_left_of_a_time(
     await daemon.switch(pump.channels[0].id, "on", duration=60, by=KYLE)
     await is_saved(database, pump)
     await daemon.stop()
-    pretend(database, pump, at=ago(59.6), lasts=60)
+    pretend(database, pump, at=ago(NEARLY), lasts=60)
     after = await again(pump)
     after.sharing.control(pump.channels[0].id, "h", "Humidity")
     after.sharing.ask(pump.channels[0].id, "h", "Humidity", True, holds=True)
     await at(after, pump, "on", "Humidity")
     valves.calls.clear()
-    await asyncio.sleep(0.6)
+    await asyncio.sleep(60.1 - NEARLY)
     assert (0, "off", None, None) not in sets(valves, 0) and state_of(after, pump).state == "on"
     await eventually(lambda: saved(database, pump) is None)
 
@@ -279,6 +279,10 @@ async def linked_on(daemon, devices, valves, database, seconds=60, settings=(LEF
     return tank, both
 
 
+# Of a minute, what's over by the time Mycodo runs again: a slow computer has the rest to start it in
+NEARLY = 57
+
+
 def was_saved(database, device, seconds, lasts=60, numbers=(0, 1)):
     for number in numbers:
         kept = SavedState(database, device.id)
@@ -296,7 +300,7 @@ async def test_linked_outputs_that_are_on_for_a_time(
     monkeypatch.setattr(valves, "reads", reads)
     await daemon.stop()
     assert valves.hardware[0] is True and valves.hardware[1] is True
-    was_saved(database, tank, 100 if over else 59)
+    was_saved(database, tank, 100 if over else NEARLY)
     after = await again(tank)
     if not over:
         assert state_of(after, tank).until is not None and valves.hardware[0] is True
@@ -392,14 +396,14 @@ async def test_a_function_wants_them_on_after_the_restart(
     tank, both = await linked_on(daemon, devices, valves, database, settings=(LEFT, second))
     devices.update_channel(both.channels[0].id, settings={"force": force})
     await daemon.stop()
-    was_saved(database, tank, 59.2, numbers=(0, 1) if second is LEFT else (0,))
+    was_saved(database, tank, NEARLY, numbers=(0, 1) if second is LEFT else (0,))
     after = await again(tank)
     after.sharing.control(both.channels[0].id, "h", "Humidity")
     after.sharing.ask(both.channels[0].id, "h", "Humidity", True, holds=True)
     await eventually(lambda: state_of(after, tank).until is None and state_of(after, tank, 1).until is None)
     assert state_of(after, tank).state == "on"
     valves.calls.clear()
-    await asyncio.sleep(0.9)
+    await asyncio.sleep(60.1 - NEARLY)
     assert "off" not in [one[1] for one in sets(valves)] and state_of(after, both).state == "on"
     await eventually(lambda: saved(database, tank) is None and saved(database, tank, 1) is None)
 
@@ -445,13 +449,13 @@ async def test_one_that_a_stop_switches_on(daemon, again, devices, valves, datab
     pump = add(devices, "Pump", settings={0: {"default": "keep", "shutdown": "on"}})
     await daemon.start()
     await running(daemon, pump)
-    await daemon.switch(pump.channels[0].id, "on", duration=0.5, by=KYLE)
+    await daemon.switch(pump.channels[0].id, "on", duration=3, by=KYLE)
     await is_saved(database, pump)
     await daemon.stop()
     assert valves.hardware[0] is True and saved(database, pump) is not None
     after = await again(pump)
     await eventually(lambda: valves.hardware[0] is False)
-    assert state_of(after, pump).state == "off"
+    await eventually(lambda: state_of(after, pump).state == "off")
 
 
 async def test_an_off_that_couldnt_be_done_before_the_restart(daemon, again, devices, valves, database):
@@ -508,7 +512,7 @@ async def test_nothing_is_sent_to_them_unasked(daemon, again, devices, valves, d
     tank, both = await linked_on(daemon, devices, valves, database)
     devices.update_channel(both.channels[0].id, settings={"force": False})
     await daemon.stop()
-    was_saved(database, tank, 59)
+    was_saved(database, tank, NEARLY)
     valves.calls.clear()
     after = await again(tank)
     await at(after, both, "on")

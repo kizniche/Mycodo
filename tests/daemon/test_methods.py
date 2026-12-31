@@ -159,7 +159,7 @@ async def test_a_program_begins_when_its_activated_and_goes_on_at_its_place(
     await daemon.start()
     answer = await told(follows)
     assert (answer.value, answer.stands.number, answer.stands.of) == (50.0, 1, 3)
-    await eventually(lambda: saved(database, device)["method"].get("record"))
+    await eventually(lambda: saved(database, device).get("method", {}).get("record"))
     clock.on(minutes=90)
     answer = await again(daemon, device, follows)
     assert (answer.value, answer.moving, answer.stands.name) == (60.0, True, "Heat")
@@ -428,6 +428,8 @@ async def test_a_program_from_before_this_start_waits(
     device = add(devices, method=by(mash))
     await unset.start()
     await told(follows)
+    # Saved in a thread of its own, once it was told
+    await eventually(lambda: "method" in saved(database, device))
     assert saved(database, device)["method"]["clock_right"] is False
     # Started again with other settings, by the same daemon: it's no restart
     devices.update(device.id, log_level="debug")
